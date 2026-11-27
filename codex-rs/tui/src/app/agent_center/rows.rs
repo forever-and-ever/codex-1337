@@ -7,6 +7,7 @@ use super::render::line;
 use super::render::row;
 use super::*;
 use crate::bottom_pane::selection_style;
+use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
 
@@ -159,11 +160,11 @@ impl AgentsOverviewView {
             let rect = row(viewport, offset as u16, /*height*/ 1);
             if matches!(entry, CenterRow::Group(_)) {
                 let group = match state.grouping {
+                    AgentsOverviewGrouping::Recent => continue,
                     AgentsOverviewGrouping::Status => task.group.label().to_owned(),
-                    AgentsOverviewGrouping::Project => format_directory_display(
-                        &self.project_groups[index].heading,
-                        /*max_width*/ None,
-                    ),
+                    AgentsOverviewGrouping::Project => {
+                        format_directory_display(task.thread.cwd.as_path(), /*max_width*/ None)
+                    }
                     AgentsOverviewGrouping::Model if self.is_pinned(index) => "Pinned".to_owned(),
                     AgentsOverviewGrouping::Model => model_name(&task.thread).to_owned(),
                 };
@@ -273,7 +274,28 @@ impl AgentsOverviewView {
                 title_parts.push(Span::styled("stopping · ", style.dim()));
             }
             title_parts.push(Span::styled(task_title, title_style));
-            line(Line::from(title_parts), title, buf);
+            let mut task_line = Line::from(title_parts);
+            if state.grouping == AgentsOverviewGrouping::Recent {
+                let width = usize::from(title.width);
+                let separator = "  ";
+                let directory_width = width
+                    .saturating_sub(task_line.width() + separator.len())
+                    .max(if width >= 24 { width / 3 } else { 0 });
+                if directory_width >= 5 {
+                    let directory =
+                        format_directory_display(task.thread.cwd.as_path(), Some(directory_width));
+                    if !directory.is_empty() {
+                        task_line = truncate_line_with_ellipsis_if_overflow(
+                            task_line,
+                            width - directory.width() - separator.len(),
+                        );
+                        task_line
+                            .spans
+                            .push(Span::styled(format!("{separator}{directory}"), style.dim()));
+                    }
+                }
+            }
+            line(task_line, title, buf);
             line(Line::from(status).style(style), status_area, buf);
             if !updated.is_empty() {
                 let age = format_relative_time(

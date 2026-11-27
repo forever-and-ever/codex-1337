@@ -61,7 +61,6 @@ use ratatui::widgets::Clear;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
@@ -126,21 +125,6 @@ pub(super) struct AgentsOverviewRow {
 fn display_title(thread: &Thread) -> &str {
     let title = thread.name.as_deref().unwrap_or(&thread.preview);
     title.trim().lines().next().unwrap_or("Untitled task")
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct AgentsOverviewProjectGroup {
-    key: (PathBuf, BackendId),
-    heading: PathBuf,
-}
-
-impl AgentsOverviewProjectGroup {
-    fn for_row(row: &AgentsOverviewRow) -> Self {
-        Self {
-            key: (row.thread.cwd.to_path_buf(), row.key.backend),
-            heading: row.thread.cwd.to_path_buf(),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -231,7 +215,6 @@ impl AgentsOverviewViewState {
 pub(super) struct AgentsOverviewView {
     use_theme_colors: bool,
     pub(super) rows: Vec<AgentsOverviewRow>,
-    project_groups: Vec<AgentsOverviewProjectGroup>,
     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
@@ -265,11 +248,7 @@ impl AgentsOverviewView {
             .and_then(|key| rows.iter().position(|row| row.key == key))
             .or_else(|| selection.and_then(|key| rows.iter().position(|row| row.key == key)))
             .or_else(|| rows.iter().position(|row| row.is_current))
-            .unwrap_or(0);
-        let project_groups = rows
-            .iter()
-            .map(AgentsOverviewProjectGroup::for_row)
-            .collect();
+            .unwrap_or(rows.len());
         let center_shortcut_keys = crate::keymap::keymap_action_ids()
             .filter(|action| matches!(action.context, KeymapContext::List | KeymapContext::Agents))
             .flat_map(|action| {
@@ -305,7 +284,6 @@ impl AgentsOverviewView {
             editor_keymap: keymap.clone(),
             use_theme_colors,
             rows,
-            project_groups,
             pinned_thread_ranks: None,
             pin_action_pending: false,
             can_return_to_chat: false,
@@ -823,7 +801,8 @@ impl BottomPaneView for AgentsOverviewView {
             state.grouping = match state.grouping {
                 AgentsOverviewGrouping::Project => AgentsOverviewGrouping::Status,
                 AgentsOverviewGrouping::Status => AgentsOverviewGrouping::Model,
-                AgentsOverviewGrouping::Model => AgentsOverviewGrouping::Project,
+                AgentsOverviewGrouping::Model => AgentsOverviewGrouping::Recent,
+                AgentsOverviewGrouping::Recent => AgentsOverviewGrouping::Project,
             };
             self.app_event_tx
                 .send(AppEvent::PersistAgentsOverviewGrouping(state.grouping));

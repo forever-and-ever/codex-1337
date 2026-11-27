@@ -1550,7 +1550,7 @@ async fn remote_overview_startup_hides_disabled_older_server_notice() -> Result<
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
     insta::assert_snapshot!(rendered.lines().take(2).collect::<Vec<_>>().join("\n"), @"
-    Agent command center  Group: Project  ⌃s
+    Agent command center  Recent  ⌃s
      All 0   Needs intervention 0   Active 0   Stopped 0   Unloaded 0
     ");
     app.chat_widget.remote_connection =
@@ -1571,7 +1571,7 @@ async fn remote_overview_startup_hides_disabled_older_server_notice() -> Result<
     app.refresh_server_version_overview_notice("2.1.0");
     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
     insta::assert_snapshot!(rendered.lines().take(2).collect::<Vec<_>>().join("\n"), @"
-    Agent command center  Group: Project  ⌃s
+    Agent command center  Recent  ⌃s
      All 0   Needs intervention 0   Active 0   Stopped 0   Unloaded 0
     ");
     app.pending_server_version_notice =

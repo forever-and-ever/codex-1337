@@ -1,22 +1,22 @@
 ---
 source: tui/src/app/agents_overview_tests.rs
-expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  3\"),\n&normalized_project_group).replace(&project, \"/tmp/project\")"
+expression: "render_bottom_popup(&app.chat_widget, 96).replace(&project, \"/tmp/project\")"
 ---
-  Agent command center  Group: Project  ⌃s
+  Agent command center  Recent  ⌃s
    All 3   Needs intervention 1   Active 1   Stopped 0   Unloaded 1            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                           │ Task details
-  Needs intervention                                  │
-  /tmp/project  1                                     │ Build the dashboard
-  › ■ Build the dashboard                             │ ■ Needs input
+  › ■ Build the dashboard  /tmp/project               │
+    ● Repair authentication  /tmp/project             │ Build the dashboard
+    △ Review yesterday's changes  /tmp/project        │ ■ Needs input
                                                       │
-  Active                                              │ Model: gpt-6.2-sol
-  /tmp/project  1                                     │ Reasoning: Unknown
-    ● Repair authentication                           │
+                                                      │ Model: gpt-6.2-sol
+                                                      │ Reasoning: Unknown
+                                                      │
                                                       │ Project
-  Unloaded                                            │ /tmp/project
-  /tmp/project  1                                     │
-    △ Review yesterday's changes                      │ Agent: Inspect keyboard shortcuts
+                                                      │ /tmp/project
+                                                      │
+                                                      │ Agent: Inspect keyboard shortcuts
                                                       │ Open task to review.
                                                       │ Waiting for approval.
                                                       │

@@ -1582,7 +1582,7 @@ async fn overview_model_grouping_shows_details_and_preserves_selection() {
     .collect();
     let selected = ThreadId::from_u128(/*value*/ 1);
     let mut view = app.agents_overview_view(threads, Some(selected));
-    for _ in 0..2 {
+    for _ in 0..3 {
         view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     }
     assert_eq!(
@@ -1686,7 +1686,7 @@ async fn shared_overview_shows_only_root_sessions() {
     let state = &app.agents_overview.view_state;
     assert_eq!(
         state.lock().unwrap().grouping,
-        AgentsOverviewGrouping::Project
+        AgentsOverviewGrouping::Recent
     );
     action_view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
     assert!(action_view.handle_paste("Repair authentication".into()));
@@ -1706,15 +1706,10 @@ async fn shared_overview_shows_only_root_sessions() {
     );
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let project = test_path_display("/tmp/project");
-    let normalized_project_group = format!(
-        "/tmp/project  3{}",
-        " ".repeat(project.len().saturating_sub("/tmp/project".len()))
-    );
     insta::with_settings!({snapshot_path => "../snapshots"}, {
         insta::assert_snapshot!(
             "agents_overview",
             render_bottom_popup(&app.chat_widget, /*width*/ 96)
-                .replace(&format!("{project}  3"), &normalized_project_group)
                 .replace(&project, "/tmp/project")
         );
     });
@@ -3288,10 +3283,15 @@ async fn overview_grouping_persists_across_config_reloads() -> Result<()> {
     app.local_settings.user_config_path = AbsolutePathBuf::try_from(config_path.clone())?;
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
+    assert_eq!(
+        app.local_settings.tui.agents_overview_grouping,
+        AgentsOverviewGrouping::Recent
+    );
     for expected in [
+        AgentsOverviewGrouping::Project,
         AgentsOverviewGrouping::Status,
         AgentsOverviewGrouping::Model,
-        AgentsOverviewGrouping::Project,
+        AgentsOverviewGrouping::Recent,
     ] {
         let mut view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
         view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));

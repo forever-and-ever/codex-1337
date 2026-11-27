@@ -171,6 +171,7 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
     for action in [AgentsOverviewAction::Archive, AgentsOverviewAction::Delete] {
         let mut selections = Vec::new();
         for grouping in [
+            AgentsOverviewGrouping::Recent,
             AgentsOverviewGrouping::Project,
             AgentsOverviewGrouping::Status,
             AgentsOverviewGrouping::Model,
@@ -247,8 +248,12 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     view.handle_key_event(KeyCode::Down.into());
                 }
                 let expected = match (grouping, filtered) {
-                    (AgentsOverviewGrouping::Status, false) => vec![3, 2, 1, 4],
-                    (AgentsOverviewGrouping::Status, true) => vec![3, 1, 4],
+                    (AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status, false) => {
+                        vec![3, 2, 1, 4]
+                    }
+                    (AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status, true) => {
+                        vec![3, 1, 4]
+                    }
                     (AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model, false) => {
                         vec![3, 4, 2, 1]
                     }
@@ -333,6 +338,7 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
 #[tokio::test]
 async fn external_removals_preserve_adjacent_selection() {
     for grouping in [
+        AgentsOverviewGrouping::Recent,
         AgentsOverviewGrouping::Project,
         AgentsOverviewGrouping::Status,
         AgentsOverviewGrouping::Model,
@@ -384,7 +390,7 @@ async fn external_removals_preserve_adjacent_selection() {
                 Some(&ids[2])
             );
             let expected = match grouping {
-                AgentsOverviewGrouping::Status => [ids[0], ids[3]],
+                AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status => [ids[0], ids[3]],
                 AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model => [ids[3], ids[0]],
             };
             let archive = ServerNotification::ThreadArchived(ThreadArchivedNotification {
@@ -462,6 +468,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
     let age = regex_lite::Regex::new(r"\d+d ago$").unwrap();
     let mut selections = Vec::new();
     for grouping in [
+        AgentsOverviewGrouping::Recent,
         AgentsOverviewGrouping::Project,
         AgentsOverviewGrouping::Status,
         AgentsOverviewGrouping::Model,
@@ -494,7 +501,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 ThreadId::from_u128(/*value*/ 3)
             );
             let order = match grouping {
-                AgentsOverviewGrouping::Status => [3, 2, 1, 4],
+                AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status => [3, 2, 1, 4],
                 AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model => [3, 4, 2, 1],
             };
             let expected = order

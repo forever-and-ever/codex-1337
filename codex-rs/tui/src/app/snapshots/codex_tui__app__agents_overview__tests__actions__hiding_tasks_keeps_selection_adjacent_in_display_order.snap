@@ -2,6 +2,13 @@
 source: tui/src/app/agents_overview_actions_tests.rs
 expression: "selections.join(\"\\n\")"
 ---
+Recent, filtered=false: › ■ Task 3  /tmp/project-3
+Recent, filtered=false: › ■ Other 2  /tmp/project-2
+Recent, filtered=false: › ■ Task 1  /tmp/project-1
+Recent, filtered=false: › ■ Task 4  /tmp/project-4
+Recent, filtered=true: › ■ Task 3  /tmp/project-3
+Recent, filtered=true: › ■ Task 1  /tmp/project-1
+Recent, filtered=true: › ■ Task 4  /tmp/project-4
 Project, filtered=false: › ■ Task 3
 Project, filtered=false: › ■ Task 4
 Project, filtered=false: › ■ Other 2

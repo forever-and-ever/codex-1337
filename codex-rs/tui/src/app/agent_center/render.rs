@@ -144,9 +144,10 @@ impl Renderable for AgentsOverviewView {
             self.center_filter_hint()
         };
         let grouping = match state.grouping {
-            AgentsOverviewGrouping::Project => "Project",
-            AgentsOverviewGrouping::Status => "Status",
-            AgentsOverviewGrouping::Model => "Model",
+            AgentsOverviewGrouping::Recent => "Recent",
+            AgentsOverviewGrouping::Project => "Group: Project",
+            AgentsOverviewGrouping::Status => "Group: Status",
+            AgentsOverviewGrouping::Model => "Group: Model",
         };
         let group_key = self
             .agents_keymap
@@ -156,7 +157,7 @@ impl Renderable for AgentsOverviewView {
         line(
             vec![
                 "Agent command center".bold(),
-                format!("  Group: {grouping}  {group_key}").dim(),
+                format!("  {grouping}  {group_key}").dim(),
             ],
             inset(layout.header),
             buf,

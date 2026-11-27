@@ -74,6 +74,7 @@ const fn default_enabled() -> bool {
 #[serde(rename_all = "kebab-case")]
 pub enum AgentsOverviewGrouping {
     #[default]
+    Recent,
     Project,
     Status,
     Model,
@@ -82,6 +83,7 @@ pub enum AgentsOverviewGrouping {
 impl AgentsOverviewGrouping {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Recent => "recent",
             Self::Project => "project",
             Self::Status => "status",
             Self::Model => "model",

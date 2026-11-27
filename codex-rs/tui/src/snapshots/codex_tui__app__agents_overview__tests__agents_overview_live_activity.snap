@@ -2,13 +2,13 @@
 source: tui/src/app/agents_overview_tests.rs
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  1\"),\n&normalized_group).replace(&project, \"/tmp/project\")"
 ---
-  Agent command center  Group: Project  ⌃s
+  Agent command center  Recent  ⌃s
    All 1   Needs intervention 0   Active 1   Stopped 0   Unloaded 0            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                           │ Task details
-  Active                                              │
-  /tmp/project  1                                     │ Check startup performance
-  › ● Check startup performance                       │ ● Active
+  › ● Check startup performance  /tmp/project         │
+                                                      │ Check startup performance
+                                                      │ ● Active
                                                       │
                                                       │ Model: Unknown
                                                       │ Reasoning: Unknown

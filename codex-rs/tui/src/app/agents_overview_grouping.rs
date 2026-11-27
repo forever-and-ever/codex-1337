@@ -5,10 +5,13 @@ use super::super::App;
 use super::super::agents_overview::AgentsOverviewState;
 use super::super::agents_overview_discovery::matches_query;
 use super::AgentsOverviewGrouping;
+use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
+use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
 use codex_app_server_protocol::Thread;
+use std::path::Path;
 
 pub(super) fn model_name(thread: &Thread) -> &str {
     thread
@@ -16,6 +19,12 @@ pub(super) fn model_name(thread: &Thread) -> &str {
         .as_deref()
         .filter(|model| !model.is_empty())
         .unwrap_or("Unknown")
+}
+
+impl AgentsOverviewRow {
+    fn project_key(&self) -> (&Path, BackendId) {
+        (self.thread.cwd.as_path(), self.key.backend)
+    }
 }
 
 impl AgentsOverviewView {
@@ -51,6 +60,18 @@ impl AgentsOverviewView {
             .then_some(index)
         });
         match state.grouping {
+            AgentsOverviewGrouping::Recent => {
+                let mut visible = visible.collect::<Vec<_>>();
+                visible.sort_by_cached_key(|&index| {
+                    let rank = self.pin_rank(index);
+                    (
+                        rank.is_none(),
+                        rank,
+                        std::cmp::Reverse(self.rows[index].thread.updated_at),
+                    )
+                });
+                visible
+            }
             AgentsOverviewGrouping::Project => {
                 let mut visible = visible.collect::<Vec<_>>();
                 visible.sort_by_cached_key(|&index| {
@@ -58,7 +79,7 @@ impl AgentsOverviewView {
                     let rank = self.pin_rank(index);
                     (
                         row.group,
-                        &self.project_groups[index].key,
+                        row.project_key(),
                         rank.is_none(),
                         rank,
                         std::cmp::Reverse(row.thread.updated_at),
@@ -95,10 +116,11 @@ impl AgentsOverviewView {
         right: usize,
     ) -> bool {
         match grouping {
+            AgentsOverviewGrouping::Recent => true,
             AgentsOverviewGrouping::Status => self.rows[left].group == self.rows[right].group,
             AgentsOverviewGrouping::Project => {
                 self.rows[left].group == self.rows[right].group
-                    && self.project_groups[left].key == self.project_groups[right].key
+                    && self.rows[left].project_key() == self.rows[right].project_key()
             }
             AgentsOverviewGrouping::Model if self.is_pinned(left) || self.is_pinned(right) => {
                 self.is_pinned(left) && self.is_pinned(right)

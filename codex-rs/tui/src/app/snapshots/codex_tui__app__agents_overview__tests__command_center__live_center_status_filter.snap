@@ -2,13 +2,13 @@
 source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 40, 12)"
 ---
-  Agent command center  Group: Projec…
+  Agent command center  Recent  ⌃s
   ‹  Stopped 1   Unloaded 1
   ────────────────────────────────────
       Tasks
-  Unloaded
-  /tmp/project  1
-  › △ Unloaded task
+  › △ Unloaded task  /tmp/project
+
+
 
 
 

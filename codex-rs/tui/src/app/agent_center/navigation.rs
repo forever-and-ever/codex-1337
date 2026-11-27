@@ -31,7 +31,9 @@ impl AgentsOverviewView {
                 entries.push(CenterRow::ShowMore);
                 continue;
             }
-            if previous.is_none_or(|previous| !self.same_group(grouping, previous, index)) {
+            if grouping != AgentsOverviewGrouping::Recent
+                && previous.is_none_or(|previous| !self.same_group(grouping, previous, index))
+            {
                 if previous.is_some() {
                     entries.push(CenterRow::Gap);
                 }

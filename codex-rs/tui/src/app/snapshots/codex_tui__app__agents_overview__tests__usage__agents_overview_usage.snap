@@ -1,19 +1,18 @@
 ---
 source: tui/src/app/agents_overview_usage_tests.rs
-assertion_line: 135
 expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{project}  2\"),\n&group).replace(&project, \"/tmp/project\").replace(\"fwd del\", \"del\")"
 ---
-  Agent command center  Group: Project  ⌃s
+  Agent command center  Recent  ⌃s
    All 2   Needs intervention 1   Active 0   Stopped 1   Unloaded 0            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                           │ Task details
-  Needs intervention                                  │
-  /tmp/project  1                                     │ Review parser
-  › ■ Review parser                                   │ ■ Needs input
+  › ■ Review parser  /tmp/project                     │
+    ■ Other task  /tmp/project                        │ Review parser
+                                                      │ ■ Needs input
                                                       │
-  Stopped                                             │ Model: Unknown
-  /tmp/project  1                                     │ Reasoning: Unknown
-    ■ Other task                                      │
+                                                      │ Model: Unknown
+                                                      │ Reasoning: Unknown
+                                                      │
                                                       │ Project
                                                       │ /tmp/project
                                                       │ Tokens: 13K in · 4K out

@@ -34,6 +34,7 @@
     "AgentsOverviewGrouping": {
       "description": "Last selected grouping in Agent Command Center.",
       "enum": [
+        "recent",
         "project",
         "status",
         "model"
@@ -5533,7 +5534,7 @@
               "$ref": "#/definitions/AgentsOverviewGrouping"
             }
           ],
-          "default": "project",
+          "default": "recent",
           "description": "Last selected grouping in Agent Command Center."
         },
         "alternate_screen": {

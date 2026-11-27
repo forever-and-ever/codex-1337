@@ -22,6 +22,7 @@ async fn overview_show_more_refills_archived_rows_and_retries_without_losing_row
 
 async fn check_discovery(mixed_sources: bool) -> Result<()> {
     let mut app = make_test_app().await;
+    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Project;
     let rows: Vec<_> = (0..24)
         .map(|index| {
             let mut thread = overview_thread(

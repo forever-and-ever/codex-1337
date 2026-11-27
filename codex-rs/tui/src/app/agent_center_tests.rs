@@ -416,10 +416,10 @@ async fn live_center_pages_visible_rows_without_wrapping() {
         }
         screen(&view, /*width*/ 110, /*height*/ 18);
         view.handle_key_event(KeyCode::PageDown.into());
-        // Eleven visible rows: skip the next heading/gap, or clamp a short list.
+        // Eleven visible rows: move a page, or clamp a short list.
         assert_eq!(
             view.rows[view.selected_index().unwrap()].key.thread_id,
-            ThreadId::from_u128(100 + (count - 1).min(10)),
+            ThreadId::from_u128(100 + (count - 1).min(11)),
         );
         let page_down = view.selected_index().unwrap();
         view.handle_key_event(KeyCode::PageUp.into());
@@ -447,7 +447,7 @@ async fn live_center_pages_visible_rows_without_wrapping() {
         assert!(
             screen(&view, /*width*/ 110, /*height*/ 18)
                 .lines()
-                .any(|line| line.trim_start().starts_with("/tmp/project"))
+                .any(|line| line.contains("Paging task 00  /tmp/project"))
         );
     }
 }
@@ -455,6 +455,7 @@ async fn live_center_pages_visible_rows_without_wrapping() {
 #[tokio::test]
 async fn live_center_navigates_sections() {
     let mut app = make_test_app().await;
+    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Project;
     let config: TuiKeymap =
         toml::from_str("[agents]\nnext_group = ['shift-down', 'shift-j', 'f8']").unwrap();
     app.keymap = RuntimeKeymap::from_config(&config).unwrap();
@@ -559,6 +560,25 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
             .map(|index| view.rows[index].key.thread_id)
             .collect::<Vec<_>>()
     };
+    assert_eq!(
+        visible(&view),
+        vec![
+            stopped, other, first, second, unloaded, newer, older, blocked
+        ],
+    );
+    let recent = screen(&view, /*width*/ 120, /*height*/ 40);
+    assert!(
+        recent
+            .lines()
+            .any(|line| line.contains("Unloaded task  /tmp/zulu"))
+    );
+    assert!(
+        recent
+            .lines()
+            .any(|line| line.contains("Older  /tmp/alpha"))
+    );
+
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert_eq!(
         visible(&view),
         vec![

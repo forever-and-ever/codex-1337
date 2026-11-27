@@ -2,25 +2,25 @@
 source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 160, 22)"
 ---
-  Agent command center  Group: Project  ⌃s
+  Agent command center  Recent  ⌃s
    All 6   Needs intervention 1   Active 1   Stopped 3   Unloaded 1                                                                            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                                                                   Status         Updated  │ Task details
-  Needs intervention                                                                                                  │
-  /tmp/project  1                                                                                                     │ Current task
-    ■ 📌  Needs an answer                                                                      Needs input     2h ago  │ ■ Stopped
+  › ■ 📌  Current task  /tmp/project                                                           Stopped            now  │
+    ■ 📌  Needs an answer  /tmp/project                                                        Needs input     2h ago  │ Current task
+    ■ A longer task title that uses the available column  /tmp/project                voice   Stopped         5m ago  │ ■ Stopped
+    ■ Failed task  /tmp/project                                                               Error           1h ago  │
+    ● Working task  /tmp/project                                                              Active          1d ago  │ Model: Unknown
+    △ Unloaded task  /tmp/project                                                             Unloaded        2d ago  │ Reasoning: Unknown
                                                                                                                       │
-  Active                                                                                                              │ Model: Unknown
-  /tmp/project  1                                                                                                     │ Reasoning: Unknown
-    ● Working task                                                                            Active          1d ago  │
                                                                                                                       │ Project
-  Stopped                                                                                                             │ /tmp/project
-  /tmp/project  3                                                                                                     │
-  › ■ 📌  Current task                                                                         Stopped            now  │ Prompt
-    ■ A longer task title that uses the available column                              voice   Stopped         5m ago  │ Current task
-    ■ Failed task                                                                             Error           1h ago  │
+                                                                                                                      │ /tmp/project
                                                                                                                       │
-  Unloaded                                                                                                            │
-  /tmp/project  1                                                                                                     │
-  ↓                                                                                                                   │
+                                                                                                                      │ Prompt
+                                                                                                                      │ Current task
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
   ? help  esc back  ↑/↓ move  enter open  ⌃n new
