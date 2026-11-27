@@ -236,7 +236,6 @@ impl App {
                 | AppEvent::ApplyModelSelection { .. }
                 | AppEvent::ApplyAdvancedReasoning { .. }
                 | AppEvent::OpenAllModelsPopup
-                | AppEvent::FetchModels { .. }
                 | AppEvent::PersistModelSelection { .. }
                 | AppEvent::SelectSessionModel { .. }
                 | AppEvent::ServiceTierSelected { .. }
@@ -2179,7 +2178,10 @@ impl App {
                 self.chat_widget.cancel_model_request(request_id);
             }
             AppEvent::FetchModels { request_id } => {
-                if self.chat_widget.model_popup_request_is_current(request_id) {
+                // Resume refreshes the catalog after it loads the conversation's account.
+                if self.chat_widget.account_ready_reason().is_none()
+                    && self.chat_widget.model_popup_request_is_current(request_id)
+                {
                     app_server.fetch_models(
                         request_id,
                         self.chat_widget.config_ref().model_provider_id.clone(),
