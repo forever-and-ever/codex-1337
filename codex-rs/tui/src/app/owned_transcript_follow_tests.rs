@@ -129,6 +129,32 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
         let bottom = app.render_owned_transcript(&mut tui, size)?;
         let cursor = tui.terminal.last_known_cursor_pos;
         if running {
+            app.handle_shared_app_keymap_action(
+                &mut tui,
+                &mut server,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('w'),
+                    KeyModifiers::ALT,
+                ),
+            )
+            .await;
+            app.render_owned_transcript(&mut tui, size)?;
+            let dialogue = super::tests::buffer_text(
+                crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal),
+            );
+            assert!(!dialogue.contains("Work (1)"), "{dialogue}");
+            assert!(dialogue.contains("Working"), "{dialogue}");
+
+            app.handle_shared_app_keymap_action(
+                &mut tui,
+                &mut server,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('w'),
+                    KeyModifiers::ALT,
+                ),
+            )
+            .await;
+            app.render_owned_transcript(&mut tui, size)?;
             let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
             insta::assert_snapshot!(
                 "running_without_composer_hint",

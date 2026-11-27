@@ -528,7 +528,9 @@ impl App {
                 .rebind_observed_live_revision(previous, reflowed);
         }
         // TELOS(fast-ui-thread): preparation admits owned revisions to the worker caches.
-        self.prepare_live_work();
+        if !self.transcript_view.dialogue_only() {
+            self.prepare_live_work();
+        }
         self.chat_widget.sync_warnings(&self.transcript_cells);
         let motion = MotionMode::from_animations_enabled(
             self.local_settings.tui.animations && self.local_settings.tui.effects.shimmer,
@@ -603,7 +605,8 @@ impl App {
         let mut composer_gap = (!self.chat_widget.has_active_view()
             && !self.chat_widget.is_read_only_view())
         .then(crate::bottom_pane::ComposerGap::default);
-        if let Some(gap) = &mut composer_gap {
+        let show_live_work = !self.transcript_view.dialogue_only();
+        if show_live_work && let Some(gap) = &mut composer_gap {
             gap.live_height = self.live_work.desired_height(transcript_width);
         }
         let mut prompt_footer = if self.pane_resize.is_some() {
@@ -695,8 +698,8 @@ impl App {
             completion_tip,
         );
         if let Some(gap) = composer_gap.as_mut() {
-            gap.needs_separator = available > header_height + 1
-                && prepared.turn_tip.is_none()
+            gap.needs_separator = (gap.live_height > 0
+                || available > header_height + 1 && prepared.turn_tip.is_none())
                 && chat_widget.no_modal_or_popup_active()
                 && view.composer_gap_has_content(
                     transcript_width,
@@ -831,7 +834,11 @@ impl App {
                 feedback_tick,
                 blossom_tick,
                 (animating || loading).then_some(Duration::from_millis(50)),
-                live_work.refresh_in(),
+                if show_live_work {
+                    live_work.refresh_in()
+                } else {
+                    None
+                },
             ],
         }
     }
