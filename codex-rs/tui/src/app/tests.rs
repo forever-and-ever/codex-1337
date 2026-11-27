@@ -6166,8 +6166,14 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     .await?;
     let parent = app.side_companions.get_mut(&parent_thread_id).unwrap();
     assert!(parent.view.begin_select_mode(&parent.cells));
-    for key in [KeyCode::Char('v'), KeyCode::Right] {
-        parent.view.handle_key(key.into(), &parent.cells);
+    // The bottommost visible cursor may already be at the end of its row.
+    // Use transcript boundaries rather than assuming that Right can extend it.
+    for key in [
+        KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL),
+        KeyCode::Char('v').into(),
+        KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
+    ] {
+        parent.view.handle_key(key, &parent.cells);
     }
     assert!(parent.view.has_selection_range());
     keys!(KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL));
