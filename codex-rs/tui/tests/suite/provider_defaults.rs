@@ -68,6 +68,11 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                 .with_context(|| format!("provider history invocation: {args:?}"))?;
             if last {
                 ensure!(
+                    !terminal.screen_contains("Account and model settings are unavailable"),
+                    "{args:?}: unsolicited settings warning on resume; screen:\n{}",
+                    terminal.screen_contents()
+                );
+                ensure!(
                     !terminal.screen_contains("Client provider history"),
                     "{args:?}: --last did not select the newest conversation; screen:\n{}",
                     terminal.screen_contents()

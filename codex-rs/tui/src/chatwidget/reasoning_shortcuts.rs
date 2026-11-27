@@ -149,6 +149,9 @@ impl ChatWidget {
     }
 
     pub(crate) fn open_effort_popup(&mut self) {
+        if self.refuse_pending_account_operation() {
+            return;
+        }
         if !self.is_session_configured() && self.session_draft != Some(super::SessionDraft::Editing)
         {
             self.add_info_message(
