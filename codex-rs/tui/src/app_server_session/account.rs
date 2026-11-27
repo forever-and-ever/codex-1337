@@ -93,7 +93,10 @@ impl From<GetAccountResponse> for SessionAccount {
             }
             Some(Account::ApiKey {}) => Some(StatusAccountDisplay::ApiKey),
             Some(Account::ClaudeSubscription { email }) => {
-                Some(StatusAccountDisplay::ClaudeSubscription { email })
+                Some(StatusAccountDisplay::ClaudeSubscription {
+                    id: response.account_id,
+                    email,
+                })
             }
             None => None,
         };
@@ -117,7 +120,7 @@ impl SessionAccount {
     pub(crate) fn email(&self) -> Option<&str> {
         match &self.display {
             Some(StatusAccountDisplay::ChatGpt { email, .. })
-            | Some(StatusAccountDisplay::ClaudeSubscription { email }) => email.as_deref(),
+            | Some(StatusAccountDisplay::ClaudeSubscription { email, .. }) => email.as_deref(),
             Some(StatusAccountDisplay::ApiKey) | None => None,
         }
     }

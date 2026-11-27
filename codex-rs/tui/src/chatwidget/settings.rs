@@ -325,6 +325,7 @@ impl ChatWidget {
         self.invalidate_connector_scope();
         self.clear_pending_rate_limit_reset_requests();
         self.clear_backend_banner();
+        self.claude_quota = Default::default();
         self.rate_limit_snapshots_by_limit_id.clear();
         self.available_rate_limit_reset_credits = None;
         self.luna_reserve_notice_account_id = None;

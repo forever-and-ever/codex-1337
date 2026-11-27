@@ -8,6 +8,14 @@ use super::*;
 use crate::bottom_pane::StatusLine;
 use crate::bottom_pane::terminal_title_setup;
 use crate::status::thread_cost_micros;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+
+/// A late reply can outlive the widget that sent it, including across backend switches.
+pub(super) fn next_status_request_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 impl ChatWidget {
     /// Update the status indicator header and details.

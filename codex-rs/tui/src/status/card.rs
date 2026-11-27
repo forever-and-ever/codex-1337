@@ -63,6 +63,7 @@ const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 #[path = "claude_quota.rs"]
 mod claude_quota;
 pub(crate) use claude_quota::claude_quota_data;
+pub(crate) use claude_quota::claude_quota_snapshot;
 
 #[derive(Debug, Clone)]
 struct StatusContextWindowData {
@@ -800,7 +801,7 @@ impl StatusHistoryCell {
             StatusAccountDisplay::ApiKey => {
                 "API key configured (run codex login to use ChatGPT)".to_string()
             }
-            StatusAccountDisplay::ClaudeSubscription { email } => email.as_ref().map_or_else(
+            StatusAccountDisplay::ClaudeSubscription { email, .. } => email.as_ref().map_or_else(
                 || "Claude subscription".to_owned(),
                 |email| format!("Claude subscription · {email}"),
             ),

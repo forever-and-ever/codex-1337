@@ -18,6 +18,23 @@ pub(crate) fn claude_quota_data(
     let Some(quota) = quota else {
         return StatusRateLimitData::Unavailable;
     };
+    let snapshot = claude_quota_snapshot(quota, now, clock_format);
+    let data = compose_rate_limit_data(Some(&snapshot), now);
+    match data {
+        StatusRateLimitData::Available(rows)
+            if quota.captured_at.is_none() || quota.error.is_some() =>
+        {
+            StatusRateLimitData::Stale(rows)
+        }
+        data => data,
+    }
+}
+
+pub(crate) fn claude_quota_snapshot(
+    quota: &AccountQuota,
+    now: DateTime<Local>,
+    clock_format: ClockFormat,
+) -> RateLimitSnapshotDisplay {
     let captured_at = quota
         .captured_at
         .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
@@ -39,23 +56,14 @@ pub(crate) fn claude_quota_data(
         })
     });
     let [primary, secondary] = windows;
-    let data = compose_rate_limit_data(
-        Some(&RateLimitSnapshotDisplay {
-            limit_name: "codex".to_string(),
-            normal_model_slug: None,
-            captured_at: captured_at.unwrap_or(now),
-            primary,
-            secondary,
-            credits: None,
-            individual_limit: None,
-        }),
-        now,
-    );
-    match data {
-        StatusRateLimitData::Available(rows) if captured_at.is_none() || quota.error.is_some() => {
-            StatusRateLimitData::Stale(rows)
-        }
-        data => data,
+    RateLimitSnapshotDisplay {
+        limit_name: "codex".to_string(),
+        normal_model_slug: None,
+        captured_at: captured_at.unwrap_or(now),
+        primary,
+        secondary,
+        credits: None,
+        individual_limit: None,
     }
 }
 

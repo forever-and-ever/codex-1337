@@ -2015,6 +2015,7 @@ async fn slash_copy_status_yields_to_later_turns_and_commands_even_after_refresh
         complete_turn_with_message(&mut chat, "turn-1", Some("Original reply"));
         set_chatgpt_auth(&mut chat);
         chat.dispatch_command(SlashCommand::Status);
+        let status_request_id = chat.refreshing_status_outputs[0].0;
         drain_insert_history(&mut rx);
         chat.dispatch_command(SlashCommand::Copy);
         assert!(render_bottom_popup(&chat, /*width*/ 80).contains("1. Whole status"));
@@ -2039,7 +2040,7 @@ async fn slash_copy_status_yields_to_later_turns_and_commands_even_after_refresh
             NextTurn::ServiceTier => chat.handle_service_tier_command_dispatch(fast_tier_command()),
             NextTurn::ShellCommand => chat.submit_user_message(UserMessage::from("!echo hello")),
         }
-        chat.finish_status_rate_limit_refresh(/*request_id*/ 0, Vec::new());
+        chat.finish_status_rate_limit_refresh(status_request_id, Vec::new());
         drain_insert_history(&mut rx);
         chat.dispatch_command(SlashCommand::Copy);
         chat.handle_key_event(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));

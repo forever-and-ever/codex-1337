@@ -731,7 +731,8 @@ pub(super) async fn drive(
         let rate_limit_poll_deadline = app
             .chat_widget
             .rate_limit_refresh_interval()
-            .and_then(|interval| app.rate_limit_refresh_state.poll_deadline(interval));
+            .and_then(|interval| app.rate_limit_refresh_state.poll_deadline(interval))
+            .or_else(|| app.chat_widget.claude_quota_deadline());
         crate::ui_latency::admission(
             if app.pending_thread_switch_resets != 0 {
                 crate::ui_latency::InputGate::ThreadSwitch
@@ -1017,7 +1018,11 @@ pub(super) async fn drive(
             }, if backend.is_listening(displayed_owner) => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::Timer);
-                app.refresh_rate_limits(backend.session_mut(), RateLimitRefreshOrigin::Periodic);
+                if app.chat_widget.claude_quota_deadline().is_some() {
+                    app.chat_widget.request_claude_quota();
+                } else {
+                    app.refresh_rate_limits(backend.session_mut(), RateLimitRefreshOrigin::Periodic);
+                }
                 AppRunControl::Continue
             }
             () = async {

@@ -139,6 +139,17 @@ impl ChatWidget {
     }
 
     fn sync_status_surface_shared_state(&mut self, selections: &StatusSurfaceSelections) {
+        self.claude_quota.visible = selections.status_line_items.iter().any(|item| {
+            matches!(
+                item,
+                StatusLineItem::FiveHourLimit | StatusLineItem::WeeklyLimit
+            )
+        }) || selections.terminal_title_items.iter().any(|item| {
+            matches!(
+                item,
+                TerminalTitleItem::FiveHourLimit | TerminalTitleItem::WeeklyLimit
+            )
+        });
         if !selections.uses_git_branch() {
             self.status_line_branch = None;
             self.status_line_branch_pending = false;
@@ -807,16 +818,14 @@ impl ChatWidget {
             StatusLineItem::WeeklyLimit if self.on_openrouter() => self.openrouter_balance_value(),
             StatusLineItem::FiveHourLimit => {
                 let (window, is_secondary) = self
-                    .rate_limit_snapshots_by_limit_id
-                    .get("codex")
+                    .status_line_quota_snapshot()
                     .and_then(five_hour_status_window)?;
                 let label = limit_label_for_window(window.window_minutes, is_secondary);
                 self.status_line_limit_display(Some(window), &label)
             }
             StatusLineItem::WeeklyLimit => {
                 let (window, is_secondary) = self
-                    .rate_limit_snapshots_by_limit_id
-                    .get("codex")
+                    .status_line_quota_snapshot()
                     .and_then(weekly_status_window)?;
                 let label = limit_label_for_window(window.window_minutes, is_secondary);
                 self.status_line_limit_display(Some(window), &label)

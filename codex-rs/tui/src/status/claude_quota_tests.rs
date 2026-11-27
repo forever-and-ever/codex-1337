@@ -36,6 +36,7 @@ async fn status_snapshot_claude_subscription_quota() {
         .single()
         .expect("timestamp");
     let account = StatusAccountDisplay::ClaudeSubscription {
+        id: Some("claude".to_owned()),
         email: Some("claude@example.com".to_owned()),
     };
     let handle = new_status_output_with_rate_limits_handle(

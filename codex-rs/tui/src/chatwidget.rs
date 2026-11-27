@@ -605,7 +605,7 @@ pub(crate) struct ChatWidget {
     // Ordinary terminal scrollback cannot be reliably patched after insertion.
     // Publish each card only once its requested remote data has arrived.
     pending_status_outputs: Vec<StatusHistoryHandle>,
-    next_status_refresh_request_id: u64,
+    claude_quota: claude_quota::ClaudeQuota,
     pending_rate_limit_reset_request_id: Option<u64>,
     pending_rate_limit_reset_idempotency_key: Option<String>,
     rate_limit_reset_picker_request_id: Option<u64>,

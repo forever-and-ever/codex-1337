@@ -11,7 +11,7 @@ impl App {
         &mut self,
         app_server: &mut AppServerSession,
         request_id: u64,
-        account: Option<String>,
+        account: String,
     ) {
         if self.reconnect.offline {
             self.app_event_tx.send(AppEvent::ClaudeQuotaLoaded {
@@ -24,24 +24,26 @@ impl App {
         let rpc_request_id = app_server.next_request_id();
         let tx = self.app_event_tx.clone();
         tokio::spawn(async move {
-            let result = handle
-                .request_typed::<AccountQuotaReadResponse>(ClientRequest::AccountQuotaRead {
+            let read =
+                handle.request_typed::<AccountQuotaReadResponse>(ClientRequest::AccountQuotaRead {
                     request_id: rpc_request_id,
                     params: AccountQuotaReadParams {
                         provider: AccountProvider::ClaudeSubscription,
-                        account: account.clone(),
+                        account: Some(account.clone()),
                     },
-                })
-                .await
-                .map(|response| match account {
-                    Some(email) => response
-                        .accounts
-                        .into_iter()
-                        .find(|quota| quota.email.as_ref() == Some(&email)),
-                    None if response.accounts.len() == 1 => response.accounts.into_iter().next(),
-                    None => None,
-                })
-                .map_err(|error| error.to_string());
+                });
+            let result = match tokio::time::timeout(std::time::Duration::from_secs(15), read).await
+            {
+                Ok(result) => result
+                    .map(|response| {
+                        response
+                            .accounts
+                            .into_iter()
+                            .find(|quota| quota.id == account)
+                    })
+                    .map_err(|error| error.to_string()),
+                Err(_) => Err("Claude quota read timed out".to_owned()),
+            };
             tx.send(AppEvent::ClaudeQuotaLoaded { request_id, result });
         });
     }

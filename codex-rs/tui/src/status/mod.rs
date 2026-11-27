@@ -18,6 +18,7 @@ pub(crate) use account::StatusAccountDisplay;
 pub(crate) use card::StatusHistoryCell;
 pub(crate) use card::StatusHistoryHandle;
 pub(crate) use card::claude_quota_data;
+pub(crate) use card::claude_quota_snapshot;
 #[cfg(test)]
 pub(crate) use card::new_status_output;
 #[cfg(test)]

@@ -56,6 +56,8 @@ impl AppEventSender {
                     | AppEvent::BackgroundVoiceError { .. }
                     | AppEvent::SyncThreadGitBranch { .. }
                     | AppEvent::RefreshRateLimits { .. }
+                    | AppEvent::RefreshClaudeQuota { .. }
+                    | AppEvent::ClaudeQuotaLoaded { .. }
             )
         {
             return;

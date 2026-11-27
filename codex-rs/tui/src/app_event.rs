@@ -920,13 +920,13 @@ pub(crate) enum AppEvent {
         origin: RateLimitRefreshOrigin,
     },
 
-    /// Read the Claude subscription quota for a pending /status card.
+    /// Read one subscription's quota for the status surfaces.
     RefreshClaudeQuota {
         request_id: u64,
-        account: Option<String>,
+        account: String,
     },
 
-    /// Deliver a Claude subscription quota read to its /status card.
+    /// Deliver a Claude subscription quota read to the requesting widget.
     ClaudeQuotaLoaded {
         request_id: u64,
         result: Result<Option<codex_app_server_protocol::AccountQuota>, String>,

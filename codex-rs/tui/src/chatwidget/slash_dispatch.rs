@@ -619,9 +619,7 @@ impl ChatWidget {
                     return;
                 }
                 if self.should_prefetch_rate_limits() {
-                    let request_id = self.next_status_refresh_request_id;
-                    self.next_status_refresh_request_id =
-                        self.next_status_refresh_request_id.wrapping_add(1);
+                    let request_id = super::status_controls::next_status_request_id();
                     self.add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
                     self.app_event_tx.send(AppEvent::RefreshRateLimits {
                         origin: RateLimitRefreshOrigin::StatusCommand { request_id },

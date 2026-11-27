@@ -43,7 +43,6 @@ async fn status_command_waits_for_fresh_limits_before_printing() {
         }) => request_id,
         other => panic!("expected rate-limit refresh request, got {other:?}"),
     };
-    pretty_assertions::assert_eq!(request_id, 0);
     assert!(drain_insert_history(&mut rx).is_empty());
     chat.finish_status_rate_limit_refresh(request_id, vec![snapshot(/*percent*/ 20.0)]);
     let cells = drain_insert_history(&mut rx);
@@ -218,6 +217,72 @@ async fn status_command_overlapping_refreshes_update_matching_cells_only() {
     chat.finish_status_rate_limit_refresh(second_request_id, vec![snapshot(/*percent*/ 20.0)]);
     assert!(chat.refreshing_status_outputs.is_empty());
     assert_eq!(drain_insert_history(&mut rx).len(), 2);
+}
+
+#[tokio::test]
+async fn claude_quota_footer_follows_the_account_and_shares_the_status_read() {
+    use crate::app_server_session::SessionAccount;
+    use crate::bottom_pane::StatusLineItem::WeeklyLimit;
+    use crate::status::StatusAccountDisplay;
+    use codex_app_server_protocol::{AccountQuota, AccountQuotaWindow};
+
+    let (mut chat, mut rx, _ops) = Box::pin(make_chatwidget_manual(None)).await;
+    chat.config.model_provider_id =
+        codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID.into();
+    chat.local_settings.tui.status_line = Some(vec!["weekly-limit".into()]);
+    let account = |id: &str| SessionAccount {
+        display: Some(StatusAccountDisplay::ClaudeSubscription {
+            id: Some(id.into()),
+            email: None,
+        }),
+        ..Default::default()
+    };
+    chat.update_account_state(account("first"));
+    assert!(chat.claude_quota_deadline().is_some());
+    let first = chat.request_claude_quota().unwrap();
+    chat.update_account_state(account("second"));
+    let second = chat.request_claude_quota().unwrap();
+    chat.dispatch_command(SlashCommand::Status);
+    let reads: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::RefreshClaudeQuota {
+                request_id,
+                account,
+            } => Some((request_id, account)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reads,
+        [(first, "first".to_owned()), (second, "second".to_owned())]
+    );
+    let quota = |id: &str, remaining_percent| {
+        Ok(Some(AccountQuota {
+            id: id.into(),
+            email: None,
+            nickname: None,
+            five_hour: None,
+            seven_day: Some(AccountQuotaWindow {
+                remaining_percent,
+                resets_at: None,
+            }),
+            captured_at: Some(chrono::Utc::now().timestamp()),
+            retry_after_sec: 60,
+            error: None,
+        }))
+    };
+    chat.finish_status_claude_quota_refresh(first, &quota("first", 98.0));
+    assert_eq!(chat.status_line_value_for_item(WeeklyLimit), None);
+    chat.finish_status_claude_quota_refresh(second, &quota("second", 37.0));
+    assert_eq!(
+        chat.status_line_value_for_item(WeeklyLimit).as_deref(),
+        Some("weekly 37% left")
+    );
+    assert!(chat.refreshing_status_outputs.is_empty());
+    assert!(chat.claude_quota_deadline().unwrap() > std::time::Instant::now());
+    let retry = chat.request_claude_quota().unwrap();
+    chat.finish_status_claude_quota_refresh(retry, &Err("unavailable".into()));
+    assert_eq!(chat.status_line_value_for_item(WeeklyLimit), None);
 }
 
 #[tokio::test]

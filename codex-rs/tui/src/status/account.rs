@@ -7,6 +7,7 @@ pub(crate) enum StatusAccountDisplay {
     },
     ApiKey,
     ClaudeSubscription {
+        id: Option<String>,
         email: Option<String>,
     },
 }

@@ -147,7 +147,7 @@ impl ChatWidget {
             inherited_quota_provider: None,
             refreshing_status_outputs: Vec::new(),
             pending_status_outputs: Vec::new(),
-            next_status_refresh_request_id: 0,
+            claude_quota: Default::default(),
             pending_rate_limit_reset_request_id: None,
             pending_rate_limit_reset_idempotency_key: None,
             rate_limit_reset_picker_request_id: None,
