@@ -98,6 +98,7 @@ pub(super) async fn run_main_inner(
             std::process::exit(1);
         }
     };
+    let restored_target = retained_ssh_target(&codex_home, explicit_remote_endpoint.as_ref())?;
 
     // A bound socket at the default path may be an SSH forward. Keep a verified
     // endpoint so replacing the advertised alias cannot redirect local config.
@@ -232,6 +233,7 @@ pub(super) async fn run_main_inner(
         startup_draft::StartupDraftInitialScreen::SessionPicker
     } else if !cli.oss
         && explicit_remote_endpoint.is_none()
+        && restored_target.is_none()
         && (reuse_implicit_local_daemon || search_only_config_override)
         && launch_loader_overrides.packaged_defaults_path.is_none()
         && startup_preflight::should_delay_startup_composer_for_first_login(
@@ -254,13 +256,16 @@ pub(super) async fn run_main_inner(
     };
     // Local-daemon discovery does not change client config precedence. Resolve explicit
     // remote selection and the environment without opening a server connection.
-    let presentation_target = app_server_target_for_launch(
-        explicit_remote_endpoint.clone(),
-        explicit_local_daemon_socket.clone(),
-        reuse_implicit_local_daemon,
-        workload_identity_selected,
-        std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
-    )?;
+    let presentation_target = match &restored_target {
+        Some(target) => target.clone(),
+        None => app_server_target_for_launch(
+            explicit_remote_endpoint.clone(),
+            explicit_local_daemon_socket.clone(),
+            reuse_implicit_local_daemon,
+            workload_identity_selected,
+            std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
+        )?,
+    };
     let prepared_environment_manager =
         if should_load_configured_environments(&launch_loader_overrides, &presentation_target) {
             EnvironmentManager::prepare_from_codex_home(&codex_home).await
@@ -337,9 +342,18 @@ pub(super) async fn run_main_inner(
 
     let implicit_connection = explicit_remote_endpoint.is_none();
     let default_daemon = if implicit_connection && reuse_implicit_local_daemon {
-        startup_draft
-            .run_until(find_default_daemon_socket(&codex_home))
-            .await??
+        if restored_target.is_some() {
+            // The laptop's broker route survives its UI and can reconnect on demand.
+            // An unavailable local daemon must not replace that route with an
+            // embedded server, or block rejoining the SSH backend.
+            Some(codex_app_server_client::app_server_control_socket_path(
+                &codex_home,
+            )?)
+        } else {
+            startup_draft
+                .run_until(find_default_daemon_socket(&codex_home))
+                .await??
+        }
     } else {
         explicit_local_daemon_socket
     };
@@ -350,6 +364,20 @@ pub(super) async fn run_main_inner(
         workload_identity_selected,
         std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
     )?;
+    let base_app_server_target_on_reload = restored_target.and_then(|target| {
+        if target == app_server_target {
+            return None;
+        }
+        let mut base = std::mem::replace(&mut app_server_target, target);
+        if let AppServerTarget::LocalDaemon {
+            allow_embedded_fallback,
+            ..
+        } = &mut base
+        {
+            *allow_embedded_fallback = false;
+        }
+        Some(base)
+    });
     let remote_cwd_override = cli
         .cwd
         .clone()
@@ -949,6 +977,7 @@ pub(super) async fn run_main_inner(
         loader_overrides,
         strict_config,
         app_server_target,
+        base_app_server_target_on_reload,
         remote_cwd_override,
         config,
         manually_selected_oss_provider,
@@ -978,4 +1007,30 @@ pub(super) async fn run_main_inner(
     }
 
     app_result
+}
+
+fn retained_ssh_target(
+    codex_home: &Path,
+    launch_endpoint: Option<&RemoteAppServerEndpoint>,
+) -> std::io::Result<Option<AppServerTarget>> {
+    #[cfg(target_os = "linux")]
+    if let Some(alias) = reload::worker::active_ssh() {
+        let explicit = matches!(
+            launch_endpoint,
+            Some(RemoteAppServerEndpoint::Ssh { alias: launch }) if launch == alias
+        );
+        if !explicit && !crate::ssh_backends::user_ssh_aliases(codex_home)?.contains(alias) {
+            return Err(std::io::Error::other(format!(
+                "Cannot reload: SSH backend @{alias} is no longer configured"
+            )));
+        }
+        return Ok(Some(AppServerTarget::Remote {
+            endpoint: RemoteAppServerEndpoint::Ssh {
+                alias: alias.clone(),
+            },
+        }));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (codex_home, launch_endpoint);
+    Ok(None)
 }

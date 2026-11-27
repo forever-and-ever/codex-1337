@@ -28,11 +28,15 @@ impl App {
                 self.chat_widget.thread_id().or(self.primary_thread_id)
             }
         };
-        let resume_hint = resumable_thread(
-            thread_id,
-            self.chat_widget.thread_name(),
-            self.chat_widget.rollout_path().as_deref(),
-        );
+        let resume_hint = if self.app_server_target.uses_remote_workspace() {
+            None
+        } else {
+            resumable_thread(
+                thread_id,
+                self.chat_widget.thread_name(),
+                self.chat_widget.rollout_path().as_deref(),
+            )
+        };
         // An empty local task has an allocated ID/path, but no saved conversation.
         // Remote paths cannot be checked here; pending turns may still be persisting.
         let thread_id = thread_id.filter(|_| {
@@ -58,6 +62,9 @@ impl App {
                         }
                         RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                             format!("unix://{}", socket_path.display())
+                        }
+                        RemoteAppServerEndpoint::Ssh { alias } => {
+                            format!("ssh://{}", alias.as_str())
                         }
                     };
                     vec!["codex".to_string(), "--remote".to_string(), address]

@@ -148,7 +148,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         view.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
         view.handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         view.handle_paste("Keep this task draft!".into());
-        app.agents_overview.visible_thread_ids = view.thread_ids();
+        app.agents_overview.visible_threads = view.thread_keys();
         app.chat_widget.show_bottom_pane_view(Box::new(view));
         let draft = |app: &App| {
             app.agents_overview
@@ -313,7 +313,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 pinned_thread_ids: None,
             }),
         );
-        assert_eq!(app.agents_overview.visible_thread_ids.len(), 2);
+        assert_eq!(app.agents_overview.visible_thread_ids().len(), 2);
         let mut tui = crate::tui::test_support::make_test_tui()?;
         assert_eq!(draft(&app), "Keep this task draft!");
         if previous_thread.is_none() && !overview_initialized {
@@ -392,7 +392,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             Ok::<_, color_eyre::Report>(())
         })
         .await??;
-        assert!(app.agents_overview.visible_thread_ids.contains(&vanished));
+        assert!(app.agents_overview.visible_thread_ids().contains(&vanished));
 
         // Missing metadata alone does not evict a retained row; an archive notification does.
         app.handle_app_server_event(
@@ -409,10 +409,10 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
             .unwrap();
         if previous_thread.is_none() {
-            assert_eq!(app.agents_overview.visible_thread_ids[index], selected);
+            assert_eq!(app.agents_overview.visible_thread_ids()[index], selected);
         }
-        assert!(!app.agents_overview.visible_thread_ids.contains(&vanished));
-        assert!(app.agents_overview.visible_thread_ids.contains(&added));
+        assert!(!app.agents_overview.visible_thread_ids().contains(&vanished));
+        assert!(app.agents_overview.visible_thread_ids().contains(&added));
         assert_eq!(
             draft(&app),
             if previous_thread.is_some() {
@@ -462,7 +462,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 pinned_thread_ids: None,
             }),
         );
-        assert!(!app.agents_overview.visible_thread_ids.contains(&vanished));
+        assert!(!app.agents_overview.visible_thread_ids().contains(&vanished));
 
         let mut dispatched_user_turns = 0;
         let mut submission_history = String::new();

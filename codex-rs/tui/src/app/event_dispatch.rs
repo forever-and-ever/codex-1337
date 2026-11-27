@@ -35,6 +35,23 @@ impl App {
         let Some(event) = self.consume_local_shell_event(event, tui) else {
             return Ok(AppRunControl::Continue);
         };
+        let event = match event {
+            AppEvent::ScopedAgentsOverviewCommand {
+                backend,
+                command: super::agents_overview_backends::AgentsOverviewCommand::Stop(thread_id),
+            } if app_server.backend_id() != backend => {
+                self.stop_agents_overview_observer(super::agents_overview_backends::AgentsOverviewThread { backend, thread_id });
+                return Ok(AppRunControl::Continue);
+            }
+            AppEvent::ScopedAgentsOverviewCommand { backend, command } => {
+                if app_server.backend_id() != backend || self.reconnect.offline {
+                    self.add_agents_overview_error("Open the task on its host before changing it.".into());
+                    return Ok(AppRunControl::Continue);
+                }
+                command.event(None)
+            }
+            event => event,
+        };
         // Release the shortcut's input guard even when a fork is rejected below.
         if matches!(event, AppEvent::ForkCurrentSession { .. }) {
             self.chat_widget.fork_in_progress = false;
@@ -106,7 +123,12 @@ impl App {
                     | AppEvent::CancelTranscriptExport
                     | AppEvent::AgentsOverviewPinToggled { .. }
                     | AppEvent::OpenAgentsOverview
+                    | AppEvent::OpenBackendThread { .. }
                     | AppEvent::ShowMoreAgentsOverview
+                    | AppEvent::SearchAgentsOverview(..)
+                    | AppEvent::RefreshAgentsOverviewObserver(_)
+                    | AppEvent::AgentsOverviewInventoryLoaded { .. }
+                    | AppEvent::AgentsOverviewInventoryStopped { .. }
                     | AppEvent::AgentsOverviewThreadsLoaded { .. }
                     | AppEvent::AgentsOverviewUsageLoaded { .. }
                     | AppEvent::AppendMessageHistoryEntry { .. }
@@ -225,6 +247,9 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         match event {
+            AppEvent::OpenBackendThread { backend, thread_id } => {
+                self.request_backend_thread(backend, thread_id);
+            }
             AppEvent::DirectoryChangeAdmitted { thread_id, cwd, generation } => {
                 if self.navigation_generation() == generation
                     && self.current_displayed_thread_id() == Some(thread_id)
@@ -1550,34 +1575,28 @@ impl App {
                 self.skill_load_warnings.startup_complete = true;
             }
             AppEvent::StartFileSearch(query) => {
-                app_server.task_search.cancel();
-                self.file_search.on_user_query(query.clone());
-                if let Some(thread_id) = self.active_thread_id
-                    && app_server.task_tools_available(thread_id)
-                    && self.config.features.enabled(Feature::MentionsV2)
+                self.start_mention_search(app_server, query).await;
+            }
+            AppEvent::RemoteFileSearchResult {
+                backend,
+                thread_id,
+                generation,
+                query,
+                matches,
+            } => {
+                if app_server.uses_remote_workspace()
+                    && !self.reconnect.offline
+                    && app_server.backend_id() == backend
+                    && self.active_thread_id == Some(thread_id)
+                    && self.file_search.accept_remote_result(generation)
                 {
-                    let cwd = self
-                        .thread_cwd(thread_id)
-                        .await
-                        .map(|cwd| cwd.to_path_buf())
-                        .or_else(|| {
-                            app_server
-                                .remote_cwd_override()
-                                .map(std::path::Path::to_path_buf)
-                        })
-                        .unwrap_or_else(|| self.config.cwd.to_path_buf());
-                    let handle = app_server.request_handle();
-                    app_server.task_search.spawn(
-                        handle,
-                        query,
-                        thread_id,
-                        cwd,
-                        self.app_event_tx.clone(),
-                    );
+                    self.chat_widget.apply_file_search_result(query, matches);
                 }
             }
             AppEvent::FileSearchResult { query, matches } => {
-                self.chat_widget.apply_file_search_result(query, matches);
+                if !app_server.uses_remote_workspace() {
+                    self.chat_widget.apply_file_search_result(query, matches);
+                }
             }
             AppEvent::TaskSearchResult {
                 thread_id,
@@ -2697,7 +2716,22 @@ impl App {
                     self.apply_agents_overview_search_page(id, rows, cursor, ok);
                 }
             }
-            AppEvent::ShowMoreAgentsOverview => self.show_more_agents_overview(app_server),
+            AppEvent::ShowMoreAgentsOverview => {
+                self.more_agents_overview_observers();
+                if self.reconnect.offline || !self.agents_overview.discovery.has_more() {
+                    self.agents_overview.view_state.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner).loading = false;
+                    self.repaint_agents_overview();
+                } else {
+                    self.show_more_agents_overview(app_server);
+                }
+            }
+            AppEvent::RefreshAgentsOverviewObserver(backend) => self.refresh_agents_overview_observer(backend),
+            AppEvent::AgentsOverviewInventoryStopped { key, result } => self.finish_agents_overview_observer_stop(key, result),
+            AppEvent::AgentsOverviewInventoryLoaded { backend, page, request, reset, result } => {
+                self.apply_agents_overview_inventory(backend, page, request, reset, result);
+            }
+            AppEvent::ScopedAgentsOverviewCommand { .. } => unreachable!("dashboard command is normalized before dispatch"),
             AppEvent::RefreshViewedThread { backend_id, thread_id, revision } => {
                 if app_server.backend_id() == backend_id {
                     app_server.frozen_receipt.take_if(|(id, rev)| *id == thread_id && *rev == revision);

@@ -520,7 +520,12 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
                         "activePermissionProfile": if pending { Some(json!({"id": "server-only"})) } else { None },
                         "reasoningEffort": null}})
                 }
-                "thread/read" => json!({"result": {"thread": thread(primary)}}),
+                "thread/read" => {
+                    let requested = ThreadId::from_string(id.expect("thread/read requested an ID"))
+                        .expect("thread/read requested a valid ID");
+                    assert!(requested == primary || requested == displayed);
+                    json!({"result": {"thread": thread(requested)}})
+                }
                 "turn/start" => {
                     let params = request.params.as_ref().unwrap();
                     assert_eq!(params["permissions"], serde_json::Value::Null);
@@ -653,7 +658,7 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
 
 #[tokio::test]
 async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result<()> {
-    for delay in [15, 150] {
+    for (delay, ssh_outage) in [(15, false), (150, false), (15, true)] {
         let (mut app, mut events, _) = make_test_app_with_channels().await;
         app.config.model = Some("gpt-test".into());
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -703,18 +708,51 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
             .await
         });
         let start = tokio::time::Instant::now();
-        let result = reconnect(
-            crate::backend_id::BackendId::new(),
-            AppServerTarget::Remote {
-                endpoint: endpoint.clone(),
-            },
-            app.config.clone(),
-            app.local_settings.clone(),
-            Some(id),
-            /*remote_cwd*/ None,
-            ReconnectPresentation::Conversation,
-        )
-        .await;
+        let socket = AppServerTarget::Remote {
+            endpoint: endpoint.clone(),
+        };
+        let backend = crate::backend_id::BackendId::new();
+        let result = if ssh_outage {
+            tokio::time::pause();
+            let reachable_at = tokio::time::Instant::now() + Duration::from_secs(160);
+            super::super::reconnect::reconnect_with(
+                backend,
+                AppServerTarget::Remote {
+                    endpoint: crate::resolve_remote_addr("ssh://fake-home")?,
+                },
+                app.config.clone(),
+                app.local_settings.clone(),
+                Some(id),
+                /*remote_cwd*/ None,
+                ReconnectPresentation::Conversation,
+                |_| {
+                    let socket = socket.clone();
+                    Box::pin(async move {
+                        if tokio::time::Instant::now() < reachable_at {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::ConnectionRefused,
+                                "synthetic laptop outage",
+                            )
+                            .into());
+                        }
+                        tokio::time::resume();
+                        crate::app_server_connection::connect(&socket).await
+                    })
+                },
+            )
+            .await
+        } else {
+            reconnect(
+                backend,
+                socket,
+                app.config.clone(),
+                app.local_settings.clone(),
+                Some(id),
+                /*remote_cwd*/ None,
+                ReconnectPresentation::Conversation,
+            )
+            .await
+        };
         let elapsed = start.elapsed().as_secs();
         if delay == 15 {
             app.app_server_target = AppServerTarget::Remote { endpoint };
@@ -791,7 +829,11 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
             );
             assert!(app.active_thread_rx.is_some());
             session.shutdown().await?;
-            assert!((15..120).contains(&elapsed), "{elapsed}");
+            if ssh_outage {
+                assert!(elapsed >= 160 + delay, "{elapsed}");
+            } else {
+                assert!((15..120).contains(&elapsed), "{elapsed}");
+            }
             let methods = server.await??;
             assert_eq!(
                 methods

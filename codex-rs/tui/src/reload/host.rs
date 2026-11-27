@@ -14,6 +14,7 @@ use super::terminal::RealTerminal;
 use super::worker_process;
 use super::worker_process::Launch;
 use super::worker_process::Worker;
+use codex_app_server_client::SshAlias;
 use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
@@ -26,20 +27,24 @@ const RESTARTING: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HRestarting...";
 const FAILED: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HUI reload failed. Drafts are retained.\r\nR: retry update   B: previous UI   Ctrl+C: exit";
 const CONFIRM_EXIT: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HExit and discard retained input? Y / N";
 
-pub(super) async fn run() -> io::Result<i32> {
+pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
     // The proxy has the same authority as the shared app server. Keep both
-    // sockets inside its existing sandbox-masked namespace, never ordinary /tmp.
+    // the sockets inside its existing sandbox-masked namespace, never ordinary /tmp.
+    let codex_home = codex_utils_home_dir::find_codex_home()?.to_path_buf();
     let directory = tempfile::Builder::new()
         .prefix("ui-")
         .tempdir_in(codex_uds::prepare_shared_daemon_socket_directory()?)?;
     let (control_tx, control_rx) = mpsc::channel(/*buffer*/ 16);
     let (broker_tx, broker_rx) = mpsc::channel(/*buffer*/ 256);
     let control_socket = tokio::net::UnixListener::bind(directory.path().join("control.sock"))?;
-    let server_socket = tokio::net::UnixListener::bind(directory.path().join("server.sock"))?;
     let control_listener = tokio::spawn(control::listen(control_socket, control_tx));
-    let commands = broker_tx.clone();
-    let broker_listener = tokio::spawn(broker::listen(server_socket, commands));
-    let broker_task = tokio::spawn(broker::run(broker_rx));
+    let broker_task = tokio::spawn(broker::route(
+        directory.path().to_owned(),
+        codex_home,
+        explicit_ssh,
+        broker_rx,
+    ));
+    let _services = Services([control_listener.abort_handle(), broker_task.abort_handle()]);
     let host = Host {
         directory: directory.path().to_owned(),
         previous: std::env::current_exe()?,
@@ -57,11 +62,6 @@ pub(super) async fn run() -> io::Result<i32> {
         slots: std::sync::Arc::default(),
         reaper: worker_process::Reaper::new()?,
     };
-    let _services = Services([
-        control_listener.abort_handle(),
-        broker_listener.abort_handle(),
-        broker_task.abort_handle(),
-    ]);
     let (finished, result) = oneshot::channel();
     std::thread::Builder::new()
         .name("ui-supervisor".into())
@@ -80,10 +80,15 @@ pub(super) async fn run() -> io::Result<i32> {
             };
             let _ = finished.send(result);
         })?;
-    result.await.map_err(io::Error::other)?
+    let result = result.await.map_err(io::Error::other);
+    control_listener.abort();
+    // supervise owned the last Connect sender. Leaving its SIGTERM or normal
+    // exit path closes the broker, whose route shutdowns run concurrently.
+    broker_task.await.map_err(io::Error::other)?;
+    result?
 }
 
-struct Services([tokio::task::AbortHandle; 3]);
+struct Services([tokio::task::AbortHandle; 2]);
 
 impl Drop for Services {
     fn drop(&mut self) {
@@ -96,7 +101,7 @@ impl Drop for Services {
 async fn supervise(
     mut host: Host,
     mut control_rx: mpsc::Receiver<control::Received>,
-    broker_tx: mpsc::Sender<broker::Command>,
+    broker_tx: mpsc::Sender<broker::Connect>,
 ) -> io::Result<i32> {
     let (launched, mut launches) = mpsc::channel(/*buffer*/ 2);
     let terminal = RealTerminal::new()?;
@@ -218,6 +223,7 @@ async fn supervise(
                             control::Response::State(Some(control::StatePayload::Handoff(control::State {
                                 checkpoint: host.checkpoint.clone().unwrap_or(serde_json::Value::Null),
                                 rejected_candidate: host.rejected_candidate.clone(),
+                                ssh_broker: true,
                             })))
                         } else {
                             control::Response::State(host.checkpoint.clone().map(control::StatePayload::Legacy))
@@ -225,16 +231,14 @@ async fn supervise(
                     }
                     control::Request::Hello { .. } => control::Response::Error("Incompatible UI reload protocol".into()),
                     control::Request::Connect(endpoint) => {
-                        let commands = broker_tx.clone();
-                        tokio::spawn(async move {
-                            let (tx, rx) = oneshot::channel();
-                            let _ = commands.send(broker::Command::Connect(endpoint.into(), tx)).await;
-                            let response = match rx.await {
-                                Ok(Ok(())) => control::Response::Ok,
-                                _ => control::Response::Error("Unable to connect to app server".into()),
-                            };
-                            let _ = reply.send(response);
-                        });
+                        if let Err(error) = broker_tx.try_send(broker::Connect {
+                            endpoint: endpoint.into(),
+                            reply,
+                        }) {
+                            let _ = error.into_inner().reply.send(control::Response::Error(
+                                "App-server broker unavailable".into(),
+                            ));
+                        }
                         continue;
                     }
                     control::Request::Reload(checkpoint) if host.reload.idle() => {

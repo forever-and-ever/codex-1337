@@ -150,12 +150,22 @@ impl AgentsOverviewDiscovery {
         handle: &AppServerRequestHandle,
         limit: usize,
     ) -> (Vec<(Thread, bool)>, bool) {
+        self.next_batch_filtered(handle, limit, None).await
+    }
+
+    pub(super) async fn next_batch_filtered(
+        &mut self,
+        handle: &AppServerRequestHandle,
+        limit: usize,
+        query: Option<&str>,
+    ) -> (Vec<(Thread, bool)>, bool) {
         let [interactive, other] = &mut self.sources;
         let (left, right) = tokio::join!(
-            interactive.fill(handle, Vec::new()),
+            interactive.fill(handle, Vec::new(), query),
             other.fill(
                 handle,
-                vec![ThreadSourceKind::Exec, ThreadSourceKind::AppServer]
+                vec![ThreadSourceKind::Exec, ThreadSourceKind::AppServer],
+                query,
             ),
         );
         let mut rows = Vec::new();
@@ -188,6 +198,7 @@ impl SourcePage {
         &mut self,
         handle: &AppServerRequestHandle,
         source_kinds: Vec<ThreadSourceKind>,
+        query: Option<&str>,
     ) -> bool {
         if self.exhausted || self.rows.len() >= PAGE_SIZE as usize {
             return true;
@@ -216,7 +227,7 @@ impl SourcePage {
                         ancestor_thread_id: None,
                         cwd: None,
                         use_state_db_only: true,
-                        search_term: None,
+                        search_term: query.map(str::to_owned),
                     },
                 })
                 .await;
@@ -284,13 +295,19 @@ impl App {
         id: Uuid,
         limit: usize,
     ) {
-        let shared = &self.agents_overview.view_state;
+        let shared = std::sync::Arc::clone(&self.agents_overview.view_state);
         let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let query = state.search.to_lowercase();
+        let search_input = state.search.clone();
+        let query = search_input.to_lowercase();
         let Some(search) = state.history.as_mut().filter(|search| search.id == id) else {
             return;
         };
+        self.search_agents_overview_observers(id, &search_input, limit);
         let first = self.agents_overview.search_id != id;
+        if self.reconnect.offline || (!first && (search.failed || !search.cursor.has_more())) {
+            search.loading = false;
+            return;
+        }
         let mut cursor = std::mem::take(&mut search.cursor);
         if first {
             self.agents_overview.search_matches.clear();

@@ -8,6 +8,9 @@ pub(super) mod command_center;
 #[path = "agents_overview_grouping.rs"]
 mod grouping;
 
+use super::agents_overview_backends::AgentsOverviewCommand;
+use super::agents_overview_backends::AgentsOverviewThread;
+use crate::backend_id::BackendId;
 pub(super) use codex_config::types::AgentsOverviewGrouping;
 use grouping::model_name;
 
@@ -98,12 +101,22 @@ impl AgentsOverviewGroup {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum StopAvailability {
+    Unavailable,
+    Ready,
+    Pending,
+}
+
 #[derive(Clone)]
 pub(super) struct AgentsOverviewRow {
     pub(super) search_id: Option<uuid::Uuid>,
     pub(super) details: AgentsOverviewDetails,
     pub(super) thread: Thread,
-    pub(super) thread_id: ThreadId,
+    pub(super) key: AgentsOverviewThread,
+    pub(super) badge: Option<String>,
+    pub(super) stale: bool,
+    pub(super) stop: StopAvailability,
     pub(super) group: AgentsOverviewGroup,
     pub(super) is_current: bool,
     pub(super) unread: bool,
@@ -117,15 +130,15 @@ fn display_title(thread: &Thread) -> &str {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct AgentsOverviewProjectGroup {
-    key: (PathBuf, PathBuf),
+    key: (PathBuf, BackendId),
     heading: PathBuf,
 }
 
 impl AgentsOverviewProjectGroup {
-    fn for_thread(thread: &Thread) -> Self {
+    fn for_row(row: &AgentsOverviewRow) -> Self {
         Self {
-            key: (thread.cwd.to_path_buf(), PathBuf::new()),
-            heading: thread.cwd.to_path_buf(),
+            key: (row.thread.cwd.to_path_buf(), row.key.backend),
+            heading: row.thread.cwd.to_path_buf(),
         }
     }
 }
@@ -148,10 +161,12 @@ pub(super) struct AgentsOverviewViewState {
     pub(super) server_version_notice: Option<String>,
     pub(super) search: String,
     pub(super) history: Option<HistorySearch>,
-    browse_selection: Option<ThreadId>,
+    browse_selection: Option<AgentsOverviewThread>,
     searching: bool,
     pub(super) grouping: AgentsOverviewGrouping,
-    pub(super) rename_target: Option<ThreadId>,
+    pub(super) rename_target: Option<AgentsOverviewThread>,
+    pub(super) combined: bool,
+    pub(super) opening: Option<AgentsOverviewThread>,
     // The picker can finish this retained view when it selects the already active session.
     pub(super) completion: Option<ViewCompletion>,
 }
@@ -168,26 +183,44 @@ impl AgentsOverviewViewState {
     }
 
     pub(super) fn restart_history_search(&mut self) {
-        self.history =
-            (!self.search.is_empty() && self.connection_notice.is_none()).then(|| HistorySearch {
+        self.history = (!self.search.is_empty()
+            && (self.connection_notice.is_none() || self.combined))
+            .then(|| HistorySearch {
                 id: uuid::Uuid::new_v4(),
                 target: self.history.as_ref().map_or(10, |search| search.target),
                 ..Default::default()
             });
     }
 
+    pub(super) fn reset_backend(&mut self) {
+        self.input.set_text_clearing_elements("");
+        self.rename_target = None;
+        self.history = None;
+        self.search.clear();
+        self.searching = false;
+        self.connection_notice = None;
+        self.opening = None;
+        self.loading = false;
+        self.refresh_failed = false;
+        self.has_more = false;
+        self.removal = None;
+        self.server_version_notice = None;
+    }
+
     fn includes_row(&self, row: &AgentsOverviewRow) -> bool {
         row.search_id.is_none()
             || row.search_id == self.history.as_ref().map(|search| search.id)
-            || self.rename_target == Some(row.thread_id)
+            || self.rename_target == Some(row.key)
     }
 
     fn more_available(&self) -> bool {
-        self.history
-            .as_ref()
-            .map_or(self.has_more && !self.searching, |search| {
-                search.cursor.has_more()
-            })
+        self.connection_notice.is_none()
+            && self
+                .history
+                .as_ref()
+                .map_or(self.has_more && !self.searching, |search| {
+                    search.cursor.has_more()
+                })
     }
 
     pub(super) fn editing_metadata(&self) -> bool {
@@ -202,6 +235,10 @@ pub(super) struct AgentsOverviewView {
     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
+    pub(super) active_backend: Option<BackendId>,
+    pub(super) combined: bool,
+    pub(super) observer_status: Vec<String>,
+    pub(super) observers_more: bool,
     selected: usize,
     state: Arc<Mutex<AgentsOverviewViewState>>,
     app_event_tx: AppEventSender,
@@ -214,7 +251,8 @@ pub(super) struct AgentsOverviewView {
 impl AgentsOverviewView {
     pub(super) fn new(
         rows: Vec<AgentsOverviewRow>,
-        selected_thread_id: Option<ThreadId>,
+        selection: Option<AgentsOverviewThread>,
+        observers_more: bool,
         use_theme_colors: bool,
         app_event_tx: AppEventSender,
         keymap: RuntimeKeymap,
@@ -224,15 +262,13 @@ impl AgentsOverviewView {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .rename_target
-            .and_then(|thread_id| rows.iter().position(|row| row.thread_id == thread_id))
-            .or_else(|| {
-                selected_thread_id.and_then(|id| rows.iter().position(|row| row.thread_id == id))
-            })
+            .and_then(|key| rows.iter().position(|row| row.key == key))
+            .or_else(|| selection.and_then(|key| rows.iter().position(|row| row.key == key)))
             .or_else(|| rows.iter().position(|row| row.is_current))
             .unwrap_or(0);
         let project_groups = rows
             .iter()
-            .map(|row| AgentsOverviewProjectGroup::for_thread(&row.thread))
+            .map(AgentsOverviewProjectGroup::for_row)
             .collect();
         let center_shortcut_keys = crate::keymap::keymap_action_ids()
             .filter(|action| matches!(action.context, KeymapContext::List | KeymapContext::Agents))
@@ -273,6 +309,10 @@ impl AgentsOverviewView {
             pinned_thread_ranks: None,
             pin_action_pending: false,
             can_return_to_chat: false,
+            active_backend: None,
+            combined: false,
+            observer_status: Vec::new(),
+            observers_more,
             selected,
             state,
             app_event_tx,
@@ -280,7 +320,7 @@ impl AgentsOverviewView {
             agents_keymap: keymap.agents,
             center_shortcut_keys,
         };
-        if selected_thread_id.is_none() && view.state().show_more_selected {
+        if selection.is_none() && view.state().show_more_selected {
             view.selected = usize::MAX;
         }
         view.state().completion = None;
@@ -288,21 +328,27 @@ impl AgentsOverviewView {
         view
     }
 
+    pub(super) fn thread_keys(&self) -> Vec<AgentsOverviewThread> {
+        self.rows.iter().map(|row| row.key).collect()
+    }
+
+    #[cfg(test)]
     pub(super) fn thread_ids(&self) -> Vec<ThreadId> {
-        self.rows.iter().map(|row| row.thread_id).collect()
+        self.rows.iter().map(|row| row.key.thread_id).collect()
     }
 
     pub(super) fn selection_after_removal(
         &self,
+        owner: BackendId,
         removed: &std::collections::HashSet<ThreadId>,
-    ) -> Option<ThreadId> {
+    ) -> Option<AgentsOverviewThread> {
         let visible = self.visible_indices();
         let position = visible.iter().position(|index| *index == self.selected)?;
         visible[position..]
             .iter()
             .chain(visible[..position].iter().rev())
-            .map(|index| self.rows[*index].thread_id)
-            .find(|id| !removed.contains(id))
+            .map(|index| self.rows[*index].key)
+            .find(|key| key.backend != owner || !removed.contains(&key.thread_id))
     }
 
     fn title_style(&self, thread_id: ThreadId) -> Style {
@@ -323,11 +369,38 @@ impl AgentsOverviewView {
             .filter(|_| self.visible_indices().contains(&self.selected))
     }
 
+    fn owns_row(&self, row: &AgentsOverviewRow) -> bool {
+        self.active_backend
+            .is_none_or(|backend| backend == row.key.backend)
+    }
+
+    fn manageable_row(&self) -> Option<&AgentsOverviewRow> {
+        self.selected_row().filter(|row| {
+            let state = self.state();
+            self.owns_row(row)
+                && !row.stale
+                && state.connection_notice.is_none()
+                && state.opening.is_none()
+        })
+    }
+
+    fn can_stop_row(&self, row: &AgentsOverviewRow, state: &AgentsOverviewViewState) -> bool {
+        row.stop == StopAvailability::Ready
+            && state.opening.is_none()
+            && state.removal.is_none()
+            && (!self.owns_row(row) || state.connection_notice.is_none())
+    }
+
+    fn send_command(&self, command: AgentsOverviewCommand) {
+        let backend = self.active_backend.filter(|_| self.combined);
+        self.app_event_tx.send(command.event(backend));
+    }
+
     fn can_toggle_selected_pin(&self) -> bool {
         !self.pin_action_pending
             && self.pinned_thread_ranks.is_some()
             && self
-                .selected_row()
+                .manageable_row()
                 .is_some_and(|row| supports_shared_pinning(&row.thread.source))
     }
 
@@ -357,7 +430,7 @@ impl AgentsOverviewView {
         }
         let visible = self.visible_indices().len();
         let mut state = self.state();
-        if state.more_available()
+        if (state.more_available() || self.observers_more)
             && let Some(search) = &mut state.history
             && !search.loading
         {
@@ -365,7 +438,7 @@ impl AgentsOverviewView {
                 search.target = visible + additional;
                 search.failed = false;
             }
-            if search.failed || visible >= search.target {
+            if (search.failed && !self.observers_more) || visible >= search.target {
                 return;
             }
             search.loading = true;
@@ -381,7 +454,7 @@ impl AgentsOverviewView {
             self.load_search_matches(/*additional*/ 10);
             return;
         }
-        if self.selected == usize::MAX && self.state().has_more {
+        if self.selected == usize::MAX && (self.state().has_more || self.observers_more) {
             if !self.state().loading {
                 self.state().loading = true;
                 self.app_event_tx.send(AppEvent::ShowMoreAgentsOverview);
@@ -390,12 +463,11 @@ impl AgentsOverviewView {
         }
         let input = self.state().input.text().to_owned();
         if self.state().rename_target.is_some() && !input.trim().is_empty() {
-            if let Some(row) = self.selected_row() {
-                self.app_event_tx
-                    .send(AppEvent::RenameAgentsOverviewThread {
-                        thread_id: row.thread_id,
-                        name: input.trim().to_string(),
-                    });
+            if let Some(row) = self.manageable_row() {
+                self.send_command(AgentsOverviewCommand::Rename(
+                    row.key.thread_id,
+                    input.trim().to_owned(),
+                ));
             }
             self.state().rename_target = None;
             self.state().input.set_text_clearing_elements("");
@@ -404,10 +476,26 @@ impl AgentsOverviewView {
             .selected_row()
             .filter(|_| self.state().rename_target.is_none())
         {
-            self.app_event_tx
-                .send(AppEvent::SelectAgentsOverviewThread {
-                    thread_id: row.thread_id,
+            let state = self.state();
+            if row.stale
+                || row.stop == StopAvailability::Pending
+                || state.opening.is_some()
+                || (self.owns_row(row) && state.connection_notice.is_some())
+            {
+                return;
+            }
+            drop(state);
+            if self.combined {
+                self.app_event_tx.send(AppEvent::OpenBackendThread {
+                    backend: row.key.backend,
+                    thread_id: row.key.thread_id,
                 });
+            } else {
+                self.app_event_tx
+                    .send(AppEvent::SelectAgentsOverviewThread {
+                        thread_id: row.key.thread_id,
+                    });
+            }
             if self.state().searching {
                 let mut state = self.state();
                 state.history = None;
@@ -479,7 +567,7 @@ impl AgentsOverviewView {
             crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
                 Line::from(Span::styled(
                     display_title(&row.thread).to_owned(),
-                    self.title_style(row.thread_id).bold(),
+                    self.title_style(row.key.thread_id).bold(),
                 )),
                 width,
             ),
@@ -536,7 +624,7 @@ impl AgentsOverviewView {
         let details_start = prompt_start;
         let mut lines = wrap(plain_hyperlink_lines(lines));
         lines.extend(prompt);
-        if self.state().connection_notice.is_none() {
+        if !row.stale && (self.combined || self.state().connection_notice.is_none()) {
             let mut details = plain_hyperlink_lines(row.details.lines.clone());
             if let Some((message, cwd)) = &row.details.last_message {
                 details.extend(plain_hyperlink_lines(vec![
@@ -621,7 +709,7 @@ impl BottomPaneView for AgentsOverviewView {
             drop(state);
             if let Some(selected) = restore {
                 self.selected = selected
-                    .and_then(|id| self.rows.iter().position(|row| row.thread_id == id))
+                    .and_then(|key| self.rows.iter().position(|row| row.key == key))
                     .unwrap_or(usize::MAX);
                 self.state().show_more_selected = self.selected == usize::MAX;
             }
@@ -695,16 +783,18 @@ impl BottomPaneView for AgentsOverviewView {
                     drop(state);
                     self.on_ctrl_c();
                 } else {
-                    state.browse_selection = self.rows.get(self.selected).map(|row| row.thread_id);
+                    state.browse_selection = self.rows.get(self.selected).map(|row| row.key);
                     state.searching = true;
                 }
             }
             return;
         }
 
-        if (self.state().connection_notice.is_some() || self.state().removal.is_some())
-            && self.keymap.action_for(key) != Some(ListAction::Cancel)
-        {
+        let browse_only = {
+            let state = self.state();
+            (state.connection_notice.is_some() && !self.combined) || state.removal.is_some()
+        };
+        if browse_only && self.keymap.action_for(key) != Some(ListAction::Cancel) {
             match self.keymap.action_for(key) {
                 Some(ListAction::MoveUp) => self.move_selection(/*forward*/ false),
                 Some(ListAction::MoveDown) => self.move_selection(/*forward*/ true),
@@ -723,7 +813,9 @@ impl BottomPaneView for AgentsOverviewView {
         }
 
         if self.agents_keymap.resume.is_pressed(key) {
-            self.app_event_tx.send(AppEvent::OpenResumePicker);
+            if self.selected_row().is_none() || self.manageable_row().is_some() {
+                self.app_event_tx.send(AppEvent::OpenResumePicker);
+            }
             return;
         }
         if self.agents_keymap.toggle_grouping.is_pressed(key) {
@@ -739,34 +831,32 @@ impl BottomPaneView for AgentsOverviewView {
         }
         if self.agents_keymap.toggle_pin.is_pressed(key) {
             if self.can_toggle_selected_pin()
-                && let (Some(ranks), Some(row)) = (&self.pinned_thread_ranks, self.selected_row())
+                && let (Some(ranks), Some(row)) = (&self.pinned_thread_ranks, self.manageable_row())
             {
-                let thread_id = row.thread_id;
+                let thread_id = row.key.thread_id;
                 let pinned = !ranks.contains_key(&thread_id);
                 self.pin_action_pending = true;
-                self.app_event_tx
-                    .send(AppEvent::ToggleAgentsOverviewPin { thread_id, pinned });
+                self.send_command(AgentsOverviewCommand::Pin(thread_id, pinned));
             }
             return;
         }
         if self.agents_keymap.new_task.is_pressed(key) {
-            self.app_event_tx.send(AppEvent::NewAgentsOverviewSession {
-                cwd: self
-                    .selected_row()
-                    .and_then(|row| row.thread.cwd.to_inferred_abs_path()),
-            });
+            if self.selected_row().is_none() || self.manageable_row().is_some() {
+                let cwd = self
+                    .manageable_row()
+                    .and_then(|row| row.thread.cwd.to_inferred_abs_path());
+                self.send_command(AgentsOverviewCommand::New(cwd));
+            }
             return;
         }
         if self.agents_keymap.fork.is_pressed(key) {
-            if let Some(row) = self.selected_row() {
-                self.app_event_tx.send(AppEvent::ForkAgentsOverviewThread {
-                    thread_id: row.thread_id,
-                });
+            if let Some(row) = self.manageable_row() {
+                self.send_command(AgentsOverviewCommand::Fork(row.key.thread_id));
             }
             return;
         }
         if self.agents_keymap.rename.is_pressed(key) {
-            if let Some(row) = self.selected_row() {
+            if let Some(row) = self.manageable_row() {
                 let mut state = self.state();
                 if state.rename_target.is_none() {
                     state.set_rename_input(
@@ -776,7 +866,7 @@ impl BottomPaneView for AgentsOverviewView {
                     state.history = None;
                     state.search.clear();
                     state.searching = false;
-                    state.rename_target = Some(row.thread_id);
+                    state.rename_target = Some(row.key);
                 }
             }
             return;
@@ -786,31 +876,26 @@ impl BottomPaneView for AgentsOverviewView {
             (&self.agents_keymap.delete, AgentsOverviewAction::Delete),
         ] {
             if bindings.is_pressed(key) {
-                if let Some(row) = self.selected_row() {
-                    self.app_event_tx
-                        .send(AppEvent::ConfirmAgentsOverviewAction {
-                            thread_id: row.thread_id,
-                            action,
-                        });
+                if let Some(row) = self.manageable_row() {
+                    self.send_command(AgentsOverviewCommand::Confirm(row.key.thread_id, action));
                 }
                 return;
             }
         }
         if self.agents_keymap.hide.is_pressed(key) {
-            if let Some(row) = self.selected_row() {
-                let thread_id = row.thread_id;
-                self.app_event_tx
-                    .send(AppEvent::HideAgentsOverviewThread { thread_id });
+            if let Some(row) = self.manageable_row() {
+                let thread_id = row.key.thread_id;
+                self.send_command(AgentsOverviewCommand::Hide(thread_id));
             }
             return;
         }
         if self.agents_keymap.stop.is_pressed(key) {
             if let Some(row) = self.selected_row()
-                && matches!(row.thread.status, ThreadStatus::Active { .. })
+                && self.can_stop_row(row, &self.state())
             {
-                self.app_event_tx.send(AppEvent::StopAgentsOverviewThread {
-                    thread_id: row.thread_id,
-                });
+                let backend = self.combined.then_some(row.key.backend);
+                self.app_event_tx
+                    .send(AgentsOverviewCommand::Stop(row.key.thread_id).event(backend));
             }
             return;
         }

@@ -2,6 +2,7 @@
 
 use codex_app_server_client::RemoteAppServerEndpoint;
 use codex_app_server_client::RemoteAuthToken;
+use codex_app_server_client::SshAlias;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use serde::Serialize;
@@ -9,6 +10,7 @@ use serde_json::Value;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
@@ -17,11 +19,14 @@ use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+pub(super) const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 22);
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) enum Endpoint {
     Unix(AbsolutePathBuf),
     WebSocket { url: String, token: Option<String> },
+    Ssh { alias: SshAlias },
 }
 
 impl From<RemoteAppServerEndpoint> for Endpoint {
@@ -37,6 +42,7 @@ impl From<RemoteAppServerEndpoint> for Endpoint {
                 // the original endpoint, including any CLI provenance.
                 token: auth_token.map(|token| token.as_str().to_owned()),
             },
+            RemoteAppServerEndpoint::Ssh { alias } => Self::Ssh { alias },
         }
     }
 }
@@ -52,6 +58,7 @@ impl From<Endpoint> for RemoteAppServerEndpoint {
                 websocket_url,
                 auth_token: auth_token.map(RemoteAuthToken::from_secret),
             },
+            Endpoint::Ssh { alias } => Self::Ssh { alias },
         }
     }
 }
@@ -79,12 +86,18 @@ impl Request {
     pub(super) fn supervisor_owns_wait(&self) -> bool {
         matches!(self, Self::Reload(_) | Self::Suspend)
     }
+
+    pub(super) fn is_ssh_connect(&self) -> bool {
+        matches!(self, Self::Connect(Endpoint::Ssh { .. }))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct State {
     pub(super) checkpoint: Value,
     pub(super) rejected_candidate: Option<PathBuf>,
+    #[serde(default)]
+    pub(super) ssh_broker: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -111,6 +124,8 @@ pub(super) enum StatePayload {
 pub(super) enum Response {
     State(Option<StatePayload>),
     Ok,
+    Connected(u64),
+    SshActionRequired(String),
     Error(String),
 }
 
@@ -128,7 +143,7 @@ pub(super) async fn listen(
         let events = events.clone();
         tokio::spawn(async move {
             let Ok(Ok(envelope)) = tokio::time::timeout(
-                std::time::Duration::from_secs(/*secs*/ 10),
+                Duration::from_secs(/*secs*/ 10),
                 read::<Envelope>(&mut stream),
             )
             .await
@@ -136,6 +151,11 @@ pub(super) async fn listen(
                 return;
             };
             let supervisor_owns_wait = envelope.request.supervisor_owns_wait();
+            let timeout = if envelope.request.is_ssh_connect() {
+                SSH_CONNECT_TIMEOUT
+            } else {
+                Duration::from_secs(/*secs*/ 10)
+            };
             let operation = async {
                 let (reply, response) = oneshot::channel();
                 events
@@ -150,9 +170,7 @@ pub(super) async fn listen(
                 // resume job control. A second timer could release the writer early.
                 let _ = operation.await;
             } else {
-                let _ =
-                    tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 10), operation)
-                        .await;
+                let _ = tokio::time::timeout(timeout, operation).await;
             }
         });
     }
@@ -195,7 +213,9 @@ pub(super) fn suspend(directory: &Path, generation: u64) -> io::Result<()> {
     match serde_json::from_slice(&bytes)? {
         Response::Ok => Ok(()),
         Response::Error(message) => Err(io::Error::other(message)),
-        Response::State(_) => Err(io::Error::other("Unexpected suspend response")),
+        Response::State(_) | Response::Connected(_) | Response::SshActionRequired(_) => {
+            Err(io::Error::other("Unexpected suspend response"))
+        }
     }
 }
 
@@ -275,11 +295,12 @@ mod tests {
         let response = serde_json::to_value(Response::State(Some(StatePayload::Handoff(State {
             checkpoint: attempt.checkpoint,
             rejected_candidate: Some(attempt.idle_candidate),
+            ssh_broker: true,
         }))))?;
         assert_eq!(
             response,
             json!({"State": {
-                "checkpoint": checkpoint, "rejected_candidate": candidate,
+                "checkpoint": checkpoint, "rejected_candidate": candidate, "ssh_broker": true,
             }})
         );
         let Response::State(Some(StatePayload::Handoff(response))) =
@@ -288,6 +309,7 @@ mod tests {
             panic!("expected rejection handoff")
         };
         assert_eq!(response.rejected_candidate, Some(candidate));
+        assert!(response.ssh_broker);
 
         // An initial Hello can advertise support without claiming a retained draft.
         let Response::State(Some(StatePayload::Handoff(initial))) =
@@ -297,6 +319,14 @@ mod tests {
         };
         assert!(initial.checkpoint.is_null());
         assert_eq!(initial.rejected_candidate, None);
+        assert!(!initial.ssh_broker);
+        assert!(serde_json::from_value::<Endpoint>(json!({"Ssh": {"alias": "-option"}})).is_err());
+        assert!(
+            serde_json::from_value::<Endpoint>(
+                json!({"Ssh": {"alias": "home", "token": "not-ssh-auth"}}),
+            )
+            .is_err()
+        );
 
         // Checkpoint transport must not erase v1/v2 input while adopting a new UI.
         // Exercise every retained slot together: only the reload boundary accepts
@@ -421,6 +451,12 @@ mod tests {
         assert_eq!(version(&canonical).unwrap(), 3);
         let roundtrip: super::super::RetainedInput = serde_json::from_value(canonical.clone())?;
         assert_eq!(serde_json::to_value(roundtrip)?, canonical);
+        let mut ssh_checkpoint = canonical.clone();
+        ssh_checkpoint["active_ssh"] = json!("home");
+        assert_eq!(version(&ssh_checkpoint).unwrap(), 4);
+        let roundtrip: super::super::RetainedInput =
+            serde_json::from_value(ssh_checkpoint.clone())?;
+        assert_eq!(serde_json::to_value(roundtrip)?, ssh_checkpoint);
         for slot in ["draft", "threads", "detached", "unstarted"] {
             let mut mixed = legacy_checkpoint.clone();
             mixed[slot] = canonical[slot].clone();

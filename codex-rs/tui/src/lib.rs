@@ -144,6 +144,7 @@ mod markdown_copy;
 mod openrouter;
 mod permission_discovery;
 mod security_setup;
+mod ssh_backends;
 pub use custom_terminal::Terminal;
 mod assistant_directives;
 mod attachment_files;
@@ -1056,6 +1057,7 @@ async fn run_ratatui_app(
     loader_overrides: LoaderOverrides,
     strict_config: bool,
     mut app_server_target: AppServerTarget,
+    base_app_server_target_on_reload: Option<AppServerTarget>,
     remote_cwd_override: Option<PathBuf>,
     initial_config: Config,
     manually_selected_oss_provider: Option<String>,
@@ -2101,6 +2103,7 @@ async fn run_ratatui_app(
         is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,
         app_server_target,
+        base_app_server_target_on_reload,
         environment_manager,
         startup_elapsed_before_app,
         startup_bootstrap,

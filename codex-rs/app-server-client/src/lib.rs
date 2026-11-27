@@ -27,6 +27,7 @@ mod remote_addr;
 mod remote_auth;
 mod remote_websocket;
 mod server_request;
+mod ssh_liveness;
 pub use server_request::AppServerReplyHandle;
 
 use std::error::Error;
@@ -68,6 +69,10 @@ pub use crate::path::AppServerPath;
 pub use crate::remote::RemoteAppServerClient;
 pub use crate::remote::RemoteAppServerConnectArgs;
 pub use crate::remote::RemoteAppServerEndpoint;
+pub use crate::remote::ssh::InvalidSshAlias;
+pub use crate::remote::ssh::SshAlias;
+pub use crate::remote::ssh::SshConnectionFailure;
+pub use crate::remote::ssh::ssh_connection_failure;
 pub use crate::remote_addr::resolve_remote_addr;
 pub use crate::remote_addr::resolve_remote_endpoint;
 pub use crate::remote_auth::RemoteAuthToken;

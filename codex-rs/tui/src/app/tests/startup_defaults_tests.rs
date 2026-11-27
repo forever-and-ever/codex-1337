@@ -40,6 +40,7 @@ pub(super) async fn run_startup_for_test(
         /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,
         app_server_target,
+        /*base_app_server_target_on_reload*/ None,
         Arc::new(EnvironmentManager::default_for_tests()),
         Duration::ZERO,
         bootstrap,

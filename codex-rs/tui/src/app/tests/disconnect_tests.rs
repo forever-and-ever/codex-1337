@@ -466,7 +466,7 @@ async fn remote_disconnect_retires_voice_before_reconnecting() -> Result<()> {
 }
 
 // Common framing/bootstrap for both transports. Returning None deliberately loses a reply.
-pub(super) async fn serve_reconnect_requests<S, F>(
+pub(in crate::app) async fn serve_reconnect_requests<S, F>(
     mut socket: tokio_tungstenite::WebSocketStream<S>,
     mut respond: impl FnMut(JSONRPCRequest) -> F,
 ) -> Result<Vec<String>>

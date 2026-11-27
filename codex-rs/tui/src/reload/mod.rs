@@ -19,6 +19,11 @@
 //! Legacy peers still exchange bare checkpoints. Directional wrappers keep attempted
 //! and rejected installations distinct, and avoid leaking host state to shell tools
 //! through the environment. Rollback records rejection before launching the old UI.
+//!
+//! A worker's app-server socket selects exactly one backend: no backend selection
+//! appears in its app-server messages. SSH checkpoints retain the active alias, not
+//! an endpoint or credentials. The host authorizes the alias from the user-level
+//! file or the original launch before handing the worker a backend socket.
 
 mod deadline;
 mod retained;
@@ -26,6 +31,8 @@ pub use retained::PROTOCOL;
 pub use retained::READABLE_CHECKPOINT_VERSIONS;
 pub(crate) use retained::RetainedInput;
 pub(crate) use retained::RetainedSessionDraft;
+#[cfg(target_os = "linux")]
+pub(crate) use retained::ssh_alias;
 #[cfg(target_os = "linux")]
 mod admission;
 #[cfg(target_os = "linux")]
@@ -44,6 +51,8 @@ pub(crate) mod worker;
 mod worker_process;
 
 #[cfg(target_os = "linux")]
-pub async fn run_host() -> std::io::Result<i32> {
-    host::run().await
+pub async fn run_host(
+    explicit_ssh: Option<codex_app_server_client::SshAlias>,
+) -> std::io::Result<i32> {
+    host::run(explicit_ssh).await
 }

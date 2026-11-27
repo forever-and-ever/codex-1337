@@ -76,6 +76,8 @@ impl ConversationFrame {
     }
 }
 
+mod ssh_badge;
+
 pub(super) struct PreparedConversation {
     floating_shortcuts: bool,
     area: Rect,
@@ -595,6 +597,7 @@ impl App {
             now,
             ..
         } = *prepared;
+        let area = ssh_badge::paint(&self.app_server_target, area, frame.buffer);
         let (working_tip, completion_tip) = match prepared.turn_tip.as_ref() {
             Some((TipSurface::Working, tip)) => (Some(tip), None),
             Some((TipSurface::Completion, tip)) => (None, Some(tip)),

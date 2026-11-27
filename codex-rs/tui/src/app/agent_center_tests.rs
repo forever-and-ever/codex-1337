@@ -73,7 +73,7 @@ async fn live_center_keeps_status_order_across_progress_refreshes() {
     let expected = vec![ids[4], ids[1], ids[2], ids[0], ids[3]];
     assert_eq!(view.thread_ids(), expected);
     let before = screen(&view, /*width*/ 100, /*height*/ 18);
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
 
     for (step, id) in [ids[0], ids[2], ids[1], ids[0]].into_iter().enumerate() {
@@ -90,12 +90,12 @@ async fn live_center_keeps_status_order_across_progress_refreshes() {
             .map(|thread| (ThreadId::from_string(&thread.id).unwrap(), Some(thread)))
             .collect();
         app.repaint_agents_overview();
-        assert_eq!(app.agents_overview.visible_thread_ids[1], id);
+        assert_eq!(app.agents_overview.visible_thread_ids()[1], id);
         let selected = app
             .chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
             .unwrap();
-        assert_eq!(app.agents_overview.visible_thread_ids[selected], ids[0]);
+        assert_eq!(app.agents_overview.visible_thread_ids()[selected], ids[0]);
     }
     app.agents_overview.pinned_thread_ids = Some(vec![ids[3], ids[2]]);
     for parent in [ids[0], ids[3]] {
@@ -220,7 +220,10 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
     threads.pop();
     let view = app.agents_overview_view(threads.clone(), Some(bravo));
     assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, charlie]);
-    assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
+    assert_eq!(
+        view.rows[view.selected_index().unwrap()].key.thread_id,
+        bravo
+    );
     // Rediscovery restores the task to its position by update time.
     let removed = threads.remove(/*index*/ 0);
     assert_eq!(
@@ -415,23 +418,29 @@ async fn live_center_pages_visible_rows_without_wrapping() {
         view.handle_key_event(KeyCode::PageDown.into());
         // Eleven visible rows: skip the next heading/gap, or clamp a short list.
         assert_eq!(
-            view.rows[view.selected_index().unwrap()].thread_id,
+            view.rows[view.selected_index().unwrap()].key.thread_id,
             ThreadId::from_u128(100 + (count - 1).min(10)),
         );
         let page_down = view.selected_index().unwrap();
         view.handle_key_event(KeyCode::PageUp.into());
         assert!(view.selected_index().unwrap() < page_down);
         view.handle_key_event(KeyCode::PageUp.into());
-        assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, first);
+        assert_eq!(
+            view.rows[view.selected_index().unwrap()].key.thread_id,
+            first
+        );
         // Repeated pages eventually reach the last filtered task and stay there.
         for _ in 0..count {
             view.handle_key_event(KeyCode::PageDown.into());
             screen(&view, /*width*/ 110, /*height*/ 18);
         }
-        let last = view.rows[view.selected_index().unwrap()].thread_id;
+        let last = view.rows[view.selected_index().unwrap()].key.thread_id;
         view.handle_key_event(KeyCode::PageDown.into());
         assert_eq!(
-            (last, view.rows[view.selected_index().unwrap()].thread_id),
+            (
+                last,
+                view.rows[view.selected_index().unwrap()].key.thread_id
+            ),
             (ThreadId::from_u128(100 + count - 1), last)
         );
         view.handle_key_event(KeyCode::Down.into());
@@ -465,7 +474,8 @@ async fn live_center_navigates_sections() {
         })
         .collect();
     let mut view = app.agents_overview_view(threads, Some(ThreadId::from_u128(/*value*/ 101)));
-    let selected = |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].thread_id;
+    let selected =
+        |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].key.thread_id;
     for (key, expected) in [
         (KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 102),
         (KeyCode::Char('J').into(), 104),
@@ -546,7 +556,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     let visible = |view: &AgentsOverviewView| {
         view.visible_indices()
             .into_iter()
-            .map(|index| view.rows[index].thread_id)
+            .map(|index| view.rows[index].key.thread_id)
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -591,7 +601,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     ] {
         view.handle_key_event(KeyEvent::new(key, KeyModifiers::SHIFT));
         assert_eq!(
-            view.rows[view.selected_index().unwrap()].thread_id,
+            view.rows[view.selected_index().unwrap()].key.thread_id,
             expected
         );
     }
@@ -695,7 +705,10 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             );
             view.handle_key_event(KeyCode::Esc.into());
         }
-        assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, other);
+        assert_eq!(
+            view.rows[view.selected_index().unwrap()].key.thread_id,
+            other
+        );
         if key == KeyCode::Enter {
             let rename = rx.try_recv().unwrap();
             assert!(
@@ -710,7 +723,7 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
                     )
                 })
                 .collect();
-            app.agents_overview.visible_thread_ids = view.thread_ids();
+            app.agents_overview.visible_threads = view.thread_keys();
             app.chat_widget.show_bottom_pane_view(Box::new(view));
             let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
             let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -718,7 +731,10 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             Box::pin(app.handle_event(&mut tui, &mut server, rename)).await?;
             app.settle_turn_submissions(&mut server).await?;
             let mut retry = app.agents_overview_view(threads.clone(), Some(other));
-            assert_eq!(retry.rows[retry.selected_index().unwrap()].thread_id, id);
+            assert_eq!(
+                retry.rows[retry.selected_index().unwrap()].key.thread_id,
+                id
+            );
             retry.handle_key_event(KeyCode::Enter.into());
             assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event, AppEvent::RenameAgentsOverviewThread { thread_id, name } if thread_id == id && name == "Target!")));
             server.shutdown().await?;
@@ -769,7 +785,8 @@ async fn live_center_navigation_and_complete_hints() {
         ],
         Some(ready),
     );
-    let selected = |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].thread_id;
+    let selected =
+        |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].key.thread_id;
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
     view.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
@@ -1019,7 +1036,7 @@ async fn overview_clears_voice_badge_after_async_close() -> Result<()> {
         .threads
         .insert(owner, Some(thread.clone()));
     let view = app.agents_overview_view(vec![thread], Some(owner));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     assert!(render_bottom_popup(&app.chat_widget, /*width*/ 100).contains("  voice"));
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;

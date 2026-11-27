@@ -294,6 +294,7 @@ impl LiveWorkState {
 
 impl App {
     pub(super) fn retire_work_connection(&mut self) {
+        self.file_search.cancel_remote_query();
         self.reconnect.connection_epoch.advance();
         self.live_work.scope = None;
     }

@@ -907,7 +907,8 @@ struct FeatureToggles {
 struct InteractiveRemoteOptions {
     /// Connect the TUI to a remote app server endpoint.
     ///
-    /// Accepted forms: `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`.
+    /// Use `ssh://alias` for an SSH host, `ws://host:port` or `wss://host:port`
+    /// for a WebSocket, or `unix://` or `unix://PATH` for a Unix socket.
     #[arg(long = "remote", value_name = "ADDR")]
     remote: Option<String>,
 
@@ -2319,7 +2320,13 @@ async fn run_interactive_tui(
     #[cfg(target_os = "linux")]
     {
         if !interactive.no_daemon && codex_tui::should_host_ui() {
-            let status = codex_tui::run_ui_host().await?;
+            let explicit_ssh = remote
+                .as_deref()
+                .and_then(|endpoint| endpoint.strip_prefix("ssh://"))
+                .map(str::parse)
+                .transpose()
+                .map_err(std::io::Error::other)?;
+            let status = codex_tui::run_ui_host(explicit_ssh).await?;
             std::process::exit(status);
         }
         codex_tui::initialize_ui_worker(&mut interactive).await?;

@@ -157,6 +157,7 @@ impl AgentsOverviewView {
     }
 
     pub(super) fn center_footer_hints(&self) -> Vec<(String, String)> {
+        let selection = self.selected_row();
         let state = self.state();
         let mut hints = Vec::new();
         if !state.help
@@ -194,11 +195,15 @@ impl AgentsOverviewView {
                 hints.push((navigation, "move".into()));
             }
         }
-        if let Some(hint) = self.center_list_hint(ListAction::Accept) {
+        if let Some(hint) = self.center_list_hint(ListAction::Accept)
+            && selection.is_none_or(|row| !row.stale)
+        {
             hints.push((
                 hint.display_label(),
                 if state.rename_target.is_some() {
                     "rename"
+                } else if selection.is_some_and(|row| !self.owns_row(row)) {
+                    "open to manage"
                 } else {
                     "open"
                 }
@@ -206,6 +211,16 @@ impl AgentsOverviewView {
             ));
         }
         if !state.editing_metadata()
+            && selection.is_some_and(|row| !self.owns_row(row) && self.can_stop_row(row, &state))
+            && let Some(hint) = self
+                .agents_keymap
+                .primary_hint("stop", &self.agents_keymap.stop)
+        {
+            hints.push((hint.display_label(), "stop".into()));
+        }
+        if !state.editing_metadata()
+            && state.connection_notice.is_none()
+            && selection.is_none_or(|row| self.owns_row(row))
             && let Some(hint) = self
                 .agents_keymap
                 .primary_hint("new_task", &self.agents_keymap.new_task)

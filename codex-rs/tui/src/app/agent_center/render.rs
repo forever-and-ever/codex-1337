@@ -52,7 +52,15 @@ impl AgentsOverviewView {
     fn center_layout(&self, area: Rect) -> CenterLayout {
         let state = self.state();
         let footer_height = u16::from(area.height >= 2);
-        let header_height = if area.height >= 6 { 3 } else { 0 };
+        let host_notices = !self.observer_status.is_empty()
+            || (self.combined && state.connection_notice.is_some());
+        let header_height = if area.height >= 7 && host_notices {
+            4
+        } else if area.height >= 6 {
+            3
+        } else {
+            0
+        };
         let footer = row(area, area.height - footer_height, footer_height);
         let header = row(area, /*offset*/ 0, header_height);
         let body = row(area, header_height, footer.y - header.bottom())
@@ -183,11 +191,32 @@ impl Renderable for AgentsOverviewView {
             tabs,
             buf,
         );
+        let notice_row = layout.header.height == 4;
+        if notice_row {
+            let mut notices = self.observer_status.clone();
+            if self.combined && state.connection_notice.is_some() {
+                let label = self
+                    .active_backend
+                    .and_then(|backend| self.rows.iter().find(|row| row.key.backend == backend))
+                    .and_then(|row| row.badge.as_deref())
+                    .unwrap_or("Local");
+                notices.insert(0, format!("{label} disconnected"));
+            }
+            line(
+                notices.join("   ").dim(),
+                inset(row(layout.header, /*offset*/ 2, /*height*/ 1)),
+                buf,
+            );
+        }
         line(
             "─"
                 .repeat(usize::from(area.width.saturating_sub(/*rhs*/ 4)))
                 .dim(),
-            inset(row(layout.header, /*offset*/ 2, /*height*/ 1)),
+            inset(row(
+                layout.header,
+                2 + u16::from(notice_row),
+                /*height*/ 1,
+            )),
             buf,
         );
         if state.editing_metadata() {
@@ -213,8 +242,22 @@ impl Renderable for AgentsOverviewView {
             }
         }
         let notice = state
-            .connection_notice
-            .map(str::to_owned)
+            .opening
+            .map(|key| {
+                let host = self
+                    .rows
+                    .iter()
+                    .find(|row| row.key == key)
+                    .and_then(|row| row.badge.as_deref())
+                    .unwrap_or("Local");
+                format!("Opening task on {host}…")
+            })
+            .or_else(|| {
+                state
+                    .connection_notice
+                    .filter(|_| !self.combined)
+                    .map(str::to_owned)
+            })
             .or_else(|| {
                 state.removal.map(|action| match action {
                     AgentsOverviewAction::Archive => {

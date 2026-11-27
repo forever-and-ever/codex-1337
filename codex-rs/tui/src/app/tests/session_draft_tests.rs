@@ -224,6 +224,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         );
         // Reload must pin this draft's provider even if another TUI changes the global default.
         let retained = crate::reload::RetainedInput {
+            active_ssh: None,
             primary: None,
             overview: false,
             draft: None,

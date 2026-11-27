@@ -971,7 +971,7 @@ async fn shared_overview_seeds_once_and_retains_locally_resumed_history() -> Res
     app.open_agents_overview(&app_server);
     let visible: HashSet<_> = app
         .agents_overview
-        .visible_thread_ids
+        .visible_thread_ids()
         .iter()
         .copied()
         .collect();
@@ -1013,7 +1013,7 @@ async fn shared_overview_seeds_once_and_retains_locally_resumed_history() -> Res
     expected.insert(ids[1]);
     let visible: HashSet<_> = app
         .agents_overview
-        .visible_thread_ids
+        .visible_thread_ids()
         .iter()
         .copied()
         .collect();
@@ -1265,7 +1265,7 @@ async fn agents_overview_details_show_available_attention_without_expanding_rows
         .collect(),
     );
     let view = app.agents_overview_view(threads.clone(), Some(root));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let project = test_path_display("/tmp/project");
     let normalized_group = format!(
@@ -1477,7 +1477,7 @@ async fn agents_overview_reasoning_uses_existing_events_and_expires_with_attachm
     app.thread_event_channels
         .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 8));
     let view = app.agents_overview_view(vec![thread.clone()], Some(thread_id));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     for delta in ["**Checking", " cold-start regressions**\nFurther reasoning"] {
         app.track_agents_overview_notification(&reasoning_delta(thread_id, "reasoning", delta));
@@ -1590,7 +1590,7 @@ async fn overview_model_grouping_shows_details_and_preserves_selection() {
         AgentsOverviewGrouping::Model
     );
     assert_eq!(
-        view.rows[view.selected_index().unwrap()].thread_id,
+        view.rows[view.selected_index().unwrap()].key.thread_id,
         selected
     );
     // Within a model, newer tasks come first; navigation then crosses model groups.
@@ -1602,7 +1602,7 @@ async fn overview_model_grouping_shows_details_and_preserves_selection() {
     ] {
         view.handle_key_event(key.into());
         assert_eq!(
-            view.rows[view.selected_index().unwrap()].thread_id,
+            view.rows[view.selected_index().unwrap()].key.thread_id,
             ThreadId::from_u128(expected)
         );
     }
@@ -1673,7 +1673,11 @@ async fn shared_overview_shows_only_root_sessions() {
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut action_view = AgentsOverviewView::new(
         view.rows.clone(),
-        Some(first_root),
+        Some(super::agents_overview_backends::AgentsOverviewThread {
+            backend: app.agents_overview_owner(),
+            thread_id: first_root,
+        }),
+        /*observers_more*/ false,
         /*use_theme_colors*/ true,
         crate::app_event_sender::AppEventSender::new(event_tx),
         app.keymap.clone(),
@@ -1816,7 +1820,11 @@ async fn filtered_dashboard_actions_use_configured_shortcuts() {
             Some(first),
         )
         .rows,
-        Some(first),
+        Some(super::agents_overview_backends::AgentsOverviewThread {
+            backend: app.agents_overview_owner(),
+            thread_id: first,
+        }),
+        /*observers_more*/ false,
         /*use_theme_colors*/ true,
         crate::app_event_sender::AppEventSender::new(event_tx),
         app.keymap.clone(),
@@ -1828,7 +1836,7 @@ async fn filtered_dashboard_actions_use_configured_shortcuts() {
     for (key, expected) in [('v', second), ('k', first), ('j', first)] {
         view.handle_key_event(KeyCode::Char(key).into());
         let selected = &view.rows[view.selected_index().unwrap()];
-        assert_eq!(selected.thread_id, expected);
+        assert_eq!(selected.key.thread_id, expected);
     }
 
     view.handle_key_event(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));

@@ -62,11 +62,13 @@ pub fn apply_handoff(cli: &mut Cli) -> io::Result<()> {
 }
 
 /// Startup recovery must reattach without replaying stale launch-time settings.
-pub(crate) fn rejoins(thread: ThreadId) -> bool {
+pub(crate) fn rejoins(thread: ThreadId, target: &crate::AppServerTarget) -> bool {
     #[cfg(target_os = "linux")]
-    if crate::reload::worker::rejoins(thread) {
+    if crate::reload::worker::rejoins(thread, target) {
         return true;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
     REJOINING_THREAD.get() == Some(&thread)
 }
 

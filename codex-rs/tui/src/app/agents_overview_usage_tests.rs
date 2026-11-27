@@ -36,7 +36,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
         .map(|thread| (ThreadId::from_string(&thread.id).unwrap(), Some(thread)))
         .collect();
     let view = app.agents_overview_view(threads.to_vec(), Some(selected));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let thread_id = selected;
     let request_id = Uuid::new_v4();
@@ -124,7 +124,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
     let row = view
         .rows
         .iter_mut()
-        .find(|row| row.thread_id == selected)
+        .find(|row| row.key.thread_id == selected)
         .unwrap();
     row.group = AgentsOverviewGroup::NeedsIntervention;
     row.details.lines = vec![
@@ -179,7 +179,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
     );
     // A different selection must not retry an unavailable account-wide capability.
     let view = app.agents_overview_view(threads.to_vec(), Some(other));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     app.refresh_agents_overview_usage(&app_server, tui.frame_requester());
     assert!(app.agents_overview.usage_disabled);
@@ -219,7 +219,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
             requires_openai_auth: false,
         });
     let view = app.agents_overview_view(threads.to_vec(), Some(selected));
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     app.refresh_agents_overview_usage(&app_server, tui.frame_requester());
     let (thread_id, request_id) = app
@@ -240,7 +240,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
     let rendered = view
         .rows
         .iter()
-        .find(|row| row.thread_id == selected)
+        .find(|row| row.key.thread_id == selected)
         .unwrap()
         .details
         .usage_lines

@@ -13,9 +13,12 @@ impl App {
             let index = self
                 .chat_widget
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)?;
-            self.agents_overview.visible_thread_ids.get(index).copied()
+            self.agents_overview.visible_threads.get(index).copied()
         });
-        let Some(selected) = selected.filter(|id| removed.contains(id)) else {
+        let owner = self.agents_overview_owner();
+        let Some(selected) =
+            selected.filter(|key| key.backend == owner && removed.contains(&key.thread_id))
+        else {
             return;
         };
         let threads = self
@@ -26,7 +29,7 @@ impl App {
             .cloned()
             .collect();
         self.agents_overview.selection_after_removal = self
-            .agents_overview_view(threads, Some(selected))
-            .selection_after_removal(removed);
+            .agents_overview_with_selection(threads, Some(selected))
+            .selection_after_removal(owner, removed);
     }
 }

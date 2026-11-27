@@ -14,9 +14,13 @@ mod errors;
 #[path = "agents_overview_selection.rs"]
 mod selection;
 
+use super::agents_overview_backends::AgentsOverviewBackends;
+use super::agents_overview_backends::AgentsOverviewThread;
+use super::agents_overview_backends::InventoryPage;
 use super::agents_overview_view::AgentsOverviewGroup;
 use super::agents_overview_view::AgentsOverviewRow;
 use super::agents_overview_view::AgentsOverviewView;
+use super::agents_overview_view::StopAvailability;
 use super::app_server_requests::BufferedServerRequest;
 use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
@@ -65,9 +69,10 @@ pub(super) struct AgentsOverviewState {
     pub(super) refresh_task: Option<tokio::task::AbortHandle>,
     pub(super) refresh_notifications: HashMap<ThreadId, Vec<ServerNotification>>,
     pub(super) rendered_full_screen: bool,
-    pub(super) visible_thread_ids: Vec<ThreadId>,
+    pub(super) backends: AgentsOverviewBackends,
+    pub(super) visible_threads: Vec<AgentsOverviewThread>,
     /// One-shot successor selected before a removal invalidates the displayed rows.
-    pub(super) selection_after_removal: Option<ThreadId>,
+    pub(super) selection_after_removal: Option<AgentsOverviewThread>,
     pub(super) view_state:
         Arc<std::sync::Mutex<super::agents_overview_view::AgentsOverviewViewState>>,
     /// Explicit permission-profile choices for new-session carryover, retained across navigation.
@@ -82,6 +87,16 @@ pub(super) struct AgentsOverviewState {
     pub(super) dispatched_requests: HashMap<ThreadId, Vec<BufferedServerRequest>>,
 }
 
+#[cfg(test)]
+impl AgentsOverviewState {
+    pub(super) fn visible_thread_ids(&self) -> Vec<ThreadId> {
+        self.visible_threads
+            .iter()
+            .map(|key| key.thread_id)
+            .collect()
+    }
+}
+
 impl Drop for AgentsOverviewState {
     fn drop(&mut self) {
         if let Some(task) = self.refresh_task.take() {
@@ -92,6 +107,12 @@ impl Drop for AgentsOverviewState {
 
 impl App {
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
+        self.refresh_agents_overview_observers(app_server);
+        self.agents_overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .combined = self.has_agents_overview_observers();
         let threads = self
             .agents_overview
             .threads
@@ -99,9 +120,9 @@ impl App {
             .flatten()
             .cloned()
             .collect();
-        let selected_thread_id = self.agents_overview.selection_after_removal.take();
-        let view = self.agents_overview_view(threads, selected_thread_id);
-        self.agents_overview.visible_thread_ids = view.thread_ids();
+        let selection = self.agents_overview.selection_after_removal.take();
+        let view = self.agents_overview_with_selection(threads, selection);
+        self.agents_overview.visible_threads = view.thread_keys();
         self.chat_widget.show_bottom_pane_view(Box::new(view));
         self.resolve_runtime_theme();
         self.sync_frontend_requests();
@@ -256,23 +277,19 @@ impl App {
         else {
             return;
         };
-        let previous_thread_id = self
-            .agents_overview
-            .visible_thread_ids
-            .get(selected)
-            .copied();
-        let selected_thread_id = self
+        let previous = self.agents_overview.visible_threads.get(selected).copied();
+        let selection = self
             .agents_overview
             .view_state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .rename_target
-            .filter(|id| {
-                self.agents_overview.threads.contains_key(id)
-                    && !self.agents_overview.hidden_threads.contains(id)
+            .filter(|key| {
+                self.agents_overview.threads.contains_key(&key.thread_id)
+                    && !self.agents_overview.hidden_threads.contains(&key.thread_id)
             })
             .or(self.agents_overview.selection_after_removal.take())
-            .or(previous_thread_id);
+            .or(previous);
         let threads = self
             .agents_overview
             .threads
@@ -280,24 +297,27 @@ impl App {
             .flatten()
             .cloned()
             .collect();
-        let view = self.agents_overview_view(threads, selected_thread_id);
+        let view = self.agents_overview_with_selection(threads, selection);
+        let owner = self.agents_overview_owner();
         let matches = &mut self.agents_overview.search_matches;
         if !matches.is_empty() {
             let visible: HashSet<_> = view
                 .visible_indices()
                 .into_iter()
-                .map(|i| view.rows[i].thread_id)
+                .map(|i| view.rows[i].key)
+                .filter(|key| key.backend == owner)
+                .map(|key| key.thread_id)
                 .collect();
             matches.retain(|id, _| {
                 visible.contains(id) || self.agents_overview.hidden_threads.contains(id)
             });
         }
         view.load_search_matches(/*additional*/ 0);
-        self.agents_overview.visible_thread_ids = view.thread_ids();
-        let next_thread_id = view
+        self.agents_overview.visible_threads = view.thread_keys();
+        let next = view
             .selected_index()
-            .and_then(|index| self.agents_overview.visible_thread_ids.get(index).copied());
-        if (previous_thread_id.is_none() || previous_thread_id != next_thread_id)
+            .and_then(|index| self.agents_overview.visible_threads.get(index).copied());
+        if (previous.is_none() || previous != next)
             && self
                 .chat_widget
                 .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -308,7 +328,7 @@ impl App {
         if let Ok(mut state) = self.agents_overview.view_state.lock()
             && state
                 .rename_target
-                .is_some_and(|id| !self.agents_overview.visible_thread_ids.contains(&id))
+                .is_some_and(|id| !self.agents_overview.visible_threads.contains(&id))
         {
             self.chat_widget.add_info_message(
                 format!(
@@ -324,12 +344,26 @@ impl App {
             .replace_bottom_pane_view_if_present(AGENTS_OVERVIEW_VIEW_ID, Box::new(view));
     }
 
+    #[cfg(test)]
     pub(super) fn agents_overview_view(
         &self,
-        mut threads: Vec<Thread>,
+        threads: Vec<Thread>,
         selected_thread_id: Option<ThreadId>,
     ) -> AgentsOverviewView {
-        {
+        let backend = self.agents_overview_owner();
+        self.agents_overview_with_selection(
+            threads,
+            selected_thread_id.map(|thread_id| AgentsOverviewThread { backend, thread_id }),
+        )
+    }
+
+    pub(super) fn agents_overview_with_selection(
+        &self,
+        mut threads: Vec<Thread>,
+        selection: Option<AgentsOverviewThread>,
+    ) -> AgentsOverviewView {
+        let backend = self.agents_overview_owner();
+        let search_id = {
             let overview = &self.agents_overview;
             let mut state = overview
                 .view_state
@@ -353,11 +387,12 @@ impl App {
                 );
             } else if let Some(target) = state
                 .rename_target
-                .and_then(|id| overview.search_matches.get(&id))
+                .and_then(|key| overview.search_matches.get(&key.thread_id))
             {
                 threads.push(target.clone());
             }
-        }
+            state.history.as_ref().map(|search| search.id)
+        };
         threads.retain(|thread| !thread.ephemeral);
         for thread in &mut threads {
             if thread.parent_thread_id.is_none()
@@ -383,25 +418,23 @@ impl App {
             .iter()
             .find(|thread| Some(&thread.id) == voice_owner.as_ref())
             .map(|thread| &thread.session_id);
-        let mut roots = threads
+        let badge = self
+            .ssh_backends
+            .name(backend)
+            .map(|name| format!("@{name}"));
+        let mut rows = self.observed_agents_overview_rows(search_id);
+        for root in threads
             .iter()
             .filter(|thread| thread.parent_thread_id.is_none())
-            .map(|root| (root, agents_overview_group(root, &children)))
-            .collect::<Vec<_>>();
-        roots.sort_by(|(left, left_group), (right, right_group)| {
-            left_group
-                .cmp(right_group)
-                .then_with(|| right.updated_at.cmp(&left.updated_at))
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        let mut rows = Vec::new();
-        for (root, group) in roots {
+        {
+            let group = agents_overview_group(root, &children);
             let Ok(thread_id) = ThreadId::from_string(&root.id) else {
                 continue;
             };
             if self.agents_overview.hidden_threads.contains(&thread_id) {
                 continue;
             }
+            let key = AgentsOverviewThread { backend, thread_id };
             rows.push(AgentsOverviewRow {
                 search_id: self
                     .agents_overview
@@ -411,16 +444,39 @@ impl App {
                 unread: self.agents_overview.unread.contains(&thread_id),
                 details: self.agents_overview_details(root, &children),
                 thread: root.clone(),
-                thread_id,
+                key,
+                stop: if self.agents_overview.backends.stopping(key) {
+                    StopAvailability::Pending
+                } else if matches!(
+                    root.status,
+                    codex_app_server_protocol::ThreadStatus::Active { .. }
+                ) {
+                    StopAvailability::Ready
+                } else {
+                    StopAvailability::Unavailable
+                },
+                badge: badge.clone(),
+                stale: self.reconnect.offline && self.has_agents_overview_observers(),
                 group,
                 is_current: self.primary_thread_id == Some(thread_id),
                 has_voice: voice_session == Some(&root.session_id),
             });
         }
 
+        rows.sort_unstable_by(|left, right| {
+            left.group
+                .cmp(&right.group)
+                .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
+                .then_with(|| left.thread.id.cmp(&right.thread.id))
+                .then_with(|| left.key.backend.cmp(&right.key.backend))
+        });
+
         let mut view = AgentsOverviewView::new(
             rows,
-            selected_thread_id,
+            selection,
+            self.agents_overview
+                .backends
+                .has_more(search_id.map_or(InventoryPage::Recent, InventoryPage::Search)),
             self.local_settings.tui.status_line_use_colors,
             self.app_event_tx.clone(),
             self.keymap.clone(),
@@ -436,6 +492,9 @@ impl App {
         view.can_return_to_chat =
             self.pending_startup_thread_start || self.current_displayed_thread_id().is_some();
         view.pin_action_pending = self.agents_overview.pending_pin_change.is_some();
+        view.active_backend = Some(backend);
+        view.combined = self.has_agents_overview_observers();
+        view.observer_status = self.agents_overview_observer_status(search_id);
         view
     }
 

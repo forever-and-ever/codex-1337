@@ -46,6 +46,38 @@ pub(super) async fn reconnect(
     remote_cwd: Option<PathBuf>,
     presentation: ReconnectPresentation,
 ) -> Result<Reconnected> {
+    reconnect_with(
+        backend_id,
+        target,
+        config,
+        local_settings,
+        thread_id,
+        remote_cwd,
+        presentation,
+        |target| Box::pin(crate::app_server_connection::connect(target)),
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "retain logical ownership across connection replacement"
+)]
+pub(in crate::app) async fn reconnect_with(
+    backend_id: crate::backend_id::BackendId,
+    target: AppServerTarget,
+    config: Config,
+    local_settings: crate::local_settings::LocalSettings,
+    thread_id: Option<ThreadId>,
+    remote_cwd: Option<PathBuf>,
+    presentation: ReconnectPresentation,
+    connect: impl for<'a> Fn(
+        &'a AppServerTarget,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<codex_app_server_client::AppServerClient>,
+    >,
+) -> Result<Reconnected> {
     let mode = target.thread_params_mode();
     if matches!(target, AppServerTarget::Embedded) {
         color_eyre::eyre::bail!("in-process sessions have no connection to restore");
@@ -66,12 +98,19 @@ pub(super) async fn reconnect(
         }
     };
     // Track only the stage. Transport errors can contain endpoint credentials.
+    let ssh = matches!(
+        &target,
+        AppServerTarget::Remote {
+            endpoint: codex_app_server_client::RemoteAppServerEndpoint::Ssh { .. },
+        }
+    );
+    let retry_until_reachable = ssh && !matches!(presentation, ReconnectPresentation::Startup(_));
     let mut stage = "connecting to the server";
     for delay in [0, 1, 2, 4].into_iter().chain(std::iter::repeat(/*elt*/ 8)) {
         let attempt = async {
             tokio::time::sleep(Duration::from_secs(delay)).await;
             stage = "connecting to the server";
-            let client = crate::app_server_connection::connect(&target).await?;
+            let client = connect(&target).await?;
             let mut session = AppServerSession::new(backend_id, client, mode)
                 .with_remote_cwd_override(remote_cwd.clone());
             if presentation == ReconnectPresentation::Draft {
@@ -155,10 +194,18 @@ pub(super) async fn reconnect(
                 archived_thread,
             })
         };
-        let result = tokio::time::timeout_at(deadline, attempt).await;
-        match result {
+        let attempt_deadline = if retry_until_reachable {
+            tokio::time::Instant::now() + Duration::from_secs(120)
+        } else {
+            deadline
+        };
+        match tokio::time::timeout_at(attempt_deadline, attempt).await {
             Ok(Ok(connected)) => return Ok(connected),
+            Ok(Err(error)) if ssh && super::backend_handoff::ssh_action_required(&error) => {
+                return Err(error);
+            }
             Ok(Err(_)) => {}
+            Err(_) if retry_until_reachable => {}
             Err(_) => break,
         }
     }
@@ -357,6 +404,7 @@ impl App {
             } else {
                 self.chat_widget.pause_for_disconnect();
             }
+            self.hint_offline_agents_overview();
             self.startup_pending_protected_request = false;
             self.abort_all_thread_event_listeners();
         }
@@ -415,7 +463,7 @@ impl App {
         let selected = self
             .chat_widget
             .selected_index_for_present_view(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
-            .and_then(|index| self.agents_overview.visible_thread_ids.get(index).copied());
+            .and_then(|index| self.agents_overview.visible_threads.get(index).copied());
         let displayed = self.current_displayed_thread_id();
         let restoring_draft = self.chat_widget.session_draft.is_some();
         self.handle_submission_event(app_server, super::turn_submissions::SubmissionEvent::Retire)
@@ -692,7 +740,9 @@ impl App {
                 .flatten()
                 .cloned()
                 .collect();
-            let view = self.agents_overview_view(threads, selected);
+            self.refresh_agents_overview_observers(app_server);
+            let view = self.agents_overview_with_selection(threads, selected);
+            self.agents_overview.visible_threads = view.thread_keys();
             self.chat_widget.show_bottom_pane_view(Box::new(view));
             self.refresh_agents_overview_threads(app_server);
             // The Overview survived request cleanup, but terminal typeahead may have survived too.

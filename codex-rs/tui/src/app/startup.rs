@@ -249,6 +249,7 @@ impl App {
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
+        base_app_server_target_on_reload: Option<AppServerTarget>,
         environment_manager: Arc<EnvironmentManager>,
         startup_elapsed_before_app: Duration,
         startup_bootstrap: Option<AppServerBootstrap>,
@@ -627,7 +628,8 @@ impl App {
                 (chat_widget, None)
             }
             SessionSelection::Resume(target_session) => {
-                let rejoining = crate::idle_restart::rejoins(target_session.thread_id);
+                let rejoining =
+                    crate::idle_restart::rejoins(target_session.thread_id, &app_server_target);
                 if !rejoining
                     && app_server_target.thread_params_mode()
                         == crate::app_server_session::ThreadParamsMode::Remote
@@ -968,6 +970,21 @@ See the Codex keymap documentation for supported actions and examples."
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
+        let aliases = crate::ssh_backends::user_ssh_aliases(local_settings.codex_home.as_path())
+            .unwrap_or_else(|err| {
+                app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::StartupWarningsCell::new(vec![format!(
+                        "SSH backends unavailable: {err}"
+                    )]),
+                )));
+                Vec::new()
+            });
+        let ssh_backends = startup_try!(crate::ssh_backends::SshBackends::for_launch(
+            app_server.backend_id(),
+            app_server_target.clone(),
+            base_app_server_target_on_reload,
+            aliases,
+        ));
         let mut app = Self {
             reload_requested: false,
             farm: Default::default(),
@@ -1029,6 +1046,7 @@ See the Codex keymap documentation for supported actions and examples."
             app_server_target,
             pending_mouse_paste: None,
             mouse_paste_environment: super::mouse_paste::PasteEnvironment::detect(),
+            backend_handoffs: Default::default(),
             reconnect: ReconnectState {
                 seen_version_notice: initial_server_version_notice
                     .as_ref()
@@ -1053,6 +1071,7 @@ See the Codex keymap documentation for supported actions and examples."
             model_selection_generation: Default::default(),
             thread_event_listener_tasks: HashMap::new(),
             agent_navigation: AgentNavigationState::default(),
+            ssh_backends,
             agents_overview,
             side_threads: HashMap::new(),
             active_export: None,
@@ -1100,6 +1119,8 @@ See the Codex keymap documentation for supported actions and examples."
             #[cfg(test)]
             _test_codex_home: None,
         };
+        let (overview_observer_tx, mut overview_observer_rx) = mpsc::unbounded_channel();
+        app.set_agents_overview_observer_events(AppEventSender::new(overview_observer_tx));
         if tui.is_owned_screen()
             && app.mouse_paste_environment.wsl
             && app.mouse_paste_environment.allows(
@@ -1330,6 +1351,7 @@ See the Codex keymap documentation for supported actions and examples."
                 &mut backends,
                 launch_choices.clone(),
                 &mut app_event_rx,
+                &mut overview_observer_rx,
                 tui_events.as_mut().get_mut(),
                 &mut pending_startup_draft,
                 &mut pending_startup_submission,

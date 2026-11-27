@@ -13,10 +13,13 @@ use std::sync::Mutex;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 
+mod remote;
+
 pub(crate) struct FileSearchManager {
     state: Arc<Mutex<SearchState>>,
     search_dir: PathBuf,
     app_tx: AppEventSender,
+    remote: Option<remote::Pending>,
 }
 
 struct SearchState {
@@ -35,6 +38,7 @@ impl FileSearchManager {
             })),
             search_dir,
             app_tx: tx,
+            remote: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl FileSearchManager {
     /// This should be called when the session's CWD changes on resume.
     /// Drops the current session so it will be recreated with the new directory on next query.
     pub fn update_search_dir(&mut self, new_dir: PathBuf) {
+        self.cancel_remote_query();
         self.search_dir = new_dir;
         #[expect(clippy::unwrap_used)]
         let mut st = self.state.lock().unwrap();

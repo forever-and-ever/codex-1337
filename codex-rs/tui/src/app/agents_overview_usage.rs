@@ -59,8 +59,9 @@ impl App {
         let Some(thread_id) = self
             .chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .and_then(|index| self.agents_overview.visible_thread_ids.get(index))
-            .copied()
+            .and_then(|index| self.agents_overview.visible_threads.get(index))
+            .filter(|key| key.backend == self.agents_overview_owner())
+            .map(|key| key.thread_id)
         else {
             return;
         };

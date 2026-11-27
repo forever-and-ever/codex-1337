@@ -53,6 +53,10 @@ impl DesktopRoute {
                 digest.update(b"unix\0");
                 digest.update(socket_path.as_path().as_os_str().as_encoded_bytes());
             }
+            Destination::Server(RemoteAppServerEndpoint::Ssh { alias }) => {
+                digest.update(b"ssh\0");
+                digest.update(alias.as_str().as_bytes());
+            }
             Destination::Server(RemoteAppServerEndpoint::WebSocket {
                 websocket_url,
                 auth_token,
@@ -143,6 +147,9 @@ impl DesktopRoute {
                             .to_str()
                             .context("Cannot reopen a non-UTF-8 server address")?;
                         args.push(format!("unix://{path}").into());
+                    }
+                    RemoteAppServerEndpoint::Ssh { alias } => {
+                        args.push(format!("ssh://{}", alias.as_str()).into());
                     }
                     RemoteAppServerEndpoint::WebSocket {
                         websocket_url,
@@ -290,6 +297,33 @@ mod tests {
                 OsString::from("--no-daemon"),
                 "resume".into(),
                 thread.to_string().into()
+            ]
+        );
+
+        let ssh = |alias: &str| -> Result<_> {
+            Ok(DesktopRoute::from_target(
+                &AppServerTarget::Remote {
+                    endpoint: RemoteAppServerEndpoint::Ssh {
+                        alias: alias.parse()?,
+                    },
+                },
+                false,
+                home,
+            ))
+        };
+        let remote = ssh("workstation")?;
+        assert_ne!(remote.thread_key(thread), unix.thread_key(thread));
+        assert_ne!(
+            remote.thread_key(thread),
+            ssh("build-box")?.thread_key(thread)
+        );
+        assert_eq!(
+            remote.resume_args(thread)?,
+            [
+                OsString::from("resume"),
+                "--remote".into(),
+                "ssh://workstation".into(),
+                thread.to_string().into(),
             ]
         );
 

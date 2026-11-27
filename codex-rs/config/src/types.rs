@@ -883,6 +883,11 @@ impl QuickDial {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Tui {
+    /// OpenSSH aliases to include alongside local sessions in the agent command center.
+    /// Only the laptop user's base config may authorize SSH connections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_backends: Vec<String>,
+
     /// Preferred hosts for new conversations, indexed by project and local user identity.
     /// Read from the user configuration only; values are never endpoints or credentials.
     #[serde(default)]

@@ -1,4 +1,5 @@
-//! The server connection outlives UI connections. Disconnecting a UI is not a server detach.
+//! Each backend owns an independent app-server connection and UI socket. Dropping a
+//! UI connection (including on reload) does not detach that app-server connection.
 //!
 //! Requests admitted by an old connection run to completion; they are never replayed.
 //! Replies return to their originating connection; temporary config/history connections
@@ -7,10 +8,14 @@
 //! Pending server requests are retained until explicitly answered. The supervisor, not
 //! this asynchronous transport, owns the reload deadline.
 
+use super::control;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_client::RemoteAppServerClient;
 use codex_app_server_client::RemoteAppServerConnectArgs;
 use codex_app_server_client::RemoteAppServerEndpoint;
+use codex_app_server_client::SshAlias;
+use codex_app_server_client::SshConnectionFailure;
+use codex_app_server_client::ssh_connection_failure;
 use codex_app_server_protocol::ClientNotification;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::JSONRPCErrorError;
@@ -22,45 +27,206 @@ use futures::StreamExt;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
 use tokio_util::sync::DropGuard;
 
 const MAILBOX: usize = 256;
 
-pub(super) struct Connection {
+pub(super) struct Connect {
+    pub(super) endpoint: RemoteAppServerEndpoint,
+    pub(super) reply: oneshot::Sender<control::Response>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RouteKey {
+    Primary,
+    Ssh(SshAlias),
+}
+
+#[derive(Clone, Copy)]
+enum Socket {
+    Primary,
+    Ssh(u64),
+}
+
+impl Socket {
+    fn name(self) -> String {
+        match self {
+            Self::Primary => "server.sock".into(),
+            Self::Ssh(slot) => ssh_socket_name(slot),
+        }
+    }
+
+    fn response(self) -> control::Response {
+        match self {
+            Self::Primary => control::Response::Ok,
+            Self::Ssh(slot) => control::Response::Connected(slot),
+        }
+    }
+}
+
+pub(super) fn ssh_socket_name(slot: u64) -> String {
+    format!("s{slot}.sock")
+}
+
+pub(super) async fn route(
+    directory: PathBuf,
+    codex_home: PathBuf,
+    explicit_ssh: Option<SshAlias>,
+    mut requests: mpsc::Receiver<Connect>,
+) {
+    let mut routes = HashMap::<RouteKey, mpsc::Sender<Command>>::new();
+    let mut tasks = JoinSet::new();
+    let shutdown = CancellationToken::new();
+    let mut slots = 0;
+    loop {
+        tokio::select! {
+            Some(result) = tasks.join_next() => {
+                match result {
+                    Ok((key, Some(error))) => {
+                        routes.remove(&key);
+                        tracing::warn!(%error, "UI broker listener stopped");
+                    }
+                    Ok((_, None)) => {}
+                    Err(error) => tracing::warn!(%error, "UI broker task stopped"),
+                }
+            }
+            request = requests.recv() => {
+                let Some(request) = request else { break };
+                let key = match &request.endpoint {
+                    RemoteAppServerEndpoint::Ssh { alias } => {
+                        if explicit_ssh.as_ref() != Some(alias) {
+                            match crate::ssh_backends::user_ssh_aliases(&codex_home) {
+                                Ok(aliases) if aliases.contains(alias) => {}
+                                Ok(_) => {
+                                    let _ = request.reply.send(control::Response::SshActionRequired(
+                                        format!("SSH backend @{alias} is not configured"),
+                                    ));
+                                    continue;
+                                }
+                                Err(error) => {
+                                    let _ = request.reply.send(control::Response::SshActionRequired(
+                                        format!("Unable to read configured SSH backends: {error}"),
+                                    ));
+                                    continue;
+                                }
+                            }
+                        }
+                        RouteKey::Ssh(alias.clone())
+                    }
+                    _ => RouteKey::Primary,
+                };
+                let commands = match routes.entry(key.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let socket = match key {
+                            RouteKey::Primary => Socket::Primary,
+                            RouteKey::Ssh(_) => {
+                                slots += 1;
+                                Socket::Ssh(slots)
+                            }
+                        };
+                        let listener = match UnixListener::bind(directory.join(socket.name())) {
+                            Ok(listener) => listener,
+                            Err(error) => {
+                                let _ = request.reply.send(control::Response::Error(format!(
+                                    "Unable to bind app-server broker socket: {error}"
+                                )));
+                                continue;
+                            }
+                        };
+                        entry.insert(spawn_route(
+                            &mut tasks, key, socket, listener, shutdown.clone(),
+                        ))
+                    }
+                };
+                if let Err(error) = commands.try_send(Command::Connect(request)) {
+                    let Command::Connect(request) = error.into_inner() else { unreachable!() };
+                    let _ = request.reply.send(control::Response::Error(
+                        "App-server broker unavailable".into()
+                    ));
+                }
+            }
+        }
+    }
+    shutdown.cancel();
+    while tasks.join_next().await.is_some() {}
+}
+
+fn spawn_route(
+    tasks: &mut JoinSet<(RouteKey, Option<io::Error>)>,
+    key: RouteKey,
+    socket: Socket,
+    listener: UnixListener,
+    shutdown: CancellationToken,
+) -> mpsc::Sender<Command> {
+    let (commands, inbound) = mpsc::channel(MAILBOX);
+    let connections = commands.clone();
+    tasks.spawn(async move {
+        let mut upstream = None;
+        let error = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => None,
+            result = listen(listener, connections) => {
+                result.err()
+            }
+            () = run(socket, inbound, &mut upstream) => {
+                Some(io::Error::other("broker command receiver stopped"))
+            }
+        };
+        if let Some(client) = upstream {
+            // The CLI exits the host process immediately afterwards. Give the
+            // owner a chance to close its transport and reap the SSH child first.
+            let _ = tokio::time::timeout(Duration::from_secs(/*secs*/ 4), client.shutdown()).await;
+        }
+        (key, error)
+    });
+    commands
+}
+
+struct Connection {
     writer: mpsc::Sender<Message>,
+    close: oneshot::Sender<CloseFrame>,
     _disconnect: DropGuard,
 }
 
-pub(super) enum Command {
-    Connect(RemoteAppServerEndpoint, oneshot::Sender<io::Result<()>>),
+enum Command {
+    Connect(Connect),
     Attach(u64, Connection),
     Input(u64, JSONRPCMessage),
     Detach(u64),
 }
 
-pub(super) async fn listen(
-    listener: UnixListener,
-    commands: mpsc::Sender<Command>,
-) -> io::Result<()> {
+async fn listen(listener: UnixListener, commands: mpsc::Sender<Command>) -> io::Result<()> {
     let mut connection = 0;
+    let mut peers = JoinSet::new();
     loop {
-        let (stream, _) = listener.accept().await?;
+        let (stream, _) = tokio::select! {
+            Some(_) = peers.join_next() => continue,
+            stream = listener.accept() => stream?,
+        };
         connection += 1;
         let commands = commands.clone();
-        tokio::spawn(async move {
+        peers.spawn(async move {
             let Ok(socket) = tokio_tungstenite::accept_async(stream).await else {
                 return;
             };
             let (mut sink, mut source) = socket.split();
             let (output, mut writes) = mpsc::channel(MAILBOX);
+            let (close, mut closing) = oneshot::channel();
             let disconnect = CancellationToken::new();
             let writer = Connection {
                 writer: output,
+                close,
                 _disconnect: disconnect.clone().drop_guard(),
             };
             if commands
@@ -94,7 +260,15 @@ pub(super) async fn listen(
                 }
             };
             tokio::select! {
-                () = disconnect.cancelled() => {},
+                biased;
+                () = disconnect.cancelled() => {
+                    if let Ok(close) = closing.try_recv() {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(/*secs*/ 1),
+                            sink.send(Message::Close(Some(close))),
+                        ).await;
+                    }
+                },
                 () = forwarding => {},
             }
             let _ = commands.send(Command::Detach(connection)).await;
@@ -102,26 +276,32 @@ pub(super) async fn listen(
     }
 }
 
-pub(super) async fn run(mut commands: mpsc::Receiver<Command>) {
-    let mut upstream: Option<RemoteAppServerClient> = None;
+async fn run(
+    socket: Socket,
+    mut commands: mpsc::Receiver<Command>,
+    upstream: &mut Option<RemoteAppServerClient>,
+) {
     let mut connected_endpoint = None;
     let mut ui = HashMap::<u64, Connection>::new();
     let mut pending = HashMap::<RequestId, Value>::new();
     let mut request_sequence: u64 = 0;
     let (results, mut replies) = mpsc::channel::<(u64, JSONRPCMessage)>(MAILBOX);
+    let mut in_flight = JoinSet::new();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(Command::Connect(endpoint, response)) => {
+                Some(Command::Connect(Connect { endpoint, mut reply })) => {
                     if connected_endpoint.as_ref().is_some_and(|connected| connected != &endpoint) {
-                        let _ = response.send(Err(io::Error::other("A reload cannot change this terminal's app server")));
+                        let _ = reply.send(control::Response::Error(
+                            "A reload cannot change this terminal's primary app server".into(),
+                        ));
                         continue;
                     }
                     if upstream.is_some() {
-                        let _ = response.send(Ok(()));
+                        let _ = reply.send(socket.response());
                         continue;
                     }
-                    match RemoteAppServerClient::connect(RemoteAppServerConnectArgs {
+                    let connecting = RemoteAppServerClient::connect(RemoteAppServerConnectArgs {
                         endpoint: endpoint.clone(),
                         client_name: "codex-tui".into(),
                         client_version: env!("CARGO_PKG_VERSION").into(),
@@ -130,13 +310,32 @@ pub(super) async fn run(mut commands: mpsc::Receiver<Command>) {
                         required_human_approval: true,
                         opt_out_notification_methods: Vec::new(),
                         channel_capacity: MAILBOX,
-                    }).await {
+                    });
+                    let result = tokio::select! {
+                        () = reply.closed() => continue,
+                        result = connecting => result,
+                    };
+                    match result {
                         Ok(client) => {
-                            upstream = Some(client);
+                            *upstream = Some(client);
                             connected_endpoint = Some(endpoint);
-                            let _ = response.send(Ok(()));
+                            let _ = reply.send(socket.response());
                         }
-                        Err(error) => { let _ = response.send(Err(error)); }
+                        Err(error) => {
+                            let response = match socket {
+                                // WebSocket endpoints can carry credentials.
+                                Socket::Primary => control::Response::Error(
+                                    "Unable to connect to app server".into(),
+                                ),
+                                Socket::Ssh(_) if ssh_connection_failure(&error)
+                                    == Some(SshConnectionFailure::ActionRequired) =>
+                                {
+                                    control::Response::SshActionRequired(error.to_string())
+                                }
+                                Socket::Ssh(_) => control::Response::Error(error.to_string()),
+                            };
+                            let _ = reply.send(response);
+                        }
                     }
                 }
                 Some(Command::Attach(connection, writer)) => {
@@ -169,7 +368,7 @@ pub(super) async fn run(mut commands: mpsc::Receiver<Command>) {
                             request.id = RequestId::String(format!("ui-host-{request_sequence}"));
                             let handle = client.request_handle();
                             let results = results.clone();
-                            tokio::spawn(async move {
+                            in_flight.spawn(async move {
                                 let result = handle.request_json_rpc(request).await;
                                 let message = match result {
                                     Ok(Ok(result)) => JSONRPCMessage::Response(JSONRPCResponse { id, result }),
@@ -213,7 +412,7 @@ pub(super) async fn run(mut commands: mpsc::Receiver<Command>) {
                 None => break,
             },
             event = async {
-                match &mut upstream {
+                match upstream {
                     Some(client) => client.next_event().await,
                     None => std::future::pending().await,
                 }
@@ -231,17 +430,39 @@ pub(super) async fn run(mut commands: mpsc::Receiver<Command>) {
                             send(&mut ui, &Audience::All, &value);
                         }
                 }
-                Some(AppServerEvent::Lagged { .. } | AppServerEvent::Disconnected { .. }) | None => {
+                Some(AppServerEvent::Disconnected { message }) => {
+                    if matches!(socket, Socket::Ssh(_)) {
+                        close(&mut ui, &message);
+                    }
                     ui.clear();
-                    upstream = None;
+                    *upstream = None;
+                    pending.clear();
+                }
+                Some(AppServerEvent::Lagged { .. }) | None => {
+                    ui.clear();
+                    *upstream = None;
                     pending.clear();
                 }
             },
+            Some(_) = in_flight.join_next() => {},
             Some((connection, message)) = replies.recv() => {
                 send(&mut ui, &Audience::Connection(connection), &message);
             }
 
         }
+    }
+}
+
+fn close(ui: &mut HashMap<u64, Connection>, reason: &str) {
+    // The close frame's 125-byte limit includes its two-byte code.
+    let mut reason = reason.replace(char::is_control, " ");
+    reason.truncate(reason.floor_char_boundary(123));
+    let frame = CloseFrame {
+        code: CloseCode::Away,
+        reason: reason.into(),
+    };
+    for (_, peer) in ui.drain() {
+        let _ = peer.close.send(frame.clone());
     }
 }
 
@@ -266,3 +487,7 @@ fn send(ui: &mut HashMap<u64, Connection>, audience: &Audience, value: &impl ser
         peer.writer.try_send(message.clone()).is_ok()
     });
 }
+
+#[cfg(test)]
+#[path = "broker_tests.rs"]
+mod tests;

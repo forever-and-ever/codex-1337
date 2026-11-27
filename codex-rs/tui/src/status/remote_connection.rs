@@ -37,6 +37,7 @@ pub(crate) fn remote_connection_status_value(
                 RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                     format!("unix://{}", socket_path.display())
                 }
+                RemoteAppServerEndpoint::Ssh { alias } => format!("ssh://{}", alias.as_str()),
             }
         }
     };
@@ -137,6 +138,9 @@ pub(crate) fn server_version_notice_key(
                 }
                 hash_identity_part(&mut hasher, b"websocket:", url.as_str().as_bytes());
             }
+        }
+        Some(RemoteAppServerEndpoint::Ssh { alias }) => {
+            hash_identity_part(&mut hasher, b"ssh:", alias.as_str().as_bytes());
         }
         None => hash_identity_part(&mut hasher, b"embedded:", b""),
     }

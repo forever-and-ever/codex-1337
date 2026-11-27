@@ -614,7 +614,11 @@ impl App {
         {
             if let Ok(mut state) = self.agents_overview.view_state.lock() {
                 state.set_rename_input(&params.name, &self.keymap);
-                state.rename_target = Some(thread_id);
+                state.rename_target =
+                    Some(crate::app::agents_overview_backends::AgentsOverviewThread {
+                        backend: self.agents_overview_owner(),
+                        thread_id,
+                    });
             }
             self.repaint_agents_overview();
             self.add_agents_overview_error(message);
