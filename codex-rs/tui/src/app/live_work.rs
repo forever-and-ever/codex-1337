@@ -509,6 +509,9 @@ impl App {
     pub(super) fn handle_live_work_event(&mut self, server: &AppServerSession, event: Event) {
         match event {
             Event::FocusProcesses => {
+                if self.transcript_view.dialogue_only() {
+                    self.transcript_view.toggle_lens(&self.transcript_cells);
+                }
                 self.prepare_live_work();
                 if let Some(scope) = &mut self.live_work.scope {
                     scope.show_empty_processes = true;
