@@ -401,6 +401,10 @@ a batch step or deliver its result, even when its live route is retained.
 Batch runs on OpenRouter's
 global infrastructure, retains requests and results, and cannot satisfy ZDR.
 Each step, including a tool continuation or summary, is a separate paid row.
+Vertex batch rejects tools with different parameter schemas in the same row.
+For batches eligible for that host, Codex sends each distinct argument contract
+in its tool description and accepts ordinary JSON object arguments. The tool
+names, dispatch and permission checks do not change.
 Cache hints survive the queue; a cache hit is not guaranteed. Compaction
 containing an inline PNG or JPEG can use the same admitted vision model live
 if every admitted host is Together or Fireworks: their batch routes cannot

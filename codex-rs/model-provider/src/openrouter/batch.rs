@@ -16,8 +16,48 @@ use serde_json::Value;
 use sha2::Digest;
 use sha2::Sha256;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 const RESULTS_LIMIT: usize = 64 * 1024 * 1024;
+
+// Vertex batch combines property names across function declarations, then rejects
+// the missing properties on their neighbors. Keep the arguments as JSON objects;
+// only the wire moves their individual contracts into the tool descriptions.
+fn vertex_tool_parameters(request: &mut ResponsesApiRequest) -> Result<(), Error> {
+    let Some(tools) = &mut request.tools else {
+        return Ok(());
+    };
+    let mut wire = serde_json::to_value(&*tools).map_err(|_| Error::InvalidResponse)?;
+    let functions = wire.as_array_mut().ok_or(Error::BatchUnavailable)?;
+    if !functions
+        .windows(2)
+        .any(|pair| pair[0]["parameters"] != pair[1]["parameters"])
+    {
+        return Ok(());
+    }
+    for function in functions {
+        let fields = function.as_object_mut().ok_or(Error::BatchUnavailable)?;
+        let schema = fields.remove("parameters").ok_or(Error::BatchUnavailable)?;
+        let description = fields
+            .get_mut("description")
+            .ok_or(Error::BatchUnavailable)?;
+        let Value::String(description) = description else {
+            return Err(Error::BatchUnavailable);
+        };
+        write!(description, "\n\nArguments (JSON Schema): {schema}")
+            .map_err(|_| Error::InvalidResponse)?;
+        fields.insert(
+            "parameters".into(),
+            serde_json::json!({"type":"object","additionalProperties":true}),
+        );
+        fields.remove("strict");
+    }
+    *tools = std::sync::Arc::<serde_json::value::RawValue>::from(
+        serde_json::value::to_raw_value(&wire).map_err(|_| Error::InvalidResponse)?,
+    )
+    .into();
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BatchRoute {
@@ -219,6 +259,9 @@ impl BatchRoute {
             let mut body = serde_json::to_value(request).map_err(|_| Error::InvalidResponse)?;
             body["provider"] = serde_json::json!({"only":self.hosts,"allow_fallbacks":false});
             return serde_json::to_vec(&body).map_err(|_| Error::InvalidResponse);
+        }
+        if self.hosts.contains("google-vertex") {
+            vertex_tool_parameters(&mut request)?;
         }
         serde_json::to_vec(&Submission {
             endpoint: "/v1/responses",

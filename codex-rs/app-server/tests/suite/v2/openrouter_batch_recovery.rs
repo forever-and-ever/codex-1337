@@ -84,8 +84,8 @@ async fn openrouter_batch_recovers_farm_tool_and_compaction() -> Result<()> {
 }
 
 async fn recover_farm(home: &TempDir, provider: &MockServer) -> Result<()> {
-    mount_routed_catalog(provider, MODEL, "google").await;
-    configure(home, provider, "google")?;
+    mount_routed_catalog(provider, MODEL, "google-vertex").await;
+    configure(home, provider, "google-vertex")?;
     let jobs = Arc::new(Mutex::new(Vec::<Value>::new()));
     let posted = Arc::clone(&jobs);
     Mock::given(method("POST"))
@@ -228,6 +228,21 @@ async fn recover_farm(home: &TempDir, provider: &MockServer) -> Result<()> {
             .iter()
             .map(|row| &row["requests"][0]["body"])
             .collect::<Vec<_>>();
+        let tools = bodies[0]["tools"].as_array().expect("tool declarations");
+        let shell = tools
+            .iter()
+            .find(|tool| tool["name"] == "exec_command")
+            .expect("shell");
+        let (_, contract) = shell["description"]
+            .as_str()
+            .expect("description")
+            .rsplit_once("\n\nArguments (JSON Schema): ")
+            .expect("argument schema");
+        let contract: Value = serde_json::from_str(contract)?;
+        assert_eq!(contract["properties"]["cmd"]["type"], "string");
+        assert!(tools.iter().all(|tool| tool["parameters"]
+            == json!({"type":"object","additionalProperties":true})
+            && tool.get("strict").is_none()));
         assert!(
             bodies[1]["input"].to_string().contains("approved-effect"),
             "summary missing tool receipt"
@@ -238,10 +253,9 @@ async fn recover_farm(home: &TempDir, provider: &MockServer) -> Result<()> {
                 .contains("A summary preserving"),
             "continuation missing summary"
         );
-        assert!(
-            rows.iter()
-                .all(|row| row["provider"]["only"] == json!(["google"]) && row["model"] == MODEL)
-        );
+        assert!(rows.iter().all(
+            |row| row["provider"]["only"] == json!(["google-vertex"]) && row["model"] == MODEL
+        ));
     }
     request_shutdown(&successor, &socket).await?;
     wait_success(&mut successor).await?;
