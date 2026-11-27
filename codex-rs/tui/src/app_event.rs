@@ -343,6 +343,29 @@ pub(crate) enum AppEvent {
     /// Open the live command center for recent and locally retained root sessions.
     OpenAgentsOverview,
     ShowMoreAgentsOverview,
+    OpenBackendThread {
+        backend: BackendId,
+        thread_id: ThreadId,
+    },
+    RefreshAgentsOverviewObserver(BackendId),
+    AgentsOverviewInventoryStopped {
+        key: crate::app::agents_overview_backends::AgentsOverviewThread,
+        result: crate::app::agents_overview_backends::InventoryStopResult,
+    },
+    ScopedAgentsOverviewCommand {
+        backend: BackendId,
+        command: crate::app::agents_overview_backends::AgentsOverviewCommand,
+    },
+    AgentsOverviewInventoryLoaded {
+        backend: BackendId,
+        page: crate::app::agents_overview_backends::InventoryPage,
+        request: Uuid,
+        reset: bool,
+        result: Result<
+            crate::app::agents_overview_backends::InventoryBatch,
+            crate::app::agents_overview_backends::InventoryError,
+        >,
+    },
     SearchAgentsOverview(Uuid, usize),
     AgentsOverviewSearchPage {
         id: Uuid,
@@ -874,6 +897,13 @@ pub(crate) enum AppEvent {
     /// original search term so the UI can decide whether the results are
     /// still relevant.
     FileSearchResult {
+        query: String,
+        matches: Vec<FileMatch>,
+    },
+    RemoteFileSearchResult {
+        backend: BackendId,
+        thread_id: ThreadId,
+        generation: Uuid,
         query: String,
         matches: Vec<FileMatch>,
     },

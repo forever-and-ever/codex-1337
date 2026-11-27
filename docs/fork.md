@@ -7,6 +7,10 @@ Sections routed from `AGENTS.md`.
 These terms have several meanings in the code or name fork concepts. Use the
 qualified forms.
 
+- Backend: the Codex app server that owns a conversation. Its identity survives
+  a transport reconnect. The SSH badge names a configured backend, not a model
+  provider or the machine that runs an individual tool.
+
 - Preamble: the initial instructions, tools and managed context of one context
   window. Injections are subsequent arrivals, not refreshed preambles. Preamble
   starts collapsed and opens its client-only census before a separate source
@@ -177,6 +181,37 @@ The workspace vendors zip 9.0.5 for one dependency-feature forwarding fix,
 retaining its C bzip2 backend without compiling the unused Rust backend.
 Provenance, the exact metadata delta and removal condition live in
 `codex-rs/vendor/zip/DOWNSTREAM.md`; the library has no functional changes.
+
+## Laptop access over SSH
+
+On the laptop, add SSH aliases to the base user configuration
+(`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`):
+
+```toml
+[tui]
+ssh_backends = ["home"]
+```
+
+`home` is an OpenSSH config alias. The laptop must already trust the server's
+host key and be able to authenticate without an interactive prompt. The remote
+user needs a running Codex daemon and a matching `codex` on the noninteractive
+SSH command path. No public daemon port, agent forwarding, or second login
+system is required. Only the laptop's base user file authorizes connections;
+project and profile settings cannot add a destination.
+
+`codex agents` lists local and remote conversations together. Remote rows and
+the active remote chat show `@home`. Selecting one attaches to the existing
+home daemon; closing the laptop does not stop its work. Stop acts on the selected
+running task's backend. Open the task before using actions that need its active
+connection, such as changing its name or pin. While disconnected,
+the last view is stale and the draft remains editable. Codex reattaches to the
+same backend and thread; it does not send an unacknowledged turn again or open
+a local replacement. For just one backend, use `codex agents --remote ssh://home`.
+
+A draft in an existing conversation stays with that conversation. Send or clear
+a draft that has no thread yet before switching backends; there would otherwise
+be no row to return to. If an older TUI reload host reports that it cannot attach
+over SSH, exit and launch the new laptop client rather than reloading that host.
 
 ## Saved-thread links
 

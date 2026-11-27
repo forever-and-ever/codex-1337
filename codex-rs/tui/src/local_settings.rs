@@ -63,6 +63,7 @@ impl LocalSettings {
                 config.tui_alternate_screen != codex_config::types::AltScreenMode::Never,
             ),
             tui: Tui {
+                ssh_backends: Vec::new(),
                 default_hosts: Default::default(),
                 notification_settings: config.tui_notifications.clone(),
                 animations: config.animations,
@@ -165,6 +166,9 @@ impl LocalSettings {
         system_motion: crate::motion::MotionMode,
         screen_reader_default: crate::motion::MotionMode,
     ) {
+        // A merged TUI config is not authority to connect to a computer. SshBackends
+        // reads the base laptop user file independently of profiles and server bootstrap.
+        self.tui.ssh_backends.clear();
         self.tui.default_hosts = layers
             .effective_user_config()
             .and_then(|config| {

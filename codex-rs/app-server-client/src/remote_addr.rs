@@ -38,6 +38,11 @@ fn remote_addr_has_explicit_port(addr: &str, parsed: &Url) -> bool {
 }
 
 pub fn resolve_remote_addr(addr: &str) -> color_eyre::Result<RemoteAppServerEndpoint> {
+    if let Some(alias) = addr.strip_prefix("ssh://") {
+        return Ok(RemoteAppServerEndpoint::Ssh {
+            alias: alias.parse()?,
+        });
+    }
     if let Some(socket_path) = addr.strip_prefix("unix://") {
         let socket_path = if socket_path.is_empty() {
             let codex_home = find_codex_home().wrap_err("failed to resolve CODEX_HOME")?;
@@ -53,7 +58,7 @@ pub fn resolve_remote_addr(addr: &str) -> color_eyre::Result<RemoteAppServerEndp
         Ok(parsed) => parsed,
         Err(_) => {
             color_eyre::eyre::bail!(
-                "invalid remote address `{addr}`; expected `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`"
+                "invalid remote address `{addr}`; expected `ws://host:port`, `wss://host:port`, `unix://`, `unix://PATH`, or `ssh://ALIAS`"
             );
         }
     };
@@ -71,7 +76,7 @@ pub fn resolve_remote_addr(addr: &str) -> color_eyre::Result<RemoteAppServerEndp
     }
 
     color_eyre::eyre::bail!(
-        "invalid remote address `{addr}`; expected `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`"
+        "invalid remote address `{addr}`; expected `ws://host:port`, `wss://host:port`, `unix://`, `unix://PATH`, or `ssh://ALIAS`"
     );
 }
 
@@ -100,7 +105,8 @@ pub fn resolve_remote_endpoint(
                 auth_token
             }
             RemoteAppServerEndpoint::WebSocket { .. }
-            | RemoteAppServerEndpoint::UnixSocket { .. } => {
+            | RemoteAppServerEndpoint::UnixSocket { .. }
+            | RemoteAppServerEndpoint::Ssh { .. } => {
                 return Err(std::io::Error::other(
                     "`--remote-auth-token-env` requires a `wss://` or loopback `ws://` remote.",
                 ));

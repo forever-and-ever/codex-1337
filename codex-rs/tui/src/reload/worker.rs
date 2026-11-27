@@ -1,10 +1,12 @@
 //! Worker-side handoff. The installed UI resumes the existing thread without replaying CLI input.
 
+use super::broker::ssh_socket_name;
 use super::control;
 use super::retained::PROTOCOL;
 use super::retained::RetainedInput;
 use crate::cli::Cli;
 use codex_app_server_client::RemoteAppServerEndpoint;
+use codex_app_server_client::SshAlias;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::io;
@@ -14,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 static WORKER: OnceLock<Worker> = OnceLock::new();
 static TERMINAL: OnceLock<super::retained::TerminalHints> = OnceLock::new();
@@ -22,9 +25,11 @@ struct Worker {
     directory: PathBuf,
     generation: u64,
     primary: Option<ThreadId>,
+    active_ssh: Option<SshAlias>,
     retained: Mutex<Option<RetainedInput>>,
     activating: AtomicBool,
     rejection_handoff: RejectionHandoff,
+    ssh_broker: bool,
 }
 
 enum RejectionHandoff {
@@ -86,17 +91,20 @@ pub async fn initialize(cli: &mut Cli) -> io::Result<()> {
         },
     )
     .await?;
-    let (state, rejection_handoff) = match response {
+    let (state, rejection_handoff, ssh_broker) = match response {
         control::Response::State(Some(control::StatePayload::Handoff(state))) => (
             (!state.checkpoint.is_null()).then_some(state.checkpoint),
             RejectionHandoff::Supported(state.rejected_candidate),
+            state.ssh_broker,
         ),
         control::Response::State(Some(control::StatePayload::Legacy(state))) => {
-            (Some(state), RejectionHandoff::Legacy)
+            (Some(state), RejectionHandoff::Legacy, false)
         }
-        control::Response::State(None) => (None, RejectionHandoff::Legacy),
+        control::Response::State(None) => (None, RejectionHandoff::Legacy, false),
         control::Response::Error(message) => return Err(io::Error::other(message)),
-        control::Response::Ok => {
+        control::Response::Ok
+        | control::Response::Connected(_)
+        | control::Response::SshActionRequired(_) => {
             return Err(io::Error::other("Missing UI checkpoint"));
         }
     };
@@ -111,23 +119,30 @@ pub async fn initialize(cli: &mut Cli) -> io::Result<()> {
         state.prepare_cli(cli);
     }
     let primary = retained.as_ref().and_then(|state| state.primary);
+    let active_ssh = retained.as_ref().and_then(|state| state.active_ssh.clone());
     let activating = AtomicBool::new(retained.is_some());
     WORKER
         .set(Worker {
             directory,
             generation,
             primary,
+            active_ssh,
             retained: Mutex::new(retained),
             activating,
             rejection_handoff,
+            ssh_broker,
         })
         .map_err(|_| io::Error::other("UI worker already initialized"))
 }
 
-pub(crate) fn rejoins(thread: ThreadId) -> bool {
-    WORKER
-        .get()
-        .is_some_and(|worker| worker.primary == Some(thread))
+pub(crate) fn active_ssh() -> Option<&'static SshAlias> {
+    WORKER.get()?.active_ssh.as_ref()
+}
+
+pub(crate) fn rejoins(thread: ThreadId, target: &crate::AppServerTarget) -> bool {
+    WORKER.get().is_some_and(|worker| {
+        worker.primary == Some(thread) && worker.active_ssh.as_ref() == super::ssh_alias(target)
+    })
 }
 
 pub(crate) fn adopts_legacy_handoff(pid: u32) -> bool {
@@ -155,12 +170,12 @@ pub(crate) fn take_input() -> Option<RetainedInput> {
 
 pub(crate) fn has_unattached_input() -> bool {
     WORKER.get().is_some_and(|worker| {
-        worker.primary.is_none()
-            && worker
-                .retained
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_some()
+        worker
+            .retained
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|state| state.primary.is_none() || state.overview)
     })
 }
 
@@ -219,6 +234,11 @@ async fn request_at(
     request: control::Request,
 ) -> io::Result<control::Response> {
     let supervisor_owns_wait = request.supervisor_owns_wait();
+    let timeout = if request.is_ssh_connect() {
+        control::SSH_CONNECT_TIMEOUT + Duration::from_secs(/*secs*/ 1)
+    } else {
+        Duration::from_secs(/*secs*/ 6)
+    };
     let response = control::request(
         directory,
         control::Envelope {
@@ -230,7 +250,7 @@ async fn request_at(
         // A local timeout cannot prove that the host has not committed this checkpoint.
         response.await
     } else {
-        tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 6), response)
+        tokio::time::timeout(timeout, response)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "UI host did not respond"))?
     }
@@ -242,13 +262,31 @@ pub(crate) async fn proxy(
     let Some(worker) = WORKER.get() else {
         return Ok(endpoint);
     };
-    match request(control::Request::Connect(endpoint.into())).await? {
-        control::Response::Ok => Ok(RemoteAppServerEndpoint::UnixSocket {
-            socket_path: AbsolutePathBuf::from_absolute_path(worker.directory.join("server.sock"))?,
-        }),
-        control::Response::Error(message) => Err(io::Error::other(message)),
-        control::Response::State(_) => Err(io::Error::other("Unexpected UI host response")),
+    let request_endpoint: control::Endpoint = endpoint.into();
+    let is_ssh = matches!(request_endpoint, control::Endpoint::Ssh { .. });
+    if is_ssh && !worker.ssh_broker {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "This terminal's reload host does not support SSH backends; restart Codex",
+        ));
     }
+    let name = match request(control::Request::Connect(request_endpoint)).await? {
+        control::Response::Ok if !is_ssh => "server.sock".into(),
+        control::Response::Connected(slot) if is_ssh => ssh_socket_name(slot),
+        control::Response::SshActionRequired(message) if is_ssh => {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
+        }
+        control::Response::Error(message) => return Err(io::Error::other(message)),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unexpected UI broker response",
+            ));
+        }
+    };
+    Ok(RemoteAppServerEndpoint::UnixSocket {
+        socket_path: AbsolutePathBuf::from_absolute_path(worker.directory.join(name))?,
+    })
 }
 
 pub(crate) async fn reload(
@@ -283,6 +321,10 @@ pub(crate) async fn ready() -> io::Result<()> {
             Ok(())
         }
         control::Response::Error(message) => Err(io::Error::other(message)),
-        control::Response::State(_) => Err(io::Error::other("Unexpected UI host response")),
+        control::Response::State(_)
+        | control::Response::Connected(_)
+        | control::Response::SshActionRequired(_) => {
+            Err(io::Error::other("Unexpected UI host response"))
+        }
     }
 }

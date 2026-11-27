@@ -2,6 +2,8 @@
 
 #![deny(clippy::print_stdout)]
 
+mod stdin;
+
 use std::io;
 use std::path::Path;
 
@@ -20,12 +22,10 @@ pub(crate) async fn run(socket_path: &Path) -> anyhow::Result<()> {
     let copy_socket_to_stdout = async {
         let mut stdout = tokio::io::stdout();
         tokio::io::copy(&mut socket_reader, &mut stdout).await?;
-        stdout.flush().await?;
-        Ok(())
+        stdout.flush().await
     };
     let copy_stdin_to_socket = async {
-        let mut stdin = tokio::io::stdin();
-        tokio::io::copy(&mut stdin, &mut socket_writer)
+        stdin::copy_to(&mut socket_writer)
             .await
             .context("failed to copy data from stdin to socket")?;
 
@@ -41,8 +41,15 @@ pub(crate) async fn run(socket_path: &Path) -> anyhow::Result<()> {
         anyhow::Ok(())
     };
 
-    tokio::try_join!(copy_stdin_to_socket, copy_socket_to_stdout)
-        .context("failed to relay data between stdio and socket")?;
+    tokio::pin!(copy_socket_to_stdout);
+    tokio::select! {
+        result = &mut copy_socket_to_stdout => result,
+        result = copy_stdin_to_socket => {
+            result?;
+            copy_socket_to_stdout.await
+        }
+    }
+    .context("failed to relay data between stdio and socket")?;
 
     Ok(())
 }

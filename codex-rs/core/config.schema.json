@@ -5955,6 +5955,13 @@
           "minimum": 1.0,
           "type": "integer"
         },
+        "ssh_backends": {
+          "description": "OpenSSH aliases to include alongside local sessions in the agent command center. Only the laptop user's base config may authorize SSH connections.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status_line": {
           "default": null,
           "description": "Ordered list of status line item identifiers.\n\nWhen set, the TUI renders the selected items as the status line. When unset, the TUI defaults to: `model-with-reasoning`, `current-dir`, and `thread-name`.",

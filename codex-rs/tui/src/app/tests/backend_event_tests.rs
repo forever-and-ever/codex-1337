@@ -177,3 +177,124 @@ async fn transport_events_retain_the_session_backend() -> Result<()> {
     proxy.await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_loss() -> Result<()>
+{
+    use crate::app::backend_handoff::OpenThread;
+    use crate::app::backend_handoff::Prepared;
+    use crate::app::backend_sessions::BackendSession;
+
+    let (mut app, mut events, _) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let local = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let mut home = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let home_bootstrap = home.bootstrap(&app.config).await?;
+    let local_id = local.backend_id();
+    let home_id = home.backend_id();
+    let mut backend = BackendSession::new(local);
+    let id = ThreadId::new();
+    let cwd = app.config.cwd.to_path_buf();
+    let local_target = app.app_server_target.clone();
+    let home_target = AppServerTarget::Remote {
+        endpoint: crate::resolve_remote_addr("ssh://fake-home")?,
+    };
+    let home_config = app.config.clone();
+    app.harness_overrides.model_provider = Some("laptop-provider".into());
+    app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
+        .await?;
+    app.chat_widget
+        .restore_user_message_to_composer("laptop draft".into());
+    app.commit_backend_handoff(
+        &mut tui,
+        &mut backend,
+        &mut events,
+        OpenThread {
+            backend: home_id,
+            thread_id: id,
+        },
+        home_target,
+        Some(Box::new(Prepared::new(home, home_config, home_bootstrap))),
+    )
+    .await?;
+    assert_eq!(backend.owner(), home_id);
+    assert_eq!(app.harness_overrides.model_provider, None);
+    assert!(!app.thread_event_channels.contains_key(&id));
+    assert!(app.parked_backends_block_reload());
+
+    // The IDs below really collide, but the parked request carries its laptop reply handle.
+    let request = exec_approval_request(id, "laptop-turn", "command", /*approval_id*/ None);
+    app.backend_handoffs
+        .retain_event(
+            local_id,
+            Some(AppServerSessionEvent {
+                backend_id: local_id,
+                event: AppServerEvent::ServerRequest(Box::new(request.clone())),
+            }),
+        )
+        .await;
+    assert!(
+        !app.pending_app_server_requests
+            .contains_server_request(&request)
+    );
+    app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
+        .await?;
+    app.chat_widget
+        .restore_user_message_to_composer("home draft".into());
+    app.begin_reconnect();
+    app.handle_tui_event(
+        &mut tui,
+        backend.session_mut(),
+        TuiEvent::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT)),
+    )
+    .await?;
+    assert!(app.backend_open_is_visible());
+
+    app.commit_backend_handoff(
+        &mut tui,
+        &mut backend,
+        &mut events,
+        OpenThread {
+            backend: local_id,
+            thread_id: id,
+        },
+        local_target,
+        None,
+    )
+    .await?;
+    assert_eq!(backend.owner(), local_id);
+    assert_eq!(
+        app.harness_overrides.model_provider.as_deref(),
+        Some("laptop-provider")
+    );
+    let input = app.agents_overview.input_states.get(&id).cloned();
+    let local_epoch = app.reconnect.connection_epoch;
+    let local_sender = app.app_event_tx.clone();
+    app.backend_handoffs.retain_event(home_id, None).await;
+    assert!(!app.is_offline());
+    assert_eq!(app.reconnect.connection_epoch, local_epoch);
+    assert!(
+        app.app_event_tx
+            .app_event_tx
+            .same_channel(&local_sender.app_event_tx)
+    );
+    assert!(!app.backend_handoffs.can_reuse(home_id));
+
+    app.enqueue_primary_thread_session(test_thread_session(id, cwd), Vec::new())
+        .await?;
+    app.chat_widget.restore_thread_input_state(
+        input,
+        crate::chatwidget::ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: false,
+        },
+    );
+    app.replay_agents_overview_requests(backend.session(), id)
+        .await;
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "laptop draft");
+    assert!(
+        app.pending_app_server_requests
+            .contains_server_request(&request)
+    );
+    backend.shutdown().await?;
+    Ok(())
+}

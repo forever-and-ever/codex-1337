@@ -3,8 +3,8 @@ This module implements the remote app-server client transport.
 
 It owns the remote connection lifecycle, including the initialize/initialized
 handshake, JSON-RPC request/response routing, server-request resolution, and
-notification streaming. Remote connections always carry WebSocket frames, over
-either TCP WebSocket URLs or local Unix sockets. The rest of the crate uses the
+notification streaming. Remote connections carry WebSocket frames over
+TCP, local Unix sockets, or the SSH app-server proxy. The rest of the crate uses the
 same `AppServerEvent` surface for both in-process and remote transports, so
 callers such as the TUI can switch between them without changing their
 higher-level session logic.
@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::io::Result as IoResult;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::AppServerEvent;
@@ -73,6 +74,12 @@ const REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE: usize = 128 << 20;
 // the bytes travel over the Unix socket, not TCP.
 const UDS_WEBSOCKET_HANDSHAKE_URL: &str = "ws://localhost/rpc";
 
+pub(crate) mod ssh;
+
+use ssh::SshAlias;
+use ssh::SshProcess;
+use ssh::SshWorker;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteAppServerEndpoint {
     WebSocket {
@@ -81,6 +88,9 @@ pub enum RemoteAppServerEndpoint {
     },
     UnixSocket {
         socket_path: AbsolutePathBuf,
+    },
+    Ssh {
+        alias: SshAlias,
     },
 }
 
@@ -172,6 +182,7 @@ pub struct RemoteAppServerClient {
     pending_events: VecDeque<AppServerEvent>,
     metadata: RemoteServerMetadata,
     worker_handle: tokio::task::JoinHandle<()>,
+    ssh_worker: Option<SshWorker>,
 }
 
 #[derive(Clone)]
@@ -218,14 +229,29 @@ impl RemoteAppServerClient {
             } => {
                 let (endpoint, stream) =
                     connect_websocket_endpoint(websocket_url, auth_token).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    None,
+                )
+                .await
             }
             RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                 let (endpoint, stream) =
                     connect_unix_socket_endpoint(socket_path, peer_policy).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    None,
+                )
+                .await
+            }
+            RemoteAppServerEndpoint::Ssh { alias } => {
+                Self::connect_ssh(channel_capacity, alias, initialize_params).await
             }
         }
     }
@@ -255,6 +281,7 @@ impl RemoteAppServerClient {
         endpoint: String,
         stream: WebSocketHandshake<S>,
         initialize_params: InitializeParams,
+        ssh_process: Option<Arc<SshProcess>>,
     ) -> IoResult<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -269,9 +296,13 @@ impl RemoteAppServerClient {
         )
         .await?;
 
+        if ssh_process.is_some() {
+            stream.enable_ssh_liveness();
+        }
         let (command_tx, mut command_rx) = mpsc::channel::<RemoteClientCommand>(channel_capacity);
         let (event_tx, event_rx) = mpsc::unbounded_channel::<AppServerEvent>();
         let worker_handle = tokio::spawn(async move {
+            let _ssh_process = ssh_process;
             let mut pending_requests =
                 HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
             let mut worker_exit_error: Option<(ErrorKind, String)> = None;
@@ -539,6 +570,7 @@ impl RemoteAppServerClient {
             pending_events: pending_events.into(),
             metadata,
             worker_handle,
+            ssh_worker: None,
         })
     }
 
@@ -619,8 +651,18 @@ impl RemoteAppServerClient {
             pending_events: _pending_events,
             metadata: _,
             worker_handle,
+            ssh_worker,
         } = self;
         let mut worker_handle = worker_handle;
+        if let Some(mut ssh_worker) = ssh_worker {
+            // Do not wait to write a close frame to a stalled SSH channel.
+            worker_handle.abort();
+            return timeout(SHUTDOWN_TIMEOUT, async {
+                let _ = worker_handle.await;
+                ssh_worker.wait_reaped().await
+            })
+            .await?;
+        }
         let (response_tx, response_rx) = oneshot::channel();
         if command_tx
             .send(RemoteClientCommand::Shutdown { response_tx })
@@ -1120,6 +1162,7 @@ mod tests {
             pending_events: VecDeque::new(),
             metadata: RemoteServerMetadata::default(),
             worker_handle,
+            ssh_worker: None,
         };
 
         client

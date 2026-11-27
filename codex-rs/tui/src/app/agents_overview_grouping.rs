@@ -24,9 +24,13 @@ impl AgentsOverviewView {
     }
 
     fn pin_rank(&self, index: usize) -> Option<usize> {
+        let row = &self.rows[index];
+        if !self.owns_row(row) {
+            return None;
+        }
         self.pinned_thread_ranks
             .as_ref()?
-            .get(&self.rows[index].thread_id)
+            .get(&row.key.thread_id)
             .copied()
     }
 
@@ -35,9 +39,14 @@ impl AgentsOverviewView {
         let search = state.search.to_lowercase();
         let status_group = super::command_center::TASK_FILTERS[state.status_filter];
         let visible = self.rows.iter().enumerate().filter_map(|(index, row)| {
-            (state.rename_target == Some(row.thread_id)
+            (state.rename_target == Some(row.key)
                 || (state.includes_row(row)
-                    && (search.is_empty() || matches_query(&row.thread, &search))
+                    && (search.is_empty()
+                        || row
+                            .badge
+                            .as_ref()
+                            .is_some_and(|badge| badge.to_lowercase().contains(&search))
+                        || matches_query(&row.thread, &search))
                     && status_group.is_none_or(|group| group == row.group)))
             .then_some(index)
         });

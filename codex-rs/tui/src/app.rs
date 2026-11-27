@@ -199,6 +199,7 @@ mod agents_daemon;
 #[cfg(any(unix, windows))]
 mod agents_overview;
 mod agents_overview_actions;
+pub(crate) mod agents_overview_backends;
 mod agents_overview_details;
 pub(crate) mod agents_overview_discovery;
 mod agents_overview_threads;
@@ -214,6 +215,7 @@ pub(crate) mod app_server_requests;
 mod app_server_thread_ownership;
 mod backend_banner_fallback;
 mod backend_events;
+mod backend_handoff;
 pub(crate) mod backend_sessions;
 mod background_requests;
 mod claude_quota;
@@ -254,6 +256,7 @@ pub(crate) use new_session::has_launch_setting;
 mod archived_thread;
 mod clipboard;
 mod footer_selection;
+mod mention_search;
 mod native_history;
 mod openrouter;
 mod owned_transcript;
@@ -653,6 +656,7 @@ pub(crate) struct App {
     environment_manager: Arc<EnvironmentManager>,
     app_server_target: AppServerTarget,
     reconnect: reconnect::ReconnectState,
+    backend_handoffs: backend_handoff::Handoffs,
     pending_mouse_paste: Option<mouse_paste::PendingPaste>,
     mouse_paste_environment: mouse_paste::PasteEnvironment,
     /// Tracks the thread we intentionally shut down while exiting the app.
@@ -686,6 +690,7 @@ pub(crate) struct App {
     pending_thread_titles: HashMap<(ThreadId, ThreadTitleDestination), CancellationToken>,
     thread_event_listener_tasks: HashMap<ThreadId, JoinHandle<()>>,
     agent_navigation: AgentNavigationState,
+    ssh_backends: crate::ssh_backends::SshBackends,
     agents_overview: agents_overview::AgentsOverviewState,
     side_threads: HashMap<ThreadId, SideThreadState>,
     saved_openings: sidebar_loading::Openings,
@@ -1259,7 +1264,10 @@ impl App {
                     && crate::key_hint::plain(KeyCode::Esc).is_press(*key))
                     || self
                         .chat_widget
-                        .blocked_thread_command_center_key_pressed(*key))
+                        .blocked_thread_command_center_key_pressed(*key)
+                    || self
+                        .offline_agents_overview_key()
+                        .is_some_and(|binding| binding.is_press(*key)))
             {
                 self.open_agents_overview(app_server);
             } else if self
@@ -1287,6 +1295,7 @@ impl App {
                 }
                 self.chat_widget
                     .handle_restricted_key(*key, RestrictedInputMode::Disconnected);
+                self.hint_offline_agents_overview();
             }
             return Ok(AppRunControl::Continue);
         }

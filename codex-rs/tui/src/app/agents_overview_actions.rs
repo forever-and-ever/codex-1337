@@ -3,6 +3,7 @@
 //! Removing the current root leaves an unattached dashboard, even when it is empty.
 
 use super::App;
+use super::agents_overview_backends::AgentsOverviewCommand;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
@@ -160,6 +161,9 @@ impl App {
                 "Permanently delete task and child agents",
             ),
         };
+        let backend = self
+            .has_agents_overview_observers()
+            .then(|| self.agents_overview_owner());
         self.chat_widget.show_selection_view(SelectionViewParams {
             header: Box::new(LifecycleHeader(vec![
                 title.bold().into(),
@@ -174,7 +178,7 @@ impl App {
                 SelectionItem {
                     name: label.to_string(),
                     actions: vec![Box::new(move |tx| {
-                        tx.send(AppEvent::RunAgentsOverviewAction { thread_id, action })
+                        tx.send(AgentsOverviewCommand::Run(thread_id, action).event(backend))
                     })],
                     dismiss_on_select: true,
                     require_explicit_confirmation: action == AgentsOverviewAction::Delete,

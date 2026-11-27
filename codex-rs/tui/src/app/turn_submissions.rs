@@ -121,6 +121,7 @@ pub(in crate::app) use requests::ServerOperation;
 mod control;
 pub(in crate::app) use control::ControlOperation;
 pub(in crate::app) use control::GoalStop;
+pub(in crate::app) use control::read_active_turn;
 
 #[derive(Debug)]
 pub(in crate::app) enum ServerCompletion {

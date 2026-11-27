@@ -289,9 +289,10 @@ impl App {
         if std::mem::take(&mut self.agents_overview.pin_refresh_requested) {
             unread_rows.extend(
                 self.agents_overview
-                    .visible_thread_ids
+                    .visible_threads
                     .iter()
-                    .copied()
+                    .filter(|key| key.backend == self.agents_overview_owner())
+                    .map(|key| key.thread_id)
                     .filter(|id| self.agents_overview.unread.contains(id)),
             );
         }

@@ -12,6 +12,7 @@ use futures::SinkExt;
 use futures::StreamExt;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
+use tokio::time::timeout_at;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Bytes;
 use tokio_tungstenite::tungstenite::Error;
@@ -21,6 +22,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::frame::Frame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::Data;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::OpCode;
+
+use crate::ssh_liveness::SshLiveness;
+use crate::ssh_liveness::write_timeout;
 
 // Match the listener's default incoming frame limit when no smaller cap is advertised.
 const DEFAULT_MAX_FRAME_BYTES: usize = 16 << 20;
@@ -34,6 +38,7 @@ pub(crate) struct RemoteWebSocket<S> {
     codec: Option<(ZstdEncoder, ZstdDecoder)>,
     max_frame_bytes: usize,
     write_failed: bool,
+    ssh_liveness: Option<SshLiveness>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> RemoteWebSocket<S> {
@@ -66,14 +71,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RemoteWebSocket<S> {
             codec,
             max_frame_bytes,
             write_failed: false,
+            ssh_liveness: None,
         })
+    }
+
+    pub(crate) fn enable_ssh_liveness(&mut self) {
+        self.ssh_liveness = Some(SshLiveness::new());
     }
 
     pub(crate) async fn next(&mut self) -> Option<Result<Message, Error>> {
         if self.write_failed {
             return Some(Err(Error::Io(io::ErrorKind::BrokenPipe.into())));
         }
-        let message = self.stream.next().await?;
+        let message = match &mut self.ssh_liveness {
+            Some(liveness) => liveness.next(&mut self.stream).await?,
+            None => self.stream.next().await?,
+        };
         Some(match (&mut self.codec, message) {
             (Some((_, decoder)), Ok(Message::Binary(bytes))) => decoder
                 .decode(&bytes)
@@ -91,7 +104,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RemoteWebSocket<S> {
         if self.write_failed {
             return Err(Error::Io(io::ErrorKind::BrokenPipe.into()));
         }
-        let result = async {
+        let deadline = self.ssh_liveness.as_ref().map(SshLiveness::write_deadline);
+        let send = async {
             let Some((encoder, _)) = &mut self.codec else {
                 return self.stream.send(Message::Text(text.into())).await;
             };
@@ -107,14 +121,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RemoteWebSocket<S> {
                 opcode = OpCode::Data(Data::Continue);
             }
             self.stream.flush().await
-        }
-        .await;
+        };
+        let result = match deadline {
+            Some(deadline) => timeout_at(deadline, send)
+                .await
+                .unwrap_or_else(|_| Err(write_timeout())),
+            None => send.await,
+        };
         // A failed write may leave the compression history ahead of the receiver.
         self.write_failed = result.is_err();
         result
     }
 
     pub(crate) async fn close(&mut self) -> Result<(), Error> {
-        self.stream.close(/*msg*/ None).await
+        let close = self.stream.close(/*msg*/ None);
+        match &self.ssh_liveness {
+            Some(liveness) => timeout_at(liveness.write_deadline(), close)
+                .await
+                .unwrap_or_else(|_| Err(write_timeout())),
+            None => close.await,
+        }
     }
 }

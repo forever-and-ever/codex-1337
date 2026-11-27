@@ -37,7 +37,7 @@ mod buffered_replay;
 #[path = "tests/connector_policy.rs"]
 mod connector_policy;
 #[path = "tests/disconnect_tests.rs"]
-mod disconnect;
+pub(super) mod disconnect;
 #[path = "tests/external_writer_fork_tests.rs"]
 mod external_writer_fork_tests;
 #[path = "tests/fork_workspace_roots_tests.rs"]
@@ -10096,6 +10096,7 @@ async fn make_test_app() -> Box<App> {
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
         app_server_target: crate::AppServerTarget::Embedded,
         reconnect: Default::default(),
+        backend_handoffs: Default::default(),
         pending_mouse_paste: None,
         mouse_paste_environment: super::mouse_paste::PasteEnvironment {
             primary: cfg!(target_os = "linux"),
@@ -10119,6 +10120,7 @@ async fn make_test_app() -> Box<App> {
         thread_event_listener_tasks: HashMap::new(),
         agent_navigation: AgentNavigationState::default(),
         pending_server_profiles: HashMap::new(),
+        ssh_backends: Default::default(),
         agents_overview: Default::default(),
         side_threads: HashMap::new(),
         active_export: None,
@@ -10237,6 +10239,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
             app_server_target: crate::AppServerTarget::Embedded,
             reconnect: Default::default(),
+            backend_handoffs: Default::default(),
             pending_mouse_paste: None,
             mouse_paste_environment: super::mouse_paste::PasteEnvironment {
                 primary: cfg!(target_os = "linux"),
@@ -10260,6 +10263,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             thread_event_listener_tasks: HashMap::new(),
             agent_navigation: AgentNavigationState::default(),
             pending_server_profiles: HashMap::new(),
+            ssh_backends: Default::default(),
             agents_overview: Default::default(),
             side_threads: HashMap::new(),
             active_export: None,

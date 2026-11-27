@@ -97,11 +97,11 @@ fn reexec_keeps_pid_and_resumes_once_without_replaying_launch_input() -> anyhow:
         cli.images.push(PathBuf::from("original-image.png"));
         apply_handoff(&mut cli)?;
         if mode == "foreign" {
-            assert!(!rejoins(thread));
+            assert!(!rejoins(thread, &crate::AppServerTarget::Embedded));
             assert_eq!(cli.resume_session_id, None);
             assert_eq!(cli.prompt.as_deref(), Some("original prompt"));
         } else {
-            assert!(rejoins(thread));
+            assert!(rejoins(thread, &crate::AppServerTarget::Embedded));
             assert_eq!(
                 (
                     cli.resume_session_id.as_deref(),

@@ -1,6 +1,7 @@
 //! Input retained independently of rendering and process-local history-cell identities.
 
 use crate::chatwidget::ThreadInputState;
+use codex_app_server_client::SshAlias;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
@@ -12,10 +13,12 @@ pub const PROTOCOL: &str = "codex-ui-reload-v1";
 pub(super) const LEGACY_CHECKPOINT: u32 = 1;
 const UNSTARTED_CHECKPOINT: u32 = 2;
 const CANONICAL_INPUT_CHECKPOINT: u32 = 3;
+const BACKEND_CHECKPOINT: u32 = 4;
 pub const READABLE_CHECKPOINT_VERSIONS: &[u32] = &[
     LEGACY_CHECKPOINT,
     UNSTARTED_CHECKPOINT,
     CANONICAL_INPUT_CHECKPOINT,
+    BACKEND_CHECKPOINT,
 ];
 
 pub(super) fn checkpoint_version(checkpoint: &serde_json::Value) -> std::io::Result<u32> {
@@ -36,7 +39,9 @@ pub(super) fn checkpoint_version(checkpoint: &serde_json::Value) -> std::io::Res
     // New hosts reject unreadable downgrade candidates before changing workers.
     // An already-running old host cannot learn this detector: its strict old
     // worker rejects v3 input, retaining the checkpoint for retry with a new UI.
-    Ok(if canonical_input {
+    Ok(if object.contains_key("active_ssh") {
+        BACKEND_CHECKPOINT
+    } else if canonical_input {
         CANONICAL_INPUT_CHECKPOINT
     } else if object.contains_key("unstarted") {
         UNSTARTED_CHECKPOINT
@@ -67,6 +72,8 @@ pub(crate) struct TerminalHints {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RetainedInput {
     pub(crate) primary: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) active_ssh: Option<SshAlias>,
     pub(crate) overview: bool,
     #[serde(default, deserialize_with = "decode_draft")]
     pub(crate) draft: Option<ThreadInputState>,
@@ -81,6 +88,16 @@ pub(crate) struct RetainedInput {
     pub(crate) threads: HashMap<ThreadId, ThreadInputState>,
     #[serde(deserialize_with = "decode_threads")]
     pub(crate) detached: HashMap<ThreadId, ThreadInputState>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn ssh_alias(target: &crate::AppServerTarget) -> Option<&SshAlias> {
+    match target {
+        crate::AppServerTarget::Remote {
+            endpoint: codex_app_server_client::RemoteAppServerEndpoint::Ssh { alias },
+        } => Some(alias),
+        _ => None,
+    }
 }
 
 impl RetainedInput {

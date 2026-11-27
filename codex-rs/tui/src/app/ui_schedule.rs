@@ -398,6 +398,7 @@ pub(super) async fn drive(
     backend: &mut super::backend_sessions::BackendSession,
     launch_choices: crate::app_server_session::StartupLaunchChoices,
     app_event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+    overview_observer_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
     tui_events: &mut Pin<Box<dyn Stream<Item = TuiEvent> + Send>>,
     pending_startup_draft: &mut Option<crate::bottom_pane::ComposerDraftSnapshot>,
     pending_startup_submission: &mut bool,
@@ -419,6 +420,7 @@ pub(super) async fn drive(
     let mut settled_size_tags = crate::terminal_size_telemetry::tags(last_screen_size);
     let mut pending_resize: Option<(Size, Instant)> = None;
     let mut reconnect = None;
+    let mut opening_backend = None;
     let mut scheduled_owner = backend.owner();
     let mut waiting_for_initial_session_header = true;
     #[cfg(target_os = "linux")]
@@ -433,6 +435,51 @@ pub(super) async fn drive(
             waiting_for_initial_session_header = false;
             waiting_for_initial_session_configured = app.pending_startup_thread_start;
         }
+        if (app.backend_handoffs.requested.is_some() || opening_backend.is_some())
+            && !app.backend_open_is_visible()
+        {
+            app.backend_handoffs.requested = None;
+            opening_backend = None;
+            app.set_agents_overview_opening(None);
+        }
+        if !has_pending_ui_events(app, app_event_rx)
+            && app.backend_handoff_ready()
+            && let Some(selection) = app.backend_handoffs.requested.take()
+        {
+            opening_backend = None;
+            if selection.backend == displayed_owner {
+                app.set_agents_overview_opening(None);
+                app.select_agents_overview_thread_after(
+                    tui,
+                    backend.session_mut(),
+                    selection.thread_id,
+                    super::turn_submissions::SelectionAfter::SelectOnly,
+                )
+                .await?;
+            } else if let Some(target) = app.ssh_backends.target(selection.backend) {
+                if app.backend_handoffs.can_reuse(selection.backend) {
+                    app.set_agents_overview_opening(None);
+                    app.commit_backend_handoff(tui, backend, app_event_rx, selection, target, None)
+                        .await?;
+                } else {
+                    let config = app
+                        .backend_handoffs
+                        .config_for(selection.backend)
+                        .unwrap_or(&app.config)
+                        .clone();
+                    opening_backend = Some((
+                        selection,
+                        target.clone(),
+                        Box::pin(super::backend_handoff::prepare(selection, target, config)),
+                    ));
+                }
+            } else {
+                app.set_agents_overview_opening(None);
+                app.add_agents_overview_error("This host is no longer configured.".into());
+            }
+            continue;
+        }
+        app.pause_hidden_agents_overview_observers();
         if !backend.is_listening(displayed_owner)
             && !app.pending_startup_thread_start
             && !app.reconnect.offline
@@ -751,6 +798,10 @@ pub(super) async fn drive(
                     AppRunControl::Continue
                 }
             }
+            Some(event) = overview_observer_rx.recv() => {
+                drop(select_stage);
+                Box::pin(app.handle_event(tui, backend.session_mut(), event)).await?
+            }
             Some(event) = app.saved_openings.next_event(app_event_rx) => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::AppEvent);
@@ -824,6 +875,38 @@ pub(super) async fn drive(
                 }
                 AppRunControl::Continue
             }
+            (owner, event) = app.backend_handoffs.next_event() => {
+                drop(select_stage);
+                app.backend_handoffs.retain_event(owner, event).await;
+                AppRunControl::Continue
+            }
+            opening = async {
+                match opening_backend.as_mut() {
+                    Some((selection, target, future)) => {
+                        (*selection, target.clone(), future.await)
+                    }
+                    None => std::future::pending().await,
+                }
+            }, if opening_backend.is_some() && !has_pending_app_events && app.backend_handoff_ready() => {
+                drop(select_stage);
+                opening_backend = None;
+                app.set_agents_overview_opening(None);
+                let (selection, target, result) = opening;
+                match result {
+                    Ok(prepared) => {
+                        app.commit_backend_handoff(
+                            tui, backend, app_event_rx, selection, target, Some(prepared),
+                        ).await?;
+                    }
+                    Err(error) => {
+                        let label = app.ssh_backends.name(selection.backend).unwrap_or("the selected host");
+                        let message = format!("Could not open conversation on {label}: {error:#}");
+                        app.show_agents_overview_error(None, message);
+                    }
+                }
+                tui.frame_requester().schedule_frame();
+                AppRunControl::Continue
+            }
             (owner, event) = backend.next_event(pause_events) => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::ServerEvent);
@@ -882,7 +965,15 @@ pub(super) async fn drive(
                         }
                         app.reconnect.failed = true;
                         app.chat_widget.reconnect_failed();
-                        app.chat_widget.add_error_message(error.to_string());
+                        app.hint_offline_agents_overview();
+                        let message = if app.offline_agents_overview_key().is_some()
+                            && super::backend_handoff::ssh_action_required(&error)
+                        {
+                            format!("{error:#}")
+                        } else {
+                            error.to_string()
+                        };
+                        app.chat_widget.add_error_message(message);
                         if let Ok(mut state) = app.agents_overview.view_state.lock() {
                             state.connection_notice = Some("Reconnect failed — agent list is stale; relaunch to retry");
                         }

@@ -84,34 +84,40 @@ impl AppServerSession {
         thread_id: Option<ThreadId>,
     ) -> Result<AppServerBootstrap> {
         let started_at = Instant::now();
-        let saved = match thread_id {
-            Some(thread_id) => Some(self.thread_read(thread_id, /*include_turns*/ false).await?),
-            None => None,
-        };
-        let model_provider = saved
-            .as_ref()
-            .map(|thread| thread.model_provider.clone())
-            .or_else(|| self.explicit_model_provider(config));
-        let mut bootstrap = match saved {
-            Some(thread) => {
-                let account = if thread.status == codex_app_server_protocol::ThreadStatus::NotLoaded
-                {
-                    BootstrapAccount::AwaitingResume
-                } else {
-                    BootstrapAccount::Loaded(
-                        self.read_bootstrap_account(config, thread_id).await?.into(),
-                    )
-                };
-                self.bootstrap_with_account_for_thread(config, account, thread)
-                    .await?
-            }
-            None => {
-                let account = self.read_bootstrap_account(config, None).await?;
-                self.bootstrap_with_account(config, account, model_provider)
-                    .await?
-            }
+        let mut bootstrap = if let Some(thread_id) = thread_id {
+            let thread = self.thread_read(thread_id, /*include_turns*/ false).await?;
+            self.bootstrap_saved_thread(config, thread_id, thread)
+                .await?
+        } else {
+            let account = self.read_bootstrap_account(config, None).await?;
+            let model_provider = self.explicit_model_provider(config);
+            self.bootstrap_with_account(config, account, model_provider)
+                .await?
         };
         bootstrap.duration = started_at.elapsed();
         Ok(bootstrap)
+    }
+
+    pub(crate) async fn bootstrap_saved_thread(
+        &mut self,
+        config: &Config,
+        thread_id: ThreadId,
+        thread: codex_app_server_protocol::Thread,
+    ) -> Result<AppServerBootstrap> {
+        color_eyre::eyre::ensure!(
+            thread.id == thread_id.to_string(),
+            "the server returned a different conversation from the one requested"
+        );
+        let account = if thread.status == codex_app_server_protocol::ThreadStatus::NotLoaded {
+            BootstrapAccount::AwaitingResume
+        } else {
+            BootstrapAccount::Loaded(
+                self.read_bootstrap_account(config, Some(thread_id))
+                    .await?
+                    .into(),
+            )
+        };
+        self.bootstrap_with_account_for_thread(config, account, thread)
+            .await
     }
 }

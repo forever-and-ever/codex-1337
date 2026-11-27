@@ -172,7 +172,7 @@ impl App {
         Ok(AppRunControl::Continue)
     }
 
-    pub(super) async fn retain_overview_origin(&mut self) {
+    pub(in crate::app) async fn retain_overview_origin(&mut self) {
         if let Some(thread_id) = self.current_displayed_thread_id()
             && !self.side_threads.contains_key(&thread_id)
         {

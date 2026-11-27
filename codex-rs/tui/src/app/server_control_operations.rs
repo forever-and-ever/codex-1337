@@ -82,62 +82,7 @@ pub(super) async fn send(
             let turn_id = if let Some(turn_id) = cached {
                 Some(turn_id)
             } else {
-                let thread: api::ThreadReadResponse = handle
-                    .thread_read(
-                        api::RequestId::String(format!("tui-operation-{id}-read")),
-                        api::ThreadReadParams {
-                            thread_id: thread_id.to_string(),
-                            include_turns: false,
-                        },
-                    )
-                    .await?;
-                let history = if thread.thread.history_mode == api::ThreadHistoryMode::Paginated
-                    && paginated_history
-                {
-                    None
-                } else {
-                    match handle
-                        .thread_read(
-                            api::RequestId::String(format!("tui-operation-{id}-history")),
-                            api::ThreadReadParams {
-                                thread_id: thread_id.to_string(),
-                                include_turns: true,
-                            },
-                        )
-                        .await
-                    {
-                        Ok(history) => Some(history.thread.turns),
-                        // Legacy negotiation can coexist with a migrated paginated rollout.
-                        Err(TypedRequestError::Server { ref source, .. })
-                            if source.message
-                                == "paginated threads do not support thread/read(includeTurns=true)" =>
-                        {
-                            None
-                        }
-                        Err(error) => return Err(error),
-                    }
-                };
-                let turns = if let Some(turns) = history {
-                    turns
-                } else {
-                    let page: api::ThreadTurnsListResponse = handle
-                        .request_typed(ClientRequest::ThreadTurnsList {
-                            request_id: api::RequestId::String(format!("tui-operation-{id}-turns")),
-                            params: api::ThreadTurnsListParams {
-                                thread_id: thread_id.to_string(),
-                                cursor: None,
-                                limit: Some(crate::app_server_session::INITIAL_HISTORY_TURN_LIMIT),
-                                sort_direction: Some(api::SortDirection::Desc),
-                                items_view: Some(api::TurnItemsView::NotLoaded),
-                            },
-                        })
-                        .await?;
-                    page.data
-                };
-                turns
-                    .into_iter()
-                    .find(|turn| turn.status == TurnStatus::InProgress)
-                    .map(|turn| turn.id)
+                read_active_turn(handle, thread_id, id, paginated_history).await?
             };
             store.lock().await.pending_interrupt_turn_id = turn_id.clone();
             (turn_id, false)
@@ -196,4 +141,67 @@ pub(super) async fn send(
     } else {
         OperationReceipt::Interrupted
     })
+}
+
+pub(in crate::app) async fn read_active_turn(
+    handle: &AppServerRequestHandle,
+    thread_id: ThreadId,
+    id: Uuid,
+    paginated_history: bool,
+) -> Result<Option<String>, TypedRequestError> {
+    let thread: api::ThreadReadResponse = handle
+        .thread_read(
+            api::RequestId::String(format!("tui-operation-{id}-read")),
+            api::ThreadReadParams {
+                thread_id: thread_id.to_string(),
+                include_turns: false,
+            },
+        )
+        .await?;
+    let history =
+        if thread.thread.history_mode == api::ThreadHistoryMode::Paginated && paginated_history {
+            None
+        } else {
+            match handle
+                .thread_read(
+                    api::RequestId::String(format!("tui-operation-{id}-history")),
+                    api::ThreadReadParams {
+                        thread_id: thread_id.to_string(),
+                        include_turns: true,
+                    },
+                )
+                .await
+            {
+                Ok(history) => Some(history.thread.turns),
+                // Legacy negotiation can coexist with a migrated paginated rollout.
+                Err(TypedRequestError::Server { ref source, .. })
+                    if source.message
+                        == "paginated threads do not support thread/read(includeTurns=true)" =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        };
+    let turns = if let Some(turns) = history {
+        turns
+    } else {
+        let page: api::ThreadTurnsListResponse = handle
+            .request_typed(ClientRequest::ThreadTurnsList {
+                request_id: api::RequestId::String(format!("tui-operation-{id}-turns")),
+                params: api::ThreadTurnsListParams {
+                    thread_id: thread_id.to_string(),
+                    cursor: None,
+                    limit: Some(crate::app_server_session::INITIAL_HISTORY_TURN_LIMIT),
+                    sort_direction: Some(api::SortDirection::Desc),
+                    items_view: Some(api::TurnItemsView::NotLoaded),
+                },
+            })
+            .await?;
+        page.data
+    };
+    Ok(turns
+        .into_iter()
+        .find(|turn| turn.status == TurnStatus::InProgress)
+        .map(|turn| turn.id))
 }

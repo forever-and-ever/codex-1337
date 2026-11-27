@@ -64,6 +64,9 @@ impl App {
             && !matches!(self.app_server_target, AppServerTarget::Embedded)
             && !self.reconnect.offline
             && self.chat_widget.can_reload_ui()
+            && !self.parked_backends_block_reload()
+            && (crate::reload::ssh_alias(&self.app_server_target).is_none()
+                || self.chat_widget.session_draft.is_none())
             && matches!(self.farm.state, farm::FarmRequestState::Idle)
             && self.queued_messages.mutations.is_empty()
             && self.server_operations.is_empty()
@@ -93,6 +96,14 @@ impl App {
         }
         if self.agents_overview.parked_draft.is_some() {
             return Err("Use /new to return to your unsent draft before reloading.".into());
+        }
+        if crate::reload::ssh_alias(&self.app_server_target).is_some()
+            && self.chat_widget.session_draft.is_some()
+        {
+            return Err("Send or discard the SSH session draft before reloading.".into());
+        }
+        if self.parked_backends_block_reload() {
+            return Err("An inactive backend has retained input or requests; resolve them before reloading.".into());
         }
         if !matches!(self.farm.state, farm::FarmRequestState::Idle) {
             return Err("Resolve/discard farm request before reload.".into());
@@ -149,6 +160,7 @@ impl App {
             });
         Ok(crate::reload::RetainedInput {
             primary,
+            active_ssh: crate::reload::ssh_alias(&self.app_server_target).cloned(),
             overview,
             draft,
             unstarted,
@@ -165,6 +177,9 @@ impl App {
         let Some(retained) = crate::reload::worker::take_input() else {
             return Ok(());
         };
+        if retained.active_ssh.as_ref() != crate::reload::ssh_alias(&self.app_server_target) {
+            color_eyre::eyre::bail!("Cannot restore UI input to a different app-server backend");
+        }
         self.chat_widget
             .restore_kill_buffer_snapshot(retained.kill_buffer);
         self.agents_overview.input_states = retained.detached;

@@ -253,6 +253,16 @@ impl ChatWidget {
             "Automatic reconnect could not restore this session. Your draft is still editable. Copy it before quitting with Ctrl+C, then reconnect with the same command.".into(),
         );
     }
+
+    pub(crate) fn hint_offline_agents_overview(&mut self, binding: crate::key_hint::KeyBinding) {
+        self.set_footer_hint_override(Some(vec![
+            (binding.display_label(), "agents".into()),
+            (
+                crate::key_hint::ctrl(KeyCode::Char('c')).display_label(),
+                "quit".into(),
+            ),
+        ]));
+    }
 }
 
 impl InputQueueState {

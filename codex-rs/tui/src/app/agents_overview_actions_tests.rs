@@ -257,10 +257,14 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     }
                 };
                 assert_eq!(
-                    view.selection_after_removal(&HashSet::from([ids[2], ids[expected[1] - 1]])),
+                    view.selection_after_removal(
+                        app.agents_overview_owner(),
+                        &HashSet::from([ids[2], ids[expected[1] - 1]]),
+                    )
+                    .map(|key| key.thread_id),
                     Some(ids[expected[2] - 1])
                 );
-                app.agents_overview.visible_thread_ids = view.thread_ids();
+                app.agents_overview.visible_threads = view.thread_keys();
                 app.chat_widget.show_bottom_pane_view(Box::new(view));
                 for index in expected {
                     let selected = app
@@ -268,7 +272,7 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                         .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                         .unwrap();
                     assert_eq!(
-                        app.agents_overview.visible_thread_ids.get(selected),
+                        app.agents_overview.visible_thread_ids().get(selected),
                         Some(&ids[index - 1])
                     );
                     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 100);
@@ -311,7 +315,7 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     .chat_widget
                     .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                     .unwrap();
-                assert_eq!(app.agents_overview.visible_thread_ids.get(selected), None);
+                assert_eq!(app.agents_overview.visible_thread_ids().get(selected), None);
                 assert_eq!(app.agents_overview.selection_after_removal, None);
                 app_server.shutdown().await?;
             }
@@ -363,7 +367,7 @@ async fn external_removals_preserve_adjacent_selection() {
                 view.handle_paste("Task".into());
                 view.handle_key_event(KeyCode::Down.into());
             }
-            app.agents_overview.visible_thread_ids = view.thread_ids();
+            app.agents_overview.visible_threads = view.thread_keys();
             app.chat_widget.show_bottom_pane_view(Box::new(view));
             // Removing another task must retain selection even when its index changes.
             let other = ServerNotification::ThreadDeleted(ThreadDeletedNotification {
@@ -376,7 +380,7 @@ async fn external_removals_preserve_adjacent_selection() {
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                 .unwrap();
             assert_eq!(
-                app.agents_overview.visible_thread_ids.get(selected),
+                app.agents_overview.visible_thread_ids().get(selected),
                 Some(&ids[2])
             );
             let expected = match grouping {
@@ -389,7 +393,9 @@ async fn external_removals_preserve_adjacent_selection() {
             app.track_agents_overview_notification(&archive);
             app.track_agents_overview_notification(&archive);
             assert_eq!(
-                app.agents_overview.selection_after_removal,
+                app.agents_overview
+                    .selection_after_removal
+                    .map(|key| key.thread_id),
                 Some(expected[0])
             );
             // A notification burst can remove the pending successor before repaint.
@@ -405,7 +411,7 @@ async fn external_removals_preserve_adjacent_selection() {
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                 .unwrap();
             assert_eq!(
-                app.agents_overview.visible_thread_ids.get(selected),
+                app.agents_overview.visible_thread_ids().get(selected),
                 Some(&expected[1])
             );
             app.track_agents_overview_notification(&ServerNotification::ThreadDeleted(
@@ -418,7 +424,7 @@ async fn external_removals_preserve_adjacent_selection() {
                 .chat_widget
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                 .unwrap();
-            assert_eq!(app.agents_overview.visible_thread_ids.get(selected), None);
+            assert_eq!(app.agents_overview.visible_thread_ids().get(selected), None);
         }
     }
 }
@@ -484,7 +490,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 view.handle_key_event(KeyCode::Down.into());
             }
             assert_eq!(
-                view.rows[view.selected_index().unwrap()].thread_id,
+                view.rows[view.selected_index().unwrap()].key.thread_id,
                 ThreadId::from_u128(/*value*/ 3)
             );
             let order = match grouping {
@@ -495,7 +501,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 .into_iter()
                 .filter(|id| !filtered || *id != 2)
                 .map(ThreadId::from_u128);
-            app.agents_overview.visible_thread_ids = view.thread_ids();
+            app.agents_overview.visible_threads = view.thread_keys();
             app.chat_widget.show_bottom_pane_view(Box::new(view));
             for index in expected {
                 let selected = app
@@ -503,7 +509,8 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                     .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                     .unwrap();
                 assert_eq!(
-                    app.agents_overview.visible_thread_ids[selected], index,
+                    app.agents_overview.visible_thread_ids()[selected],
+                    index,
                     "{grouping:?}, filtered={filtered}"
                 );
                 let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 100);
@@ -538,7 +545,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 .chat_widget
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                 .unwrap();
-            assert_eq!(app.agents_overview.visible_thread_ids.get(selected), None);
+            assert_eq!(app.agents_overview.visible_thread_ids().get(selected), None);
             app.chat_widget.handle_key_event(KeyEvent::new(
                 hide_key,
                 if filtered {
@@ -590,7 +597,7 @@ async fn hiding_rename_target_does_not_transfer_draft_to_neighbor() -> Result<()
     let mut view = app.agents_overview_view(threads, Some(target));
     view.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     view.handle_paste("Unsubmitted title".into());
-    app.agents_overview.visible_thread_ids = view.thread_ids();
+    app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     app.chat_widget.handle_key_event(KeyCode::F(7).into());
     let hide = std::iter::from_fn(|| rx.try_recv().ok())
@@ -882,7 +889,7 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
                 (app.primary_thread_id, app.chat_widget.thread_id()),
                 (None, None)
             );
-            assert_eq!(app.agents_overview.visible_thread_ids, vec![id]);
+            assert_eq!(app.agents_overview.visible_thread_ids(), vec![id]);
             assert_eq!(
                 app_server
                     .thread_read(primary, /*include_turns*/ false)
@@ -965,7 +972,7 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
             (app.primary_thread_id, app.chat_widget.thread_id()),
             (Some(primary), Some(primary))
         );
-        assert_eq!(app.agents_overview.visible_thread_ids, vec![id]);
+        assert_eq!(app.agents_overview.visible_thread_ids(), vec![id]);
         assert_eq!(
             app.agents_overview
                 .threads
@@ -1082,7 +1089,7 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
             (None, None, None)
         );
         assert_eq!(
-            app.agents_overview.visible_thread_ids,
+            app.agents_overview.visible_thread_ids(),
             Vec::<ThreadId>::new()
         );
         assert_eq!(

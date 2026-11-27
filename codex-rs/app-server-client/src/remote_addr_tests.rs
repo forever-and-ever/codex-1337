@@ -63,6 +63,43 @@ fn resolve_remote_addr_accepts_absolute_socket_path() -> color_eyre::Result<()> 
 }
 
 #[test]
+fn ssh_remote_address_accepts_only_an_alias_and_rejects_bearer_auth() -> color_eyre::Result<()> {
+    for name in ["home", "7950x.home", "vivobook_r"] {
+        assert_eq!(
+            resolve_remote_addr(&format!("ssh://{name}"))?,
+            RemoteAppServerEndpoint::Ssh {
+                alias: name.parse()?
+            }
+        );
+    }
+    for invalid in [
+        "",
+        "-oProxyCommand",
+        "user@home",
+        "home:22",
+        "home/",
+        "home?opt=1",
+        "home#host",
+        ".",
+        "../home",
+        "home command",
+    ] {
+        assert!(resolve_remote_addr(&format!("ssh://{invalid}")).is_err());
+    }
+    let error = resolve_remote_endpoint(
+        Some("ssh://home".to_string()),
+        Some("CODEX_TEST_UNUSED_SSH_TOKEN".to_string()),
+    )
+    .expect_err("SSH must never use a bearer token");
+    assert!(
+        error
+            .to_string()
+            .contains("requires a `wss://` or loopback `ws://` remote")
+    );
+    Ok(())
+}
+
+#[test]
 fn resolve_remote_addr_rejects_invalid_remote_addresses() {
     for addr in [
         "ws://127.0.0.1",
@@ -73,7 +110,7 @@ fn resolve_remote_addr_rejects_invalid_remote_addresses() {
         let err = resolve_remote_addr(addr).expect_err("invalid remote addresses should fail");
         assert!(
             err.to_string().contains(
-                "expected `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`"
+                "expected `ws://host:port`, `wss://host:port`, `unix://`, `unix://PATH`, or `ssh://ALIAS`"
             )
         );
     }

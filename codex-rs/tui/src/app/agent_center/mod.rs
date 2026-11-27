@@ -21,7 +21,7 @@ pub(super) const TASK_FILTERS: &[Option<AgentsOverviewGroup>] = &[
 impl AgentsOverviewView {
     pub(in crate::app::agents_overview_view) fn selectable_indices(&self) -> Vec<usize> {
         let mut indices = self.visible_indices();
-        if self.state().more_available() {
+        if self.state().more_available() || self.observers_more {
             indices.push(usize::MAX);
         }
         indices

@@ -48,7 +48,7 @@ impl AgentsOverviewView {
         let mut state = self.state();
         if indices.is_empty() {
             line(
-                if state.connection_notice.is_some() {
+                if state.connection_notice.is_some() && !self.combined {
                     "Reconnecting…"
                 } else if state.history.is_some() {
                     "No matching tasks"
@@ -183,12 +183,18 @@ impl AgentsOverviewView {
                     format!("{count} of {total}")
                 };
                 let group = if state.grouping == AgentsOverviewGrouping::Project {
-                    crate::text_formatting::center_truncate_path(
+                    let badge = task.badge.as_deref().unwrap_or_default();
+                    let path = crate::text_formatting::center_truncate_path(
                         &group,
                         usize::from(rect.width)
-                            .saturating_sub(count.width() + 2)
+                            .saturating_sub(count.width() + badge.width() + 3)
                             .min(/*other*/ 64),
-                    )
+                    );
+                    if badge.is_empty() {
+                        path
+                    } else {
+                        format!("{path} {badge}")
+                    }
                 } else {
                     group
                 };
@@ -207,7 +213,10 @@ impl AgentsOverviewView {
                 },
                 style,
             );
-            let (status, mut dot) = Self::status(task);
+            let (mut status, mut dot) = Self::status(task);
+            if task.stop == StopAvailability::Pending {
+                status = "Stopping…";
+            }
             if index == self.selected {
                 dot.style = style;
             }
@@ -240,7 +249,7 @@ impl AgentsOverviewView {
             let title_style = if index == self.selected {
                 style
             } else {
-                self.title_style(task.thread_id)
+                self.title_style(task.key.thread_id)
             };
             let title_style = if task.unread {
                 title_style.add_modifier(ratatui::style::Modifier::BOLD)
@@ -254,7 +263,17 @@ impl AgentsOverviewView {
                 } else {
                     task_title.to_owned()
                 };
-            line(Line::from(task_title).style(title_style), title, buf);
+            let mut title_parts = Vec::new();
+            if let Some(badge) = &task.badge {
+                title_parts.extend([Span::styled(badge.clone(), style.dim()), " ".into()]);
+            }
+            if task.stale {
+                title_parts.push(Span::styled("stale · ", style.dim()));
+            } else if task.stop == StopAvailability::Pending && status_area.is_empty() {
+                title_parts.push(Span::styled("stopping · ", style.dim()));
+            }
+            title_parts.push(Span::styled(task_title, title_style));
+            line(Line::from(title_parts), title, buf);
             line(Line::from(status).style(style), status_area, buf);
             if !updated.is_empty() {
                 let age = format_relative_time(
