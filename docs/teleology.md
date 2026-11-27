@@ -18,8 +18,8 @@ During a merge, look up each conflicted path in the index at the end and resolve
 ### terse-exec-envelope
 
 - Telos: a native execution result costs the model only what it acts on.
-- Holds: rendered with `ExecutionOutputMetadata::Hidden`, an `exec_command` or `write_stdin` result is its output alone after exit 0, `Completed` after exit 0 without output, `Exit N` then output after another exit, and `Running (session S)` then output while running; it carries no wall time, chunk ID or token count, keeps truncation markers, and falls back to full JSON only for a contradictory status. MCP results carry no `Wall time` header.
-- Owners: `codex-rs/protocol/src/native_execution_result.rs` (`NativeExecutionResult::render`, `render_batch`), `codex-rs/core/src/tools/context.rs` (`ExecCommandToolOutput::response_text`, `McpToolOutput`), `codex-rs/code-mode-runtime/src/runtime/native_result.rs`, `codex-rs/core/src/tools/code_mode/output.rs`.
+- Holds: rendered with `ExecutionOutputMetadata::Hidden`, an `exec_command` or `write_stdin` result is its output alone after exit 0, `Completed` after exit 0 without output, `Exit N` then output after another exit, and `Running (session S)` then output while running; it carries no wall time, chunk ID or token count, keeps truncation markers, and falls back to full JSON only for a contradictory status. MCP results carry no `Wall time` header. An MCP result delivered to a cell is recognised by its shape and prints as its text blocks, under `Error` when `isError`, or as its structured content when it has no blocks; `metadata: true`, a reshaped result, or text that is not the serialization of its structured content keeps the full JSON.
+- Owners: `codex-rs/protocol/src/native_execution_result.rs` (`NativeExecutionResult::render`, `SettledCall::render_batch_sections`), `codex-rs/protocol/src/mcp_text.rs` (`McpText`), `codex-rs/core/src/tools/context.rs` (`ExecCommandToolOutput::response_text`, `McpToolOutput`), `codex-rs/code-mode-runtime/src/runtime/native_result.rs`, `codex-rs/core/src/tools/code_mode/output.rs`.
 - Tripwire: `native_result_presentation_follows_each_promise_and_current_values` (`codex-rs/code-mode-runtime/src/runtime/module_loader_tests.rs`); `exec_command_tool_output_*` in `codex-rs/core/src/tools/context_tests.rs`; `code_mode_can_return_exec_command_output` (`codex-rs/core/tests/suite/code_mode.rs`); the result parsers in `codex-rs/core/tests/suite/unified_exec.rs` and `approvals.rs`.
 - Pressure: upstream tests assume the verbose envelope; 0.162 edits `unified_exec.rs` (3 commits), `approvals.rs` (4) and `code_mode.rs` (5) suites, including #50402 (`aggregated_output`).
 - Evidence: 9ad927f511, 799b7a0998, 046e18a297.
@@ -1105,6 +1105,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/protocol/src/comms_gate.rs`: server-hosted-agents
 - `codex-rs/protocol/src/context_role.rs`: server-hosted-agents
 - `codex-rs/protocol/src/mcp_file_changes.rs`: human-only-facts
+- `codex-rs/protocol/src/mcp_text.rs`: terse-exec-envelope
 - `codex-rs/protocol/src/native_execution_result.rs`: terse-exec-envelope, recoverable-output
 - `codex-rs/protocol/src/preamble.rs`: human-only-facts, token-bills
 - `codex-rs/state/src/runtime/farm_requests.rs`: server-hosted-agents

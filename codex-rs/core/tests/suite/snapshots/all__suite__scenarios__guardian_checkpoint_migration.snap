@@ -72,8 +72,8 @@ Settings: relative to window 2
   reasoning: {"context":"all_turns","effort":"medium"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=46b3c8d69413dc01):
-        - namespace/functions; hash=c63c3d72d02913f7
+00:additional_tools/developer (1; hash=2c25033f78a38ea4):
+        - namespace/functions; hash=7464a87a66e272a4
           - custom/exec
           - function/wait
           - custom/python
@@ -123,8 +123,8 @@ Settings: relative to window 3
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
 -- request 6 (turn) --
 00:compaction:encrypted=true; chars=39; hash=4010be12538dbedf
-01:additional_tools/developer (1; hash=29e6eee725254001):
-        - namespace/functions; hash=280b6e88986b1a45
+01:additional_tools/developer (1; hash=509aa50dbde6b4b2):
+        - namespace/functions; hash=ded9b5c82fe8d870
           - custom/exec
           - function/wait
 02:message/developer:
@@ -226,8 +226,8 @@ Settings: relative to window 3
 ## Window 5 (after request 6: input diverged at item 00)
 Settings: same as window 3
 -- request 7 (turn) --
-00:additional_tools/developer (1; hash=46b3c8d69413dc01):
-        - namespace/functions; hash=c63c3d72d02913f7
+00:additional_tools/developer (1; hash=2c25033f78a38ea4):
+        - namespace/functions; hash=7464a87a66e272a4
           - custom/exec
           - function/wait
           - custom/python
@@ -276,8 +276,8 @@ Settings: same as window 3
 ## Window 6 (after request 8: input diverged at item 03)
 Settings: same as window 3
 -- request 9 (turn) --
-00:additional_tools/developer (1; hash=46b3c8d69413dc01):
-        - namespace/functions; hash=c63c3d72d02913f7
+00:additional_tools/developer (1; hash=2c25033f78a38ea4):
+        - namespace/functions; hash=7464a87a66e272a4
           - custom/exec
           - function/wait
           - custom/python
@@ -325,8 +325,8 @@ Settings: same as window 3
 Settings: same as window 4
 -- request 10 (turn) --
 00:compaction:encrypted=true; chars=33; hash=5c07b4383c427607
-01:additional_tools/developer (1; hash=29e6eee725254001):
-        - namespace/functions; hash=280b6e88986b1a45
+01:additional_tools/developer (1; hash=509aa50dbde6b4b2):
+        - namespace/functions; hash=ded9b5c82fe8d870
           - custom/exec
           - function/wait
 02:message/developer:
@@ -427,8 +427,8 @@ Settings: same as window 4
 ## Window 8 (after request 10: input diverged at item 00)
 Settings: same as window 3
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=46b3c8d69413dc01):
-        - namespace/functions; hash=c63c3d72d02913f7
+00:additional_tools/developer (1; hash=2c25033f78a38ea4):
+        - namespace/functions; hash=7464a87a66e272a4
           - custom/exec
           - function/wait
           - custom/python

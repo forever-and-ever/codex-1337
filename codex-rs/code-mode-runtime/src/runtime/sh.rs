@@ -7,7 +7,7 @@
 use codex_code_mode_protocol::FunctionCallOutputContentItem;
 use codex_code_mode_protocol::is_exec_command;
 use codex_protocol::ExecutionOutputMetadata;
-use codex_protocol::SettledExecution;
+use codex_protocol::SettledCall;
 
 use super::RuntimeEvent;
 use super::RuntimeState;
@@ -107,7 +107,7 @@ fn print_callback(
             .as_ref()
             .and_then(|call| call.render(ExecutionOutputMetadata::Hidden))
             .map(|text| vec![text]),
-        _ => SettledExecution::render_batch_sections(calls, ExecutionOutputMetadata::Hidden),
+        _ => SettledCall::render_batch_sections(calls, ExecutionOutputMetadata::Hidden),
     };
     let mut sections = match rendered.map_or_else(
         || serialize_output_text(scope, settled).map(|text| vec![text]),
@@ -143,16 +143,16 @@ fn print_callback(
 fn settle(
     scope: &mut v8::PinScope<'_, '_>,
     call: v8::Local<'_, v8::Value>,
-) -> Option<SettledExecution> {
+) -> Option<SettledCall> {
     let call = v8::Local::<v8::Object>::try_from(call).ok()?;
     let status = v8::String::new(scope, "status")?;
     let fulfilled = call.get(scope, status.into())?.to_rust_string_lossy(scope) == "fulfilled";
     let field = v8::String::new(scope, if fulfilled { "value" } else { "reason" })?;
     let field = call.get(scope, field.into())?;
     if fulfilled {
-        native_result(scope, field).map(SettledExecution::Fulfilled)
+        native_result(scope, field).map(SettledCall::Execution)
     } else {
-        Some(SettledExecution::Rejected(value_to_error_text(
+        Some(SettledCall::Rejected(value_to_error_text(
             scope, field,
         )))
     }

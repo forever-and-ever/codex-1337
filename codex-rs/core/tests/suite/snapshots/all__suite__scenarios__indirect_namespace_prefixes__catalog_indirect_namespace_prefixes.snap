@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=025e89e6eaeff7eb):
-    - custom/exec: Exec guidance.  Run JavaScript as one cell: a fresh V8 async module, without Node, a console or d...; hash=8c857e407520adbd
+  tools (9; hash=506daf6f8b47cdba):
+    - custom/exec: Exec guidance.  Run JavaScript as one cell: a fresh V8 async module, without Node, a console or d...; hash=01ca77866517a346
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
     - custom/python: Run python source in a fresh python3 -u process: no REPL, no state between calls, no packages or ...; hash=cbb0cf037d5d0447
     - custom/bash: Run bash source in a fresh bash process: no REPL, no state between calls, no packages or venv bey...; hash=ada9be9216ce5ecc
@@ -72,8 +72,8 @@ Settings:
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "prefixes-cleared"
-  tools (9; hash=c344f5fe66d3d0bd):
-    ~ custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=427068e3cc08d897
+  tools (9; hash=8145457dea8aa4bc):
+    ~ custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=a1645853a44fa8f0
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

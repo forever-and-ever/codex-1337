@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::McpText;
+
 /// The structured result of native `exec_command` and `write_stdin` calls.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -23,13 +25,15 @@ pub enum ExecutionOutputMetadata {
     Included,
 }
 
-/// A native call as its script settled it: the result it produced, or the error that rejected it.
-pub enum SettledExecution {
-    Fulfilled(NativeExecutionResult),
+/// A tool call as its script settled it: the native execution or MCP result it produced, or the
+/// error that rejected it.
+pub enum SettledCall {
+    Execution(NativeExecutionResult),
+    Mcp(McpText),
     Rejected(String),
 }
 
-impl SettledExecution {
+impl SettledCall {
     /// Contradictory status must retain its complete structured representation.
     pub fn render(&self, metadata: ExecutionOutputMetadata) -> Option<String> {
         let (header, body) = self.parts(metadata)?;
@@ -74,7 +78,8 @@ impl SettledExecution {
 
     fn parts(&self, metadata: ExecutionOutputMetadata) -> Option<(String, &str)> {
         match self {
-            Self::Fulfilled(result) => Some((result.header(metadata)?, &result.output)),
+            Self::Execution(result) => Some((result.header(metadata)?, &result.output)),
+            Self::Mcp(result) => Some((result.header(metadata)?, result.text())),
             Self::Rejected(error) => Some(("Error".to_string(), error)),
         }
     }
@@ -82,13 +87,15 @@ impl SettledExecution {
     /// A routine success folds into a `Completed` span unless metadata was requested.
     fn is_quiet(&self, metadata: ExecutionOutputMetadata) -> bool {
         matches!(metadata, ExecutionOutputMetadata::Hidden)
-            && matches!(
-                self,
-                Self::Fulfilled(result)
-                    if result.exit_code == Some(0)
+            && match self {
+                Self::Execution(result) => {
+                    result.exit_code == Some(0)
                         && result.session_id.is_none()
                         && result.output.is_empty()
-            )
+                }
+                Self::Mcp(result) => result.is_quiet(),
+                Self::Rejected(_) => false,
+            }
     }
 }
 

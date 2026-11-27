@@ -69,9 +69,7 @@ pub(super) fn resolve_tool_response(
         Ok(result) => {
             let value = json_to_v8(&mut tc, &result)
                 .ok_or_else(|| "failed to serialize tool response".to_string())?;
-            if pending.native_execution {
-                super::native_result::brand(&mut tc, value)?;
-            }
+            super::native_result::brand(&mut tc, value, pending.native_execution, &result)?;
             resolver.resolve(&tc, value);
         }
         Err(error_text) => {

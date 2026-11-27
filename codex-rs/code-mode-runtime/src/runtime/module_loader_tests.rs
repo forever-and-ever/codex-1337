@@ -176,6 +176,10 @@ const custom = [a,b]; custom.toJSON = () => ({batch:"custom"}); text(custom);
 delete custom.toJSON; Object.setPrototypeOf(custom,{toJSON(){return {batch:"inherited"};}}); text(custom);
 const accessor = [a,b]; Object.defineProperty(accessor,0,{get(){return a;}}); text(accessor);
 await shell;
+const remote = await tools.mcp__fake__exec_command({});
+text(remote); text(remote, {metadata:true}); text({...remote});
+remote.isError = true; text([remote,b]);
+remote.content = []; remote.isError = false; remote.structuredContent = {rows:2}; text(remote);
 "#).expect("evaluate script");
     // Responses arrive in reverse order. Origin belongs to the promise, not delivery order.
     let completed = json!({"chunk_id":"abcd12", "wall_time_seconds":0.003421, "exit_code":0, "original_token_count":214, "output":"literal\n"});
@@ -212,6 +216,10 @@ await shell;
         )
         .unwrap();
     }
+    scope.perform_microtask_checkpoint();
+    // An MCP result is recognised by its shape at delivery, whatever its tool is named.
+    let remote = json!({"content":[{"type":"text","text":"porcelain"}],"isError":false});
+    resolve_tool_response(scope, "tool-9", Ok(remote.clone())).unwrap();
     scope.perform_microtask_checkpoint();
     assert!(matches!(
         super::completion_state(scope, promise.as_ref()),
@@ -331,6 +339,11 @@ await shell;
             json!({"batch":"inherited"}).to_string(),
             json!([whitespace, empty_two]).to_string(),
             codex_protocol::join_execution_sections(shell_sections),
+            "porcelain".to_string(),
+            remote.to_string(),
+            remote.to_string(),
+            "[1] Error\nporcelain\n[2] Completed".to_string(),
+            json!({"rows":2}).to_string(),
         ]
     );
     assert_eq!(

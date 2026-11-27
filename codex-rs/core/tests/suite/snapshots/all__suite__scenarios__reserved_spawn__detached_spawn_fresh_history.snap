@@ -6,8 +6,8 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d3ebd12f80fea030):
-        - namespace/functions; hash=7642343c54a4e61c
+00:additional_tools/developer (1; hash=e0290875c37bb655):
+        - namespace/functions; hash=c63c1c54b7845117
           - custom/exec
           - function/wait
           - custom/python
@@ -43,8 +43,8 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
 
 ## Window 2 (after request 2: input diverged at item 04)
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=d3ebd12f80fea030):
-        - namespace/functions; hash=7642343c54a4e61c
+00:additional_tools/developer (1; hash=e0290875c37bb655):
+        - namespace/functions; hash=c63c1c54b7845117
           - custom/exec
           - function/wait
           - custom/python

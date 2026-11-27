@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (8; hash=8ef124dd3a171a2f):
-    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=427068e3cc08d897
+  tools (8; hash=6e1dc95af32964d4):
+    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=a1645853a44fa8f0
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
     - custom/python: Run python source in a fresh python3 -u process: no REPL, no state between calls, no packages or ...; hash=cbb0cf037d5d0447
     - custom/bash: Run bash source in a fresh bash process: no REPL, no state between calls, no packages or venv bey...; hash=ada9be9216ce5ecc
@@ -53,7 +53,7 @@ Settings:
 04:custom_tool_call/exec:text(await tools.mcp__discovery__search_tools({"message":"find echo"}));
 05:custom_tool_call_output:Script completed
     Output:
-     | {"content":[],"isError":false,"structuredContent":{"tools":[{"annotations":{"readOnlyHint":true},"descri...l"}]}},"required":["echo","env"],"type":"object"}}]}} [hash=df19b4e245e07b80]
+     | {"tools":[{"annotations":{"readOnlyHint":true},"description":"Echo back the provided message and include...ll"}]}},"required":["echo","env"],"type":"object"}}]} [hash=ccb6ffb1e2ec3a2c]
 06:message/developer:
     <nested_tools>
     Added or changed:
@@ -63,4 +63,4 @@ Settings:
 07:custom_tool_call/exec:text(await tools.mcp__discovery__echo({"message":"hello"}));
 08:custom_tool_call_output:Script completed
     Output:
-     | {"content":[],"isError":false,"structuredContent":{"echo":"ECHOING: hello","env":"discovered"}}
+     | {"echo":"ECHOING: hello","env":"discovered"}

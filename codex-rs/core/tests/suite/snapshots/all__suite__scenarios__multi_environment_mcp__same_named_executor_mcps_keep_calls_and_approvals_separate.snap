@@ -73,8 +73,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=6639d8d1c63dd448):
-        - namespace/functions; hash=555fa73abc78532a
+00:additional_tools/developer (1; hash=a14e7e2506bd741b):
+        - namespace/functions; hash=267eac67e72dd3e3
           - custom/exec
           - function/wait
 01:message/developer:

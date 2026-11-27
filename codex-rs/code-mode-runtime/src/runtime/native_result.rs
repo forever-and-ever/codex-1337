@@ -1,26 +1,77 @@
 use codex_protocol::ExecutionOutputMetadata;
+use codex_protocol::McpText;
 use codex_protocol::NativeExecutionResult;
-use codex_protocol::SettledExecution;
+use codex_protocol::SettledCall;
 use serde_json::Map;
 use serde_json::Value;
 
 use super::value::serialize_output_text;
 use super::value::v8_value_to_json;
 
-fn identity<'s>(scope: &v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Private> {
-    let name = v8::String::new(scope, "codex.nativeExecutionResult");
+/// The tool results `text` presents as text. A delivered result keeps its origin for as long as it
+/// holds only the plain data fields that origin admits.
+#[derive(Clone, Copy)]
+enum Origin {
+    Execution,
+    Mcp,
+}
+
+impl Origin {
+    const fn brand(self) -> &'static str {
+        match self {
+            Self::Execution => "codex.nativeExecutionResult",
+            Self::Mcp => "codex.mcpToolResult",
+        }
+    }
+
+    fn admits(self, name: &str, field: v8::Local<'_, v8::Value>) -> bool {
+        match self {
+            Self::Execution => {
+                matches!(
+                    name,
+                    "output"
+                        | "exit_code"
+                        | "session_id"
+                        | "chunk_id"
+                        | "wall_time_seconds"
+                        | "original_token_count"
+                ) && (field.is_string() || field.is_number() || field.is_null())
+            }
+            Self::Mcp => match name {
+                "content" => field.is_array(),
+                "isError" => field.is_boolean() || field.is_null(),
+                "structuredContent" | "_meta" => true,
+                _ => false,
+            },
+        }
+    }
+}
+
+fn identity<'s>(scope: &v8::PinScope<'s, '_>, origin: Origin) -> v8::Local<'s, v8::Private> {
+    let name = v8::String::new(scope, origin.brand());
     v8::Private::for_api(scope, name)
 }
 
+/// Marks a delivered tool result that `text` presents as text: a native execution result, or any
+/// other result shaped as an MCP result.
 pub(super) fn brand(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,
+    native_execution: bool,
+    result: &Value,
 ) -> Result<(), String> {
+    let origin = if native_execution {
+        Origin::Execution
+    } else if McpText::shaped(result) {
+        Origin::Mcp
+    } else {
+        return Ok(());
+    };
     if let Ok(object) = v8::Local::<v8::Object>::try_from(value) {
-        let key = identity(scope);
+        let key = identity(scope, origin);
         let marker = v8::Boolean::new(scope, /*value*/ true);
         if object.set_private(scope, key, marker.into()) != Some(true) {
-            return Err("failed to mark native execution result".to_string());
+            return Err("failed to mark tool result".to_string());
         }
     }
     Ok(())
@@ -45,8 +96,8 @@ pub(super) fn serialize_text_sections(
     value: v8::Local<'_, v8::Value>,
     metadata: ExecutionOutputMetadata,
 ) -> Result<(Vec<String>, bool), String> {
-    if let Some(result) = native_result(scope, value)
-        && let Some(text) = result.render(metadata)
+    if let Some(call) = settled(scope, value)
+        && let Some(text) = call.render(metadata)
     {
         return Ok((vec![text], true));
     }
@@ -82,7 +133,7 @@ fn native_batch(
         return None;
     }
     let value_key = v8::String::new(scope, "value")?;
-    SettledExecution::render_batch_sections(
+    SettledCall::render_batch_sections(
         (0..length).map(|index| {
             v8::scope!(let scope, scope);
             let key = v8::String::new(scope, &index.to_string())?;
@@ -92,7 +143,7 @@ fn native_batch(
                 return None;
             }
             let value = descriptor.get(scope, value_key.into())?;
-            native_result(scope, value).map(SettledExecution::Fulfilled)
+            settled(scope, value)
         }),
         metadata,
     )
@@ -181,12 +232,40 @@ fn output_max_tokens(
         .map_err(|_| invalid())
 }
 
+/// The settled call `value` still is.
+fn settled(
+    scope: &mut v8::PinScope<'_, '_>,
+    value: v8::Local<'_, v8::Value>,
+) -> Option<SettledCall> {
+    if let Some(result) = native_result(scope, value) {
+        return Some(SettledCall::Execution(result));
+    }
+    McpText::project(&fields(scope, value, Origin::Mcp)?).map(SettledCall::Mcp)
+}
+
 pub(super) fn native_result(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,
 ) -> Option<NativeExecutionResult> {
+    let fields = fields(scope, value, Origin::Execution)?;
+    if fields
+        .get("original_token_count")
+        .and_then(Value::as_u64)
+        .is_some_and(|count| count > 9_007_199_254_740_991)
+    {
+        return None;
+    }
+    serde_json::from_value(Value::Object(fields)).ok()
+}
+
+/// The fields of a result still branded `origin`; `None` once the script reshaped it.
+fn fields(
+    scope: &mut v8::PinScope<'_, '_>,
+    value: v8::Local<'_, v8::Value>,
+    origin: Origin,
+) -> Option<Map<String, Value>> {
     let object = v8::Local::<v8::Object>::try_from(value).ok()?;
-    let identity = identity(scope);
+    let identity = identity(scope, origin);
     if object.has_private(scope, identity) != Some(true) {
         return None;
     }
@@ -211,17 +290,6 @@ pub(super) fn native_result(
             return None;
         }
         let name = key.to_rust_string_lossy(scope);
-        if !matches!(
-            name.as_str(),
-            "output"
-                | "exit_code"
-                | "session_id"
-                | "chunk_id"
-                | "wall_time_seconds"
-                | "original_token_count"
-        ) {
-            return None;
-        }
         let key = v8::Local::<v8::Name>::try_from(key).ok()?;
         let descriptor = object.get_own_property_descriptor(scope, key)?;
         let descriptor = v8::Local::<v8::Object>::try_from(descriptor).ok()?;
@@ -229,22 +297,14 @@ pub(super) fn native_result(
             return None;
         }
         let field = descriptor.get(scope, value_key.into())?;
-        if !field.is_string() && !field.is_number() && !field.is_null() {
+        if !origin.admits(&name, field) {
             return None;
         }
         let decoded = v8_value_to_json(scope, field).ok()??;
         if field.is_number() && decoded.is_null() {
             return None;
         }
-        let field = decoded;
-        if name == "original_token_count"
-            && field
-                .as_u64()
-                .is_some_and(|count| count > 9_007_199_254_740_991)
-        {
-            return None;
-        }
-        fields.insert(name, field);
+        fields.insert(name, decoded);
     }
-    serde_json::from_value(Value::Object(fields)).ok()
+    Some(fields)
 }

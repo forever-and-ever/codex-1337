@@ -41,8 +41,8 @@ Scenario: An encrypted parent reply is delivered as a native agent message. Both
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=eda427ceed3215f5):
-        - namespace/functions; hash=e60dd454f57a8f05
+00:additional_tools/developer (1; hash=46869c19a8837d36):
+        - namespace/functions; hash=fd08f9fb2620dfb0
           - custom/exec
           - function/wait
 01:message/developer:
@@ -154,8 +154,8 @@ Scenario: An encrypted parent reply is delivered as a native agent message. Both
 
 ## Window 4 (after request 4: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=eda427ceed3215f5):
-        - namespace/functions; hash=e60dd454f57a8f05
+00:additional_tools/developer (1; hash=46869c19a8837d36):
+        - namespace/functions; hash=fd08f9fb2620dfb0
           - custom/exec
           - function/wait
 01:message/developer:
