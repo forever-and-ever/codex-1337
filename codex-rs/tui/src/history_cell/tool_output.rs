@@ -21,6 +21,19 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use std::sync::OnceLock;
 
+fn is_async_delivery_receipt(output: &FunctionCallOutputBody) -> bool {
+    let text = match output {
+        FunctionCallOutputBody::Text(text) => text,
+        FunctionCallOutputBody::ContentItems(items) => {
+            let [FunctionCallOutputContentItem::InputText { text }] = items.as_slice() else {
+                return false;
+            };
+            text
+        }
+    };
+    text == r#"{"accepted":true}"#
+}
+
 pub(super) fn result_parts(
     owner: Option<&dyn HistoryCell>,
     outputs: &[&ToolOutputCell],
@@ -167,6 +180,14 @@ impl ToolOutputCell {
             return None;
         }
         let tool_name = codex_protocol::ToolName::new(namespace.map(str::to_owned), name);
+        // Successful delivery has its own AgentMessage. Keep failures and unknown outputs inspectable.
+        if call_id.is_some()
+            && tool_name.is_default_namespace()
+            && name == "send_message_to_user_async"
+            && is_async_delivery_receipt(output)
+        {
+            return None;
+        }
         let code_mode = tool_name.is_default_namespace() && matches!(name, "exec" | "wait");
         let readable = match output {
             FunctionCallOutputBody::Text(text) => text.clone(),

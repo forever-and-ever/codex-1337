@@ -20,6 +20,77 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 #[test]
+fn delivered_async_message_renders_only_the_response() {
+    use codex_app_server_protocol::AgentMessageDelivery;
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::models::FunctionCallOutputContentItem;
+
+    let name = "send_message_to_user_async";
+    let message = "The render is complete.";
+    let call = "delivery";
+    let mut view = TranscriptView::default();
+    view.record_tool_input(ToolInput {
+        id: "input:delivery".into(),
+        call_id: call.into(),
+        name: ToolName::plain(name),
+        payload: ToolInputPayload::Json(serde_json::json!({ "message": message }).to_string()),
+    });
+    let receipt = r#"{"accepted":true}"#;
+    for output in [
+        FunctionCallOutputBody::Text(receipt.into()),
+        FunctionCallOutputBody::ContentItems(vec![FunctionCallOutputContentItem::InputText {
+            text: receipt.into(),
+        }]),
+    ] {
+        let cells = crate::thread_transcript::thread_items_to_transcript_cells(
+            None,
+            std::path::Path::new("/workspace"),
+            [
+                ThreadItemPayload::AgentMessage {
+                    moderation: None,
+                    id: call.into(),
+                    text: message.into(),
+                    phase: None,
+                    memory_citation: None,
+                    delivery: Some(AgentMessageDelivery::Async),
+                    questions: None,
+                },
+                ThreadItemPayload::FunctionCallOutput {
+                    id: "receipt".into(),
+                    call_id: Some(call.into()),
+                    name: name.into(),
+                    namespace: Some("functions".into()),
+                    output,
+                },
+            ],
+            crate::thread_transcript::RawReasoningVisibility::Hidden,
+            None,
+            &|_| crate::multi_agents::AgentMetadata::default(),
+            crate::history_cell::ImagePathOrigin::Local,
+        );
+        let frame = tests::text(&tests::render(&mut view, &cells, 100, 16));
+        assert_eq!(frame.matches(message).count(), 1, "{frame}");
+        assert!(!frame.contains("Command"), "{frame}");
+        assert_eq!(cells.len(), 1);
+    }
+    for (namespace, text) in [
+        (None, "message must not be empty"),
+        (Some("plugin"), receipt),
+    ] {
+        assert!(
+            ToolOutputCell::from_output(
+                "other",
+                Some(call),
+                name,
+                namespace,
+                &FunctionCallOutputBody::Text(text.into())
+            )
+            .is_some()
+        );
+    }
+}
+
+#[test]
 fn invocation_ports_preserve_sources_across_completion_and_reflow() {
     // Separate script/argument/result folds once disagreed across these transitions.
     let script = "# @exec: {\"max_output_tokens\": 3000}\nsed -n '10,20p' src/main.rs; rg 'TODO' src; echo 'not;a&&boundary'";
