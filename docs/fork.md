@@ -184,6 +184,26 @@ Provenance, the exact metadata delta and removal condition live in
 
 ## Laptop access over SSH
 
+On a Linux laptop with the same CPU architecture and compatible system libraries
+as MAIN, run `codex-pull` to install its currently published production build.
+No Git checkout or Rust toolchain is needed. The updater uses the laptop's
+OpenSSH alias `main`, Python 3.11+ and rsync. It verifies the release before
+switching, retains partial transfers for another attempt and preserves MAIN's
+TUI revision. It neither copies accounts or config nor starts system services.
+
+For a first install, copy the updater from the trusted MAIN account and run it:
+
+```sh
+mkdir -p ~/.cache/codex-1337 &&
+  scp main:.local/share/codex-1337/distributions/current/bin/codex-pull ~/.cache/codex-1337/bootstrap &&
+  python3 ~/.cache/codex-1337/bootstrap
+```
+
+Subsequent updates need only `codex-pull`. The launcher and updater live in
+`~/.local/bin`; put it ahead of any distro Codex, or link just `codex` from a
+directory earlier on PATH. The bootstrap path above assumes MAIN's default
+`XDG_DATA_HOME`; pulls themselves resolve it on MAIN.
+
 On the laptop, add SSH aliases to the base user configuration
 (`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`):
 

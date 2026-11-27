@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Install the production Codex bundle published by the OpenSSH alias main."""
+
+import fcntl
+import hashlib
+import os
+import platform
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SSH = [
+    "ssh",
+    "-T",
+    "-a",
+    "-x",
+    "-oBatchMode=yes",
+    "-oStrictHostKeyChecking=yes",
+    "-oConnectTimeout=10",
+    "-oServerAliveInterval=15",
+    "-oServerAliveCountMax=2",
+]
+# Resolve current once: a concurrent publish must never mix two releases.
+SOURCE = 'set -eu; cd -P -- "${XDG_DATA_HOME:-$HOME/.local/share}/codex-1337/distributions/current"; pwd -P; uname -sm; sha256sum SHA256SUMS'
+IDENTITY = re.compile(
+    r"codex-([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?)-1337-([0-9a-f]{12})"
+)
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def published() -> tuple[Path, str]:
+    lines = subprocess.check_output(
+        [*SSH, "--", "main", SOURCE], text=True
+    ).splitlines()
+    if len(lines) != 3 or not re.fullmatch(r"[0-9a-f]{64}  SHA256SUMS", lines[2]):
+        raise ValueError("MAIN did not return a production release with checksums")
+    source = Path(lines[0])
+    if (
+        not source.is_absolute()
+        or ".." in source.parts
+        or not IDENTITY.fullmatch(source.name)
+        or source.parent.parts[-2:] != ("codex-1337", "distributions")
+    ):
+        raise ValueError("invalid production release path on MAIN")
+    if lines[1] != f"Linux {platform.machine()}" or platform.system() != "Linux":
+        raise ValueError(
+            f"incompatible bundle: MAIN is {lines[1]}, laptop is {platform.system()} {platform.machine()}"
+        )
+    return source, lines[2].split()[0]
+
+
+def verify(bundle: Path, identity: str, digest: str) -> str:
+    manifest = bundle / "SHA256SUMS"
+    if manifest.is_symlink() or sha256(manifest) != digest:
+        raise ValueError("release checksum manifest differs from MAIN")
+    files = sorted(p for p in bundle.rglob("*") if not p.is_dir() or p.is_symlink())
+    if any(p.is_symlink() or not p.is_file() for p in files):
+        raise ValueError("release contains a link or a non-regular file")
+    expected = "".join(
+        f"{sha256(p)}  {p.relative_to(bundle)}\n" for p in files if p != manifest
+    )
+    if manifest.read_text() != expected:
+        raise ValueError(
+            "release verification failed; current installation was not changed"
+        )
+    fields = dict(
+        line.split("=", 1)
+        for line in (bundle / "distribution").read_text().splitlines()
+    )
+    version, commit, revision = (
+        fields["codex_version"],
+        fields["source_commit"],
+        fields["tui_revision"],
+    )
+    if (
+        not re.fullmatch("[0-9a-f]{40}", commit)
+        or identity != f"codex-{version}-1337-{commit[:12]}"
+        or not revision.isdecimal()
+        or "channel" in fields
+    ):
+        raise ValueError("release provenance does not match its production identity")
+    for exe in ("codex", "codex-code-mode-host", "codex-wrangler-bridge", "codex-pull"):
+        if not os.access(bundle / "bin" / exe, os.X_OK):
+            raise ValueError(f"release is missing executable {exe}")
+    result = subprocess.check_output(
+        [bundle / "bin/codex", "--version"], text=True, timeout=20
+    )
+    if result.strip() != f"codex-cli {version}-1337":
+        raise ValueError("binary did not report its release version")
+    return f"tui-{revision} ({commit[:12]})"
+
+
+def install() -> None:
+    # Keep pinning, transfer and activation serialized with the local publisher.
+    root = (
+        Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        / "codex-1337/distributions"
+    )
+    bin_dir = (
+        Path(os.environ.get("CODEX_INSTALL_ROOT") or Path.home() / ".local") / "bin"
+    )
+    if not root.is_absolute() or not bin_dir.is_absolute():
+        raise ValueError("XDG_DATA_HOME and CODEX_INSTALL_ROOT must be absolute")
+    root.mkdir(parents=True, exist_ok=True)
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    with (root / ".publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        source, digest = published()
+        bundle = root / source.name
+        current = root / "current"
+        previous = str(current.readlink()) if current.is_symlink() else ""
+        if previous and not IDENTITY.fullmatch(previous):
+            raise ValueError(
+                f"refusing to replace unrecognized current release {current}"
+            )
+        if current.exists() and not current.is_symlink():
+            raise ValueError(f"refusing to replace non-link {current}")
+        updater = bin_dir / "codex-pull"
+        target = current / "bin/codex-pull"
+        if (updater.exists() or updater.is_symlink()) and not (
+            updater.is_symlink() and updater.readlink() == target
+        ):
+            raise ValueError(f"refusing to replace unowned updater {updater}")
+        if bundle.is_symlink():
+            raise ValueError(f"refusing linked release directory {bundle}")
+        if not bundle.exists():
+            partial = root / f".pull-{source.name}"
+            if partial.is_symlink():
+                raise ValueError(f"refusing linked partial directory {partial}")
+            partial.mkdir(mode=0o700, exist_ok=True)
+            args = [
+                "rsync",
+                "-rptz",
+                "--secluded-args",
+                "--partial-dir=.rsync-partial",
+                "--checksum",
+                "-e",
+                shlex.join(SSH),
+            ]
+            if current.is_dir():
+                args.append(f"--copy-dest={current.resolve()}")
+            print(f"Pulling {source.name} from main …", flush=True)
+            subprocess.run([*args, "--", f"main:{source}/", f"{partial}/"], check=True)
+            release = verify(partial, source.name, digest)
+            partial.rename(bundle)
+        else:
+            release = verify(bundle, source.name, digest)
+
+        def integration(action: str, *args: Path | str) -> None:
+            subprocess.run(
+                [
+                    sys.executable,
+                    bundle / "libexec/local_integration.py",
+                    action,
+                    root,
+                    *args,
+                ],
+                check=True,
+            )
+
+        launcher = bin_dir / "codex"
+        integration("check-launcher-ownership", launcher)
+        if not updater.is_symlink():
+            updater.symlink_to(target)
+        if previous != source.name:
+            with tempfile.TemporaryDirectory(dir=root, prefix=".activate-") as tmp:
+                pointer = Path(tmp) / "current"
+                pointer.symlink_to(source.name)
+                pointer.replace(current)
+        if previous != source.name or not launcher.exists():
+            integration("install-launcher", launcher)
+        if previous != source.name:
+            integration("prune-distributions", "--previous", previous)
+        print(f"{launcher}: {release} from main")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] in (["--help"], ["-h"]):
+            print(__doc__)
+        elif sys.argv[1:]:
+            sys.exit("usage: codex-pull")
+        else:
+            install()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"codex-pull: {error}")

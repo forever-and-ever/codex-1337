@@ -99,6 +99,10 @@ PY
     done
     install -Dm644 "$root/LICENSE" "$package/licenses/Codex-LICENSE"
     install -Dm644 "$root/NOTICE" "$package/licenses/Codex-NOTICE"
+    if [ "$channel" = production ]; then
+        install -Dm755 "$root/scripts/codex-pull" "$package/bin/codex-pull"
+        install -Dm644 "$root/scripts/local_integration.py" "$package/libexec/local_integration.py"
+    fi
     "$package/bin/codex" completion zsh >"$package/_codex"
     {
         printf 'codex_version=%s\nsource_commit=%s\n' "$codex_version" "$revision"
@@ -106,6 +110,9 @@ PY
         [ "$channel" = production ] || printf 'channel=%s\n' "$channel"
     } >"$package/distribution"
     python3 "$root/scripts/tui_revision.py" "$package" "$state_home/codex-1337"
+    if [ "$channel" = production ]; then
+        (cd "$package"; export LC_ALL=C; sha256sum _codex bin/* distribution libexec/* licenses/* > SHA256SUMS)
+    fi
 fi
 
 exec 9>"$distribution_root/.publish.lock"
