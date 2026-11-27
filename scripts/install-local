@@ -20,7 +20,7 @@ esac
 # rustup selects the workspace toolchain by cwd, not Cargo's --manifest-path.
 cd "$root/codex-rs"
 
-for command in bash bwrap cargo cat clang cut flock git install ln mktemp mold mv python3 readlink rg rm rustc sccache sed uname zsh; do
+for command in bash bwrap cargo cat clang cut flock git install ln mktemp mold mv python3 readlink rg rm rustc sccache sed sha256sum uname zsh; do
     command -v "$command" >/dev/null 2>&1 || die "required command is absent: $command"
 done
 
