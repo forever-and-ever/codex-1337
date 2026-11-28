@@ -199,7 +199,10 @@ mkdir -p ~/.cache/codex-1337 &&
   python3 ~/.cache/codex-1337/bootstrap
 ```
 
-Subsequent updates need only `codex-pull`. The launcher and updater live in
+Subsequent client updates need only `codex-pull`. A laptop-local managed daemon
+pins its own copy: when no local turns are running, use
+`codex app-server daemon update` on the laptop to adopt the pulled build.
+This restarts the laptop daemon, not MAIN. The launcher and updater live in
 `~/.local/bin`; put it ahead of any distro Codex, or link just `codex` from a
 directory earlier on PATH. The bootstrap path above assumes MAIN's default
 `XDG_DATA_HOME`; pulls themselves resolve it on MAIN.
