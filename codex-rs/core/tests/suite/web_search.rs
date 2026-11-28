@@ -342,7 +342,6 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
     use codex_extension_api::ToolName;
     use codex_extension_api::ToolPayload;
     use codex_http_client::HttpClientFactory;
-    use codex_http_client::NetworkPolicy;
     use codex_http_client::OutboundProxyPolicy;
     use codex_login::AuthCredentialsStoreMode;
     use codex_login::AuthKeyringBackendKind;
@@ -365,7 +364,13 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
     let server = wiremock::MockServer::start().await;
     mock_server::run(&[&server], async {
     let home = Arc::new(tempfile::TempDir::new()?);
-    let policy = NetworkPolicy::default().restrict_to_endpoints(
+    // The daemon gives conversations and personal ChatGPT accounts distinct live controllers.
+    let managed = codex_http_client::NetworkPolicyController::default();
+    let local = codex_http_client::NetworkPolicyController::default();
+    for controller in [&managed, &local] {
+        assert!(controller.publish(controller.policy().revision(), codex_http_client::DestinationPolicy::Unrestricted));
+    }
+    let policy = managed.policy().restrict_to_endpoints(
         [
             format!(
                 "{}/v1/models?client_version={}",
@@ -402,6 +407,9 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
                 AuthRouteConfig::from_http_client_factory(
                     HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
                         .with_network_policy(policy.clone()),
+                ).with_local_bootstrap_factory(
+                    HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
+                        .with_network_policy(local.policy().restrict_to_policy_endpoints(&policy)),
                 ),
             )
             .await
@@ -492,8 +500,7 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
     let payload = ToolPayload::Function {
         arguments: json!({"search_query":[{"q":"standalone web search"}]}).to_string(),
     };
-    let result = executor
-        .handle(ToolCall {
+    let call = || ToolCall {
             turn_id: "search-turn".into(),
             call_id: "search-call".into(),
             tool_name: ToolName::namespaced("web", "run"),
@@ -507,8 +514,8 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
             ephemeral: false,
             environments: Vec::new(),
             payload: payload.clone(),
-        })
-        .await;
+        };
+    let result = executor.handle(call()).await;
     match login {
         SearchLogin::Chatgpt => {
             let output = result?;
@@ -539,9 +546,15 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
                 (&body["model"], &body["input"]),
                 (
                     &json!("openai-search-default"),
-                    &serde_json::to_value(history)?
+                    &serde_json::to_value(&history)?
                 )
             );
+            // The borrower's live policy still gates sending its conversation to the delegate.
+            assert!(managed.publish(managed.policy().revision(), codex_http_client::DestinationPolicy::Restricted {
+                allowed_hosts: Default::default(),
+            }));
+            assert!(matches!(executor.handle(call()).await, Err(FunctionCallError::RespondToModel(message))
+                if message == "destination denied by application network policy"));
         }
         SearchLogin::ApiKeyOnly => {
             assert!(

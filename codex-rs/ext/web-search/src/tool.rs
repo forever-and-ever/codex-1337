@@ -1,7 +1,7 @@
+use crate::search_route::SearchExecutor;
+
 use std::sync::Arc;
 
-use codex_api::ReqwestTransport;
-use codex_api::SearchClient;
 use codex_api::SearchCommands;
 use codex_api::SearchQuery;
 use codex_api::SearchRequest;
@@ -20,13 +20,8 @@ use codex_extension_api::parse_tool_input_schema_without_compaction;
 use codex_extension_items::ExtensionItem;
 use codex_extension_items::web_search::WebSearchAction;
 use codex_extension_items::web_search::WebSearchItem;
-use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
-use codex_login::default_client::ClientRedirectPolicy;
 use codex_login::default_client::add_originator_header;
-use codex_login::default_client::create_client_for_route_async;
-use codex_login::default_client::create_transport_for_routes_async;
-use codex_model_provider::ACCOUNT_ROUTING_HEADER;
 use codex_model_provider::WorkspaceRoutingContext;
 use codex_protocol::models::WebSearchAction as CoreWebSearchAction;
 use codex_protocol::protocol::EventMsg;
@@ -53,7 +48,7 @@ const MAX_SEARCH_ERROR_BYTES: usize = 1024;
 pub(crate) struct WebSearchTool {
     pub(crate) session_id: String,
     pub(crate) http_client_factory: HttpClientFactory,
-    pub(crate) route: crate::search_route::SearchExecutor,
+    pub(crate) route: SearchExecutor,
     pub(crate) workspace_routing: Arc<WorkspaceRoutingContext>,
     pub(crate) settings: SearchSettings,
     pub(crate) supports_literature_search: bool,
@@ -110,39 +105,14 @@ impl WebSearchTool {
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
         let commands = parse_commands(call.function_arguments()?, self.supports_literature_search)?;
         let command_action = command_action(&commands);
-        let (search_provider, model) = self.route.resolve(&call.model).await?;
-        let setup = codex_model_provider::resolve_request(
-            &**search_provider,
-            /*scope*/ None,
-            Some(&self.workspace_routing),
-            self.http_client_factory.clone(),
-        )
-        .await
-        .map_err(|err| FunctionCallError::RespondToModel(search_error_message(err)))?;
-        let transport = if setup.redirect_policy == ClientRedirectPolicy::Reject
-            || setup
-                .api_provider
-                .headers
-                .contains_key(ACCOUNT_ROUTING_HEADER)
-        {
-            create_client_for_route_async(
-                setup.http_client_factory,
-                setup.api_provider.url_for_path("alpha/search"),
-                ClientRouteClass::Api,
-                ClientRedirectPolicy::Reject,
+        let (client, model) = self
+            .route
+            .prepare(
+                &call.model,
+                &self.http_client_factory,
+                &self.workspace_routing,
             )
-            .await
-            .map(ReqwestTransport::from_http_client)
-        } else {
-            create_transport_for_routes_async(
-                setup.http_client_factory,
-                ClientRouteClass::Api,
-                setup.redirect_policy,
-            )
-            .await
-        }
-        .map_err(|err| FunctionCallError::RespondToModel(search_error_message(err)))?;
-        let client = SearchClient::new(transport, setup.api_provider, setup.api_auth);
+            .await?;
         let request = SearchRequest {
             id: self.session_id.clone(),
             model,
@@ -173,7 +143,7 @@ impl WebSearchTool {
             .await;
         let (output, results) = match client.search(&request, extra_headers).await {
             Ok(response) => (Ok(response.output), response.results),
-            Err(err) => (Err(search_error_message(err)), None),
+            Err(err) => (Err(err), None),
         };
         if let Some(results) = results.as_ref()
             && let Some(metrics) = codex_otel::global()
@@ -216,7 +186,7 @@ impl WebSearchTool {
     }
 }
 
-fn search_error_message(error: impl std::fmt::Display) -> String {
+pub(super) fn search_error_message(error: impl std::fmt::Display) -> String {
     let mut message = error.to_string();
     if message.len() > MAX_SEARCH_ERROR_BYTES {
         const SUFFIX: &str = "… [truncated]";
