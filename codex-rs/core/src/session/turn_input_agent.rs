@@ -11,6 +11,7 @@ use crate::session::session::Session;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::turn_input::NotSubmittedReason;
 use codex_protocol::turn_input::TurnInput;
+use futures::FutureExt;
 type TurnInputRequest =
     codex_protocol::turn_input::TurnInputRequest<codex_user_input::ResolvedUserInput>;
 use codex_protocol::turn_input::TurnInputSubmission;
@@ -50,13 +51,9 @@ pub(super) async fn submit(
     // Calling start-or-steer requests work.
     communication.trigger_turn = true;
     let pending = PendingAgentMessage::from(communication);
-    // Bound the future layout depth of this additional native-delivery path.
-    Box::pin(handlers::inter_agent_communication(
-        session,
-        submission_id,
-        pending,
-        start,
-    ))
-    .await;
+    // Erase the delivery future here so callers need not prove its entire Send chain.
+    handlers::inter_agent_communication(session, submission_id, pending, start)
+        .boxed()
+        .await;
     Ok(TurnInputSubmission::Accepted)
 }
