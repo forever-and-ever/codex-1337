@@ -47,6 +47,15 @@ pub(crate) fn user_ssh_aliases(codex_home: &Path) -> io::Result<Vec<SshAlias>> {
     Ok(aliases.into_iter().collect())
 }
 
+pub(crate) fn ssh_alias(target: &AppServerTarget) -> Option<&SshAlias> {
+    match target {
+        AppServerTarget::Remote {
+            endpoint: RemoteAppServerEndpoint::Ssh { alias },
+        } => Some(alias),
+        _ => None,
+    }
+}
+
 pub(crate) struct SshBackends {
     primary: (BackendId, AppServerTarget),
     peers: Vec<(BackendId, SshAlias)>,

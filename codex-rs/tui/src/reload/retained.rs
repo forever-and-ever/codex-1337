@@ -90,16 +90,6 @@ pub(crate) struct RetainedInput {
     pub(crate) detached: HashMap<ThreadId, ThreadInputState>,
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) fn ssh_alias(target: &crate::AppServerTarget) -> Option<&SshAlias> {
-    match target {
-        crate::AppServerTarget::Remote {
-            endpoint: codex_app_server_client::RemoteAppServerEndpoint::Ssh { alias },
-        } => Some(alias),
-        _ => None,
-    }
-}
-
 impl RetainedInput {
     pub(crate) fn prepare_cli(&self, cli: &mut crate::cli::Cli) {
         cli.prompt = None;

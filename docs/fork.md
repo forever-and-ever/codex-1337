@@ -219,14 +219,19 @@ SSH command path. No public daemon port, agent forwarding, or second login
 system is required. Only the laptop's base user file authorizes connections;
 project and profile settings cannot add a destination.
 
-`codex agents` lists local and remote conversations together. Remote rows and
-the active remote chat show `@main`. Selecting one attaches to the existing
+`codex agents` lists local and remote conversations together. Remote rows show
+`@main`; in an open chat it leads the status line. Selecting one attaches to the existing
 home daemon; closing the laptop does not stop its work. Stop acts on the selected
 running task's backend. Open the task before using actions that need its active
 connection, such as changing its name or pin. While disconnected,
 the last view is stale and the draft remains editable. Codex reattaches to the
 same backend and thread; it does not send an unacknowledged turn again or open
 a local replacement. For just one backend, use `codex agents --remote ssh://main`.
+
+SSH resumes use the conversation's saved directory on the server unless you
+explicitly pass a remote `--cd`. You can keep `tui.resume_cwd = "current"` on
+the laptop for local conversations; its launch directory is never sent over SSH
+as an implicit override.
 
 A draft in an existing conversation stays with that conversation. Send or clear
 a draft that has no thread yet before switching backends; there would otherwise

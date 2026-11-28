@@ -27,12 +27,12 @@
 
 mod deadline;
 mod retained;
+#[cfg(target_os = "linux")]
+pub(crate) use crate::ssh_backends::ssh_alias;
 pub use retained::PROTOCOL;
 pub use retained::READABLE_CHECKPOINT_VERSIONS;
 pub(crate) use retained::RetainedInput;
 pub(crate) use retained::RetainedSessionDraft;
-#[cfg(target_os = "linux")]
-pub(crate) use retained::ssh_alias;
 #[cfg(target_os = "linux")]
 mod admission;
 #[cfg(target_os = "linux")]

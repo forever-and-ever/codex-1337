@@ -270,7 +270,7 @@ impl ChatComposer {
             0
         };
         // TELOS(fullscreen-only): keep the native status rule even when the draft scrolls.
-        let basic_status = u16::from(self.footer.status_line_enabled)
+        let basic_status = u16::from(self.footer.status_line_enabled || options.ssh_host.is_some())
             * (1 + u16::from(options.separate_status_line));
         let room = height.saturating_sub(minimum);
         let basic_status = basic_status.min(room.saturating_sub(required_hints));

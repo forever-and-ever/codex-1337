@@ -76,7 +76,7 @@ impl ChatComposer {
         mut bounds: Size,
         options: ComposerRenderOptions<'_>,
     ) -> u16 {
-        if !self.footer.status_line_enabled || bounds.height == 0 {
+        if (!self.footer.status_line_enabled && options.ssh_host.is_none()) || bounds.height == 0 {
             return 0;
         }
         let focus = options.status_line_focus();
@@ -89,15 +89,15 @@ impl ChatComposer {
         {
             bounds.height = bounds.height.min(1);
         }
-        let bounds = self
-            .status_content_area(Rect::new(0, 0, bounds.width, bounds.height), options)
-            .as_size();
+        let (_, body) = options.split_status_host(Rect::new(0, 0, bounds.width, bounds.height));
+        let bounds = self.status_content_area(body, options).as_size();
         let height = self.with_status_surface_content(focus, |status| {
             status.map_or(
                 u16::from(options.separate_status_line && !options.unfocused),
                 |status| status.height(bounds),
             )
         });
+        let height = height.max(u16::from(options.ssh_host.is_some()));
         height + if height == 0 { 0 } else { rule }
     }
 
@@ -217,6 +217,12 @@ impl ChatComposer {
         } else {
             area
         };
+        let (badge, area) = options.split_status_host(area);
+        if let Some(host) = options.ssh_host {
+            Line::raw(format!("@{host}"))
+                .fg(crate::style::accent_color())
+                .render(badge, buf);
+        }
         let right = self.status_surface_right(area, options);
         let content_area = self.status_content_area(area, options);
         if let Some(right) = right {
@@ -251,6 +257,25 @@ impl ChatComposer {
 }
 
 impl ComposerRenderOptions<'_> {
+    fn split_status_host(self, area: Rect) -> (Rect, Rect) {
+        let Some(host) = self.ssh_host else {
+            return (Rect::default(), area);
+        };
+        let inset = inset_footer_hint_area(area);
+        // OpenSSH aliases are ASCII. The remaining status body supplies its own inset.
+        let width = u16::try_from(host.as_str().len() + 1)
+            .unwrap_or(u16::MAX)
+            .min(inset.width);
+        let badge = Rect::new(inset.x, inset.y, width, inset.height.min(1));
+        let rest = Rect::new(
+            badge.right(),
+            area.y,
+            area.right() - badge.right(),
+            area.height,
+        );
+        (badge, rest)
+    }
+
     fn status_line_focus(self) -> StatusLineFocus {
         if self.unfocused {
             StatusLineFocus::Unfocused

@@ -33,11 +33,15 @@ pub(crate) struct ResumeCwdContext<'path> {
 }
 
 pub(crate) fn effective_resume_cwd_mode(
+    target: &crate::AppServerTarget,
     configured_mode: Option<ResumeCwdMode>,
     cwd_override: Option<&Path>,
 ) -> Option<ResumeCwdMode> {
     if cwd_override.is_some() {
         Some(ResumeCwdMode::Current)
+    } else if crate::ssh_backends::ssh_alias(target).is_some() {
+        // The laptop launch directory is not an SSH workspace directory.
+        Some(ResumeCwdMode::Session)
     } else {
         configured_mode
     }

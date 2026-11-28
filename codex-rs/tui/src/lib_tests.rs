@@ -371,7 +371,7 @@ async fn startup_resume_and_fork_use_configured_or_explicit_cwd() -> color_eyre:
             /*app_server*/ None,
             &session_selection,
             cwd_override,
-            /*uses_remote_workspace*/ false,
+            &AppServerTarget::Embedded,
             /*uses_remote_workspace_or_environment*/ false,
         )
         .await?
@@ -440,7 +440,8 @@ async fn startup_resume_and_fork_use_configured_or_explicit_cwd() -> color_eyre:
 }
 
 #[tokio::test]
-async fn startup_remote_current_cwd_without_override_is_rejected() -> color_eyre::Result<()> {
+async fn startup_current_cwd_requires_override_for_remote_executor_but_not_ssh()
+-> color_eyre::Result<()> {
     let backend_id = crate::backend_id::BackendId::new();
     let temp_dir = TempDir::new()?;
     std::fs::write(
@@ -467,7 +468,7 @@ async fn startup_remote_current_cwd_without_override_is_rejected() -> color_eyre
             history_mode: None,
         }),
         /*cwd_override*/ None,
-        /*uses_remote_workspace*/ false,
+        &AppServerTarget::Embedded,
         /*uses_remote_workspace_or_environment*/ true,
     )
     .await
@@ -477,26 +478,33 @@ async fn startup_remote_current_cwd_without_override_is_rejected() -> color_eyre
         error.to_string(),
         "`tui.resume_cwd = \"current\"` requires `--cd` when using a remote workspace"
     );
-    let explicit = resolve_startup_resume_or_fork_cwd(
-        backend_id,
-        &mut tui,
-        &config,
-        /*app_server*/ None,
-        &resume_picker::SessionSelection::Resume(resume_picker::SessionTarget {
+    let ssh = AppServerTarget::Remote {
+        endpoint: RemoteAppServerEndpoint::Ssh {
+            alias: "main".parse()?,
+        },
+    };
+    for cwd_override in [None, Some(Path::new("/remote-only/project"))] {
+        let resolved = resolve_startup_resume_or_fork_cwd(
             backend_id,
-            path: None,
-            thread_id: ThreadId::new(),
-            cwd: None,
-            history_mode: None,
-        }),
-        Some(Path::new("/remote-only/project")),
-        /*uses_remote_workspace*/ true,
-        /*uses_remote_workspace_or_environment*/ true,
-    )
-    .await?;
-    assert!(
-        matches!(explicit, ResolveCwdOutcome::Continue(Some(cwd)) if cwd == config.cwd.as_path())
-    );
+            &mut tui,
+            &config,
+            /*app_server*/ None,
+            &resume_picker::SessionSelection::Resume(resume_picker::SessionTarget {
+                backend_id,
+                path: None,
+                thread_id: ThreadId::new(),
+                cwd: None,
+                history_mode: None,
+            }),
+            cwd_override,
+            &ssh,
+            /*uses_remote_workspace_or_environment*/ true,
+        )
+        .await?;
+        assert!(
+            matches!(resolved, ResolveCwdOutcome::Continue(Some(cwd)) if cwd == config.cwd.as_path())
+        );
+    }
     Ok(())
 }
 
@@ -528,7 +536,7 @@ async fn startup_session_cwd_without_metadata_is_rejected() -> color_eyre::Resul
             history_mode: None,
         }),
         /*cwd_override*/ None,
-        /*uses_remote_workspace*/ false,
+        &AppServerTarget::Embedded,
         /*uses_remote_workspace_or_environment*/ false,
     )
     .await

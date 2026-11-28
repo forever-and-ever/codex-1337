@@ -834,7 +834,7 @@ async fn resolve_startup_resume_or_fork_cwd(
     app_server: Option<&mut AppServerSession>,
     session_selection: &resume_picker::SessionSelection,
     cwd_override: Option<&Path>,
-    uses_remote_workspace: bool,
+    app_server_target: &AppServerTarget,
     uses_remote_workspace_or_environment: bool,
 ) -> color_eyre::Result<ResolveCwdOutcome> {
     let Some((action, target_session)) = (match session_selection {
@@ -850,7 +850,11 @@ async fn resolve_startup_resume_or_fork_cwd(
     };
     target_session.ensure_backend(backend_id)?;
     let local_settings = crate::local_settings::LocalSettings::from(config);
-    let resume_cwd_mode = effective_resume_cwd_mode(local_settings.tui.resume_cwd, cwd_override);
+    let resume_cwd_mode = effective_resume_cwd_mode(
+        app_server_target,
+        local_settings.tui.resume_cwd,
+        cwd_override,
+    );
     if uses_remote_workspace_or_environment
         && cwd_override.is_none()
         && matches!(resume_cwd_mode, Some(ResumeCwdMode::Current))
@@ -859,7 +863,7 @@ async fn resolve_startup_resume_or_fork_cwd(
             "`tui.resume_cwd = \"current\"` requires `--cd` when using a remote workspace"
         );
     }
-    if uses_remote_workspace {
+    if app_server_target.uses_remote_workspace() {
         return Ok(ResolveCwdOutcome::Continue(Some(config.cwd.to_path_buf())));
     }
 
@@ -1677,7 +1681,7 @@ async fn run_ratatui_app(
         app_server.as_mut(),
         &session_selection,
         cli.cwd.as_deref(),
-        uses_remote_workspace,
+        &app_server_target,
         uses_remote_workspace_or_environment(&app_server_target, &environment_manager),
     )
     .await

@@ -40,6 +40,7 @@ impl App {
             .or_else(|| server.remote_cwd_override())
             .map(Path::to_path_buf);
         let mode = crate::session_resume::effective_resume_cwd_mode(
+            &self.app_server_target,
             self.local_settings.tui.resume_cwd,
             override_cwd.as_deref(),
         );
