@@ -417,6 +417,7 @@ mod claude_quota;
 mod safety_buffering;
 mod safety_recourse;
 mod service_tiers;
+mod speed_shortcuts;
 mod settings;
 mod settings_popups;
 mod side;
@@ -578,6 +579,7 @@ pub(crate) struct ChatWidget {
     raw_output_mode: bool,
     /// Runtime value resolved by core. `config.service_tier` remains the explicit user choice.
     effective_service_tier: Option<String>,
+    speed_shortcut: speed_shortcuts::SpeedShortcut,
     /// The unmasked collaboration mode settings (always Default mode).
     ///
     /// Masks are applied on top of this base mode to derive the effective mode.

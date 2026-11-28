@@ -719,6 +719,7 @@ pub(super) async fn drive(
             pending_resize = Some((size, Instant::now() + Duration::from_secs(15)));
         }
         last_screen_size = size;
+        let speed_shortcut_deadline = app.chat_widget.speed_shortcut_deadline();
         let rate_limit_poll_deadline = app
             .chat_widget
             .rate_limit_refresh_interval()
@@ -1002,6 +1003,16 @@ pub(super) async fn drive(
                         pending_resize = Some((actual, Instant::now() + Duration::from_secs(15)));
                     }
                 }
+                AppRunControl::Continue
+            }
+            () = async {
+                if let Some(deadline) = speed_shortcut_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if speed_shortcut_deadline.is_some() && !has_pending_app_events => {
+                drop(select_stage);
+                let _handler_stage = enter(Stage::Timer);
+                app.commit_speed_shortcut(backend.session_mut());
                 AppRunControl::Continue
             }
             () = async {

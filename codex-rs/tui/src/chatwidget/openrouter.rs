@@ -44,6 +44,10 @@ impl ChatWidget {
                 return;
             }
         };
+        if self.openrouter_speed_change_in_progress() {
+            return;
+        }
+        self.cancel_pending_speed_shortcut();
         if let Some(thread_id) = self.thread_id.filter(|_| self.on_openrouter()) {
             self.app_event_tx
                 .send(AppEvent::OpenRouter(Event::SelectTransport {

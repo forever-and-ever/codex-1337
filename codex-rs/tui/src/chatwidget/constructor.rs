@@ -119,6 +119,7 @@ impl ChatWidget {
             config_panel_tui,
             config_panel_reasoning_summary: None,
             effective_service_tier,
+            speed_shortcut: Default::default(),
             skills_all: Vec::new(),
             skills_initial_state: None,
             current_collaboration_mode,

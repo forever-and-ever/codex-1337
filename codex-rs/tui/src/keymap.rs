@@ -170,8 +170,10 @@ pub(crate) struct ChatKeymap {
     pub(crate) interrupt_turn: Vec<KeyBinding>,
     /// Decrease the active reasoning effort.
     pub(crate) decrease_reasoning_effort: Vec<KeyBinding>,
+    pub(crate) decrease_speed: Vec<KeyBinding>,
     /// Increase the active reasoning effort.
     pub(crate) increase_reasoning_effort: Vec<KeyBinding>,
+    pub(crate) increase_speed: Vec<KeyBinding>,
     /// Switch to the previous available permission mode.
     pub(crate) previous_permission_mode: Vec<KeyBinding>,
     /// Switch to the next available permission mode.
@@ -976,11 +978,13 @@ impl RuntimeKeymap {
                 &defaults.chat.decrease_reasoning_effort,
                 "tui.keymap.chat.decrease_reasoning_effort",
             )?,
+            decrease_speed: resolve_local!(keymap, defaults, chat, decrease_speed),
             increase_reasoning_effort: resolve_bindings(
                 keymap.chat.increase_reasoning_effort.as_ref(),
                 &defaults.chat.increase_reasoning_effort,
                 "tui.keymap.chat.increase_reasoning_effort",
             )?,
+            increase_speed: resolve_local!(keymap, defaults, chat, increase_speed),
             previous_permission_mode: resolve_local!(
                 keymap,
                 defaults,
@@ -1541,6 +1545,30 @@ impl RuntimeKeymap {
                 .retain(|binding| *binding != key_hint::shift(KeyCode::Up));
         }
 
+        for (direction, configured, bindings) in [
+            (
+                "ctrl-down",
+                &keymap.chat.decrease_speed,
+                &mut chat.decrease_speed,
+            ),
+            (
+                "ctrl-up",
+                &keymap.chat.increase_speed,
+                &mut chat.increase_speed,
+            ),
+        ] {
+            if configured.is_none() {
+                bindings.retain(|binding| {
+                    !configured_main_surface_alias_is_used(keymap, direction)
+                        && !chords.bindings.iter().any(|chord| {
+                            chord.action.context.overlaps(KeymapContext::Chat)
+                                && binding.normalized_parts()
+                                    == chord.chord.prefix.normalized_parts()
+                        })
+                });
+            }
+        }
+
         let pager = PagerKeymap {
             scroll_up: resolve_local!(keymap, defaults, pager, scroll_up),
             scroll_down: resolve_local!(keymap, defaults, pager, scroll_down),
@@ -1946,6 +1974,8 @@ impl RuntimeKeymap {
                     alt(KeyCode::Char('.')),
                     shift(KeyCode::Up)
                 ],
+                decrease_speed: default_bindings![ctrl(KeyCode::Down)],
+                increase_speed: default_bindings![ctrl(KeyCode::Up)],
                 previous_permission_mode: default_bindings![],
                 next_permission_mode: default_bindings![],
                 edit_queued_message: default_bindings![shift(KeyCode::Left), alt(KeyCode::Up)],
@@ -2383,6 +2413,8 @@ impl RuntimeKeymap {
                 "chat.increase_reasoning_effort",
                 self.chat.increase_reasoning_effort.as_slice(),
             ),
+            ("chat.decrease_speed", self.chat.decrease_speed.as_slice()),
+            ("chat.increase_speed", self.chat.increase_speed.as_slice()),
             (
                 "chat.previous_permission_mode",
                 self.chat.previous_permission_mode.as_slice(),
@@ -2590,6 +2622,8 @@ impl RuntimeKeymap {
                     "chat.increase_reasoning_effort",
                     self.chat.increase_reasoning_effort.as_slice(),
                 ),
+                ("chat.decrease_speed", self.chat.decrease_speed.as_slice()),
+                ("chat.increase_speed", self.chat.increase_speed.as_slice()),
                 (
                     "chat.previous_permission_mode",
                     self.chat.previous_permission_mode.as_slice(),

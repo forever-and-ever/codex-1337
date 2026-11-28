@@ -217,8 +217,12 @@ pub struct TuiChatKeymap {
     pub interrupt_turn: Option<KeybindingsSpec>,
     /// Decrease the active reasoning effort.
     pub decrease_reasoning_effort: Option<KeybindingsSpec>,
+    /// Decrease processing speed.
+    pub decrease_speed: Option<KeybindingsSpec>,
     /// Increase the active reasoning effort.
     pub increase_reasoning_effort: Option<KeybindingsSpec>,
+    /// Increase processing speed.
+    pub increase_speed: Option<KeybindingsSpec>,
     /// Switch to the previous available permission mode.
     pub previous_permission_mode: Option<KeybindingsSpec>,
     /// Switch to the next available permission mode.

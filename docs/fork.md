@@ -622,6 +622,11 @@ no sampler-specific byte cap; context limits and ordinary inference charges
 still apply. For a review on another provider today, give a fresh subagent
 the material to review rather than forking the full history.
 
+In chat, Ctrl+Up and Ctrl+Down step through available processing speeds:
+Slow (OpenRouter batch), Standard, Fast, and Ultra Fast. Codex skips
+unsupported speeds and applies only the final selection after 500 ms
+without another speed keypress.
+
 On an OpenRouter thread, `/slow` selects batch inference for subsequent model
 steps; `/slow off` restores live inference. A batch picker entry uses the
 ordinary model and key. Codex requires a verified live/batch pair and a host

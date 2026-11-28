@@ -5806,9 +5806,11 @@
             },
             "chat": {
               "decrease_reasoning_effort": null,
+              "decrease_speed": null,
               "edit_pending_steer": null,
               "edit_queued_message": null,
               "increase_reasoning_effort": null,
+              "increase_speed": null,
               "interrupt_turn": null,
               "next_permission_mode": null,
               "open_presets": null,
@@ -6364,6 +6366,14 @@
           ],
           "description": "Decrease the active reasoning effort."
         },
+        "decrease_speed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Decrease processing speed."
+        },
         "edit_pending_steer": {
           "allOf": [
             {
@@ -6387,6 +6397,14 @@
             }
           ],
           "description": "Increase the active reasoning effort."
+        },
+        "increase_speed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Increase processing speed."
         },
         "interrupt_turn": {
           "allOf": [
@@ -7044,9 +7062,11 @@
           ],
           "default": {
             "decrease_reasoning_effort": null,
+            "decrease_speed": null,
             "edit_pending_steer": null,
             "edit_queued_message": null,
             "increase_reasoning_effort": null,
+            "increase_speed": null,
             "interrupt_turn": null,
             "next_permission_mode": null,
             "open_presets": null,

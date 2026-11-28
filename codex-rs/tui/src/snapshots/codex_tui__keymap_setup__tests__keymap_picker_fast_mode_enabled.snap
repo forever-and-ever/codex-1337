@@ -1,12 +1,11 @@
 ---
 source: tui/src/keymap_setup.rs
-assertion_line: 975
 expression: "render_picker(params, 120)"
 ---
 
   Keymap
   All configurable shortcuts.
-  163 actions, 0 customized, 6 unbound.
+  165 actions, 0 customized, 6 unbound.
 
    All   Common   Customized (0)   Unbound (6)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
 
@@ -29,12 +28,12 @@ expression: "render_picker(params, 120)"
   Chat           Interrupt Turn             ctrl-c
   Chat           Decrease Reasoning Effort  alt-,, shift-down
   Chat           Increase Reasoning Effort  alt-., shift-up
+  Chat           Decrease Speed             ctrl-down
+  Chat           Increase Speed             ctrl-up
   Chat         - Previous Permission Mode   unbound
   Chat         - Next Permission Mode       unbound
   Chat           Edit Queued Message        shift-left, alt-up
   Chat           Send Pending Steer         alt-i
   Chat           Edit Pending Steer         alt-e
-  Chat           Remove Pending Steer       alt-x
-  Chat           Prompt Stack Back          shift-right, alt-down
 ↓
   left/right group · enter edit shortcut · * custom · - unbound · esc close

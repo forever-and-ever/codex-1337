@@ -5,6 +5,8 @@ use super::AppServerSession;
 use super::ClientRequest;
 use super::Duration;
 use super::Uuid;
+use super::turn_submissions::ui_requests::UiRequestKind;
+use super::turn_submissions::ui_requests::UiRequestScope;
 use crate::openrouter::Event;
 use crate::openrouter::Reply;
 use crate::openrouter::Request;
@@ -28,9 +30,56 @@ use codex_app_server_protocol::OpenRouterModelSaveParams;
 use codex_app_server_protocol::OpenRouterModelSaveResponse;
 use codex_app_server_protocol::ThreadAccountListParams;
 use codex_app_server_protocol::ThreadAccountListResponse;
+use codex_app_server_protocol::ThreadSettingsUpdateParams;
+use codex_app_server_protocol::ThreadSettingsUpdateResponse;
 use codex_model_provider_info::OPENROUTER_PROVIDER_ID;
 
 impl App {
+    pub(super) fn commit_speed_shortcut(&mut self, server: &mut AppServerSession) {
+        if self.reconnect.offline {
+            self.chat_widget.cancel_pending_speed_shortcut();
+            return;
+        }
+        let Some(change) = self
+            .chat_widget
+            .commit_speed_shortcut(tokio::time::Instant::now())
+        else {
+            return;
+        };
+        let request_id = server.next_request_id();
+        let params = ThreadSettingsUpdateParams {
+            thread_id: change.thread_id.to_string(),
+            openrouter_transport: Some(change.transport),
+            service_tier: Some(Some(change.tier.clone())),
+            ..Default::default()
+        };
+        self.request_server(
+            server,
+            UiRequestScope::Thread(change.thread_id),
+            UiRequestKind::Mutation,
+            "Changing OpenRouter speed",
+            move |handle| async move {
+                handle
+                    .request_typed::<ThreadSettingsUpdateResponse>(
+                        ClientRequest::ThreadSettingsUpdate { request_id, params },
+                    )
+                    .await
+            },
+            move |app, _, result| {
+                let result = match result {
+                    Ok(response) if response.openrouter_transport == Some(change.transport) => {
+                        Ok(())
+                    }
+                    Ok(_) => Err("This server did not acknowledge the speed change.".into()),
+                    Err(error) => Err(format!("Could not change speed: {error}")),
+                };
+                app.chat_widget
+                    .finish_openrouter_speed_change(change, result);
+                Ok(())
+            },
+        );
+    }
+
     pub(super) fn handle_openrouter_event(&mut self, server: &mut AppServerSession, event: Event) {
         match event {
             Event::SelectTransport {
@@ -43,10 +92,10 @@ impl App {
                 let tx = self.app_event_tx.clone();
                 tokio::spawn(async move {
                     let ack = handle
-                        .request_typed::<codex_app_server_protocol::ThreadSettingsUpdateResponse>(
+                        .request_typed::<ThreadSettingsUpdateResponse>(
                             ClientRequest::ThreadSettingsUpdate {
                                 request_id,
-                                params: codex_app_server_protocol::ThreadSettingsUpdateParams {
+                                params: ThreadSettingsUpdateParams {
                                     thread_id: thread_id.to_string(),
                                     model,
                                     openrouter_transport: Some(transport),

@@ -7,6 +7,7 @@ use crate::bottom_pane::slash_commands::ServiceTierCommand;
 use crate::service_tier_resolution;
 use codex_features::Feature;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
+use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::SPEED_TIER_FAST;
 
 pub(super) fn subscription_uses_standard_tier(config: &crate::legacy_core::config::Config) -> bool {
@@ -44,6 +45,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn service_tier_update_for_core(&self) -> Option<Option<String>> {
+        // A queued OpenRouter speed write owns the tier of the following turn.
+        if self.openrouter_speed_change_in_progress() {
+            return None;
+        }
         service_tier_resolution::service_tier_update_for_core(
             requested_service_tier(&self.config),
             self.local_settings.notices.fast_default_opt_out,
@@ -87,35 +92,31 @@ impl ChatWidget {
         self.bottom_pane.set_service_tier_commands(commands);
     }
 
-    pub(crate) fn current_model_service_tier_commands(&self) -> Vec<ServiceTierCommand> {
-        if subscription_uses_standard_tier(&self.config) {
-            return Vec::new();
-        }
+    pub(super) fn available_model_service_tiers(&self) -> impl Iterator<Item = &ModelServiceTier> {
+        // A Claude subscription always runs at the standard tier.
+        let standard_only = subscription_uses_standard_tier(&self.config);
         let model = self.selected_model();
         self.model_catalog
-            .try_list_models()
-            .ok()
-            .and_then(|models| {
-                models
-                    .into_iter()
-                    .find(|preset| preset.model == model)
-                    .map(|preset| {
-                        preset
-                            .service_tiers
-                            .into_iter()
-                            .filter(|tier| self.config.features.service_tier_enabled(&tier.id))
-                            .map(|tier| ServiceTierCommand {
-                                id: tier.id,
-                                name: tier.name.to_lowercase(),
-                                description: tier.description,
-                            })
-                            .collect()
-                    })
-            })
-            .unwrap_or_default()
+            .models()
+            .iter()
+            .find(|preset| !standard_only && preset.model == model)
+            .into_iter()
+            .flat_map(|preset| &preset.service_tiers)
+            .filter(|tier| self.config.features.service_tier_enabled(&tier.id))
     }
 
-    fn set_service_tier_selection(&mut self, service_tier: Option<String>) {
+    pub(crate) fn current_model_service_tier_commands(&self) -> Vec<ServiceTierCommand> {
+        self.available_model_service_tiers()
+            .map(|tier| ServiceTierCommand {
+                id: tier.id.clone(),
+                name: tier.name.to_lowercase(),
+                description: tier.description.clone(),
+            })
+            .collect()
+    }
+
+    pub(super) fn set_service_tier_selection(&mut self, service_tier: Option<String>) {
+        self.cancel_pending_speed_shortcut();
         self.set_service_tier(service_tier.clone());
         self.app_event_tx
             .send(AppEvent::CodexOp(AppCommand::override_turn_context(

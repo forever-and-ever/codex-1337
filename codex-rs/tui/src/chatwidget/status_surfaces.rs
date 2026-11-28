@@ -1022,6 +1022,9 @@ impl ChatWidget {
     }
 
     pub(super) fn processing_tier_display_name(&self) -> Option<&str> {
+        if self.openrouter_batch_selected() {
+            return Some("Slow");
+        }
         let id = self.current_service_tier()?;
         self.model_catalog
             .models()

@@ -81,6 +81,82 @@ fn next_copy_selection(
     selection
 }
 
+#[tokio::test(start_paused = true)]
+async fn speed_shortcut_applies_only_the_final_supported_selection() {
+    use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
+    use codex_protocol::openai_models::ModelServiceTier;
+    use codex_protocol::openrouter::OpenRouterTransport;
+    use tokio::time::Instant;
+
+    let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.set_feature_enabled(Feature::FastMode, true);
+    chat.set_feature_enabled(Feature::UltrafastMode, true);
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.service_tiers = [("priority", "Fast"), ("ultrafast", "Ultra Fast")]
+        .into_iter()
+        .map(|(id, name)| ModelServiceTier {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+        })
+        .collect();
+    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset.clone()], None));
+    chat.set_service_tier(Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into()));
+
+    let up = KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL);
+    let down = KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL);
+    chat.handle_key_event(up);
+    tokio::time::advance(Duration::from_millis(300)).await;
+    chat.handle_key_event(up);
+    tokio::time::advance(Duration::from_millis(200)).await;
+    assert!(chat.commit_speed_shortcut(Instant::now()).is_none());
+    assert_eq!(chat.current_service_tier(), Some("default"));
+    tokio::time::advance(Duration::from_millis(300)).await;
+    assert!(chat.commit_speed_shortcut(Instant::now()).is_none());
+    assert_eq!(chat.current_service_tier(), Some("ultrafast"));
+    let tiers: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::ServiceTierSelected { service_tier } => service_tier,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiers, ["ultrafast"]);
+
+    chat.handle_key_event(down);
+    chat.handle_key_event(up);
+    assert!(chat.speed_shortcut_deadline().is_none());
+
+    chat.config.model_provider_id = codex_model_provider_info::OPENROUTER_PROVIDER_ID.into();
+    chat.set_service_tier(Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into()));
+    chat.handle_key_event(down);
+    assert!(chat.speed_shortcut_deadline().is_none());
+    let mut batch = preset.clone();
+    batch.model.push_str(":batch");
+    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset, batch], None));
+    chat.handle_key_event(down);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    let slow = chat
+        .commit_speed_shortcut(Instant::now())
+        .expect("batch transport");
+    assert_eq!(slow.transport, OpenRouterTransport::Batch);
+    assert_eq!(slow.tier, SERVICE_TIER_DEFAULT_REQUEST_VALUE);
+    chat.finish_openrouter_speed_change(slow, Ok(()));
+
+    // A batch-to-fast jump needs one write that sets both transport and tier.
+    chat.handle_key_event(up);
+    chat.handle_key_event(up);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    let fast = chat
+        .commit_speed_shortcut(Instant::now())
+        .expect("live transport");
+    assert_eq!(fast.transport, OpenRouterTransport::Live);
+    assert_eq!(fast.tier, "priority");
+    assert_eq!(chat.service_tier_update_for_core(), None);
+    chat.finish_openrouter_speed_change(fast, Ok(()));
+    assert_eq!(chat.current_service_tier(), Some("priority"));
+}
+
 #[tokio::test]
 async fn service_tier_commands_and_saved_selection_respect_independent_speed_policy() {
     for (fast_enabled, ultrafast_enabled) in [(false, true), (true, false)] {
