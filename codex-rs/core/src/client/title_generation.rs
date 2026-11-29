@@ -38,6 +38,7 @@ use codex_model_provider_info::ModelProviderAdapter;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::RefreshStrategy;
+use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::RequestCountry;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
@@ -77,7 +78,7 @@ impl ChatgptAuthority {
         match self {
             Self::Native => true,
             Self::BorrowedPersonal => {
-                auth.auth_mode() == AuthMode::Chatgpt
+                auth.api_auth_mode() == AuthMode::Chatgpt
                     && matches!(
                         auth.account_plan_type(),
                         Some(
@@ -127,7 +128,8 @@ impl CodexThread {
                 let credentials = self.capture_provider().await.ok()?;
                 if ChatgptAuthority::Native.admits(credentials.request_auth().await.ok()?.as_ref())
                 {
-                    let model = match admitted_luna(&credentials, &config).await {
+                    let manager = credentials.models_manager(&config).ok()?;
+                    let model = match admitted_luna(&manager, &config).await {
                         Some(model) => model,
                         None => session.selected_model_info().await,
                     };
@@ -173,7 +175,7 @@ impl CodexThread {
         if !authority.admits(borrowed.captured.request_auth().await.ok()?.as_ref()) {
             return None;
         }
-        let model = admitted_luna(&borrowed.captured, &borrowed.config).await?;
+        let model = admitted_luna(&borrowed.manager, &borrowed.config).await?;
         let snapshot = self.config_snapshot().await;
         sample_chatgpt(
             &borrowed.captured,
@@ -212,10 +214,8 @@ fn title_chatgpt_provider(provider: &ModelProviderInfo) -> bool {
             .is_none_or(|destination| trusted_chatgpt_destination(destination))
 }
 
-async fn admitted_luna(credentials: &CapturedProvider, config: &Config) -> Option<Arc<ModelInfo>> {
-    credentials
-        .models_manager(config)
-        .ok()?
+async fn admitted_luna(manager: &SharedModelsManager, config: &Config) -> Option<Arc<ModelInfo>> {
+    manager
         .model_catalog_with_origins(
             RefreshStrategy::OnlineIfUncached,
             config.http_client_factory(),
@@ -266,7 +266,7 @@ async fn sample_chatgpt(
         .ok()?;
     let transport = ReqwestTransport::from_http_client(
         create_client_for_route(
-            &setup.http_client_factory,
+            &setup.http_client_factory.with_sensitive_header_protection(),
             &endpoint,
             ClientRouteClass::Api,
             ClientRedirectPolicy::Reject,
@@ -313,6 +313,9 @@ async fn sample_chatgpt(
     };
     add_responses_lite_header(&mut options.extra_headers, model.use_responses_lite);
     credentials.validate().ok()?;
+    if setup.auth_owner.is_some_and(|owner| !owner.is_current()) {
+        return None;
+    }
     permit
         .run(async {
             let stream = client.stream_request(request, options).await.ok()?;
@@ -393,9 +396,11 @@ async fn collect_title(mut stream: ResponseStream) -> Option<String> {
                     }
                 }
             }
-            ResponseEvent::Completed { end_turn, .. } => {
-                return (end_turn != Some(false)).then(|| parse_thread_title(&output))?;
-            }
+            ResponseEvent::Completed {
+                end_turn: Some(false),
+                ..
+            } => return None,
+            ResponseEvent::Completed { .. } => return parse_thread_title(&output),
             _ => {}
         }
     }

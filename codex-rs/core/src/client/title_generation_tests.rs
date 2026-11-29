@@ -1,6 +1,16 @@
 use super::THREAD_TITLE_MODEL;
 use super::thread_title_prompt;
+use crate::CodexAppsToolsCache;
+use crate::StartThreadOptions;
+use crate::ThreadManager;
+use crate::ThreadStoreBuilder;
+use crate::build_startup_models;
+use crate::config::test_config;
+use crate::passthrough_image_store;
+use crate::test_support::EmptyUserInstructionsProvider;
 use anyhow::Context;
+use codex_exec_server::EnvironmentManager;
+use codex_extension_api::empty_extension_registry;
 use codex_http_client::DestinationPolicy;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::NetworkPolicyController;
@@ -13,20 +23,22 @@ use codex_model_provider_info::ModelProviderAdapter;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_model_provider_info::OPENROUTER_PROVIDER_ID;
+use codex_models_manager::manager::ModelCatalogSettings;
 use codex_protocol::openrouter::OpenRouterTransport;
+use codex_protocol::protocol::SessionSource;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::mock_server;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
-use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::test_codex::test_codex;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
 use wiremock::Mock;
+use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
@@ -34,8 +46,8 @@ use wiremock::matchers::path;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
-    let chatgpt = start_mock_server().await;
-    let openrouter = start_mock_server().await;
+    let chatgpt = MockServer::start().await;
+    let openrouter = MockServer::start().await;
     mock_server::run(&[&chatgpt, &openrouter], async {
         let home = Arc::new(TempDir::new()?);
         // Distinct controllers model the daemon's managed conversation and personal login.
@@ -108,36 +120,51 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
             .mount(&openrouter)
             .await;
 
-        let chatgpt_url = format!("{}/v1", chatgpt.uri());
-        let mut builder = test_codex()
-            .with_home(home)
-            .with_auth_manager(auth)
-            .with_config(move |config| {
-                config.application_network_policy = caller_policy;
-                config.model_providers.insert(
-                    OPENAI_PROVIDER_ID.to_owned(),
-                    ModelProviderInfo::create_openai_provider(Some(chatgpt_url)),
-                );
-                config.model_provider = ModelProviderInfo {
-                    adapter: ModelProviderAdapter::OpenRouter,
-                    name: "OpenRouter".to_owned(),
-                    ..config.model_provider.clone()
-                };
-                config.model_provider.requires_openai_auth = false;
-                config.model_provider_id = OPENROUTER_PROVIDER_ID.to_owned();
-                config.model_providers.insert(
-                    config.model_provider_id.clone(),
-                    config.model_provider.clone(),
-                );
-                config.model = Some("openai/gpt-6.1-sol".to_owned());
-                config.openrouter_transport = OpenRouterTransport::Batch;
-            });
-        let test = builder.build(&openrouter).await?;
-        let text = "Fix the widget that emits duplicate rows";
-        assert_eq!(
-            test.codex.generate_automatic_title(text).await.as_deref(),
-            Some("Fix the widget"),
+        let mut config = test_config().await;
+        config.codex_home = AbsolutePathBuf::try_from(home.path().to_path_buf())?;
+        config.cwd = config.codex_home.clone();
+        config.application_network_policy = caller_policy;
+        config.model_providers.insert(
+            OPENAI_PROVIDER_ID.to_owned(),
+            ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", chatgpt.uri()))),
         );
+        config.model_provider = ModelProviderInfo {
+            adapter: ModelProviderAdapter::OpenRouter,
+            name: "OpenRouter".to_owned(),
+            base_url: Some(format!("{}/v1", openrouter.uri())),
+            ..ModelProviderInfo::default()
+        };
+        config.model_provider_id = OPENROUTER_PROVIDER_ID.to_owned();
+        config.model_providers.insert(
+            config.model_provider_id.clone(),
+            config.model_provider.clone(),
+        );
+        config.model = Some("openai/gpt-6.1-sol".to_owned());
+        config.openrouter_transport = OpenRouterTransport::Batch;
+        let manager = ThreadManager::new(
+            &config,
+            build_startup_models(
+                &config,
+                auth,
+                "title-test-installation".to_owned(),
+                Arc::new(ModelCatalogSettings::default()),
+            ),
+            CodexAppsToolsCache::default(),
+            SessionSource::Exec,
+            Arc::new(EnvironmentManager::default_for_tests()),
+            empty_extension_registry(),
+            Arc::new(EmptyUserInstructionsProvider),
+            /*analytics_events_client*/ None,
+            passthrough_image_store(),
+            ThreadStoreBuilder::from_config(&config, /*state_db*/ None).build(),
+            /*agent_graph_store*/ None,
+            /*attestation_provider*/ None,
+            /*external_time_provider*/ None,
+        );
+        let thread = manager.start_thread(StartThreadOptions::new(config)).await?.thread;
+        let text = "Fix the widget that emits duplicate rows";
+        let title = thread.generate_automatic_title(text).await;
+        anyhow::ensure!(title.as_deref() == Some("Fix the widget"), "wrong title: {title:?}");
         let requests = chatgpt.received_requests().await.context("ChatGPT requests")?;
         let inference = requests
             .iter()
@@ -170,11 +197,11 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Restricted {
             allowed_hosts: Default::default(),
         }));
-        assert_eq!(test.codex.generate_automatic_title(text).await, None);
+        assert_eq!(thread.generate_automatic_title(text).await, None);
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Unrestricted));
         std::fs::remove_file(auth_file)?;
-        assert_eq!(test.codex.generate_automatic_title(text).await, None);
-        test.codex.shutdown_and_wait().await?;
+        assert_eq!(thread.generate_automatic_title(text).await, None);
+        thread.shutdown_and_wait().await?;
         Ok(())
     })
     .await
