@@ -18,11 +18,11 @@ expression: "screen(&view, 40, 24)"
 
 
 
-  ? all shortcuts  esc back
-  enter/→/⌃l open
-  ↑/⌃p/⌃k/k/↓/⌃j/j move
-  pgup/⌃b/pgdn page
-  home/end first/last  tab/⇧tab filter
-  ⌃f search  ⌃s group  ⌃c quit
+
+
+
+
+
+  ? all shortcuts  ⌃f search  ⌃s group
   ⌃o resume  ⌃n new  f fork  ⌃r rename
   ⌃a/⌃e archive  ⌃w hide  del delete

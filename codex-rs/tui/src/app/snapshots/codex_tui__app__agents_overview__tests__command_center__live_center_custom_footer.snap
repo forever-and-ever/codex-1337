@@ -23,6 +23,6 @@ expression: "screen(&view, 100, 24)"
                                                           │
                                                           │
                                                           │
-  ? all shortcuts  esc back  enter/f5 open  k/j/↓ move  pgdn page  f6/f7 first/last
-  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new  f fork  z r rename
-  z p pin/unpin  ⌃w hide  del delete
+                                                          │
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  z r rename  z p pin/unpin
+  ⌃w hide  del delete

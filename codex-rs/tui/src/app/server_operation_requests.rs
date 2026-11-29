@@ -219,6 +219,9 @@ impl ServerOperation {
         match self {
             Self::Response(_) => OperationLane::Response(scope),
             Self::Realtime(_) => OperationLane::Realtime(thread_id()),
+            Self::Connection(ConnectionMutation::Removal(op)) if op.is_background_mutation() => {
+                OperationLane::BackgroundRemoval
+            }
             Self::Connection(_) => OperationLane::Connection,
             Self::Control(ControlOperation::DetachAndExit { .. }) => OperationLane::Exit,
             Self::Control(_) => OperationLane::Control(thread_id()),

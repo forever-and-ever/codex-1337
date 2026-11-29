@@ -110,6 +110,7 @@ pub(in crate::app) use requests::ServerRequestDelivery;
 mod realtime;
 #[path = "server_removal_operations.rs"]
 mod removal;
+pub(in crate::app) use removal::OverviewRemoval;
 
 pub(in crate::app) use realtime::RealtimeIdentity;
 
@@ -151,6 +152,7 @@ enum OperationLane {
     Control(ThreadId),
     Exit,
     Connection,
+    BackgroundRemoval,
     Realtime(ThreadId),
     Response(OperationScope),
 }

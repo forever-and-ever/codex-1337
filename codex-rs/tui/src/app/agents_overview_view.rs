@@ -137,8 +137,7 @@ pub(super) struct AgentsOverviewViewState {
     pub(super) has_more: bool,
     show_more_selected: bool,
     pub(super) connection_notice: Option<&'static str>,
-    /// Browse only while the server holds its lifecycle lock.
-    pub(super) removal: Option<AgentsOverviewAction>,
+    pub(super) removal: Option<super::turn_submissions::OverviewRemoval>,
     pub(super) server_version_notice: Option<String>,
     pub(super) search: String,
     pub(super) history: Option<HistorySearch>,

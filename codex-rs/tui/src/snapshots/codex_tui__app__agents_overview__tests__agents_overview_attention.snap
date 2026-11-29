@@ -19,10 +19,10 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │ Agent: Check dependencies
                                                       │ Which dependency version should I use?
                                                       │ Open task to review.
-                                                      │ …
+                                                      │ Waiting for approval.
+                                                      │ Waiting for your response.
                                                       │
                                                       │ Prompt
                                                       │ Repair authentication
-  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
-  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new
-  f fork  ⌃r rename  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  ⌃r rename  ⌃x stop
+  ⌃a/⌃e archive  ⌃w hide  del delete

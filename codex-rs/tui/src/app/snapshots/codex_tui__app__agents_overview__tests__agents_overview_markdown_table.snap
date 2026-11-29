@@ -18,11 +18,11 @@ expression: "normalize_agent_center_snapshot(render_bottom_popup(&app.chat_widge
                                                       │
                                                       │ Last message
                                                       │  Check     Result
-                                                      │ …
+                                                      │ ━━━━━━━━  ━━━━━━━━
+                                                      │  Parser    Fixed
                                                       │
                                                       │ Prompt
                                                       │ long prompt long prompt long prompt
                                                       │ …
-  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
-  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new
-  f fork  ⌃r rename  ⌃a/⌃e archive  ⌃w hide  del delete
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  ⌃r rename  ⌃a/⌃e archive
+  ⌃w hide  del delete

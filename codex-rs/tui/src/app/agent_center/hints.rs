@@ -55,6 +55,7 @@ fn primary(entry: &ResolvedCommand) -> Option<String> {
 }
 
 pub(super) fn footer_lines(
+    mode: Mode,
     entries: &[ResolvedCommand],
     width: u16,
     limit: u16,
@@ -83,6 +84,18 @@ pub(super) fn footer_lines(
     }
     let mut order: Vec<_> = entries
         .iter()
+        .filter(|entry| {
+            mode != Mode::Browse
+                || !matches!(
+                    entry.command,
+                    Command::Move(_)
+                        | Command::Section(_)
+                        | Command::Filter(_)
+                        | Command::Activate
+                        | Command::Cancel
+                        | Command::Quit
+                )
+        })
         .filter_map(|entry| Some((priority(entry.command), entry.captions?.short, &entry.hints)))
         .collect();
     order.sort_by_key(|&(rank, _, _)| rank);

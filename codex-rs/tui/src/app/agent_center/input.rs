@@ -38,7 +38,7 @@ impl AgentsOverviewView {
 
     pub(in crate::app::agents_overview_view) fn cancel_center(&mut self) -> CancellationEvent {
         let mut state = self.state();
-        if state.help.take().is_some() || (state.removal.is_some() && !state.editing_metadata()) {
+        if state.help.take().is_some() {
             return CancellationEvent::Handled;
         }
         if !state.editing_metadata() {

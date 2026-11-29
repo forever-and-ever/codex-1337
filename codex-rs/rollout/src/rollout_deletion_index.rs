@@ -1,3 +1,4 @@
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -52,6 +53,7 @@ impl RolloutDeletionIndex {
                 let mut entries = fs::read_dir(&directory)
                     .await
                     .with_context(directory_context)?;
+                let mut files = Vec::new();
                 while let Some(entry) =
                     entries.next_entry().await.with_context(directory_context)?
                 {
@@ -84,18 +86,25 @@ impl RolloutDeletionIndex {
                         "rollout is not a regular file: {}",
                         path.display()
                     );
-                    let (owner, copy) = read_copy(path).await?;
-                    let copies =
-                        rollouts
-                            .entry(file_name.rollout_id())
-                            .or_insert_with(|| RolloutCopies {
-                                owner,
-                                copies: Vec::new(),
-                            });
+                    files.push((file_name.rollout_id(), path));
+                }
+                // Keep every physical copy in the census, but don't serialize a whole
+                // archive behind one compressed header at a time.
+                let mut headers = futures::stream::iter(files)
+                    .map(|(id, path)| async move {
+                        Ok::<_, anyhow::Error>((id, read_copy(path).await?))
+                    })
+                    .buffer_unordered(8);
+                while let Some(result) = headers.next().await {
+                    let (id, (owner, copy)) = result?;
+                    let copies = rollouts.entry(id).or_insert_with(|| RolloutCopies {
+                        owner,
+                        copies: Vec::new(),
+                    });
                     ensure!(
                         copies.owner == owner,
                         "rollout {} has conflicting owners at {}",
-                        file_name.rollout_id(),
+                        id,
                         copy.path.display()
                     );
                     copies.copies.push(copy);

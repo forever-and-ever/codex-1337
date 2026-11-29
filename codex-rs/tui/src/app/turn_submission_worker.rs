@@ -51,7 +51,8 @@ pub(super) async fn send(
         let result = if matches!(
             &*operation,
             ServerOperation::Mutation(ThreadMutation::ServerShell(_))
-        ) {
+        ) || matches!(&*operation, ServerOperation::Connection(super::ConnectionMutation::Removal(op)) if op.awaits_mutation())
+        {
             requests::send(handle, id, *operation, origin)
                 .await
                 .map_err(classify_failure)

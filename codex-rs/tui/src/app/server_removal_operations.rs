@@ -97,10 +97,42 @@ pub(in crate::app) enum RemovalOperation {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::app) enum OverviewRemoval {
+    Connection(AgentsOverviewAction),
+    Task(ThreadId, AgentsOverviewAction),
+    Unconfirmed(ThreadId),
+}
+
+impl OverviewRemoval {
+    pub(in crate::app) fn blocks_navigation(self) -> bool {
+        matches!(self, Self::Connection(_))
+    }
+
+    pub(in crate::app) fn target(self) -> Option<ThreadId> {
+        match self {
+            Self::Connection(_) => None,
+            Self::Task(id, _) | Self::Unconfirmed(id) => Some(id),
+        }
+    }
+
+    pub(in crate::app) fn notice(self) -> &'static str {
+        match self {
+            Self::Unconfirmed(..) => "Task removal not confirmed; not retried.",
+            Self::Connection(AgentsOverviewAction::Archive)
+            | Self::Task(_, AgentsOverviewAction::Archive) => "Archiving task…",
+            Self::Connection(AgentsOverviewAction::Delete)
+            | Self::Task(_, AgentsOverviewAction::Delete) => "Deleting task…",
+        }
+    }
+}
 impl super::ServerOperations {
     /// Presentation is derived from the admitted lifecycle operation, never a second owner.
-    pub(in crate::app) fn overview_removal(&self) -> Option<AgentsOverviewAction> {
-        let lane = self.lanes.get(&OperationLane::Connection)?;
+    pub(in crate::app) fn overview_removal(&self) -> Option<OverviewRemoval> {
+        let lane = self
+            .lanes
+            .get(&OperationLane::BackgroundRemoval)
+            .or_else(|| self.lanes.get(&OperationLane::Connection))?;
         std::iter::once(&lane.active)
             .chain(&lane.waiting)
             .find_map(|pending| {
@@ -109,7 +141,19 @@ impl super::ServerOperations {
                 };
                 match &**operation {
                     ServerOperation::Connection(ConnectionMutation::Removal(removal)) => {
-                        Some(removal.request().mutation.action())
+                        let request = removal.request();
+                        let action = request.mutation.action();
+                        Some(
+                            if matches!(lane.state, LaneState::Uncertain)
+                                && removal.is_background_mutation()
+                            {
+                                OverviewRemoval::Unconfirmed(request.thread_id)
+                            } else if removal.is_background_mutation() {
+                                OverviewRemoval::Task(request.thread_id, action)
+                            } else {
+                                OverviewRemoval::Connection(action)
+                            },
+                        )
                     }
                     _ => None,
                 }
@@ -152,6 +196,12 @@ fn detach_certainty(receipt: &detach::DetachReceipt) -> DetachCertainty {
 }
 
 impl RemovalOperation {
+    pub(super) fn is_background_mutation(&self) -> bool {
+        matches!(self, Self::Mutate(target) if target.primary.is_none() && matches!(target.request.source, RemovalSource::Overview))
+    }
+    pub(super) fn awaits_mutation(&self) -> bool {
+        matches!(self, Self::Mutate(_))
+    }
     pub(super) fn is_read_only(&self) -> bool {
         matches!(self, Self::Inspect { .. } | Self::Reconcile { .. })
     }
@@ -333,6 +383,11 @@ impl App {
         action: AgentsOverviewAction,
         source: RemovalSource,
     ) {
+        if self.server_operations.overview_removal().is_some() {
+            self.chat_widget
+                .add_error_message("Another task removal is still pending.".into());
+            return;
+        }
         self.supersede_pending_navigation();
         let request = RemovalRequest {
             thread_id,
@@ -356,15 +411,40 @@ impl App {
         );
     }
 
+    /// A matching server notification can settle a lost background reply, never replay it.
+    pub(in crate::app) fn observe_removed_task(
+        &mut self,
+        thread: ThreadId,
+        action: AgentsOverviewAction,
+    ) {
+        let key = OperationLane::BackgroundRemoval;
+        if self.server_operations.lanes.get(&key).is_some_and(|lane| {
+            matches!(lane.state, LaneState::Uncertain)
+                && lane.active.epoch == self.server_operations.epoch
+                && matches!(&lane.active.request, SubmissionRequest::Operation(operation)
+                    if matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Removal(removal))
+                        if removal.request().thread_id == thread && removal.request().mutation.action() == action))
+        }) {
+            self.server_operations.lanes.remove(&key);
+            self.refresh_submission_preview();
+        }
+    }
+
     pub(super) fn owns_removal_completion(&self, completion: &ControlCompletion) -> bool {
-        !self.reconnect.offline
-            && matches!(completion.scope, OperationScope::Connection)
-            && completion.epoch == self.server_operations.epoch
-            && self.server_operations.lanes.get(&OperationLane::Connection).is_some_and(|lane| {
-                lane.active.id == completion.id
-                    && matches!(&lane.active.request, SubmissionRequest::Operation(operation)
-                        if matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Removal(_))))
-            })
+        self.removal_completion_lane(completion).is_some()
+    }
+
+    fn removal_completion_lane(&self, completion: &ControlCompletion) -> Option<OperationLane> {
+        if self.reconnect.offline
+            || completion.scope != OperationScope::Connection
+            || completion.epoch != self.server_operations.epoch
+        {
+            return None;
+        }
+        [OperationLane::BackgroundRemoval, OperationLane::Connection].into_iter().find(|key|
+            self.server_operations.lanes.get(key).is_some_and(|lane| lane.active.id == completion.id &&
+                matches!(&lane.active.request, SubmissionRequest::Operation(op) if matches!(&**op, ServerOperation::Connection(ConnectionMutation::Removal(_)))))
+        )
     }
 
     fn continue_removal(
@@ -373,6 +453,21 @@ impl App {
         mut lane: SubmissionLane,
         operation: RemovalOperation,
     ) {
+        // Inspection and detachment keep their original ordering. Once the server
+        // establishes that the selected conversation is unaffected, its mutation
+        // no longer owns the connection or the operations queued behind it.
+        if operation.is_background_mutation()
+            && let Some(active) = lane.waiting.pop_front()
+        {
+            self.server_operations.lanes.insert(
+                OperationLane::Connection,
+                SubmissionLane {
+                    active,
+                    state: LaneState::Queued,
+                    waiting: std::mem::take(&mut lane.waiting),
+                },
+            );
+        }
         lane.active.request = SubmissionRequest::Operation(Box::new(ServerOperation::Connection(
             ConnectionMutation::Removal(operation),
         )));
@@ -444,11 +539,14 @@ impl App {
         server: &mut AppServerSession,
         completion: ControlCompletion,
     ) -> Result<AppRunControl> {
+        let key = self
+            .removal_completion_lane(&completion)
+            .expect("checked removal receipt");
         let lane = self
             .server_operations
             .lanes
-            .remove(&OperationLane::Connection)
-            .expect("removal completion owns the connection lane");
+            .remove(&key)
+            .expect("removal owns its lane");
         let SubmissionRequest::Operation(operation) = &lane.active.request else {
             unreachable!()
         };
@@ -483,6 +581,14 @@ impl App {
                             return Ok(control);
                         }
                         let target = RemovalTarget { request, primary };
+                        // No frontend attachment needs draining for this background task.
+                        if primary.is_none()
+                            && voice.is_none()
+                            && matches!(target.request.source, RemovalSource::Overview)
+                        {
+                            self.continue_removal(server, lane, RemovalOperation::Mutate(target));
+                            return Ok(control);
+                        }
                         let removed = self.removal_threads(&target);
                         let mut plan = self
                             .prepare_detach_plan(DetachScope::Navigation { destination: None })
@@ -671,9 +777,7 @@ impl App {
                 outcome
             }
         };
-        self.server_operations
-            .lanes
-            .insert(OperationLane::Connection, lane);
+        self.server_operations.lanes.insert(key, lane);
         self.finish_submission(
             server,
             completion.scope,
@@ -692,7 +796,7 @@ impl App {
         server: &mut AppServerSession,
     ) -> Result<AppRunControl> {
         Box::pin(tokio::time::timeout(Duration::from_secs(5), async {
-            while self.server_operations.lanes.get(&OperationLane::Connection).is_some_and(|lane| {
+            while self.server_operations.lanes.values().any(|lane| {
                 !matches!(lane.state, LaneState::Uncertain)
                     && std::iter::once(&lane.active).chain(lane.waiting.iter()).any(|pending| {
                         matches!(&pending.request, SubmissionRequest::Operation(operation)

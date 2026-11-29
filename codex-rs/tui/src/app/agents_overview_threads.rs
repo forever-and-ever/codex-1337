@@ -134,6 +134,12 @@ impl App {
                 self.agents_overview.threads.insert(thread_id, Some(thread));
             }
             ServerNotification::ThreadArchived(_) | ServerNotification::ThreadDeleted(_) => {
+                let action = if matches!(notification, ServerNotification::ThreadDeleted(_)) {
+                    crate::app_event::AgentsOverviewAction::Delete
+                } else {
+                    crate::app_event::AgentsOverviewAction::Archive
+                };
+                self.observe_removed_task(thread_id, action);
                 self.agents_overview
                     .requested_permission_profiles
                     .remove(&thread_id);

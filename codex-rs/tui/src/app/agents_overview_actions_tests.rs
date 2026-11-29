@@ -323,12 +323,8 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     let confirmed = std::iter::from_fn(|| rx.try_recv().ok())
                         .find(|event| matches!(event, AppEvent::RunAgentsOverviewAction { .. }))
                         .expect("confirmed archive");
-                    Box::pin(app.handle_event_and_settle_navigation(
-                        &mut tui,
-                        &mut app_server,
-                        confirmed,
-                    ))
-                    .await?;
+                    Box::pin(app.handle_event(&mut tui, &mut app_server, confirmed)).await?;
+                    app.settle_removal(&mut tui, &mut app_server).await?;
                     // Later repaints retain the selected successor.
                     app.repaint_agents_overview();
                 }
@@ -994,6 +990,33 @@ async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashb
         let stale_threads = app.agents_overview.threads.clone();
         Box::pin(app.run_agents_overview_action(&mut tui, &mut app_server, background, action))
             .await?;
+        // Admit the mutation but withhold its completion from the UI. An unrelated
+        // task must remain openable even if this server reply never arrives.
+        let receipt = app
+            .server_operations
+            .control_rx
+            .recv()
+            .await
+            .expect("inspection receipt");
+        app.handle_server_completion(&mut tui, &mut app_server, receipt)
+            .await?;
+        assert_eq!(
+            app.server_operations
+                .overview_removal()
+                .and_then(|r| r.target()),
+            Some(background)
+        );
+        let root_row = |id| overview_thread(id, None, "Task", ThreadStatus::Idle);
+        let mut dashboard =
+            app.agents_overview_view(vec![root_row(background), root_row(primary)], Some(primary));
+        dashboard.handle_key_event(KeyCode::Enter.into());
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(ev, AppEvent::SelectAgentsOverviewThread { thread_id } if thread_id == primary)));
+        let mut deleting = app.agents_overview_view(vec![root_row(background)], Some(background));
+        deleting.handle_key_event(KeyCode::Enter.into());
+        assert!(
+            !std::iter::from_fn(|| rx.try_recv().ok())
+                .any(|ev| matches!(ev, AppEvent::SelectAgentsOverviewThread { .. }))
+        );
         app.settle_removal(&mut tui, &mut app_server).await?;
         app.apply_agents_overview_thread_refresh(
             &app_server,

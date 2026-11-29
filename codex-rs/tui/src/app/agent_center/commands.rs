@@ -1,5 +1,6 @@
 //! Effective Agents shortcuts in dispatch priority, independent of presentation.
 
+use crate::app::turn_submissions::OverviewRemoval;
 use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
@@ -207,7 +208,10 @@ impl AgentsOverviewView {
         indices: &[usize],
     ) -> Selection<'a> {
         let online = state.connection_notice.is_none();
-        let busy = state.removal.is_some() || state.opening.is_some();
+        let busy = state
+            .removal
+            .is_some_and(OverviewRemoval::blocks_navigation)
+            || state.opening.is_some();
         if self.selected == usize::MAX && indices.last() == Some(&usize::MAX) {
             let ready = !busy
                 && if let Some(search) = &state.history {
@@ -225,14 +229,18 @@ impl AgentsOverviewView {
             return Selection::Empty;
         };
         let owned = self.owns_row(row);
-        let access =
-            if busy || row.stale || row.stop == StopAvailability::Pending || (owned && !online) {
-                TaskAccess::Unavailable
-            } else if owned {
-                TaskAccess::Manage
-            } else {
-                TaskAccess::OpenForeign
-            };
+        let access = if busy
+            || row.stale
+            || row.stop == StopAvailability::Pending
+            || (owned
+                && (!online || state.removal.and_then(OverviewRemoval::target) == Some(row.key.thread_id)))
+        {
+            TaskAccess::Unavailable
+        } else if owned {
+            TaskAccess::Manage
+        } else {
+            TaskAccess::OpenForeign
+        };
         Selection::Task { row, access }
     }
 
@@ -247,7 +255,7 @@ impl AgentsOverviewView {
         let global_task_action = match selection {
             Selection::Empty | Selection::More { .. } => {
                 state.connection_notice.is_none()
-                    && state.removal.is_none()
+                    && !state.removal.is_some_and(OverviewRemoval::blocks_navigation)
                     && state.opening.is_none()
             }
             Selection::Task { access, .. } => matches!(access, TaskAccess::Manage),
@@ -257,10 +265,8 @@ impl AgentsOverviewView {
             Guide | Cancel if mode == Mode::Guide => ("back", "Close guide"),
             Guide => ("all shortcuts", "All shortcuts"),
             Cancel if matches!(mode, Mode::Search | Mode::Rename) => ("cancel", "Cancel"),
-            Cancel if self.can_return_to_chat && state.removal.is_none() => {
-                ("back", "Back to chat")
-            }
-            Quit if state.removal.is_none() => ("quit", "Quit"),
+            Cancel if self.can_return_to_chat => ("back", "Back to chat"),
+            Quit => ("quit", "Quit"),
             Move(action) if has_entries || mode == Mode::Guide => match action {
                 MoveUp => (
                     if mode == Mode::Guide {
@@ -341,9 +347,9 @@ impl AgentsOverviewView {
             {
                 ("stop", "Stop")
             }
-            Archive if manageable.is_some() => ("archive", "Archive"),
+            Archive if manageable.is_some() && state.removal.is_none() => ("archive", "Archive"),
             Hide if manageable.is_some() => ("hide", "Hide"),
-            Delete if manageable.is_some() => ("delete", "Delete"),
+            Delete if manageable.is_some() && state.removal.is_none() => ("delete", "Delete"),
             _ => return None,
         };
         Some(Captions { short, long })

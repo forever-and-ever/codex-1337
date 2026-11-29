@@ -104,7 +104,7 @@ impl AgentsOverviewView {
             .then(|| self.center_notice(&state))
             .flatten();
         let notice_reserve = u16::from(below >= 2 && notice.is_some());
-        let footer_lines = footer_lines(&commands, width, below - notice_reserve);
+        let footer_lines = footer_lines(mode, &commands, width, below - notice_reserve);
         let footer_height = footer_lines.len() as u16;
         let notice = notice.filter(|_| below > footer_height);
         let notice_height = u16::from(notice.is_some());
@@ -174,16 +174,7 @@ impl AgentsOverviewView {
                     .filter(|_| !self.combined)
                     .map(str::to_owned)
             })
-            .or_else(|| {
-                state.removal.map(|action| match action {
-                    AgentsOverviewAction::Archive => {
-                        "Archiving task…  You can still browse.".to_owned()
-                    }
-                    AgentsOverviewAction::Delete => {
-                        "Deleting task…  You can still browse.".to_owned()
-                    }
-                })
-            })
+            .or_else(|| state.removal.map(|removal| removal.notice().to_owned()))
             .or_else(|| {
                 let failed =
                     state.refresh_failed || state.history.as_ref().is_some_and(|s| s.failed);
