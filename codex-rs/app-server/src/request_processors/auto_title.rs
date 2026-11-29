@@ -10,7 +10,6 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_protocol::ThreadId;
 use std::sync::Arc;
 use std::sync::Weak;
-use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct AutoTitle(Weak<ThreadRequestProcessor>);
@@ -49,13 +48,7 @@ impl AutoTitle {
             }
         }
         let generated = match owner.thread_manager.get_thread(id).await {
-            Ok(thread) => tokio::time::timeout(
-                Duration::from_secs(30),
-                thread.generate_automatic_title(&source),
-            )
-            .await
-            .ok()
-            .flatten(),
+            Ok(thread) => thread.generate_automatic_title(&source).await,
             Err(_) => None,
         };
         let Some(name) =

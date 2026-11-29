@@ -6,8 +6,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
+// TELOS(server-owned-titles): follow the pin shared with rename suggestions in
+// upstream's tui/src/app/thread_title.rs, not the newest catalog generation.
 pub const THREAD_TITLE_MODEL: &str = "gpt-5.6-luna";
 const THREAD_TITLE_MAX_CHARS: usize = 36;
+const EXCERPT_INPUT_CHARS: usize = 2_000;
 pub const THREAD_TITLE_PROMPT_MAX_BYTES: usize = 960;
 
 #[derive(Deserialize)]
@@ -47,8 +50,7 @@ fn thread_title_instructions() -> String {
 /// Derive a single-line excerpt from the first message.
 pub fn fallback_thread_title(message: &str) -> Option<String> {
     const MAX_CHARS: usize = 60;
-    const INPUT_CHAR_LIMIT: usize = 2_000;
-    let excerpt: String = message.trim().chars().take(INPUT_CHAR_LIMIT).collect();
+    let excerpt: String = message.trim().chars().take(EXCERPT_INPUT_CHARS).collect();
     let mut text = String::new();
     for event in Parser::new(&excerpt) {
         match event {
@@ -89,12 +91,17 @@ pub fn thread_title_prompt(user_message: &str) -> String {
 }
 
 pub fn thread_title_text<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let text = parts
+    // Neither the excerpt nor the model prompt can use a larger suffix. Do not
+    // keep a multi-megabyte paste alive for the duration of a metadata call.
+    let text: String = parts
         .into_iter()
-        .map(|text| extract_prompt_request_with_offset(text).0)
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!text.trim().is_empty()).then_some(text)
+        .flat_map(|part| {
+            std::iter::once(' ').chain(extract_prompt_request_with_offset(part).0.chars())
+        })
+        .skip_while(|c| c.is_whitespace())
+        .take(EXCERPT_INPUT_CHARS)
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 // Other clients serialize context before this delimiter; replay still displays only the request.

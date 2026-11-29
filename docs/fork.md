@@ -446,6 +446,15 @@ chose, as a conversation's model or a subagent's. Work Codex starts on its own
 OpenRouter: it runs on the ChatGPT login, natively on the Claude subscription
 where Codex has that path, or not at all.
 
+A new durable TUI chat asks its owning server to name it from the first
+committed user text, even if the client disconnects. The title request contains
+only a bounded portion of that text, not the transcript or attachments. OpenAI
+and capable Claude subscriptions can generate it natively. Other routes,
+including OpenRouter batch, may borrow a personal ChatGPT login on that server
+for the upstream-pinned title model. Without an eligible route or a usable
+result, the server saves a first-message excerpt. An existing name wins; resume
+and fork do not schedule a title.
+
 The experimental `thread/sample` RPC asks for one response against a snapshot
 of a saved root thread. It does not switch the parent model or launch a
 persistent worker. Omitting `model` inherits the source; an explicit alternate

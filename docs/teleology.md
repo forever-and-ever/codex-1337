@@ -295,6 +295,15 @@ During a merge, look up each conflicted path in the index at the end and resolve
 
 ## Server-owned coordination
 
+### server-owned-titles
+
+- Telos: a new chat can get a useful name without a live frontend or an unrequested OpenRouter charge.
+- Holds: only an enrolled fresh durable chat schedules a title, once, from its first committed user text. Use a native subscription when supported; a borrowed personal ChatGPT account may run only the upstream title model. Use a local excerpt if inference is unavailable. Neither automatic result can replace an existing name.
+- Owners: `core/src/first_prompt_title.rs`, `core/src/client/title_generation.rs`, `core/src/thread_title.rs` and `app-server/src/request_processors/auto_title.rs` in `codex-rs`.
+- Tripwire: `thread_name_updated_broadcasts_for_loaded_threads`, `thread_names_broadcast_and_revalidate_confirmed_owners`, `automatic_title_borrows_only_personal_luna_for_openrouter_batch`.
+- Pressure: upstream schedules a title in the frontend and pins its model in `tui/src/app/thread_title.rs`. Follow changes to that pin in the shared text contract; do not restore client-owned generation or use the latest model by guesswork.
+- Evidence: 2f97fd9421, 234c93bdca, 0620b59021.
+
 ### accepted-agent-mail
 
 - Telos: ordinary mail acknowledged as accepted survives a server crash before model admission without becoming duplicate or revived work.
@@ -911,7 +920,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`: recoverable-sign-in
 - `codex-rs/app-server/src/request_processors.rs`: goal-boxes, recoverable-sign-in
 - `codex-rs/app-server/src/request_processors/thread_processor.rs`: recoverable-sign-in, warpaint
-- `codex-rs/core/src/session/mod.rs`: recoverable-sign-in, recoverable-output, interleaved-turn-accounting, framed-rollouts
+- `codex-rs/core/src/session/mod.rs`: server-owned-titles, recoverable-sign-in, recoverable-output, interleaved-turn-accounting, framed-rollouts
 - `codex-rs/ext/guardian-reviewer/src/retry.rs`: recoverable-sign-in
 - `codex-rs/model-provider/src/models_endpoint.rs`: recoverable-sign-in
 - `codex-rs/models-manager/src/manager.rs`: recoverable-sign-in
@@ -996,7 +1005,11 @@ Fork-owned files, absent upstream:
 - `codex-rs/tui/src/app/tests/resume_shutdown_tests/verification.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/thread_goal_actions/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/thread_settings/continuations.rs`: fast-ui-thread
-- `codex-rs/tui/src/app/thread_title/continuations.rs`: fast-ui-thread
+- `codex-rs/app-server/src/request_processors/auto_title.rs`: server-owned-titles
+- `codex-rs/core/src/first_prompt_title.rs`: server-owned-titles
+- `codex-rs/core/src/client/title_generation.rs`: server-owned-titles
+- `codex-rs/core/src/thread_title.rs`: server-owned-titles, no-ide-context-capture
+- `codex-rs/tui/src/app/thread_title.rs`: server-owned-titles, fast-ui-thread
 - `codex-rs/tui/src/app/transcript_export/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/app_server_session/typed_requests.rs`: fast-ui-thread
 - `codex-rs/tui/src/chatwidget/backend_banners/continuations.rs`: fast-ui-thread
