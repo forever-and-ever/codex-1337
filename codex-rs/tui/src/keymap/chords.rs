@@ -490,16 +490,18 @@ Reduce `tui.keymap.global.leader` alternatives or `leader ...` bindings."
         Ok(keymap_chords)
     }
 
-    fn binding_for_completion(
+    pub(crate) fn binding_for_completion(
         &self,
         prefix: KeyBinding,
         event: KeyEvent,
         contexts: KeymapContextSet,
+        allows: impl Fn(KeymapActionId, KeyBinding) -> bool,
     ) -> Option<&RuntimeChordBinding> {
         self.bindings
             .iter()
             .filter(|binding| {
                 contexts.contains_action(binding.action)
+                    && allows(binding.action, binding.chord.prefix)
                     && binding.chord.prefix == prefix
                     && chord_stroke_matches(binding.chord.completion, event)
             })
@@ -589,8 +591,16 @@ pub(crate) struct PendingChord {
 
 impl PendingChord {
     pub(crate) fn actions(self, keymap: &RuntimeChordKeymap) -> Vec<(KeymapActionId, Vec<String>)> {
+        self.actions_filtered(keymap, |_| true)
+    }
+
+    fn actions_filtered(
+        self,
+        keymap: &RuntimeChordKeymap,
+        allows: impl Fn(KeymapActionId) -> bool,
+    ) -> Vec<(KeymapActionId, Vec<String>)> {
         let mut actions = Vec::<(KeymapActionId, Vec<String>)>::new();
-        for binding in self.completions(keymap) {
+        for binding in self.completions_filtered(keymap, allows) {
             let action = binding.action;
             let key = binding.chord.completion.display_label();
             if let Some((_, keys)) = actions.iter_mut().find(|(id, _)| *id == action) {
@@ -610,9 +620,8 @@ impl PendingChord {
         use crate::bottom_pane::ShortcutHud;
         use ratatui::style::Stylize;
         let rows: Vec<_> = self
-            .actions(keymap)
+            .actions_filtered(keymap, is_available)
             .into_iter()
-            .filter(|(action, _)| is_available(*action))
             .map(|(action, keys)| {
                 ShortcutHud::item(
                     keys.join(" / "),
@@ -634,10 +643,23 @@ impl PendingChord {
         self,
         keymap: &RuntimeChordKeymap,
     ) -> impl Iterator<Item = &RuntimeChordBinding> {
+        self.completions_filtered(keymap, |_| true)
+    }
+
+    fn completions_filtered<'a>(
+        self,
+        keymap: &'a RuntimeChordKeymap,
+        allows: impl Fn(KeymapActionId) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a RuntimeChordBinding> {
         keymap.bindings.iter().filter(move |binding| {
             let (code, modifiers) = binding.chord.completion.parts();
             keymap
-                .binding_for_completion(self.prefix, KeyEvent::new(code, modifiers), self.contexts)
+                .binding_for_completion(
+                    self.prefix,
+                    KeyEvent::new(code, modifiers),
+                    self.contexts,
+                    |action, _| allows(action),
+                )
                 .is_some_and(|active| std::ptr::eq(active, *binding))
         })
     }
@@ -712,6 +734,16 @@ impl KeyChordMatcher {
         keymap: &RuntimeChordKeymap,
         contexts: KeymapContextSet,
     ) -> KeyChordMatch {
+        self.advance_filtered(key_event, keymap, contexts, |_, _| true)
+    }
+
+    pub(crate) fn advance_filtered(
+        &mut self,
+        key_event: KeyEvent,
+        keymap: &RuntimeChordKeymap,
+        contexts: KeymapContextSet,
+        allows: impl Fn(KeymapActionId, KeyBinding) -> bool,
+    ) -> KeyChordMatch {
         if is_dispatch_token_event(key_event) {
             return KeyChordMatch::Ignored;
         }
@@ -732,7 +764,7 @@ impl KeyChordMatcher {
                 return KeyChordMatch::Cancelled;
             }
             if let Some(binding) =
-                keymap.binding_for_completion(pending.prefix, key_event, contexts)
+                keymap.binding_for_completion(pending.prefix, key_event, contexts, &allows)
             {
                 let Some(dispatch_event) = dispatch_event(binding.action) else {
                     return KeyChordMatch::Ignored;
@@ -746,6 +778,7 @@ impl KeyChordMatcher {
             .iter()
             .find(|binding| {
                 contexts.contains_action(binding.action)
+                    && allows(binding.action, binding.chord.prefix)
                     && chord_stroke_matches(binding.chord.prefix, key_event)
             })
             .map(|binding| binding.chord.prefix)
@@ -753,6 +786,7 @@ impl KeyChordMatcher {
             let persistent = keymap.bindings.iter().any(|binding| {
                 binding.chord.prefix == prefix
                     && contexts.contains_action(binding.action)
+                    && allows(binding.action, binding.chord.prefix)
                     && (binding.is_leader()
                         || (keymap.leader.contains(&prefix)
                             && contexts.contains(KeymapContext::Global)

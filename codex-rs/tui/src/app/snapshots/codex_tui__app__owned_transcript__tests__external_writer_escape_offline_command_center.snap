@@ -24,5 +24,5 @@ expression: "crate::chatwidget::tests::helpers::normalize_agent_center_snapshot(
                                                       │
                                                       │
                                                       │
-                                                      │
   Reconnecting — agent list is stale
+  ? all shortcuts  esc back  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit

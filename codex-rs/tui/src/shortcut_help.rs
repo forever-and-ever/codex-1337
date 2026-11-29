@@ -1,7 +1,6 @@
 //! Shared shortcut groups align keys and flow into three, two, or one column.
 //! Surface owners provide runtime bindings and handle titles, footers, and height limits.
 
-use crate::key_hint::ShortcutHint;
 use crate::style::accent_color;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -14,27 +13,12 @@ pub(crate) struct Shortcut {
     pub(crate) action: &'static str,
 }
 
-impl Shortcut {
-    pub(crate) fn new(key: impl Into<ShortcutHint>, action: &'static str) -> Self {
-        Self {
-            key: key.into().display_label(),
-            action,
-        }
-    }
-}
-
 pub(crate) struct Group {
     pub(crate) title: &'static str,
     pub(crate) entries: Vec<Shortcut>,
 }
 
 impl Group {
-    pub(crate) fn push(&mut self, key: Option<ShortcutHint>, action: &'static str) {
-        if let Some(key) = key {
-            self.entries.push(Shortcut::new(key, action));
-        }
-    }
-
     fn lines(&self) -> Vec<Line<'static>> {
         let key_width = self
             .entries

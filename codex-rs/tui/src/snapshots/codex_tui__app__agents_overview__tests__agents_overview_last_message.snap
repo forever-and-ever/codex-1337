@@ -18,11 +18,11 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │
                                                       │ Last message
                                                       │ Found the regression in the parser.
-                                                      │ Found the regression in the parser.
-                                                      │ Found the regression in the parser.
                                                       │ …
                                                       │
                                                       │ Prompt
                                                       │ Investigate parser
                                                       │ …
-  ? help  esc back  ↑/↓ move  enter open  ⌃n new
+  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
+  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new
+  f fork  ⌃r rename  ⌃a/⌃e archive  ⌃w hide  del delete

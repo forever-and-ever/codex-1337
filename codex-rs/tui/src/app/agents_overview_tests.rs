@@ -95,7 +95,12 @@ async fn older_server_notice_is_visible_in_agents_overview() {
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
-    insta::assert_snapshot!(rendered.lines().last().unwrap());
+    let notice = rendered
+        .lines()
+        .find(|line| line.contains("Service v"))
+        .unwrap();
+    assert!(rendered.contains("? all shortcuts"));
+    insta::assert_snapshot!(notice);
 }
 
 #[tokio::test]
@@ -106,7 +111,7 @@ async fn server_version_overview_notice_updates_and_clears() {
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
-    insta::assert_snapshot!(rendered.lines().last().unwrap(), @"  Service v0.151.0 < Codex CLI v0.153.0");
+    assert!(rendered.contains("Service v0.151.0 < Codex CLI v0.153.0"));
 
     app.update_server_version_overview_notice("0.153.0", /*server_version*/ None);
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
@@ -1416,7 +1421,7 @@ async fn agents_overview_preview_links_survive_wrapping_and_clipping() {
         format!("Opened [a pull request with a label that wraps across rows]({destination}).\n\nMore context that should be clipped in a short preview.\n\nAdditional details."),
     );
     let view = app.agents_overview_view(vec![thread], Some(thread_id));
-    for height in [40, 22] {
+    for height in [40, 24] {
         let area =
             ratatui::layout::Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 96, height);
         let mut buffer = ratatui::buffer::Buffer::empty(area);
@@ -1840,21 +1845,25 @@ async fn filtered_dashboard_actions_use_configured_shortcuts() {
         event_rx.try_recv(),
         Ok(AppEvent::SearchAgentsOverview(..))
     ));
-    view.handle_key_event(KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE));
+    for key in [8, 10] {
+        view.handle_key_event(KeyCode::F(key).into());
+    }
+    assert!(event_rx.try_recv().is_err());
+    assert!(!view.is_complete());
+    view.handle_key_event(KeyCode::Enter.into());
+    assert!(matches!(
+        event_rx.try_recv(),
+        Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == second
+    ));
+    view.handle_key_event(KeyCode::F(8).into());
     assert!(matches!(
         event_rx.try_recv(),
         Ok(AppEvent::OpenResumePicker)
     ));
-    assert!(!view.is_complete());
-    view.handle_key_event(KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE));
+    view.handle_key_event(KeyCode::F(10).into());
     assert!(matches!(
         event_rx.try_recv(),
         Ok(AppEvent::StopAgentsOverviewThread { thread_id }) if thread_id == second
-    ));
-    view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(matches!(
-        event_rx.try_recv(),
-        Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == second
     ));
     assert!(event_rx.try_recv().is_err());
     for offline in [false, true] {
@@ -3041,7 +3050,7 @@ async fn command_center_refresh_failure_is_inline_and_clears_on_success() -> Res
     }
     let notice = render_bottom_popup(&app.chat_widget, /*width*/ 32)
         .lines()
-        .last()
+        .find(|line| line.contains("Error loading tasks"))
         .unwrap()
         .to_owned();
     insta::assert_snapshot!(notice, @r"

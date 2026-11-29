@@ -2,35 +2,35 @@
 source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, width, height)"
 ---
-  Agent command center  Recent  ⌃s
+  Agent command center  Recent
    All 3   Needs intervention 1      ›
   ────────────────────────────────────
   Task shortcuts
 
   Navigate
-  ↑      Up
-  ↓      Down
-  enter  Open
-  pgup   Page up
-  pgdn   Page down
-  ⇧↓     Next group
-  ⇧↑     Previous group
-  ⌃c     Quit
-
-  Tasks
-  ⌃n   New
-  ⌃o   Resume
-  f    Fork
-  ⌃r   Rename
-  ⌃x   Stop
-  ⌃a   Archive
-  ⌃w   Hide
-  del  Delete
+  ⌃c          Quit
+  esc         Back to chat
+  enter/→/⌃l  Open
+  ↑/⌃p/⌃k/k   Up
+  ↓/⌃j/j      Down
+  pgup/⌃b     Page up
+  pgdn        Page down
+  home        First
+  end         Last
 
   View
-  tab/⇧tab  Filter
-  ⌃f        Search
-  ⌃s        Group
+  ⌃f    Search
+  ⌃s    Change grouping
+  tab   Next status filter
+  ⇧tab  Previous status filter
 
-
-  esc back
+  Tasks
+  ⌃n     New task
+  ⌃o     Resume
+  f      Fork
+  ⌃r     Rename
+  ⌃a/⌃e  Archive
+  ?/⌃c/esc back
+  ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll
+  pgup/⌃b/pgdn/⌃f page
+  home/end first/last

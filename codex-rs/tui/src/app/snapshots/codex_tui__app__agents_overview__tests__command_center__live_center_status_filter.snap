@@ -8,9 +8,9 @@ expression: "screen(&view, 40, 12)"
       Tasks
   › △ Unloaded task  /tmp/project
 
-
-
-
-
-
-  ? help  esc back  ↑/↓ move  enter o…
+  ? all shortcuts  esc back
+  enter/→ open  ↑/↓ move
+  pgup/pgdn page  home/end first/last
+  tab/⇧tab filter  ⌃f search  ⌃s group
+  ⌃c quit  ⌃o resume  ⌃n new  f fork
+  ⌃r rename  ⌃a archive  ⌃w hide

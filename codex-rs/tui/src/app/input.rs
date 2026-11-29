@@ -190,24 +190,17 @@ impl App {
         {
             return Some(key_event);
         }
-        if !was_pending
-            && contexts.contains(crate::keymap::KeymapContext::Agents)
-            && {
-                let state = self
-                    .agents_overview
-                    .view_state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.editing_metadata() && state.rename_target.is_none()
-            }
-            && crate::key_hint::is_plain_text_key_event(key_event)
-        {
+        let agents_mode = self.agents_shortcut_mode();
+        if agents_mode.is_some() && crate::key_hint::ctrl(KeyCode::Char('c')).is_press(key_event) {
+            self.cancel_pending_key_chord();
             return Some(key_event);
         }
-        match self
-            .key_chord_matcher
-            .advance(key_event, &self.keymap.chords, contexts)
-        {
+        match self.key_chord_matcher.advance_filtered(
+            key_event,
+            &self.keymap.chords,
+            contexts,
+            |action, prefix| agents_mode.is_none_or(|mode| mode.allows_chord(action, prefix)),
+        ) {
             crate::keymap::KeyChordMatch::PassThrough => {
                 if was_pending {
                     self.chat_widget.request_redraw();

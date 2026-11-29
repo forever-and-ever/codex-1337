@@ -2,7 +2,7 @@
 source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 80, 12)"
 ---
-  Agent command center  Recent  ⌃s
+  Agent command center  Recent
    All 1   Needs intervention 0   Active 0   Stopped 0   Unloaded 1
   ────────────────────────────────────────────────────────────────────────────
   Search › Older task
@@ -11,6 +11,6 @@ expression: "screen(&view, 80, 12)"
   ›   Show more (retry)
 
 
-
-
   Error loading tasks
+  ⌃c/esc cancel  enter show more  ↑/⌃p/⌃k/↓/⌃n/⌃j move  pgup/⌃b/pgdn page
+  home/end first/last  backspace erase  ⌃f exit search

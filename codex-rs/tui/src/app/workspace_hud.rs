@@ -22,7 +22,10 @@ impl App {
                     .completions(&self.keymap.chords)
                     .any(|binding| binding.action.is_side_pane()))
         {
-            return pending.guide(&self.keymap.chords, |_| true);
+            let agents_mode = self.agents_shortcut_mode();
+            return pending.guide(&self.keymap.chords, |action| {
+                agents_mode.is_none_or(|mode| mode.allows_chord(action, pending.prefix))
+            });
         }
         let side = self.sidebar_has_focus();
         let can_switch = self.chooser_focus().is_some() || self.switchable_side_child().is_some();
