@@ -69,6 +69,10 @@ pub struct ThreadStartParams {
     pub model: Option<String>,
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
+    /// Generate a name from the first committed user text on this new durable user thread.
+    /// Omitted or false leaves naming to the client.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_title: bool,
     /// Allow a provider with an authoritative static model catalog to replace an unavailable
     /// requested model with its default.
     #[experimental("thread/start.allowProviderModelFallback")]
