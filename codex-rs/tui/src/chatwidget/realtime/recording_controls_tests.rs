@@ -1,6 +1,7 @@
 //! Rendering and capture-state regressions for live recording controls.
 
 use super::*;
+use crate::chatwidget::ThreadDisplayName;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
