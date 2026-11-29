@@ -69,11 +69,11 @@ impl AutoTitle {
                 owner
                     .outgoing
                     .send_server_notification(ServerNotification::ThreadNameUpdated(notification))
-                    .await
+                    .await;
             }
             Ok((_, None)) => {}
             Err(error) => {
-                tracing::debug!(%id, message = %error.message, "automatic thread name was not saved")
+                tracing::debug!(%id, message = %error.message, "automatic thread name was not saved");
             }
         }
     }
