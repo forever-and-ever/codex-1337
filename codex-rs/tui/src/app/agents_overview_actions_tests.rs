@@ -105,7 +105,7 @@ async fn archive_confirmation_number_keys_act_immediately() {
 }
 
 #[tokio::test]
-async fn lifecycle_shortcuts_target_filtered_task_in_any_state() {
+async fn lifecycle_shortcuts_target_selected_task_only_outside_editors() {
     let mut app = make_test_app().await;
     let mut keymap = TuiKeymap::default();
     keymap.agents.archive = Some(KeybindingsSpec::One(KeybindingSpec("f5".into())));
@@ -142,6 +142,17 @@ async fn lifecycle_shortcuts_target_filtered_task_in_any_state() {
             rx.try_recv(),
             Ok(AppEvent::SearchAgentsOverview(..))
         ));
+        for key in 5..=8 {
+            view.handle_key_event(KeyCode::F(key).into());
+        }
+        assert!(rx.try_recv().is_err());
+        view.handle_key_event(KeyCode::Esc.into());
+        view.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        for key in 5..=8 {
+            view.handle_key_event(KeyCode::F(key).into());
+        }
+        assert!(rx.try_recv().is_err());
+        view.handle_key_event(KeyCode::Esc.into());
         for (key, expected) in [
             (5, AgentsOverviewAction::Archive),
             (6, AgentsOverviewAction::Delete),
@@ -220,7 +231,11 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                         id,
                         /*parent_thread_id*/ None,
                         &title,
-                        ThreadStatus::Idle,
+                        if filtered && index == 2 {
+                            ThreadStatus::NotLoaded
+                        } else {
+                            ThreadStatus::Idle
+                        },
                     );
                     thread.cwd = test_path_buf(&format!("/tmp/project-{index}")).abs().into();
                     thread.model = Some(format!("model-{index}"));
@@ -242,10 +257,17 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     .await?;
                 app.agents_overview.view_state.lock().unwrap().grouping = grouping;
                 let mut view = app.agents_overview_view(threads, Some(ids[2]));
+                let target = ids[2];
                 if filtered {
-                    view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
-                    view.handle_paste("Task".into());
-                    view.handle_key_event(KeyCode::Down.into());
+                    for _ in 0..3 {
+                        view.handle_key_event(KeyCode::Tab.into());
+                    }
+                    for _ in 0..3 {
+                        if view.rows[view.selected_index().unwrap()].key.thread_id == target {
+                            break;
+                        }
+                        view.handle_key_event(KeyCode::Down.into());
+                    }
                 }
                 let expected = match (grouping, filtered) {
                     (AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status, false) => {
@@ -289,16 +311,10 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     if !filtered && grouping == AgentsOverviewGrouping::Status {
                         selections.push(selected_row.to_owned());
                     }
-                    if !filtered {
-                        app.chat_widget.handle_key_event(KeyEvent::new(
-                            KeyCode::Char('r'),
-                            KeyModifiers::CONTROL,
-                        ));
-                    }
                     app.chat_widget.handle_key_event(KeyCode::F(5).into());
                     let confirmation = std::iter::from_fn(|| rx.try_recv().ok())
                         .find(|event| matches!(event, AppEvent::ConfirmAgentsOverviewAction { .. }))
-                        .expect("archive shortcut while editing");
+                        .expect("lifecycle shortcut opens confirmation");
                     Box::pin(app.handle_event(&mut tui, &mut app_server, confirmation)).await?;
                     app.chat_widget.handle_key_event(KeyCode::Char('2').into());
                     if action == AgentsOverviewAction::Delete {
@@ -456,15 +472,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
         })
         .collect::<Vec<_>>();
     app.primary_thread_id = Some(ThreadId::from_u128(/*value*/ 1));
-    app.agents_overview.threads = threads
-        .iter()
-        .map(|thread| {
-            (
-                ThreadId::from_string(&thread.id).unwrap(),
-                Some(thread.clone()),
-            )
-        })
-        .collect();
+
     let age = regex_lite::Regex::new(r"\d+d ago$").unwrap();
     let mut selections = Vec::new();
     for grouping in [
@@ -486,15 +494,31 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 keymap.agents.hide = Some(KeybindingsSpec::One(KeybindingSpec("f7".into())));
             }
             app.keymap = RuntimeKeymap::from_config(&keymap).unwrap();
-            let mut view =
-                app.agents_overview_view(threads.clone(), Some(ThreadId::from_u128(/*value*/ 3)));
-            // Clear retained search without dismissing the command center.
-            view.on_ctrl_c();
+            let mut threads = threads.clone();
             if filtered {
-                view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
-                view.handle_paste("Task".into());
-                // Search selects the first match; move back to Task 3.
-                view.handle_key_event(KeyCode::Down.into());
+                threads[1].status = ThreadStatus::NotLoaded;
+            }
+            app.agents_overview.threads = threads
+                .iter()
+                .map(|thread| {
+                    (
+                        ThreadId::from_string(&thread.id).unwrap(),
+                        Some(thread.clone()),
+                    )
+                })
+                .collect();
+            let target = ThreadId::from_u128(/*value*/ 3);
+            let mut view = app.agents_overview_view(threads, Some(target));
+            if filtered {
+                for _ in 0..3 {
+                    view.handle_key_event(KeyCode::Tab.into());
+                }
+                for _ in 0..3 {
+                    if view.rows[view.selected_index().unwrap()].key.thread_id == target {
+                        break;
+                    }
+                    view.handle_key_event(KeyCode::Down.into());
+                }
             }
             assert_eq!(
                 view.rows[view.selected_index().unwrap()].key.thread_id,
@@ -565,6 +589,11 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 !std::iter::from_fn(|| rx.try_recv().ok())
                     .any(|event| matches!(event, AppEvent::HideAgentsOverviewThread { .. }))
             );
+            if filtered {
+                for _ in 0..2 {
+                    app.chat_widget.handle_key_event(KeyCode::Tab.into());
+                }
+            }
         }
     }
     insta::assert_snapshot!(selections.join("\n"));
@@ -607,10 +636,16 @@ async fn hiding_rename_target_does_not_transfer_draft_to_neighbor() -> Result<()
     app.agents_overview.visible_threads = view.thread_keys();
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     app.chat_widget.handle_key_event(KeyCode::F(7).into());
-    let hide = std::iter::from_fn(|| rx.try_recv().ok())
-        .find(|event| matches!(event, AppEvent::HideAgentsOverviewThread { .. }))
-        .expect("hide shortcut emits an event");
-    Box::pin(app.handle_event(&mut tui, &mut app_server, hide)).await?;
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::HideAgentsOverviewThread { .. }))
+    );
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut app_server,
+        AppEvent::HideAgentsOverviewThread { thread_id: target },
+    ))
+    .await?;
     {
         let state = app.agents_overview.view_state.lock().unwrap();
         assert_eq!(

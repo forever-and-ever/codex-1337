@@ -22,5 +22,5 @@ expression: "screen(&view, 160, 22)"
                                                                                                                       │
                                                                                                                       │
                                                                                                                       │
-                                                                                                                      │
-  ? help  esc back  ↑/↓ move  enter open  ⌃n new
+  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit
+  ⌃o resume  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃a/⌃e archive  ⌃w hide  del delete

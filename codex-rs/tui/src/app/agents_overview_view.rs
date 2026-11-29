@@ -2,6 +2,8 @@
 //! Search, rename, status filters and selection survive metadata refreshes.
 //! The caller supplies rows in status, descending update time, and thread ID order.
 
+use command_center::GuideViewport;
+
 #[path = "agent_center/mod.rs"]
 pub(super) mod command_center;
 
@@ -25,14 +27,10 @@ use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::TextArea;
 use crate::bottom_pane::ViewCompletion;
-use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::ShortcutHint;
 use crate::key_hint::is_plain_text_key_event;
-use crate::keymap::AgentsKeymap;
-use crate::keymap::KeymapContext;
 use crate::keymap::KeymapContextSet;
 use crate::keymap::ListAction;
-use crate::keymap::ListKeymap;
 use crate::keymap::RuntimeKeymap;
 use crate::render::renderable::Renderable;
 use crate::terminal_hyperlinks::HyperlinkLine;
@@ -47,7 +45,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::openai_models::ReasoningEffort;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
-use crossterm::event::KeyModifiers;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Constraint;
 use ratatui::layout::Layout;
@@ -132,7 +129,7 @@ pub(super) struct AgentsOverviewViewState {
     scroll: usize,
     page_height: usize,
     status_filter: usize,
-    help: bool,
+    help: Option<GuideViewport>,
     pub(super) input: TextArea,
     pub(super) vim_enabled: bool,
     pub(super) refresh_failed: bool,
@@ -177,6 +174,7 @@ impl AgentsOverviewViewState {
     }
 
     pub(super) fn reset_backend(&mut self) {
+        self.help = None;
         self.input.set_text_clearing_elements("");
         self.rename_target = None;
         self.history = None;
@@ -225,10 +223,7 @@ pub(super) struct AgentsOverviewView {
     selected: usize,
     state: Arc<Mutex<AgentsOverviewViewState>>,
     app_event_tx: AppEventSender,
-    keymap: ListKeymap,
-    agents_keymap: AgentsKeymap,
-    center_shortcut_keys: Vec<crate::key_hint::KeyBinding>,
-    editor_keymap: RuntimeKeymap,
+    keymap: RuntimeKeymap,
 }
 
 impl AgentsOverviewView {
@@ -249,26 +244,7 @@ impl AgentsOverviewView {
             .or_else(|| selection.and_then(|key| rows.iter().position(|row| row.key == key)))
             .or_else(|| rows.iter().position(|row| row.is_current))
             .unwrap_or(rows.len());
-        let center_shortcut_keys = crate::keymap::keymap_action_ids()
-            .filter(|action| matches!(action.context, KeymapContext::List | KeymapContext::Agents))
-            .flat_map(|action| {
-                crate::keymap::bindings_for_action(
-                    &keymap,
-                    action.context.config_name(),
-                    action.action,
-                )
-                .unwrap_or_default()
-                .iter()
-                .copied()
-            })
-            .chain(keymap.chords.bindings.iter().filter_map(|binding| {
-                matches!(
-                    binding.action.context,
-                    KeymapContext::List | KeymapContext::Agents
-                )
-                .then_some(binding.chord.prefix)
-            }))
-            .collect();
+
         {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
             let vim_enabled = state.vim_enabled;
@@ -281,7 +257,7 @@ impl AgentsOverviewView {
             }
         }
         let mut view = Self {
-            editor_keymap: keymap.clone(),
+            keymap,
             use_theme_colors,
             rows,
             pinned_thread_ranks: None,
@@ -294,9 +270,6 @@ impl AgentsOverviewView {
             selected,
             state,
             app_event_tx,
-            keymap: keymap.list,
-            agents_keymap: keymap.agents,
-            center_shortcut_keys,
         };
         if selection.is_none() && view.state().show_more_selected {
             view.selected = usize::MAX;
@@ -352,34 +325,9 @@ impl AgentsOverviewView {
             .is_none_or(|backend| backend == row.key.backend)
     }
 
-    fn manageable_row(&self) -> Option<&AgentsOverviewRow> {
-        self.selected_row().filter(|row| {
-            let state = self.state();
-            self.owns_row(row)
-                && !row.stale
-                && state.connection_notice.is_none()
-                && state.opening.is_none()
-        })
-    }
-
-    fn can_stop_row(&self, row: &AgentsOverviewRow, state: &AgentsOverviewViewState) -> bool {
-        row.stop == StopAvailability::Ready
-            && state.opening.is_none()
-            && state.removal.is_none()
-            && (!self.owns_row(row) || state.connection_notice.is_none())
-    }
-
     fn send_command(&self, command: AgentsOverviewCommand) {
         let backend = self.active_backend.filter(|_| self.combined);
         self.app_event_tx.send(command.event(backend));
-    }
-
-    fn can_toggle_selected_pin(&self) -> bool {
-        !self.pin_action_pending
-            && self.pinned_thread_ranks.is_some()
-            && self
-                .manageable_row()
-                .is_some_and(|row| supports_shared_pinning(&row.thread.source))
     }
 
     fn move_selection(&mut self, forward: bool) {
@@ -424,62 +372,6 @@ impl AgentsOverviewView {
                 search.id,
                 search.target - visible,
             ));
-        }
-    }
-
-    fn activate(&mut self) {
-        if self.selected == usize::MAX && self.state().searching {
-            self.load_search_matches(/*additional*/ 10);
-            return;
-        }
-        if self.selected == usize::MAX && (self.state().has_more || self.observers_more) {
-            if !self.state().loading {
-                self.state().loading = true;
-                self.app_event_tx.send(AppEvent::ShowMoreAgentsOverview);
-            }
-            return;
-        }
-        let input = self.state().input.text().to_owned();
-        if self.state().rename_target.is_some() && !input.trim().is_empty() {
-            if let Some(row) = self.manageable_row() {
-                self.send_command(AgentsOverviewCommand::Rename(
-                    row.key.thread_id,
-                    input.trim().to_owned(),
-                ));
-            }
-            self.state().rename_target = None;
-            self.state().input.set_text_clearing_elements("");
-            self.reconcile_command_center_selection();
-        } else if let Some(row) = self
-            .selected_row()
-            .filter(|_| self.state().rename_target.is_none())
-        {
-            let state = self.state();
-            if row.stale
-                || row.stop == StopAvailability::Pending
-                || state.opening.is_some()
-                || (self.owns_row(row) && state.connection_notice.is_some())
-            {
-                return;
-            }
-            drop(state);
-            if self.combined {
-                self.app_event_tx.send(AppEvent::OpenBackendThread {
-                    backend: row.key.backend,
-                    thread_id: row.key.thread_id,
-                });
-            } else {
-                self.app_event_tx
-                    .send(AppEvent::SelectAgentsOverviewThread {
-                        thread_id: row.key.thread_id,
-                    });
-            }
-            if self.state().searching {
-                let mut state = self.state();
-                state.history = None;
-                state.search.clear();
-                state.searching = false;
-            }
         }
     }
 
@@ -648,19 +540,7 @@ impl BottomPaneView for AgentsOverviewView {
     }
 
     fn keymap_contexts(&self) -> KeymapContextSet {
-        let state = self.state();
-        if state.rename_target.is_some() {
-            let contexts = KeymapContextSet::new(state.input.keymap_context());
-            if state.input.is_vim_operator_pending() {
-                contexts
-            } else {
-                contexts
-                    .with(KeymapContext::List)
-                    .with(KeymapContext::Agents)
-            }
-        } else {
-            KeymapContextSet::new(KeymapContext::List).with(KeymapContext::Agents)
-        }
+        self.state().center_keymap_contexts()
     }
 
     fn completion(&self) -> Option<ViewCompletion> {
@@ -676,28 +556,7 @@ impl BottomPaneView for AgentsOverviewView {
     }
 
     fn on_ctrl_c(&mut self) -> CancellationEvent {
-        let mut state = self.state();
-        if state.editing_metadata() {
-            let restore = state.searching.then_some(state.browse_selection);
-            state.history = None;
-            state.searching = false;
-            state.rename_target = None;
-            state.search.clear();
-            state.input.set_text_clearing_elements("");
-            drop(state);
-            if let Some(selected) = restore {
-                self.selected = selected
-                    .and_then(|key| self.rows.iter().position(|row| row.key == key))
-                    .unwrap_or(usize::MAX);
-                self.state().show_more_selected = self.selected == usize::MAX;
-            }
-            self.reconcile_command_center_selection();
-            return CancellationEvent::Handled;
-        }
-        if state.removal.is_some() {
-            return CancellationEvent::Handled;
-        }
-        CancellationEvent::NotHandled
+        self.cancel_center()
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
@@ -715,203 +574,7 @@ impl BottomPaneView for AgentsOverviewView {
         false
     }
 
-    fn handle_key_event(&mut self, mut key: KeyEvent) {
-        // Terminals encode Shift-Tab as either BackTab or Tab with the shift modifier.
-        if key.code == KeyCode::BackTab {
-            key.code = KeyCode::Tab;
-            key.modifiers.insert(KeyModifiers::SHIFT);
-        }
-        if key.kind == crossterm::event::KeyEventKind::Release {
-            return;
-        }
-        if self.rename_key(key) || self.command_center_key(key) {
-            return;
-        }
-        if key.code == KeyCode::Backspace
-            && self.state().editing_metadata()
-            && key.modifiers.is_empty()
-            && self.keymap.action_for(key).is_none()
-        {
-            self.edit_input(|input| {
-                input.pop();
-            });
-            return;
-        }
-        if is_plain_text_key_event(key)
-            && let KeyCode::Char(character) = key.code
-            && self.state().editing_metadata()
-        {
-            self.edit_input(|input| input.push(character));
-            return;
-        }
-
-        if self.agents_keymap.next_group.is_pressed(key) {
-            self.select_section(command_center::SectionDirection::Next);
-            return;
-        }
-        if self.agents_keymap.previous_group.is_pressed(key) {
-            self.select_section(command_center::SectionDirection::Previous);
-            return;
-        }
-
-        if self.agents_keymap.search.is_pressed(key) {
-            let mut state = self.state();
-            if state.rename_target.is_none() {
-                if state.searching {
-                    drop(state);
-                    self.on_ctrl_c();
-                } else {
-                    state.browse_selection = self.rows.get(self.selected).map(|row| row.key);
-                    state.searching = true;
-                }
-            }
-            return;
-        }
-
-        let browse_only = {
-            let state = self.state();
-            (state.connection_notice.is_some() && !self.combined) || state.removal.is_some()
-        };
-        if browse_only && self.keymap.action_for(key) != Some(ListAction::Cancel) {
-            match self.keymap.action_for(key) {
-                Some(ListAction::MoveUp) => self.move_selection(/*forward*/ false),
-                Some(ListAction::MoveDown) => self.move_selection(/*forward*/ true),
-                Some(action @ (ListAction::PageUp | ListAction::PageDown)) => {
-                    self.page_selection(action)
-                }
-                Some(ListAction::JumpTop) => {
-                    self.selected = self.visible_indices().first().copied().unwrap_or(0);
-                }
-                Some(ListAction::JumpBottom) => {
-                    self.selected = self.visible_indices().last().copied().unwrap_or(0);
-                }
-                _ => {}
-            }
-            return;
-        }
-
-        if self.agents_keymap.resume.is_pressed(key) {
-            if self.selected_row().is_none() || self.manageable_row().is_some() {
-                self.app_event_tx.send(AppEvent::OpenResumePicker);
-            }
-            return;
-        }
-        if self.agents_keymap.toggle_grouping.is_pressed(key) {
-            let mut state = self.state();
-            state.grouping = match state.grouping {
-                AgentsOverviewGrouping::Project => AgentsOverviewGrouping::Status,
-                AgentsOverviewGrouping::Status => AgentsOverviewGrouping::Model,
-                AgentsOverviewGrouping::Model => AgentsOverviewGrouping::Recent,
-                AgentsOverviewGrouping::Recent => AgentsOverviewGrouping::Project,
-            };
-            self.app_event_tx
-                .send(AppEvent::PersistAgentsOverviewGrouping(state.grouping));
-            return;
-        }
-        if self.agents_keymap.toggle_pin.is_pressed(key) {
-            if self.can_toggle_selected_pin()
-                && let (Some(ranks), Some(row)) = (&self.pinned_thread_ranks, self.manageable_row())
-            {
-                let thread_id = row.key.thread_id;
-                let pinned = !ranks.contains_key(&thread_id);
-                self.pin_action_pending = true;
-                self.send_command(AgentsOverviewCommand::Pin(thread_id, pinned));
-            }
-            return;
-        }
-        if self.agents_keymap.new_task.is_pressed(key) {
-            if self.selected_row().is_none() || self.manageable_row().is_some() {
-                let cwd = self
-                    .manageable_row()
-                    .and_then(|row| row.thread.cwd.to_inferred_abs_path());
-                self.send_command(AgentsOverviewCommand::New(cwd));
-            }
-            return;
-        }
-        if self.agents_keymap.fork.is_pressed(key) {
-            if let Some(row) = self.manageable_row() {
-                self.send_command(AgentsOverviewCommand::Fork(row.key.thread_id));
-            }
-            return;
-        }
-        if self.agents_keymap.rename.is_pressed(key) {
-            if let Some(row) = self.manageable_row() {
-                let mut state = self.state();
-                if state.rename_target.is_none() {
-                    state.set_rename_input(
-                        row.thread.name.as_deref().unwrap_or_default(),
-                        &self.editor_keymap,
-                    );
-                    state.history = None;
-                    state.search.clear();
-                    state.searching = false;
-                    state.rename_target = Some(row.key);
-                }
-            }
-            return;
-        }
-        for (bindings, action) in [
-            (&self.agents_keymap.archive, AgentsOverviewAction::Archive),
-            (&self.agents_keymap.delete, AgentsOverviewAction::Delete),
-        ] {
-            if bindings.is_pressed(key) {
-                if let Some(row) = self.manageable_row() {
-                    self.send_command(AgentsOverviewCommand::Confirm(row.key.thread_id, action));
-                }
-                return;
-            }
-        }
-        if self.agents_keymap.hide.is_pressed(key) {
-            if let Some(row) = self.manageable_row() {
-                let thread_id = row.key.thread_id;
-                self.send_command(AgentsOverviewCommand::Hide(thread_id));
-            }
-            return;
-        }
-        if self.agents_keymap.stop.is_pressed(key) {
-            if let Some(row) = self.selected_row()
-                && self.can_stop_row(row, &self.state())
-            {
-                let backend = self.combined.then_some(row.key.backend);
-                self.app_event_tx
-                    .send(AgentsOverviewCommand::Stop(row.key.thread_id).event(backend));
-            }
-            return;
-        }
-
-        if let Some(action) = self.keymap.action_for(key) {
-            if self.state().rename_target.is_some()
-                && matches!(action, ListAction::JumpTop | ListAction::JumpBottom)
-            {
-                return;
-            }
-            match action {
-                ListAction::MoveUp => self.move_selection(/*forward*/ false),
-                ListAction::MoveDown => self.move_selection(/*forward*/ true),
-                ListAction::JumpTop => {
-                    self.selected = self.visible_indices().first().copied().unwrap_or(0);
-                }
-                ListAction::JumpBottom => {
-                    self.selected = self.visible_indices().last().copied().unwrap_or(0);
-                }
-                ListAction::Accept => self.activate(),
-                ListAction::Cancel => {
-                    if self.can_return_to_chat
-                        && matches!(self.on_ctrl_c(), CancellationEvent::NotHandled)
-                    {
-                        self.state().completion = Some(ViewCompletion::Cancelled);
-                    }
-                }
-                ListAction::PageUp | ListAction::PageDown => {
-                    self.page_selection(action);
-                }
-                ListAction::MoveRight if !self.state().editing_metadata() => self.activate(),
-                ListAction::MoveLeft | ListAction::MoveRight => {}
-            }
-        } else if key.code == KeyCode::Backspace {
-            self.edit_input(|input| {
-                input.pop();
-            });
-        }
+    fn handle_key_event(&mut self, key: KeyEvent) {
+        self.handle_center_key(key);
     }
 }

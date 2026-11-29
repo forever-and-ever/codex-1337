@@ -22,7 +22,7 @@ expression: "age.replace_all(&rendered, \" [age]\")"
 
 
 
-
-
-
-  ? help  ↑/↓ move  enter open  ⌃n new
+  ? all shortcuts  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
+  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit
+  ⌃o resume  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃a/⌃e archive  ⌃w hide
+  del delete

@@ -18,9 +18,9 @@ Initial display:
   Stopped  1                                              │ /tmp/project
     ■ Ready task                                          │
                                                           │ Prompt
-                                                          │ Alpha
-                                                          │
-  ? help  esc back  ↑/↓ move  enter open  ⌃n new
+  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
+  home/end first/last  ⇧↓/⇧j/⇧↑/⇧k jump group  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit
+  ⌃o resume  ⌃n new  f fork  ⌃r rename  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete
 
 After subagents fail under Alpha and Ready task:
   Agent command center  Group: Status  ⌃s
@@ -38,6 +38,6 @@ After subagents fail under Alpha and Ready task:
   Stopped  1                                              │ /tmp/project
     ■ 📌  Ready task                                       │
                                                           │ Prompt
-                                                          │ Progress update 3
-                                                          │
-  ? help  esc back  ↑/↓ move  enter open  ⌃n new
+  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
+  home/end first/last  ⇧↓/⇧j/⇧↑/⇧k jump group  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit
+  ⌃o resume  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete

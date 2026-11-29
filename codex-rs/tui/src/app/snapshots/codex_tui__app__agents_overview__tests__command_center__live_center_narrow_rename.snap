@@ -2,7 +2,7 @@
 source: tui/src/app/agent_center_tests.rs
 expression: rendered
 ---
-  Agent command center  Recent  ⌃s
+  Agent command center  Recent
    All 1   Needs intervention 0      ›
   ────────────────────────────────────
   Rename › 界 界 界 界 界 界 界 日 本 語  é 👩‍💻
@@ -19,4 +19,4 @@ expression: rendered
 
 
 
-  esc back  enter rename
+  ⌃c/esc cancel  enter save rename

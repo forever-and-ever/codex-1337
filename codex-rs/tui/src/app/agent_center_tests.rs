@@ -414,12 +414,19 @@ async fn live_center_pages_visible_rows_without_wrapping() {
             view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
             view.handle_paste("Paging".into());
         }
-        screen(&view, /*width*/ 110, /*height*/ 18);
+        let viewport = screen(&view, /*width*/ 110, /*height*/ 18);
+        let visible_tasks = viewport
+            .lines()
+            .filter(|line| {
+                line.split('│')
+                    .next()
+                    .is_some_and(|list| list.contains("Paging task "))
+            })
+            .count() as u128;
         view.handle_key_event(KeyCode::PageDown.into());
-        // Eleven visible rows: move a page, or clamp a short list.
         assert_eq!(
             view.rows[view.selected_index().unwrap()].key.thread_id,
-            ThreadId::from_u128(100 + (count - 1).min(11)),
+            ThreadId::from_u128(100 + (count - 1).min(visible_tasks)),
         );
         let page_down = view.selected_index().unwrap();
         view.handle_key_event(KeyCode::PageUp.into());
@@ -817,6 +824,30 @@ async fn live_center_navigation_and_complete_hints() {
         screen(&view, /*width*/ 40, /*height*/ 12)
     );
     view.handle_key_event(KeyCode::Tab.into());
+    insta::assert_snapshot!(
+        "live_center_navigation_and_complete_hints",
+        screen(&view, /*width*/ 40, /*height*/ 24)
+    );
+    let wide = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 24,
+    );
+    let mut buffer = ratatui::buffer::Buffer::empty(wide);
+    view.render(wide, &mut buffer);
+    let grouping_styles: Vec<_> = buffer
+        .content
+        .chunks(100)
+        .filter_map(|row| {
+            row.windows(2)
+                .find(|cells| cells[0].symbol() == "⌃" && cells[1].symbol() == "s")
+                .map(|cells| cells[0].style())
+        })
+        .collect();
+    let mut key_cell = ratatui::buffer::Cell::default();
+    key_cell.set_style(crate::key_hint::key_label_spans("⌃s")[0].style);
+    assert_eq!(grouping_styles, vec![key_cell.style(); 2]);
+    let tiny = screen(&view, /*width*/ 40, /*height*/ 5);
+    assert!(tiny.contains("Unloaded task"));
+    assert!(tiny.contains("? all shortcuts"));
 
     let repeat_help =
         KeyEvent::new_with_kind(KeyCode::Char('?'), KeyModifiers::NONE, KeyEventKind::Repeat);
@@ -826,10 +857,13 @@ async fn live_center_navigation_and_complete_hints() {
         ("live_center_help_three_columns", 100, 24),
         ("live_center_help_two_columns", 60, 24),
         ("live_center_help_one_column", 40, 32),
-        ("live_center_navigation_and_complete_hints", 40, 24),
     ] {
         insta::assert_snapshot!(name, screen(&view, width, height));
     }
+    let tiny_guide = screen(&view, /*width*/ 40, /*height*/ 5);
+    assert!(!tiny_guide.contains("Delete"));
+    view.handle_key_event(KeyCode::End.into());
+    assert!(screen(&view, /*width*/ 40, /*height*/ 5).contains("Delete"));
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(repeat_help);
     assert!(screen(&view, /*width*/ 40, /*height*/ 24).contains("Tasks"));
@@ -896,7 +930,12 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
         view.handle_key_event(KeyCode::Esc.into());
         assert!(!view.is_complete());
         if key.code == KeyCode::Char('?') {
-            assert!(!screen(&view, /*width*/ 100, /*height*/ 24).contains("? help"));
+            let footer = screen(&view, /*width*/ 100, /*height*/ 24);
+            assert!(!footer.contains("? all shortcuts"));
+            assert!(footer.contains("f1 all shortcuts"));
+            view.handle_key_event(KeyCode::F(1).into());
+            assert!(screen(&view, /*width*/ 100, /*height*/ 24).contains("Task shortcuts"));
+            view.handle_key_event(KeyCode::F(1).into());
         }
         if key.code == KeyCode::Enter {
             assert!(!screen(&view, /*width*/ 100, /*height*/ 24).contains("enter open"));
@@ -907,11 +946,15 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
                 .lock()
                 .unwrap()
                 .server_version_notice = Some("Version notice".into());
-            assert!(screen(&view, /*width*/ 100, /*height*/ 24).contains("f9 back"));
+            let guide = screen(&view, /*width*/ 100, /*height*/ 24);
+            assert!(guide.contains("f9 back"));
             view.handle_key_event(KeyCode::Esc.into());
             assert!(screen(&view, /*width*/ 100, /*height*/ 24).contains("Task shortcuts"));
             view.handle_key_event(KeyCode::F(9).into());
-            assert!(!screen(&view, /*width*/ 100, /*height*/ 24).contains("Task shortcuts"));
+            let footer = screen(&view, /*width*/ 100, /*height*/ 24);
+            assert!(footer.contains("Version notice"));
+            assert!(footer.contains("? all shortcuts"));
+            assert!(!footer.contains("Task shortcuts"));
             app.agents_overview
                 .view_state
                 .lock()
@@ -919,6 +962,9 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
                 .server_version_notice = None;
             view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
             assert!(!screen(&view, /*width*/ 100, /*height*/ 24).contains("enter open"));
+            view.handle_key_event(key);
+            assert!(rx.try_recv().is_err());
+            view.handle_key_event(KeyCode::F(9).into());
         }
         view.handle_key_event(key);
         assert!(!view.is_complete());
@@ -937,8 +983,11 @@ async fn live_center_hints_follow_configured_bindings() {
         r#"
 [list]
 move_up = 'k'
-move_down = 'j'
+move_down = ['j', 'down']
 page_up = []
+move_right = 'f5'
+jump_top = 'f6'
+jump_bottom = 'f7'
 [agents]
 archive = []
 rename = 'z r'
@@ -948,11 +997,7 @@ toggle_pin = 'z p'
     .unwrap();
     app.keymap = RuntimeKeymap::from_config(&config).unwrap();
     app.agents_overview.pinned_thread_ids = Some(Vec::new());
-    let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
-    insta::assert_snapshot!(
-        "live_center_custom_footer",
-        screen(&view, /*width*/ 100, /*height*/ 12)
-    );
+
     let thread_id = ThreadId::from_u128(/*value*/ 42);
     let mut view = app.agents_overview_view(
         vec![overview_thread(
@@ -962,6 +1007,10 @@ toggle_pin = 'z p'
             ThreadStatus::Idle,
         )],
         Some(thread_id),
+    );
+    insta::assert_snapshot!(
+        "live_center_custom_footer",
+        screen(&view, /*width*/ 100, /*height*/ 24)
     );
     view.handle_key_event(KeyCode::Char('?').into());
     insta::assert_snapshot!(
@@ -1033,6 +1082,18 @@ async fn backspace_edits_search_and_rename_without_deleting_tasks() {
             assert_matches!(rx.try_recv(), Ok(AppEvent::SearchAgentsOverview(..)));
         }
         assert!(rx.try_recv().is_err());
+        for action in ['w', 'a', 'x'] {
+            view.handle_key_event(KeyEvent::new(KeyCode::Char(action), KeyModifiers::CONTROL));
+        }
+        view.handle_key_event(KeyCode::Delete.into());
+        assert!(rx.try_recv().is_err());
+        assert!(
+            app.agents_overview
+                .view_state
+                .lock()
+                .unwrap()
+                .editing_metadata()
+        );
         view.handle_key_event(KeyCode::Esc.into());
     }
 }

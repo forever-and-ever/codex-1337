@@ -1,232 +1,208 @@
-//! A compact footer advertises primary actions; help lists the configured task shortcuts.
+//! Lay out whole shortcut hints and keep the full guide reachable below the fold.
 
+use super::commands::{Command, ResolvedCommand};
 use super::*;
-use crate::key_hint;
-use crate::shortcut_help::Group;
-use crate::shortcut_help::Shortcut;
-use crate::style::footer_hint_label_style;
+use crate::footer_hint::{shortcut, wrap_hint_rows};
+use crate::shortcut_help::{Group, Shortcut};
 
-pub(super) fn hint_line(items: &[(String, String)]) -> Line<'static> {
-    let mut line = Line::default();
-    for (key, label) in items.iter().filter(|(key, _)| !key.is_empty()) {
-        if !line.spans.is_empty() {
-            line.spans.push("  ".dim());
-        }
-        line.spans.extend(key_hint::key_label_spans(key));
-        line.spans.push(Span::styled(
-            format!(" {label}"),
-            footer_hint_label_style().not_bold(),
-        ));
-    }
-    line
+const SEPARATOR: &str = "  ";
+
+#[derive(Default)]
+pub(in crate::app::agents_overview_view) struct GuideViewport {
+    offset: usize,
+    height: usize,
+    limit: usize,
 }
 
-impl AgentsOverviewView {
-    fn center_list_hint(&self, action: ListAction) -> Option<ShortcutHint> {
-        self.keymap.primary_hint(action).filter(|hint| {
-            !matches!(hint, ShortcutHint::Single(binding) if [
-                &self.agents_keymap.next_group,
-                &self.agents_keymap.previous_group,
-                &self.agents_keymap.resume,
-                &self.agents_keymap.search,
-                &self.agents_keymap.new_task,
-                &self.agents_keymap.fork,
-                &self.agents_keymap.rename,
-                &self.agents_keymap.stop,
-                &self.agents_keymap.archive,
-                &self.agents_keymap.delete,
-                &self.agents_keymap.hide,
-                &self.agents_keymap.toggle_pin,
-                &self.agents_keymap.toggle_grouping,
-            ].into_iter().any(|bindings| bindings.contains(binding)))
-        })
+impl GuideViewport {
+    pub(super) fn resize(&mut self, lines: usize, height: usize) -> usize {
+        self.height = height;
+        self.limit = lines.saturating_sub(height);
+        self.offset = self.offset.min(self.limit);
+        self.offset
     }
 
-    pub(super) fn center_filter_hint(&self) -> String {
-        [key_hint::plain(KeyCode::Tab), key_hint::shift(KeyCode::Tab)]
-            .into_iter()
-            .filter(|hint| {
-                let (code, modifiers) = hint.parts();
-                !self
-                    .center_shortcut_keys
-                    .is_pressed(KeyEvent::new(code, modifiers))
-            })
-            .map(|hint| hint.display_label())
-            .collect::<Vec<_>>()
-            .join("/")
+    pub(super) fn scroll(&mut self, action: ListAction) {
+        self.offset = match action {
+            ListAction::MoveUp => self.offset.saturating_sub(1),
+            ListAction::MoveDown => self.offset.saturating_add(1),
+            ListAction::PageUp => self.offset.saturating_sub(self.height),
+            ListAction::PageDown => self.offset.saturating_add(self.height),
+            ListAction::JumpTop => 0,
+            ListAction::JumpBottom => self.limit,
+            _ => unreachable!("non-navigation list action in Agents guide"),
+        }
+        .min(self.limit);
     }
+}
 
-    pub(super) fn center_help_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut navigate = Group {
-            title: "Navigate",
-            entries: Vec::new(),
-        };
-        for (action, label) in [
-            (ListAction::MoveUp, "Up"),
-            (ListAction::MoveDown, "Down"),
-            (ListAction::Accept, "Open"),
-            (ListAction::PageUp, "Page up"),
-            (ListAction::PageDown, "Page down"),
-        ] {
-            navigate.push(self.center_list_hint(action), label);
+pub(super) fn keys_for(entries: &[ResolvedCommand], command: Command) -> String {
+    entries
+        .iter()
+        .filter(|entry| entry.command == command)
+        .filter_map(primary)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn primary(entry: &ResolvedCommand) -> Option<String> {
+    entry.captions?;
+    entry
+        .hints
+        .first()
+        .copied()
+        .map(ShortcutHint::display_label)
+}
+
+pub(super) fn footer_lines(
+    entries: &[ResolvedCommand],
+    width: u16,
+    limit: u16,
+) -> Vec<Line<'static>> {
+    fn priority(command: Command) -> u8 {
+        match command {
+            Command::Guide => 0,
+            Command::Cancel => 1,
+            Command::Activate => 2,
+            Command::Move(_) => 3,
+            Command::Section(_) | Command::Filter(_) => 4,
+            Command::Search | Command::Group | Command::Erase => 5,
+            Command::Quit | Command::Resume => 6,
+            _ => 7,
         }
-        for (action, bindings, list_action, label) in [
-            (
-                "next_group",
-                &self.agents_keymap.next_group,
-                ListAction::MoveDown,
-                "Next group",
-            ),
-            (
-                "previous_group",
-                &self.agents_keymap.previous_group,
-                ListAction::MoveUp,
-                "Previous group",
-            ),
-        ] {
-            let primary = self.agents_keymap.primary_hint(action, bindings);
-            let hint = match (self.center_list_hint(list_action), primary) {
-                (Some(ShortcutHint::Single(row)), Some(ShortcutHint::Single(group)))
-                    if matches!(
-                        group.parts(),
-                        (
-                            KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k'),
-                            KeyModifiers::SHIFT
-                        )
-                    ) && row.parts().1.is_empty() =>
-                {
-                    let shifted = key_hint::shift(row.parts().0);
-                    bindings
-                        .contains(&shifted)
-                        .then_some(shifted.into())
-                        .or(primary)
-                }
-                _ => primary,
-            };
-            navigate.push(hint, label);
+    }
+    #[derive(Default)]
+    struct Aliases {
+        all: Vec<String>,
+        primary: Vec<String>,
+    }
+    fn insert_unique(labels: &mut Vec<String>, label: String) {
+        if !labels.contains(&label) {
+            labels.push(label);
         }
-        navigate
-            .entries
-            .push(Shortcut::new(key_hint::ctrl(KeyCode::Char('c')), "Quit"));
-        let mut tasks = Group {
-            title: "Tasks",
-            entries: Vec::new(),
-        };
-        for (action, bindings, label) in [
-            ("new_task", &self.agents_keymap.new_task, "New"),
-            ("resume", &self.agents_keymap.resume, "Resume"),
-            ("fork", &self.agents_keymap.fork, "Fork"),
-            ("rename", &self.agents_keymap.rename, "Rename"),
-            ("stop", &self.agents_keymap.stop, "Stop"),
-            ("archive", &self.agents_keymap.archive, "Archive"),
-            ("hide", &self.agents_keymap.hide, "Hide"),
-            ("delete", &self.agents_keymap.delete, "Delete"),
-            ("toggle_pin", &self.agents_keymap.toggle_pin, "Pin/unpin"),
-        ] {
-            if action != "toggle_pin" || self.can_toggle_selected_pin() {
-                tasks.push(self.agents_keymap.primary_hint(action, bindings), label);
-            }
-        }
-        let mut view = Group {
-            title: "View",
-            entries: Vec::new(),
-        };
-        let filter = self.center_filter_hint();
-        if !filter.is_empty() {
-            view.entries.push(Shortcut {
-                key: filter,
-                action: "Filter",
+    }
+    let mut order: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| Some((priority(entry.command), entry.captions?.short, &entry.hints)))
+        .collect();
+    order.sort_by_key(|&(rank, _, _)| rank);
+    let mut items = Vec::<(&str, Aliases)>::new();
+    for (_, label, hints) in order {
+        let Some(first) = hints.first() else { continue };
+        let index = items
+            .iter()
+            .position(|(existing, _)| *existing == label)
+            .unwrap_or_else(|| {
+                items.push((label, Aliases::default()));
+                items.len() - 1
             });
+        let aliases = &mut items[index].1;
+        insert_unique(&mut aliases.primary, first.display_label());
+        for hint in hints {
+            insert_unique(&mut aliases.all, hint.display_label());
         }
-        for (action, bindings, label) in [
-            ("search", &self.agents_keymap.search, "Search"),
-            (
-                "toggle_grouping",
-                &self.agents_keymap.toggle_grouping,
-                "Group",
-            ),
-        ] {
-            view.push(self.agents_keymap.primary_hint(action, bindings), label);
-        }
-        let mut lines = vec!["Task shortcuts".bold().into(), Line::default()];
-        lines.extend(crate::shortcut_help::group_lines(
-            [navigate, tasks, view],
-            width,
-        ));
-        crate::wrapping::word_wrap_lines(lines, usize::from(width.max(/*other*/ 1)))
     }
+    let rows = |prefer_all| {
+        wrap_hint_rows(
+            items.iter().filter_map(|(label, keys)| {
+                let hint = shortcut(&keys.all.join("/"), label);
+                if prefer_all && hint.width() <= usize::from(width) {
+                    return Some(hint);
+                }
+                let hint = shortcut(&keys.primary.join("/"), label);
+                if hint.width() <= usize::from(width) {
+                    Some(hint)
+                } else if matches!(*label, "all shortcuts" | "back") {
+                    let key = &keys.primary[0];
+                    let compact = shortcut(
+                        key,
+                        if *label == "all shortcuts" {
+                            "help"
+                        } else {
+                            "back"
+                        },
+                    );
+                    Some(if compact.width() <= usize::from(width) {
+                        compact
+                    } else {
+                        Line::from(crate::key_hint::key_label_spans(key))
+                    })
+                } else {
+                    None
+                }
+            }),
+            width,
+            SEPARATOR.len(),
+            Line::width,
+        )
+    };
+    let mut lines = rows(true);
+    if lines.len() > usize::from(limit) {
+        lines = rows(false);
+    }
+    lines.truncate(usize::from(limit));
+    lines
+        .into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let mut line = Line::default();
+            for hint in row {
+                if !line.spans.is_empty() {
+                    line.push_span(SEPARATOR);
+                }
+                line.extend(hint.spans);
+            }
+            line
+        })
+        .collect()
+}
 
-    pub(super) fn center_footer_hints(&self) -> Vec<(String, String)> {
-        let selection = self.selected_row();
-        let state = self.state();
-        let mut hints = Vec::new();
-        if !state.help
-            && !state.editing_metadata()
-            && ![KeyModifiers::NONE, KeyModifiers::SHIFT]
-                .into_iter()
-                .any(|modifiers| {
-                    self.center_shortcut_keys
-                        .is_pressed(KeyEvent::new(KeyCode::Char('?'), modifiers))
-                })
-        {
-            hints.push(("?".into(), "help".into()));
-        }
-        let cancel = if state.help {
-            self.keymap.primary_hint(ListAction::Cancel)
-        } else if state.editing_metadata() || self.can_return_to_chat {
-            self.center_list_hint(ListAction::Cancel)
-        } else {
-            None
+pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'static>> {
+    let mut groups = [Vec::<(&str, Vec<String>)>::new(), Vec::new(), Vec::new()];
+    for entry in entries {
+        let Some(captions) = entry.captions else {
+            continue;
         };
-        if let Some(hint) = cancel {
-            hints.push((hint.display_label(), "back".into()));
-        }
-        if state.help {
-            return hints;
-        }
-        if !state.editing_metadata() {
-            let navigation = [ListAction::MoveUp, ListAction::MoveDown]
-                .into_iter()
-                .filter_map(|action| self.center_list_hint(action))
-                .map(ShortcutHint::display_label)
-                .collect::<Vec<_>>()
-                .join("/");
-            if !navigation.is_empty() {
-                hints.push((navigation, "move".into()));
+        let group = match entry.command {
+            Command::Move(_)
+            | Command::Section(_)
+            | Command::Activate
+            | Command::Cancel
+            | Command::Quit => 0,
+            Command::Filter(_) | Command::Search | Command::Group => 1,
+            Command::Guide | Command::Erase => continue,
+            _ => 2,
+        };
+        let rows = &mut groups[group];
+        if !entry.hints.is_empty() {
+            let index = rows
+                .iter()
+                .position(|(label, _)| *label == captions.long)
+                .unwrap_or_else(|| {
+                    rows.push((captions.long, Vec::new()));
+                    rows.len() - 1
+                });
+            let keys = &mut rows[index].1;
+            for hint in &entry.hints {
+                let key = hint.display_label();
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
             }
         }
-        if let Some(hint) = self.center_list_hint(ListAction::Accept)
-            && selection.is_none_or(|row| !row.stale)
-        {
-            hints.push((
-                hint.display_label(),
-                if state.rename_target.is_some() {
-                    "rename"
-                } else if selection.is_some_and(|row| !self.owns_row(row)) {
-                    "open to manage"
-                } else {
-                    "open"
-                }
-                .into(),
-            ));
-        }
-        if !state.editing_metadata()
-            && selection.is_some_and(|row| !self.owns_row(row) && self.can_stop_row(row, &state))
-            && let Some(hint) = self
-                .agents_keymap
-                .primary_hint("stop", &self.agents_keymap.stop)
-        {
-            hints.push((hint.display_label(), "stop".into()));
-        }
-        if !state.editing_metadata()
-            && state.connection_notice.is_none()
-            && selection.is_none_or(|row| self.owns_row(row))
-            && let Some(hint) = self
-                .agents_keymap
-                .primary_hint("new_task", &self.agents_keymap.new_task)
-        {
-            hints.push((hint.display_label(), "new".into()));
-        }
-        hints
     }
+    let [navigate, view, tasks] = ["Navigate", "View", "Tasks"];
+    let groups = [(navigate, 0), (view, 1), (tasks, 2)].map(|(title, index)| Group {
+        title,
+        entries: groups[index]
+            .iter()
+            .map(|(action, keys)| Shortcut {
+                key: keys.join("/"),
+                action,
+            })
+            .collect(),
+    });
+    let mut lines = vec!["Task shortcuts".bold().into(), Line::default()];
+    lines.extend(crate::shortcut_help::group_lines(groups, width));
+    crate::wrapping::word_wrap_lines(lines, usize::from(width.max(1)))
 }

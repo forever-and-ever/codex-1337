@@ -11,6 +11,7 @@ pub(super) enum CenterRow {
     ShowMore,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::agents_overview_view) enum SectionDirection {
     Next,
     Previous,

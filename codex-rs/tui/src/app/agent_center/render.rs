@@ -1,12 +1,17 @@
 //! Status tabs, task rows, the rename editor and details share a wide/narrow layout.
 
-use super::hints::hint_line;
+use super::commands::{Command, Mode};
+use super::hints::{footer_lines, guide_lines, keys_for};
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crossterm::cursor::SetCursorStyle;
 use ratatui::widgets::WidgetRef;
 use unicode_segmentation::UnicodeSegmentation;
+
+fn center_inset(area: Rect) -> Rect {
+    area.inner(Margin::new(if area.width >= 12 { 2 } else { 0 }, 0))
+}
 
 pub(super) fn row(area: Rect, offset: u16, height: u16) -> Rect {
     let offset = offset.min(area.height);
@@ -45,26 +50,81 @@ struct CenterLayout {
     gap: Rect,
     details: Rect,
     search: Rect,
+    notice: Option<(Rect, String)>,
     footer: Rect,
+    footer_lines: Vec<Line<'static>>,
+    grouping_key: String,
+    filter_keys: String,
+    guide_lines: Vec<Line<'static>>,
 }
 
 impl AgentsOverviewView {
     fn center_layout(&self, area: Rect) -> CenterLayout {
+        let indices = self.selectable_indices();
         let state = self.state();
-        let footer_height = u16::from(area.height >= 2);
+        let mode = state.command_mode();
+        let inset = center_inset(area);
+        let width = inset.width;
+        let commands = self.resolved_commands(mode, &state, &indices);
+        let guide_lines = if mode == Mode::Guide {
+            guide_lines(
+                &self.resolved_commands(Mode::Browse, &state, &indices),
+                width,
+            )
+        } else {
+            Vec::new()
+        };
+        let grouping_key = keys_for(&commands, Command::Group);
+        let filter_keys = [SectionDirection::Next, SectionDirection::Previous]
+            .into_iter()
+            .map(|direction| keys_for(&commands, Command::Filter(direction)))
+            .filter(|keys| !keys.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
         let host_notices = !self.observer_status.is_empty()
             || (self.combined && state.connection_notice.is_some());
-        let header_height = if area.height >= 7 && host_notices {
+        let header_height = if area.height >= 8 && host_notices {
             4
-        } else if area.height >= 6 {
+        } else if area.height >= 7 {
             3
         } else {
             0
         };
-        let footer = row(area, area.height - footer_height, footer_height);
+        let editing = mode != Mode::Guide && state.editing_metadata();
+        let after_header = area.height - header_height;
+        let reserve_body = if mode == Mode::Guide {
+            1
+        } else if after_header >= 5 + u16::from(editing) {
+            3 + u16::from(editing)
+        } else {
+            1 + u16::from(editing)
+        };
+        let below = after_header.saturating_sub(reserve_body);
+        let notice = (mode != Mode::Guide)
+            .then(|| self.center_notice(&state))
+            .flatten();
+        let notice_reserve = u16::from(below >= 2 && notice.is_some());
+        let footer_lines = footer_lines(&commands, width, below - notice_reserve);
+        let footer_height = footer_lines.len() as u16;
+        let notice = notice.filter(|_| below > footer_height);
+        let notice_height = u16::from(notice.is_some());
+        let footer = row(inset, area.height - footer_height, footer_height);
+        let notice = notice.map(|text| {
+            (
+                row(
+                    inset,
+                    area.height - footer_height - notice_height,
+                    notice_height,
+                ),
+                text,
+            )
+        });
         let header = row(area, /*offset*/ 0, header_height);
-        let body = row(area, header_height, footer.y - header.bottom())
-            .inner(Margin::new(/*horizontal*/ 2, /*vertical*/ 0));
+        let body = row(
+            inset,
+            header_height,
+            after_header - footer_height - notice_height,
+        );
         let [list, gap, details] = if body.width >= 90 {
             Layout::horizontal([
                 Constraint::Min(46),
@@ -75,7 +135,7 @@ impl AgentsOverviewView {
         } else {
             [body, Rect::default(), Rect::default()]
         };
-        let search = row(list, /*offset*/ 0, u16::from(state.editing_metadata()));
+        let search = row(list, /*offset*/ 0, u16::from(editing));
         let list = row(
             list,
             search.height,
@@ -87,8 +147,49 @@ impl AgentsOverviewView {
             gap,
             details,
             search,
+            notice,
             footer,
+            footer_lines,
+            grouping_key,
+            filter_keys,
+            guide_lines,
         }
+    }
+
+    fn center_notice(&self, state: &AgentsOverviewViewState) -> Option<String> {
+        state
+            .opening
+            .map(|key| {
+                let host = self
+                    .rows
+                    .iter()
+                    .find(|row| row.key == key)
+                    .and_then(|row| row.badge.as_deref())
+                    .unwrap_or("Local");
+                format!("Opening task on {host}…")
+            })
+            .or_else(|| {
+                state
+                    .connection_notice
+                    .filter(|_| !self.combined)
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                state.removal.map(|action| match action {
+                    AgentsOverviewAction::Archive => {
+                        "Archiving task…  You can still browse.".to_owned()
+                    }
+                    AgentsOverviewAction::Delete => {
+                        "Deleting task…  You can still browse.".to_owned()
+                    }
+                })
+            })
+            .or_else(|| {
+                let failed =
+                    state.refresh_failed || state.history.as_ref().is_some_and(|s| s.failed);
+                (failed && !state.loading).then(|| "Error loading tasks".to_owned())
+            })
+            .or_else(|| state.server_version_notice.clone())
     }
 }
 
@@ -134,35 +235,20 @@ impl Renderable for AgentsOverviewView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         Clear.render(area, buf);
         let layout = self.center_layout(area);
-        let inset =
-            |area: Rect| area.inner(Margin::new(/*horizontal*/ 2, /*vertical*/ 0));
-        let footer_hints = self.center_footer_hints();
+        let inset = center_inset;
         let state = self.state();
-        let filter_keys = if state.editing_metadata() {
-            String::new()
-        } else {
-            self.center_filter_hint()
-        };
         let grouping = match state.grouping {
             AgentsOverviewGrouping::Recent => "Recent",
             AgentsOverviewGrouping::Project => "Group: Project",
             AgentsOverviewGrouping::Status => "Group: Status",
             AgentsOverviewGrouping::Model => "Group: Model",
         };
-        let group_key = self
-            .agents_keymap
-            .primary_hint("toggle_grouping", &self.agents_keymap.toggle_grouping)
-            .map(ShortcutHint::display_label)
-            .unwrap_or_default();
-        line(
-            vec![
-                "Agent command center".bold(),
-                format!("  {grouping}  {group_key}").dim(),
-            ],
-            inset(layout.header),
-            buf,
-        );
-        let history = state.history.as_ref();
+        let mut title = vec!["Agent command center".bold(), format!("  {grouping}").dim()];
+        if !layout.grouping_key.is_empty() {
+            title.push("  ".into());
+            title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
+        }
+        line(title, inset(layout.header), buf);
         let labels = TASK_FILTERS
             .iter()
             .map(|group| {
@@ -177,8 +263,8 @@ impl Renderable for AgentsOverviewView {
             })
             .collect::<Vec<_>>();
         let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
-        let filter_hint = hint_line(&[(filter_keys, "filter".into())]);
-        if tabs.width >= 80 && filter_hint.width() > 0 {
+        if tabs.width >= 80 && !layout.filter_keys.is_empty() {
+            let filter_hint = crate::footer_hint::shortcut(&layout.filter_keys, "filter");
             let hint_width = filter_hint.width() as u16;
             filter_hint.render(
                 Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
@@ -210,9 +296,7 @@ impl Renderable for AgentsOverviewView {
             );
         }
         line(
-            "─"
-                .repeat(usize::from(area.width.saturating_sub(/*rhs*/ 4)))
-                .dim(),
+            "─".repeat(usize::from(inset(layout.header).width)).dim(),
             inset(row(
                 layout.header,
                 2 + u16::from(notice_row),
@@ -220,7 +304,7 @@ impl Renderable for AgentsOverviewView {
             )),
             buf,
         );
-        if state.editing_metadata() {
+        if !layout.search.is_empty() {
             buf.set_style(layout.search, crate::bottom_pane::active_tab_style());
             if state.rename_target.is_some() {
                 line("Rename › ".cyan().bold(), layout.search, buf);
@@ -242,59 +326,32 @@ impl Renderable for AgentsOverviewView {
                 );
             }
         }
-        let notice = state
-            .opening
-            .map(|key| {
-                let host = self
-                    .rows
-                    .iter()
-                    .find(|row| row.key == key)
-                    .and_then(|row| row.badge.as_deref())
-                    .unwrap_or("Local");
-                format!("Opening task on {host}…")
-            })
-            .or_else(|| {
-                state
-                    .connection_notice
-                    .filter(|_| !self.combined)
-                    .map(str::to_owned)
-            })
-            .or_else(|| {
-                state.removal.map(|action| match action {
-                    AgentsOverviewAction::Archive => {
-                        "Archiving task…  You can still browse.".to_owned()
-                    }
-                    AgentsOverviewAction::Delete => {
-                        "Deleting task…  You can still browse.".to_owned()
-                    }
-                })
-            })
-            .or_else(|| {
-                let failed = state.refresh_failed || history.is_some_and(|s| s.failed);
-                (failed && !state.loading).then(|| "Error loading tasks".to_owned())
-            })
-            .or_else(|| state.server_version_notice.clone());
-        if let Some(notice) = notice.filter(|_| !state.help) {
-            line(notice.dim(), inset(layout.footer), buf);
-        } else {
-            line(hint_line(&footer_hints), inset(layout.footer), buf);
-        }
-        let help = state.help;
         drop(state);
-        if help {
+        if let Some((area, notice)) = layout.notice {
+            line(notice.dim(), area, buf);
+        }
+        for (offset, hint) in layout.footer_lines.into_iter().enumerate() {
+            line(hint, row(layout.footer, offset as u16, 1), buf);
+        }
+        if !layout.guide_lines.is_empty() {
             let body = row(
-                area,
+                inset(area),
                 layout.header.height,
                 layout.footer.y - layout.header.bottom(),
             );
-            Clear.render(inset(body), buf);
-            let body = inset(body);
-            let mut lines = self.center_help_lines(body.width);
-            if lines.len() > usize::from(body.height) {
-                lines.truncate(usize::from(body.height.saturating_sub(/*rhs*/ 1)));
-                lines.push("… resize to see all".dim().into());
+            let height = usize::from(body.height);
+            if let Some(guide) = self.state().help.as_mut() {
+                let offset = guide.resize(layout.guide_lines.len(), height);
+                Paragraph::new(
+                    layout
+                        .guide_lines
+                        .into_iter()
+                        .skip(offset)
+                        .take(height)
+                        .collect::<Vec<_>>(),
+                )
+                .render(body, buf);
             }
-            Paragraph::new(lines).render(body, buf);
             return;
         }
         for y in layout.gap.y..layout.gap.bottom() {
