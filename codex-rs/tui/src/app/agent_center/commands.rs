@@ -1,6 +1,5 @@
 //! Effective Agents shortcuts in dispatch priority, independent of presentation.
 
-use crate::app::turn_submissions::OverviewRemoval;
 use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
@@ -8,6 +7,7 @@ use super::AgentsOverviewViewState;
 use super::SectionDirection;
 use super::StopAvailability;
 use super::supports_shared_pinning;
+use crate::app::turn_submissions::OverviewRemoval;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
@@ -233,7 +233,8 @@ impl AgentsOverviewView {
             || row.stale
             || row.stop == StopAvailability::Pending
             || (owned
-                && (!online || state.removal.and_then(OverviewRemoval::target) == Some(row.key.thread_id)))
+                && (!online
+                    || state.removal.and_then(OverviewRemoval::target) == Some(row.key.thread_id)))
         {
             TaskAccess::Unavailable
         } else if owned {
@@ -253,7 +254,9 @@ impl AgentsOverviewView {
         has_entries: bool,
     ) -> Option<Captions> {
         let available = state.connection_notice.is_none()
-            && !state.removal.is_some_and(OverviewRemoval::blocks_navigation)
+            && !state
+                .removal
+                .is_some_and(OverviewRemoval::blocks_navigation)
             && state.opening.is_none();
         let global_task_action = match selection {
             Selection::Empty | Selection::More { .. } => available,
