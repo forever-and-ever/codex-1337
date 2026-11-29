@@ -101,9 +101,12 @@ impl CodexThread {
         if source_text.trim().is_empty() {
             return None;
         }
-        tokio::time::timeout(TITLE_DEADLINE, self.sample_automatic_title(source_text))
-            .await
-            .ok()?
+        tokio::time::timeout(
+            TITLE_DEADLINE,
+            Box::pin(self.sample_automatic_title(source_text)),
+        )
+        .await
+        .ok()?
     }
 
     async fn sample_automatic_title(&self, source_text: &str) -> Option<String> {
