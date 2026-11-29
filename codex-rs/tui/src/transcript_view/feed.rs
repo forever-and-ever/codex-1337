@@ -2057,7 +2057,12 @@ impl TranscriptView {
         };
         self.end_selection(cells);
         self.release_live_reading();
-        self.cache.clear();
+        // An individual header changes its members' Seat, already in the layout
+        // key. Reuse the previously painted variant instead of holding the open
+        // frame while workers rebuild it. Group defaults also affect inner controls.
+        if grouped {
+            self.cache.clear();
+        }
         self.live_key = None;
         self.live_separated = None;
         let site = self

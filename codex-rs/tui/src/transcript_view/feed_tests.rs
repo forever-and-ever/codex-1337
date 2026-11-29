@@ -906,8 +906,8 @@ fn steps_fold_under_one_header_with_their_figures() {
     }
 }
 
-#[test]
-fn grouped_folds_follow_history_arrivals_without_changing_other_kinds() {
+#[tokio::test]
+async fn grouped_folds_follow_history_arrivals_without_changing_other_kinds() {
     use crossterm::event::KeyModifiers;
     use crossterm::event::MouseButton;
     use crossterm::event::MouseEvent;
@@ -1070,6 +1070,27 @@ fn grouped_folds_follow_history_arrivals_without_changing_other_kinds() {
     assert!(body(&mut view, &cells, 4).contains("Code Mode"));
     let mut fresh = TranscriptView::default();
     assert!(body(&mut fresh, &cells, 1).contains("body:first"));
+
+    // Closing an injection must replace the visible body on the click's paint,
+    // without another scroll or a preparation-worker round trip.
+    let injection = [arrival("AGENTS.md diff", ArrivalKind::Injection)];
+    let mut view = TranscriptView::default();
+    let paint = |view: &mut TranscriptView| {
+        crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+            view, &injection, 104, 80,
+        ))
+    };
+    assert!(!paint(&mut view).contains("body:AGENTS.md diff"));
+    click(&mut view, &injection, 0, KeyModifiers::NONE);
+    assert!(paint(&mut view).contains("body:AGENTS.md diff"));
+    view.cache.frames = Some(crate::tui::FrameRequester::test_dummy());
+    assert!(paint(&mut view).contains("body:AGENTS.md diff"));
+    click(&mut view, &injection, 0, KeyModifiers::NONE);
+    let closed = paint(&mut view);
+    assert!(
+        closed.contains("Injection") && !closed.contains("body:AGENTS.md diff"),
+        "{closed}"
+    );
 }
 
 #[test]
