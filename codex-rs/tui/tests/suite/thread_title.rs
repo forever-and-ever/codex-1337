@@ -34,17 +34,15 @@ async fn automatic_title_after_continue_anyway() -> Result<()> {
     )?;
 
     let server = responses::start_mock_server().await;
-    responses::mount_response_handler(&server, |request| {
-        let (id, message) = if request.body_json()["text"]["format"]["type"] == "json_schema" {
-            ("title", r#"{"title":"Check service health"}"#)
-        } else {
-            ("foreground", "Foreground turn completed")
-        };
-        responses::sse_response(responses::sse(vec![
-            responses::ev_assistant_message(id, message),
-            responses::ev_completed(id),
-        ]))
-    })
+    const PROMPT: &str = "$ping the service";
+    let codex_home = home.path().to_owned();
+    let foreground = responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_assistant_message("foreground", "Foreground turn completed"),
+            responses::ev_completed("foreground"),
+        ]),
+    )
     .await;
     let mut config = std::fs::OpenOptions::new()
         .append(true)
@@ -70,7 +68,7 @@ status_line = ['thread-title']",
             "-c",
             "approval_policy='on-request'",
             "--prompt",
-            "$ping the service",
+            PROMPT,
         ],
     )?;
     terminal.wait_for_screen("Continue anyway")?;
@@ -82,7 +80,28 @@ status_line = ['thread-title']",
         terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
     }
     terminal.wait_for_screen("Foreground turn completed")?;
-    terminal.wait_for_screen("Check service health")?;
+    // The custom provider serves the foreground turn, not background titles. The
+    // status line alone could show a provisional title; require a resumable name.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if terminal
+            .screen_contents()
+            .lines()
+            .last()
+            .is_some_and(|line| line.trim() == PROMPT)
+            && codex_rollout::find_thread_meta_by_name_str(&codex_home, PROMPT, None)
+                .await?
+                .is_some()
+        {
+            break;
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "first-prompt excerpt was not shown and saved"
+        );
+        terminal.read_output(Duration::from_millis(50))?;
+    }
+    assert_eq!(foreground.requests().len(), 1);
 
     // The fork presents answered requests as collapsed command results.
     let screen = terminal.screen_contents();
