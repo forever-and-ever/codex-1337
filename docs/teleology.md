@@ -1158,7 +1158,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/utils/output-truncation/src/token_count.rs`: token-bills
 - `docs/fork.md`: provider-parity
 - `scripts/check_removed_capabilities.py`: no-terminal-pets, no-ide-context-capture, no-external-agent-import, no-cloud-connection, fullscreen-only
-- `codex-rs/tui/src/prompt_request.rs`: no-ide-context-capture
 - `scripts/check_feature_parity.py`: one-dependency-graph
 - `scripts/run_tests.py`: pipelined-crate-graph, hermetic-test-runs
 - `scripts/systemd/codex-app-server-refresh.path`: shared-daemon

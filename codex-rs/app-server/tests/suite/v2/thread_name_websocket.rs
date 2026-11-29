@@ -1,3 +1,4 @@
+use codex_app_server_protocol::ThreadStartResponse;
 use super::connection_handling_websocket::DEFAULT_READ_TIMEOUT;
 use super::connection_handling_websocket::WsClient;
 use super::connection_handling_websocket::assert_no_message;
@@ -86,21 +87,55 @@ async fn thread_name_updated_broadcasts_for_loaded_threads() -> Result<()> {
         assert_thread_name_updated(ws2_notification, &conversation_id, renamed)?;
         assert_legacy_thread_name(codex_home.path(), &conversation_id, renamed).await?;
 
+        // A title finishing after a manual rename cannot overwrite it or announce a change.
+        send_request(
+            &mut ws1,
+            "thread/name/set",
+            /*id*/ 14,
+            Some(serde_json::to_value(ThreadSetNameParams {
+                thread_id: conversation_id.clone(),
+                name: "Late automatic title".to_string(),
+                naming_mode: Some(ThreadNameMode::Generated),
+                ..Default::default()
+            })?),
+        )
+        .await?;
+        let retained: ThreadSetNameResponse =
+            to_response(read_response_for_id(&mut ws1, /*id*/ 14).await?)?;
+        assert_eq!(retained.thread_name.as_deref(), Some(renamed));
         assert_no_message(&mut ws1, Duration::from_millis(250)).await?;
         assert_no_message(&mut ws2, Duration::from_millis(250)).await?;
 
         // No TUI subscribes to this chat. The owner that accepted the first turn
         // must still save and broadcast the excerpt when no title account is eligible.
-        send_request(&mut ws1, "thread/start", 12, Some(serde_json::json!({"autoTitle": true, "threadSource":"user"}))).await?;
-        let started: codex_app_server_protocol::ThreadStartResponse = to_response(read_response_for_id(&mut ws1, 12).await?)?;
+        send_request(
+            &mut ws1,
+            "thread/start",
+            /*id*/ 12,
+            Some(serde_json::json!({"autoTitle": true, "threadSource": "user"})),
+        )
+        .await?;
+        let started: ThreadStartResponse =
+            to_response(read_response_for_id(&mut ws1, /*id*/ 12).await?)?;
         let id = started.thread.id;
         let title = "Repair the kitchen tap";
-        send_request(&mut ws1, "turn/start", 13, Some(serde_json::json!({
-            "threadId": id, "input":[{"type":"text", "text":format!("IDE context\\n## My request for Codex: {title}")}]
-        }))).await?;
-        read_response_for_id(&mut ws1, 13).await?;
+        send_request(
+            &mut ws1,
+            "turn/start",
+            /*id*/ 13,
+            Some(serde_json::json!({
+                "threadId": id,
+                "input": [{"type": "text", "text": format!("IDE context\n## My request for Codex: {title}")}],
+            })),
+        )
+        .await?;
+        read_response_for_id(&mut ws1, /*id*/ 13).await?;
         drop(ws1);
-        let updated = timeout(DEFAULT_READ_TIMEOUT, read_notification_for_method(&mut ws2, "thread/name/updated")).await??;
+        let updated = timeout(
+            DEFAULT_READ_TIMEOUT,
+            read_notification_for_method(&mut ws2, "thread/name/updated"),
+        )
+        .await??;
         assert_thread_name_updated(updated, &id, title)?;
         assert_legacy_thread_name(codex_home.path(), &id, title).await?;
         Ok(())

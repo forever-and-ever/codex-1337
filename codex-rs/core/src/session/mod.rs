@@ -6192,7 +6192,11 @@ impl Session {
         }
         if metadata.origin.is_user() {
             if metadata.realtime_handoff_id.is_none() {
-                crate::first_prompt_title::FirstPromptTitle::commit(&self.services.thread_extension_data, self.thread_id, &display_input);
+                crate::first_prompt_title::FirstPromptTitle::commit(
+                    &self.services.thread_extension_data,
+                    self.thread_id,
+                    &display_input,
+                );
             }
             self.services
                 .analytics_events_client
