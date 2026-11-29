@@ -14,6 +14,9 @@ mod extension_lease;
 mod coordination;
 pub(crate) use coordination::ThreadCoordinationService;
 
+#[path = "auto_title.rs"]
+pub(super) mod auto_title;
+
 #[path = "thread_naming.rs"]
 mod thread_naming;
 
@@ -679,7 +682,7 @@ impl ThreadRequestProcessor {
     }
 
     pub(crate) async fn thread_start(
-        &self,
+        self: &Arc<Self>,
         request_id: ConnectionRequestId,
         params: ThreadStartParams,
         app_server_client_name: Option<String>,
@@ -688,7 +691,12 @@ impl ThreadRequestProcessor {
         request_context: RequestContext,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.thread_start_inner(
-            FrontendStart::new(request_id, &request_context, params.experimental_raw_events),
+            FrontendStart::new(
+                request_id,
+                &request_context,
+                params.experimental_raw_events,
+                crate::request_processors::AutoTitle::for_start(self, &params),
+            ),
             params,
             app_server_client_name,
             app_server_client_version,
@@ -1414,6 +1422,7 @@ impl ThreadRequestProcessor {
             model,
             model_provider,
             allow_provider_model_fallback,
+            auto_title: _,
             service_tier,
             cwd,
             runtime_workspace_roots,
@@ -1762,6 +1771,9 @@ impl ThreadRequestProcessor {
         let thread_id = reserved_thread_id
             .unwrap_or_else(|| listener_task_context.thread_manager.reserve_thread_id());
         start_options.reserved_thread_id = Some(thread_id);
+        if !start_options.config.ephemeral {
+            origin.enroll_title(thread_id, &mut thread_extension_init);
+        }
         // Startup can prewarm the Responses socket before start_thread returns.
         // Register the creating client first so that handshake can request attestation.
         origin

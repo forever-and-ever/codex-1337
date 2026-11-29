@@ -8,6 +8,7 @@
 mod apply_patch;
 mod apps;
 mod backpressure;
+pub mod first_prompt_title;
 mod client;
 mod openrouter;
 pub use client::prompt_cache::CompletedRequest;

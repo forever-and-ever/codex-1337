@@ -88,6 +88,21 @@ async fn thread_name_updated_broadcasts_for_loaded_threads() -> Result<()> {
 
         assert_no_message(&mut ws1, Duration::from_millis(250)).await?;
         assert_no_message(&mut ws2, Duration::from_millis(250)).await?;
+
+        // No TUI subscribes to this chat. The owner that accepted the first turn
+        // must still save and broadcast the excerpt when no title account is eligible.
+        send_request(&mut ws1, "thread/start", 12, Some(serde_json::json!({"autoTitle": true, "threadSource":"user"}))).await?;
+        let started: codex_app_server_protocol::ThreadStartResponse = to_response(read_response_for_id(&mut ws1, 12).await?)?;
+        let id = started.thread.id;
+        let title = "Repair the kitchen tap";
+        send_request(&mut ws1, "turn/start", 13, Some(serde_json::json!({
+            "threadId": id, "input":[{"type":"text", "text":format!("IDE context\\n## My request for Codex: {title}")}]
+        }))).await?;
+        read_response_for_id(&mut ws1, 13).await?;
+        drop(ws1);
+        let updated = timeout(DEFAULT_READ_TIMEOUT, read_notification_for_method(&mut ws2, "thread/name/updated")).await??;
+        assert_thread_name_updated(updated, &id, title)?;
+        assert_legacy_thread_name(codex_home.path(), &id, title).await?;
         Ok(())
     }
     .await;

@@ -19,6 +19,13 @@ use tracing::Span;
 pub(super) trait ThreadStartOrigin: Send + Sync + 'static {
     type RuntimePin: Send + 'static;
 
+    fn enroll_title(
+        &self,
+        _thread_id: ThreadId,
+        _init: &mut codex_extension_api::ExtensionDataInit,
+    ) {
+    }
+
     fn span(&self) -> Span;
     fn request_trace(&self) -> Option<W3cTraceContext>;
 
@@ -53,6 +60,7 @@ pub(super) struct FrontendStart {
     span: Span,
     request_trace: Option<W3cTraceContext>,
     experimental_raw_events: bool,
+    auto_title: Option<crate::request_processors::AutoTitle>,
 }
 
 impl FrontendStart {
@@ -60,12 +68,14 @@ impl FrontendStart {
         request_id: ConnectionRequestId,
         request_context: &RequestContext,
         experimental_raw_events: bool,
+        auto_title: Option<crate::request_processors::AutoTitle>,
     ) -> Self {
         Self {
             request_id,
             span: request_context.span(),
             request_trace: request_context.request_trace(),
             experimental_raw_events,
+            auto_title,
         }
     }
 }
@@ -96,6 +106,12 @@ impl ThreadStartOrigin for FrontendStart {
             .thread_state_manager
             .try_add_connection_to_thread(thread_id, self.request_id.connection_id)
             .await;
+    }
+
+    fn enroll_title(&self, thread_id: ThreadId, init: &mut codex_extension_api::ExtensionDataInit) {
+        if let Some(title) = &self.auto_title {
+            title.enroll(thread_id, init);
+        }
     }
 
     async fn observe_runtime(

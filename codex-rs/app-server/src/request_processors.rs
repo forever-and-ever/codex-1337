@@ -600,6 +600,7 @@ pub(crate) use search::SearchRequestProcessor;
 pub(crate) use thread_goal_processor::ThreadGoalRequestProcessor;
 pub(crate) use thread_processor::ServerResume;
 pub(crate) use thread_processor::ThreadRequestProcessor;
+pub(crate) use thread_processor::auto_title::AutoTitle;
 pub(crate) use thread_processor::ThreadResumeTarget;
 pub(crate) use thread_processor::ThreadSearchDelivery;
 pub(crate) use thread_queue_processor::ThreadQueueRequestProcessor;

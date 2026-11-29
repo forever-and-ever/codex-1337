@@ -6191,6 +6191,9 @@ impl Session {
             return Err(error);
         }
         if metadata.origin.is_user() {
+            if metadata.realtime_handoff_id.is_none() {
+                crate::first_prompt_title::FirstPromptTitle::commit(&self.services.thread_extension_data, self.thread_id, &display_input);
+            }
             self.services
                 .analytics_events_client
                 .track_accepted_user_input(&turn_context.sub_id, metadata.used_dictation);
