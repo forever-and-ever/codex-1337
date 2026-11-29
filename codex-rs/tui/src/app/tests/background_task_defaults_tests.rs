@@ -271,7 +271,7 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             )
             .map_err(|error| color_eyre::eyre::eyre!(error.to_string()))?;
         }
-        let mut app = make_test_app_with_channels().await.0;
+        let (mut app, mut events, _) = make_test_app_with_channels().await;
         trust_launch_folder(&mut app);
         if mode == "local" && explicit_cwd {
             app.harness_overrides.model_provider = Some("openai".into());
@@ -325,7 +325,7 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
         if launch_override {
             server = server.with_remote_cwd_override(Some(launch.path().to_path_buf()));
         }
-        if mode.starts_with("remote") && !launch_override {
+        if mode.starts_with("remote") && (!launch_override || explicit_cwd) {
             app.app_server_target = AppServerTarget::Remote {
                 endpoint: crate::RemoteAppServerEndpoint::WebSocket {
                     websocket_url: "ws://127.0.0.1:1".into(),
@@ -358,14 +358,55 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
         } else {
             expected_model.to_string()
         };
-        app.new_agents_overview_session(
-            &mut tui,
-            &mut server,
-            explicit_cwd
-                .then(|| AbsolutePathBuf::try_from(destination.path()))
-                .transpose()?,
-        )
-        .await?;
+        if explicit_cwd {
+            app.agents_overview.backends.active = Some(server.backend_id());
+            let selected = ThreadId::new();
+            let mut highlighted = crate::app::agents_overview::tests::overview_thread(
+                selected,
+                /*parent_thread_id*/ None,
+                "Different task",
+                codex_app_server_protocol::ThreadStatus::Idle,
+            );
+            highlighted.cwd = launch.path().abs().into();
+            if mode == "local" {
+                let recent_id = ThreadId::new();
+                let mut recent = highlighted.clone();
+                recent.id = recent_id.to_string();
+                recent.cwd = destination.path().abs().into();
+                app.agents_overview.threads.insert(recent_id, Some(recent));
+            }
+            let view = app.agents_overview_view(vec![highlighted], Some(selected));
+            app.chat_widget.show_bottom_pane_view(Box::new(view));
+            let new_task = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+            app.chat_widget.handle_key_event(new_task);
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            app.chat_widget.handle_key_event(KeyCode::Esc.into());
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            assert!(recorded_params(&requests, "fs/getMetadata").is_empty());
+            assert!(recorded_params(&requests, "thread/start").is_empty());
+            app.chat_widget.handle_key_event(new_task);
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            if mode.starts_with("remote") {
+                if launch_override {
+                    app.chat_widget.handle_key_event(KeyCode::Up.into());
+                    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+                    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                }
+                app.chat_widget
+                    .handle_paste(destination.path().display().to_string());
+            }
+            app.chat_widget.handle_key_event(KeyCode::Enter.into());
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            app.settle_turn_submissions(&mut server).await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            assert_eq!(
+                recorded_params(&requests, "fs/getMetadata"),
+                vec![serde_json::json!({"path": destination.path()})]
+            );
+        } else {
+            app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
+                .await?;
+        }
         let cwd = match expected_cwd {
             "launch" => launch.path().display().to_string(),
             "destination" => destination.path().display().to_string(),

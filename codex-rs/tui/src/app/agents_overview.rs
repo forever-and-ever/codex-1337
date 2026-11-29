@@ -861,7 +861,7 @@ impl App {
         .to_path_buf();
         startup_draft.apply_settings(
             &crate::local_settings::LocalSettings::from(&config),
-            config.cwd.as_path(),
+            remote_cwd.as_deref().unwrap_or(config.cwd.as_path()),
         );
         let mut server_model_cleared = false;
         match StartupDraftPump::run_with_optional_draft(

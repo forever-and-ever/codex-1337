@@ -370,8 +370,10 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         revision: String,
     },
+    AgentsTaskDirectory(crate::app::agents_task_directory::TaskDirectoryRequest),
     /// Create an empty thread from the command center.
     NewAgentsOverviewSession {
+        origin: crate::app::agents_task_directory::TaskCreationOrigin,
         cwd: Option<AbsolutePathBuf>,
     },
     /// Update the agents overview after a background thread listing finishes.

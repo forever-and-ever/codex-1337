@@ -56,7 +56,6 @@ pub(crate) enum InventoryPage {
 
 #[derive(Debug)]
 pub(crate) enum AgentsOverviewCommand {
-    New(Option<codex_utils_absolute_path::AbsolutePathBuf>),
     Fork(ThreadId),
     Rename(ThreadId, String),
     Pin(ThreadId, bool),
@@ -75,7 +74,6 @@ impl AgentsOverviewCommand {
             };
         }
         match self {
-            Self::New(cwd) => AppEvent::NewAgentsOverviewSession { cwd },
             Self::Fork(thread_id) => AppEvent::ForkAgentsOverviewThread { thread_id },
             Self::Rename(thread_id, name) => {
                 AppEvent::RenameAgentsOverviewThread { thread_id, name }

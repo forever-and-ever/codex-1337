@@ -236,6 +236,13 @@ explicitly pass a remote `--cd`. You can keep `tui.resume_cwd = "current"` on
 the laptop for local conversations; its launch directory is never sent over SSH
 as an implicit override.
 
+In Agents, a row's directory is the task's working directory on its host.
+`Ctrl+N` opens a directory picker for the active connection (named in the
+picker). Choose a known directory or enter an absolute path; that backend
+checks it before starting the task. Highlighting a row on another host does
+not switch the active connection. Open a task on that host first to create
+another one there. Navigation shortcuts are listed under `?`.
+
 A draft in an existing conversation stays with that conversation. Send or clear
 a draft that has no thread yet before switching backends; there would otherwise
 be no row to return to. If an older TUI reload host reports that it cannot attach

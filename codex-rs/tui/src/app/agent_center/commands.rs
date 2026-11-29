@@ -252,12 +252,11 @@ impl AgentsOverviewView {
         selection: &Selection<'_>,
         has_entries: bool,
     ) -> Option<Captions> {
+        let available = state.connection_notice.is_none()
+            && !state.removal.is_some_and(OverviewRemoval::blocks_navigation)
+            && state.opening.is_none();
         let global_task_action = match selection {
-            Selection::Empty | Selection::More { .. } => {
-                state.connection_notice.is_none()
-                    && !state.removal.is_some_and(OverviewRemoval::blocks_navigation)
-                    && state.opening.is_none()
-            }
+            Selection::Empty | Selection::More { .. } => available,
             Selection::Task { access, .. } => matches!(access, TaskAccess::Manage),
         };
         let manageable = selection.manageable();
@@ -330,7 +329,7 @@ impl AgentsOverviewView {
             Search if mode == Mode::Search => ("exit search", "Exit search"),
             Search => ("search", "Search"),
             Group => ("group", "Change grouping"),
-            New if global_task_action => ("new", "New task"),
+            New if available => ("new", "New task"),
             Resume if global_task_action => ("resume", "Resume"),
             Fork if manageable.is_some() => ("fork", "Fork"),
             Rename if manageable.is_some() => ("rename", "Rename"),

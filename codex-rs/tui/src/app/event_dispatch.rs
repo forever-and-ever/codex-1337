@@ -2741,8 +2741,13 @@ impl App {
                     self.refresh_changed_agents_overview_threads(app_server);
                 }
             }
-            AppEvent::NewAgentsOverviewSession { cwd, .. } => {
-                return Box::pin(self.new_agents_overview_session(tui, app_server, cwd)).await;
+            AppEvent::AgentsTaskDirectory(request) => {
+                self.handle_agents_task_directory(app_server, request);
+            }
+            AppEvent::NewAgentsOverviewSession { origin, cwd } => {
+                if origin.matches(self, app_server) {
+                    return Box::pin(self.new_agents_overview_session(tui, app_server, cwd)).await;
+                }
             }
             AppEvent::AgentsOverviewThreadsLoaded { request_id, result } => {
                 self.apply_agents_overview_thread_refresh(app_server, request_id, result);
