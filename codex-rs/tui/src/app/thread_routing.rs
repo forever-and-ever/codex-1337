@@ -7,9 +7,11 @@
 use super::session_lifecycle::ThreadAttachPresentation;
 use super::thread_delivery::LocalThreadCompletion;
 use super::*;
-use crate::app_event::ThreadTitleDestination;
 use crate::chatwidget::ThreadInputStateRestoreMode;
+use codex_app_server_client::thread_title::fallback_thread_title;
+use codex_app_server_client::thread_title::thread_title_text;
 use codex_app_server_protocol::ThreadStartedNotification;
+use codex_app_server_protocol::UserInput;
 use codex_utils_path_uri::PathUri;
 
 // Leave time for side-thread cleanup and unsubscribe inside the two-second exit budget.
@@ -2238,29 +2240,29 @@ impl App {
             // thread, so unrelated shutdowns cannot consume this marker.
             self.pending_shutdown_exit_thread_id = None;
         }
-        // Sidebar chats use their first prompt until they receive an explicit name.
-        let automatic_title_user_message = if self.chat_widget.thread_name().is_none()
+        // Retained side chats already have their own prompt preview.
+        let title_preview = if self.chat_widget.thread_display_name().is_none()
             && !(self.side_retention_enabled(tui) && self.active_side_parent_thread_id().is_some())
+            && let Some(thread_id) = self.active_thread_id
             && let ThreadBufferedEvent::Notification(notification) = &event
             && let ServerNotification::ItemCompleted(notification) = notification.as_ref()
             && let ThreadItemPayload::UserMessage { content, .. } = &notification.item.payload
         {
-            super::thread_title::user_message_text(content)
+            thread_title_text(content.iter().filter_map(|input| match input {
+                UserInput::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            }))
+            .and_then(|text| fallback_thread_title(&text))
+            .map(|title| (thread_id, title))
         } else {
             None
         };
         let had_active_modal = self.chat_widget.has_active_modal();
         self.handle_thread_event_now_recovering_file_changes(event)
             .await;
-        if let Some(user_message) = automatic_title_user_message
-            && let Some(thread_id) = self.active_thread_id
-        {
-            self.generate_thread_title(
-                app_server,
-                thread_id,
-                ThreadTitleDestination::Automatic,
-                &user_message,
-            );
+        if let Some((thread_id, title)) = title_preview {
+            self.chat_widget
+                .display_thread_name_preview(thread_id, title);
         }
         if !had_active_modal
             && self.chat_widget.has_active_modal()

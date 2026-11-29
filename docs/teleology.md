@@ -475,7 +475,7 @@ During a merge, look up each conflicted path in the index at the end and resolve
 ### no-ide-context-capture
 
 - Telos: the terminal does not control or query an IDE.
-- Holds: `/ide`, IDE IPC/context collection and its status indicator are absent. Rendering and title generation still recognize context-prefixed history supplied by other clients; `codex-rs/tui/src/prompt_request.rs` owns that shared replay delimiter.
+- Holds: `/ide`, IDE IPC/context collection and its status indicator are absent. Rendering and title generation recognize context-prefixed history supplied by other clients; `codex-rs/core/src/thread_title.rs` owns the delimiter.
 - Owners: none for capture. Deleted prefixes: `codex-rs/tui/src/ide_context`, `codex-rs/tui/src/chatwidget/ide_context.rs`; its footer snapshot is deleted too. Resolve modify/delete conflicts with `git rm`.
 - Tripwire: `python scripts/check_removed_capabilities.py --check` (or omit `--check` to reapply file deletions).
 - Pressure: nine release merges from `rust-v0.153.4` to `rust-v0.162.1`: estimated 0.4 modify/delete conflicts per merge, without recurring seams.

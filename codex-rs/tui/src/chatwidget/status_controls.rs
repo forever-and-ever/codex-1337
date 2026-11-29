@@ -268,7 +268,7 @@ impl ChatWidget {
             token_info,
             total_usage,
             &self.thread_id,
-            self.thread_name.clone(),
+            self.thread_display_name().map(str::to_owned),
             self.forked_from,
             rate_limit_snapshots.as_slice(),
             self.current_plan_type(),
@@ -297,7 +297,7 @@ impl ChatWidget {
                 Arc::from(self.config.cwd.display().to_string()),
             ),
         ];
-        if let Some(name) = self.thread_name.as_deref().filter(|name| !name.is_empty()) {
+        if let Some(name) = self.thread_display_name().filter(|name| !name.is_empty()) {
             copy_targets.push(("Thread name".to_string(), Arc::from(name)));
         }
         if let Some(thread_id) = self.thread_id {

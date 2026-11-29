@@ -293,7 +293,7 @@ async fn thread_identity_renders_names_and_fallbacks_on_both_surfaces() {
         Some("Fix login timeout"),
         Some("A long thread name that needs truncation in the terminal title"),
     ] {
-        chat.thread_name = name.map(str::to_owned);
+        chat.thread_display_name = name.map(|name| ThreadDisplayName::Saved(name.to_owned()));
         chat.refresh_status_surfaces();
         let status = [
             StatusLineItem::ThreadName,
@@ -322,7 +322,7 @@ async fn thread_identity_renders_names_and_fallbacks_on_both_surfaces() {
         ));
     }
     insta::assert_snapshot!("thread_identity_status_surfaces", rendered.join("\n\n"));
-    chat.thread_name = Some("  ".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("  ".to_string()));
     assert_eq!(
         chat.status_line_value_for_item(StatusLineItem::ThreadName),
         None

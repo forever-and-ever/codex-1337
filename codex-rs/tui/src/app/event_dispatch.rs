@@ -11,12 +11,12 @@ mod continuations;
 use super::*;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_event::RecapTrigger;
-use crate::app_event::ThreadTitleDestination;
 use crate::app_server_session::turn_permissions_overrides;
 use crate::config_update::format_config_error;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::session_resume::cwds_differ;
 use crate::status::StatusAccountDisplay;
+use codex_app_server_client::thread_title::parse_thread_title;
 use codex_app_server_protocol::ThreadGoalStatus;
 #[cfg(target_os = "windows")]
 use codex_app_server_protocol::WindowsSandboxSetupMode;
@@ -307,7 +307,7 @@ impl App {
                 {
                     let name = self
                         .chat_widget
-                        .thread_name()
+                        .thread_display_name()
                         .filter(|name| !name.trim().is_empty())
                         .map_or_else(
                             || "our previous conversation".to_string(),
@@ -2818,44 +2818,27 @@ impl App {
                 self.suggest_thread_name(app_server, thread_id, request_id)
                     .await;
             }
-            AppEvent::ThreadTitleStarted {
+            AppEvent::ThreadNameSuggestionStarted {
                 cancellation,
                 thread_id,
-                destination,
+                request_id,
                 prompt,
-                fallback_title,
                 effort,
                 result,
-            } => {
-                self.on_thread_title_started(
-                    app_server,
-                    thread_id,
-                    destination,
-                    prompt,
-                    fallback_title,
-                    effort,
-                    result,
-                    cancellation,
-                );
-            }
-            AppEvent::GeneratedThreadTitle {
+            } => self.on_thread_name_suggestion_started(
+                app_server, thread_id, request_id, prompt, effort, result, cancellation,
+            ),
+            AppEvent::ThreadNameSuggestionFinished {
                 cancellation,
                 thread_id,
                 temporary_thread_id,
-                destination,
+                request_id,
                 result,
             } => {
-                if let Some(temporary_thread_id) = temporary_thread_id {
-                    self.temporary_structured_requests.remove(&temporary_thread_id);
-                }
-
-                if cancellation.is_cancelled() {
-                    return Ok(AppRunControl::Continue);
-                }
-                self.finish_thread_title_generation(thread_id, destination);
-                if let ThreadTitleDestination::RenameSuggestion { request_id } = destination {
-                    let suggestion = result.ok()
-                        .and_then(|response| super::thread_title::parse_thread_title(&response));
+                self.temporary_structured_requests.remove(&temporary_thread_id);
+                if !cancellation.is_cancelled() {
+                    self.pending_thread_name_suggestions.remove(&(thread_id, request_id));
+                    let suggestion = result.as_deref().ok().and_then(parse_thread_title);
                     self.chat_widget.apply_thread_name_suggestion(
                         thread_id, request_id, suggestion.as_deref(),
                     );

@@ -54,10 +54,7 @@ pub(in crate::app) enum ServerOperation {
 #[derive(Clone)]
 pub(in crate::app) enum ThreadMutation {
     Compact,
-    Rename(
-        api::ThreadSetNameParams,
-        crate::app_server_session::ManualThreadName,
-    ),
+    Rename(api::ThreadSetNameParams),
     Review(api::ReviewTarget),
     CleanBackgroundTerminals,
     DisarmAlarm(String),
@@ -314,9 +311,11 @@ pub(super) async fn send(
                     .await?;
                 Ok(OperationReceipt::Compacted)
             }
-            ThreadMutation::Rename(params, writer) => {
+            ThreadMutation::Rename(params) => {
                 let name = params.name.clone();
-                let response = writer.save(request_id, params).await?;
+                let response: api::ThreadSetNameResponse = handle
+                    .request_typed(ClientRequest::ThreadSetName { request_id, params })
+                    .await?;
                 Ok(OperationReceipt::Renamed(
                     response.thread_name.unwrap_or(name),
                 ))
@@ -477,7 +476,7 @@ impl App {
             }
             OperationReceipt::Renamed(name) => {
                 self.chat_widget.expect_manual_thread_name(thread_id, name);
-                self.cancel_thread_title_generation(thread_id);
+                self.cancel_thread_name_suggestions(thread_id);
             }
             OperationReceipt::Review {
                 response,
@@ -585,7 +584,7 @@ impl App {
             return;
         }
         if let Some(thread_id) = thread_id
-            && let ServerOperation::Mutation(ThreadMutation::Rename(params, _)) = operation
+            && let ServerOperation::Mutation(ThreadMutation::Rename(params)) = operation
             && let SubmissionFailure::Rejected(error) = failure
             && self.confirm_thread_name_conflict(
                 error,
@@ -609,7 +608,7 @@ impl App {
             ),
         };
         if let Some(thread_id) = thread_id
-            && let ServerOperation::Mutation(ThreadMutation::Rename(params, _)) = operation
+            && let ServerOperation::Mutation(ThreadMutation::Rename(params)) = operation
             && self.agents_overview.rendered_full_screen
         {
             if let Ok(mut state) = self.agents_overview.view_state.lock() {

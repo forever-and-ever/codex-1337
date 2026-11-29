@@ -1325,7 +1325,9 @@ async fn interrupted_merged_message_history_encodes_mentions_once() {
 #[tokio::test]
 async fn slash_rename_prefills_existing_thread_name() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.thread_name = Some("Current project title".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved(
+        "Current project title".to_string(),
+    ));
 
     chat.dispatch_command(SlashCommand::Rename);
 
@@ -1345,7 +1347,9 @@ async fn slash_rename_requests_and_prefills_an_editable_title_suggestion() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
-    chat.thread_name = Some("Current project title".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved(
+        "Current project title".to_string(),
+    ));
 
     chat.dispatch_command(SlashCommand::Rename);
 
@@ -1367,7 +1371,7 @@ async fn slash_rename_requests_and_prefills_an_editable_title_suggestion() {
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("slash_rename_suggestion_prefilled", popup);
-    assert_eq!(chat.thread_name.as_deref(), Some("Current project title"));
+    assert_eq!(chat.thread_display_name(), Some("Current project title"));
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -1919,7 +1923,7 @@ async fn slash_copy_picker_copies_status_fields_and_preserves_source_after_copyi
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let session_id = "00000000-0000-0000-0000-000000000123";
     chat.thread_id = Some(ThreadId::from_string(session_id).expect("valid thread ID"));
-    chat.thread_name = Some("Clipboard example".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Clipboard example".to_string()));
     chat.config.cwd = test_path_buf("/workspace").abs();
     let directory = chat.config.cwd.display().to_string();
     chat.dispatch_command(SlashCommand::Status);
@@ -1927,7 +1931,7 @@ async fn slash_copy_picker_copies_status_fields_and_preserves_source_after_copyi
 
     // The picker must copy the status that was displayed, not newer widget settings.
     chat.config.cwd = test_path_buf("/another-workspace").abs();
-    chat.thread_name = Some("New name".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("New name".to_string()));
     chat.dispatch_command(SlashCommand::Copy);
     assert_chatwidget_snapshot!(
         "slash_copy_picker_status_fields",
@@ -1972,7 +1976,7 @@ async fn slash_copy_status_omits_missing_fields_and_copies_full_directory() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.4")).await;
     chat.config.cwd = test_path_buf(&format!("/workspace/{}", "nested/".repeat(/*n*/ 20))).abs();
     let directory = chat.config.cwd.display().to_string();
-    chat.thread_name = Some(String::new());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved(String::new()));
     chat.dispatch_command(SlashCommand::Status);
     drain_insert_history(&mut rx);
 
@@ -3344,7 +3348,7 @@ async fn slash_cd_changes_current_session_after_replay_and_defaults_to_home() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
-    chat.thread_name = Some("Completed task".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Completed task".to_string()));
     chat.forked_from = Some(ThreadId::new());
     let (status, duration, error) = (AppServerTurnStatus::Completed, None, None);
     let turn = app_server_turn("turn-1", status, duration, error);

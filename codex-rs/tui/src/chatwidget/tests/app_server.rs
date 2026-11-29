@@ -2360,7 +2360,7 @@ async fn live_app_server_invalid_thread_name_update_is_ignored() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
-    chat.thread_name = Some("original name".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("original name".to_string()));
 
     chat.handle_server_notification(
         ServerNotification::ThreadNameUpdated(
@@ -2373,7 +2373,7 @@ async fn live_app_server_invalid_thread_name_update_is_ignored() {
     );
 
     assert_eq!(chat.thread_id, Some(thread_id));
-    assert_eq!(chat.thread_name, Some("original name".to_string()));
+    assert_eq!(chat.thread_name(), Some("original name".to_string()));
 }
 
 #[tokio::test]
@@ -2395,7 +2395,7 @@ async fn live_app_server_manual_thread_name_updates_status_surfaces() {
         /*replay_kind*/ None,
     );
 
-    assert_eq!(chat.thread_name, Some("review-fix".to_string()));
+    assert_eq!(chat.thread_name(), Some("review-fix".to_string()));
     let cells = drain_insert_history(&mut rx);
     let transcript = cells
         .iter()

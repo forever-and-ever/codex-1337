@@ -525,7 +525,7 @@ impl ChatWidget {
             return;
         }
         let tx = self.app_event_tx.clone();
-        let existing_name = self.thread_name.as_deref().filter(|name| !name.is_empty());
+        let existing_name = self.thread_display_name().filter(|name| !name.is_empty());
         let title = if existing_name.is_some() {
             "Rename thread"
         } else {

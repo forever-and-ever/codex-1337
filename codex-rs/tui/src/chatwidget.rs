@@ -542,6 +542,11 @@ pub(crate) enum ExternalEditorState {
     Active,
 }
 
+enum ThreadDisplayName {
+    Saved(String),
+    Preview(String),
+}
+
 /// Maintains the per-session UI state and interaction state machines for the chat screen.
 ///
 /// `ChatWidget` owns the state derived from the protocol event stream (history cells, streaming
@@ -690,7 +695,7 @@ pub(crate) struct ChatWidget {
     active_hook_cell: Option<HookCell>,
     thread_id: Option<ThreadId>,
     pub(crate) session_draft: Option<SessionDraft>,
-    thread_name: Option<String>,
+    thread_display_name: Option<ThreadDisplayName>,
     thread_rename_block_message: Option<String>,
     active_side_conversation: bool,
     blocks_direct_input: bool,
@@ -1899,7 +1904,16 @@ impl ChatWidget {
     }
 
     pub(crate) fn thread_name(&self) -> Option<String> {
-        self.thread_name.clone()
+        match self.thread_display_name.as_ref()? {
+            ThreadDisplayName::Saved(name) => Some(name.clone()),
+            ThreadDisplayName::Preview(_) => None,
+        }
+    }
+
+    pub(crate) fn thread_display_name(&self) -> Option<&str> {
+        match self.thread_display_name.as_ref()? {
+            ThreadDisplayName::Saved(name) | ThreadDisplayName::Preview(name) => Some(name),
+        }
     }
 
     /// Returns the current thread's precomputed rollout path.

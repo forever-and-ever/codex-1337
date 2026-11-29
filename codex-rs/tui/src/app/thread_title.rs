@@ -1,19 +1,19 @@
-//! Structured-output schema and normalization for generated TUI thread titles.
-//!
-//! The first message supplies a provisional title and a fallback for unnamed threads.
-//! Persisted names take precedence. Manual renames cancel pending generation; canceled
-//! events cannot affect newer requests.
+//! Background title suggestions for the editable rename prompt.
 
 use super::App;
 use super::thread_events::ThreadBufferedEvent;
 use crate::app_event::AppEvent;
-use crate::app_event::ThreadTitleDestination;
 use crate::app_server_session::AppServerSession;
 use crate::temporary_structured_request::TemporaryStructuredThreadOptions;
 use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::run_temporary_structured_turn;
 use crate::temporary_structured_request::start_temporary_thread;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
+use codex_app_server_client::thread_title::THREAD_TITLE_MODEL;
+use codex_app_server_client::thread_title::THREAD_TITLE_PROMPT_MAX_BYTES;
+use codex_app_server_client::thread_title::extract_prompt_request_with_offset;
+use codex_app_server_client::thread_title::recent_conversation_thread_title_prompt;
+use codex_app_server_client::thread_title::thread_title_output_schema;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
@@ -21,54 +21,33 @@ use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::openai_models::ReasoningEffort;
-use pulldown_cmark::Event;
-use pulldown_cmark::Parser;
-use pulldown_cmark::TagEnd;
-use serde::Deserialize;
-use serde_json::Value;
-use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
-pub(super) const THREAD_TITLE_MAX_CHARS: usize = 36;
-const THREAD_TITLE_MODEL: &str = "gpt-5.6-luna";
-pub(super) const THREAD_TITLE_PROMPT_MAX_BYTES: usize = 960;
 const THREAD_TITLE_RECENT_MESSAGES: usize = 8;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GeneratedThreadTitle {
-    title: String,
-}
-
 impl App {
-    pub(super) fn finish_thread_title_generation(
-        &mut self,
-        thread_id: ThreadId,
-        destination: ThreadTitleDestination,
-    ) {
-        self.pending_thread_titles.remove(&(thread_id, destination));
+    /// A saved name makes pending suggestions for that thread obsolete.
+    pub(super) fn cancel_thread_name_suggestions(&mut self, thread_id: ThreadId) {
+        self.pending_thread_name_suggestions
+            .retain(|(id, _), cancellation| {
+                if *id == thread_id {
+                    cancellation.cancel();
+                    false
+                } else {
+                    true
+                }
+            });
     }
 
-    /// A saved manual name supersedes any pending title generation for that thread.
-    pub(super) fn cancel_thread_title_generation(&mut self, thread_id: ThreadId) {
-        self.pending_thread_titles.retain(|(id, _), cancellation| {
-            if *id == thread_id {
-                cancellation.cancel();
-                false
-            } else {
-                true
-            }
-        });
-    }
-
-    /// Generate a title without blocking the UI loop.
-    pub(super) fn generate_thread_title(
+    /// Start the suggestion without blocking the UI loop.
+    fn generate_thread_name_suggestion(
         &mut self,
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
-        destination: ThreadTitleDestination,
-        source_text: &str,
+        request_id: Uuid,
+        conversation: &str,
     ) {
         let model = if self.chat_widget.config_ref().model_provider_id == "openai"
             && self.chat_widget.has_chatgpt_account()
@@ -92,27 +71,14 @@ impl App {
         };
         let provider_id = provider_id.to_owned();
         let model = model.to_owned();
-        let std::collections::hash_map::Entry::Vacant(entry) =
-            self.pending_thread_titles.entry((thread_id, destination))
+        let std::collections::hash_map::Entry::Vacant(entry) = self
+            .pending_thread_name_suggestions
+            .entry((thread_id, request_id))
         else {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let (prompt, fallback_title) = match destination {
-            ThreadTitleDestination::Automatic => {
-                let fallback = fallback_thread_title(source_text);
-                if self.chat_widget.thread_id() == Some(thread_id)
-                    && let Some(title) = &fallback
-                {
-                    self.chat_widget
-                        .display_thread_name(thread_id, title.clone());
-                }
-                (thread_title_prompt(source_text), fallback)
-            }
-            ThreadTitleDestination::RenameSuggestion { .. } => {
-                (recent_conversation_thread_title_prompt(source_text), None)
-            }
-        };
+        let prompt = recent_conversation_thread_title_prompt(conversation);
         let request_handle = app_server.request_handle();
         let effort = (model == THREAD_TITLE_MODEL).then_some(ReasoningEffort::Low);
         let event_sender = self.app_event_tx.clone();
@@ -134,27 +100,24 @@ impl App {
                 .map(|thread| thread.thread.id)
                 .map_err(|error| error.to_string());
 
-            event_sender.send(AppEvent::ThreadTitleStarted {
+            event_sender.send(AppEvent::ThreadNameSuggestionStarted {
                 cancellation,
                 thread_id,
-                destination,
+                request_id,
                 prompt,
-                fallback_title,
                 effort,
                 result,
             });
         });
     }
 
-    /// Register a started hidden thread and generate its structured title.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn on_thread_title_started(
+    /// Run the structured suggestion on the hidden thread.
+    pub(super) fn on_thread_name_suggestion_started(
         &mut self,
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
-        destination: ThreadTitleDestination,
+        request_id: Uuid,
         prompt: String,
-        fallback_title: Option<String>,
         effort: Option<ReasoningEffort>,
         result: Result<String, String>,
         cancellation: CancellationToken,
@@ -168,23 +131,16 @@ impl App {
             }
             return;
         }
-        let save_name = (destination == ThreadTitleDestination::Automatic)
-            .then(|| app_server.automatic_thread_name_writer(thread_id));
         let temporary_thread_id = match result
             .and_then(|id| ThreadId::from_string(&id).map_err(|error| error.to_string()))
         {
             Ok(id) => id,
             Err(error) => {
                 tracing::debug!(%error, "failed to start title-generation thread");
-                self.finish_thread_title_generation(thread_id, destination);
-                if let (Some(writer), Some(title)) = (save_name, fallback_title) {
-                    tokio::spawn(async move { writer.save(title, &cancellation).await });
-                }
-                if let ThreadTitleDestination::RenameSuggestion { request_id } = destination {
-                    self.chat_widget.apply_thread_name_suggestion(
-                        thread_id, request_id, /*suggestion*/ None,
-                    );
-                }
+                self.pending_thread_name_suggestions
+                    .remove(&(thread_id, request_id));
+                self.chat_widget
+                    .apply_thread_name_suggestion(thread_id, request_id, /*suggestion*/ None);
                 return;
             }
         };
@@ -210,20 +166,11 @@ impl App {
             .await
             .map_err(|error| error.to_string());
 
-            if let Some(save_name) = save_name
-                && let Some(title) = result
-                    .as_deref()
-                    .ok()
-                    .and_then(parse_thread_title)
-                    .or(fallback_title)
-            {
-                save_name.save(title, &cancellation).await;
-            }
-            event_sender.send(AppEvent::GeneratedThreadTitle {
+            event_sender.send(AppEvent::ThreadNameSuggestionFinished {
                 cancellation,
                 thread_id,
-                temporary_thread_id: Some(temporary_thread_id),
-                destination,
+                temporary_thread_id,
+                request_id,
                 result,
             });
         });
@@ -234,7 +181,7 @@ impl App {
         &mut self,
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
-        request_id: uuid::Uuid,
+        request_id: Uuid,
     ) {
         if self.chat_widget.thread_id() != Some(thread_id) {
             return;
@@ -277,99 +224,8 @@ impl App {
             return;
         };
 
-        self.generate_thread_title(
-            app_server,
-            thread_id,
-            ThreadTitleDestination::RenameSuggestion { request_id },
-            &conversation,
-        );
+        self.generate_thread_name_suggestion(app_server, thread_id, request_id, &conversation);
     }
-}
-
-/// Constrain generated metadata to one nonempty title within the display limit.
-pub(super) fn thread_title_output_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "title": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": THREAD_TITLE_MAX_CHARS,
-            },
-        },
-        "required": ["title"],
-        "additionalProperties": false,
-    })
-}
-
-fn thread_title_instructions() -> String {
-    format!(
-        "Generate a concise, single-line task title of at most \
-  {THREAD_TITLE_MAX_CHARS} characters and under five words where possible. \
-  Start with an imperative verb. Capitalize only the first word unless the \
-  user's language, proper nouns, acronyms, or code terms require otherwise. \
-  Preserve ticket references exactly. Write in the user's language. \
-  Do not use quotes, markdown, or trailing punctuation. \
-  Do not answer the request."
-    )
-}
-
-/// Desktop shows a single line from the first message until a generated title is available.
-fn fallback_thread_title(message: &str) -> Option<String> {
-    const MAX_CHARS: usize = 60;
-    const INPUT_CHAR_LIMIT: usize = 2_000;
-    let excerpt: String = message.trim().chars().take(INPUT_CHAR_LIMIT).collect();
-    let mut text = String::new();
-    for event in Parser::new(&excerpt) {
-        match event {
-            Event::Text(value) | Event::Code(value) => text.push_str(&value),
-            Event::SoftBreak
-            | Event::HardBreak
-            | Event::Rule
-            | Event::End(
-                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::CodeBlock,
-            ) => text.push(' '),
-            _ => {}
-        }
-    }
-    let mut title = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = title.char_indices().skip(MAX_CHARS - 1);
-    if let Some((end, _)) = chars.next()
-        && chars.next().is_some()
-    {
-        title.truncate(title[..end].trim_end().len());
-        title.push('…');
-    }
-    (!title.is_empty()).then_some(title)
-}
-
-/// Build a bounded title request without truncating a Unicode character.
-pub(super) fn thread_title_prompt(user_message: &str) -> String {
-    let instructions = thread_title_instructions();
-    let prefix = format!("{instructions}\n\nUser prompt:\n");
-    let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES.saturating_sub(prefix.len());
-    let user_message = user_message
-        .trim()
-        .char_indices()
-        .take_while(|(index, character)| index + character.len_utf8() <= remaining_bytes)
-        .map(|(_, character)| character)
-        .collect::<String>();
-
-    format!("{prefix}{user_message}")
-}
-
-pub(super) fn user_message_text(content: &[UserInput]) -> Option<String> {
-    let text = content
-        .iter()
-        .filter_map(|item| match item {
-            UserInput::Text { text, .. } => {
-                Some(crate::prompt_request::extract_prompt_request_with_offset(text).0)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!text.trim().is_empty()).then_some(text)
 }
 
 /// Format recent substantive messages chronologically without trusting their markup.
@@ -387,7 +243,7 @@ where
                     .iter()
                     .filter_map(|input| match input {
                         UserInput::Text { text, .. } => {
-                            Some(crate::prompt_request::extract_prompt_request_with_offset(text).0)
+                            Some(extract_prompt_request_with_offset(text).0)
                         }
                         _ => None,
                     })
@@ -457,52 +313,6 @@ where
         "<conversation>\n{}\n</conversation>",
         messages.join("\n")
     ))
-}
-
-/// Bound the entire suggestion prompt while preserving complete Unicode characters.
-pub(super) fn recent_conversation_thread_title_prompt(conversation: &str) -> String {
-    let instructions = thread_title_instructions();
-    let prefix = format!(
-        "{instructions}\n\
-Prioritize the current task and latest substantive user request.\n\n\
-Recent conversation messages:\n"
-    );
-    let conversation = conversation.trim();
-    let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES.saturating_sub(prefix.len());
-    let mut start = conversation.len().saturating_sub(remaining_bytes);
-    while !conversation.is_char_boundary(start) {
-        start += 1;
-    }
-    let conversation = &conversation[start..];
-
-    format!("{prefix}{conversation}")
-}
-
-/// Normalize a generated title and truncate it without splitting Unicode characters.
-pub(super) fn parse_thread_title(response: &str) -> Option<String> {
-    if !response.trim_start().starts_with('{') {
-        return None;
-    }
-
-    let title = serde_json::from_str::<GeneratedThreadTitle>(response)
-        .ok()?
-        .title;
-
-    let normalized = title
-        .trim()
-        .trim_matches(|character| matches!(character, '"' | '\'' | '`' | '“' | '”' | '‘' | '’'))
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_end_matches(['.', '?', '!'])
-        .trim_end()
-        .to_string();
-
-    if normalized.is_empty() {
-        return None;
-    }
-
-    Some(normalized.chars().take(THREAD_TITLE_MAX_CHARS).collect())
 }
 
 #[cfg(test)]

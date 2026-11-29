@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use codex_app_server_client::TypedRequestError;
+use codex_app_server_client::thread_title::extract_prompt_request_with_offset;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_protocol::ThreadId;
@@ -227,8 +228,7 @@ fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, 
     let mut markdown = String::from("# Codex conversation\n");
     for cell in cells {
         let lines = if let Some(user) = cell.as_any().downcast_ref::<UserHistoryCell>() {
-            let (message, _) =
-                crate::prompt_request::extract_prompt_request_with_offset(&user.message);
+            let (message, _) = extract_prompt_request_with_offset(&user.message);
             let message = crate::history_cell::sanitize_user_text(message.into());
             let mut lines = raw_lines_from_source(&message);
             let image_count = user.local_image_paths.len() + user.remote_image_urls.len();

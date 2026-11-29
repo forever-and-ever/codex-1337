@@ -250,7 +250,9 @@ async fn voice_meters_preserve_silence_and_restart_sampling_after_reset() {
 async fn voice_footer_renders_the_main_conversation_states() {
     let (mut chat, _sender, _events, _ops) = make_chatwidget_manual_with_sender().await;
     activate_voice(&mut chat);
-    chat.thread_name = Some("status line stays visible".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved(
+        "status line stays visible".to_string(),
+    ));
     chat.local_settings.tui.status_line = Some(vec!["thread-title".to_string()]);
     chat.refresh_status_surfaces();
     let mut states = Vec::new();
@@ -514,7 +516,7 @@ async fn stopping_voice_clears_recording_title_without_restoring_cleared_titles(
     for (thread_title, clear_title) in [(true, false), (false, false), (true, true)] {
         let (mut chat, _sender, _events, _ops) = make_chatwidget_manual_with_sender().await;
         chat.local_settings.tui.animations = false;
-        chat.thread_name = Some("voice session".to_string());
+        chat.thread_display_name = Some(ThreadDisplayName::Saved("voice session".to_string()));
         let mut items = vec!["activity".to_string()];
         if thread_title {
             items.push("thread-title".to_string());

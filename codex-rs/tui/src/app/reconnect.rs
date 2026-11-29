@@ -551,7 +551,7 @@ impl App {
         self.pending_plugin_enabled_writes.clear();
         self.pending_hook_enabled_writes.clear();
         self.temporary_structured_requests.clear();
-        for (_, cancellation) in self.pending_thread_titles.drain() {
+        for (_, cancellation) in self.pending_thread_name_suggestions.drain() {
             cancellation.cancel();
         }
         self.agents_overview.dispatched_requests.clear();

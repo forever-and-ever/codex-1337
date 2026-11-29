@@ -134,7 +134,16 @@ impl ChatWidget {
         self.turn_lifecycle.has_turn_history = has_turn_history;
         self.safety_recourse = None;
         self.clear_safety_buffering();
-        self.thread_name = session.thread_name.clone();
+        if let Some(name) = &session.thread_name {
+            self.thread_display_name = Some(ThreadDisplayName::Saved(name.clone()));
+        } else if previous_thread_id != self.thread_id
+            || !matches!(
+                self.thread_display_name,
+                Some(ThreadDisplayName::Preview(_))
+            )
+        {
+            self.thread_display_name = None;
+        }
         self.current_goal_status_indicator = None;
         self.current_goal_status = None;
         self.update_collaboration_mode_indicator();
@@ -448,18 +457,24 @@ impl ChatWidget {
         )));
     }
 
-    /// Show a provisional or manually chosen name before its server notification arrives.
-    pub(crate) fn display_thread_name(&mut self, thread_id: ThreadId, name: String) {
-        if self.thread_id == Some(thread_id) {
-            self.thread_name = Some(name);
-            self.refresh_status_surfaces();
-            self.request_redraw();
+    /// Display an excerpt until the server publishes a name.
+    pub(crate) fn display_thread_name_preview(&mut self, thread_id: ThreadId, title: String) {
+        if self.thread_id == Some(thread_id) && self.thread_display_name.is_none() {
+            self.set_thread_display_name(Some(ThreadDisplayName::Preview(title)));
         }
+    }
+
+    fn set_thread_display_name(&mut self, name: Option<ThreadDisplayName>) {
+        self.thread_display_name = name;
+        self.refresh_status_surfaces();
+        self.request_redraw();
     }
 
     /// Update the name after a confirmed manual rename, before its notification is shown.
     pub(crate) fn expect_manual_thread_name(&mut self, thread_id: ThreadId, name: String) {
-        self.display_thread_name(thread_id, name);
+        if self.thread_id == Some(thread_id) {
+            self.set_thread_display_name(Some(ThreadDisplayName::Saved(name)));
+        }
     }
 
     /// Update name metadata silently, including late and replayed notifications.
@@ -469,9 +484,7 @@ impl ChatWidget {
         thread_name: Option<String>,
     ) {
         if self.thread_id == Some(thread_id) {
-            self.thread_name = thread_name;
-            self.refresh_status_surfaces();
-            self.request_redraw();
+            self.set_thread_display_name(thread_name.map(ThreadDisplayName::Saved));
             self.maybe_send_next_queued_input();
         }
     }

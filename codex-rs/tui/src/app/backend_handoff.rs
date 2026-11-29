@@ -422,7 +422,7 @@ impl App {
         self.account_ui = AccountUi::default();
         self.retained_analytics = None;
         self.skill_load_warnings.clear();
-        for (_, cancellation) in self.pending_thread_titles.drain() {
+        for (_, cancellation) in self.pending_thread_name_suggestions.drain() {
             cancellation.cancel();
         }
     }

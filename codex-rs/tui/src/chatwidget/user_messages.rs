@@ -5,7 +5,7 @@
 //! merge/remap behavior, display projection, and the small compare key used to
 //! suppress duplicate rows for pending steers.
 
-use crate::prompt_request::extract_prompt_request_with_offset;
+use codex_app_server_client::thread_title::extract_prompt_request_with_offset;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ops::Deref;

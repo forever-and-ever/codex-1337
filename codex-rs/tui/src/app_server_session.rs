@@ -13,8 +13,6 @@ pub(crate) mod fs;
 mod history;
 pub(crate) mod history_job;
 mod models;
-mod title_requests;
-pub(crate) use title_requests::ManualThreadName;
 pub(crate) mod provider_selection;
 #[cfg(test)]
 #[path = "app_server_session/provider_selection_tests.rs"]
@@ -387,7 +385,6 @@ pub(crate) struct AppServerSession {
     request_handle: AppServerRequestHandle,
     request_id_namespace: Option<Uuid>,
     next_request_id: i64,
-    automatic_name_writes: std::sync::Mutex<HashMap<ThreadId, Arc<title_requests::NameGate>>>,
     /// The newest docked replay refresh on this connection.
     pub(crate) pending_side_skills_refresh: Option<Uuid>,
     history_pagination: HashMap<ThreadId, history::ThreadHistoryPagination>,
@@ -559,7 +556,6 @@ impl AppServerSession {
             request_handle,
             request_id_namespace: None,
             next_request_id: 1,
-            automatic_name_writes: std::sync::Mutex::new(HashMap::new()),
             pending_side_skills_refresh: None,
             attachment_subscribed: None,
             history_pagination: HashMap::new(),
@@ -1129,6 +1125,28 @@ impl AppServerSession {
         Ok(thread)
     }
 
+    #[cfg(test)]
+    pub(crate) async fn thread_set_name(
+        &mut self,
+        thread_id: ThreadId,
+        name: String,
+    ) -> Result<()> {
+        let request_id = self.next_request_id();
+        let _: codex_app_server_protocol::ThreadSetNameResponse = self
+            .request_handle
+            .request_typed(ClientRequest::ThreadSetName {
+                request_id,
+                params: codex_app_server_protocol::ThreadSetNameParams {
+                    thread_id: thread_id.to_string(),
+                    name,
+                    naming_mode: Some(codex_app_server_protocol::ThreadNameMode::Explicit),
+                    conflict_thread_ids: None,
+                },
+            })
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn thread_archive(&mut self, thread_id: ThreadId) -> Result<()> {
         let request_id = self.next_request_id();
         let _: ThreadArchiveResponse = self
@@ -1648,6 +1666,7 @@ fn thread_start_params_with_reviewer(
         permissions,
         config: config_request_overrides_from_config(config, thread_params_mode),
         ephemeral: Some(config.ephemeral),
+        auto_title: !config.ephemeral,
         history_mode: (!config.ephemeral).then_some(ThreadHistoryMode::Paginated),
         session_start_source,
         thread_source: Some(ThreadSource::User),

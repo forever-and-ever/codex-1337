@@ -1164,7 +1164,7 @@ impl ChatWidget {
         fallback: Option<ThreadId>,
         max_chars: Option<usize>,
     ) -> Option<String> {
-        let name = self.thread_name.as_deref().and_then(normalize_thread_name);
+        let name = self.thread_display_name().and_then(normalize_thread_name);
         let label = name.or_else(|| fallback.map(|id| id.to_string()))?;
         Some(match max_chars {
             Some(limit) => Self::truncate_terminal_title_part(label, limit),

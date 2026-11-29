@@ -167,10 +167,6 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
             while !child_finished || !app.server_operations.is_empty() {
                 tokio::select! {
                     Some(event) = events.recv() => {
-                        assert!(!matches!(
-                            &event,
-                            AppEvent::ThreadTitleStarted { .. } | AppEvent::GeneratedThreadTitle { .. }
-                        ));
                         boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
                     }
                     Some(completion) = app.server_operations.control_rx.recv() => {
@@ -201,7 +197,6 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
             panic!("expected one saved side chat")
         };
         assert_eq!(side_chat_label(child), Some(label));
-        assert!(app.pending_thread_titles.is_empty());
         assert_eq!(direct_turn.requests().len(), 1, "no auxiliary title turn");
         let child_id = child.id;
         let fork = server

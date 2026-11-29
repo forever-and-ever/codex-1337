@@ -216,7 +216,7 @@ impl ChatWidget {
             active_hook_cell: None,
             thread_id: None,
             session_draft: None,
-            thread_name: None,
+            thread_display_name: None,
             thread_rename_block_message: None,
             active_side_conversation: false,
             blocks_direct_input: false,

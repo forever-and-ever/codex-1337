@@ -15,7 +15,7 @@ async fn thread_color_preview_matches_footer() {
         || {
             let id = ThreadId::from_u128(/*value*/ 42);
             chat.thread_id = Some(id);
-            chat.thread_name = Some("Named task".into());
+            chat.thread_display_name = Some(ThreadDisplayName::Saved("Named task".into()));
             let items = [StatusLineItem::ThreadName, StatusLineItem::ThreadTitle];
             let mut snapshot = Vec::new();
             let preview = chat.status_surface_preview_data();
@@ -130,7 +130,7 @@ async fn status_surface_preview_lines_live_only_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     cache_project_root(&mut chat, "preview-live-root");
     chat.status_line_branch = Some("feature/live-preview-branch".to_string());
-    chat.thread_name = Some("Live preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Live preview thread".to_string()));
     chat.transcript.last_plan_progress = Some((2, 5));
 
     let snapshot = combined_preview_snapshot(
@@ -156,7 +156,7 @@ async fn status_line_setup_popup_live_only_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     cache_project_root(&mut chat, "preview-live-root");
     chat.status_line_branch = Some("feature/live-preview-branch".to_string());
-    chat.thread_name = Some("Live preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Live preview thread".to_string()));
     chat.local_settings.tui.status_line = Some(vec![
         "project-name".to_string(),
         "git-branch".to_string(),
@@ -248,7 +248,7 @@ async fn status_line_setup_popup_workspace_headline_snapshot() {
 async fn status_surface_preview_lines_mixed_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.status_line_branch = Some("feature/mixed-preview".to_string());
-    chat.thread_name = Some("Mixed preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Mixed preview thread".to_string()));
 
     let snapshot = combined_preview_snapshot(
         &mut chat,
@@ -452,7 +452,7 @@ async fn status_line_setup_popup_mixed_snapshot() {
     chat.set_test_chatgpt_account(true);
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
     chat.status_line_branch = Some("feature/mixed-preview".to_string());
-    chat.thread_name = Some("Mixed preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Mixed preview thread".to_string()));
     chat.set_daybreak_enabled(/*enabled*/ true);
     chat.local_settings.tui.status_line = Some(vec![
         "project-name".to_string(),
@@ -472,7 +472,7 @@ async fn terminal_title_setup_popup_live_only_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     cache_project_root(&mut chat, "preview-live-root");
     chat.status_line_branch = Some("feature/live-preview-branch".to_string());
-    chat.thread_name = Some("Live preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Live preview thread".to_string()));
     chat.transcript.last_plan_progress = Some((2, 5));
     chat.local_settings.tui.terminal_title = Some(vec![
         "project-name".to_string(),
@@ -507,7 +507,7 @@ async fn terminal_title_setup_popup_mixed_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_test_chatgpt_account(true);
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
-    chat.thread_name = Some("Mixed preview thread".to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved("Mixed preview thread".to_string()));
     chat.set_daybreak_enabled(/*enabled*/ true);
     chat.local_settings.tui.terminal_title = Some(vec![
         "project-name".to_string(),
@@ -580,7 +580,7 @@ async fn terminal_title_preview_uses_title_truncation_for_live_values() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let long_thread = "This thread title is intentionally much longer than forty-eight characters";
     let long_branch = "feature/this-branch-name-is-intentionally-longer-than-thirty-two";
-    chat.thread_name = Some(long_thread.to_string());
+    chat.thread_display_name = Some(ThreadDisplayName::Saved(long_thread.to_string()));
     chat.status_line_branch = Some(long_branch.to_string());
 
     let preview = title_preview_line(

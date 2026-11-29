@@ -209,7 +209,6 @@ mod oss_selection;
 mod pager_overlay;
 mod projectless;
 mod prompt_order;
-mod prompt_request;
 mod render;
 mod resize_reflow_cap;
 mod resume_permissions;
