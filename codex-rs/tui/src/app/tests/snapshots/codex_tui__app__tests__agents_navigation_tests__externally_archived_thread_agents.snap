@@ -25,4 +25,4 @@ expression: "render_bottom_popup(&app.chat_widget, 96)"
                                                       │
                                                       │
                                                       │
-  ? all shortcuts  esc back  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new

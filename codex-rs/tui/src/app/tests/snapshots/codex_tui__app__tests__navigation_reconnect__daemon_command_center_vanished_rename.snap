@@ -23,6 +23,6 @@ expression: "render_bottom_popup(&app.chat_widget, 100)"
                                                           │
                                                           │
                                                           │
-  ? all shortcuts  esc back  enter/→/⌃l open  ↑/⌃p/⌃k/k/↓/⌃j/j move  pgup/⌃b/pgdn page
-  home/end first/last  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new  f fork
-  ⌃r rename  p pin/unpin  ⌃a/⌃e archive  ⌃w hide  del delete
+                                                          │
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  ⌃r rename  p pin/unpin
+  ⌃a/⌃e archive  ⌃w hide  del delete

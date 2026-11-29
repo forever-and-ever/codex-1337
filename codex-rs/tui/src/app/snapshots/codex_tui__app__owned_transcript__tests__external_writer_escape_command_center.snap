@@ -25,4 +25,4 @@ expression: "crate::chatwidget::tests::helpers::normalize_agent_center_snapshot(
                                                       │
                                                       │
                                                       │
-  ? all shortcuts  esc back  tab/⇧tab filter  ⌃f search  ⌃s group  ⌃c quit  ⌃o resume  ⌃n new
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new
