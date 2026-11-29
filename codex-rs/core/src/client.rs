@@ -37,6 +37,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 mod response_delivery;
+mod title_generation;
 #[path = "client_tool_metadata.rs"]
 mod tool_metadata;
 
