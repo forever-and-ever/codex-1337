@@ -154,7 +154,10 @@ impl App {
             })
         });
         let local_settings = self.local_settings.reloaded(&config);
-        startup_draft.apply_settings(&local_settings, config.cwd.as_path());
+        startup_draft.apply_settings(
+            &local_settings,
+            remote_cwd.as_deref().unwrap_or(config.cwd.as_path()),
+        );
         let result = StartupDraftPump::run_with_optional_draft(
             Some(&mut *startup_draft),
             tui,

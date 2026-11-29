@@ -1052,7 +1052,7 @@ async fn unattended_modals_survive_unfinished_terminal_input() -> Result<()> {
         .await?;
     assert!(
         !std::iter::from_fn(|| app_event_rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::NewAgentsOverviewSession { .. })),
+            .any(|event| matches!(event, AppEvent::AgentsTaskDirectory(_))),
         "typeahead created a task in restored Overview"
     );
     app.handle_tui_event(
@@ -1063,8 +1063,8 @@ async fn unattended_modals_survive_unfinished_terminal_input() -> Result<()> {
     .await?;
     assert!(
         std::iter::from_fn(|| app_event_rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::NewAgentsOverviewSession { .. })),
-        "fresh Overview shortcut should create a task"
+            .any(|event| matches!(event, AppEvent::AgentsTaskDirectory(_))),
+        "fresh Overview shortcut should open the directory picker"
     );
     app_server.shutdown().await?;
     server.await??;

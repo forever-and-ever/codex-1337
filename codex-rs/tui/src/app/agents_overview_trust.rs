@@ -145,7 +145,11 @@ impl App {
             DashboardTrustStage::Directory { preparation, plan } => (preparation, plan),
             DashboardTrustStage::Initial(preparation) => {
                 let cwd = if self.app_server_target.uses_remote_workspace() {
-                    let Some(cwd) = server.remote_cwd_override() else {
+                    let Some(cwd) = preparation
+                        .remote_cwd
+                        .as_deref()
+                        .or_else(|| server.remote_cwd_override())
+                    else {
                         return Box::pin(self.finish_dashboard_session_config(
                             tui,
                             server,

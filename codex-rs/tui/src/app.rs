@@ -204,6 +204,7 @@ pub(crate) mod agents_overview_discovery;
 mod agents_overview_threads;
 mod agents_overview_usage;
 mod agents_overview_view;
+pub(crate) mod agents_task_directory;
 mod code_mode;
 pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod accounts;

@@ -3349,7 +3349,7 @@ async fn overview_grouping_persists_across_config_reloads() -> Result<()> {
 }
 
 #[tokio::test]
-async fn command_center_new_actions_use_selection_and_leave_metadata_text_alone() {
+async fn command_center_new_opens_directory_picker_and_leaves_metadata_text_alone() {
     let mut app = make_test_app().await;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     app.app_event_tx = AppEventSender::new(tx);
@@ -3375,9 +3375,11 @@ async fn command_center_new_actions_use_selection_and_leave_metadata_text_alone(
     assert!(rx.try_recv().is_err());
     for _ in 0..3 {
         view.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
-        assert!(
-            matches!(rx.try_recv(), Ok(AppEvent::NewAgentsOverviewSession { cwd: Some(cwd) }) if cwd.as_path() == target.cwd.as_path())
-        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(AppEvent::AgentsTaskDirectory(crate::app::agents_task_directory::TaskDirectoryRequest::Open(backend)))
+                if backend == app.agents_overview_owner()
+        ));
         view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
         assert!(matches!(
             rx.try_recv(),
@@ -3397,7 +3399,8 @@ async fn command_center_new_actions_use_selection_and_leave_metadata_text_alone(
     empty.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
     assert!(matches!(
         rx.try_recv(),
-        Ok(AppEvent::NewAgentsOverviewSession { cwd: None })
+        Ok(AppEvent::AgentsTaskDirectory(crate::app::agents_task_directory::TaskDirectoryRequest::Open(backend)))
+            if backend == app.agents_overview_owner()
     ));
 }
 

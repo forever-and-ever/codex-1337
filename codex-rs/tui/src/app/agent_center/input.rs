@@ -3,6 +3,7 @@
 use super::commands::Command;
 use super::commands::Mode;
 use super::*;
+use crate::app::agents_task_directory::TaskDirectoryRequest;
 use crossterm::event::KeyEventKind;
 
 impl AgentsOverviewView {
@@ -184,12 +185,11 @@ impl AgentsOverviewView {
                     .send(AppEvent::PersistAgentsOverviewGrouping(state.grouping));
             }
             New => {
-                let cwd = self
-                    .rows
-                    .get(self.selected)
-                    .filter(|_| indices.contains(&self.selected))
-                    .and_then(|row| row.thread.cwd.to_inferred_abs_path());
-                self.send_command(AgentsOverviewCommand::New(cwd));
+                if let Some(backend) = self.active_backend {
+                    self.app_event_tx.send(AppEvent::AgentsTaskDirectory(
+                        TaskDirectoryRequest::Open(backend),
+                    ));
+                }
             }
             Resume => self.app_event_tx.send(AppEvent::OpenResumePicker),
             Fork => self.send_command(AgentsOverviewCommand::Fork(task().key.thread_id)),
