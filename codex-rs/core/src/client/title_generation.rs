@@ -278,7 +278,7 @@ async fn sample_chatgpt(
 
     let reasoning = if model.slug == THREAD_TITLE_MODEL {
         Some(Reasoning {
-            effort: Some(ReasoningEffort::Low.into()),
+            effort: Some(ReasoningEffort::Low),
             summary: None,
             context: None,
         })
@@ -318,7 +318,9 @@ async fn sample_chatgpt(
     }
     permit
         .run(async {
-            let stream = client.stream_request(request, options).await.ok()?;
+            let stream = Box::pin(client.stream_request(request, options))
+                .await
+                .ok()?;
             collect_title(stream).await
         })
         .await

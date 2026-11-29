@@ -35,6 +35,7 @@ use core_test_support::responses::sse_response;
 use core_test_support::skip_if_no_network;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tempfile::TempDir;
 use wiremock::Mock;
@@ -48,7 +49,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
     skip_if_no_network!(Ok(()));
     let chatgpt = MockServer::start().await;
     let openrouter = MockServer::start().await;
-    mock_server::run(&[&chatgpt, &openrouter], async {
+    mock_server::run(&[&chatgpt, &openrouter], Box::pin(async {
         let home = Arc::new(TempDir::new()?);
         // Distinct controllers model the daemon's managed conversation and personal login.
         let caller = NetworkPolicyController::default();
@@ -120,7 +121,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
             .mount(&openrouter)
             .await;
 
-        let mut config = test_config().await;
+        let mut config = Box::pin(test_config()).await;
         config.codex_home = AbsolutePathBuf::try_from(home.path().to_path_buf())?;
         config.cwd = config.codex_home.clone();
         config.application_network_policy = caller_policy;
@@ -161,7 +162,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
             /*attestation_provider*/ None,
             /*external_time_provider*/ None,
         );
-        let thread = manager.start_thread(StartThreadOptions::new(config)).await?.thread;
+        let thread = Box::pin(manager.start_thread(StartThreadOptions::new(config))).await?.thread;
         let text = "Fix the widget that emits duplicate rows";
         let title = thread.generate_automatic_title(text).await;
         anyhow::ensure!(title.as_deref() == Some("Fix the widget"), "wrong title: {title:?}");
@@ -195,7 +196,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
         );
 
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Restricted {
-            allowed_hosts: Default::default(),
+            allowed_hosts: BTreeSet::new(),
         }));
         assert_eq!(thread.generate_automatic_title(text).await, None);
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Unrestricted));
@@ -203,6 +204,6 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
         assert_eq!(thread.generate_automatic_title(text).await, None);
         thread.shutdown_and_wait().await?;
         Ok(())
-    })
+    }))
     .await
 }
