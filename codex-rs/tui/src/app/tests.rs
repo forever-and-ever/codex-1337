@@ -3924,7 +3924,25 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
         .await?;
     let config = app.config.clone();
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
-    let parent = server.start_thread(&config).await?.session.thread_id;
+    // Reconstruct an unnamed legacy parent. Ordinary new TUI chats now ask
+    // their server for a title as soon as the first user text is committed.
+    let request_id = server.next_request_id();
+    let legacy: codex_app_server_protocol::ThreadStartResponse = server
+        .request_handle()
+        .request_typed(codex_app_server_protocol::ClientRequest::ThreadStart {
+            request_id,
+            params: codex_app_server_protocol::ThreadStartParams {
+                auto_title: false,
+                ..crate::app_server_session::thread_start_params_from_config(
+                    &config,
+                    crate::app_server_session::ThreadParamsMode::Embedded,
+                    /*remote_cwd_override*/ None,
+                    /*session_start_source*/ None,
+                )
+            },
+        })
+        .await?;
+    let parent = ThreadId::from_string(&legacy.thread.id)?;
     side_chat_policy_tests::ask(&mut server, &model, parent, "Parent-only prompt").await?;
     // Deliberately omit the canonical policy checkpoint and boundary. The
     // production side-fork preparation always completes both before publication.
