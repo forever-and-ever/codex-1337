@@ -13785,6 +13785,13 @@ class ThreadStartParams(BaseModel):
             description="Override where approval requests are routed for review on this thread and subsequent turns.",
         ),
     ] = None
+    auto_title: Annotated[
+        bool | None,
+        Field(
+            alias="autoTitle",
+            description="Generate a name from the first committed user text on this new durable user thread. Omitted or false leaves naming to the client.",
+        ),
+    ] = None
     base_instructions: Annotated[str | None, Field(alias="baseInstructions")] = None
     config: dict[str, Any] | None = None
     cwd: str | None = None
