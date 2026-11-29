@@ -2476,6 +2476,7 @@ dependencies = [
  "openssl-sys",
  "predicates",
  "pretty_assertions",
+ "pulldown-cmark",
  "rand 0.9.3",
  "rcgen",
  "regex",

@@ -55,6 +55,7 @@ use codex_app_server_protocol::ServerRequest;
 pub use codex_app_server_transport::app_server_control_socket_path;
 pub use codex_app_server_transport::verified_local_daemon_socket;
 pub use codex_core::otel_init::build_provider as build_otel_provider;
+pub use codex_core::thread_title;
 pub use codex_exec_server::EnvironmentManager;
 pub use codex_exec_server::ExecServerRuntimeOptions;
 use codex_protocol::ThreadId;

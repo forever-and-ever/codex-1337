@@ -199,6 +199,7 @@ pub mod chatgpt_delegate;
 mod thread_manager;
 mod thread_spawn;
 mod thread_store_builder;
+pub mod thread_title;
 pub use agent::host::AgentMcpMetadataRecipient;
 pub use agent::host::AgentRef;
 pub use agent::host::AgentRuntimeOwnership;
