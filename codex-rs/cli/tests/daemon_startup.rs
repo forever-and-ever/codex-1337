@@ -268,12 +268,14 @@ async fn daemon_startup(command: &str) -> Result<()> {
         } else if command == "agents" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
+            steps.push_back(("Chooseaworkingdirectory", b"\r"));
             steps.push_back(("GPT-5.6-Terra", b"/daemon\r"));
             // The fork reports the systemd-managed service, never replaces it from the TUI.
             "Localsharedservice:"
         } else if command == "agents-untrusted" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
+            steps.push_back(("Chooseaworkingdirectory", b"\r"));
             "entercontinue·escback"
         } else if command == "discovered" {
             args.extend(["--disable".into(), "daemon_auto_start".into()]);

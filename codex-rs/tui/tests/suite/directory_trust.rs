@@ -83,6 +83,10 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                         methods.lock().unwrap().push(request.method.clone());
                         let result = match request.method.as_str() {
                             "initialize" => json!({"userAgent": "trust-pty"}),
+                            "fs/getMetadata" => json!({
+                                "isDirectory": true, "isFile": false, "isSymlink": false,
+                                "createdAtMs": 0, "modifiedAtMs": 0
+                            }),
                             "experimentalFeature/list" => json!({"data": (["api_key_model_discovery", "code_mode_host", "auth_elicitation"].map(|name| json!({
                                 "name": name, "stage": "stable", "displayName": null,
                                 "description": null, "announcement": null,
@@ -171,17 +175,20 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         };
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
-            ("Launch-folder task", b"\x1b[B\x0e"),
+            ("Launch-folder task", b"\x0e"),
+            ("Choose a working directory", b"\x1b[B\r"),
             (prompt, b"\x1b"),
             ("Agent command center", b"\x0e"),
+            ("Choose a working directory", b"other-folder\r"),
             ("Folder access", b"\x1b"),
             ("Agent command center", b"\x0f"),
             ("Resume a previous session", b"\x1b[C"),
             ("Untrusted saved task", b"\r"),
             ("Open existing task", b"\r"),
             ("moved-folder", b"\x1b"),
-            // Re-select the launch-folder task before testing its distinct trust decision.
-            ("Agent command center", b"\x1b[A\x0e"),
+            // Choose the launch folder again; dashboard selection does not set a new task's cwd.
+            ("Agent command center", b"\x0e"),
+            ("Choose a working directory", b"\x1b[B\r"),
             (prompt, b"\r"),
         ]
         .into_iter()
