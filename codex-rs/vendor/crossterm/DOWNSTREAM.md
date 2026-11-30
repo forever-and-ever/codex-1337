@@ -12,6 +12,6 @@ crossterm to this path. The Unix mouse parser decodes button codes 128 and
 Horizontal wheel codes 66 and 67 retain their existing meanings.
 
 Run the parser regression with
-`just test --manifest-path vendor/crossterm/Cargo.toml -p crossterm --lib test_parse_sgr_mouse_thumb_buttons_and_horizontal_scroll`.
+`just test --profile default --manifest-path vendor/crossterm/Cargo.toml -p crossterm --locked --lib test_parse_sgr_mouse_thumb_buttons_and_horizontal_scroll`.
 Remove this vendor when the pinned dependency can provide distinct Back and
 Forward events with the same wire semantics.
