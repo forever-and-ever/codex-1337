@@ -310,6 +310,13 @@ impl App {
             }
             return Ok(());
         }
+        // The transcript is installed; family discovery below is not part of the visit.
+        let after = if let SelectionAfter::Visit(index) = after {
+            self.land_visit(server.backend_id(), index);
+            SelectionAfter::SelectOnly
+        } else {
+            after
+        };
         if let ResumePresentation::ReadOnly { notice, cause } = &presentation {
             self.apply_resumed_read_only(thread_id, *notice, cause);
         }

@@ -206,6 +206,7 @@ mod agents_overview_usage;
 mod agents_overview_view;
 pub(crate) mod agents_task_directory;
 mod code_mode;
+mod visit_history;
 pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod accounts;
 pub(crate) use accounts::ClaudeLoginStartId;
@@ -690,6 +691,7 @@ pub(crate) struct App {
     pending_thread_name_suggestions: HashMap<(ThreadId, Uuid), CancellationToken>,
     thread_event_listener_tasks: HashMap<ThreadId, JoinHandle<()>>,
     agent_navigation: AgentNavigationState,
+    visit_history: visit_history::VisitHistory,
     ssh_backends: crate::ssh_backends::SshBackends,
     agents_overview: agents_overview::AgentsOverviewState,
     side_threads: HashMap<ThreadId, SideThreadState>,

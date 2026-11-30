@@ -3269,6 +3269,69 @@ async fn overview_fork_keeps_idle_source_input_queued() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn visit_history_follows_committed_transcripts_not_open_requests() -> Result<()> {
+    let mut app = Box::pin(make_test_app()).await;
+    trust_fixture_folders(&mut app);
+    std::fs::write(
+        app.config.codex_home.join("config.toml"),
+        "[tui]\nresume_cwd = \"session\"\n",
+    )?;
+    let mut saved = Vec::new();
+    for day in 1..=3 {
+        saved.push(ThreadId::from_string(
+            &app_test_support::create_fake_rollout(
+                &app.config.codex_home,
+                &format!("2025-01-{day:02}T12-00-00"),
+                &format!("2025-01-{day:02}T12:00:00Z"),
+                "Saved task",
+                Some(&app.config.model_provider_id),
+                None,
+            )?,
+        )?);
+    }
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let backend = server.backend_id();
+    let (a, b, c) = (saved[0], saved[1], saved[2]);
+    for id in [a, b, a] {
+        Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, id)).await?;
+        app.observe_displayed_visit(backend);
+        assert_eq!(app.current_displayed_thread_id(), Some(id));
+    }
+    // Clicking the first A jumps to that occurrence, even though the last A is on screen.
+    Box::pin(app.request_visit(&mut tui, &mut server, 0)).await?;
+    assert_eq!(app.visit_history.cursor(), Some(0));
+    Box::pin(app.request_visit(&mut tui, &mut server, 1)).await?;
+    assert_eq!(
+        app.visit_history.cursor(),
+        Some(0),
+        "admission is not arrival"
+    );
+    Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
+    app.observe_displayed_visit(backend);
+    assert_eq!(app.visit_history.cursor(), Some(1));
+    assert_eq!(app.visit_history.len(), 3);
+    assert_eq!(app.current_displayed_thread_id(), Some(b));
+    // An unsuccessful open keeps the forward branch; a successful new visit replaces it.
+    Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, ThreadId::new()))
+        .await?;
+    app.observe_displayed_visit(backend);
+    assert_eq!(app.visit_history.cursor(), Some(1));
+    assert_eq!(
+        app.visit_history.thread_at(2).map(|key| key.thread_id),
+        Some(a)
+    );
+    Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, c)).await?;
+    app.observe_displayed_visit(backend);
+    assert_eq!(app.visit_history.len(), 3);
+    assert_eq!(
+        app.visit_history.thread_at(2).map(|key| key.thread_id),
+        Some(c)
+    );
+    Ok(())
+}
+
 fn trust_fixture_folders(app: &mut App) {
     let projects = serde_json::json!({
         test_path_buf("/").display().to_string(): {"trust_level": "trusted"},

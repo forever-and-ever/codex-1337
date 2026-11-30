@@ -429,18 +429,29 @@ pub(super) async fn drive(
     let mut desktop_route = None;
     let exit_reason_result = 'ui: loop {
         let displayed_owner = backend.owner();
+        app.observe_displayed_visit(displayed_owner);
         if scheduled_owner != displayed_owner {
             reconnect = None;
             scheduled_owner = displayed_owner;
             waiting_for_initial_session_header = false;
             waiting_for_initial_session_configured = app.pending_startup_thread_start;
         }
-        if (app.backend_handoffs.requested.is_some() || opening_backend.is_some())
-            && !app.backend_open_is_visible()
+        if app
+            .backend_handoffs
+            .requested
+            .is_some_and(|request| !app.backend_open_is_current(request))
         {
             app.backend_handoffs.requested = None;
-            opening_backend = None;
             app.set_agents_overview_opening(None);
+        }
+        if opening_backend
+            .as_ref()
+            .is_some_and(|(request, _, _)| !app.backend_open_is_current(*request))
+        {
+            opening_backend = None;
+            if app.backend_handoffs.requested.is_none() {
+                app.set_agents_overview_opening(None);
+            }
         }
         if !has_pending_ui_events(app, app_event_rx)
             && app.backend_handoff_ready()
@@ -453,26 +464,12 @@ pub(super) async fn drive(
                     tui,
                     backend.session_mut(),
                     selection.thread_id,
-                    super::turn_submissions::SelectionAfter::SelectOnly,
+                    selection.after(),
                 )
                 .await?;
             } else if let Some(target) = app.ssh_backends.target(selection.backend) {
-                if app.backend_handoffs.can_reuse(selection.backend) {
-                    app.set_agents_overview_opening(None);
-                    app.commit_backend_handoff(tui, backend, app_event_rx, selection, target, None)
-                        .await?;
-                } else {
-                    let config = app
-                        .backend_handoffs
-                        .config_for(selection.backend)
-                        .unwrap_or(&app.config)
-                        .clone();
-                    opening_backend = Some((
-                        selection,
-                        target.clone(),
-                        Box::pin(super::backend_handoff::prepare(selection, target, config)),
-                    ));
-                }
+                let opening = app.prepare_backend_open(selection, target.clone());
+                opening_backend = Some((selection, target, opening));
             } else {
                 app.set_agents_overview_opening(None);
                 app.add_agents_overview_error("This host is no longer configured.".into());
@@ -894,9 +891,12 @@ pub(super) async fn drive(
                 app.set_agents_overview_opening(None);
                 let (selection, target, result) = opening;
                 match result {
+                    Ok(None) if !app.backend_handoffs.can_reuse(selection.backend) => {
+                        app.add_agents_overview_error("The selected host disconnected before the conversation opened.".into());
+                    }
                     Ok(prepared) => {
                         app.commit_backend_handoff(
-                            tui, backend, app_event_rx, selection, target, Some(prepared),
+                            tui, backend, app_event_rx, selection, target, prepared,
                         ).await?;
                     }
                     Err(error) => {

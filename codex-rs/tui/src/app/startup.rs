@@ -1071,6 +1071,7 @@ See the Codex keymap documentation for supported actions and examples."
             model_selection_generation: Default::default(),
             thread_event_listener_tasks: HashMap::new(),
             agent_navigation: AgentNavigationState::default(),
+            visit_history: Default::default(),
             ssh_backends,
             agents_overview,
             side_threads: HashMap::new(),

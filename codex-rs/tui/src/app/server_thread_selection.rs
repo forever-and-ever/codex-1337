@@ -68,6 +68,7 @@ impl SelectStage {
 #[derive(Clone)]
 pub(in crate::app) enum SelectionAfter {
     SelectOnly,
+    Visit(usize),
     Fork,
     DiscardSide(ThreadId),
     SurfaceInactive,
@@ -711,6 +712,7 @@ impl App {
     ) -> Result<()> {
         match after {
             SelectionAfter::SelectOnly => {}
+            SelectionAfter::Visit(index) => self.land_visit(server.backend_id(), index),
             SelectionAfter::HideSide { parent } => {
                 if self.current_displayed_thread_id() == Some(parent) {
                     self.sidebar_mut().hide();

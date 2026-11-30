@@ -203,6 +203,7 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     app.harness_overrides.model_provider = Some("laptop-provider".into());
     app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
         .await?;
+    app.observe_displayed_visit(local_id);
     app.chat_widget
         .restore_user_message_to_composer("laptop draft".into());
     app.commit_backend_handoff(
@@ -212,6 +213,7 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
         OpenThread {
             backend: home_id,
             thread_id: id,
+            from: crate::app::backend_handoff::OpenFrom::Agents,
         },
         home_target,
         Some(Box::new(Prepared::new(home, home_config, home_bootstrap))),
@@ -239,6 +241,25 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     );
     app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
         .await?;
+    app.observe_displayed_visit(home_id);
+    // The same thread UUID on two servers is two visits. The local fixture has no
+    // saved rollout: its failed preflight must leave the home transcript mounted.
+    assert_eq!(app.visit_history.len(), 2);
+    Box::pin(app.request_visit(&mut tui, backend.session_mut(), 0)).await?;
+    let jump = app
+        .backend_handoffs
+        .requested
+        .take()
+        .expect("cross-host visit");
+    assert_eq!(jump.backend, local_id);
+    assert!(app.backend_open_is_current(jump));
+    assert!(
+        app.prepare_backend_open(jump, local_target.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(app.visit_history.cursor(), Some(1));
+    assert_eq!(backend.owner(), home_id);
     app.chat_widget
         .restore_user_message_to_composer("home draft".into());
     app.begin_reconnect();
@@ -257,6 +278,7 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
         OpenThread {
             backend: local_id,
             thread_id: id,
+            from: crate::app::backend_handoff::OpenFrom::Agents,
         },
         local_target,
         None,
