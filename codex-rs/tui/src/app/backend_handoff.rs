@@ -579,7 +579,7 @@ impl App {
             self.chatwidget_init_for_forked_or_resumed_thread(tui, self.config.clone(), None);
         init.model = model;
         init.account = account;
-        init.backend_authority = crate::app_server_session::BackendAuthority::Unreported;
+        init.backend_authority = backend.session().backend_authority;
         let mut widget = ChatWidget::new_with_app_event(init);
         widget.last_terminal_title = self.chat_widget.last_terminal_title.take();
         widget.remote_connection = self.chat_widget.remote_connection.take();

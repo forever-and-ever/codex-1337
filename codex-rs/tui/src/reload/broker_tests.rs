@@ -57,7 +57,13 @@ async fn worker_replacement_preserves_both_broker_routes() -> anyhow::Result<()>
             open(&home, home_endpoint.clone()).await,
             control::Response::Connected(1)
         ));
-        let replacement = connect_worker(&home_socket).await?;
+        let mut replacement = connect_worker(&home_socket).await?;
+        // The upstream signed in before this worker existed; replay the selected route's login.
+        let Some(AppServerEvent::ServerNotification(event)) = replacement.next_event().await else {
+            anyhow::bail!("missing account snapshot on reattach");
+        };
+        assert!(matches!(*event, ServerNotification::AccountUpdated(update)
+            if update.auth_mode == Some(codex_app_server_protocol::AuthMode::Chatgpt) && update.reason.is_none()));
         assert_eq!(read(&replacement).await?, json!("home"));
         assert_eq!(read(&laptop).await?, json!("laptop"));
         shutdown.cancel();
@@ -96,6 +102,7 @@ fn upstream(
             let JSONRPCMessage::Request(request) = serde_json::from_str(&text)? else {
                 continue;
             };
+            let initializing = request.method == "initialize";
             let result = match request.method.as_str() {
                 "initialize" => json!({"userAgent": backend}),
                 "thread/read" => json!(backend),
@@ -108,6 +115,13 @@ fn upstream(
             websocket
                 .send(Message::Text(serde_json::to_string(&reply)?.into()))
                 .await?;
+            if initializing {
+                websocket.send(Message::Text(json!({
+                    "method": "account/updated",
+                    "params": {"authMode": if backend == "home" { "chatgpt" } else { "apikey" },
+                               "planType": null, "reason": "workspaceRoutingReady"}
+                }).to_string().into())).await?;
+            }
         }
         Ok(())
     });

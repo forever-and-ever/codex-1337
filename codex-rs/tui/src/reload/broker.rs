@@ -22,6 +22,7 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCResponse;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ServerNotification;
 use futures::SinkExt;
 use futures::StreamExt;
 use serde_json::Value;
@@ -194,6 +195,7 @@ fn spawn_route(
 }
 
 struct Connection {
+    initialized: bool,
     writer: mpsc::Sender<Message>,
     close: oneshot::Sender<CloseFrame>,
     _disconnect: DropGuard,
@@ -225,6 +227,7 @@ async fn listen(listener: UnixListener, commands: mpsc::Sender<Command>) -> io::
             let (close, mut closing) = oneshot::channel();
             let disconnect = CancellationToken::new();
             let writer = Connection {
+                initialized: false,
                 writer: output,
                 close,
                 _disconnect: disconnect.clone().drop_guard(),
@@ -283,6 +286,7 @@ async fn run(
 ) {
     let mut connected_endpoint = None;
     let mut ui = HashMap::<u64, Connection>::new();
+    let mut account: Option<codex_app_server_protocol::AccountUpdatedNotification> = None;
     let mut pending = HashMap::<RequestId, Value>::new();
     let mut request_sequence: u64 = 0;
     let (results, mut replies) = mpsc::channel::<(u64, JSONRPCMessage)>(MAILBOX);
@@ -317,6 +321,7 @@ async fn run(
                     };
                     match result {
                         Ok(client) => {
+                            account = None;
                             *upstream = Some(client);
                             connected_endpoint = Some(endpoint);
                             let _ = reply.send(socket.response());
@@ -387,6 +392,12 @@ async fn run(
                         }
                         JSONRPCMessage::Notification(notification) => {
                             if notification.method == "initialized" {
+                                if let Some(peer) = ui.get_mut(&connection)
+                                    && !std::mem::replace(&mut peer.initialized, true)
+                                    && let Some(snapshot) = &account
+                                {
+                                    send(&mut ui, &Audience::Connection(connection), &ServerNotification::AccountUpdated(snapshot.clone()));
+                                }
                                 for request in pending.values() { send(&mut ui, &Audience::Connection(connection), request); }
                             } else if let Ok(notification) = serde_json::to_value(notification)
                                 .and_then(serde_json::from_value::<ClientNotification>) {
@@ -418,10 +429,18 @@ async fn run(
                 }
             } => match event {
                 Some(AppServerEvent::ServerNotification(notification)) => {
-                    if let codex_app_server_protocol::ServerNotification::ServerRequestResolved(value) = notification.as_ref() {
-                        pending.remove(&value.request_id);
+                    if let ServerNotification::AccountUpdated(update) = notification.as_ref() {
+                        send(&mut ui, &Audience::Initialized, &notification);
+                        // New UIs need the current login, not the reason it last changed.
+                        let mut snapshot = update.clone();
+                        snapshot.reason = None;
+                        account = Some(snapshot);
+                    } else {
+                        if let ServerNotification::ServerRequestResolved(value) = notification.as_ref() {
+                            pending.remove(&value.request_id);
+                        }
+                        send(&mut ui, &Audience::All, &notification);
                     }
-                    send(&mut ui, &Audience::All, &notification);
                 }
                 Some(AppServerEvent::ServerRequest(request)) => {
                     if let Ok(value) = serde_json::to_value(&request)
@@ -468,6 +487,7 @@ fn close(ui: &mut HashMap<u64, Connection>, reason: &str) {
 
 enum Audience {
     Connection(u64),
+    Initialized,
     All,
 }
 
@@ -481,7 +501,9 @@ fn send(ui: &mut HashMap<u64, Connection>, audience: &Audience, value: &impl ser
     };
     let message = Message::Text(text.into());
     ui.retain(|connection, peer| {
-        if matches!(audience, Audience::Connection(target) if connection != target) {
+        if matches!(audience, Audience::Connection(target) if connection != target)
+            || matches!(audience, Audience::Initialized) && !peer.initialized
+        {
             return true;
         }
         peer.writer.try_send(message.clone()).is_ok()
