@@ -289,7 +289,7 @@ impl App {
                     self.discard_thread_local_state(target.thread_id).await;
                     self.restore_submission_drafts(
                         target.thread_id,
-                        &target.store,
+                        Some(&target.store),
                         drafts,
                         DraftDisposition::Edit,
                     )
@@ -315,7 +315,7 @@ impl App {
                     self.pause_detached_thread_input(target).await;
                     self.restore_submission_drafts(
                         thread_id,
-                        &target.store,
+                        Some(&target.store),
                         drafts,
                         DraftDisposition::Edit,
                     )

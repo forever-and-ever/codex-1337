@@ -26,13 +26,29 @@ async fn unavailable_thread_routes_local_and_recovery_commands() -> Result<()> {
         app.chat_widget.queued_user_message_texts(),
         vec!["keep queued input"]
     );
-    app.chat_widget.pause_unavailable_thread();
-    assert_eq!(
-        app.chat_widget.queued_user_message_texts(),
-        vec!["pending input", "keep queued input"]
-    );
-
+    // The thread can lose its writer after the widget submits but before App dispatches.
+    let pending = next_user_turn_op(&mut ops);
     let mut session = start_config_write_test_app_server(&app).await?;
+    let before_refusal = app.chat_widget.capture_thread_input_state();
+    for already_paused in [false, true] {
+        if already_paused {
+            app.chat_widget.restore_thread_input_state(
+                before_refusal.clone(),
+                crate::chatwidget::ThreadInputStateRestoreMode {
+                    preserve_in_flight_turn: true,
+                },
+            );
+            app.chat_widget.pause_unavailable_thread();
+        }
+        app.submit_thread_op(&mut session, id, pending.clone()).await?;
+        assert_eq!(
+            app.chat_widget.queued_user_message_texts(),
+            vec!["pending input", "keep queued input"]
+        );
+        assert!(!app.chat_widget.maybe_send_next_queued_input());
+    }
+
+    app.chat_widget.pause_unavailable_thread();
     let mut tui = crate::tui::test_support::make_test_tui()?;
     while events.try_recv().is_ok() {}
     while ops.try_recv().is_ok() {}

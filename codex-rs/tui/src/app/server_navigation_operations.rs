@@ -389,7 +389,7 @@ impl App {
             OperationOrigin::Thread { thread_id, store } => {
                 self.restore_submission_drafts(
                     thread_id,
-                    &store,
+                    Some(&store),
                     vec![draft],
                     DraftDisposition::Edit,
                 )

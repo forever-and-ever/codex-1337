@@ -537,9 +537,27 @@ fn recover_into_queue(
     drafts: Vec<SubmissionDraft>,
     uncertain_id: Option<&str>,
 ) {
+    // A detach can park the same submission before its refusal reaches App.
+    // Reconcile it in place, preserving its position and original attachments.
+    let mut parked = queue
+        .iter_mut()
+        .filter_map(|entry| {
+            let id = entry.unconfirmed_user_message_id()?.to_owned();
+            Some((id, &mut entry.delivery))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut drafts = drafts;
+    drafts.retain(|draft| {
+        let Some(delivery) = parked.remove(&draft.client_id) else {
+            return true;
+        };
+        if uncertain_id != Some(draft.client_id.as_str()) {
+            *delivery = MessageDelivery::Unsent;
+        }
+        false
+    });
     for draft in drafts.into_iter().rev() {
         let delivery = if uncertain_id == Some(draft.client_id.as_str()) {
-            if queue.iter().any(|entry| matches!(&entry.delivery, MessageDelivery::Unconfirmed(Some(id)) if id == &draft.client_id)) { continue; }
             MessageDelivery::Unconfirmed(Some(draft.client_id))
         } else {
             MessageDelivery::Unsent

@@ -97,16 +97,12 @@ impl App {
         self.chat_widget.update_submission_preview(preview);
     }
 
-    pub(in crate::app) async fn enqueue_user_turn(
-        &mut self,
-        server: &AppServerSession,
+    pub(in crate::app) async fn user_turn_draft(
+        &self,
         thread_id: ThreadId,
-        op: AppCommand,
-        params: TurnStartParams,
-    ) -> Result<()> {
-        let replay = UserTurnReplay::new(op)?;
-        let op = replay.command();
-        let draft = if self.chat_widget.thread_id() == Some(thread_id) {
+        op: &AppCommand,
+    ) -> SubmissionDraft {
+        if self.chat_widget.thread_id() == Some(thread_id) {
             self.chat_widget.submission_draft(op)
         } else if let Some(input) = self.agents_overview.input_states.get(&thread_id) {
             input.submission_draft(op)
@@ -117,7 +113,19 @@ impl App {
             )
         } else {
             ChatWidget::submission_draft_from_op(op)
-        };
+        }
+    }
+
+    pub(in crate::app) async fn enqueue_user_turn(
+        &mut self,
+        server: &AppServerSession,
+        thread_id: ThreadId,
+        op: AppCommand,
+        params: TurnStartParams,
+    ) -> Result<()> {
+        let replay = UserTurnReplay::new(op)?;
+        let op = replay.command();
+        let draft = self.user_turn_draft(thread_id, op).await;
         let mut turn = ReadyTurn {
             origin: TurnOrigin::User(Box::new(replay)),
             params,
@@ -641,7 +649,7 @@ impl App {
                     if let Some(thread_id) = origin.thread_id() {
                         self.restore_submission_drafts(
                             thread_id,
-                            origin.thread().1,
+                            Some(origin.thread().1),
                             drafts,
                             action.into(),
                         )
@@ -738,7 +746,7 @@ impl App {
                     if let Some(thread_id) = thread_id {
                         self.restore_submission_drafts(
                             thread_id,
-                            origin.thread().1,
+                            Some(origin.thread().1),
                             drafts,
                             DraftDisposition::Recover { uncertain_id },
                         )
@@ -894,7 +902,7 @@ impl App {
             let drafts = recoverable_drafts(&origin, waiting.drain(..)).await;
             self.restore_submission_drafts(
                 thread_id,
-                origin.thread().1,
+                Some(origin.thread().1),
                 drafts,
                 DraftDisposition::Recover { uncertain_id: None },
             )
@@ -1033,7 +1041,7 @@ impl App {
                             if let Some(thread_id) = origin.thread_id() {
                                 self.restore_submission_drafts(
                                     thread_id,
-                                    origin.thread().1,
+                                    Some(origin.thread().1),
                                     drafts,
                                     DraftDisposition::Recover { uncertain_id: None },
                                 )
@@ -1165,7 +1173,7 @@ impl App {
             let drafts = recoverable_drafts(&origin, std::iter::once(active).chain(waiting)).await;
             self.restore_submission_drafts(
                 thread_id,
-                origin.thread().1,
+                Some(origin.thread().1),
                 drafts,
                 DraftDisposition::Recover { uncertain_id },
             )
@@ -1204,10 +1212,10 @@ impl App {
         Ok(())
     }
 
-    pub(super) async fn restore_submission_drafts(
+    pub(in crate::app) async fn restore_submission_drafts(
         &mut self,
         thread_id: ThreadId,
-        origin_store: &Arc<Mutex<ThreadEventStore>>,
+        origin_store: Option<&Arc<Mutex<ThreadEventStore>>>,
         drafts: Vec<SubmissionDraft>,
         action: DraftDisposition,
     ) {
@@ -1222,7 +1230,9 @@ impl App {
             && let Some(input) = channel.store.lock().await.input_state.as_mut()
         {
             input.recover_submission_drafts(drafts, action);
-        } else if let Some(input) = origin_store.lock().await.input_state.as_mut() {
+        } else if let Some(origin_store) = origin_store
+            && let Some(input) = origin_store.lock().await.input_state.as_mut()
+        {
             // The retained original store outlives channel-map removal. Child question
             // submissions seed it from their exact emitter only when no state survived.
             input.recover_submission_drafts(drafts, action);

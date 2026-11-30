@@ -511,6 +511,16 @@ impl App {
         op: AppCommand,
     ) -> Result<()> {
         if self.thread_unavailable(thread_id) {
+            if matches!(&op, AppCommand::UserTurn { .. }) {
+                let draft = self.user_turn_draft(thread_id, &op).await;
+                self.restore_submission_drafts(
+                    thread_id,
+                    None,
+                    vec![draft],
+                    super::turn_submissions::DraftDisposition::Recover { uncertain_id: None },
+                )
+                .await;
+            }
             if let AppCommand::RealtimeConversationSpeech { delivery_id, .. } = &op {
                 self.chat_widget
                     .restore_undelivered_realtime_speech(*delivery_id);
