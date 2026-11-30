@@ -500,7 +500,7 @@ mod tests {
                     assert!(bar.hit(position).is_none());
                 }
             }
-            assert!(!current.is_empty());
+            assert_ne!(current, "");
             if width == 70 {
                 assert_eq!(current.trim(), "@desk Current 研究 project");
                 let back = bar

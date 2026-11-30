@@ -419,7 +419,10 @@ impl App {
             .config_for(selection.backend)
             .unwrap_or(&self.config)
             .clone();
-        Box::pin(async move { prepare(selection, target, config).await.map(Some) })
+        Box::pin(futures::TryFutureExt::map_ok(
+            prepare(selection, target, config),
+            Some,
+        ))
     }
 
     pub(super) fn offline_agents_overview_key(&self) -> Option<KeyBinding> {
