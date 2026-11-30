@@ -253,6 +253,13 @@ a draft that has no thread yet before switching backends; there would otherwise
 be no row to return to. If an older TUI reload host reports that it cannot attach
 over SSH, exit and launch the new laptop client rather than reloading that host.
 
+## Back and Forward
+
+After you visit a second conversation, the top row shows this window’s visit history.
+Click a name or use the arrows or mouse Back/Forward buttons. Opening a different
+conversation after going Back replaces the forward branch. History is not saved on
+exit; Alt+Left/Right still cycle through agents rather than through visits.
+
 ## Saved-thread links
 
 Clicking a `codex://threads/<uuid>` link asks the transcript's app server for
