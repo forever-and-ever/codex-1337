@@ -24,6 +24,15 @@ pub(crate) enum PickerSurface {
     Panel,
 }
 
+/// Row markers in a non-searchable picker. Only 1–9 are automatic activation keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PickerGutter {
+    #[default]
+    DigitShortcuts,
+    Ordinals,
+    ExplicitShortcuts,
+}
+
 pub(crate) fn active_tab_style() -> Style {
     let fallback = Style::default()
         .fg(Color::Reset)

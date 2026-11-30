@@ -38,6 +38,7 @@ use crate::wrapping::word_wrap_lines;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::bottom_pane_view::ViewCompletion;
+use super::picker_style::PickerGutter;
 pub(crate) use super::picker_style::PickerSurface;
 use super::picker_style::render_scroll_indicators;
 use super::picker_style::selection_style;
@@ -238,8 +239,7 @@ pub(crate) struct SelectionViewParams {
     /// Optional non-text key that can toggle a row while printable keys edit the search query.
     pub search_toggle_key: Option<KeyBinding>,
     pub search_mode: SearchMode,
-    /// Use ordinal digits in the gutter; when false, use only each row's explicit shortcut.
-    pub auto_number_shortcuts: bool,
+    pub gutter: PickerGutter,
     pub search_placeholder: Option<String>,
     pub col_width_mode: ColumnWidthMode,
     pub row_display: SelectionRowDisplay,
@@ -306,7 +306,7 @@ impl Default for SelectionViewParams {
             is_searchable: false,
             search_toggle_key: None,
             search_mode: SearchMode::default(),
-            auto_number_shortcuts: true,
+            gutter: PickerGutter::default(),
             search_placeholder: None,
             col_width_mode: ColumnWidthMode::AutoVisible,
             row_display: SelectionRowDisplay::Wrapped,
@@ -364,7 +364,7 @@ pub(crate) struct ListSelectionView {
     search_toggle_key: Option<KeyBinding>,
     search_mode: SearchMode,
     search_active: bool,
-    auto_number_shortcuts: bool,
+    gutter: PickerGutter,
     search_query: String,
     search_placeholder: Option<String>,
     col_width_mode: ColumnWidthMode,
@@ -522,7 +522,7 @@ impl ListSelectionView {
             search_mode: params.search_mode,
             search_active,
             search_query,
-            auto_number_shortcuts: params.auto_number_shortcuts,
+            gutter: params.gutter,
             search_placeholder: if params.is_searchable {
                 params.search_placeholder
             } else {
@@ -772,7 +772,7 @@ impl ListSelectionView {
                         // The number keys don't work when search is enabled (since we let the
                         // numbers be used for the search query).
                         format!("{prefix} ")
-                    } else if !self.auto_number_shortcuts {
+                    } else if self.gutter == PickerGutter::ExplicitShortcuts {
                         item.display_shortcut.map_or_else(
                             || format!("{prefix} "),
                             |shortcut| format!("{prefix} {}. ", shortcut.display_label()),
@@ -790,7 +790,9 @@ impl ListSelectionView {
                         format!("{prefix}    {label}. ")
                     } else {
                         enabled_row_number += 1;
-                        if enabled_row_number <= 9 {
+                        if self.gutter == PickerGutter::Ordinals {
+                            format!("{prefix} {enabled_row_number:>enabled_row_number_width$}. ")
+                        } else if enabled_row_number <= 9 {
                             format!("{prefix} {enabled_row_number}. ")
                         } else {
                             let number_width = enabled_row_number.to_string().len();
@@ -815,8 +817,7 @@ impl ListSelectionView {
                         selection_style: row_selection_style,
                         name: name_with_marker,
                         name_prefix_spans,
-                        display_shortcut: self
-                            .auto_number_shortcuts
+                        display_shortcut: (self.gutter != PickerGutter::ExplicitShortcuts)
                             .then_some(item.display_shortcut)
                             .flatten(),
                         description,
@@ -1451,7 +1452,7 @@ impl BottomPaneView for ListSelectionView {
                     self.select_shortcut(idx, key);
                     return;
                 }
-                if self.auto_number_shortcuts
+                if self.gutter != PickerGutter::ExplicitShortcuts
                     && let Some(idx) = c
                         .to_digit(/*radix*/ 10)
                         .map(|d| d as usize)
@@ -2139,8 +2140,8 @@ mod tests {
             .lines()
             .find(|line| line.contains(item_marker) && line.contains(description))
             .expect("expected rendered line to contain row marker and description");
-        line.find(description)
-            .expect("expected rendered line to contain description")
+        let (prefix, _) = line.split_once(description).expect("description present");
+        prefix.width()
     }
 
     fn make_scrolling_width_items() -> Vec<SelectionItem> {
@@ -2898,10 +2899,13 @@ mod tests {
                 items: (1..=10)
                     .map(|n| SelectionItem {
                         name: format!("Row {n}"),
+                        description: Some(format!("Blurb {n}")),
                         ..Default::default()
                     })
                     .collect(),
                 initial_selected_idx: Some(8),
+                max_visible_rows: 10,
+                row_display: SelectionRowDisplay::SingleLine,
                 ..Default::default()
             },
             AppEventSender::new(tx),
@@ -2909,6 +2913,16 @@ mod tests {
         let rows = view.build_rows();
         assert_eq!(rows[8].name_prefix_spans[0].content, "› 9. ");
         assert_eq!(rows[9].name_prefix_spans[0].content, "      ");
+        // The shimmer catalogue labels every row, but does not create multi-key shortcuts.
+        view.gutter = super::PickerGutter::Ordinals;
+        let rows = view.build_rows();
+        assert_eq!(rows[8].name_prefix_spans[0].content, "›  9. ");
+        assert_eq!(rows[9].name_prefix_spans[0].content, "  10. ");
+        let rendered = render_lines_with_width(&view, /*width*/ 48);
+        assert_eq!(
+            description_col(&rendered, "9. Row 9", "Blurb 9"),
+            description_col(&rendered, "10. Row 10", "Blurb 10"),
+        );
         view.handle_key_event(KeyEvent::from(KeyCode::Down));
         view.handle_key_event(KeyEvent::from(KeyCode::Enter));
         assert_eq!(view.take_last_selected_index(), Some(9));

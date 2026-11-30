@@ -306,7 +306,7 @@ impl ChatWidget {
         });
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some("quick-dials"),
-            auto_number_shortcuts: false,
+            gutter: crate::bottom_pane::PickerGutter::ExplicitShortcuts,
             initial_selected_idx,
             max_visible_rows: 10,
             title: Some(title.into()),

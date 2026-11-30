@@ -177,6 +177,7 @@ mod mentions_v2;
 mod picker_presets;
 mod picker_rows;
 mod picker_style;
+pub(crate) use picker_style::PickerGutter;
 mod shortcut_hud;
 mod shortcut_overlay;
 pub(crate) use picker_style::active_tab_style;

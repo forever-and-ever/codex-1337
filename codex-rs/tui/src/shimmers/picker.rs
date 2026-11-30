@@ -98,6 +98,7 @@ pub(crate) fn picker(
         initial_selected_idx: current,
         max_visible_rows: recipes.len(),
         row_display: SelectionRowDisplay::SingleLine,
+        gutter: crate::bottom_pane::PickerGutter::Ordinals,
         ..SelectionViewParams::picker()
     };
     let Some(palette) = live::palette() else {
@@ -141,9 +142,10 @@ pub(crate) fn picker(
 /// single-line rows: a `› 23. ` gutter, the name and any ` (current)` marker, then a two-column
 /// gap before the description column that every row shares.
 fn widest_row(items: &[SelectionItem]) -> u16 {
+    let digits = items.len().to_string().len();
     let names = items.iter().enumerate().map(|(index, item)| {
         let marker = if item.is_current { " (current)" } else { "" };
-        format!("› {}. {}{marker}", index + 1, item.name).width()
+        format!("› {:>digits$}. {}{marker}", index + 1, item.name).width()
     });
     let descriptions = items
         .iter()

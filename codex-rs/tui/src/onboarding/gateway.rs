@@ -168,7 +168,7 @@ impl Picker {
                 footer_hint: Some(hint("to use as default")),
                 footer_note: notice.map(Into::into),
                 initial_selected_idx: selected,
-                auto_number_shortcuts: false,
+                gutter: crate::bottom_pane::PickerGutter::ExplicitShortcuts,
                 items,
                 ..Default::default()
             },
