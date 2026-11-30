@@ -635,10 +635,7 @@ impl ChatWidget {
             }
             SlashCommand::Pwd => {
                 self.add_info_message(
-                    format!(
-                        "Current working directory: {}",
-                        self.session_cwd().inferred_native_path_string()
-                    ),
+                    self.directory_display(working_directory::DirectoryDisplay::Full),
                     /*hint*/ None,
                 );
             }

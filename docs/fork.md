@@ -237,6 +237,11 @@ the laptop for local conversations; its launch directory is never sent over SSH
 as an implicit override.
 
 In Agents, a row's directory is the task's working directory on its host.
+The status line shows this same directory. When the primary executor uses a
+different path or filesystem, it adds `exec: <environment>:<path>`; `/pwd`
+prints both full paths. Connecting to MAIN over SSH does not by itself select
+a separate executor. A command's own `workdir` changes neither display.
+
 `Ctrl+N` opens a directory picker for the active connection (named in the
 picker). Choose a known directory or enter an absolute path; that backend
 checks it before starting the task. Highlighting a row on another host does

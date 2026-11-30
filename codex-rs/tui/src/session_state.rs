@@ -11,7 +11,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
-use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,16 +66,22 @@ pub(crate) struct ThreadSessionState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EnvironmentCwd {
-    pub(crate) path: LegacyAppPathString,
-    pub(crate) is_server_local: bool,
+    pub(crate) path: String,
+    pub(crate) environment_id: String,
+}
+
+impl EnvironmentCwd {
+    pub(crate) fn is_server_local(&self) -> bool {
+        self.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+    }
 }
 
 pub(crate) fn primary_environment_cwd(
     environments: &[ThreadEnvironment],
 ) -> Option<EnvironmentCwd> {
     environments.first().map(|primary| EnvironmentCwd {
-        path: primary.cwd.clone(),
-        is_server_local: primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID,
+        path: primary.cwd.render_for_ui(),
+        environment_id: primary.environment_id.clone(),
     })
 }
 

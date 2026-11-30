@@ -692,7 +692,7 @@ async fn invalid_url_elicitation_is_declined() {
 
 #[tokio::test]
 async fn statusline_workspace_follows_primary_executor_and_legacy_settings() {
-    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
     let id = ThreadId::new();
     chat.handle_thread_session(configured_thread_session(id));
     let mut update = thread_settings_for_test("gpt-5.2", id);
@@ -707,17 +707,42 @@ async fn statusline_workspace_follows_primary_executor_and_legacy_settings() {
         cwd: codex_utils_path_uri::LegacyAppPathString::from_string(remote),
         runtime_workspace_roots: Vec::new(),
     };
-    for (environments, expected, is_local) in [
-        (Some(vec![primary]), remote, false),
-        (None, remote, false),
-        (Some(vec![]), host.as_str(), true),
+    let local_override = codex_app_server_protocol::ThreadEnvironment {
+        environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.into(),
+        cwd: codex_utils_path_uri::LegacyAppPathString::from_string("/tmp/build"),
+        runtime_workspace_roots: Vec::new(),
+    };
+    let remote_exec = format!("remote:{remote}");
+    for (environments, execution, is_local) in [
+        (Some(vec![primary]), Some(remote_exec.as_str()), false),
+        (None, Some(remote_exec.as_str()), false),
+        (Some(vec![local_override]), Some("local:/tmp/build"), true),
+        (Some(vec![]), None, true),
     ] {
         update.thread_settings.environments = environments;
         chat.handle_server_notification(
             ServerNotification::ThreadSettingsUpdated(update.clone()),
             /*replay_kind*/ None,
         );
-        assert_eq!(chat.status_line_workspace_cwd(), Path::new(expected));
+        let (footer, report) = match execution {
+            Some(exec) => (
+                format!("{host} · exec: {exec}"),
+                format!("Task directory: {host} · Execution directory: {exec}"),
+            ),
+            None => (host.clone(), format!("Current working directory: {host}")),
+        };
+        assert_eq!(
+            chat.status_line_value_for_item(StatusLineItem::CurrentDir),
+            Some(footer)
+        );
+        chat.dispatch_command(SlashCommand::Pwd);
+        let cells =
+            super::helpers::drain_insert_history_with(&mut events, |cell| cell.display_lines(240));
+        assert!(
+            cells
+                .iter()
+                .any(|lines| lines_to_single_string(lines).contains(&report))
+        );
         assert_eq!(chat.session_cwd(), &PathUri::from_abs_path(&new_cwd));
         if is_local {
             assert_eq!(chat.config.cwd, new_cwd);
@@ -740,10 +765,14 @@ async fn statusline_and_title_abbreviate_only_the_local_workspace() {
         .join("a-checkout-with-a-long-directory-name");
     let raw = path.display().to_string();
     let local = format_directory_display(&path, /*max_width*/ None);
-    for (environment_id, expected) in [
-        ("remote", raw.as_str()),
-        (codex_exec_server::LOCAL_ENVIRONMENT_ID, local.as_str()),
+    update.thread_settings.cwd = path.clone().abs().into();
+    // Even identical paths can name different directories on two filesystems.
+    for (remote_backend, environment_id, expected) in [
+        (false, "remote", format!("{local} · exec: remote:{raw}")),
+        (false, codex_exec_server::LOCAL_ENVIRONMENT_ID, local),
+        (true, codex_exec_server::LOCAL_ENVIRONMENT_ID, raw.clone()),
     ] {
+        chat.snapshot_local_images = remote_backend;
         update.thread_settings.environments =
             Some(vec![codex_app_server_protocol::ThreadEnvironment {
                 environment_id: environment_id.into(),
@@ -757,13 +786,12 @@ async fn statusline_and_title_abbreviate_only_the_local_workspace() {
         assert_eq!(
             chat.status_line_value_for_item(StatusLineItem::CurrentDir)
                 .as_deref(),
-            Some(expected)
+            Some(expected.as_str())
         );
         assert_eq!(
             chat.terminal_title_value_for_item(TerminalTitleItem::CurrentDir, Instant::now()),
             Some(ChatWidget::truncate_terminal_title_part(
-                expected.into(),
-                /*max_chars*/ 32
+                expected, /*max_chars*/ 32
             ))
         );
     }
