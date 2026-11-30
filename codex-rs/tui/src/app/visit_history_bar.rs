@@ -47,6 +47,8 @@ pub(super) struct VisitHistoryBar {
     controls: Vec<(Rect, VisitTarget)>,
 }
 
+const COMPACT_LABEL_WIDTH: u16 = 16;
+
 struct VisitLabel {
     title: Line<'static>,
     alias: Option<Line<'static>>,
@@ -57,7 +59,7 @@ struct VisitLabel {
 impl VisitLabel {
     fn new(title: String, alias: Option<&str>) -> Self {
         let title = Line::from(title);
-        let alias = alias.map(|alias| Line::from(format!("@{alias}")).dim());
+        let alias = alias.map(|alias| Line::from(Span::raw(format!("@{alias}")).dim()));
         let natural =
             line_width(&title).max(1) + alias.as_ref().map_or(0, |alias| line_width(alias) + 1);
         Self {
@@ -84,7 +86,8 @@ impl VisitLabel {
         let Some(alias) = alias else {
             return truncate_line_with_ellipsis_if_overflow(self.title, width);
         };
-        let alias = truncate_line_with_ellipsis_if_overflow(alias, width / 2);
+        let title_minimum = line_width(&self.title).min(width / 2);
+        let alias = truncate_line_with_ellipsis_if_overflow(alias, width - title_minimum - 1);
         let title_width = width - line_width(&alias) - 1;
         let mut spans = alias.spans;
         spans.push(Span::raw(" "));
@@ -149,8 +152,7 @@ impl VisitHistoryBar {
             labels.push_back(next);
             right += 1;
         }
-        const COMPACT: u16 = 16;
-        for limit in 2..=COMPACT {
+        for limit in 2..=COMPACT_LABEL_WIDTH {
             for label in &mut labels {
                 label.grow(limit, &mut space);
             }
@@ -159,9 +161,9 @@ impl VisitHistoryBar {
             let mut expanded = false;
             if left > 0 {
                 let mut previous = label(left - 1);
-                if space > previous.natural.min(COMPACT) {
+                if space > previous.natural.min(COMPACT_LABEL_WIDTH) {
                     space -= 1;
-                    previous.grow(COMPACT, &mut space);
+                    previous.grow(COMPACT_LABEL_WIDTH, &mut space);
                     labels.push_front(previous);
                     left -= 1;
                     expanded = true;
@@ -169,9 +171,9 @@ impl VisitHistoryBar {
             }
             if right < len {
                 let mut next = label(right);
-                if space > next.natural.min(COMPACT) {
+                if space > next.natural.min(COMPACT_LABEL_WIDTH) {
                     space -= 1;
-                    next.grow(COMPACT, &mut space);
+                    next.grow(COMPACT_LABEL_WIDTH, &mut space);
                     labels.push_back(next);
                     right += 1;
                     expanded = true;
