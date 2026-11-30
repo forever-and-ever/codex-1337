@@ -3294,6 +3294,17 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let backend = server.backend_id();
+    app.ssh_backends =
+        crate::ssh_backends::SshBackends::new(backend, app.app_server_target.clone(), Vec::new());
+    tui.prepare_owned_screen(true)?;
+    let forward = |kind| {
+        TuiEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: 7,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
     let (a, b, c) = (saved[0], saved[1], saved[2]);
     for id in [a, b, a] {
         Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, id)).await?;
@@ -3303,7 +3314,14 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
     // Clicking the first A jumps to that occurrence, even though the last A is on screen.
     Box::pin(app.request_visit(&mut tui, &mut server, 0)).await?;
     assert_eq!(app.visit_history.cursor(), Some(0));
-    Box::pin(app.request_visit(&mut tui, &mut server, 1)).await?;
+    Box::pin(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        forward(crossterm::event::MouseEventKind::Down(
+            crossterm::event::MouseButton::Forward,
+        )),
+    ))
+    .await?;
     assert_eq!(
         app.visit_history.cursor(),
         Some(0),
@@ -3311,6 +3329,15 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
     );
     Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
     app.observe_displayed_visit(backend);
+    Box::pin(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        forward(crossterm::event::MouseEventKind::Up(
+            crossterm::event::MouseButton::Forward,
+        )),
+    ))
+    .await?;
+    Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
     assert_eq!(app.visit_history.cursor(), Some(1));
     assert_eq!(app.visit_history.len(), 3);
     assert_eq!(app.current_displayed_thread_id(), Some(b));

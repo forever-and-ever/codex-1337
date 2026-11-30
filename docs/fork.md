@@ -177,6 +177,10 @@ handoff and advertised UTF-8 aliases. Provenance, local changes, validation and
 removal condition live in `codex-rs/vendor/arboard/DOWNSTREAM.md`. Do not replace
 this patch with build-time edits to Cargo's shared registry cache.
 
+The workspace vendors the pinned crossterm fork so Codex receives distinct Back and
+Forward mouse events over SGR. See `codex-rs/vendor/crossterm/DOWNSTREAM.md` for
+the upstream revision, wire codes and removal condition.
+
 The workspace vendors zip 9.0.5 for one dependency-feature forwarding fix,
 retaining its C bzip2 backend without compiling the unused Rust backend.
 Provenance, the exact metadata delta and removal condition live in
