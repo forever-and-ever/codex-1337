@@ -44,15 +44,17 @@ impl VisitHistory {
 }
 
 impl App {
-    pub(super) fn observe_displayed_visit(&mut self, backend: BackendId) {
+    pub(super) fn observe_displayed_visit(&mut self, backend: BackendId) -> bool {
         let Some(thread_id) = self.chat_widget.thread_id() else {
-            return;
+            return false;
         };
         let key = AgentsOverviewThread { backend, thread_id };
-        if self.visit_history.thread_at(self.visit_history.cursor) != Some(key) {
-            let label = self.visit_label(key);
-            self.visit_history.record(key, label);
+        if self.visit_history.thread_at(self.visit_history.cursor) == Some(key) {
+            return false;
         }
+        let label = self.visit_label(key);
+        self.visit_history.record(key, label);
+        true
     }
 
     pub(in crate::app) fn land_visit(&mut self, backend: BackendId, index: usize) {

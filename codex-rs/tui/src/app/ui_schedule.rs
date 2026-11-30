@@ -429,7 +429,9 @@ pub(super) async fn drive(
     let mut desktop_route = None;
     let exit_reason_result = 'ui: loop {
         let displayed_owner = backend.owner();
-        app.observe_displayed_visit(displayed_owner);
+        if app.observe_displayed_visit(displayed_owner) {
+            tui.frame_requester().schedule_frame();
+        }
         if scheduled_owner != displayed_owner {
             reconnect = None;
             scheduled_owner = displayed_owner;

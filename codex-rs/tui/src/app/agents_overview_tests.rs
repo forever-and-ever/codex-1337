@@ -3287,7 +3287,8 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
                 "Saved task",
                 Some(&app.config.model_provider_id),
                 None,
-            )?,
+            )
+            .expect("create saved task"),
         )?);
     }
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;

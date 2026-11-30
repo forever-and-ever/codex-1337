@@ -220,6 +220,10 @@ impl VisitHistoryBar {
 }
 
 fn single_line(label: &str) -> Option<String> {
+    // A task without a name may use a prompt as its preview. Never scan the whole
+    // prompt just to paint one cell of chrome.
+    const MAX_LABEL_BYTES: usize = 512;
+    let label = &label[..label.floor_char_boundary(MAX_LABEL_BYTES)];
     let safe = sanitize_user_text(label.into());
     let first = safe.trim().lines().next()?;
     let label = first.split_whitespace().collect::<Vec<_>>().join(" ");
