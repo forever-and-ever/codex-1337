@@ -37,6 +37,8 @@ pub(super) struct ConversationFrame {
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
     pub(super) close_buttons: [Rect; 2],
+    pub(super) visit_bar: Option<visit_history_bar::VisitHistoryBar>,
+    pub(super) visit_press: Option<visit_history_bar::VisitPress>,
     /// A dialog can obscure neighboring content in the terminal's completed buffer.
     behind_dialog: Option<ratatui::buffer::Buffer>,
 }
@@ -94,6 +96,7 @@ pub(super) struct PreparedConversation {
 pub(super) struct PaintedConversation {
     glint: Option<crate::tui::glint::Offer>,
     bottom_area: Rect,
+    visit_bar: Option<visit_history_bar::VisitHistoryBar>,
     shown_tip: Option<TipSurface>,
     needs_redraw: bool,
     /// Delays requested by copy feedback, the empty-state animation, and the transcript.
@@ -285,7 +288,10 @@ impl App {
         if self.conversation_frame.sidebar.is_some() || self.conversation_frame.chat_strip.is_some()
         {
             // Recompute our own inset on every frame, including the first narrow frame.
-            self.conversation_frame = ConversationFrame::default();
+            self.conversation_frame = ConversationFrame {
+                visit_press: self.conversation_frame.visit_press.take(),
+                ..ConversationFrame::default()
+            };
         }
         let caller_inset = self.conversation_frame.inset;
         let parent = self.sidebar_parent();
@@ -598,6 +604,12 @@ impl App {
             ..
         } = *prepared;
 
+        let visit_bar = self.paint_visit_history_bar(area, frame.buffer);
+        let area = visit_bar.as_ref().map_or(area, |bar| Rect {
+            y: bar.area.bottom(),
+            height: area.height - bar.area.height,
+            ..area
+        });
         let (working_tip, completion_tip) = match prepared.turn_tip.as_ref() {
             Some((TipSurface::Working, tip)) => (Some(tip), None),
             Some((TipSurface::Completion, tip)) => (None, Some(tip)),
@@ -827,6 +839,7 @@ impl App {
         PaintedConversation {
             glint: None,
             bottom_area,
+            visit_bar,
             shown_tip: prepared
                 .turn_tip
                 .as_ref()
@@ -850,6 +863,7 @@ impl App {
         tui: &mut tui::Tui,
         painted: PaintedConversation,
     ) -> Result<Rect> {
+        self.conversation_frame.visit_bar = painted.visit_bar;
         tui.offer_glint(painted.glint);
         if let Some(surface) = painted.shown_tip {
             self.turn_tips.acknowledge(surface);

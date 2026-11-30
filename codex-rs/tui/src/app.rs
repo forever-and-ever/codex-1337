@@ -270,6 +270,7 @@ mod presentation;
 mod prompt_order;
 mod provider_models;
 mod transcript_splice;
+mod visit_history_bar;
 pub(crate) use provider_models::ProviderModelChoice;
 pub(crate) use provider_models::ProviderModelEvent;
 pub(crate) mod provider;
@@ -910,6 +911,7 @@ impl App {
                 tui.frame_requester().schedule_interactive_frame();
             }
         }
+        self.observe_visit_press(&event);
         if self.handle_jira_input(tui, app_server, &event)? {
             return Ok(AppRunControl::Continue);
         }
@@ -997,6 +999,12 @@ impl App {
                 return Ok(AppRunControl::Continue);
             }
             self.backtrack.select_exit_key = None;
+        }
+        if self
+            .handle_visit_history_mouse(tui, app_server, &event)
+            .await?
+        {
+            return Ok(AppRunControl::Continue);
         }
         if self.continue_passive_link_drag(tui, app_server, &event)?
             || self.handle_divider_event(tui, &event).await?
