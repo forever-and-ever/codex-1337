@@ -1012,54 +1012,13 @@ impl AppServerSession {
         thread_id: ThreadId,
         permission_mode: ForkPermissionMode,
     ) -> Result<AppServerStartedThread> {
-        self.fork_thread_at_with_presentation(
-            local_settings,
-            config,
-            thread_id,
-            /*last_turn_id*/ None,
-            /*before_turn_id*/ None,
-            ForkGoalContinuation::StartIfIdle,
-            ForkPresentation::Regular,
-            /*selected_profile*/ None,
-            permission_mode,
-            ForkConfigSource::Local,
-            /*name*/ None,
-        )
-        .await
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "keep local preferences separate while the legacy Config parameter is still required"
-    )]
-    async fn fork_thread_at_with_presentation(
-        &mut self,
-        local_settings: &LocalSettings,
-        config: Config,
-        thread_id: ThreadId,
-        last_turn_id: Option<String>,
-        before_turn_id: Option<String>,
-        goal_continuation: ForkGoalContinuation,
-        presentation: ForkPresentation,
-        selected_profile: Option<&PermissionProfileSelection>,
-        permission_mode: ForkPermissionMode,
-        config_source: ForkConfigSource<'_>,
-        name: Option<ForkName>,
-    ) -> Result<AppServerStartedThread> {
         let prepared = self
-            .prepare_fork_with_presentation(
+            .prepare_saved_thread_fork(
                 session_preparation::RequestPolicy::Unbounded,
                 local_settings,
                 config,
                 thread_id,
-                last_turn_id,
-                before_turn_id,
-                goal_continuation,
-                presentation,
-                selected_profile,
                 permission_mode,
-                config_source,
-                name,
             )
             .run()
             .await;

@@ -212,6 +212,11 @@ mod prompt_order;
 mod render;
 mod resize_reflow_cap;
 mod resume_permissions;
+// TELOS(one-thread-browser): shared target and preview contracts stay upstream; its modal has no interactive entry point.
+#[allow(
+    dead_code,
+    reason = "upstream picker retained to keep shared helpers and release merges intact"
+)]
 mod resume_picker;
 mod screen_reader;
 mod service_tier_resolution;
@@ -824,7 +829,7 @@ fn uses_remote_workspace_or_environment(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "validate selection even after the picker connection is closed"
+    reason = "backend ownership and cwd policy are separate startup inputs"
 )]
 async fn resolve_startup_resume_or_fork_cwd(
     backend_id: crate::backend_id::BackendId,
@@ -1437,18 +1442,10 @@ async fn run_ratatui_app(
         };
 
     crate::markdown_render::preferences::init(config.tui_rendering);
-    // Startup pickers need the current theme before selection can reload config.
-    // Leave the one-time override initialization below to use the final config.
-    if (cli.resume_picker || cli.fork_picker)
-        && let Some(name) = config.tui_theme.as_deref()
-        && let Some(theme) =
-            crate::render::highlight::resolve_theme_by_name(name, Some(config.codex_home.as_path()))
-    {
-        crate::render::highlight::set_syntax_theme(theme);
-    }
+    let history_browser = startup_orchestration::history_browser_entry(&cli);
 
     let use_fork = cli.fork_picker || cli.fork_last || cli.fork_session_id.is_some();
-    let mut session_selection = if cli.agents_overview {
+    let mut session_selection = if cli.agents_overview || history_browser.is_some() {
         resume_picker::SessionSelection::AgentsOverview
     } else if use_fork {
         if let Some(id_str) = cli.fork_session_id.as_deref() {
@@ -1516,40 +1513,6 @@ async fn run_ratatui_app(
             match target_session {
                 Some(target_session) => resume_picker::SessionSelection::Fork(target_session),
                 None => resume_picker::SessionSelection::StartFresh,
-            }
-        } else if cli.fork_picker {
-            if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
-                return Err(err.into());
-            }
-            let Some(app_server) = app_server.take() else {
-                unreachable!("app server should be initialized for --fork picker");
-            };
-            let picker_local_settings =
-                crate::local_settings::LocalSettings::for_tui(&config, &tui);
-            match resume_picker::run_fork_picker_with_app_server(
-                uses_remote_workspace_or_environment(&app_server_target, &environment_manager),
-                &mut tui,
-                &config,
-                &picker_local_settings,
-                cli.fork_show_all,
-                app_server,
-            )
-            .await?
-            {
-                resume_picker::SessionSelection::Exit => {
-                    terminal_restore_guard.restore_silently();
-                    session_log::log_session_end();
-                    return Ok(AppExitInfo {
-                        token_usage: crate::token_usage::TokenUsage::default(),
-                        thread_id: None,
-                        resume_hint: None,
-                        disconnect_info: None,
-                        update_action: None,
-                        exit_reason: ExitReason::UserRequested,
-                    });
-                }
-                other => other,
             }
         } else {
             resume_picker::SessionSelection::StartFresh
@@ -1620,40 +1583,6 @@ async fn run_ratatui_app(
             Some(target_session) => resume_picker::SessionSelection::Resume(target_session),
             None => resume_picker::SessionSelection::StartFresh,
         }
-    } else if cli.resume_picker {
-        if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-            shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
-            return Err(err.into());
-        }
-        let Some(app_server) = app_server.take() else {
-            unreachable!("app server should be initialized for --resume picker");
-        };
-        let picker_local_settings = crate::local_settings::LocalSettings::for_tui(&config, &tui);
-        match resume_picker::run_resume_picker_with_app_server(
-            uses_remote_workspace_or_environment(&app_server_target, &environment_manager),
-            &mut tui,
-            &config,
-            &picker_local_settings,
-            cli.resume_show_all,
-            cli.resume_include_non_interactive,
-            app_server,
-        )
-        .await?
-        {
-            resume_picker::SessionSelection::Exit => {
-                terminal_restore_guard.restore_silently();
-                session_log::log_session_end();
-                return Ok(AppExitInfo {
-                    token_usage: crate::token_usage::TokenUsage::default(),
-                    thread_id: None,
-                    resume_hint: None,
-                    disconnect_info: None,
-                    update_action: None,
-                    exit_reason: ExitReason::UserRequested,
-                });
-            }
-            other => other,
-        }
     } else {
         resume_picker::SessionSelection::StartFresh
     };
@@ -1706,18 +1635,6 @@ async fn run_ratatui_app(
         }
     };
 
-    if (cli.resume_picker || cli.fork_picker)
-        && let Err(err) = startup_draft.show(&mut tui)
-    {
-        shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
-        return Err(err.into());
-    }
-
-    let picker_cancelled_without_selection = matches!(
-        session_selection,
-        resume_picker::SessionSelection::StartFresh
-    ) && (cli.resume_picker || cli.fork_picker);
-
     let reloaded_config = match &session_selection {
         resume_picker::SessionSelection::Resume(_) | resume_picker::SessionSelection::Fork(_) => {
             startup_draft
@@ -1730,20 +1647,6 @@ async fn run_ratatui_app(
                         cloud_config_bundle.clone(),
                         strict_config,
                         fallback_cwd,
-                    ),
-                )
-                .await
-        }
-        resume_picker::SessionSelection::StartFresh if picker_cancelled_without_selection => {
-            startup_draft
-                .run_until(
-                    &mut tui,
-                    load_config_or_exit(
-                        cli_kv_overrides.clone(),
-                        overrides.clone(),
-                        loader_overrides.clone(),
-                        cloud_config_bundle.clone(),
-                        strict_config,
                     ),
                 )
                 .await
@@ -1773,7 +1676,6 @@ async fn run_ratatui_app(
     }
     // Pinning a selected backend changes fallback eligibility, not the launch network policy.
     let uses_embedded_network_policy = app_server_target.uses_embedded_network_policy();
-    // A startup picker may consume its connection, but its selection keeps that backend.
     app_server_target.preserve_selected_backend(&session_selection);
     let mut app_server = match app_server {
         Some(app_server) => app_server,
@@ -1998,7 +1900,8 @@ async fn run_ratatui_app(
         &loader_overrides,
     );
     let gateway_sign_in = async {
-        if !uses_remote_workspace
+        if history_browser.is_none()
+            && !uses_remote_workspace
             && let Some(prompt) = startup_draft
                 .run_until(
                     &mut tui,
@@ -2028,19 +1931,21 @@ async fn run_ratatui_app(
     }
     let startup_prefetch_started_at = Instant::now();
     // TELOS(pinned-accounts): saved sessions discover only after resume captures their account.
-    if matches!(
-        &session_selection,
-        resume_picker::SessionSelection::StartFresh
-            | resume_picker::SessionSelection::AgentsOverview
-            | resume_picker::SessionSelection::Exit
-    ) {
+    if history_browser.is_none()
+        && matches!(
+            &session_selection,
+            resume_picker::SessionSelection::StartFresh
+                | resume_picker::SessionSelection::AgentsOverview
+                | resume_picker::SessionSelection::Exit
+        )
+    {
         app_server.prefetch_model_list();
     }
     let startup_prefetch = startup_draft
         .run_until(&mut tui, async {
             tokio::join!(
                 async {
-                    if server_owned_fresh_bootstrap {
+                    if server_owned_fresh_bootstrap || history_browser.is_some() {
                         return Ok::<_, color_eyre::Report>(None);
                     }
                     let bootstrap = app_server
@@ -2048,7 +1953,13 @@ async fn run_ratatui_app(
                         .await?;
                     Ok(Some(bootstrap))
                 },
-                load_startup_hooks_review_entry(hooks_request_handle, hooks_cwd),
+                async {
+                    if history_browser.is_some() {
+                        None
+                    } else {
+                        Some(load_startup_hooks_review_entry(hooks_request_handle, hooks_cwd).await)
+                    }
+                },
             )
         })
         .await;
@@ -2071,21 +1982,25 @@ async fn run_ratatui_app(
         }
     };
     let startup_elapsed_before_app = startup_prefetch_started_at.elapsed();
-    let startup_hooks_review = maybe_run_startup_hooks_review(
-        &mut app_server,
-        &mut tui,
-        &config,
-        bypass_hook_trust_for_startup_review,
-        startup_hooks_entry,
-    )
-    .await;
-    let startup_hooks_browser = match startup_hooks_review {
-        Err(err) => {
-            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
-            return Err(err);
+    let startup_hooks_browser = if let Some(entry) = startup_hooks_entry {
+        match maybe_run_startup_hooks_review(
+            &mut app_server,
+            &mut tui,
+            &config,
+            bypass_hook_trust_for_startup_review,
+            entry,
+        )
+        .await
+        {
+            Err(err) => {
+                shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+                return Err(err);
+            }
+            Ok(StartupHooksReviewOutcome::Continue) => None,
+            Ok(StartupHooksReviewOutcome::OpenHooksBrowser(data)) => Some(data),
         }
-        Ok(StartupHooksReviewOutcome::Continue) => None,
-        Ok(StartupHooksReviewOutcome::OpenHooksBrowser(data)) => Some(data),
+    } else {
+        None
     };
 
     // Keep the large event-loop future out of the enclosing startup futures so session
@@ -2103,6 +2018,7 @@ async fn run_ratatui_app(
         prompt,
         images,
         session_selection,
+        history_browser,
         is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,
         app_server_target,

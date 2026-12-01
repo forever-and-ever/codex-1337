@@ -2470,7 +2470,13 @@ async fn cancelling_resume_picker_preserves_command_center_state() -> Result<()>
             )
         });
         let selected = ThreadId::from_string(&threads[1].id).unwrap();
+        for thread in &threads {
+            app.agents_overview
+                .threads
+                .insert(ThreadId::from_string(&thread.id)?, Some(thread.clone()));
+        }
         let view = app.agents_overview_view(threads.into(), Some(selected));
+        app.agents_overview.visible_threads = view.thread_keys();
         app.chat_widget.show_bottom_pane_view(Box::new(view));
         for key in [
             KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
@@ -2481,9 +2487,8 @@ async fn cancelling_resume_picker_preserves_command_center_state() -> Result<()>
             app.chat_widget.handle_key_event(key);
         }
         let before = render_bottom_popup(&app.chat_widget, /*width*/ 96);
-        let selection = app
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID);
+        let selection = app.browser_thread_selected().expect("a selected task");
+        assert_eq!(selection.thread_id, selected);
         while event_rx.try_recv().is_ok() {}
         app.chat_widget
             .handle_key_event(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
@@ -2494,21 +2499,19 @@ async fn cancelling_resume_picker_preserves_command_center_state() -> Result<()>
         assert!(event_rx.try_recv().is_err());
         let mut tui = crate::tui::test_support::make_test_tui()?;
         let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-        for selection in [SessionSelection::StartFresh, SessionSelection::Exit] {
-            assert!(matches!(
-                app.apply_resume_picker_selection(&mut tui, &mut server, selection)
-                    .await?,
-                AppRunControl::Continue
-            ));
-            app.chat_widget.pre_draw_tick();
-            assert_eq!(render_bottom_popup(&app.chat_widget, /*width*/ 96), before);
+        app.handle_event(&mut tui, &mut server, AppEvent::OpenResumePicker)
+            .await?;
+        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 96).contains("Resume a previous session"));
+        app.chat_widget.handle_key_event(KeyCode::Esc.into());
+        while let Ok(event) = event_rx.try_recv() {
+            Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
         }
+        app.chat_widget.pre_draw_tick();
+        // Pages are live: preserve the chosen grouping and task, not old rows or loading text.
+        let after = render_bottom_popup(&app.chat_widget, /*width*/ 96);
+        assert_eq!(after.lines().next(), before.lines().next());
         server.shutdown().await?;
-        assert_eq!(
-            app.chat_widget
-                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID),
-            selection
-        );
+        assert_eq!(app.browser_thread_selected(), Some(selection));
     }
     Ok(())
 }
@@ -2586,21 +2589,15 @@ async fn resuming_active_session_closes_command_center() -> Result<()> {
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let backend_id = server.backend_id();
-    assert!(matches!(
-        app.apply_resume_picker_selection(
-            &mut tui,
-            &mut server,
-            SessionSelection::Resume(SessionTarget {
-                backend_id,
-                path: None,
-                thread_id,
-                cwd: None,
-                history_mode: None,
-            })
-        )
-        .await?,
-        AppRunControl::Continue
-    ));
+    app.activate_browser_history(
+        &mut tui,
+        &mut server,
+        crate::app::agents_overview_backends::AgentsOverviewThread {
+            backend: backend_id,
+            thread_id,
+        },
+        crate::app::thread_browser::HistoryAction::Resume,
+    );
     assert_eq!(
         app.chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID),
@@ -2666,12 +2663,15 @@ async fn resume_picker_round_trip_preserves_each_threads_input() -> Result<()> {
     for target in targets.iter().chain(&targets) {
         let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
         app.chat_widget.show_bottom_pane_view(Box::new(view));
-        Box::pin(app.apply_resume_picker_selection(
+        app.activate_browser_history(
             &mut tui,
             &mut server,
-            SessionSelection::Resume(target.clone()),
-        ))
-        .await?;
+            crate::app::agents_overview_backends::AgentsOverviewThread {
+                backend: target.backend_id,
+                thread_id: target.thread_id,
+            },
+            crate::app::thread_browser::HistoryAction::Resume,
+        );
         app.settle_navigation(&mut tui, &mut server).await?;
         assert_eq!(app.chat_widget.thread_id(), Some(target.thread_id));
         if expected_states.len() < targets.len() {
@@ -2747,27 +2747,20 @@ async fn command_center_handles_resume_failure_and_success() -> Result<()> {
     )
     .expect("saved rollout");
     let thread_id = ThreadId::from_string(&id)?;
-    let path = app_test_support::rollout_path(app.config.codex_home.as_path(), timestamp, &id);
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let backend_id = server.backend_id();
-    assert!(matches!(
-        Box::pin(app.apply_resume_picker_selection(
-            &mut tui,
-            &mut server,
-            SessionSelection::Resume(SessionTarget {
-                backend_id,
-                path: None,
-                thread_id: ThreadId::new(),
-                cwd: None,
-                history_mode: None,
-            })
-        ))
-        .await?,
-        AppRunControl::Continue
-    ));
+    app.activate_browser_history(
+        &mut tui,
+        &mut server,
+        crate::app::agents_overview_backends::AgentsOverviewThread {
+            backend: backend_id,
+            thread_id: ThreadId::new(),
+        },
+        crate::app::thread_browser::HistoryAction::Resume,
+    );
     app.settle_navigation(&mut tui, &mut server).await?;
     assert!(
         app.chat_widget
@@ -2779,21 +2772,15 @@ async fn command_center_handles_resume_failure_and_success() -> Result<()> {
     );
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(matches!(
-        Box::pin(app.apply_resume_picker_selection(
-            &mut tui,
-            &mut server,
-            SessionSelection::Resume(SessionTarget {
-                backend_id,
-                path: Some(path),
-                thread_id,
-                cwd: None,
-                history_mode: None,
-            })
-        ))
-        .await?,
-        AppRunControl::Continue
-    ));
+    app.activate_browser_history(
+        &mut tui,
+        &mut server,
+        crate::app::agents_overview_backends::AgentsOverviewThread {
+            backend: backend_id,
+            thread_id,
+        },
+        crate::app::thread_browser::HistoryAction::Resume,
+    );
     app.settle_navigation(&mut tui, &mut server).await?;
     assert_eq!(app.chat_widget.thread_id(), Some(thread_id));
     assert_eq!(
@@ -3383,15 +3370,14 @@ async fn overview_grouping_persists_across_config_reloads() -> Result<()> {
     app.local_settings.user_config_path = AbsolutePathBuf::try_from(config_path.clone())?;
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    assert_eq!(
-        app.local_settings.tui.agents_overview_grouping,
-        AgentsOverviewGrouping::Recent
-    );
+    let default_grouping = app.local_settings.tui.agents_overview_grouping;
+    assert_eq!(default_grouping, AgentsOverviewGrouping::Project);
+    app.agents_overview = super::AgentsOverviewState::new(default_grouping);
     for expected in [
-        AgentsOverviewGrouping::Project,
         AgentsOverviewGrouping::Status,
         AgentsOverviewGrouping::Model,
         AgentsOverviewGrouping::Recent,
+        AgentsOverviewGrouping::Project,
     ] {
         let mut view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
         view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));

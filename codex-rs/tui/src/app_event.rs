@@ -333,6 +333,17 @@ pub(crate) enum AppEvent {
     },
     /// Open the live command center for recent and locally retained root sessions.
     OpenAgentsOverview,
+    ThreadBrowser(crate::app::thread_browser::BrowserCommand),
+    ThreadBrowserPageLoaded {
+        generation: Uuid,
+        source: crate::app::thread_browser::inventory::BrowseSource,
+        request: Uuid,
+        result: Result<
+            crate::app::thread_browser::inventory::BrowserBatch,
+            crate::app::agents_overview_backends::InventoryError,
+        >,
+    },
+    BrowserThreadActionFinished(crate::app::thread_browser::actions::Completion),
     ShowMoreAgentsOverview,
     OpenBackendThread {
         backend: BackendId,
@@ -637,7 +648,6 @@ pub(crate) enum AppEvent {
     OpenWarnings,
     Queue(crate::app::QueueEvent),
     Submission(crate::app::turn_submissions::SubmissionEvent),
-    LocalUiReply(crate::app::UiReply),
     /// Copy a diagnostic and acknowledge in the footer, without appending history.
     CopyWarning(String),
     /// Apply the user's decisions for the frozen warning details, in viewer-close order.
@@ -2016,6 +2026,7 @@ pub(crate) enum AppEvent {
         turn_id: String,
         prompt: String,
     },
+
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.

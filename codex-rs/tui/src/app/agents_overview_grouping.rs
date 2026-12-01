@@ -7,6 +7,7 @@ use super::super::agents_overview_discovery::matches_query;
 use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
+use super::AgentsOverviewViewState;
 use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
@@ -22,7 +23,7 @@ pub(super) fn model_name(thread: &Thread) -> &str {
 }
 
 impl AgentsOverviewRow {
-    fn project_key(&self) -> (&Path, BackendId) {
+    pub(super) fn project_key(&self) -> (&Path, BackendId) {
         (self.thread.cwd.as_path(), self.key.backend)
     }
 }
@@ -32,7 +33,7 @@ impl AgentsOverviewView {
         self.pin_rank(index).is_some()
     }
 
-    fn pin_rank(&self, index: usize) -> Option<usize> {
+    pub(super) fn pin_rank(&self, index: usize) -> Option<usize> {
         let row = &self.rows[index];
         if !self.owns_row(row) {
             return None;
@@ -46,7 +47,10 @@ impl AgentsOverviewView {
     pub(in crate::app) fn visible_indices(&self) -> Vec<usize> {
         let state = self.state();
         let search = state.search.to_lowercase();
-        let status_group = super::command_center::TASK_FILTERS[state.status_filter];
+        let history = state.browsing_history();
+        let status_group = (!history)
+            .then_some(super::command_center::TASK_FILTERS[state.status_filter])
+            .flatten();
         let visible = self.rows.iter().enumerate().filter_map(|(index, row)| {
             (state.rename_target == Some(row.key)
                 || (state.includes_row(row)
@@ -59,7 +63,13 @@ impl AgentsOverviewView {
                     && status_group.is_none_or(|group| group == row.group)))
             .then_some(index)
         });
+        if history {
+            return visible.collect();
+        }
         match state.grouping {
+            AgentsOverviewGrouping::Project if state.browser.directory.is_some() => {
+                self.order_live_directory(&state, visible)
+            }
             AgentsOverviewGrouping::Recent => {
                 let mut visible = visible.collect::<Vec<_>>();
                 visible.sort_by_cached_key(|&index| {
@@ -111,11 +121,14 @@ impl AgentsOverviewView {
 
     pub(super) fn same_group(
         &self,
-        grouping: AgentsOverviewGrouping,
+        state: &AgentsOverviewViewState,
         left: usize,
         right: usize,
     ) -> bool {
-        match grouping {
+        match state.grouping {
+            AgentsOverviewGrouping::Project if state.browser.directory.is_some() => {
+                self.same_live_directory_group(state, left, right)
+            }
             AgentsOverviewGrouping::Recent => true,
             AgentsOverviewGrouping::Status => self.rows[left].group == self.rows[right].group,
             AgentsOverviewGrouping::Project => {

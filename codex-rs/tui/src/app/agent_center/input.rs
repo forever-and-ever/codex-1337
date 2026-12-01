@@ -4,6 +4,7 @@ use super::commands::Command;
 use super::commands::Mode;
 use super::*;
 use crate::app::agents_task_directory::TaskDirectoryRequest;
+use crate::app::thread_browser::BrowserCommand;
 use crossterm::event::KeyEventKind;
 
 impl AgentsOverviewView {
@@ -46,6 +47,8 @@ impl AgentsOverviewView {
             return CancellationEvent::NotHandled;
         }
         let restore = state.searching.then_some(state.browse_selection);
+        let reload_history =
+            state.searching && state.browsing_history() && !state.search.is_empty();
         state.history = None;
         state.searching = false;
         state.rename_target = None;
@@ -59,6 +62,9 @@ impl AgentsOverviewView {
             self.state().show_more_selected = self.selected == usize::MAX;
         }
         self.reconcile_command_center_selection();
+        if reload_history {
+            self.send_browser(BrowserCommand::SearchChanged);
+        }
         CancellationEvent::Handled
     }
 
@@ -110,6 +116,9 @@ impl AgentsOverviewView {
     ) {
         use Command::*;
         let task = || &self.rows[self.selected];
+        if self.route_browser_command(command, mode, key.kind) {
+            return;
+        }
         match command {
             Guide if key.kind == KeyEventKind::Press => {
                 let mut state = self.state();
@@ -227,6 +236,9 @@ impl AgentsOverviewView {
                 self.send_command(AgentsOverviewCommand::Confirm(task().key.thread_id, action));
             }
             Hide => self.send_command(AgentsOverviewCommand::Hide(task().key.thread_id)),
+            Scope | ArchiveList | Transcript | MoreInDirectory => {
+                unreachable!("browser controls are routed before live commands")
+            }
         }
     }
 }

@@ -101,6 +101,11 @@ pub(crate) async fn load_session_transcript(
         .thread_read(thread_id, /*include_turns*/ false)
         .await
         .map_err(std::io::Error::other)?;
+    if thread.id != thread_id.to_string() {
+        return Err(std::io::Error::other(
+            "the server returned a different conversation",
+        ));
+    }
     app_server
         .hydrate_initial_thread_history(
             &mut thread,

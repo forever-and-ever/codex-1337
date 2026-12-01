@@ -124,12 +124,9 @@ struct PendingNavigation {
 }
 
 enum NavigationIntent {
-    Picker,
     Discover(discovery::DiscoveryIntent),
     Select(SelectStage),
     Transitioning,
-    PickerStarting,
-    ClosePicker,
     Fresh(fresh::FreshStage),
     Cleanup {
         thread_id: ThreadId,
@@ -144,15 +141,12 @@ enum NavigationIntent {
 
 pub(crate) struct NavigationCompletion {
     id: Uuid,
-    order: u64,
     epoch: u64,
     generation: u64,
     receipt: NavigationReceipt,
 }
 
 enum NavigationReceipt {
-    Picker(AppServerSession),
-    PickerClosed,
     Discovered(discovery::DiscoveryReceipt),
     Selected(selection::SelectionReceipt),
     Fresh(fresh::FreshReceipt),
@@ -429,10 +423,6 @@ impl App {
         self.refresh_submission_preview();
     }
 
-    pub(in crate::app) fn enqueue_picker_preparation(&mut self, server: &AppServerSession) {
-        self.enqueue_navigation(server, NavigationIntent::Picker);
-    }
-
     #[expect(
         clippy::expect_used,
         reason = "The operation sequence cannot exhaust u64 within one frontend lifetime."
@@ -513,12 +503,7 @@ impl App {
             self.server_operations.navigation.current = Some(operation);
             return;
         }
-        assert!(
-            matches!(operation.intent, NavigationIntent::Picker),
-            "only admitted navigation intents are queued"
-        );
-        self.spawn_picker_preparation(&mut operation, server.request_view());
-        self.server_operations.navigation.current = Some(operation);
+        unreachable!("only admitted navigation intents are queued");
     }
 
     pub(in crate::app) async fn finish_navigation_operation(
@@ -548,7 +533,7 @@ impl App {
                 .position(|operation| operation.id == completion.id)
                 .map(|index| self.server_operations.navigation.retired.remove(index))
         };
-        let Some(mut operation) = operation else {
+        let Some(operation) = operation else {
             assert!(
                 !matches!(&completion.receipt, NavigationReceipt::Fork(receipt) if receipt.requires_owner()),
                 "fork effect lost its owner"
@@ -580,15 +565,6 @@ impl App {
                 ),
                 "resource-producing navigation receipt lost its owner"
             );
-            if let NavigationReceipt::Picker(session) = completion.receipt {
-                self.close_stale_picker_session(
-                    completion.id,
-                    completion.order,
-                    completion.epoch,
-                    completion.generation,
-                    session,
-                );
-            }
             return Ok(AppRunControl::Continue);
         };
         match completion.receipt {
@@ -629,129 +605,10 @@ impl App {
                 )
                 .await?;
             }
-            NavigationReceipt::Picker(mut picker) if matching => {
-                picker.model_provider_override = self.harness_overrides.model_provider.clone();
-                self.drive_server_operations(server);
-                self.refresh_submission_preview();
-                let selection = Box::pin(
-                    crate::resume_picker::run_resume_picker_from_existing_session_with_app_servers(
-                        crate::uses_remote_workspace_or_environment(
-                            &self.app_server_target,
-                            &self.environment_manager,
-                        ),
-                        tui,
-                        &self.config,
-                        &self.local_settings,
-                        false,
-                        false,
-                        crate::resume_picker::ResumePickerAppServers::new(
-                            vec![picker],
-                            server.backend_id(),
-                        ),
-                        self.primary_thread_id
-                            .or(self.current_displayed_thread_id()),
-                    ),
-                )
-                .await;
-                match selection {
-                    Ok(selection) => {
-                        return self
-                            .apply_resume_picker_selection(tui, server, selection)
-                            .await;
-                    }
-                    Err(error) => self.add_agents_overview_error(format!(
-                        "Failed to open session picker: {error}"
-                    )),
-                }
-            }
-            NavigationReceipt::Picker(picker) => {
-                operation.intent = NavigationIntent::ClosePicker;
-                self.spawn_picker_cleanup(&mut operation, picker);
-                self.server_operations.navigation.retired.push(operation);
-            }
-            NavigationReceipt::Discovered(_) | NavigationReceipt::PickerClosed => {}
+            NavigationReceipt::Discovered(_) => {}
         }
         self.drive_server_operations(server);
         self.refresh_submission_preview();
         Ok(AppRunControl::Continue)
-    }
-
-    fn close_stale_picker_session(
-        &mut self,
-        id: Uuid,
-        order: u64,
-        epoch: u64,
-        generation: u64,
-        session: AppServerSession,
-    ) {
-        let mut operation = PendingNavigation {
-            id,
-            order,
-            epoch,
-            generation,
-            intent: NavigationIntent::ClosePicker,
-            state: LaneState::Queued,
-        };
-        self.spawn_picker_cleanup(&mut operation, session);
-        self.server_operations.navigation.retired.push(operation);
-    }
-
-    fn spawn_picker_preparation(
-        &self,
-        operation: &mut PendingNavigation,
-        session: AppServerSession,
-    ) {
-        let completions = self.server_operations.control_tx.clone();
-        let (id, order, epoch, generation) = (
-            operation.id,
-            operation.order,
-            operation.epoch,
-            operation.generation,
-        );
-        operation.intent = NavigationIntent::PickerStarting;
-        operation.state = LaneState::Running(AbortOnDropHandle::new(tokio::spawn(async move {
-            // Inventory belongs to the captured backend. A request-only view
-            // keeps the live event receiver and transport owner in the scheduler.
-            let _ = completions.send(ServerCompletion::Navigation(Box::new(
-                NavigationCompletion {
-                    id,
-                    order,
-                    epoch,
-                    generation,
-                    receipt: NavigationReceipt::Picker(session),
-                },
-            )));
-        })));
-    }
-
-    fn spawn_picker_cleanup(&self, operation: &mut PendingNavigation, session: AppServerSession) {
-        let completions = self.server_operations.control_tx.clone();
-        let (id, order, epoch, generation) = (
-            operation.id,
-            operation.order,
-            operation.epoch,
-            operation.generation,
-        );
-        operation.state = LaneState::Running(AbortOnDropHandle::new(tokio::spawn(async move {
-            match std::panic::AssertUnwindSafe(session.shutdown())
-                .catch_unwind()
-                .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "failed to close superseded picker session");
-                }
-                Err(_) => tracing::warn!("superseded picker cleanup task terminated unexpectedly"),
-            }
-            let _ = completions.send(ServerCompletion::Navigation(Box::new(
-                NavigationCompletion {
-                    id,
-                    order,
-                    epoch,
-                    generation,
-                    receipt: NavigationReceipt::PickerClosed,
-                },
-            )));
-        })));
     }
 }

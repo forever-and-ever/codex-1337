@@ -763,6 +763,7 @@ impl App {
                 if !recovery_was_pending {
                     self.chat_widget.finish_rate_limit_recovery();
                 }
+                self.deliver_startup_fresh_input();
                 self.chat_widget.maybe_send_next_queued_input();
             }
             Err(err) if super::sign_in_required::from_report(&err).is_some() => {

@@ -353,6 +353,7 @@ impl App {
             if let Some(task) = self.agents_overview.refresh_task.take() {
                 task.abort();
             }
+            self.agents_overview.browser_inventory.pause();
             self.agents_overview.request_id = None;
             self.agents_overview.refresh_show_more = false;
             self.agents_overview.active_refresh_thread_ids.clear();
@@ -484,6 +485,7 @@ impl App {
         // Old request handles stay attached to the dead connection. Rotating the event channel
         // prevents their late completions from submitting follow-up operations on the new one.
         let (tx, rx) = mpsc::unbounded_channel();
+        self.agents_overview.browser_inventory.pause();
         self.app_event_tx = AppEventSender::new(tx);
         *app_event_rx = rx;
         // The old timer targets the discarded channel, so a new preview can be scheduled.
@@ -746,6 +748,7 @@ impl App {
             self.agents_overview.visible_threads = view.thread_keys();
             self.chat_widget.show_bottom_pane_view(Box::new(view));
             self.refresh_agents_overview_threads(app_server);
+            self.refresh_browser_history(app_server, false);
             // The Overview survived request cleanup, but terminal typeahead may have survived too.
             if self.startup_protected_input_boundary {
                 self.render_startup_frame(tui, app_event_rx)?;

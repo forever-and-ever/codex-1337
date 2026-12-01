@@ -3,8 +3,11 @@
 
 use super::*;
 
+use super::super::browser_grouping::LiveSection;
+
 pub(super) enum CenterRow {
     Status(AgentsOverviewGroup),
+    Section(LiveSection, usize),
     Group(usize),
     Task(usize),
     Gap,
@@ -21,8 +24,12 @@ impl AgentsOverviewView {
     pub(super) fn center_rows(
         &self,
         indices: &[usize],
-        grouping: AgentsOverviewGrouping,
+        state: &AgentsOverviewViewState,
     ) -> Vec<CenterRow> {
+        let grouping = state.grouping;
+        let history = state.browsing_history();
+        let scoped =
+            state.browser.directory.is_some() && grouping == AgentsOverviewGrouping::Project;
         let group = |index: usize| self.rows[index].group;
         let mut entries = Vec::new();
         let mut previous = None;
@@ -32,18 +39,29 @@ impl AgentsOverviewView {
                 entries.push(CenterRow::ShowMore);
                 continue;
             }
-            if grouping != AgentsOverviewGrouping::Recent
-                && previous.is_none_or(|previous| !self.same_group(grouping, previous, index))
+            if !history
+                && grouping != AgentsOverviewGrouping::Recent
+                && previous.is_none_or(|previous| !self.same_group(state, previous, index))
             {
                 if previous.is_some() {
                     entries.push(CenterRow::Gap);
                 }
-                if grouping == AgentsOverviewGrouping::Project
-                    && previous.is_none_or(|previous| group(previous) != group(index))
-                {
-                    entries.push(CenterRow::Status(group(index)));
+                if scoped {
+                    let section = self.live_section(state, index);
+                    if previous.is_none_or(|left| self.live_section(state, left) != section) {
+                        entries.push(CenterRow::Section(section, index));
+                    }
+                    if section != LiveSection::Intervention {
+                        entries.push(CenterRow::Group(index));
+                    }
+                } else {
+                    if grouping == AgentsOverviewGrouping::Project
+                        && previous.is_none_or(|previous| group(previous) != group(index))
+                    {
+                        entries.push(CenterRow::Status(group(index)));
+                    }
+                    entries.push(CenterRow::Group(index));
                 }
-                entries.push(CenterRow::Group(index));
             }
             entries.push(CenterRow::Task(index));
             previous = Some(index);
@@ -59,12 +77,16 @@ impl AgentsOverviewView {
             return;
         }
         let indices = self.selectable_indices();
-        let entries = self.center_rows(&indices, self.state().grouping);
+        let entries = self.center_rows(&indices, &self.state());
         let mut sections = Vec::new();
         let mut current = None;
         for row in entries {
             match row {
-                CenterRow::Group(index) => sections.push(index),
+                CenterRow::Section(_, index) | CenterRow::Group(index)
+                    if sections.last() != Some(&index) =>
+                {
+                    sections.push(index);
+                }
                 CenterRow::Task(index) if index == self.selected => {
                     current = sections.len().checked_sub(1)
                 }
@@ -72,6 +94,8 @@ impl AgentsOverviewView {
                     current = Some(sections.len())
                 }
                 CenterRow::Status(_)
+                | CenterRow::Section(_, _)
+                | CenterRow::Group(_)
                 | CenterRow::Task(_)
                 | CenterRow::Gap
                 | CenterRow::ShowMore => {}
@@ -94,7 +118,7 @@ impl AgentsOverviewView {
             return;
         }
         let forward = action == ListAction::PageDown;
-        let entries = self.center_rows(&indices, state.grouping);
+        let entries = self.center_rows(&indices, &state);
         let tasks = entries
             .iter()
             .enumerate()

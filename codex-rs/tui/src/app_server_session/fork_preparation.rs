@@ -90,6 +90,30 @@ impl AppServerSession {
         )
     }
 
+    pub(crate) fn prepare_saved_thread_fork(
+        &self,
+        policy: RequestPolicy,
+        local_settings: &LocalSettings,
+        config: Config,
+        thread_id: ThreadId,
+        permission_mode: ForkPermissionMode,
+    ) -> ForkPreparation {
+        self.prepare_fork_with_presentation(
+            policy,
+            local_settings,
+            config,
+            thread_id,
+            None,
+            None,
+            ForkGoalContinuation::StartIfIdle,
+            ForkPresentation::Regular,
+            None,
+            permission_mode,
+            ForkConfigSource::Local,
+            None,
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "fork position and named permissions are independent"

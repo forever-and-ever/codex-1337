@@ -3,6 +3,8 @@
 //! The final cell stays blank inside the full-width selection highlight.
 
 use super::navigation::CenterRow;
+use super::presentation::HistoryDisplay;
+use super::presentation::browser_action_label;
 use super::render::line;
 use super::render::row;
 use super::*;
@@ -10,6 +12,8 @@ use crate::bottom_pane::selection_style;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
+
+use super::super::browser_grouping::LiveSection;
 
 fn columns(area: Rect) -> (Rect, Rect, Rect) {
     let metadata = if area.width >= 56 { 24 } else { 0 };
@@ -47,9 +51,12 @@ impl AgentsOverviewView {
         }
         let indices = self.selectable_indices();
         let mut state = self.state();
+        let history = self.history_display(&state);
         if indices.is_empty() {
             line(
-                if state.connection_notice.is_some() && !self.combined {
+                if history.is_some() {
+                    self.empty_history_message(&state)
+                } else if state.connection_notice.is_some() && !self.combined {
                     "Reconnecting…"
                 } else if state.history.is_some() {
                     "No matching tasks"
@@ -68,7 +75,7 @@ impl AgentsOverviewView {
             );
             return;
         }
-        let entries = self.center_rows(&indices, state.grouping);
+        let entries = self.center_rows(&indices, &state);
         let selected = entries
             .iter()
             .position(|row| match row {
@@ -81,11 +88,10 @@ impl AgentsOverviewView {
         let viewport = row(area, padding, area.height - padding * 2);
         if padding > 0 {
             let (title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1));
-            line("Tasks".dim(), title, buf);
+            let (label, time) = history.map_or(("Tasks", "Updated"), HistoryDisplay::labels);
+            line(label.dim(), title, buf);
             line("Status".dim(), status, buf);
-            Line::from("Updated".dim())
-                .right_aligned()
-                .render(updated, buf);
+            Line::from(time.dim()).right_aligned().render(updated, buf);
         }
         let reference = chrono::Utc::now();
         let height = usize::from(viewport.height);
@@ -94,8 +100,10 @@ impl AgentsOverviewView {
         if selected < start {
             start = if height > 1
                 && selected > 0
-                && matches!(entries[selected - 1], CenterRow::Group(_))
-            {
+                && matches!(
+                    entries[selected - 1],
+                    CenterRow::Group(_) | CenterRow::Section(_, _)
+                ) {
                 selected - 1
             } else {
                 selected
@@ -111,6 +119,14 @@ impl AgentsOverviewView {
                 CenterRow::Status(group) => {
                     line(
                         group.label().bold(),
+                        row(viewport, offset as u16, /*height*/ 1),
+                        buf,
+                    );
+                    continue;
+                }
+                CenterRow::Section(section, _) => {
+                    line(
+                        section.label().bold(),
                         row(viewport, offset as u16, /*height*/ 1),
                         buf,
                     );
@@ -132,7 +148,9 @@ impl AgentsOverviewView {
                         },
                         style,
                     );
-                    let label = if let Some(search) = &state.history {
+                    let label = if history.is_some() {
+                        self.history_more_message()
+                    } else if let Some(search) = &state.history {
                         if search.loading {
                             "Searching history…"
                         } else if search.failed {
@@ -159,9 +177,16 @@ impl AgentsOverviewView {
             let task = &self.rows[index];
             let rect = row(viewport, offset as u16, /*height*/ 1);
             if matches!(entry, CenterRow::Group(_)) {
+                let in_directory = state.browser.directory.is_some()
+                    && self.live_section(&state, index) == LiveSection::Directory;
+                let project_label =
+                    state.grouping == AgentsOverviewGrouping::Project && !in_directory;
                 let group = match state.grouping {
                     AgentsOverviewGrouping::Recent => continue,
                     AgentsOverviewGrouping::Status => task.group.label().to_owned(),
+                    AgentsOverviewGrouping::Project if in_directory => {
+                        task.group.label().to_owned()
+                    }
                     AgentsOverviewGrouping::Project => {
                         format_directory_display(task.thread.cwd.as_path(), /*max_width*/ None)
                     }
@@ -171,19 +196,19 @@ impl AgentsOverviewView {
                 let count = indices
                     .iter()
                     .filter(|&&candidate| {
-                        candidate != usize::MAX && self.same_group(state.grouping, candidate, index)
+                        candidate != usize::MAX && self.same_group(&state, candidate, index)
                     })
                     .count();
                 let total = (0..self.rows.len())
                     .filter(|&i| state.includes_row(&self.rows[i]))
-                    .filter(|&candidate| self.same_group(state.grouping, candidate, index))
+                    .filter(|&candidate| self.same_group(&state, candidate, index))
                     .count();
                 let count = if count == total {
                     count.to_string()
                 } else {
                     format!("{count} of {total}")
                 };
-                let group = if state.grouping == AgentsOverviewGrouping::Project {
+                let group = if project_label {
                     let badge = task.badge.as_deref().unwrap_or_default();
                     let path = crate::text_formatting::center_truncate_path(
                         &group,
@@ -215,9 +240,13 @@ impl AgentsOverviewView {
                 style,
             );
             let (mut status, mut dot) = Self::status(task);
+            let busy = browser_action_label(&state, task.key);
             if task.stop == StopAvailability::Pending {
                 status = "Stopping…";
             }
+            let status = busy
+                .or_else(|| history.and_then(HistoryDisplay::status))
+                .unwrap_or(status);
             if index == self.selected {
                 dot.style = style;
             }
@@ -258,24 +287,39 @@ impl AgentsOverviewView {
                 title_style.remove_modifier(ratatui::style::Modifier::BOLD)
             };
             let task_title = display_title(&task.thread);
-            let task_title =
-                if state.grouping != AgentsOverviewGrouping::Model && self.is_pinned(index) {
-                    format!("📌 {task_title}")
-                } else {
-                    task_title.to_owned()
-                };
+            let task_title = if (history.is_some()
+                || state.grouping != AgentsOverviewGrouping::Model)
+                && self.is_pinned(index)
+            {
+                format!("📌 {task_title}")
+            } else {
+                task_title.to_owned()
+            };
             let mut title_parts = Vec::new();
             if let Some(badge) = &task.badge {
                 title_parts.extend([Span::styled(badge.clone(), style.dim()), " ".into()]);
             }
             if task.stale {
                 title_parts.push(Span::styled("stale · ", style.dim()));
+            } else if let Some(label) = busy
+                && status_area.is_empty()
+            {
+                title_parts.push(Span::styled(format!("{label} · "), style.dim()));
             } else if task.stop == StopAvailability::Pending && status_area.is_empty() {
                 title_parts.push(Span::styled("stopping · ", style.dim()));
             }
+            if let Some(section) = task.thread.section.as_ref()
+                && !self.is_pinned(index)
+            {
+                title_parts.push(Span::styled(format!("{} · ", section.name), style.dim()));
+            }
             title_parts.push(Span::styled(task_title, title_style));
             let mut task_line = Line::from(title_parts);
-            if state.grouping == AgentsOverviewGrouping::Recent {
+            let show_cwd = history.map_or(
+                state.grouping == AgentsOverviewGrouping::Recent,
+                HistoryDisplay::show_directory,
+            );
+            if show_cwd {
                 let width = usize::from(title.width);
                 let separator = "  ";
                 let directory_width = width
@@ -298,9 +342,12 @@ impl AgentsOverviewView {
             line(task_line, title, buf);
             line(Line::from(status).style(style), status_area, buf);
             if !updated.is_empty() {
+                let timestamp = history.map_or(task.thread.updated_at, |display| {
+                    display.timestamp(&task.thread)
+                });
                 let age = format_relative_time(
                     reference,
-                    chrono::DateTime::from_timestamp(task.thread.updated_at, /*nsecs*/ 0),
+                    chrono::DateTime::from_timestamp(timestamp, /*nsecs*/ 0),
                 );
                 Line::from(age)
                     .style(if index == self.selected {

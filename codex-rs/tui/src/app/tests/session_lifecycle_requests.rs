@@ -1349,36 +1349,22 @@ async fn in_app_remote_resume_picker_lists_all_providers_after_provider_switch()
     // Provider A's conversations must remain visible after switching to provider B.
     app_server.model_provider_override = Some("provider-b".to_string());
 
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    tui.set_alt_screen_enabled(/*enabled*/ false);
-    tui.pause_events();
-    app.open_resume_picker_for_backends(&mut tui, &mut app_server)
-        .await?;
-    let mut picker = Box::pin(async {
-        while let Some(completion) = app.server_operations.control_rx.recv().await {
-            app.handle_server_completion(&mut tui, &mut app_server, completion)
-                .await?;
-        }
-        Ok::<_, color_eyre::Report>(())
-    });
+    app.open_thread_browser(
+        &app_server,
+        crate::app::thread_browser::BrowserEntry::resume(),
+    );
     let params = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), async {
         loop {
-            if let Some(params) = recorded_params(&requests, "thread/list").pop() {
-                break Ok::<_, color_eyre::Report>(params);
+            if let Some(params) = recorded_params(&requests, "thread/list")
+                .into_iter()
+                .find(|params| params["cwd"] == remote_cwd.display().to_string())
+            {
+                break params;
             }
-            tokio::select! {
-                result = &mut picker => {
-                    result?;
-                    break Err(color_eyre::eyre::eyre!(
-                        "picker exited before requesting its thread list"
-                    ));
-                }
-                _ = tokio::task::yield_now() => {}
-            }
+            tokio::task::yield_now().await;
         }
     })
-    .await??;
-    drop(picker);
+    .await?;
     app_server.shutdown().await?;
     proxy.await??;
 

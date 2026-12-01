@@ -2,6 +2,7 @@
 
 use super::commands::{Command, Mode};
 use super::hints::{footer_lines, guide_lines, keys_for};
+use super::presentation::render_history_heading;
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
@@ -9,7 +10,7 @@ use crossterm::cursor::SetCursorStyle;
 use ratatui::widgets::WidgetRef;
 use unicode_segmentation::UnicodeSegmentation;
 
-fn center_inset(area: Rect) -> Rect {
+pub(super) fn center_inset(area: Rect) -> Rect {
     area.inner(Margin::new(if area.width >= 12 { 2 } else { 0 }, 0))
 }
 
@@ -68,7 +69,7 @@ impl AgentsOverviewView {
         let commands = self.resolved_commands(mode, &state, &indices);
         let guide_lines = if mode == Mode::Guide {
             guide_lines(
-                &self.resolved_commands(Mode::Browse, &state, &indices),
+                &self.resolved_commands(state.browse_mode(), &state, &indices),
                 width,
             )
         } else {
@@ -157,16 +158,17 @@ impl AgentsOverviewView {
     }
 
     fn center_notice(&self, state: &AgentsOverviewViewState) -> Option<String> {
-        state
-            .opening
-            .map(|key| {
-                let host = self
-                    .rows
-                    .iter()
-                    .find(|row| row.key == key)
-                    .and_then(|row| row.badge.as_deref())
-                    .unwrap_or("Local");
-                format!("Opening task on {host}…")
+        self.browser_busy_notice(state)
+            .or_else(|| {
+                state.opening.map(|key| {
+                    let host = self
+                        .rows
+                        .iter()
+                        .find(|row| row.key == key)
+                        .and_then(|row| row.badge.as_deref())
+                        .unwrap_or("Local");
+                    format!("Opening task on {host}…")
+                })
             })
             .or_else(|| {
                 state
@@ -180,6 +182,7 @@ impl AgentsOverviewView {
                     state.refresh_failed || state.history.as_ref().is_some_and(|s| s.failed);
                 (failed && !state.loading).then(|| "Error loading tasks".to_owned())
             })
+            .or_else(|| self.directory_loading_notice(state))
             .or_else(|| state.server_version_notice.clone())
     }
 }
@@ -228,47 +231,49 @@ impl Renderable for AgentsOverviewView {
         let layout = self.center_layout(area);
         let inset = center_inset;
         let state = self.state();
-        let grouping = match state.grouping {
-            AgentsOverviewGrouping::Recent => "Recent",
-            AgentsOverviewGrouping::Project => "Group: Project",
-            AgentsOverviewGrouping::Status => "Group: Status",
-            AgentsOverviewGrouping::Model => "Group: Model",
-        };
-        let mut title = vec!["Agent command center".bold(), format!("  {grouping}").dim()];
-        if !layout.grouping_key.is_empty() {
-            title.push("  ".into());
-            title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
-        }
-        line(title, inset(layout.header), buf);
-        let labels = TASK_FILTERS
-            .iter()
-            .map(|group| {
-                let label = group.map_or("All", AgentsOverviewGroup::label);
-                let count = self
-                    .rows
-                    .iter()
-                    .filter(|row| state.includes_row(row))
-                    .filter(|row| group.is_none_or(|group| group == row.group))
-                    .count();
-                format!("{label} {count}")
-            })
-            .collect::<Vec<_>>();
-        let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
-        if tabs.width >= 80 && !layout.filter_keys.is_empty() {
-            let filter_hint = crate::footer_hint::shortcut(&layout.filter_keys, "filter");
-            let hint_width = filter_hint.width() as u16;
-            filter_hint.render(
-                Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
+        if !render_history_heading(&state, layout.header, buf) {
+            let grouping = match state.grouping {
+                AgentsOverviewGrouping::Recent => "Recent",
+                AgentsOverviewGrouping::Project => "Group: Project",
+                AgentsOverviewGrouping::Status => "Group: Status",
+                AgentsOverviewGrouping::Model => "Group: Model",
+            };
+            let mut title = vec!["Agent command center".bold(), format!("  {grouping}").dim()];
+            if !layout.grouping_key.is_empty() {
+                title.push("  ".into());
+                title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
+            }
+            line(title, inset(layout.header), buf);
+            let labels = TASK_FILTERS
+                .iter()
+                .map(|group| {
+                    let label = group.map_or("All", AgentsOverviewGroup::label);
+                    let count = self
+                        .rows
+                        .iter()
+                        .filter(|row| state.includes_row(row))
+                        .filter(|row| group.is_none_or(|group| group == row.group))
+                        .count();
+                    format!("{label} {count}")
+                })
+                .collect::<Vec<_>>();
+            let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
+            if tabs.width >= 80 && !layout.filter_keys.is_empty() {
+                let filter_hint = crate::footer_hint::shortcut(&layout.filter_keys, "filter");
+                let hint_width = filter_hint.width() as u16;
+                filter_hint.render(
+                    Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
+                    buf,
+                );
+                tabs.width = tabs.width.saturating_sub(hint_width + 2);
+            }
+            render_filled_tab_bar(
+                &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+                state.status_filter,
+                tabs,
                 buf,
             );
-            tabs.width = tabs.width.saturating_sub(hint_width + 2);
         }
-        render_filled_tab_bar(
-            &labels.iter().map(String::as_str).collect::<Vec<_>>(),
-            state.status_filter,
-            tabs,
-            buf,
-        );
         let notice_row = layout.header.height == 4;
         if notice_row {
             let mut notices = self.observer_status.clone();

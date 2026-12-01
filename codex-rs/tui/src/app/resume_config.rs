@@ -2,6 +2,7 @@
 //! Keeps CLI/runtime cwd precedence, remote-workspace checks, and interactive prompts aligned.
 //! Stored-backend settings stay with the candidate; active-backend resume refreshes preferences.
 
+use super::thread_browser::HistoryAction;
 use super::*;
 use codex_config::types::ResumeCwdMode;
 
@@ -82,6 +83,7 @@ impl App {
         target: &SessionTarget,
         basis: ResumeCwdBasis,
         history_cwd: Option<PathBuf>,
+        action: Option<HistoryAction>,
     ) -> std::result::Result<Box<super::navigation_config::ConfigRebuild>, AppRunControl> {
         let resume_cwd = if self.app_server_target.uses_remote_workspace() {
             basis.current.clone()
@@ -94,7 +96,10 @@ impl App {
                 } else {
                     history_cwd.or_else(|| target.cwd.clone())
                 },
-                CwdPromptAction::Resume,
+                match action {
+                    Some(HistoryAction::Fork) => CwdPromptAction::Fork,
+                    _ => CwdPromptAction::Resume,
+                },
                 crate::session_resume::ResumeCwdContext {
                     current_cwd: &basis.current,
                     remembered_current_cwd: &basis.remembered,
@@ -127,6 +132,6 @@ impl App {
         } else {
             (basis.current, resume_cwd)
         };
-        Ok(self.capture_config_rebuild(destination, Some(&current)))
+        Ok(self.capture_config_rebuild(destination, action.is_none().then_some(current.as_path())))
     }
 }

@@ -508,6 +508,12 @@ async fn live_center_navigates_sections() {
 #[tokio::test]
 async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     let app = make_test_app().await;
+    app.agents_overview
+        .view_state
+        .lock()
+        .unwrap()
+        .browser
+        .directory = Some((app.agents_overview_owner(), test_path_buf("/tmp/alpha")));
     let [
         blocked,
         newer,
@@ -517,7 +523,8 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
         other,
         stopped,
         unloaded,
-    ] = [1, 2, 3, 4, 5, 6, 7, 8].map(ThreadId::from_u128);
+        local_unloaded,
+    ] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(ThreadId::from_u128);
     let active = ThreadStatus::Active {
         active_flags: Vec::new(),
     };
@@ -540,6 +547,13 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
             "/tmp/zulu",
             ThreadStatus::NotLoaded,
             300,
+        ),
+        (
+            local_unloaded,
+            "Unloaded in this directory",
+            "/tmp/alpha",
+            ThreadStatus::NotLoaded,
+            -50,
         ),
         (
             blocked,
@@ -570,7 +584,15 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     assert_eq!(
         visible(&view),
         vec![
-            stopped, other, first, second, unloaded, newer, older, blocked
+            stopped,
+            other,
+            first,
+            second,
+            unloaded,
+            newer,
+            older,
+            local_unloaded,
+            blocked
         ],
     );
     let recent = screen(&view, /*width*/ 120, /*height*/ 40);
@@ -589,7 +611,15 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     assert_eq!(
         visible(&view),
         vec![
-            blocked, first, second, newer, older, other, stopped, unloaded
+            blocked,
+            first,
+            second,
+            newer,
+            older,
+            stopped,
+            local_unloaded,
+            other,
+            unloaded
         ],
     );
 
@@ -600,13 +630,25 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
         .filter(|line| {
             matches!(
                 *line,
-                "Needs intervention" | "Active" | "Stopped" | "Unloaded"
+                "Needs intervention"
+                    | "This directory"
+                    | "Active  4"
+                    | "Stopped  1"
+                    | "Unloaded  1"
+                    | "Elsewhere"
             )
         })
         .collect::<Vec<_>>();
     assert_eq!(
         headings,
-        ["Needs intervention", "Active", "Stopped", "Unloaded"]
+        [
+            "Needs intervention",
+            "This directory",
+            "Active  4",
+            "Stopped  1",
+            "Unloaded  1",
+            "Elsewhere"
+        ]
     );
     assert!(
         !output
@@ -615,14 +657,12 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     );
     assert_eq!(output.matches("📌").count(), 4);
 
-    // Section navigation treats each status/directory pair as one target, including
-    // a project that straddles statuses. Heading rows themselves are not selectable.
     for (key, expected) in [
-        (KeyCode::Down, other),
         (KeyCode::Down, stopped),
-        (KeyCode::Down, unloaded),
+        (KeyCode::Down, local_unloaded),
+        (KeyCode::Down, other),
+        (KeyCode::Up, local_unloaded),
         (KeyCode::Up, stopped),
-        (KeyCode::Up, other),
         (KeyCode::Up, first),
         (KeyCode::Up, blocked),
     ] {

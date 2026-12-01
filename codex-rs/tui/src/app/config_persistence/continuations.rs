@@ -211,43 +211,6 @@ impl App {
         Ok(())
     }
 
-    pub(in crate::app) fn queue_config_refresh<A>(&mut self, action: &'static str, apply: A)
-    where
-        A: FnOnce(&mut App, &mut AppServerSession, Result<()>) -> Result<()> + Send + 'static,
-    {
-        let cwd = self.chat_widget.config_ref().cwd.to_path_buf();
-        let origin = self.current_displayed_thread_id();
-        let baseline = self.config.clone();
-        let builder = self.config_builder_for_cwd(cwd.clone());
-        let network_policy = self.config.application_network_policy.clone();
-        self.request_local(
-            "Refresh local configuration",
-            async move {
-                build_config_on_runtime_worker(
-                    builder,
-                    network_policy,
-                    format!("Failed to rebuild config for cwd {}", cwd.display()),
-                )
-                .await
-            },
-            move |app, server, result| {
-                if app.current_displayed_thread_id() != origin {
-                    return Ok(());
-                }
-                let result = if app.config == baseline {
-                    result.and_then(|config| app.install_refreshed_config(config))
-                } else {
-                    // A newer local selection wins over an earlier disk snapshot.
-                    result.map(|_| ())
-                };
-                if let Err(error) = &result {
-                    tracing::warn!(%error, action, "failed to refresh local configuration");
-                }
-                apply(app, server, result)
-            },
-        );
-    }
-
     pub(super) fn read_effective_config_after_overridden_write_continuation<A>(
         &mut self,
         server: &AppServerSession,

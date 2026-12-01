@@ -102,11 +102,11 @@ pub(crate) enum InventoryError {
 }
 
 impl InventoryError {
-    fn offline(diagnostic: impl Into<String>) -> Self {
+    pub(super) fn offline(diagnostic: impl Into<String>) -> Self {
         Self::Offline(diagnostic.into())
     }
 
-    fn diagnostic(&self) -> &str {
+    pub(super) fn diagnostic(&self) -> &str {
         match self {
             Self::Offline(diagnostic) | Self::ActionRequired(diagnostic) => diagnostic,
         }
@@ -148,6 +148,47 @@ impl Inventory {
 
     fn pending(&self) -> bool {
         matches!(self.fetch, Fetch::Pending { .. })
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct InventoryObserver {
+    client: ObserverConnection,
+    endpoint: RemoteAppServerEndpoint,
+}
+
+impl InventoryObserver {
+    pub(super) async fn read<T>(
+        self,
+        read: impl AsyncFnOnce(&AppServerRequestHandle) -> Result<T, InventoryError>,
+    ) -> Result<T, InventoryError> {
+        let mut lease = self
+            .client
+            .lease()
+            .await
+            .ok_or_else(|| InventoryError::offline("inventory connection closed"))?;
+        let client = &mut lease.client;
+        let result = tokio::time::timeout(TIMEOUT, async {
+            let connected = if let Some(client) = client.as_mut() {
+                client
+            } else {
+                let connected = connect_inventory(self.endpoint)
+                    .await
+                    .map_err(|error| InventoryError::connect(&error))?;
+                client.insert(connected)
+            };
+            let handle = AppServerRequestHandle::Remote(connected.request_handle());
+            tokio::select! {
+                result = read(&handle) => result,
+                failure = inventory_disconnected(connected) => Err(failure),
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err(InventoryError::offline("connection or listing timed out")));
+        if matches!(result, Err(InventoryError::Offline(_))) {
+            *client = None;
+        }
+        result
     }
 }
 
@@ -206,6 +247,48 @@ enum Read<'a> {
 }
 
 impl App {
+    pub(super) fn agents_overview_observer(
+        &mut self,
+        backend: BackendId,
+    ) -> Option<InventoryObserver> {
+        let (AppServerTarget::Remote { endpoint } | AppServerTarget::LocalDaemon { endpoint, .. }) =
+            self.ssh_backends.target(backend)?
+        else {
+            return None;
+        };
+        let observer = self
+            .agents_overview
+            .backends
+            .observers
+            .entry(backend)
+            .or_default();
+        let client = observer
+            .client
+            .get_or_insert_with(ObserverConnection::default)
+            .clone();
+        Some(InventoryObserver { client, endpoint })
+    }
+
+    pub(super) fn agents_overview_observer_stale(&self, backend: BackendId) -> bool {
+        self.agents_overview
+            .backends
+            .observers
+            .get(&backend)
+            .is_some_and(Observer::stale)
+    }
+
+    pub(super) fn agents_overview_inventory_hidden(&self, key: AgentsOverviewThread) -> bool {
+        if key.backend == self.agents_overview_owner() {
+            self.agents_overview.hidden_threads.contains(&key.thread_id)
+        } else {
+            self.agents_overview
+                .backends
+                .observers
+                .get(&key.backend)
+                .is_some_and(|observer| observer.hidden.contains(&key.thread_id))
+        }
+    }
+
     pub(super) fn agents_overview_owner(&self) -> BackendId {
         self.agents_overview
             .backends
@@ -246,6 +329,7 @@ impl App {
         }
         let mut next = super::agents_overview::AgentsOverviewState::default();
         next.backends = backends;
+        next.browser_actions = std::mem::take(&mut overview.browser_actions);
         next.visible_threads = visible_threads;
         next.view_state = view_state;
         next.hidden_threads = arrived.hidden;
@@ -288,6 +372,7 @@ impl App {
         {
             return;
         }
+        self.agents_overview.browser_inventory.pause();
         for observer in self.agents_overview.backends.observers.values_mut() {
             if observer.client.take().is_some() {
                 if observer.recent.pending() {
@@ -538,6 +623,7 @@ impl App {
                 };
                 rows.push(AgentsOverviewRow {
                     key,
+                    directory_receipt: None,
                     stop,
                     search_id,
                     details: AgentsOverviewDetails::default(),
@@ -604,7 +690,7 @@ impl App {
     }
 }
 
-async fn connect_inventory(
+pub(in crate::app) async fn connect_inventory(
     endpoint: RemoteAppServerEndpoint,
 ) -> std::io::Result<RemoteAppServerClient> {
     RemoteAppServerClient::connect(RemoteAppServerConnectArgs {
@@ -639,32 +725,9 @@ async fn fetch_inventory(
     query: Option<&str>,
     limit: usize,
 ) -> Result<InventoryBatch, InventoryError> {
-    let mut lease = client
-        .lease()
+    InventoryObserver { client, endpoint }
+        .read(async |handle| collect_batch(cursor, handle, query, limit).await)
         .await
-        .ok_or_else(|| InventoryError::offline("inventory connection closed"))?;
-    let client = &mut lease.client;
-    let result = tokio::time::timeout(TIMEOUT, async {
-        let client = if let Some(client) = client.as_mut() {
-            client
-        } else {
-            let connected = connect_inventory(endpoint)
-                .await
-                .map_err(|error| InventoryError::connect(&error))?;
-            client.insert(connected)
-        };
-        let handle = AppServerRequestHandle::Remote(client.request_handle());
-        tokio::select! {
-            result = collect_batch(cursor, &handle, query, limit) => result,
-            failure = inventory_disconnected(client) => Err(failure),
-        }
-    })
-    .await
-    .unwrap_or_else(|_| Err(InventoryError::offline("connection or listing timed out")));
-    if matches!(result, Err(InventoryError::Offline(_))) {
-        *client = None;
-    }
-    result
 }
 
 async fn collect_batch(

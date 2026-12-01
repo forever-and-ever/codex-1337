@@ -246,6 +246,7 @@ impl App {
         initial_prompt: Option<String>,
         initial_images: Vec<PathBuf>,
         session_selection: SessionSelection,
+        history_browser: Option<super::thread_browser::BrowserEntry>,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
@@ -254,7 +255,7 @@ impl App {
         startup_elapsed_before_app: Duration,
         startup_bootstrap: Option<AppServerBootstrap>,
         startup_hooks_browser: Option<HooksListEntry>,
-        daemon_startup_warning: Option<String>,
+        mut daemon_startup_warning: Option<String>,
         managed_daemon: bool,
         mut startup_draft: StartupDraftPump,
     ) -> Result<AppExitInfo> {
@@ -328,7 +329,7 @@ impl App {
         let server_owned_fresh_bootstrap =
             uses_server_owned_fresh_bootstrap(&session_selection, &loader_overrides);
         let mut bootstrap = startup_bootstrap;
-        if bootstrap.is_none() && !server_owned_fresh_bootstrap {
+        if bootstrap.is_none() && !server_owned_fresh_bootstrap && history_browser.is_none() {
             bootstrap = Some(
                 match startup_draft
                     .run_until(
@@ -391,6 +392,14 @@ impl App {
         );
         let bootstrap = match bootstrap {
             Some(bootstrap) => bootstrap,
+            None if history_browser.is_some() => AppServerBootstrap {
+                duration: Duration::ZERO,
+                account: crate::app_server_session::BootstrapAccount::AwaitingResume,
+                default_model: None,
+                available_models: Vec::new(),
+                collaboration_modes: Vec::new(),
+                allowed_approval_policies: None,
+            },
             None => match startup_draft
                 .run_until(
                     tui,
@@ -553,6 +562,21 @@ impl App {
                 &session_selection,
                 SessionSelection::StartFresh | SessionSelection::Exit
             );
+        let (startup_history_input, initial_prompt, initial_images) = if history_browser.is_some() {
+            (
+                Some(
+                    super::thread_browser::startup_input::StartupHistoryInput::new(
+                        initial_prompt,
+                        initial_images,
+                        daemon_startup_warning.take(),
+                    ),
+                ),
+                None,
+                Vec::new(),
+            )
+        } else {
+            (None, initial_prompt, initial_images)
+        };
         let mut start_in_agents_overview =
             matches!(&session_selection, SessionSelection::AgentsOverview);
         let mut read_only_thread = false;
@@ -1103,7 +1127,7 @@ See the Codex keymap documentation for supported actions and examples."
             } else {
                 None
             },
-            pending_open_resume_picker: false,
+            startup_history_input,
             pending_working_directory_change: None,
             startup_protected_input_boundary: true,
             startup_pending_protected_request: false,
@@ -1144,7 +1168,9 @@ See the Codex keymap documentation for supported actions and examples."
                 /*server_version*/ None,
             );
         }
-        if start_in_agents_overview {
+        if let Some(entry) = history_browser {
+            app.open_thread_browser(&app_server, entry);
+        } else if start_in_agents_overview {
             app.open_agents_overview(&app_server);
         } else {
             app.refresh_agents_overview_threads(&app_server);
@@ -1247,7 +1273,10 @@ See the Codex keymap documentation for supported actions and examples."
         let mut pending_startup_submission =
             startup_draft.take_submission_intent() && !startup_session_cancelled;
         let mut pending_startup_draft = Some(startup_draft.into_draft());
-        if app_event_rx.is_empty() && !app.has_queued_startup_protected_request() {
+        if app_event_rx.is_empty()
+            && app.startup_history_input.is_none()
+            && !app.has_queued_startup_protected_request()
+        {
             app.chat_widget.restore_startup_input_when_ready(
                 &mut pending_startup_draft,
                 &mut pending_startup_submission,

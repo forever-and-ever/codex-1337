@@ -204,6 +204,7 @@ pub(crate) mod agents_overview_discovery;
 mod agents_overview_threads;
 mod agents_overview_usage;
 mod agents_overview_view;
+pub(crate) mod thread_browser;
 pub(crate) mod agents_task_directory;
 mod code_mode;
 mod visit_history;
@@ -243,7 +244,6 @@ mod idle_restart;
 mod input;
 mod link_hover;
 mod loaded_threads;
-mod local_ui_requests;
 mod misalignment_policy;
 mod model_defaults;
 pub(crate) mod thread_link_handoff;
@@ -301,7 +301,6 @@ mod safety_recourse;
 mod server_version_notice;
 mod session_draft;
 mod session_lifecycle;
-mod session_picker;
 mod side;
 mod side_companion;
 mod side_focus;
@@ -717,8 +716,7 @@ pub(crate) struct App {
     pending_app_server_requests: PendingAppServerRequests,
     pending_startup_thread_start: bool,
     pending_server_version_notice: Option<crate::status::remote_connection::ServerVersionNotice>,
-    /// Opens the session picker after event dispatch returns, with a fresh stack.
-    pending_open_resume_picker: bool,
+    startup_history_input: Option<thread_browser::startup_input::StartupHistoryInput>,
     /// Runs a requested /cd after event dispatch returns, with a fresh stack.
     pending_working_directory_change: Option<working_directory::PendingWorkingDirectoryChange>,
 
@@ -1262,7 +1260,7 @@ impl App {
         }
         if self.reconnect.offline
             && !self.chat_widget.keymap_contexts().is_warnings()
-            && !matches!(&self.overlay, Some(Overlay::Transcript(_)))
+            && self.overlay.as_ref().and_then(Overlay::input_transcript).is_none()
             && let TuiEvent::Key(key) = &event
             && !(self.overlay.is_none()
                 && self.chat_widget.no_modal_or_popup_active()

@@ -70,6 +70,8 @@ pub(super) struct AgentsOverviewState {
     pub(super) refresh_notifications: HashMap<ThreadId, Vec<ServerNotification>>,
     pub(super) rendered_full_screen: bool,
     pub(super) backends: AgentsOverviewBackends,
+    pub(super) browser_actions: super::thread_browser::actions::BrowserThreadActions,
+    pub(super) browser_inventory: super::thread_browser::inventory::BrowserInventory,
     pub(super) visible_threads: Vec<AgentsOverviewThread>,
     /// One-shot successor selected before a removal invalidates the displayed rows.
     pub(super) selection_after_removal: Option<AgentsOverviewThread>,
@@ -107,7 +109,10 @@ impl Drop for AgentsOverviewState {
 
 impl App {
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
-        self.refresh_agents_overview_observers(app_server);
+        let live = self.browsing_live_threads();
+        if live {
+            self.refresh_agents_overview_observers(app_server);
+        }
         self.agents_overview
             .view_state
             .lock()
@@ -139,7 +144,7 @@ impl App {
             } else {
                 "Reconnecting — agent list is stale"
             });
-        } else {
+        } else if live {
             self.refresh_agents_overview_threads(app_server);
         }
     }
@@ -445,6 +450,7 @@ impl App {
                 details: self.agents_overview_details(root, &children),
                 thread: root.clone(),
                 key,
+                directory_receipt: None,
                 stop: if self.agents_overview.backends.stopping(key) {
                     StopAvailability::Pending
                 } else if matches!(
@@ -463,13 +469,19 @@ impl App {
             });
         }
 
-        rows.sort_unstable_by(|left, right| {
-            left.group
-                .cmp(&right.group)
-                .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
-                .then_with(|| left.thread.id.cmp(&right.thread.id))
-                .then_with(|| left.key.backend.cmp(&right.key.backend))
-        });
+        let browser_projection = self.project_browser_inventory(&mut rows);
+        if !browser_projection
+            .as_ref()
+            .is_some_and(|projection| projection.chronological)
+        {
+            rows.sort_unstable_by(|left, right| {
+                left.group
+                    .cmp(&right.group)
+                    .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
+                    .then_with(|| left.thread.id.cmp(&right.thread.id))
+                    .then_with(|| left.key.backend.cmp(&right.key.backend))
+            });
+        }
 
         let mut view = AgentsOverviewView::new(
             rows,
@@ -489,12 +501,22 @@ impl App {
                 .map(|(rank, id)| (id, rank))
                 .collect()
         });
+        view.history_density = self.local_settings.tui.session_picker_view.unwrap_or_default();
         view.can_return_to_chat =
             self.pending_startup_thread_start || self.current_displayed_thread_id().is_some();
         view.pin_action_pending = self.agents_overview.pending_pin_change.is_some();
         view.active_backend = Some(backend);
         view.combined = self.has_agents_overview_observers();
         view.observer_status = self.agents_overview_observer_status(search_id);
+        if let Some(projection) = browser_projection {
+            view.browser_page = projection.page;
+            if projection.chronological {
+                view.observer_status = projection.status;
+            } else {
+                view.observer_status.extend(projection.status);
+            }
+            view.reconcile_command_center_selection();
+        }
         view
     }
 

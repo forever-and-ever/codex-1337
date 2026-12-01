@@ -43,6 +43,10 @@ use scrolling::render_offset_content;
 
 pub(crate) enum Overlay {
     Transcript(TranscriptOverlay),
+    TranscriptPreview {
+        transcript: TranscriptOverlay,
+        on_first_focused_frame: Option<Box<dyn FnOnce() + Send>>,
+    },
     Static(StaticOverlay),
     Analytics(Box<crate::analytics::AnalyticsView>),
 }
@@ -51,14 +55,20 @@ impl Overlay {
     /// Use for input routing. Only the coding transcript should receive live thread history.
     pub(crate) fn input_transcript(&self) -> Option<&TranscriptOverlay> {
         match self {
-            Self::Transcript(view) => Some(view),
+            Self::Transcript(view)
+            | Self::TranscriptPreview {
+                transcript: view, ..
+            } => Some(view),
             _ => None,
         }
     }
 
     pub(crate) fn input_transcript_mut(&mut self) -> Option<&mut TranscriptOverlay> {
         match self {
-            Self::Transcript(view) => Some(view),
+            Self::Transcript(view)
+            | Self::TranscriptPreview {
+                transcript: view, ..
+            } => Some(view),
             _ => None,
         }
     }
@@ -69,18 +79,52 @@ impl Overlay {
         copy_on_select: bool,
         mouse_scroll_speed: f64,
     ) -> Self {
-        let mut overlay = TranscriptOverlay::new(cells, keymap);
-        overlay.view.copy_on_select = copy_on_select;
-        overlay.view.mouse_scroll_speed = mouse_scroll_speed;
-        overlay.view.primary_selection = cfg!(target_os = "linux");
-        Self::Transcript(overlay)
+        Self::Transcript(Self::transcript(
+            cells,
+            keymap,
+            copy_on_select,
+            mouse_scroll_speed,
+        ))
     }
 
     pub(crate) fn with_copy_on_select_clear_selection(mut self, enabled: bool) -> Self {
-        if let Self::Transcript(overlay) = &mut self {
+        if let Some(overlay) = self.input_transcript_mut() {
             overlay.view.copy_on_select_clear_selection = enabled;
         }
         self
+    }
+
+    pub(crate) fn new_transcript_preview(
+        cells: Vec<Arc<dyn HistoryCell>>,
+        keymap: &crate::keymap::RuntimeKeymap,
+        copy_on_select: bool,
+        mouse_scroll_speed: f64,
+        on_first_focused_frame: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Self {
+        let mut transcript = Self::transcript(
+            cells,
+            keymap.pager.clone(),
+            copy_on_select,
+            mouse_scroll_speed,
+        );
+        transcript.set_keymap_bindings(keymap);
+        Self::TranscriptPreview {
+            transcript,
+            on_first_focused_frame,
+        }
+    }
+
+    fn transcript(
+        cells: Vec<Arc<dyn HistoryCell>>,
+        keymap: PagerKeymap,
+        copy_on_select: bool,
+        mouse_scroll_speed: f64,
+    ) -> TranscriptOverlay {
+        let mut transcript = TranscriptOverlay::new(cells, keymap);
+        transcript.view.copy_on_select = copy_on_select;
+        transcript.view.mouse_scroll_speed = mouse_scroll_speed;
+        transcript.view.primary_selection = cfg!(target_os = "linux");
+        transcript
     }
 
     pub(crate) fn new_static_with_lines(
@@ -101,12 +145,33 @@ impl Overlay {
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
         let mouse_capture = match self {
-            Overlay::Transcript(_) | Overlay::Analytics(_) => tui::MouseCapture::Enabled,
+            Overlay::Transcript(_) | Overlay::TranscriptPreview { .. } | Overlay::Analytics(_) => {
+                tui::MouseCapture::Enabled
+            }
             Overlay::Static(_) => tui::MouseCapture::Disabled,
         };
         tui.set_mouse_capture(mouse_capture)?;
         let result = match self {
             Overlay::Transcript(o) => o.handle_event(tui, event).map(drop),
+            Overlay::TranscriptPreview {
+                transcript,
+                on_first_focused_frame,
+            } => {
+                let draws = matches!(
+                    event,
+                    TuiEvent::Draw | TuiEvent::Resize(_) | TuiEvent::FocusGained | TuiEvent::Resume
+                );
+                let result = transcript.handle_event(tui, event).map(drop);
+                if result.is_ok()
+                    && draws
+                    && tui.is_terminal_focused()
+                    && tui.presentation_mode() != tui::PresentationMode::Frozen
+                    && let Some(acknowledge) = on_first_focused_frame.take()
+                {
+                    acknowledge();
+                }
+                result
+            }
             Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };
@@ -119,7 +184,9 @@ impl Overlay {
 
     pub(crate) fn is_done(&self) -> bool {
         match self {
-            Overlay::Transcript(o) => o.is_done(),
+            Overlay::Transcript(o) | Overlay::TranscriptPreview { transcript: o, .. } => {
+                o.is_done()
+            }
             Overlay::Static(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
         }

@@ -39,6 +39,10 @@ use super::trust::ResumeTrustConsent;
 use super::tui;
 use crate::app::resume_config::ResumeCwdBasis;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
+use crate::app::thread_browser::HistoryAction;
+use crate::app_server_session::AppServerBootstrap;
+use crate::app_server_session::ForkPermissionMode;
+use crate::app_server_session::fork_preparation::ForkPreparation;
 use crate::app_server_session::session_preparation::PreparedSession;
 use crate::app_server_session::session_preparation::PreparedView;
 use crate::app_server_session::session_preparation::RequestPolicy;
@@ -53,6 +57,7 @@ use crate::config_update::read_remote_project_trust_with_policy;
 use crate::local_settings::LocalSettings;
 use crate::onboarding::onboarding_screen::DirectoryTrustDecision;
 use crate::onboarding::onboarding_screen::DirectoryTrustPreparation;
+use crate::resume_picker::SessionSelection;
 use crate::startup_hooks_review::HooksReviewDecision;
 use crate::startup_hooks_review::choose_startup_hooks_review;
 use crate::startup_hooks_review::hook_trust_updates;
@@ -60,6 +65,7 @@ use crate::startup_hooks_review::load_startup_hooks_review_entry;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol as api;
 use codex_config::types::ResumeCwdMode;
+use std::sync::Arc;
 
 #[path = "server_overview_navigation.rs"]
 mod overview;
@@ -70,11 +76,13 @@ pub(super) struct ResumeContext {
     config: Config,
     settings: LocalSettings,
     purpose: ResumePurpose,
+    startup_bootstrap: Option<Arc<AppServerBootstrap>>,
 }
 
 #[derive(Clone)]
 pub(super) enum ResumeSource {
     Explicit,
+    History(HistoryAction),
     Overview {
         thread: Box<api::Thread>,
         after: SelectionAfter,
@@ -84,6 +92,7 @@ pub(super) enum ResumeSource {
 #[derive(Clone)]
 pub(super) enum ResumePurpose {
     Explicit,
+    History(HistoryAction),
     Overview {
         thread: Box<api::Thread>,
         baseline: Box<OverviewBaseline>,
@@ -112,6 +121,7 @@ impl ResumePurpose {
     fn from_source(source: ResumeSource, config: &Config) -> Self {
         match source {
             ResumeSource::Explicit => Self::Explicit,
+            ResumeSource::History(action) => Self::History(action),
             ResumeSource::Overview { thread, after } => Self::Overview {
                 thread,
                 after,
@@ -175,6 +185,18 @@ pub(super) enum ResumeStage {
         source: ResumeSource,
     },
     Admitted(SessionTarget),
+    HistoryAdmitted {
+        thread_id: ThreadId,
+        action: HistoryAction,
+    },
+    HistoryConfig {
+        thread_id: ThreadId,
+        action: HistoryAction,
+    },
+    HistoryMetadata {
+        thread_id: ThreadId,
+        action: HistoryAction,
+    },
     OverviewAdmitted {
         thread_id: ThreadId,
         after: SelectionAfter,
@@ -199,6 +221,7 @@ pub(super) enum ResumeStage {
         plan: DirectoryTrustPreparation,
     },
     Hooks(Box<ResumeContext>),
+    StartupBootstrap(Box<ResumeContext>),
     Acquiring(Box<ResumeContext>),
     RestoringBlank(Box<ResumeContext>),
     Viewing {
@@ -213,6 +236,7 @@ pub(super) enum ResumeStage {
         thread_id: ThreadId,
         presentation: ResumePresentation,
         after: SelectionAfter,
+        query_goal: bool,
     },
     Goal(ThreadId),
 }
@@ -220,7 +244,10 @@ pub(super) enum ResumeStage {
 impl ResumeStage {
     pub(super) fn thread_id(&self) -> ThreadId {
         match self {
-            Self::OverviewAdmitted { thread_id, .. }
+            Self::HistoryAdmitted { thread_id, .. }
+            | Self::HistoryConfig { thread_id, .. }
+            | Self::HistoryMetadata { thread_id, .. }
+            | Self::OverviewAdmitted { thread_id, .. }
             | Self::OverviewConfig { thread_id, .. }
             | Self::OverviewMetadata { thread_id, .. }
             | Self::Following { thread_id, .. }
@@ -233,6 +260,7 @@ impl ResumeStage {
             | Self::TrustMetadata(context)
             | Self::Trust { context, .. }
             | Self::Hooks(context)
+            | Self::StartupBootstrap(context)
             | Self::Acquiring(context)
             | Self::RestoringBlank(context)
             | Self::Viewing { context, .. } => context.target.thread_id,
@@ -282,6 +310,7 @@ enum ResumeOutcome {
     Project(Result<Option<RemoteProjectTrust>>),
     Rechecked(Result<api::Thread>),
     Hooks(Result<HooksListEntry, String>),
+    StartupBootstrap(Result<AppServerBootstrap>),
     Acquired(PreparedSession),
     Cached(AppServerStartedThread),
     Viewed(PreparedView),
@@ -301,12 +330,20 @@ enum ResumeEffect {
     },
     Recheck(ThreadId),
     Hooks(PathBuf),
+    StartupBootstrap(Box<StartupBootstrapInput>),
     Acquire(Box<ResumePreparation>),
+    Fork(Box<ForkPreparation>),
     Cached(Box<AppServerStartedThread>),
     View(Box<ViewPreparation>),
     Detach(detach::DetachPlan),
     Loaded(ThreadId),
     Goal(ThreadId),
+}
+
+struct StartupBootstrapInput {
+    session: AppServerSession,
+    config: Config,
+    thread_id: ThreadId,
 }
 
 impl App {
@@ -321,6 +358,18 @@ impl App {
         );
     }
 
+    pub(in crate::app) fn enqueue_saved_thread_navigation(
+        &mut self,
+        server: &AppServerSession,
+        thread_id: ThreadId,
+        action: HistoryAction,
+    ) {
+        self.enqueue_navigation(
+            server,
+            NavigationIntent::Resume(ResumeStage::HistoryAdmitted { thread_id, action }),
+        );
+    }
+
     pub(super) fn dispatch_session_resume(
         &self,
         server: &AppServerSession,
@@ -329,6 +378,9 @@ impl App {
         let stage = match std::mem::replace(&mut operation.intent, NavigationIntent::Transitioning)
         {
             NavigationIntent::Resume(ResumeStage::Admitted(target)) => ResumeStage::Config(target),
+            NavigationIntent::Resume(ResumeStage::HistoryAdmitted { thread_id, action }) => {
+                ResumeStage::HistoryConfig { thread_id, action }
+            }
             NavigationIntent::Resume(ResumeStage::OverviewAdmitted { thread_id, after }) => {
                 ResumeStage::OverviewConfig { thread_id, after }
             }
@@ -351,12 +403,7 @@ impl App {
         effect: ResumeEffect,
     ) {
         let completions = self.server_operations.control_tx.clone();
-        let (id, order, epoch, generation) = (
-            operation.id,
-            operation.order,
-            operation.epoch,
-            operation.generation,
-        );
+        let (id, epoch, generation) = (operation.id, operation.epoch, operation.generation);
         operation.state = LaneState::Running(AbortOnDropHandle::new(tokio::spawn(async move {
             let outcome = Box::pin(
                 std::panic::AssertUnwindSafe(async {
@@ -396,7 +443,28 @@ impl App {
                             .await
                             .map_err(|_| "Folder hooks read timed out".into()),
                         ),
+                        ResumeEffect::StartupBootstrap(input) => {
+                            let StartupBootstrapInput {
+                                mut session,
+                                config,
+                                thread_id,
+                            } = *input;
+                            ResumeOutcome::StartupBootstrap(
+                                tokio::time::timeout(
+                                    ACK_TIMEOUT,
+                                    session.bootstrap_for_thread(&config, Some(thread_id)),
+                                )
+                                .await
+                                .map_err(|_| {
+                                    color_eyre::eyre::eyre!("Saved-session bootstrap timed out")
+                                })
+                                .and_then(|result| result),
+                            )
+                        }
                         ResumeEffect::Acquire(plan) => {
+                            ResumeOutcome::Acquired(Box::pin(plan.run()).await)
+                        }
+                        ResumeEffect::Fork(plan) => {
                             ResumeOutcome::Acquired(Box::pin(plan.run()).await)
                         }
                         ResumeEffect::Cached(started) => ResumeOutcome::Cached(*started),
@@ -447,7 +515,6 @@ impl App {
             let _ = completions.send(ServerCompletion::Navigation(Box::new(
                 NavigationCompletion {
                     id,
-                    order,
                     epoch,
                     generation,
                     receipt: NavigationReceipt::Resumed(ResumeReceipt { handle, outcome }),
@@ -465,7 +532,14 @@ impl App {
     ) -> AppRunControl {
         let cwd = if self.app_server_target.uses_remote_workspace() {
             let Some(cwd) = server.remote_cwd_override() else {
-                self.acquire_resumed_thread(server, operation, context);
+                if matches!(context.purpose, ResumePurpose::History(_))
+                    && self.startup_history_input.is_some()
+                {
+                    self.prepare_saved_thread_hooks(server, &mut operation, context);
+                    self.server_operations.navigation.current = Some(operation);
+                } else {
+                    self.acquire_resumed_thread(server, operation, context);
+                }
                 return AppRunControl::Continue;
             };
             cwd
@@ -522,7 +596,24 @@ impl App {
             );
             return;
         }
-        self.prepare_resume_acquisition(server, operation, context);
+        if matches!(context.purpose, ResumePurpose::History(_))
+            && self.startup_history_input.is_some()
+        {
+            self.prepare_saved_thread_hooks(server, operation, context);
+        } else {
+            self.prepare_resume_acquisition(server, operation, context);
+        }
+    }
+
+    fn prepare_saved_thread_hooks(
+        &mut self,
+        server: &mut AppServerSession,
+        operation: &mut PendingNavigation,
+        context: Box<ResumeContext>,
+    ) {
+        let cwd = context.config.cwd.to_path_buf();
+        operation.intent = NavigationIntent::Resume(ResumeStage::Hooks(context));
+        self.spawn_resume_effect(operation, server.request_handle(), ResumeEffect::Hooks(cwd));
     }
 
     async fn review_resume_hooks(
@@ -533,7 +624,30 @@ impl App {
         context: Box<ResumeContext>,
         hooks: HooksListEntry,
     ) -> Result<()> {
-        let decision = match choose_startup_hooks_review(tui, &context.config, hooks, None).await {
+        let mut review_config = context.config.clone();
+        if let ResumePurpose::History(action) = &context.purpose
+            && self.startup_history_input.is_some()
+        {
+            let selection = match action {
+                HistoryAction::Resume => SessionSelection::Resume(context.target.clone()),
+                HistoryAction::Fork => SessionSelection::Fork(context.target.clone()),
+            };
+            if let Err(error) =
+                Self::authenticate_history_start(tui, server, &context.config, &selection).await
+            {
+                self.add_agents_overview_error(format!(
+                    "Unable to sign in to the session provider: {error:#}"
+                ));
+                return Ok(());
+            }
+            if *action == HistoryAction::Resume
+                && !matches!(self.app_server_target, AppServerTarget::Embedded)
+            {
+                // A running remote conversation ignores client hook overrides.
+                review_config.bypass_hook_trust = false;
+            }
+        }
+        let decision = match choose_startup_hooks_review(tui, &review_config, hooks, None).await {
             Ok(decision) => decision,
             Err(error) => {
                 self.add_agents_overview_error(format!("Unable to review folder hooks: {error}"));
@@ -607,6 +721,23 @@ impl App {
         operation: &mut PendingNavigation,
         mut context: Box<ResumeContext>,
     ) {
+        if matches!(context.purpose, ResumePurpose::History(_))
+            && self.startup_history_input.is_some()
+            && context.startup_bootstrap.is_none()
+        {
+            let input = StartupBootstrapInput {
+                session: server.request_view(),
+                config: context.config.clone(),
+                thread_id: context.target.thread_id,
+            };
+            operation.intent = NavigationIntent::Resume(ResumeStage::StartupBootstrap(context));
+            self.spawn_resume_effect(
+                operation,
+                server.request_handle(),
+                ResumeEffect::StartupBootstrap(Box::new(input)),
+            );
+            return;
+        }
         let loaded_overview = matches!(&context.purpose, ResumePurpose::Overview { thread, .. } if !matches!(thread.status, api::ThreadStatus::NotLoaded));
         if let ResumePurpose::Overview { baseline, .. } = &mut context.purpose {
             **baseline = OverviewBaseline::capture(&context.config);
@@ -657,25 +788,82 @@ impl App {
             );
             return;
         }
-        let model = if loaded_overview {
-            crate::app_server_session::ResumeModelSettings::PreserveExistingThread
-        } else {
-            self.resume_model_settings()
+        let forked = matches!(context.purpose, ResumePurpose::History(HistoryAction::Fork));
+        if forked
+            && self.harness_overrides.model.is_none()
+            && !crate::app::new_session::has_launch_setting(
+                &context.config,
+                &self.cli_kv_overrides,
+                "model",
+            )
+            && !crate::app::new_session::has_launch_setting(
+                &context.config,
+                &self.cli_kv_overrides,
+                "model_reasoning_effort",
+            )
+        {
+            context.config.model = None;
+            context.config.model_reasoning_effort = None;
+        }
+        let prepare = |server: &AppServerSession| {
+            if forked {
+                let mode =
+                    if crate::app::config_persistence::has_explicit_resume_permission_override(
+                        &context.config,
+                        &self.harness_overrides,
+                    ) {
+                        ForkPermissionMode::OverrideFromCurrentConfig
+                    } else {
+                        ForkPermissionMode::InheritSaved
+                    };
+                self.session_telemetry.counter(
+                    "codex.thread.fork",
+                    /*inc*/ 1,
+                    &[(
+                        "source",
+                        if self.startup_history_input.is_some() {
+                            "cli_subcommand"
+                        } else {
+                            "thread_browser"
+                        },
+                    )],
+                );
+                ResumeEffect::Fork(Box::new(server.prepare_saved_thread_fork(
+                    RequestPolicy::Interactive,
+                    &context.settings,
+                    context.config.clone(),
+                    context.target.thread_id,
+                    mode,
+                )))
+            } else {
+                let model = if loaded_overview {
+                    crate::app_server_session::ResumeModelSettings::PreserveExistingThread
+                } else if matches!(context.purpose, ResumePurpose::History(_))
+                    && self.startup_history_input.is_some()
+                {
+                    crate::app::config_persistence::resume_model_settings_for_overrides(
+                        &context.config,
+                        &self.harness_overrides,
+                    )
+                } else {
+                    self.resume_model_settings()
+                };
+                ResumeEffect::Acquire(Box::new(server.prepare_resume_thread(
+                    RequestPolicy::Interactive,
+                    &context.settings,
+                    context.config.clone(),
+                    context.target.thread_id,
+                    model,
+                    self.resume_permission_overrides(&context.config),
+                )))
+            }
         };
-        let plan = server.prepare_resume_thread(
-            RequestPolicy::Interactive,
-            &context.settings,
-            context.config.clone(),
-            context.target.thread_id,
-            model,
-            self.resume_permission_overrides(&context.config),
-        );
+        let effect = match context.startup_bootstrap.as_deref() {
+            Some(bootstrap) => server.plan_with_bootstrap_catalog(bootstrap, prepare),
+            None => prepare(server),
+        };
         operation.intent = NavigationIntent::Resume(ResumeStage::Acquiring(context));
-        self.spawn_resume_effect(
-            operation,
-            server.request_handle(),
-            ResumeEffect::Acquire(Box::new(plan)),
-        );
+        self.spawn_resume_effect(operation, server.request_handle(), effect);
     }
 
     fn acquire_resumed_thread(
@@ -748,7 +936,9 @@ impl App {
                         return Ok(AppRunControl::Continue);
                     }
                 }
-                if matches!(self.app_server_target, AppServerTarget::Embedded) {
+                if matches!(context.purpose, ResumePurpose::History(_)) {
+                    self.prepare_saved_thread_hooks(server, &mut operation, context);
+                } else if matches!(self.app_server_target, AppServerTarget::Embedded) {
                     let cwd = context.config.cwd.to_path_buf();
                     operation.intent = NavigationIntent::Resume(ResumeStage::Hooks(context));
                     self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Hooks(cwd));
@@ -773,6 +963,73 @@ impl App {
                     NavigationIntent::Resume(ResumeStage::OverviewMetadata { thread_id, after });
                 self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(thread_id));
                 self.server_operations.navigation.current = Some(operation);
+            }
+            (
+                ResumeStage::HistoryConfig { thread_id, action },
+                ResumeOutcome::Refreshed(result),
+            ) if matching => {
+                if let Err(error) =
+                    result.and_then(|projected| self.install_refreshed_config(projected.0))
+                {
+                    self.add_agents_overview_error(format!(
+                        "Unable to load session settings: {error:#}"
+                    ));
+                    return Ok(AppRunControl::Continue);
+                }
+                operation.intent =
+                    NavigationIntent::Resume(ResumeStage::HistoryMetadata { thread_id, action });
+                self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(thread_id));
+                self.server_operations.navigation.current = Some(operation);
+            }
+            (ResumeStage::HistoryMetadata { thread_id, action }, ResumeOutcome::Thread(result))
+                if matching =>
+            {
+                let thread = match result {
+                    Ok(thread) if thread.id == thread_id.to_string() => thread,
+                    Ok(_) => {
+                        self.add_agents_overview_error(
+                            "The server returned a different saved session; no session was opened."
+                                .into(),
+                        );
+                        return Ok(AppRunControl::Continue);
+                    }
+                    Err(error) => {
+                        self.add_agents_overview_error(format!(
+                            "Failed to {} session: {error:#}",
+                            history_verb(action)
+                        ));
+                        return Ok(AppRunControl::Continue);
+                    }
+                };
+                if action == HistoryAction::Resume
+                    && codex_state::is_guardian_review_source(&thread.source.clone().into())
+                {
+                    self.add_agents_overview_error(
+                        "Cannot resume a Guardian review thread.".into(),
+                    );
+                    return Ok(AppRunControl::Continue);
+                }
+                let history_cwd = thread.cwd.to_path_buf();
+                let Some(target) =
+                    crate::session_target_from_app_server_thread(server.backend_id(), thread)
+                else {
+                    return Ok(AppRunControl::Continue);
+                };
+                let basis = match self.capture_resume_cwd_basis(server) {
+                    Ok(basis) => basis,
+                    Err(control) => return Ok(control),
+                };
+                return self
+                    .finish_resume_cwd(
+                        tui,
+                        server,
+                        operation,
+                        target,
+                        basis,
+                        Some(history_cwd),
+                        ResumeSource::History(action),
+                    )
+                    .await;
             }
             (ResumeStage::OverviewMetadata { thread_id, after }, ResumeOutcome::Thread(result))
                 if matching =>
@@ -907,7 +1164,9 @@ impl App {
                         }
                     };
                     if plan.note_consent(consent).is_some() {
-                        if matches!(self.app_server_target, AppServerTarget::Embedded) {
+                        if matches!(self.app_server_target, AppServerTarget::Embedded)
+                            && self.startup_history_input.is_none()
+                        {
                             return Ok(AppRunControl::Exit(ExitReason::UserRequested));
                         }
                         if self
@@ -953,10 +1212,22 @@ impl App {
                     self.server_operations.navigation.current = Some(operation);
                 }
             }
+            (
+                ResumeStage::StartupBootstrap(mut context),
+                ResumeOutcome::StartupBootstrap(result),
+            ) if matching => match result {
+                Ok(bootstrap) => {
+                    context.startup_bootstrap = Some(Arc::new(bootstrap));
+                    self.acquire_resumed_thread(server, operation, context);
+                }
+                Err(error) => self.add_agents_overview_error(format!(
+                    "Unable to bootstrap saved session: {error:#}"
+                )),
+            },
             (ResumeStage::Hooks(context), ResumeOutcome::Hooks(result)) if matching => {
                 match result {
                     Ok(hooks) => {
-                        self.review_resume_hooks(tui, server, operation, context, hooks)
+                        Box::pin(self.review_resume_hooks(tui, server, operation, context, hooks))
                             .await?;
                     }
                     Err(error) => self
@@ -981,7 +1252,17 @@ impl App {
                 if same_epoch && valid_origin {
                     server.apply_session_observations(observations)?;
                 }
+                let forked = matches!(context.purpose, ResumePurpose::History(HistoryAction::Fork));
                 match result {
+                    Ok(started)
+                        if forked && started.session.thread_id == context.target.thread_id =>
+                    {
+                        if matching {
+                            self.add_agents_overview_error(
+                                "Fork returned its source instead of a new conversation.".into(),
+                            );
+                        }
+                    }
                     Ok(started) if matching => {
                         self.detach_for_resume(
                             server,
@@ -1003,7 +1284,8 @@ impl App {
                             && let Err(error) = &result
                         {
                             self.add_agents_overview_error(format!(
-                                "Failed to resume session from {}: {error:#}",
+                                "Failed to {} session from {}: {error:#}",
+                                if forked { "fork" } else { "resume" },
                                 context.target.display_label()
                             ));
                         }
@@ -1025,8 +1307,13 @@ impl App {
                                     false,
                                 );
                             }
+                            SubscriptionCustody::NewThreadUncertain if same_epoch => {
+                                self.add_agents_overview_error("Fork outcome is unknown. No request was retried; close and reopen this TUI to resynchronize.".into());
+                                self.retain_navigation_uncertainty(operation, Vec::new(), false);
+                            }
                             SubscriptionCustody::None
                                 if matching
+                                    && !forked
                                     && result.as_ref().is_err_and(|error| {
                                         crate::app_server_session::is_active_writer_error(error)
                                             || crate::app_server_session::model_provider_error(
@@ -1143,6 +1430,7 @@ impl App {
                     thread_id,
                     presentation,
                     after,
+                    query_goal,
                 },
                 ResumeOutcome::Loaded(result),
             ) if matching => {
@@ -1161,7 +1449,8 @@ impl App {
                     ) {
                         self.replay_agents_overview_requests(server, thread_id)
                             .await;
-                        if !matches!(after, SelectionAfter::Fork)
+                        if query_goal
+                            && !matches!(after, SelectionAfter::Fork)
                             && !self.chat_widget.has_misalignment_policy_violation()
                         {
                             operation.intent =
@@ -1268,8 +1557,12 @@ impl App {
         history_cwd: Option<PathBuf>,
         source: ResumeSource,
     ) -> Result<AppRunControl> {
+        let action = match &source {
+            ResumeSource::History(action) => Some(*action),
+            _ => None,
+        };
         let plan = match self
-            .project_resume_config(tui, &target, basis, history_cwd)
+            .project_resume_config(tui, &target, basis, history_cwd, action)
             .await
         {
             Ok(plan) => plan,
@@ -1316,7 +1609,11 @@ impl App {
             config,
             settings,
             purpose,
+            startup_bootstrap: None,
         });
+        if matches!(context.purpose, ResumePurpose::History(HistoryAction::Fork)) {
+            return self.begin_resume_trust(server, operation, context, None);
+        }
         if let Some(thread) = loaded {
             return self.begin_resume_trust(server, operation, context, Some(&thread));
         }
@@ -1346,6 +1643,12 @@ impl App {
             return Box::pin(self.commit_overview_attachment(tui, server, operation, ready)).await;
         }
         let thread_id = ready.started.session.thread_id;
+        let opened_history = matches!(ready.context.purpose, ResumePurpose::History(_));
+        let query_goal = match ready.context.purpose {
+            ResumePurpose::History(HistoryAction::Fork) => false,
+            ResumePurpose::History(HistoryAction::Resume) => !self.startup_history_has_prompt(),
+            _ => true,
+        };
         let has_authoritative_mode = ready.started.session.collaboration_mode.is_some();
         let running = ready
             .started
@@ -1370,6 +1673,9 @@ impl App {
             && let Some(input) = self.chat_widget.capture_thread_input_state()
         {
             self.agents_overview.input_states.insert(id, input);
+        }
+        if let Some(bootstrap) = &ready.context.startup_bootstrap {
+            self.install_startup_history_catalog(server, bootstrap);
         }
         self.local_settings = ready.context.settings;
         self.config = ready.context.config;
@@ -1446,6 +1752,9 @@ impl App {
         if let ResumePresentation::ReadOnly { notice, cause } = &ready.presentation {
             self.apply_resumed_read_only(thread_id, *notice, cause);
         }
+        if opened_history {
+            self.deliver_startup_history_input(read_only);
+        }
         if matches!(
             self.runtime_approval_policy_override,
             Some(RuntimeApprovalPolicyOverride::Restored(_))
@@ -1465,6 +1774,7 @@ impl App {
             thread_id,
             presentation: ready.presentation,
             after: SelectionAfter::SelectOnly,
+            query_goal,
         });
         self.spawn_resume_effect(
             &mut operation,
@@ -1496,5 +1806,12 @@ impl App {
         if let Some(notice) = notice {
             self.chat_widget.add_info_message(notice.into(), None);
         }
+    }
+}
+
+fn history_verb(action: HistoryAction) -> &'static str {
+    match action {
+        HistoryAction::Resume => "resume",
+        HistoryAction::Fork => "fork",
     }
 }

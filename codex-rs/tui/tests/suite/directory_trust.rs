@@ -4,6 +4,7 @@ use super::focus_palette::PtyCodex;
 use super::focus_palette::socket_home;
 use super::focus_palette::write_test_config;
 use anyhow::Result;
+use anyhow::ensure;
 use codex_app_server_protocol::JSONRPCMessage;
 use futures::SinkExt;
 use futures::StreamExt;
@@ -116,7 +117,16 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                             "configRequirements/read" => json!({"requirements": null}),
                             "model/list" => json!({"data": [], "nextCursor": null}),
                             "thread/list" => {
-                                json!({"data": vec![thread.clone(), launch_thread.clone()], "nextCursor": null})
+                                let filter = request.params.as_ref().map(|params| &params["cwd"]);
+                                let data: Vec<_> = [&thread, &launch_thread]
+                                    .into_iter()
+                                    .filter(|row| match filter {
+                                        Some(serde_json::Value::String(path)) => row["cwd"] == path.as_str(),
+                                        Some(serde_json::Value::Array(paths)) => paths.contains(&row["cwd"]),
+                                        _ => true,
+                                    })
+                                    .collect();
+                                json!({"data": data, "nextCursor": null})
                             }
                             "thread/read" => {
                                 let mut thread = if request.params.as_ref().unwrap()["threadId"] == launch_thread["id"] {
@@ -182,10 +192,14 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             ("Choose a working directory", b"other-folder\r"),
             ("Folder access", b"\x1b"),
             ("Agent command center", b"\x0f"),
-            ("Resume a previous session", b"\x1b[C"),
-            ("Untrusted saved task", b"\r"),
+            ("Resume a previous session", b""),
+            ("This directory", b""),
+            ("Launch-folder task", b"\t"),
+            ("All directories", b""),
+            ("Untrusted saved task", b"\x1b[H\x1b[C"),
             ("Open existing task", b"\r"),
             ("moved-folder", b"\x1b"),
+            ("Resume a previous session", b"\x0f"),
             // Choose the launch folder again; dashboard selection does not set a new task's cwd.
             ("Agent command center", b"\x0e"),
             ("Choose a working directory", b"\x1b[B\r"),
@@ -202,6 +216,13 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             terminal
                 .wait_for_screen(expected)
                 .map_err(|error| anyhow::anyhow!("consent step {step}: {error}"))?;
+            if input == b"\t" {
+                ensure!(
+                    !terminal.screen_contains("Untrusted saved task"),
+                    "history showed an unrelated directory without widening scope:\n{}",
+                    terminal.screen_contents()
+                );
+            }
             if expected == "Folder access" {
                 assert_eq!(
                     terminal

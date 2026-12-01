@@ -670,6 +670,15 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Pressure: 0.162 #50389 (configured keybindings before transcript navigation), #49517 (fork shortcut) and #51500 (task pinning) edit `keymap.rs` and `tui_keymap.rs`; #50467 edits `clipboard_copy.rs`.
 - Evidence: 86600d9708, d174f70315, 39fba99ad1, f36947b64a.
 
+### one-thread-browser
+
+- Telos: finding a saved conversation and supervising live agents need one keyboard and one thread list, not a second modal event loop.
+- Holds: interactive Agents, Resume and Fork open a threadless browser. The saved-thread action is resolved on the selected backend, with no eager model lookup or new conversation just to browse. A live directory page is separate from global recents; history may repair an unusable index without making ordinary dashboard refreshes scan the store.
+- Owners: `tui/src/app/thread_browser/`, the existing Agents view, and the interactive launch branches in `tui/src/lib.rs`. Direct ID/name/latest lookup and the upstream `resume_picker` data types retain their owners.
+- Tripwire: `archived_directory_browser_retries_without_mixing_live_rows`, `history_lookup_spans_providers_with_local_and_embedded_servers`, and `connected_trust_cancellation_and_acceptance_control_task_creation`.
+- Pressure: upstream can add capabilities to either browser. Port a required user behavior into the live browser rather than reconnecting the standalone picker or bypassing trust on selection.
+- Evidence: unified thread browser dispatch, history query and PTY fixtures.
+
 ### saved-thread-window
 
 - Telos: visiting a saved thread must not consume the window or draft where its link was read.
@@ -820,7 +829,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/protocol/src/items.rs`: human-only-facts
 - `codex-rs/protocol/src/models.rs`: native-robustness
 - `codex-rs/rollout/src/policy.rs`: human-only-facts
-- `codex-rs/tui/src/app/startup.rs`: fast-ui-thread, warpaint
+- `codex-rs/tui/src/app/startup.rs`: fast-ui-thread, warpaint, one-thread-browser
 - `codex-rs/tui/src/app/owned_transcript.rs`: fast-ui-thread, attention-gated-painting, warpaint
 - `codex-rs/tui/src/transcript_view/layout.rs`: fast-ui-thread
 - `codex-rs/tui/src/custom_terminal.rs`: fast-ui-thread, warpaint, attention-gated-painting
@@ -843,7 +852,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/exec_cell/compact.rs`: fullscreen-only
 - `codex-rs/tui/src/keymap.rs`: key-doctrine
 - `codex-rs/tui/src/keymap/bindings.rs`: key-doctrine
-- `codex-rs/tui/src/lib.rs`: shared-daemon, warpaint, goal-boxes
+- `codex-rs/tui/src/lib.rs`: shared-daemon, warpaint, goal-boxes, one-thread-browser
 - `codex-rs/tui/src/transcript_view/selection.rs`: key-doctrine
 - `codex-rs/tui/src/tui/frame_requester.rs`: attention-gated-painting, fast-ui-thread
 - `codex-rs/windows-sandbox-rs/Cargo.toml`: removed-stacks
@@ -964,7 +973,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/thread-store/src/local/read_thread.rs`: warpaint
 - `codex-rs/thread-store/src/local/update_thread_metadata.rs`: warpaint
 - `codex-rs/thread-store/src/types.rs`: warpaint
-- `codex-rs/tui/src/app/agents_overview.rs`: warpaint
+- `codex-rs/tui/src/app/agents_overview.rs`: warpaint, one-thread-browser
 - `codex-rs/tui/src/app/agents_overview_tests.rs`: warpaint
 - `codex-rs/tui/src/app/loaded_threads.rs`: warpaint
 - `codex-rs/tui/src/app/test_support.rs`: warpaint
@@ -973,7 +982,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/app/thread_session_state.rs`: warpaint
 - `codex-rs/tui/src/chatwidget/settings.rs`: warpaint
 - `codex-rs/tui/src/lib_tests.rs`: warpaint
-- `codex-rs/tui/src/resume_picker.rs`: warpaint
+- `codex-rs/tui/src/resume_picker.rs`: warpaint, one-thread-browser
 
 Fork-owned files, absent upstream:
 - `codex-rs/tui/src/tui/frame_requester/paint_schedule.rs`: fast-ui-thread, attention-gated-painting

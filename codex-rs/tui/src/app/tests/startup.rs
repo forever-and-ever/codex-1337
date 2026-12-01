@@ -2058,6 +2058,59 @@ async fn read_only_startup_keeps_initial_prompt_as_draft() -> Result<()> {
 }
 
 #[tokio::test]
+async fn alternate_history_startup_attachment_retains_unconfirmed_prompt_once() -> Result<()> {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let thread_id = ThreadId::new();
+    let prompt = "This was intended for the saved-session picker";
+    let launch_warning = "Started without the shared server";
+    app.startup_history_input = Some(
+        crate::app::thread_browser::startup_input::StartupHistoryInput::new(
+            Some(prompt.into()),
+            Vec::new(),
+            Some(launch_warning.into()),
+        ),
+    );
+    assert!(!app.recover_unbound_startup_history_input());
+    app.enqueue_primary_thread_session(
+        test_thread_session(thread_id, test_path_buf("/tmp/project")),
+        Vec::new(),
+    )
+    .await?;
+
+    // A task opened through Live was never confirmed as the recipient of the positional prompt.
+    app.chat_widget.insert_str("Existing draft");
+    assert!(app.recover_unbound_startup_history_input());
+    assert!(!app.recover_unbound_startup_history_input());
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        format!("{prompt}\nExisting draft")
+    );
+    let mut launch_warnings = 0;
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(
+            event,
+            AppEvent::SubmitThreadOp {
+                op: Op::UserTurn { .. },
+                ..
+            } | AppEvent::CodexOp(Op::UserTurn { .. })
+        ));
+        if let AppEvent::InsertHistoryCell(cell) = event
+            && let Some(warnings) = cell
+                .as_any()
+                .downcast_ref::<history_cell::StartupWarningsCell>()
+        {
+            launch_warnings += warnings
+                .messages
+                .iter()
+                .filter(|message| *message == launch_warning)
+                .count();
+        }
+    }
+    assert_eq!(launch_warnings, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn windows_sandbox_config_refresh_uses_connected_server() -> Result<()> {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let (server, requests, proxy) = start_recording_remote_app_server(&app.config).await?;
@@ -2225,12 +2278,15 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
                     .await?;
             }
             ProviderResumeRoute::Picker => {
-                Box::pin(app.apply_resume_picker_selection(
+                app.activate_browser_history(
                     &mut tui,
                     &mut server,
-                    SessionSelection::Resume(target.clone()),
-                ))
-                .await?;
+                    crate::app::agents_overview_backends::AgentsOverviewThread {
+                        backend: target.backend_id,
+                        thread_id: target.thread_id,
+                    },
+                    crate::app::thread_browser::HistoryAction::Resume,
+                );
             }
             ProviderResumeRoute::SameThread => {
                 Box::pin(app.resume_target_session(&mut tui, &mut server, target.clone())).await?;

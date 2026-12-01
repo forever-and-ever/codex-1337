@@ -572,6 +572,7 @@ pub(super) async fn drive(
             tokio::task::yield_now().await;
         }
         let maintenance_stage = enter(Stage::Maintenance);
+        app.reconcile_browser_thread_action();
         app.drive_server_operations(backend.session_mut());
         app.retry_pending_thread_delivery().await;
         // Reconnect can dismiss an overlay from the server-event path.
@@ -591,16 +592,7 @@ pub(super) async fn drive(
                 break Err(err.into());
             }
         }
-        if app.pending_open_resume_picker {
-            app.pending_open_resume_picker = false;
-            match Box::pin(app.open_resume_picker_for_backends(tui, backend.session_mut())).await {
-                Ok(AppRunControl::Continue) => {}
-                Ok(AppRunControl::Exit(reason)) => break Ok(reason),
-                Err(err) if app.recover_transport_error(&err) => {}
-                Err(err) => break Err(err),
-            }
-            continue;
-        }
+
         if let Some(pending) = app.pending_working_directory_change.take() {
             Box::pin(app.finish_working_directory_change(tui, backend.session_mut(), pending))
                 .await;
@@ -1086,7 +1078,11 @@ pub(super) async fn drive(
                     *pending_startup_submission = false;
                     app.chat_widget.cancel_startup_submission();
                 }
-                if !has_pending_ui_events(app, app_event_rx)
+                if app.recover_unbound_startup_history_input() {
+                    *pending_startup_submission = false;
+                }
+                if app.startup_history_input.is_none()
+                    && !has_pending_ui_events(app, app_event_rx)
                     && !app.has_queued_startup_protected_request()
                 {
                     app.chat_widget.restore_startup_input_when_ready(

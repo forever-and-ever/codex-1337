@@ -229,7 +229,7 @@ pub(super) async fn run_main_inner(
         && loader_overrides_are_default(&launch_loader_overrides)
         && !strict_config
         && !cli.bypass_hook_trust;
-    let initial_screen = if cli.resume_picker || cli.fork_picker || cli.agents_overview {
+    let initial_screen = if history_browser_entry(&cli).is_some() || cli.agents_overview {
         startup_draft::StartupDraftInitialScreen::SessionPicker
     } else if !cli.oss
         && explicit_remote_endpoint.is_none()
@@ -1033,4 +1033,34 @@ fn retained_ssh_target(
     #[cfg(not(target_os = "linux"))]
     let _ = (codex_home, launch_endpoint);
     Ok(None)
+}
+
+pub(crate) fn history_browser_entry(cli: &Cli) -> Option<crate::app::thread_browser::BrowserEntry> {
+    use crate::app::thread_browser::BrowserEntry;
+    use crate::app::thread_browser::HistoryAction;
+
+    if cli.agents_overview {
+        return None;
+    }
+    if cli.fork_picker && !cli.fork_last && cli.fork_session_id.is_none() {
+        return Some(BrowserEntry::History {
+            action: HistoryAction::Fork,
+            all: cli.fork_show_all,
+            include_non_interactive: false,
+        });
+    }
+    if !cli.fork_picker
+        && !cli.fork_last
+        && cli.fork_session_id.is_none()
+        && cli.resume_picker
+        && !cli.resume_last
+        && cli.resume_session_id.is_none()
+    {
+        return Some(BrowserEntry::History {
+            action: HistoryAction::Resume,
+            all: cli.resume_show_all,
+            include_non_interactive: cli.resume_include_non_interactive,
+        });
+    }
+    None
 }

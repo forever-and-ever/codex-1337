@@ -1,6 +1,9 @@
 //! Demand-driven discovery, cursor retry, and visible Show more behavior.
 
 use super::*;
+use crate::app::thread_browser::BrowserEntry;
+use crate::app::thread_browser::BrowserState;
+use crate::app::thread_browser::HistoryAction;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_server_session::ThreadParamsMode;
 use codex_app_server_protocol::JSONRPCMessage;
@@ -13,6 +16,142 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
+
+#[tokio::test]
+async fn archived_directory_browser_retries_without_mixing_live_rows() -> Result<()> {
+    let mut app = make_test_app().await;
+    let backend = app.ssh_backends.primary_id();
+    let [newer, older, live] = std::array::from_fn(|_| ThreadId::new());
+    let cwd = PathBuf::from("/directory-browser");
+    let mut archived = [newer, older].map(|id| {
+        let mut row = overview_thread(id, None, "Archived", ThreadStatus::NotLoaded);
+        // The app-server may return the normalized cwd for a valid scoped match.
+        row.cwd =
+            codex_utils_path_uri::LegacyAppPathString::from_string("/canonical-directory-browser");
+        row
+    });
+    archived[0].created_at = archived[1].created_at + 1;
+    app.agents_overview.view_state.lock().unwrap().browser = BrowserState {
+        entry: BrowserEntry::History {
+            action: HistoryAction::Resume,
+            all: false,
+            include_non_interactive: true,
+        },
+        directory: Some((backend, cwd.clone())),
+        archived: true,
+        sort: codex_app_server_protocol::ThreadSortKey::CreatedAt,
+        ..BrowserState::default()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await?;
+        let mut socket = tokio_tungstenite::accept_async(stream).await?;
+        let mut pages = 0;
+        while let Some(Ok(Message::Text(message))) = socket.next().await {
+            let JSONRPCMessage::Request(request) = serde_json::from_str(&message)? else {
+                continue;
+            };
+            let response = if request.method == "initialize" {
+                json!({"id": request.id, "result": {"userAgent": "overview-test/1.0"}})
+            } else {
+                assert_eq!(request.method, "thread/list");
+                let params = request.params.unwrap_or_default();
+                assert_eq!(params["cwd"], json!(cwd));
+                assert_eq!(params["archived"], true);
+                assert_eq!(params["sortKey"], "created_at");
+                assert_eq!(
+                    params["sourceKinds"],
+                    json!(["cli", "vscode", "exec", "appServer"])
+                );
+                assert_eq!(params["currentAccountOnly"], true);
+                assert_eq!(params["useStateDbOnly"] == true, pages == 0);
+                assert_eq!(params["cursor"].as_str(), (pages >= 2).then_some("older"));
+                let response = match pages {
+                    0 => {
+                        json!({"id": request.id, "error": {"code": -32603, "message": "state DB unavailable for filtered thread listing"}})
+                    }
+                    2 => {
+                        json!({"id": request.id, "error": {"code": -32603, "message": "try again"}})
+                    }
+                    1 => {
+                        json!({"id": request.id, "result": {"data": [archived[0]], "nextCursor": "older"}})
+                    }
+                    3 => {
+                        json!({"id": request.id, "result": {"data": [archived[1]], "nextCursor": null}})
+                    }
+                    _ => panic!("unexpected history page"),
+                };
+                pages += 1;
+                response
+            };
+            socket
+                .send(Message::Text(response.to_string().into()))
+                .await?;
+        }
+        Ok::<_, color_eyre::Report>(pages)
+    });
+    let session = AppServerSession::new(
+        backend,
+        crate::connect_remote_app_server(endpoint).await?,
+        ThreadParamsMode::Remote,
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    for (more, expected, failed) in [
+        (false, vec![newer], false),
+        (true, vec![newer], true),
+        (true, vec![newer, older], false),
+    ] {
+        app.refresh_browser_history(&session, more);
+        let Some(AppEvent::ThreadBrowserPageLoaded {
+            generation,
+            source,
+            request,
+            result,
+        }) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await?
+        else {
+            panic!("expected history page");
+        };
+        app.apply_thread_browser_page(generation, source, request, result);
+        let view = app.agents_overview_view(
+            vec![overview_thread(
+                live,
+                None,
+                "Unrelated live row",
+                ThreadStatus::Idle,
+            )],
+            None,
+        );
+        assert_eq!(view.thread_ids(), expected);
+        assert_eq!(view.browser_page.failed, failed);
+        if !more {
+            let scoped = app
+                .agents_overview
+                .view_state
+                .lock()
+                .unwrap()
+                .browser
+                .clone();
+            assert!(scoped.in_directory(&view.rows[0]));
+            // Text edits filter retained repair rows; only explicit More may
+            // advance the expensive store cursor.
+            for query in ["not present", "Archived", ""] {
+                app.agents_overview.view_state.lock().unwrap().search = query.into();
+                app.search_browser_history(&session);
+                let view = app.agents_overview_view(Vec::new(), None);
+                assert_eq!(
+                    view.visible_indices().len(),
+                    usize::from(query != "not present")
+                );
+                assert!(!view.browser_page.loading);
+            }
+        }
+    }
+    session.shutdown().await?;
+    assert_eq!(server.await??, 4);
+    Ok(())
+}
 
 #[tokio::test]
 async fn overview_show_more_refills_archived_rows_and_retries_without_losing_rows() -> Result<()> {

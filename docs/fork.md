@@ -257,6 +257,21 @@ a draft that has no thread yet before switching backends; there would otherwise
 be no row to return to. If an older TUI reload host reports that it cannot attach
 over SSH, exit and launch the new laptop client rather than reloading that host.
 
+## Agents and saved conversations
+
+`codex agents`, interactive `codex resume`, and interactive `codex fork` use one
+browser. Agents opens live work. With Project grouping, work that needs input
+comes first, followed by this directory and then other directories. Directory
+identity includes the host. A saved grouping still wins. The directory's older
+conversations have their own page; they need not appear among global recents.
+
+Bare resume starts in history, scoped to the current directory when known.
+`--all` widens that scope. Bare fork selects a source without continuing it.
+Use the browser's `?` for scope, archive, sort, transcript and navigation
+shortcuts. Inside a conversation, `/resume` enters history without replacing
+the chat or its draft until a selection succeeds. History is available without
+a shared daemon; selecting by ID/name or `--last` bypasses the browser.
+
 ## Back and Forward
 
 After you visit a second conversation, the top row shows this window’s visit history.

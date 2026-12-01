@@ -24,7 +24,7 @@ use uuid::Uuid;
 const PAGE_SIZE: u32 = 10;
 
 // Pair each row with its batched receipt before buffering or merging source pages.
-fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (Thread, bool)> {
+pub(super) fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (Thread, bool)> {
     page.data.into_iter().map(move |thread| {
         let unread = page
             .read_states
@@ -95,7 +95,7 @@ pub(crate) async fn list_pinned_threads(
     Ok(Some(threads))
 }
 
-fn is_overview_thread(thread: &Thread) -> bool {
+pub(super) fn is_overview_thread(thread: &Thread) -> bool {
     !thread.ephemeral
         && thread.attached_to_thread_id.is_none()
         && thread.parent_thread_id.is_none()

@@ -127,12 +127,7 @@ impl App {
         };
         let handle = server.request_handle();
         let completions = self.server_operations.control_tx.clone();
-        let (id, order, epoch, generation) = (
-            operation.id,
-            operation.order,
-            operation.epoch,
-            operation.generation,
-        );
+        let (id, epoch, generation) = (operation.id, operation.epoch, operation.generation);
         operation.state = LaneState::Running(AbortOnDropHandle::new(tokio::spawn(async move {
             let receipt = std::panic::AssertUnwindSafe(async {
                 match plan {
@@ -167,7 +162,6 @@ impl App {
             let _ = completions.send(ServerCompletion::Navigation(Box::new(
                 NavigationCompletion {
                     id,
-                    order,
                     epoch,
                     generation,
                     receipt: NavigationReceipt::Discovered(receipt),

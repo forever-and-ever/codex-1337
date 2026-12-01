@@ -416,11 +416,14 @@ impl App {
                 self.chat_widget.maybe_send_next_queued_input();
             }
         }
+        let query_goal = !self.startup_history_has_prompt();
+        self.deliver_startup_observer_input(server, thread_id, read_only);
         self.queue_farm_receipt_replay();
         operation.intent = NavigationIntent::Resume(ResumeStage::Following {
             thread_id,
             presentation,
             after,
+            query_goal,
         });
         self.spawn_resume_effect(
             &mut operation,

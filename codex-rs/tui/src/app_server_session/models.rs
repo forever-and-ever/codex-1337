@@ -1,5 +1,6 @@
 //! Fetch picker models without blocking the event loop and keep new-thread defaults in sync.
 
+use super::AppServerBootstrap;
 use super::AppServerSession;
 use super::model_preset_from_api_model;
 use crate::app_event::AppEvent;
@@ -24,6 +25,28 @@ impl AppServerSession {
             self.default_model = Some(default.model.clone());
         }
         self.available_models = models;
+    }
+
+    pub(crate) fn install_bootstrap_catalog(&mut self, bootstrap: &AppServerBootstrap) {
+        self.default_model.clone_from(&bootstrap.default_model);
+        self.available_models
+            .clone_from(&bootstrap.available_models);
+    }
+
+    pub(crate) fn plan_with_bootstrap_catalog<T>(
+        &mut self,
+        bootstrap: &AppServerBootstrap,
+        plan: impl FnOnce(&Self) -> T,
+    ) -> T {
+        // The request snapshots these defaults before dispatch; the visible connection only
+        // adopts the catalog if the navigation receipt successfully installs its thread.
+        let default_model = self.default_model.take();
+        let models = std::mem::take(&mut self.available_models);
+        self.install_bootstrap_catalog(bootstrap);
+        let result = plan(self);
+        self.default_model = default_model;
+        self.available_models = models;
+        result
     }
 
     pub(crate) fn fetch_models(

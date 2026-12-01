@@ -4,6 +4,8 @@ mod commands;
 mod hints;
 mod input;
 mod navigation;
+#[path = "../thread_browser/presentation.rs"]
+mod presentation;
 mod render;
 mod rows;
 
@@ -47,7 +49,7 @@ impl AgentsOverviewView {
         indices
     }
 
-    pub(in crate::app::agents_overview_view) fn reconcile_command_center_selection(&mut self) {
+    pub(in crate::app) fn reconcile_command_center_selection(&mut self) {
         let visible = self.selectable_indices();
         if !visible.contains(&self.selected) {
             self.selected = visible.first().copied().unwrap_or(usize::MAX);

@@ -67,7 +67,11 @@ pub(super) fn footer_lines(
             Command::Activate => 2,
             Command::Move(_) => 3,
             Command::Section(_) | Command::Filter(_) => 4,
-            Command::Search | Command::Group | Command::Erase => 5,
+            Command::Search
+            | Command::Group
+            | Command::Erase
+            | Command::Scope
+            | Command::ArchiveList => 5,
             Command::Quit | Command::Resume => 6,
             _ => 7,
         }
@@ -85,7 +89,9 @@ pub(super) fn footer_lines(
     let mut order: Vec<_> = entries
         .iter()
         .filter(|entry| {
-            mode != Mode::Browse
+            !mode.is_browse()
+                || (mode == Mode::History
+                    && matches!(entry.command, Command::Activate | Command::Cancel))
                 || !matches!(
                     entry.command,
                     Command::Move(_)
@@ -182,7 +188,11 @@ pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'
             | Command::Activate
             | Command::Cancel
             | Command::Quit => 0,
-            Command::Filter(_) | Command::Search | Command::Group => 1,
+            Command::Filter(_)
+            | Command::Search
+            | Command::Group
+            | Command::Scope
+            | Command::ArchiveList => 1,
             Command::Guide | Command::Erase => continue,
             _ => 2,
         };

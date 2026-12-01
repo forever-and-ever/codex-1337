@@ -73,8 +73,8 @@ const fn default_enabled() -> bool {
 #[derive(Serialize, Deserialize, Debug, Default, Copy, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentsOverviewGrouping {
-    #[default]
     Recent,
+    #[default]
     Project,
     Status,
     Model,

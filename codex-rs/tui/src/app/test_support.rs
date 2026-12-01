@@ -34,6 +34,11 @@ pub(super) fn side_frame(app: &mut App, tui: &mut tui::Tui, size: Size) -> Resul
     Ok(buffer_text(tui.terminal.previous_buffer()))
 }
 
+pub(super) fn make_test_agents_overview() -> agents_overview::AgentsOverviewState {
+    // Snapshot fixtures choose a layout independently of the user's default.
+    agents_overview::AgentsOverviewState::new(codex_config::types::AgentsOverviewGrouping::Recent)
+}
+
 pub(crate) async fn make_test_app() -> Box<App> {
     let (mut chat_widget, app_event_tx, _rx, _op_rx) =
         boxed_future!(make_chatwidget_manual_with_sender()).await;
@@ -130,7 +135,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         agent_navigation: AgentNavigationState::default(),
         visit_history: Default::default(),
         ssh_backends: Default::default(),
-        agents_overview: Default::default(),
+        agents_overview: make_test_agents_overview(),
         side_threads: HashMap::new(),
         active_export: None,
         pending_revert: None,
@@ -154,7 +159,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         pending_app_server_requests: PendingAppServerRequests::default(),
         pending_startup_thread_start: false,
         pending_server_version_notice: None,
-        pending_open_resume_picker: false,
+        startup_history_input: None,
         pending_working_directory_change: None,
 
         startup_protected_input_boundary: false,
@@ -203,4 +208,25 @@ pub(super) fn app_enabled_in_effective_config(config: &Config, app_id: &str) -> 
         .and_then(TomlValue::as_bool)
 }
 /// Drive the same receipt, notification, and AppEvent boundaries as the foreground loop.
-impl App {}
+impl App {
+    pub(in crate::app) async fn settle_server_ui_requests(
+        &mut self,
+        tui: &mut tui::Tui,
+        server: &mut AppServerSession,
+    ) -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !self.server_operations.is_empty() {
+                tokio::select! {
+                    completion = self.server_operations.control_rx.recv() => {
+                        Box::pin(self.handle_server_completion(tui, server, completion.expect("server completion"))).await?;
+                    }
+                    completion = self.thread_delivery.completion_rx.recv() => {
+                        Box::pin(self.handle_local_thread_completion(server, completion.expect("thread completion"))).await?;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .await?
+    }
+}

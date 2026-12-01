@@ -124,10 +124,12 @@ impl App {
                     | AppEvent::AgentsOverviewPinToggled { .. }
                     | AppEvent::OpenAgentsOverview
                     | AppEvent::OpenBackendThread { .. }
+                    | AppEvent::BrowserThreadActionFinished(_)
                     | AppEvent::ShowMoreAgentsOverview
                     | AppEvent::SearchAgentsOverview(..)
                     | AppEvent::RefreshAgentsOverviewObserver(_)
                     | AppEvent::AgentsOverviewInventoryLoaded { .. }
+                    | AppEvent::ThreadBrowserPageLoaded { .. }
                     | AppEvent::AgentsOverviewInventoryStopped { .. }
                     | AppEvent::AgentsOverviewThreadsLoaded { .. }
                     | AppEvent::AgentsOverviewUsageLoaded { .. }
@@ -411,7 +413,6 @@ impl App {
             AppEvent::Queue(event) => self.handle_queue_event(app_server, event).await,
             AppEvent::Submission(event) => self.dispatch_submission_event(app_server, event).await,
 
-            AppEvent::LocalUiReply(reply) => reply.apply(self, app_server)?,
             AppEvent::UpdateWarnings { transcript, dismissed, kept } => {
                 if !Arc::ptr_eq(&transcript, &self.chat_widget.warning_display_state.transcript) {
                     return Ok(AppRunControl::Continue);
@@ -485,8 +486,10 @@ impl App {
             AppEvent::ImplementPlanInFreshSession { plan } => {
                 crate::boxed_future!(self.implement_plan_in_fresh_session(tui, app_server, plan)).await?;
             }
-            AppEvent::OpenResumePicker => {
-                self.pending_open_resume_picker = true;
+            AppEvent::OpenResumePicker => self.open_thread_browser(app_server, thread_browser::BrowserEntry::resume()),
+            AppEvent::ThreadBrowser(command) => return self.handle_browser_command(tui, app_server, command).await,
+            AppEvent::BrowserThreadActionFinished(completion) => {
+                self.finish_browser_thread_action(tui, app_server, completion);
             }
             AppEvent::ResumeSessionByIdOrName(id_or_name) => {
                 match crate::lookup_session_target_with_app_server(
@@ -2727,6 +2730,9 @@ impl App {
                 } else {
                     self.show_more_agents_overview(app_server);
                 }
+            }
+            AppEvent::ThreadBrowserPageLoaded { generation, source, request, result } => {
+                self.apply_thread_browser_page(generation, source, request, result);
             }
             AppEvent::RefreshAgentsOverviewObserver(backend) => self.refresh_agents_overview_observer(backend),
             AppEvent::AgentsOverviewInventoryStopped { key, result } => self.finish_agents_overview_observer_stop(key, result),

@@ -4,11 +4,18 @@
 
 use command_center::GuideViewport;
 
+#[path = "thread_browser/focus.rs"]
+pub(super) mod browser_focus;
 #[path = "agent_center/mod.rs"]
 pub(super) mod command_center;
 
 #[path = "agents_overview_grouping.rs"]
 mod grouping;
+
+#[path = "thread_browser/grouping.rs"]
+mod browser_grouping;
+
+pub(in crate::app) use browser_grouping::history_timestamp;
 
 use super::agents_overview_backends::AgentsOverviewCommand;
 use super::agents_overview_backends::AgentsOverviewThread;
@@ -110,6 +117,7 @@ pub(super) struct AgentsOverviewRow {
     pub(super) details: AgentsOverviewDetails,
     pub(super) thread: Thread,
     pub(super) key: AgentsOverviewThread,
+    pub(super) directory_receipt: Option<uuid::Uuid>,
     pub(super) badge: Option<String>,
     pub(super) stale: bool,
     pub(super) stop: StopAvailability,
@@ -126,6 +134,7 @@ fn display_title(thread: &Thread) -> &str {
 
 #[derive(Default)]
 pub(super) struct AgentsOverviewViewState {
+    pub(super) browser: super::thread_browser::BrowserState,
     scroll: usize,
     page_height: usize,
     status_filter: usize,
@@ -163,7 +172,8 @@ impl AgentsOverviewViewState {
     }
 
     pub(super) fn restart_history_search(&mut self) {
-        self.history = (!self.search.is_empty()
+        self.history = (self.browser.entry.history_action().is_none()
+            && !self.search.is_empty()
             && (self.connection_notice.is_none() || self.combined))
             .then(|| HistorySearch {
                 id: uuid::Uuid::new_v4(),
@@ -194,6 +204,10 @@ impl AgentsOverviewViewState {
             || self.rename_target == Some(row.key)
     }
 
+    fn browsing_history(&self) -> bool {
+        self.browser.entry.history_action().is_some()
+    }
+
     fn more_available(&self) -> bool {
         self.connection_notice.is_none()
             && self
@@ -212,6 +226,8 @@ impl AgentsOverviewViewState {
 pub(super) struct AgentsOverviewView {
     use_theme_colors: bool,
     pub(super) rows: Vec<AgentsOverviewRow>,
+    pub(super) browser_page: super::thread_browser::inventory::BrowserPageState,
+    pub(super) history_density: codex_config::types::SessionPickerViewMode,
     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
@@ -259,6 +275,8 @@ impl AgentsOverviewView {
             keymap,
             use_theme_colors,
             rows,
+            browser_page: Default::default(),
+            history_density: Default::default(),
             pinned_thread_ranks: None,
             pin_action_pending: false,
             can_return_to_chat: false,
@@ -270,11 +288,14 @@ impl AgentsOverviewView {
             state,
             app_event_tx,
         };
-        if selection.is_none() && view.state().show_more_selected {
+        let retain_more = selection.is_none() && view.state().show_more_selected;
+        if retain_more {
             view.selected = usize::MAX;
         }
         view.state().completion = None;
-        view.reconcile_command_center_selection();
+        if !retain_more || !view.state().browsing_history() {
+            view.reconcile_command_center_selection();
+        }
         view
     }
 
@@ -379,7 +400,14 @@ impl AgentsOverviewView {
         let searching = state.searching;
         if searching {
             edit(&mut state.search);
-            state.restart_history_search();
+            let browsing_history = state.browser.entry.history_action().is_some();
+            if browsing_history {
+                self.app_event_tx.send(AppEvent::ThreadBrowser(
+                    super::thread_browser::BrowserCommand::SearchChanged,
+                ));
+            } else {
+                state.restart_history_search();
+            }
         }
         drop(state);
         if searching {

@@ -10146,7 +10146,7 @@ async fn make_test_app() -> Box<App> {
         visit_history: Default::default(),
         pending_server_profiles: HashMap::new(),
         ssh_backends: Default::default(),
-        agents_overview: Default::default(),
+        agents_overview: super::test_support::make_test_agents_overview(),
         side_threads: HashMap::new(),
         active_export: None,
         pending_revert: None,
@@ -10170,8 +10170,7 @@ async fn make_test_app() -> Box<App> {
         pending_app_server_requests: PendingAppServerRequests::default(),
         pending_startup_thread_start: false,
         pending_server_version_notice: None,
-        pending_open_resume_picker: false,
-
+        startup_history_input: None,
         pending_working_directory_change: None,
 
         startup_protected_input_boundary: false,
@@ -10290,7 +10289,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             visit_history: Default::default(),
             pending_server_profiles: HashMap::new(),
             ssh_backends: Default::default(),
-            agents_overview: Default::default(),
+            agents_overview: super::test_support::make_test_agents_overview(),
             side_threads: HashMap::new(),
             active_export: None,
             pending_revert: None,
@@ -10314,8 +10313,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             pending_app_server_requests: PendingAppServerRequests::default(),
             pending_startup_thread_start: false,
             pending_server_version_notice: None,
-            pending_open_resume_picker: false,
-
+            startup_history_input: None,
             pending_working_directory_change: None,
 
             startup_protected_input_boundary: false,

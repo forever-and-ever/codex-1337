@@ -64,13 +64,14 @@ async fn stopped_daemon_requires_confirmation_to_disable_persisted_features() ->
 }
 
 #[tokio::test]
-async fn daemon_exclusion_survives_resume_picker() -> Result<()> {
+async fn daemon_exclusion_survives_resume_browser() -> Result<()> {
     daemon_startup("resume").await
 }
 
 #[tokio::test]
-async fn daemon_exclusion_survives_fork_picker() -> Result<()> {
-    daemon_startup("fork").await
+async fn daemon_exclusion_survives_fork_browser() -> Result<()> {
+    daemon_startup("fork").await?;
+    daemon_startup("fork-quit").await
 }
 
 #[tokio::test]
@@ -142,6 +143,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
     #[cfg(not(windows))]
     let elevated = false;
     let elevated_launch = command.starts_with("elevated");
+    let quit_history = command == "fork-quit";
     let codex = codex_utils_cargo_bin::cargo_bin("codex")?.canonicalize()?;
     let workspace = tempfile::tempdir()?;
     let workspace_path = workspace.path().canonicalize()?;
@@ -206,7 +208,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
         home.path().display().to_string(),
     );
     env.insert("TERM".into(), "xterm-256color".into());
-    if matches!(command, "resume" | "fork" | "mismatch-embedded") {
+    if matches!(
+        command,
+        "resume" | "fork" | "fork-quit" | "mismatch-embedded"
+    ) {
         env.insert("CODEX_ALLOW_EMBEDDED_SERVER".into(), "1".into());
     }
     let mut args = Vec::new();
@@ -292,7 +297,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
         } else if elevated_launch || command == "restrictive-job" && elevated {
             if let Some(action) = command.strip_prefix("elevated-") {
                 args.push(action.into());
-                steps.push_back(("Nosessionsyet", b"\x1b"));
+                steps.push_back(("Thisdirectory", b"\x1b"));
             }
             steps.push_back(("GPT-5.6-Terra", b"\x14"));
             "Runningasadministrator:sharedbackgroundserverdisabled."
@@ -319,6 +324,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 steps.push_back(("GPT-5.6-Terra", b"/status\r"));
                 if restart { "Server:Localbackgroundserver" } else { "Model:" }
             }
+        } else if quit_history {
+            args.extend(["fork".into(), "--no-daemon".into()]);
+            steps.push_back(("Nosessionsyet", b"\x03"));
+            ""
         } else {
             args.extend([command.into(), "--strict-config".into()]);
             if command == "resume" {
@@ -344,15 +353,20 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     sessions.join(format!("rollout-2025-01-05T12-00-00-{thread_id}.jsonl")),
                     format!("{metadata}\n{message}\n"),
                 )?;
+                steps.push_back(("Thisdirectory", b""));
                 steps.push_back(("Savedresumesession", b"\r"));
             } else {
+                steps.push_back(("Forkaprevioussession", b""));
                 steps.push_back(("Nosessionsyet", b"\x1b"));
             }
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
             if elevated {
+                steps.push_back(("GPT-5.6-Terra", b"\x14"));
                 "Runningasadministrator:sharedbackgroundserverdisabled."
             } else {
-                "Runningwithoutthesharedbackgroundserver:--strict-config"
+                steps.push_back(("f2toview", b"\x1bOQ"));
+                steps.push_back(("Runningwithoutthesharedbackgroundserver:--strict-config", b"\x1b"));
+                steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+                "Tokenusage:"
             }
         };
         let program = if cfg!(windows) && command == "restrictive-job" {
@@ -411,10 +425,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 }
                 // PTY reads can split a redraw after the reconnect notice is erased but
                 // before it is repainted. Only inspect completed synchronized updates.
-                if command == "discovered"
-                    && output
-                        .rfind("\x1b[?2026l")
-                        .is_none_or(|end| output[end..].contains("\x1b[?2026h"))
+                if (command == "discovered" || matches!(command, "resume" | "fork" | "fork-quit"))
+                    && output.rfind("\x1b[?2026h").is_some_and(|start| {
+                        output.rfind("\x1b[?2026l").is_none_or(|end| start > end)
+                    })
                 {
                     waiting_on = "complete_synchronized_frame";
                     continue;
@@ -503,6 +517,9 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     }
                     writer.send(input.to_vec()).await?;
                     steps.pop_front();
+                    if quit_history {
+                        return Ok::<_, anyhow::Error>(());
+                    }
                     output.clear();
                     waiting_on = "next_step_or_expected_status";
                 } else if steps.is_empty() && text.contains(expected) {
@@ -539,6 +556,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                         ensure!(text.contains(&thread_id.to_string()));
                         ensure!(text.contains("·daemon-restart-test"));
                         ensure!(!text.contains("Reconnecting"));
+                    } else if matches!(command, "resume" | "fork") && !elevated {
+                        ensure!(!text.contains("Server:"), "history landed on a remote controller: {text}");
+                        ensure!(!pid_file.exists(), "history started a shared daemon");
+                        ensure!(!home.path().join("packages/app-server-daemon").exists());
                     } else if let Some(existing_daemon) = &existing_daemon {
                         ensure!(fs::read(&pid_file)? == *existing_daemon);
                     } else if elevated_launch {
@@ -563,7 +584,12 @@ async fn daemon_startup(command: &str) -> Result<()> {
             )
         })
         .await;
-        if command == "mismatch-cancel" && matches!(result, Ok(Ok(()))) {
+        if quit_history && matches!(result, Ok(Ok(()))) {
+            let status = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), exit).await??;
+            ensure!(status == 0, "quitting the history browser exited with {status}");
+            ensure!(!pid_file.exists());
+            ensure!(!home.path().join("sessions").exists());
+        } else if command == "mismatch-cancel" && matches!(result, Ok(Ok(()))) {
             let status = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), exit).await??;
             ensure!(status != 0, "incompatible daemon launch must fail");
         }

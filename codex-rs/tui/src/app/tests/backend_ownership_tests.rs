@@ -37,12 +37,15 @@ async fn foreign_backend_selection_cannot_resume_same_id_or_unarchive() -> Resul
     };
     requests.lock().unwrap().clear();
     while events.try_recv().is_ok() {}
-    app.apply_resume_picker_selection(
+    app.activate_browser_history(
         &mut tui,
         &mut server,
-        SessionSelection::Resume(target.clone()),
-    )
-    .await?;
+        crate::app::agents_overview_backends::AgentsOverviewThread {
+            backend: target.backend_id,
+            thread_id: target.thread_id,
+        },
+        crate::app::thread_browser::HistoryAction::Resume,
+    );
     assert!(
         requests.lock().unwrap().is_empty(),
         "picker rejects foreign custody before RPC"

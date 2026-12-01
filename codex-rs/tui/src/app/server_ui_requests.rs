@@ -195,21 +195,6 @@ impl std::fmt::Debug for UiReply {
 }
 
 impl UiReply {
-    pub(in crate::app) fn from_apply(
-        apply: impl FnOnce(&mut App, &mut AppServerSession) -> Result<()> + Send + 'static,
-    ) -> Self {
-        struct LocalReply<F>(F);
-        impl<F> ApplyReply for LocalReply<F>
-        where
-            F: FnOnce(&mut App, &mut AppServerSession) -> Result<()> + Send + 'static,
-        {
-            fn apply(self: Box<Self>, app: &mut App, server: &mut AppServerSession) -> Result<()> {
-                (self.0)(app, server)
-            }
-        }
-        Self(SyncMutex::new(Some(Box::new(LocalReply(apply)))))
-    }
-
     #[expect(
         clippy::expect_used,
         reason = "A poisoned reply owner is an unrecoverable earlier panic."

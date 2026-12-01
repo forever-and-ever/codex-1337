@@ -1051,3 +1051,38 @@ async fn thread_links_return_the_target_without_closing_the_overlay() -> Result<
     assert!(!overlay.is_done());
     Ok(())
 }
+
+#[tokio::test]
+async fn preview_acknowledges_only_once_after_a_painted_frame() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    let acknowledged = Arc::new(AtomicUsize::new(0));
+    let callback = Arc::clone(&acknowledged);
+    let mut overlay = Overlay::new_transcript_preview(
+        vec![Arc::new(TestCell {
+            lines: vec!["Saved message".into()],
+        })],
+        &crate::keymap::RuntimeKeymap::defaults(),
+        /*copy_on_select*/ false,
+        /*mouse_scroll_speed*/ 1.0,
+        Some(Box::new(move || {
+            callback.fetch_add(1, Ordering::Relaxed);
+        })),
+    );
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.frame_requester()
+        .set_mode(tui::PresentationMode::Frozen);
+    overlay.handle_event(&mut tui, TuiEvent::Draw)?;
+    assert_eq!(acknowledged.load(Ordering::Relaxed), 0);
+
+    tui.frame_requester()
+        .set_mode(tui::PresentationMode::Normal);
+    for _ in 0..2 {
+        tui.defer_screen_size(ratatui::layout::Size::new(80, 24));
+        tui.screen_size_for_event(&TuiEvent::Draw)?;
+        overlay.handle_event(&mut tui, TuiEvent::Draw)?;
+    }
+    assert_eq!(acknowledged.load(Ordering::Relaxed), 1);
+    Ok(())
+}
