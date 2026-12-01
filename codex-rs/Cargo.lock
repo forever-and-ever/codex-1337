@@ -8987,9 +8987,9 @@ dependencies = [
 
 [[package]]
 name = "libshimmer"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87064eea87e62f0254604b76dfe9a1e646e7604cb8663e5ef8e46dd44359950d"
+checksum = "093da667a02196da885a6d664eaf04af47f0a51a411ad13a077c79537685075a"
 dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.1",
