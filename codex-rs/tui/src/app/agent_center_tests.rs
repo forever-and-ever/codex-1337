@@ -624,6 +624,13 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     );
 
     let output = screen(&view, /*width*/ 120, /*height*/ 40);
+    assert!(
+        output
+            .lines()
+            .skip_while(|line| !line.trim_start().starts_with("──"))
+            .nth(1)
+            .is_some_and(|line| line.trim_start().starts_with("Needs intervention"))
+    );
     let headings = output
         .lines()
         .map(|line| line.split('│').next().unwrap_or_default().trim())

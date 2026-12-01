@@ -85,8 +85,10 @@ impl AgentsOverviewView {
             })
             .unwrap_or_default();
         let padding = u16::from(area.height >= 3);
-        let viewport = row(area, padding, area.height - padding * 2);
-        if padding > 0 {
+        let sectioned = matches!(entries.first(), Some(CenterRow::Section(..)));
+        let header = if sectioned { 0 } else { padding };
+        let viewport = row(area, header, area.height - header - padding);
+        if header > 0 {
             let (title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1));
             let (label, time) = history.map_or(("Tasks", "Updated"), HistoryDisplay::labels);
             line(label.dim(), title, buf);
@@ -360,7 +362,8 @@ impl AgentsOverviewView {
             }
         }
         if padding > 0 && start > 0 {
-            line("↑".dim(), row(area, /*offset*/ 0, /*height*/ 1), buf);
+            let x = if sectioned { area.right() } else { area.x };
+            line("↑".dim(), Rect::new(x, area.y, 1, 1), buf);
         }
         if padding > 0 && start + height < entries.len() {
             line(
