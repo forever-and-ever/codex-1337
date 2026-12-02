@@ -168,9 +168,10 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
                         history_policy
                     };
                 let started = Instant::now();
-                let result = prepared
-                    .call(Some(arguments.clone()), meta, /*timeout*/ None)
-                    .await?;
+                // Keep the transport dispatch future out of the history tool's call frame.
+                let dispatch: futures::future::BoxFuture<'_, _> =
+                    Box::pin(prepared.call(Some(arguments.clone()), meta, /*timeout*/ None));
+                let result = dispatch.await?;
                 Ok(Box::new(McpToolOutput {
                     result,
                     tool_input: arguments,

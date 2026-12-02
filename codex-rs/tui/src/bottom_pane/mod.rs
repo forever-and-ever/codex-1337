@@ -366,6 +366,10 @@ pub(crate) struct BottomPaneParams {
 }
 
 impl BottomPane {
+    pub(crate) fn set_image_paste_home(&mut self, home: PathBuf) {
+        self.composer.set_image_paste_home(home);
+    }
+
     pub(crate) fn set_mention_usage_home(
         &mut self,
         codex_home: &std::path::Path,
@@ -1287,6 +1291,10 @@ impl BottomPane {
     #[cfg(test)]
     pub(crate) fn composer_text_elements(&self) -> Vec<TextElement> {
         self.composer.text_elements()
+    }
+
+    pub(crate) fn image_pastes_ready(&mut self) -> bool {
+        self.composer.image_pastes_ready()
     }
 
     pub(crate) fn composer_local_images(&self) -> &[LocalImageAttachment] {

@@ -60,6 +60,7 @@ impl App {
     #[cfg(target_os = "linux")]
     pub(super) fn can_reload_ui(&self) -> bool {
         !self.local_shell.blocks_reload()
+            && !crate::clipboard_paste::snapshot::copying_any()
             && crate::reload::worker::is_hosted()
             && !matches!(self.app_server_target, AppServerTarget::Embedded)
             && !self.reconnect.offline
@@ -107,6 +108,9 @@ impl App {
         }
         if !matches!(self.farm.state, farm::FarmRequestState::Idle) {
             return Err("Resolve/discard farm request before reload.".into());
+        }
+        if crate::clipboard_paste::snapshot::copying_any() {
+            return Err("Wait for image attachments to finish copying before reloading.".into());
         }
         if !self.can_reload_ui() {
             return Err(

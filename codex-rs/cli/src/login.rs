@@ -474,9 +474,13 @@ pub async fn run_login_status(cli_config_overrides: CliConfigOverrides) -> ! {
     provider_status::run_openai(cli_config_overrides).await
 }
 
-async fn logout_config_server(config: &Config) -> std::io::Result<bool> {
+async fn logout_config_server(
+    config: &Config,
+    loader_overrides: &codex_config::LoaderOverrides,
+) -> std::io::Result<bool> {
+    let network = codex_app_server::in_process::EmbeddedNetworkPolicy::load(loader_overrides).await;
     match codex_cloud_config::managed_config_auth_manager(
-        config.auth_config(),
+        network.bind_bootstrap_auth(config.auth_config()),
         config.config_layer_stack.requirements_toml(),
     )
     .await?
@@ -494,7 +498,7 @@ pub async fn run_logout(cli_config_overrides: CliConfigOverrides) -> ! {
         .requirements_toml()
         .requires_remote_config()
     {
-        logout_config_server(&config).await
+        logout_config_server(&config, &Default::default()).await
     } else {
         Ok(false)
     };
@@ -652,8 +656,14 @@ mod storage_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::logout_config_server;
     use super::safe_format_key;
+    use codex_config::LoaderOverrides;
+    use codex_core::config::ConfigBuilder;
     use pretty_assertions::assert_eq;
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
+    use tempfile::tempdir;
 
     use super::config_server_device_code_message;
     use codex_login::OAuthDeviceCodePrompt;
@@ -667,6 +677,59 @@ mod tests {
             user_code: "ABCD-EFGH".into(),
         };
         insta::assert_snapshot!(config_server_device_code_message(&prompt), @"To sign in to the config server, open https://login.example/device and enter code ABCD-EFGH.");
+    }
+
+    #[tokio::test]
+    async fn logout_without_explicit_oauth_does_not_contact_config_server() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let base_url = format!("https://{}", listener.local_addr()?);
+
+        // An allowed destination also stays untouched: the network policy must not
+        // be what prevents anonymous discovery on logout.
+        for permission in ["allow", "deny"] {
+            let home = tempdir()?;
+            let requirements_path = home.path().join("requirements.toml");
+            std::fs::write(
+                &requirements_path,
+                format!(
+                    r#"
+[config_server]
+base_url = "{base_url}"
+
+[application.network.domains]
+"127.0.0.1" = "{permission}"
+"#,
+                ),
+            )?;
+            let overrides = LoaderOverrides {
+                system_requirements_path: Some(requirements_path),
+                ignore_project_config: true,
+                ..LoaderOverrides::without_managed_config_for_tests()
+            };
+            let config = ConfigBuilder::default()
+                .codex_home(home.path().to_path_buf())
+                .loader_overrides(overrides.clone())
+                .build()
+                .await?;
+            assert!(
+                config
+                    .config_layer_stack
+                    .requirements_toml()
+                    .requires_remote_config()
+            );
+
+            assert!(!logout_config_server(&config, &overrides).await?);
+            assert_eq!(
+                listener
+                    .accept()
+                    .expect_err("logout contacted the config server without explicit OAuth")
+                    .kind(),
+                ErrorKind::WouldBlock,
+                "{permission}",
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -264,6 +264,9 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
         app.schedule_recap_check(id, Instant::now());
 
         let old_sender = app.app_event_tx.clone();
+        // A reset queued on the retired dispatcher can no longer decrement the replay gate.
+        app.pending_thread_switch_resets += 1;
+        old_sender.send(AppEvent::ResetTranscriptForThreadSwitch);
         let backend_id = session.backend_id();
         let connected = reconnect(
             session.backend_id(),
@@ -342,6 +345,18 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
             }
         })
         .await?;
+        let retained_resets = deferred
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    AppEvent::ResetTranscriptForThreadSwitch
+                        | AppEvent::ResetTranscriptForThreadSwitchPreservingScreen
+                        | AppEvent::SideReplayFinished(_)
+                )
+            })
+            .count();
+        assert_eq!(app.pending_thread_switch_resets, retained_resets);
         for event in deferred {
             app.app_event_tx.send(event);
         }

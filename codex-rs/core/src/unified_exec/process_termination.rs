@@ -101,7 +101,9 @@ pub(super) async fn confirmed(process: &UnifiedExecProcess) -> Result<(), Unifie
                     })?;
             } else {
                 // Remote acknowledgment retains the backend protocol's meaning.
-                process.signal_exit(process.exit_code());
+                process
+                    .state_tx
+                    .send_modify(|state| state.has_exited = true);
             }
             process.finish_termination();
             return Ok(());

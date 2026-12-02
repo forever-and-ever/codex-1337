@@ -20,8 +20,6 @@ use codex_app_server_protocol::InitializeParams;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result as JsonRpcResult;
-use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ServerRequest;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
@@ -35,6 +33,8 @@ use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
 use toml::Value as TomlValue;
 
+pub use codex_app_server_remote_client::InProcessServerEvent;
+pub use codex_app_server_remote_client::RequestResult;
 pub use codex_rollout::StateDbHandle;
 pub use codex_state::log_db::LogDbLayer;
 pub use network_policy::EmbeddedNetworkPolicy;
@@ -42,27 +42,6 @@ pub use network_policy::destination_policy;
 
 /// Default bounded channel capacity for in-process runtime queues.
 pub const DEFAULT_IN_PROCESS_CHANNEL_CAPACITY: usize = codex_app_server_transport::CHANNEL_CAPACITY;
-
-/// Raw app-server request result for typed in-process requests.
-///
-/// Even on the in-process path, successful responses still travel back through
-/// the same JSON-RPC result envelope used by socket/stdio transports because
-/// `MessageProcessor` continues to produce that shape internally.
-pub type RequestResult = Result<JsonRpcResult, JSONRPCErrorError>;
-
-/// Event emitted from the app-server to the in-process client.
-///
-/// [`Lagged`](Self::Lagged) is a transport health marker, not an application
-/// event — it signals that the consumer fell behind and some events were dropped.
-#[derive(Debug, Clone)]
-pub enum InProcessServerEvent {
-    /// Server request that requires client response/rejection.
-    ServerRequest(Box<ServerRequest>),
-    /// App-server notification directed to the embedded client.
-    ServerNotification(Box<ServerNotification>),
-    /// Indicates one or more events were dropped due to backpressure.
-    Lagged { skipped: usize },
-}
 
 #[expect(
     clippy::struct_excessive_bools,

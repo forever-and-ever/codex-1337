@@ -1,12 +1,5 @@
 //! Immutable MCP catalog and execution handles.
 
-#[path = "model_search.rs"]
-mod model_search;
-pub use model_search::SEARCH_CONNECTOR;
-pub use model_search::SearchDiscovery;
-pub use model_search::is_model_search_tool;
-pub(crate) use model_search::same_apps_declaration;
-
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
@@ -30,6 +23,7 @@ use rmcp::model::ResourceTemplate;
 use serde_json::Value as JsonValue;
 use tokio_util::sync::CancellationToken;
 
+use crate::MCP_TOOL_CODEX_APPS_META_KEY;
 use crate::McpConfig;
 use crate::McpServerKey;
 use crate::binding_clients::McpBindingClients;
@@ -52,57 +46,52 @@ pub struct McpBinding {
 }
 
 impl crate::McpRuntime {
-    /// Validate the issuing catalog before admitting a private search projection.
-    pub fn prepare_projected_call<'a>(
-        &'a self,
-        binding: &'a McpBinding,
-        advertised: &'a ToolInfo,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = anyhow::Result<PreparedMcpCall>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            let unavailable = || advertised.unavailable_to_model_error();
-            let projected = binding
-                .tools
-                .iter()
-                .find(|tool| {
-                    tool.server_key() == advertised.server_key()
-                        && tool.tool == advertised.tool
-                        && tool.connector_id == advertised.connector_id
-                        && tool.callable_name == advertised.callable_name
-                        && tool.callable_namespace == advertised.callable_namespace
-                        && tool.openai_file_input_optional_fields
-                            == advertised.openai_file_input_optional_fields
-                })
-                .ok_or_else(unavailable)?;
-            let issued =
-                binding.prepare_call(advertised.server_key(), advertised.tool.name.as_ref());
-            let canonical = issued
-                .as_ref()
-                .and_then(|call| call.projection_source.as_ref())
-                .unwrap_or(projected);
-            // A dormant advertised tool has no prepared call yet. Normal preparation
-            // starts its issuing connection and validates the full live declaration.
-            let mut current = self.prepare_call(canonical).await?;
-            if !current.uses_connection_from(binding) {
-                return Err(unavailable());
-            }
-            if let Some(issued) = issued.filter(|call| call.projection_source.is_some()) {
-                let mut projection = issued.tool_info.get().clone();
-                projection
-                    .tool
-                    .meta
-                    .clone_from(&current.tool_info().tool.meta);
-                model_search::restore_invocation_context(
-                    &mut projection.tool,
-                    &issued.tool_info().tool,
-                );
-                current.tool_info = projection.into();
-                current.projection_source = issued.projection_source;
-            }
-            Ok(current)
-        })
+    /// Validate that the live call still belongs to the issuing model step.
+    pub async fn prepare_issued_call(
+        &self,
+        binding: &McpBinding,
+        advertised: &ToolInfo,
+    ) -> Result<PreparedMcpCall> {
+        let unavailable = || advertised.unavailable_to_model_error();
+        let issued = binding
+            .tools
+            .iter()
+            .find(|tool| {
+                tool.server_key() == advertised.server_key()
+                    && tool.tool == advertised.tool
+                    && tool.connector_id == advertised.connector_id
+                    && tool.callable_name == advertised.callable_name
+                    && tool.callable_namespace == advertised.callable_namespace
+                    && tool.openai_file_input_optional_fields
+                        == advertised.openai_file_input_optional_fields
+            })
+            .ok_or_else(unavailable)?;
+        // A dormant advertisement has no prepared call yet. Preparing it starts
+        // the issuing connection and verifies the full live declaration.
+        let current = self.prepare_call(issued).await?;
+        if !current.uses_connection_from(binding) {
+            return Err(unavailable());
+        }
+        Ok(current)
     }
+}
+
+/// Apps refreshes invocation coordinates without changing a tool declaration.
+pub(crate) fn same_apps_declaration(left: &rmcp::model::Tool, right: &rmcp::model::Tool) -> bool {
+    let stable = |tool: &rmcp::model::Tool| {
+        let mut tool = tool.clone();
+        if let Some(apps) = tool
+            .meta
+            .as_mut()
+            .and_then(|meta| meta.get_mut(MCP_TOOL_CODEX_APPS_META_KEY))
+            .and_then(JsonValue::as_object_mut)
+        {
+            apps.remove("invocation_context");
+            apps.remove("resource_uri");
+        }
+        tool
+    };
+    stable(left) == stable(right)
 }
 
 impl McpBinding {
@@ -257,7 +246,6 @@ pub struct PreparedMcpCall {
     config: Arc<McpConfig>,
     catalog_snapshot: Arc<ToolCatalogSnapshot>,
     tool_info: PreparedToolInfo,
-    projection_source: Option<ToolInfo>,
     server_metadata: McpServerMetadata,
     plugin_id: Option<String>,
     selected_plugin_server: bool,
@@ -338,7 +326,6 @@ impl PreparedMcpCall {
             config,
             catalog_snapshot,
             tool_info,
-            projection_source: None,
             server_metadata,
             plugin_id,
             selected_plugin_server,

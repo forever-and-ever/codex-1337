@@ -1,6 +1,7 @@
 //! Exercises required HTTPS policy through real app-server startup and session RPCs.
 
 use super::https_mock::tls_listener;
+use anyhow::Context;
 use anyhow::Result;
 use app_test_support::TestAppServer;
 use codex_app_server_protocol::LoginAccountResponse;
@@ -17,6 +18,7 @@ use core_test_support::skip_if_no_network;
 use pretty_assertions::assert_eq;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 use tempfile::TempDir;
 use tempfile::tempdir;
 use tokio::net::TcpStream;
@@ -32,10 +34,7 @@ async fn config_server_settings_are_fetched_and_applied_at_startup() -> Result<(
     skip_if_no_network!(Ok(()));
     let setup = ConfigServerSetup::new().await?;
     let mut app = setup.start_app().await?;
-    assert_eq!(
-        setup.config_server.received_requests().await.unwrap().len(),
-        1
-    );
+    setup.assert_only_bundle_request().await?;
     let started = app
         .start_thread(ThreadStartParams {
             model_provider: Some("openai".into()),
@@ -89,10 +88,7 @@ async fn config_server_settings_are_cached_across_restart_and_resume() -> Result
     setup
         .assert_turn_uses_managed_instructions(&mut app, &resumed.thread.id)
         .await?;
-    assert_eq!(
-        setup.config_server.received_requests().await.unwrap().len(),
-        1
-    );
+    setup.assert_only_bundle_request().await?;
     app.shutdown_gracefully().await?;
     Ok(())
 }
@@ -150,6 +146,23 @@ wire_api = 'responses'
             ca_path,
             _tls: tls,
         })
+    }
+
+    async fn assert_only_bundle_request(&self) -> Result<()> {
+        let requests = self
+            .config_server
+            .received_requests()
+            .await
+            .context("config server request recording is disabled")?;
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.url.path())
+                .collect::<Vec<_>>(),
+            ["/team/codex/config/bundle"],
+            "stock managed configuration must not discover OAuth without explicit intent",
+        );
+        Ok(())
     }
 
     async fn start_app(&self) -> Result<TestAppServer> {
@@ -225,7 +238,6 @@ async fn stdin_token_startup(
     use StdinTokenStartup::*;
     use anyhow::Context;
     use std::process::Stdio;
-    use std::time::Duration;
     use tokio::io::AsyncWriteExt;
     use wiremock::matchers::header;
 

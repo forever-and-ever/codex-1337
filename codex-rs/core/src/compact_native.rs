@@ -3,9 +3,10 @@
 //! Compaction is the escape from a history the provider no longer serves, so it must not share
 //! that history's fate. Each rung asks the provider to summarize less: the whole history, then
 //! its tail, then only the recent user messages and the last reply. When the provider accepts
-//! even that small request yet returns no checkpoint, the thread resets to the same material
-//! without a model call. Every concession is announced.
+//! even that small request yet returns no checkpoint, the thread resets without a model call.
+//! Explicit pins are restored from the source independently of the recovery prompt.
 
+use crate::compact::build_recent_compaction_input;
 use crate::context::CompactionContinuation;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -63,7 +64,7 @@ use request::request;
 const UNKNOWN_WINDOW_TAIL_TOKENS: usize = 100_000;
 const RESET_LAST_MESSAGE_TOKENS: usize = 4_000;
 const REASON_CHARS: usize = 240;
-const RESET_NOTICE: &str = "The earlier conversation could not be summarized, so it was reset. Its tool calls, tool results and intermediate work are gone; the user's recent messages above were kept. Re-establish any state you need, for example by re-reading files, before continuing.";
+const RESET_NOTICE: &str = "The earlier conversation could not be summarized, so it was reset. The user's recent messages and explicitly retained context were kept; unpinned earlier tool calls, results and intermediate work are gone. Re-establish any state you need, for example by re-reading files, before continuing.";
 
 /// How much of the history one compaction request covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,11 +187,7 @@ pub(crate) async fn run_native_compaction(
             .and_then(|window| usize::try_from(window / 4).ok())
             .unwrap_or(UNKNOWN_WINDOW_TAIL_TOKENS),
     );
-    let recent = reset_history(&source, &audio_durations)
-        .0
-        .into_iter()
-        .map(ResponseItemEnvelope::into_item)
-        .collect();
+    let recent = build_recent_compaction_input(&source, &reset_summary(&source));
 
     let mut rejections = Vec::new();
     for (rung, input) in [
@@ -256,7 +253,7 @@ pub(crate) async fn run_native_compaction(
     )
     .await?;
     let message = format!(
-        "Claude could not compact this conversation ({}). It was reset to your recent messages and Claude's last reply; earlier tool results and work are gone.",
+        "Claude could not compact this conversation ({}). It was reset to your recent messages, Claude's last reply, and retained context; unpinned earlier tool results and work are gone.",
         describe_all(&rejections)
     );
     sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
@@ -348,12 +345,8 @@ fn tail(input: &[ResponseItem], budget: usize) -> Option<Vec<ResponseItem>> {
     (tail.len() < input.len()).then_some(tail)
 }
 
-/// The recent user messages and a notice carrying the last reply: the material both the
-/// `Recent` rung and a reset preserve. Returns it with the notice's text.
-fn reset_history(
-    source: &[ResponseItemEnvelope],
-    audio_durations: &FileAudioDurations,
-) -> (Vec<ResponseItemEnvelope>, String) {
+/// A reset notice carrying the last reply in both the recovery prompt and installed history.
+fn reset_summary(source: &[ResponseItemEnvelope]) -> String {
     let mut notice = RESET_NOTICE.to_owned();
     if let Some(message) =
         get_last_assistant_message_from_turn(source.iter().map(|envelope| &envelope.item))
@@ -364,9 +357,7 @@ fn reset_history(
             TruncationPolicy::Tokens(RESET_LAST_MESSAGE_TOKENS),
         ));
     }
-    let summary = format!("{SUMMARY_PREFIX}\n{notice}");
-    let history = build_compacted_history_from_items(source, &summary, audio_durations);
-    (history, summary)
+    format!("{SUMMARY_PREFIX}\n{notice}")
 }
 
 #[expect(
@@ -402,6 +393,7 @@ async fn install_checkpoint(
         &source,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
+        /*window_features*/ None,
     )
     .into_values()
     .collect();
@@ -464,7 +456,8 @@ async fn install_reset(
     source: Arc<Vec<ResponseItemEnvelope>>,
     audio_durations: &FileAudioDurations,
 ) -> CodexResult<()> {
-    let (history, summary) = reset_history(&source, audio_durations);
+    let summary = reset_summary(&source);
+    let history = build_compacted_history_from_items(&source, &summary, audio_durations);
     let (history, world_state_baseline) = Box::pin(build_compaction_replacement_history(
         sess.as_ref(),
         replacement_step_context,
@@ -501,11 +494,11 @@ fn concession(rung: Rung, repairs: &[AnthropicRepair], rejections: &[CodexErr]) 
     match rung {
         Rung::Whole => {}
         Rung::Tail => parts.push(format!(
-            "Claude could not compact the whole conversation ({}); only its most recent part was summarized, and older context was dropped.",
+            "Claude could not compact the whole conversation ({}); only its most recent part was summarized, and unpinned older context was dropped.",
             describe_all(rejections)
         )),
         Rung::Recent => parts.push(format!(
-            "Claude could not compact the conversation ({}); only your recent messages and Claude's last reply were summarized, and earlier tool results and work were dropped.",
+            "Claude could not compact the conversation ({}); only your recent messages and Claude's last reply were summarized, and unpinned earlier tool results and work were dropped.",
             describe_all(rejections)
         )),
     }

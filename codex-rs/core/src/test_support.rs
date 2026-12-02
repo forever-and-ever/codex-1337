@@ -131,18 +131,6 @@ pub fn thread_models_manager(thread: &crate::CodexThread) -> SharedModelsManager
     Arc::clone(&thread.session.services.models_manager)
 }
 
-/// Returns the recorder state used by the next session metadata snapshot.
-/// This does not change destination filtering or issue a request.
-pub fn mcp_attribution_snapshot(
-    thread: &crate::CodexThread,
-) -> codex_protocol::mcp::McpAttribution {
-    thread
-        .session
-        .services
-        .executed_tool_calls
-        .mcp_attribution_snapshot()
-}
-
 /// Waits until the provider stream has ended and tool results are blocking the turn.
 pub async fn wait_for_tool_blocking(thread: &crate::CodexThread) -> Option<()> {
     let timing = {

@@ -32,6 +32,25 @@ use crate::server::McpServerMetadata;
 use crate::server::McpServerOrigin;
 use crate::tools::ToolInfo;
 
+#[test]
+fn apps_invocation_coordinates_may_change_without_replacing_issued_contract() {
+    let mut declaration = serde_json::json!({
+        "name": "calendar_get_event",
+        "inputSchema": {"type": "object"},
+        "_meta": {"_codex_apps": {"invocation_context": {"revision": "issued"}}}
+    });
+    let issued: Tool = serde_json::from_value(declaration.clone()).expect("issued tool");
+    declaration["_meta"]["_codex_apps"]["invocation_context"] =
+        serde_json::json!({"revision": "live"});
+    declaration["_meta"]["_codex_apps"]["resource_uri"] = serde_json::json!("ui://latest");
+    let live: Tool = serde_json::from_value(declaration.clone()).expect("live tool");
+    assert!(super::same_apps_declaration(&live, &issued));
+
+    declaration["_meta"]["_codex_apps"]["other_metadata"] = serde_json::json!("changed");
+    let changed: Tool = serde_json::from_value(declaration).expect("changed tool");
+    assert!(!super::same_apps_declaration(&changed, &issued));
+}
+
 const SERVER_NAME: &str = "docs";
 const TOOL_NAME: &str = "search";
 

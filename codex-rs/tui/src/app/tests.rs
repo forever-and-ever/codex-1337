@@ -1525,10 +1525,14 @@ async fn drain_app_events(
     Ok(())
 }
 
-async fn read_side_history(app: &mut App, tui: &mut tui::Tui, label: &str) -> Result<()> {
-    app.transcript_cells = (0..64)
+fn synthetic_side_history(label: &str) -> Vec<Arc<dyn HistoryCell>> {
+    (0..64)
         .map(|row| plain_line_cell(format!("{label}-{row:02}")))
-        .collect();
+        .collect()
+}
+
+async fn read_side_history(app: &mut App, tui: &mut tui::Tui, label: &str) -> Result<()> {
+    app.transcript_cells = synthetic_side_history(label);
     app.refresh_owned_transcript(tui)?;
     app.transcript_view
         .jump_to_entry(&app.transcript_cells, /*index*/ 24);
@@ -1542,7 +1546,8 @@ async fn read_side_history(app: &mut App, tui: &mut tui::Tui, label: &str) -> Re
         },
         |frame| frame.contains(&anchor),
     )
-    .await?;
+    .await
+    .map_err(|error| error.wrap_err(format!("Open the {label} history anchor")))?;
     Ok(())
 }
 
@@ -5747,7 +5752,9 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     app.local_settings.tui.sidebar_width_percent = Some(30);
     side_frame(&mut app, &mut tui, even)?;
     assert_eq!(app.conversation_area(even.into()).width, 139);
-    read_side_history(&mut app, &mut tui, "parent").await?;
+    // This scenario needs enough history for the HUD. Seed the tail directly: navigating
+    // to a synthetic reading anchor first would reuse the preceding pane's held snapshot.
+    app.transcript_cells = synthetic_side_history("parent");
     app.transcript_view.jump_to_latest();
     crate::app::test_support::settle_until_painted(
         &mut app,

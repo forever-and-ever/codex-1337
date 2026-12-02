@@ -8,6 +8,7 @@
 use super::goal_command::GOAL_USAGE_HINT;
 use super::*;
 use crate::bottom_pane::prompt_args::parse_slash_name;
+use crate::bottom_pane::prompt_args::slash_args_elements;
 use crate::bottom_pane::slash_commands::BuiltinCommandFlags;
 use crate::bottom_pane::slash_commands::ServiceTierCommand;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
@@ -786,6 +787,9 @@ impl ChatWidget {
         }
 
         if cmd == SlashCommand::Goal {
+            if !self.bottom_pane.image_pastes_ready() {
+                return;
+            }
             self.dispatch_prepared_command_with_args(
                 cmd,
                 PreparedSlashCommandArgs {
@@ -1261,11 +1265,8 @@ impl ChatWidget {
         let trimmed_start = rest.trim_start();
         let leading_trimmed = rest.len().saturating_sub(trimmed_start.len());
         let trimmed_rest = trimmed_start.trim_end();
-        let args_elements = Self::slash_command_args_elements(
-            trimmed_rest,
-            rest_offset + leading_trimmed,
-            &text_elements,
-        );
+        let args_elements =
+            slash_args_elements(trimmed_rest, rest_offset + leading_trimmed, &text_elements);
         self.dispatch_prepared_command_with_args(
             cmd,
             PreparedSlashCommandArgs {
@@ -1399,31 +1400,6 @@ impl ChatWidget {
             | SlashCommand::Theme
             | SlashCommand::Shimmer => QueueDrain::Stop,
         }
-    }
-
-    pub(super) fn slash_command_args_elements(
-        rest: &str,
-        rest_offset: usize,
-        text_elements: &[TextElement],
-    ) -> Vec<TextElement> {
-        if rest.is_empty() || text_elements.is_empty() {
-            return Vec::new();
-        }
-        text_elements
-            .iter()
-            .filter_map(|elem| {
-                if elem.byte_range.end <= rest_offset {
-                    return None;
-                }
-                let start = elem.byte_range.start.saturating_sub(rest_offset);
-                let mut end = elem.byte_range.end.saturating_sub(rest_offset);
-                if start >= rest.len() {
-                    return None;
-                }
-                end = end.min(rest.len());
-                (start < end).then_some(elem.map_range(|_| ByteRange { start, end }))
-            })
-            .collect()
     }
 
     fn ensure_slash_command_allowed_in_side_conversation(&mut self, cmd: SlashCommand) -> bool {

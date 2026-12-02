@@ -1,5 +1,6 @@
 use crate::context::CompactionContinuation;
 use crate::context::UserGoalUpdate;
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -817,11 +818,37 @@ fn build_compacted_history_with_limit(
 ) -> Vec<ResponseItemEnvelope> {
     // An injected user message can qualify under both budgets. Its position
     // identifies the occurrence even if another message has the same client ID.
-    let mut selected = retained_client_items(
+    let selected = retained_client_items(
         items,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
+        /*window_features*/ None,
     );
+    build_compacted_user_history(items, summary_text, max_tokens, selected)
+}
+
+/// The last recovery request needs a bounded text projection, not the pinned cutover history.
+pub(crate) fn build_recent_compaction_input(
+    items: &[ResponseItemEnvelope],
+    summary_text: &str,
+) -> Vec<ResponseItem> {
+    build_compacted_user_history(
+        items,
+        summary_text,
+        COMPACT_USER_MESSAGE_MAX_TOKENS,
+        BTreeMap::new(),
+    )
+    .into_iter()
+    .map(ResponseItemEnvelope::into_item)
+    .collect()
+}
+
+fn build_compacted_user_history(
+    items: &[ResponseItemEnvelope],
+    summary_text: &str,
+    max_tokens: usize,
+    mut selected: BTreeMap<usize, ResponseItemEnvelope>,
+) -> Vec<ResponseItemEnvelope> {
     if max_tokens > 0 {
         let mut remaining = max_tokens;
         for (position, message) in annotated_user_messages(items).rev() {
@@ -838,8 +865,8 @@ fn build_compacted_history_with_limit(
             else {
                 continue;
             };
+            // A user already selected by retained_client_items is explicitly pinned.
             if selected.contains_key(&position) {
-                remaining = remaining.saturating_sub(tokens);
                 continue;
             }
             let mut harness_metadata = message.harness_metadata.cloned();

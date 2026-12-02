@@ -27,7 +27,7 @@ impl RemoteAuthToken {
         self.source_env_if_current_with(|name| env::var(name))
     }
 
-    pub(crate) fn from_env(name: String) -> io::Result<Self> {
+    pub fn from_env(name: String) -> io::Result<Self> {
         Self::from_env_with(name, |name| env::var(name))
     }
 

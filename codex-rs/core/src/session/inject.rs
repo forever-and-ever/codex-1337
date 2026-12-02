@@ -81,7 +81,7 @@ impl Session {
                             .into_iter()
                             .map(Into::into)
                             .map(PendingTurnInput::ResponseItem)
-                            .collect(),
+                            .collect::<Vec<_>>(),
                     )
                     .await;
                 Ok(())
@@ -113,7 +113,7 @@ impl Session {
                     .into_iter()
                     .map(ResponseItemEnvelope::new)
                     .map(PendingTurnInput::ResponseItem)
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
             .await;
         Ok(())
@@ -142,7 +142,7 @@ impl Session {
                     items
                         .into_iter()
                         .map(PendingTurnInput::ResponseItem)
-                        .collect(),
+                        .collect::<Vec<_>>(),
                 )
                 .await;
             return;

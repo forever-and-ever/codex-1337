@@ -4,6 +4,9 @@
 use super::*;
 use crate::clipboard_copy::worker::CopyResult;
 use crate::clipboard_paste::PasteImageError;
+use crate::clipboard_paste::PastedImage;
+use crate::clipboard_paste::persist_clipboard_png;
+use crate::clipboard_paste::read_pasted_image;
 
 const IMAGE_PASTE_REPEAT_WINDOW: Duration = Duration::from_millis(/*millis*/ 250);
 
@@ -61,7 +64,7 @@ impl ChatWidget {
         context: ClipboardPasteContext,
         text_fallback: Option<KeyCode>,
     ) -> Result<(), PasteImageError> {
-        let result = paste_image_to_png(&self.config.codex_home);
+        let result = read_pasted_image();
         self.suppress_image_paste_until = Instant::now() + IMAGE_PASTE_REPEAT_WINDOW;
         if context == ClipboardPasteContext::DraftHandoff
             && text_fallback.is_some()
@@ -70,15 +73,33 @@ impl ChatWidget {
             // Settle typing before capturing the asynchronous text target.
             self.bottom_pane.prepare_composer_clipboard_paste();
         }
-        let (path, info) = result?;
-        tracing::debug!(
-            "pasted image size={}x{} format={}",
-            info.width,
-            info.height,
-            info.encoded_format.label()
-        );
+        let image = result?;
+        if !self.allows_image_attachment(context) {
+            return Ok(());
+        }
+        let home = &self.local_settings.codex_home;
+        let path = match image {
+            PastedImage::File(source) => source
+                .start(home, Some(self.frame_requester.clone()), &self.app_event_tx)
+                .map_err(|error| PasteImageError::IoError(error.to_string()))?,
+            PastedImage::Png(bytes) => persist_clipboard_png(home, &bytes)?,
+        };
         self.attach_image(path, context);
         Ok(())
+    }
+
+    pub(crate) fn note_image_paste_failure(&mut self, id: uuid::Uuid, error: &str) {
+        if self
+            .bottom_pane
+            .composer_local_images()
+            .iter()
+            .any(|image| crate::clipboard_paste::snapshot::id(&image.path) == Some(id))
+        {
+            self.add_error_message(format!(
+                "{error}. Remove the attachment and paste it again."
+            ));
+            self.request_redraw();
+        }
     }
 
     pub(super) fn show_clipboard_flash(&mut self, result: &CopyResult) {

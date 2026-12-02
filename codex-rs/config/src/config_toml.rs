@@ -768,8 +768,6 @@ pub struct ToolsToml {
     /// Server-owned cross-thread capabilities. Omission preserves explicit
     /// legacy `mcp_servers.codex_tui` policy, then uses the native defaults.
     pub thread_coordination: Option<ThreadCoordinationConfig>,
-    /// Client provider preference when the model does not select a provider.
-    pub client_search_provider: Option<codex_protocol::openai_models::WebSearchProvider>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_web_search_tool_config"

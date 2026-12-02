@@ -22,16 +22,11 @@
 //! unread notifications cannot prevent request responses from being delivered.
 
 mod path;
-mod remote;
+use codex_app_server_remote_client as remote;
 mod remote_addr;
-mod remote_auth;
-mod remote_websocket;
 mod server_request;
-mod ssh_liveness;
 pub use server_request::AppServerReplyHandle;
 
-use std::error::Error;
-use std::fmt;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::io::Result as IoResult;
@@ -41,7 +36,6 @@ pub use codex_app_server_embedding::DEFAULT_IN_PROCESS_CHANNEL_CAPACITY;
 pub use codex_app_server_embedding::EmbeddedNetworkPolicy;
 pub use codex_app_server_embedding::InProcessClientStartArgs;
 pub use codex_app_server_embedding::InProcessServerEvent;
-pub use codex_app_server_embedding::RequestResult;
 pub use codex_app_server_embedding::StateDbHandle;
 pub use codex_app_server_embedding::ThreadPermissions;
 use codex_app_server_embedding::ThreadPermissionsReader;
@@ -50,7 +44,6 @@ use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result as JsonRpcResult;
-use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 pub use codex_app_server_transport::app_server_control_socket_path;
 pub use codex_app_server_transport::verified_local_daemon_socket;
@@ -67,16 +60,16 @@ use tokio::time::timeout;
 use tracing::warn;
 
 pub use crate::path::AppServerPath;
+pub use crate::remote::InvalidSshAlias;
 pub use crate::remote::RemoteAppServerClient;
 pub use crate::remote::RemoteAppServerConnectArgs;
 pub use crate::remote::RemoteAppServerEndpoint;
-pub use crate::remote::ssh::InvalidSshAlias;
-pub use crate::remote::ssh::SshAlias;
-pub use crate::remote::ssh::SshConnectionFailure;
-pub use crate::remote::ssh::ssh_connection_failure;
+pub use crate::remote::RemoteAuthToken;
+pub use crate::remote::SshAlias;
+pub use crate::remote::SshConnectionFailure;
+pub use crate::remote::ssh_connection_failure;
 pub use crate::remote_addr::resolve_remote_addr;
 pub use crate::remote_addr::resolve_remote_endpoint;
-pub use crate::remote_auth::RemoteAuthToken;
 
 /// Transitional access to core-only embedded app-server types.
 ///
@@ -93,107 +86,13 @@ pub mod legacy_core {
     }
 }
 
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 // Covers the embedded drain, its analytics flush, and final task join.
 const IN_PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(45);
 
-#[derive(Debug, Clone)]
-pub enum AppServerEvent {
-    Lagged { skipped: usize },
-    ServerNotification(Box<ServerNotification>),
-    ServerRequest(Box<ServerRequest>),
-    Disconnected { message: String },
-}
-
-impl From<InProcessServerEvent> for AppServerEvent {
-    fn from(value: InProcessServerEvent) -> Self {
-        match value {
-            InProcessServerEvent::Lagged { skipped } => Self::Lagged { skipped },
-            InProcessServerEvent::ServerNotification(notification) => {
-                Self::ServerNotification(notification)
-            }
-            InProcessServerEvent::ServerRequest(request) => Self::ServerRequest(request),
-        }
-    }
-}
-
-/// Layered error for [`InProcessAppServerClient::request_typed`].
-///
-/// This keeps transport failures, server-side JSON-RPC failures, and response
-/// decode failures distinct so callers can decide whether to retry, surface a
-/// server error, or treat the response as an internal request/response mismatch.
-#[derive(Debug)]
-pub enum TypedRequestError {
-    Transport {
-        method: String,
-        source: IoError,
-    },
-    Server {
-        method: String,
-        source: JSONRPCErrorError,
-    },
-    Deserialize {
-        method: String,
-        source: serde_json::Error,
-    },
-}
-
-impl fmt::Display for TypedRequestError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Transport { method, source } => {
-                write!(f, "{method} transport error: {source}")
-            }
-            Self::Server { method, source } => {
-                write!(
-                    f,
-                    "{method} failed: {} (code {})",
-                    source.message, source.code
-                )?;
-                if let Some(data) = source.data.as_ref() {
-                    write!(f, ", data: {data}")?;
-                }
-                Ok(())
-            }
-            Self::Deserialize { method, source } => {
-                write!(f, "{method} response decode error: {source}")
-            }
-        }
-    }
-}
-
-impl Error for TypedRequestError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Transport { source, .. } => Some(source),
-            Self::Server { .. } => None,
-            Self::Deserialize { source, .. } => Some(source),
-        }
-    }
-}
-
-// Await transport in a separate statement before calling this: dropping the
-// completed future must precede any caller-provided Deserialize implementation.
-fn decode_typed_response<T>(
-    method: &str,
-    response: IoResult<RequestResult>,
-) -> Result<T, TypedRequestError>
-where
-    T: DeserializeOwned,
-{
-    let response = response.map_err(|source| TypedRequestError::Transport {
-        method: method.to_string(),
-        source,
-    })?;
-    let result = response.map_err(|source| TypedRequestError::Server {
-        method: method.to_string(),
-        source,
-    })?;
-    serde_json::from_value(result).map_err(|source| TypedRequestError::Deserialize {
-        method: method.to_string(),
-        source,
-    })
-}
+pub use codex_app_server_remote_client::AppServerEvent;
+pub use codex_app_server_remote_client::RequestResult;
+pub use codex_app_server_remote_client::TypedRequestError;
+use codex_app_server_remote_client::decode_typed_response;
 
 /// Internal command sent from public facade methods to the worker task.
 ///

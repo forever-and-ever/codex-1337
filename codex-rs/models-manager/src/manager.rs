@@ -34,6 +34,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::sync::TryLockError;
@@ -43,6 +44,11 @@ use tracing::error;
 use tracing::info;
 
 const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(300);
+
+// The embedded catalog cannot change during this process. Preserve the existing empty fallback
+// on parse failure, and share the parsed data until a caller needs an owned catalog to mutate.
+static BUNDLED_MODELS: LazyLock<Vec<ModelInfo>> =
+    LazyLock::new(|| load_remote_models_from_file().unwrap_or_default());
 
 /// Remote endpoint used by the OpenAI-compatible model manager.
 ///
@@ -59,7 +65,7 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
     /// Catalog available without a successful remote read. Non-OpenAI providers
     /// must not inherit bundled GPT choices or merge them into their own catalog.
     fn fallback_models(&self) -> Vec<ModelInfo> {
-        load_remote_models_from_file().unwrap_or_default()
+        BUNDLED_MODELS.to_vec()
     }
 
     /// Return an endpoint whose requests and identity use this catalog originator.

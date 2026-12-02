@@ -36,6 +36,7 @@ fn settings_item(
                 openrouter_transport: Default::default(),
                 account_id: None,
                 disabled_plugin_ids: Vec::new(),
+                guardian_retention: None,
                 model: "gpt-5".to_string(),
                 model_provider_id: "openai".to_string(),
                 service_tier: None,

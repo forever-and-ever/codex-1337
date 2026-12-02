@@ -46,6 +46,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::GuardianAssessmentOutcome;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SandboxPolicy;
@@ -2071,7 +2072,7 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             sse(vec![ev_assistant_message("review-retained-a", r#"{"outcome":"allow"}"#), ev_completed("review-retained-a")]),
         ]).await;
         release.notify_one();
-        assert!(paused_review.await??.assessment.is_some());
+        assert_eq!(paused_review.await??.assessment.outcome, GuardianAssessmentOutcome::Allow);
         let model_a = codex_core::test_support::guardian_catalog_model(&account_test.codex, &admitted_catalog, &account_test.config, "codex-auto-review").await?;
         let request_a = isolated.requests().remove(0);
         assert_eq!(request_a.header("chatgpt-account-id").as_deref(), Some("a"));
@@ -2084,7 +2085,7 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             "the missing-reviewer refresh must belong to admitted A");
 
         // A's completed refresh must not consume B's independent recovery attempt.
-        assert!(account_test.codex.guardian_review(&CancellationToken::new()).await?.assessment.is_some());
+        assert_eq!(account_test.codex.guardian_review(&CancellationToken::new()).await?.assessment.outcome, GuardianAssessmentOutcome::Allow);
         let request_b = isolated.requests().remove(1);
         assert_eq!(request_b.header("chatgpt-account-id").as_deref(), Some("b"));
         assert_eq!(request_b.body_json()["model"], "codex-auto-review");
@@ -2126,9 +2127,9 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
         );
         assert_eq!(fs::read(&cache_path)?, cached_before, "M1 must be memory-only");
 
-        assert!(codex_core::test_support::guardian_review_with_admission(
+        assert_eq!(codex_core::test_support::guardian_review_with_admission(
             &account_test.codex, admitted_catalog.clone(), &CancellationToken::new(),
-        ).await?.assessment.is_some());
+        ).await?.assessment.outcome, GuardianAssessmentOutcome::Allow);
         let live_review = isolated.requests().remove(2);
         assert_eq!(live_review.header("chatgpt-account-id").as_deref(), Some("a"));
         assert!(live_review.instructions_text().starts_with("account-a-live-template: account-a-live-policy\n"));
@@ -2141,9 +2142,9 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
         account_test.codex.select_account("guardian-user:b").await?;
         let published_b = parent_catalog.raw_model_catalog(RefreshStrategy::Online, account_test.config.http_client_factory()).await;
         assert_eq!(published_b.models.iter().find(|model| model.slug == "codex-auto-review").unwrap().context_window, Some(222_222));
-        assert!(codex_core::test_support::guardian_review_with_admission(
+        assert_eq!(codex_core::test_support::guardian_review_with_admission(
             &account_test.codex, admitted_catalog.clone(), &CancellationToken::new(),
-        ).await?.assessment.is_some());
+        ).await?.assessment.outcome, GuardianAssessmentOutcome::Allow);
         let retained_a = isolated.requests().remove(3);
         let live_a_requests = live_a.received_requests().await.len();
         let b_recovery_requests = recoveries[1].1.received_requests().await.len();

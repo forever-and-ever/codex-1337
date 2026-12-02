@@ -288,6 +288,9 @@ impl ChatWidget {
             test_codex_home: None,
         };
 
+        widget
+            .bottom_pane
+            .set_image_paste_home(widget.local_settings.codex_home.to_path_buf());
         widget.bottom_pane.set_mention_usage_home(
             widget.local_settings.codex_home.as_path(),
             widget.local_settings.history.persistence,

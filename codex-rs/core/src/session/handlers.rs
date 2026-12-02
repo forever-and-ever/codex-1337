@@ -9,6 +9,7 @@ use crate::realtime_conversation::handle_speech as handle_realtime_conversation_
 use crate::realtime_conversation::handle_start as handle_realtime_conversation_start;
 use crate::realtime_conversation::handle_text as handle_realtime_conversation_text;
 use async_channel::Receiver;
+use codex_features::Feature;
 use codex_otel::set_parent_from_w3c_trace_context;
 use codex_protocol::error::Result as CodexResult;
 use tracing::Instrument;
@@ -291,9 +292,15 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) -> CodexResult<()> {
         .acquire()
         .await
         .unwrap_or_else(|_| unreachable!("extension admission semaphore is never closed"));
-    let turn_context = sess
-        .new_turn_with_default_settings(sub_id, Default::default())
-        .await;
+    let turn_context = if sess.enabled(Feature::TokenBudget) {
+        sess.new_turn_with_default_settings(sub_id, Default::default())
+            .await
+    } else {
+        let (turn_context, _) = sess
+            .new_turn_with_sub_id(sub_id, Default::default(), Default::default())
+            .await?;
+        turn_context
+    };
 
     match sess
         .spawn_task(turn_context, Vec::new(), CompactTask)
@@ -511,6 +518,7 @@ pub(super) async fn submission_loop(
         tracing::error!(%error, "accepted agent-mail recovery is blocked; durable inbox retained");
     }
     let mut shutdown_received = false;
+    let mut admission_updates = sess.services.extensions.turn_start_admission_updates();
     let mut catalog_updates = sess.services.models_manager.model_catalog_updates();
     if let Some(updates) = &mut catalog_updates {
         // A resumed chat must also consume a catalog fetched before it was opened.
@@ -549,6 +557,25 @@ pub(super) async fn submission_loop(
                 Ok(sub) => *sub,
                 Err(_) => break,
             },
+            _ = sess.input_queue.pending_work_wake.notified() => {
+                sess.maybe_start_turn_for_pending_work().await;
+                continue;
+            }
+            update = async {
+                match &mut admission_updates {
+                    Some(updates) => updates.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if update.is_err() {
+                    admission_updates = None;
+                } else {
+                    // Recheck the normal gate: another pause or shutdown may have
+                    // begun since this notification, and mail must remain queued.
+                    sess.maybe_start_turn_for_pending_work().await;
+                }
+                continue;
+            }
             update = async {
                 match &mut mailbox {
                     Some(updates) => updates.changed().await.map(|()| *updates.borrow_and_update()),

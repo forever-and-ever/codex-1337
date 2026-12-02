@@ -46,6 +46,7 @@ pub(crate) struct AgentCommunicationContext {
     pub(crate) kind: AgentCommunicationKind,
     pub(crate) sender_thread_id: ThreadId,
     pub(crate) origin: Option<String>,
+    pub(crate) source_tool_call_id: Option<String>,
 }
 
 impl AgentCommunicationContext {
@@ -54,11 +55,17 @@ impl AgentCommunicationContext {
             kind,
             sender_thread_id,
             origin: None,
+            source_tool_call_id: None,
         }
     }
 
     pub(crate) fn with_origin(mut self, origin: Option<String>) -> Self {
         self.origin = origin;
+        self
+    }
+
+    pub(crate) fn with_source_tool_call_id(mut self, id: Option<String>) -> Self {
+        self.source_tool_call_id = id;
         self
     }
 
@@ -163,16 +170,21 @@ struct MessagePublication {
 
 /// Clones follow one logical delivery through queues and share its consumption state.
 #[derive(Clone)]
-pub(crate) struct MessageDelivery(Arc<Mutex<Option<MessagePublication>>>);
+pub(crate) struct MessageDelivery {
+    pub(crate) source_tool_call_id: Option<String>,
+    publication: Option<Arc<Mutex<Option<MessagePublication>>>>,
+}
 
 impl MessageDelivery {
     pub(crate) fn publish(
         sender: ThreadId,
+        source_tool_call_id: Option<String>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
-    ) -> Self {
+    ) -> Option<Self> {
         Self::publish_durable(
             sender,
             codex_protocol::ResponseItemId::with_suffix("msg", uuid::Uuid::now_v7()),
+            source_tool_call_id,
             observers,
         )
     }
@@ -180,8 +192,15 @@ impl MessageDelivery {
     pub(crate) fn publish_durable(
         sender: ThreadId,
         id: codex_protocol::ResponseItemId,
+        source_tool_call_id: Option<String>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
-    ) -> Self {
+    ) -> Option<Self> {
+        if observers.is_empty() {
+            return source_tool_call_id.map(|id| Self {
+                source_tool_call_id: Some(id),
+                publication: None,
+            });
+        }
         let input = MessageLifecycleInput {
             sender,
             data: ExtensionData::new(id.to_string()),
@@ -193,23 +212,33 @@ impl MessageDelivery {
             input,
             observers: observers.into(),
         };
-        Self(Arc::new(Mutex::new(Some(publication))))
+        Some(Self {
+            source_tool_call_id,
+            publication: Some(Arc::new(Mutex::new(Some(publication)))),
+        })
     }
 
     /// Commit this delivery and release its publication state, even if clones remain.
     pub(crate) fn consumed(&self, recipient: ThreadId) {
-        let publication = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(publication) = publication {
-            for observer in &publication.observers {
-                observer.on_consumed(&publication.input, recipient);
-            }
+        let Some(publication) = self.take_publication() else {
+            return;
+        };
+        for observer in &publication.observers {
+            observer.on_consumed(&publication.input, recipient);
         }
     }
 
     /// Release abandoned capture even if disposable queue projections still exist.
     pub(crate) fn discard(&self) {
-        let publication = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
-        drop(publication);
+        drop(self.take_publication());
+    }
+
+    fn take_publication(&self) -> Option<MessagePublication> {
+        self.publication
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 }
 

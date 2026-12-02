@@ -6,7 +6,7 @@ use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
 use pretty_assertions::assert_eq;
 
 #[test]
-fn old_local_daemon_directory_change_error_suggests_update() -> Result<()> {
+fn old_local_daemon_directory_change_error_refers_to_service_operator() -> Result<()> {
     let target = AppServerTarget::LocalDaemon {
         allow_embedded_fallback: true,
         endpoint: crate::RemoteAppServerEndpoint::UnixSocket {
@@ -31,7 +31,7 @@ fn old_local_daemon_directory_change_error_suggests_update() -> Result<()> {
     let cell = history_cell::new_error_event(message.to_string());
     insta::assert_snapshot!(
         lines_to_single_string(&cell.display_lines(/*width*/ 120)),
-        @"■ The local Codex service cannot check background terminals. Run `codex app-server daemon update`, then restart Codex."
+        @"■ The local Codex service cannot check background terminals. Ask the service operator to update it."
     );
     assert_eq!(
         working_directory::background_terminals_blocker(

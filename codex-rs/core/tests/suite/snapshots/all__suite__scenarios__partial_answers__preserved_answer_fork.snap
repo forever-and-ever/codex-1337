@@ -58,7 +58,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
     [03] </context_window>
 04:message/developer:
-    You are /root. Coordinate the investigation.
+    <MULTI_AGENT_ROLE>
 05:message/developer:
     <MULTI_AGENT_MODE>
 06:message/user:
@@ -132,7 +132,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
     [03] </context_window>
 04:message/developer:
-    You are /root. Coordinate the investigation.
+    <MULTI_AGENT_ROLE>
 05:message/developer:
     <MULTI_AGENT_MODE>
 06:message/user:
@@ -162,12 +162,12 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 17:message/developer:
     <instruction_diff>
     Apply this update to the previously supplied multi_agent_usage_hint instructions; unchanged instructions remain in force.
-    --- multi_agent_usage_hint/d5584b09672d1d64953e6b01a3e16db36100ad99
-    +++ multi_agent_usage_hint/fd9df3f968615191821c4c2761c61cb2427ee8c9
+    --- multi_agent_usage_hint/fa76d965698e38f9e3225d3f51cee3009dbd1832
+    +++ multi_agent_usage_hint/e62d9f365b0110af5f9e57b0a85673dffb95e4c6
     @@ -1 +1 @@
-    -You are /root. Coordinate the investigation.
+    -<multi_agent_role>You are /root. Coordinate the investigation.</multi_agent_role>
     \\ No newline at end of file
-    +You are a worker. Report to your parent.
+    +<multi_agent_role>You are a worker. Report to your parent.</multi_agent_role>
     \\ No newline at end of file
     </instruction_diff>
 18:agent_message

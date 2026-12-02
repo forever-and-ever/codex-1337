@@ -218,7 +218,7 @@ impl codex_extension_api::ThreadLifecycleContributor<codex_core::config::Config>
             if let Some(entry) = state.threads.get_mut(&id) {
                 entry
                     .runtime_leases
-                    .bind(&runtime, !entry.connection_ids.is_empty())
+                    .bind(&runtime, !entry.subscriptions.is_empty())
                     .expect("new runtime must admit its pre-existing host custody");
             }
         })
@@ -227,7 +227,7 @@ impl codex_extension_api::ThreadLifecycleContributor<codex_core::config::Config>
 
 impl ThreadEntry {
     pub(super) fn update_subscriber_activity(&mut self) {
-        let viewed = !self.connection_ids.is_empty();
+        let viewed = !self.subscriptions.is_empty();
         // Admission precedes insertion; mutation sites only release obsolete custody.
         if !viewed {
             self.runtime_leases.viewers(false);
@@ -323,7 +323,7 @@ impl super::ThreadStateManager {
         match admission {
             ListenerAdmission::Live(admission) => entry
                 .runtime_leases
-                .commit(admission, attached || !entry.connection_ids.is_empty()),
+                .commit(admission, attached || !entry.subscriptions.is_empty()),
             ListenerAdmission::StoppedDrain => {
                 // Existing viewers may retain a terminal relay, but Closing
                 // never grants a new subscription or runtime-use lease.
@@ -339,7 +339,7 @@ impl super::ThreadStateManager {
                     .entry(connection_id)
                     .or_default()
                     .insert(thread_id);
-                entry.connection_ids.insert(connection_id);
+                entry.subscriptions.entry(connection_id).or_default();
                 self.subscription_lifetimes.insert(connection_id, thread_id);
             }
         }

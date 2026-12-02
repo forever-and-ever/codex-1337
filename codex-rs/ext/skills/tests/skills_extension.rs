@@ -385,7 +385,7 @@ async fn installed_extension_uses_host_service_snapshot() -> TestResult {
         TurnInputContext {
             step_store: &ExtensionData::new("step"),
             turn_id: "turn-1".to_string(),
-            user_input: vec![UserInput::Text {
+            user_input: &[UserInput::Text {
                 text: "$demo".to_string(),
                 text_elements: Vec::new(),
             }],
@@ -1082,7 +1082,7 @@ async fn selected_executor_catalog_follows_step_availability_and_reuses_its_cach
         TurnInputContext {
             step_store: &step_store,
             turn_id: "turn-1".to_string(),
-            user_input: vec![UserInput::Text {
+            user_input: &[UserInput::Text {
                 text: "$lint-fix please".to_string(),
                 text_elements: Vec::new(),
             }],
@@ -2710,7 +2710,7 @@ async fn root_qualified_locator_selects_only_the_matching_executor_skill() -> Te
         TurnInputContext {
             step_store: &step_store,
             turn_id: "turn-1".to_string(),
-            user_input: vec![UserInput::Mention {
+            user_input: &[UserInput::Mention {
                 name: "lint-fix".to_string(),
                 path: root_b_locator.to_string(),
             }],
@@ -2978,7 +2978,7 @@ async fn executor_catalog_emits_at_most_four_warnings() -> TestResult {
         TurnInputContext {
             step_store: &step_store,
             turn_id: "turn-1".to_string(),
-            user_input: Vec::new(),
+            user_input: &[],
             environments: Vec::new(),
         },
         /*extension_metrics*/ None,
@@ -3085,7 +3085,7 @@ async fn host_catalog_compacts_shared_paths_under_budget_pressure() -> TestResul
         TurnInputContext {
             step_store: &ExtensionData::new("step"),
             turn_id: "turn-1".to_string(),
-            user_input: vec![UserInput::Text {
+            user_input: &[UserInput::Text {
                 text: "hello".to_string(),
                 text_elements: Vec::new(),
             }],
@@ -3171,7 +3171,7 @@ async fn prompt_hidden_skill_can_still_be_invoked() -> TestResult {
         TurnInputContext {
             step_store: &ExtensionData::new("step"),
             turn_id: "turn-1".to_string(),
-            user_input: vec![UserInput::Text {
+            user_input: &[UserInput::Text {
                 text: "$hidden-skill".to_string(),
                 text_elements: Vec::new(),
             }],

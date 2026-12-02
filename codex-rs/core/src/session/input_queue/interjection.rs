@@ -69,10 +69,9 @@ impl Interjection {
                     let pending = &turn_state.pending_input;
                     (
                         pending.has_user_input(),
-                        pending
-                            .items
-                            .iter()
-                            .any(|input| matches!(input, TurnInput::InterAgentCommunication(_))),
+                        pending.items.iter().any(|entry| {
+                            matches!(entry.input, TurnInput::InterAgentCommunication(_))
+                        }),
                     )
                 };
                 if steered {

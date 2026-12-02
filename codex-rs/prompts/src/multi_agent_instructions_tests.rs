@@ -11,7 +11,7 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
     let shared = DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT;
     let wait = DEFAULT_MULTI_AGENT_V2_WAIT_AGENT_USAGE_HINT_TEXT;
     let model_override = DEFAULT_MULTI_AGENT_V2_MODEL_OVERRIDE_USAGE_HINT_TEXT;
-    for (marked, agent_tools_in_code_mode) in [(false, false), (true, false), (true, true)] {
+    for agent_tools_in_code_mode in [false, true] {
         let exposure = if agent_tools_in_code_mode {
             format!(
                 "{DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT} Call `wait_agent` directly, never inside `exec`."
@@ -25,24 +25,18 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
         let instructions = MultiAgentRoleInstructions::Composed {
             base: "Role.\n## Plan tool\nOmit role checklist guidance.\n## Work\nContinue."
                 .to_string(),
-            marked,
             omit_update_plan_instructions: true,
             max_concurrency: 2,
             wait_agent_enabled: true,
             agent_tools_in_code_mode,
             expose_model_overrides: true,
         };
-        let expected_text = if marked {
-            format!("<multi_agent_role>{expected_body}</multi_agent_role>")
-        } else {
-            expected_body.clone()
-        };
         assert_eq!(
             instructions.render_fragment(),
             RenderedFragment::new(
                 "developer",
                 AnnotatedContent::text(
-                    expected_text,
+                    format!("<multi_agent_role>{expected_body}</multi_agent_role>"),
                     ContentItemKind("multi_agent.role_instructions".to_string()),
                     ContentItemMetadata::harness(),
                 ),

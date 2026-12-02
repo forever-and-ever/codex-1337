@@ -1,7 +1,8 @@
-//! Read clipboard images and text on the TUI host. Text reads run on the clipboard worker.
+//! Read the system clipboard on the TUI host. File attachments publish on a worker.
 
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod snapshot;
 pub(crate) mod text;
 
 use std::path::Path;
@@ -28,71 +29,36 @@ impl std::fmt::Display for PasteImageError {
 }
 impl std::error::Error for PasteImageError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EncodedImageFormat {
-    Png,
-    Jpeg,
-    Other,
+pub(crate) enum PastedImage {
+    File(snapshot::Source),
+    Png(Vec<u8>),
 }
 
-impl EncodedImageFormat {
-    pub fn label(self) -> &'static str {
-        match self {
-            EncodedImageFormat::Png => "PNG",
-            EncodedImageFormat::Jpeg => "JPEG",
-            EncodedImageFormat::Other => "IMG",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PastedImageInfo {
-    pub width: u32,
-    pub height: u32,
-    pub encoded_format: EncodedImageFormat, // Always PNG for now.
-}
-
-/// Read the first clipboard image and encode it as a PNG attachment.
 #[cfg(not(target_os = "android"))]
-pub fn paste_image_as_png() -> Result<(Vec<u8>, PastedImageInfo), PasteImageError> {
-    let _span = tracing::debug_span!("paste_image_as_png").entered();
-    tracing::debug!("attempting clipboard image read");
+fn read_system_image() -> Result<PastedImage, PasteImageError> {
     let mut clipboard = arboard::Clipboard::new()
         .map_err(|e| PasteImageError::ClipboardUnavailable(e.to_string()))?;
-    let image = read_clipboard_image(&mut clipboard)?;
+    // A copied file takes precedence over its clipboard preview. Just pin it here.
+    let files = clipboard.get().file_list().unwrap_or_default();
+    if let Some(source) = files
+        .into_iter()
+        .find_map(|path| snapshot::Source::from_path(&path))
+    {
+        return Ok(PastedImage::File(source));
+    }
 
-    let span = tracing::debug_span!("encode_image", byte_length = tracing::field::Empty).entered();
+    let image = read_clipboard_bitmap(&mut clipboard)?;
     let mut png = std::io::Cursor::new(Vec::new());
     image
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|e| PasteImageError::EncodeFailed(e.to_string()))?;
-    span.record("byte_length", png.get_ref().len());
-    let info = PastedImageInfo {
-        width: image.width(),
-        height: image.height(),
-        encoded_format: EncodedImageFormat::Png,
-    };
-    Ok((png.into_inner(), info))
+    Ok(PastedImage::Png(png.into_inner()))
 }
 
 #[cfg(not(target_os = "android"))]
-fn read_clipboard_image(
+fn read_clipboard_bitmap(
     clipboard: &mut arboard::Clipboard,
 ) -> Result<image::DynamicImage, PasteImageError> {
-    // A copied file takes precedence over its clipboard preview.
-    let files = clipboard.get().file_list().unwrap_or_default();
-    if let Some(image) = files.into_iter().find_map(|path| {
-        let reader = image::ImageReader::open(path).ok()?;
-        crate::image_decode::decode_oriented(reader, image::Limits::default()).ok()
-    }) {
-        tracing::debug!(
-            "clipboard image opened from file: {}x{}",
-            image.width(),
-            image.height()
-        );
-        return Ok(image);
-    }
-
     #[cfg(target_os = "macos")]
     if let Some(image) = macos::clipboard_image() {
         return Ok(image);
@@ -114,37 +80,19 @@ fn read_clipboard_image(
     Ok(image::DynamicImage::ImageRgba8(rgba))
 }
 
-/// Android/Termux does not support arboard; return a clear error.
-#[cfg(target_os = "android")]
-pub fn paste_image_as_png() -> Result<(Vec<u8>, PastedImageInfo), PasteImageError> {
-    Err(PasteImageError::ClipboardUnavailable(
-        "clipboard image paste is unsupported on Android".into(),
-    ))
+#[cfg(not(target_os = "android"))]
+pub(crate) fn read_pasted_image() -> Result<PastedImage, PasteImageError> {
+    let image = read_system_image();
+    #[cfg(target_os = "linux")]
+    let image = image.or_else(|error| try_wsl_clipboard_fallback(&error));
+    image
 }
 
 /// Retain clipboard attachments with user data: drafts and resumed history keep these paths.
-#[cfg(not(target_os = "android"))]
-pub fn paste_image_to_png(
+pub(crate) fn persist_clipboard_png(
     codex_home: &Path,
-) -> Result<(PathBuf, PastedImageInfo), PasteImageError> {
-    // First attempt: read image from system clipboard via arboard (native paths or image data).
-    match paste_image_as_png() {
-        Ok((png, info)) => Ok((persist_clipboard_png(codex_home, &png)?, info)),
-        Err(e) => {
-            #[cfg(target_os = "linux")]
-            {
-                try_wsl_clipboard_fallback(codex_home, &e)
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                Err(e)
-            }
-        }
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn persist_clipboard_png(codex_home: &Path, png: &[u8]) -> Result<PathBuf, PasteImageError> {
+    png: &[u8],
+) -> Result<PathBuf, PasteImageError> {
     use std::io::Write;
 
     let directory = codex_home.join("clipboard");
@@ -168,10 +116,7 @@ fn persist_clipboard_png(codex_home: &Path, png: &[u8]) -> Result<PathBuf, Paste
 /// the Windows clipboard), attempt a WSL fallback that calls PowerShell on the
 /// Windows side to export the image, then retain it in local Codex home.
 #[cfg(target_os = "linux")]
-fn try_wsl_clipboard_fallback(
-    codex_home: &Path,
-    error: &PasteImageError,
-) -> Result<(PathBuf, PastedImageInfo), PasteImageError> {
+fn try_wsl_clipboard_fallback(error: &PasteImageError) -> Result<PastedImage, PasteImageError> {
     use PasteImageError::ClipboardUnavailable;
     use PasteImageError::NoImage;
 
@@ -184,27 +129,17 @@ fn try_wsl_clipboard_fallback(
         return Err(error.clone());
     };
 
-    tracing::debug!("powershell produced path: {}", win_path);
     let Some(mapped_path) = convert_windows_path_to_wsl(&win_path) else {
         return Err(error.clone());
     };
 
-    let result = (|| {
-        let Ok((w, h)) = image::image_dimensions(&mapped_path) else {
-            return Err(error.clone());
-        };
-        let png =
-            std::fs::read(&mapped_path).map_err(|e| PasteImageError::IoError(e.to_string()))?;
-        let path = persist_clipboard_png(codex_home, &png)?;
-        Ok((
-            path,
-            PastedImageInfo {
-                width: w,
-                height: h,
-                encoded_format: EncodedImageFormat::Png,
-            },
-        ))
-    })();
+    let result = if image::image_dimensions(&mapped_path).is_ok() {
+        std::fs::read(&mapped_path)
+            .map(PastedImage::Png)
+            .map_err(|e| PasteImageError::IoError(e.to_string()))
+    } else {
+        Err(error.clone())
+    };
     // This file was created by our clipboard-export command, not supplied by the user.
     let _ = std::fs::remove_file(mapped_path);
     result
@@ -231,7 +166,7 @@ fn try_dump_windows_clipboard_image() -> Option<String> {
                     // Decode as UTF-8 (forced by the script above).
                     let win_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
                     if !win_path.is_empty() {
-                        tracing::debug!("{} saved clipboard image to {}", cmd, win_path);
+                        tracing::debug!("{} exported a clipboard image", cmd);
                         return Some(win_path);
                     }
                 } else {
@@ -246,11 +181,9 @@ fn try_dump_windows_clipboard_image() -> Option<String> {
     None
 }
 
+/// Android/Termux does not support arboard.
 #[cfg(target_os = "android")]
-pub fn paste_image_to_png(
-    _codex_home: &Path,
-) -> Result<(PathBuf, PastedImageInfo), PasteImageError> {
-    // Keep error consistent with paste_image_as_png.
+pub(crate) fn read_pasted_image() -> Result<PastedImage, PasteImageError> {
     Err(PasteImageError::ClipboardUnavailable(
         "clipboard image paste is unsupported on Android".into(),
     ))
@@ -404,20 +337,6 @@ fn is_windows_drive_path(input: &str) -> bool {
     matches!(input.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
-/// Infer an image format for the provided path based on its extension.
-pub fn pasted_image_format(path: &Path) -> EncodedImageFormat {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => EncodedImageFormat::Png,
-        Some("jpg") | Some("jpeg") => EncodedImageFormat::Jpeg,
-        _ => EncodedImageFormat::Other,
-    }
-}
-
 #[cfg(test)]
 mod pasted_search_query_tests {
     use super::*;
@@ -471,30 +390,6 @@ mod pasted_paths_tests {
         let input = "/home/user/a\\ b.png /home/user/c.png";
         let result = normalize_pasted_path(input);
         assert!(result.is_none());
-    }
-
-    #[test]
-    fn pasted_image_format_png_jpeg_unknown() {
-        assert_eq!(
-            pasted_image_format(Path::new("/a/b/c.PNG")),
-            EncodedImageFormat::Png
-        );
-        assert_eq!(
-            pasted_image_format(Path::new("/a/b/c.jpg")),
-            EncodedImageFormat::Jpeg
-        );
-        assert_eq!(
-            pasted_image_format(Path::new("/a/b/c.JPEG")),
-            EncodedImageFormat::Jpeg
-        );
-        assert_eq!(
-            pasted_image_format(Path::new("/a/b/c")),
-            EncodedImageFormat::Other
-        );
-        assert_eq!(
-            pasted_image_format(Path::new("/a/b/c.webp")),
-            EncodedImageFormat::Other
-        );
     }
 
     #[test]
@@ -565,22 +460,6 @@ mod pasted_paths_tests {
         assert_eq!(
             result,
             PathBuf::from(r"\\\\server\\share\\folder\\file.jpg")
-        );
-    }
-
-    #[test]
-    fn pasted_image_format_with_windows_style_paths() {
-        assert_eq!(
-            pasted_image_format(Path::new(r"C:\\a\\b\\c.PNG")),
-            EncodedImageFormat::Png
-        );
-        assert_eq!(
-            pasted_image_format(Path::new(r"C:\\a\\b\\c.jpeg")),
-            EncodedImageFormat::Jpeg
-        );
-        assert_eq!(
-            pasted_image_format(Path::new(r"C:\\a\\b\\noext")),
-            EncodedImageFormat::Other
         );
     }
 }

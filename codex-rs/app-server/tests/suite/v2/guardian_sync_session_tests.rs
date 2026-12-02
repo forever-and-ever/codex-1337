@@ -711,7 +711,7 @@ async fn inline_review_delegate_runs_strict_guardian_assessment() -> Result<()> 
 #[tokio::test]
 async fn recorded_guardian_review_does_not_share_live_approval_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let rationale = "Guardian approved the recorded file write.";
+    let rationale = "Guardian approved the recorded listing.";
     let verdict = assistant_response(
         &json!({
             "outcome": "allow",
@@ -741,6 +741,12 @@ async fn recorded_guardian_review_does_not_share_live_approval_history() -> Resu
             "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_url}/mcp\"\ndefault_tools_approval_mode = \"prompt\""
         ))
         .write(codex_home.path())?;
+    let rules = codex_home.path().join("rules");
+    std::fs::create_dir_all(&rules)?;
+    std::fs::write(
+        rules.join("default.rules"),
+        r#"prefix_rule(pattern=["git", "ls-files"], decision="allow")"#,
+    )?;
     let mut app = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         .build_initialized()
@@ -759,7 +765,7 @@ async fn recorded_guardian_review_does_not_share_live_approval_history() -> Resu
             json!({
                 "type": "message",
                 "role": "user",
-                "content": [{"type": "input_text", "text": "Create the requested file."}],
+                "content": [{"type": "input_text", "text": "List tracked files."}],
             })
         };
         let items = vec![
@@ -768,7 +774,7 @@ async fn recorded_guardian_review_does_not_share_live_approval_history() -> Resu
                 "type": "function_call",
                 "name": "exec_command",
                 "call_id": call_id,
-                "arguments": r#"{"cmd":"echo reviewed > guardian-direct.txt","sandbox_permissions":"require_escalated","justification":"Create the requested file."}"#,
+                "arguments": r#"{"cmd":"git ls-files"}"#,
             }),
         ];
         let _: ThreadInjectItemsResponse = app

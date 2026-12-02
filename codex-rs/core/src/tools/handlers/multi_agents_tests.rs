@@ -1293,6 +1293,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             input: AgentInput::Message {
                 message: AgentMessage::Encrypted("opaque work order".into()),
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: None,
             },
             source: foreign_source.clone(),
             options: SpawnAgentOptions::default(),
@@ -1313,6 +1314,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             input: AgentInput::Message {
                 message: AgentMessage::Plaintext("plain foreign work order".into()),
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: None,
             },
             source: foreign_source,
             options: SpawnAgentOptions::default(),
@@ -1412,6 +1414,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             input: AgentInput::Message {
                 message: AgentMessage::Encrypted("unreadable native task".into()),
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: None,
             },
             source: native_source.clone(),
             options: SpawnAgentOptions::default(),
@@ -1429,6 +1432,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             input: AgentInput::Message {
                 message: AgentMessage::Plaintext("readable native task".into()),
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: None,
             },
             source: native_source,
             options: SpawnAgentOptions::default(),
@@ -1451,6 +1455,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
                 input: AgentInput::Message {
                     message: AgentMessage::Encrypted("unreadable native message".into()),
                     mode,
+                    source_tool_call_id: None,
                 },
                 start_options: Default::default(),
             })
@@ -1484,6 +1489,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
                     )
                     .unwrap(),
                     mode: MessageDeliveryMode::TriggerTurn,
+                    source_tool_call_id: None,
                 },
             ),
         ] {
@@ -1583,6 +1589,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             input: AgentInput::Message {
                 message: AgentMessage::Encrypted("account-bound task".into()),
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: None,
             },
             source: SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: session.thread_id,
@@ -4214,23 +4221,17 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
 
 #[tokio::test]
 async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
-    let (mut session, mut turn) = make_session_and_context().await;
+    let (_, turn) = make_session_and_context().await;
+    let mut config = (*turn.config).clone();
+    config.features.enable(Feature::MultiAgentV2).unwrap();
+    config.apps_mcp_product_sku = Some("codex".into());
     let manager = thread_manager();
     let root = manager
-        .start_thread(StartThreadOptions::new((*turn.config).clone()))
+        .start_thread(StartThreadOptions::new(config))
         .await
         .expect("root thread should start");
-    set_agent_control(&mut session, manager.agent_control());
-    session.thread_id = root.thread_id;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
-
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
+    let session = root.thread.session.clone();
+    let turn = session.new_default_turn().await;
     SpawnAgentHandlerV2::default()
         .handle(invocation(
             session.clone(),
@@ -4255,10 +4256,11 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .await
         .expect("worker thread should be resident");
     let worker_session = worker_thread.session.clone();
+    let worker_turn = worker_session.new_default_turn().await;
     SpawnAgentHandlerV2::default()
         .handle(invocation(
             worker_session.clone(),
-            worker_session.new_default_turn().await,
+            worker_turn.clone(),
             "spawn_agent",
             function_payload(json!({
                 "message": "inspect a child task",
@@ -4317,6 +4319,36 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         !ops.iter()
             .any(|(thread_id, op)| *thread_id == child_id && matches!(op, Op::InterruptAgent))
     );
+
+    InterruptAgentHandler
+        .handle(invocation(
+            worker_session,
+            worker_turn,
+            "interrupt_agent",
+            function_payload(json!({"target": child_id.to_string()})),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        InterruptAgentHandler
+            .handle(invocation(
+                session.clone(),
+                turn.clone(),
+                "interrupt_agent",
+                function_payload(json!({"target": "/root"}))
+            ))
+            .await
+            .is_err()
+    );
+    CloseAgentHandler
+        .handle(invocation(
+            session,
+            turn,
+            "close_agent",
+            function_payload(json!({"target": child_id.to_string()})),
+        ))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

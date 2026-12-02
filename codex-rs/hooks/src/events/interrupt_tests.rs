@@ -103,6 +103,7 @@ fn handler() -> ConfiguredHandler {
         selection: crate::engine::HookSelection::fixture(HookEventName::Interrupt, None),
         timeout_sec: 600,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: test_path_buf("/tmp/hooks.json").abs().into(),
         source: codex_protocol::protocol::HookSource::User,

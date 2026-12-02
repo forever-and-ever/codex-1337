@@ -18,7 +18,7 @@ pub(crate) struct RemoteConnectionStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServerVersionNotice {
     pub(crate) message: String,
-    pub(crate) offer_update: bool,
+    pub(crate) show_local_service_status: bool,
 }
 
 pub(crate) fn remote_connection_status_value(
@@ -158,7 +158,7 @@ pub(crate) fn pending_server_version_notice(
     let message = server_version_notice_for_tui(settings, client, server)?;
     let notice = ServerVersionNotice {
         message,
-        offer_update: matches!(target, AppServerTarget::LocalDaemon { .. }),
+        show_local_service_status: matches!(target, AppServerTarget::LocalDaemon { .. }),
     };
     let key = server_version_notice_key(target, server_home, client, server)?;
     (last_shown != Some(key.as_str())).then_some((notice, key))
@@ -295,14 +295,14 @@ mod tests {
             notice(&remote),
             Some(ServerVersionNotice {
                 message: remote_notice.clone(),
-                offer_update: false,
+                show_local_service_status: false,
             })
         );
         assert_eq!(
             notice(&local),
             Some(ServerVersionNotice {
                 message: remote_notice,
-                offer_update: true,
+                show_local_service_status: true,
             })
         );
         Ok(())

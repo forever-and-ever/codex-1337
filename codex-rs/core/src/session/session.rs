@@ -34,7 +34,6 @@ use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider::SharedModelProvider;
 use codex_prompts::render_model_instructions;
 use codex_protocol::ContextWindowId;
-use codex_protocol::ItemIdGenerator;
 use codex_protocol::SessionId;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
@@ -42,6 +41,7 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ProfileWorkspaceRoot;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::protocol::EnvironmentConfig;
+use codex_protocol::protocol::GuardianRetentionPolicy;
 use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -50,6 +50,7 @@ use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_sandboxing::SandboxType;
 use codex_skills::SkillError;
+use codex_thread_context_ids::ThreadContextIds;
 use codex_utils_git_discovery::GitRootDiscovery;
 use codex_utils_path::replace_path_and_deduplicate;
 use std::sync::OnceLock;
@@ -72,7 +73,7 @@ pub(crate) struct AgentOutcomeReporting {
 pub(crate) struct Session {
     pub(crate) thread_id: ThreadId,
     pub(crate) provider_id: String,
-    pub(crate) item_id_generator: ItemIdGenerator,
+    pub(crate) context_ids: ThreadContextIds,
     pub(crate) agent_runtime: AgentRuntimeServices,
     pub(crate) outcome_reporting: Option<AgentOutcomeReporting>,
     pub(crate) installation_id: String,
@@ -183,6 +184,8 @@ pub(crate) struct SessionConfiguration {
     pub(super) thread_name: Option<String>,
     /// Thread-owned plugin selection inherited by future turns.
     pub(super) disabled_plugin_ids: Vec<String>,
+    /// Recorder policy resolved at startup and shared with persisted settings.
+    pub(super) guardian_retention: Option<GuardianRetentionPolicy>,
 
     // TODO(pakrym): Remove config from here
     pub(super) original_config_do_not_use: Arc<Config>,
@@ -384,6 +387,7 @@ impl SessionConfiguration {
             personality: self.step_settings.personality,
             collaboration_mode: self.step_settings.collaboration_mode.clone(),
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
+            guardian_retention: self.guardian_retention,
         }
     }
 
@@ -675,10 +679,6 @@ impl Session {
                 .is_some_and(|reporting| reporting.handoffs.is_closed())
     }
 
-    pub(crate) fn new_item_id_generator() -> ItemIdGenerator {
-        Arc::new(|prefix| ResponseItemId::with_suffix(prefix, uuid::Uuid::now_v7()))
-    }
-
     pub(super) async fn effective_thread_config_snapshot(
         &self,
         configuration: &SessionConfiguration,
@@ -811,7 +811,6 @@ impl Session {
             history_initialization: Some(self.history_initialization),
             window_number: Some(window_number),
             context_window_id: Some(context_window_id),
-            mcp_attribution: Some(self.services.executed_tool_calls.mcp_attribution_snapshot()),
             analytics_enabled: Some(self.services.analytics_events_client.is_enabled()),
             history_ingest_requested: turn_context
                 .config
@@ -946,7 +945,7 @@ impl Session {
             session_configuration.thread_source.as_ref(),
             Some(ThreadSource::Subagent | ThreadSource::GuardianReview)
         );
-        let prepare_ids = super::model_ids::from_history;
+        let prepare_ids = InitialHistory::initialize_context_ids;
         // New threads need their window ID to create the rollout. Resumes initialize once the
         // writer has validated or refreshed the history snapshot.
         let new_thread_ids = (!matches!(initial_history, InitialHistory::Resumed(_)))
@@ -961,15 +960,13 @@ impl Session {
             for record in records {
                 match record {
                     RolloutItem::ResponseItem(item) => {
-                        assign_missing_item_id(&mut item.item, &ids.item_id_generator)
+                        assign_missing_item_id(&mut item.item, &ids.context_ids)
                     }
                     RolloutItem::Compacted(checkpoint) if restore_child_window => {
                         checkpoint.window_number = Some(0);
-                        checkpoint.first_window_id =
-                            Some(ids.initial_auto_compact_window_ids.window_id.clone());
+                        checkpoint.first_window_id = Some(ids.initial_window_id.clone());
                         checkpoint.previous_window_id = None;
-                        checkpoint.window_id =
-                            Some(ids.initial_auto_compact_window_ids.window_id.clone());
+                        checkpoint.window_id = Some(ids.initial_window_id.clone());
                     }
                     _ => {}
                 }
@@ -1161,6 +1158,11 @@ impl Session {
             thread_id.to_string(),
             thread_extension_init,
         );
+        crate::agent::turn_metrics::register_thread(
+            &thread_extension_data,
+            &session_source,
+            &initial_history,
+        );
         if let Some(required) = &required_cyber_access_programs {
             thread_extension_data.insert(
                 crate::cyber_access_program::RequiredCyberAccessProgramsSnapshot(Arc::clone(
@@ -1184,7 +1186,6 @@ impl Session {
             thread_extension_data.insert(crate::agent::helper_daybreak::Enrollment::Root);
         }
         thread_extension_data.insert(crate::context::GuardianReviewEvidence::default());
-        crate::model_search::SearchOwner::restore(&thread_extension_data, &initial_history);
         // Kick off independent async setup tasks in parallel to reduce startup latency.
         //
         // - initialize thread persistence with new or resumed session info
@@ -1233,11 +1234,17 @@ impl Session {
                                 ForkPersistence::Copied | ForkPersistence::CopiedDeferred => None,
                                 ForkPersistence::Referenced { history_base, .. } => *history_base,
                             },
+                            inherited_history_visibility: match &fork_persistence {
+                                ForkPersistence::Copied | ForkPersistence::CopiedDeferred => {
+                                    InheritedHistoryVisibility::Full
+                                }
+                                ForkPersistence::Referenced {
+                                    inherited_history_visibility,
+                                    ..
+                                } => *inherited_history_visibility,
+                            },
                             subagent_history_start_ordinal: None,
-                            initial_window_id: ids
-                                .initial_auto_compact_window_ids
-                                .window_id
-                                .clone(),
+                            initial_window_id: ids.initial_window_id.clone(),
                             runtime_workspace_roots: Some(config.workspace_roots.clone()),
                             metadata: config.thread_persistence_metadata(),
                         };
@@ -1381,6 +1388,9 @@ impl Session {
                 error!("failed to initialize thread persistence: {e:#}");
                 e
             })?;
+        let retention = session_configuration
+            .guardian_retention
+            .map(|policy| codex_history::MessageRetention { thread_id, policy });
         // Keep the large initialization future out of callers' stack frames.
         let session_result: anyhow::Result<Arc<Self>> = Box::pin(async {
             if let InitialHistory::Resumed(resumed) = &mut initial_history {
@@ -1396,11 +1406,11 @@ impl Session {
                     version,
                 )?;
             }
-            let super::model_ids::InitialModelIds {
-                item_id_generator,
-                context_window_id_generator,
-                initial_auto_compact_window_ids,
+            let codex_history::InitialContextIds {
+                context_ids,
+                initial_window_id,
             } = new_thread_ids.unwrap_or_else(|| prepare_ids(&initial_history));
+            let initial_auto_compact_window_ids = crate::state::AutoCompactWindowIds::new_initial(initial_window_id);
             let rollout_path = if let Some(live_thread) = live_thread.as_ref() {
                 live_thread.local_rollout_path().await?
             } else {
@@ -1563,6 +1573,9 @@ impl Session {
                 shell_snapshot,
                 inherited_environments.clone(),
                 config.features.enabled(Feature::DeferredExecutor),
+                config.features.enabled(Feature::ExecutorCapabilityDiscoveryV2).then(|| {
+                    thread_extension_data.get_or_init(super::ExecutorDiscovery::default)
+                }),
             ));
             turn_environments.update_configured_selections(environment_selections);
             let configured_environments = turn_environments.configured_snapshot_now();
@@ -1621,12 +1634,13 @@ impl Session {
             let mut state = SessionState::new_with_auto_compact_window_ids(
                 session_configuration.clone(),
                 initial_auto_compact_window_ids.clone(),
-                context_window_id_generator,
                 ContextManager::for_session(
                     session_configuration.root_capabilities_restricted,
                     &config.features,
+                    config.guardian_reuses_parent_compaction(),
                     config.guardian_context_budgeting(),
-                    Arc::clone(&item_id_generator),
+                    context_ids.clone(),
+                    retention,
                     session_configuration.provider.info().adapter,
                 ),
             );
@@ -1841,7 +1855,7 @@ impl Session {
                     AgentIdentityAuthPolicy::JwtOnly
                 },
                 thread_id,
-                Arc::clone(&item_id_generator),
+                context_ids.clone(),
                 session_configuration.session_source.clone(),
                 session_configuration.originator.clone(),
                 config.model_verbosity,
@@ -2018,7 +2032,7 @@ impl Session {
             let sess = Arc::new(Session {
                 thread_id,
                 provider_id: config.model_provider_id.clone(),
-                item_id_generator,
+                context_ids,
                 agent_runtime,
                 outcome_reporting,
                 installation_id,

@@ -50,21 +50,22 @@ impl MailPublications {
         &self,
         sender: ThreadId,
         id: &ResponseItemId,
+        source_tool_call_id: Option<String>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
     ) -> Option<MessageDelivery> {
         if let Some(delivery) = self.get(id) {
             return Some(delivery);
         }
-        if observers.is_empty()
-            || self
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_none()
+        if self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
         {
             return None;
         }
-        let delivery = MessageDelivery::publish_durable(sender, id.clone(), observers);
+        let delivery =
+            MessageDelivery::publish_durable(sender, id.clone(), source_tool_call_id, observers)?;
         // Shutdown may close ownership while an observer captures its attachment.
         let replaced = {
             let mut publications = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -561,8 +562,13 @@ impl Session {
         })??;
         // UI observation is not part of durable admission or shutdown draining.
         if let Some(response) = response {
-            self.send_raw_response_items(turn_context, &[response])
-                .await;
+            self.send_event(
+                turn_context,
+                codex_protocol::protocol::EventMsg::RawResponseItem(
+                    codex_protocol::protocol::RawResponseItemEvent { item: response },
+                ),
+            )
+            .await;
         }
         Ok(true)
     }
@@ -687,6 +693,16 @@ impl Session {
             .current_time_reminder
             .note_recorded_items(std::slice::from_ref(&envelope.item));
         state.history = staged;
+        self.services
+            .rollout_thread_trace
+            .record_history_item_accepted(
+                &turn_context.sub_id,
+                &envelope.item,
+                communication
+                    .delivery
+                    .as_ref()
+                    .and_then(|delivery| delivery.source_tool_call_id.as_deref()),
+            );
         drop(state);
         drop(settings);
         if let Some(delivery) = &communication.delivery {

@@ -251,7 +251,7 @@ async fn start_only_rejects_active_turn_without_injecting() {
         submission
     );
     assert_eq!(
-        Vec::<TurnInput>::new(),
+        Vec::<InputQueueEntry>::new(),
         session
             .input_queue
             .get_pending_input(&session.active_turn)
@@ -365,7 +365,7 @@ async fn recovery_rejects_active_turn_without_injecting_or_applying_settings() {
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
@@ -439,7 +439,7 @@ async fn start_only_rejects_current_plan_before_validating_settings() {
     assert_eq!(session.thread_settings_snapshot().await, desired_settings);
     assert!(session.active_turn.lock().await.is_none());
     assert_eq!(
-        Vec::<TurnInput>::new(),
+        Vec::<InputQueueEntry>::new(),
         session
             .input_queue
             .get_pending_input(&session.active_turn)
@@ -713,7 +713,7 @@ async fn automatic_admission_rechecks_plan_mode_without_committing_sparse_settin
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 
     // The rejected candidate is valid and would have real runtime effects if
@@ -807,7 +807,7 @@ async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 }
 
@@ -951,7 +951,7 @@ async fn mailbox_wake_revalidates_reservation_and_captures_current_settings(
         .enqueue_mailbox_communication(communication.clone().into(), Default::default())
         .await;
 
-    let (reservation, _) = session
+    let reservation = session
         .reserve_pending_work_turn()
         .await
         .expect("ordinary mail reserves family-capacity work");
@@ -977,37 +977,41 @@ async fn mailbox_wake_revalidates_reservation_and_captures_current_settings(
             .mode = selected_mode;
     }
     let configuration = session
-        .pending_work_turn_configuration(&reservation)
+        .pending_work_turn_configuration(&reservation.turn_state)
         .await
         .expect("the live reservation selects settings");
     assert_eq!(
         configuration.step_settings.collaboration_mode.mode,
         selected_mode
     );
-    session.clear_reserved_idle_turn(&reservation).await;
+    session
+        .clear_reserved_idle_turn(&reservation.turn_state)
+        .await;
     assert!(
         session
-            .pending_work_turn_configuration(&reservation)
+            .pending_work_turn_configuration(&reservation.turn_state)
             .await
             .is_none()
     );
-    let (replacement, _) = session
+    let replacement = session
         .reserve_pending_work_turn()
         .await
         .expect("unconsumed mail can reserve later work");
     assert!(
         session
-            .pending_work_turn_configuration(&reservation)
+            .pending_work_turn_configuration(&reservation.turn_state)
             .await
             .is_none()
     );
     assert!(
         session
-            .pending_work_turn_configuration(&replacement)
+            .pending_work_turn_configuration(&replacement.turn_state)
             .await
             .is_some()
     );
-    session.clear_reserved_idle_turn(&replacement).await;
+    session
+        .clear_reserved_idle_turn(&replacement.turn_state)
+        .await;
     assert!(session.active_turn.lock().await.is_none());
     assert_eq!(
         session.input_queue.drain_mailbox_input_items().await.0,
@@ -1250,7 +1254,10 @@ async fn steer_preserves_request_origin(
         .input_queue
         .get_pending_input(&session.active_turn)
         .await
-        .0;
+        .0
+        .into_iter()
+        .map(|entry| entry.input)
+        .collect::<Vec<_>>();
     assert_eq!(
         pending,
         vec![TurnInput::UserInput {
@@ -1336,7 +1343,7 @@ async fn scored_prompt_keeps_its_submission_item_id() {
             content,
             client_id,
             metadata,
-        } = input
+        } = input.input
         else {
             panic!("expected admitted user input");
         };

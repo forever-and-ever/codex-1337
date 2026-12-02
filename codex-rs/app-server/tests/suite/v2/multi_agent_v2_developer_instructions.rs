@@ -559,6 +559,7 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
 ) -> Result<()> {
     const INITIAL_PROMPT: &str = "spawn a durable instruction worker";
     const INITIAL_TASK: &str = "perform the initial durable instruction task";
+    const INITIAL_CHILD_REPLY: &str = "initial child complete";
     const FOLLOWUP_PROMPT: &str = "continue the durable instruction worker";
     const FOLLOWUP_TASK: &str = "perform the resumed durable instruction task";
     const SPAWN_CALL_ID: &str = "spawn-durable-instruction-worker";
@@ -631,16 +632,20 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
         },
         responses::sse(vec![
             responses::ev_response_created("initial-child-work"),
-            responses::ev_assistant_message("initial-child-message", "initial child complete"),
+            responses::ev_assistant_message("initial-child-message", INITIAL_CHILD_REPLY),
             responses::ev_completed_with_tokens("initial-child-work", /*total_tokens*/ 150),
         ]),
     )
     .await;
+    // The child can finish before the parent's next sample. Wait only if
+    // that sample has not already received the completion mail.
     responses::mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
             let body = String::from_utf8_lossy(&request.body);
-            body.contains(SPAWN_CALL_ID) && !body.contains(WAIT_CALL_ID)
+            body.contains(SPAWN_CALL_ID)
+                && !body.contains(WAIT_CALL_ID)
+                && !body.contains(INITIAL_CHILD_REPLY)
         },
         responses::sse(vec![
             responses::ev_response_created("initial-parent-wait"),
@@ -651,7 +656,11 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
     .await;
     responses::mount_sse_once_match(
         &server,
-        |request: &wiremock::Request| String::from_utf8_lossy(&request.body).contains(WAIT_CALL_ID),
+        |request: &wiremock::Request| {
+            let body = String::from_utf8_lossy(&request.body);
+            (body.contains(SPAWN_CALL_ID) || body.contains(WAIT_CALL_ID))
+                && body.contains(INITIAL_CHILD_REPLY)
+        },
         responses::sse(vec![
             responses::ev_response_created("initial-parent-complete"),
             responses::ev_assistant_message("initial-parent-message", "initial parent complete"),
@@ -700,7 +709,7 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
                 ..Default::default()
             })
             .await?;
-        timeout(
+        let initial = timeout(
             READ_TIMEOUT,
             app_server.start_turn_and_wait_for_completion(TurnStartParams {
                 thread_id: thread.id.clone(),
@@ -711,7 +720,9 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
                 ..Default::default()
             }),
         )
-        .await??;
+        .await
+        .context("initial parent turn did not finish after the child reported back")??;
+        assert_eq!(initial.turn.status, TurnStatus::Completed);
         let initial_child_request = initial_child_request
             .requests()
             .into_iter()

@@ -31,6 +31,14 @@ impl OtelProvider {
         Ok(None)
     }
 
+    pub fn try_new_http_traces(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
+        Self::try_new(settings)
+    }
+
+    pub fn try_new_http_metrics(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
+        Self::try_new(settings)
+    }
+
     pub fn metrics(&self) -> Option<&MetricsClient> {
         match *self {}
     }

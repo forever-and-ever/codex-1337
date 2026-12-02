@@ -304,6 +304,7 @@ async fn review_bound_elicitation(
                     call_id,
                     invocation,
                     Some(metadata),
+                    /*prompt_permissions*/ None,
                 ),
             )
         } else {

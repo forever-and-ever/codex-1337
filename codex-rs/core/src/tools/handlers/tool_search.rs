@@ -16,7 +16,6 @@ use bm25::EmbedderBuilder;
 use bm25::Language;
 use bm25::Scorer;
 use codex_prompts::ResolvedModelMessages;
-use codex_tools::IndirectNamespacePrefixes;
 use codex_tools::JsonToolOutput;
 use codex_tools::LoadableToolSpec;
 use codex_tools::TOOL_SEARCH_DEFAULT_LIMIT;
@@ -242,20 +241,8 @@ impl ToolSearchHandler {
             ));
         }
 
-        let model_messages = ResolvedModelMessages::from_model(&step_context.settings.model_info);
-        let indirect_prefixes = IndirectNamespacePrefixes::new(
-            model_messages.indirect_description_prefixes(),
-            step_context.tool_router.mcp_namespaces(),
-        )
-        .map_err(|error| FunctionCallError::Fatal(error.to_string()))?;
-
         if nested {
-            let tools = self.search_code_mode(
-                query,
-                limit.min(20),
-                &step_context.tool_router,
-                &indirect_prefixes,
-            );
+            let tools = self.search_code_mode(query, limit.min(20), &step_context.tool_router);
             return Ok(boxed_tool_output(JsonToolOutput::new(serde_json::json!({
                 "tools": tools,
             }))));
@@ -266,7 +253,12 @@ impl ToolSearchHandler {
         }
 
         let mut tools = self.search(query, limit);
-        indirect_prefixes.apply_search(&mut tools);
+        let model_messages = ResolvedModelMessages::from_model(&step_context.settings.model_info);
+        step_context
+            .tool_router
+            .indirect_namespace_prefixes(model_messages.indirect_description_prefixes())
+            .map_err(|error| FunctionCallError::Fatal(error.to_string()))?
+            .apply_search(&mut tools);
 
         Ok(boxed_tool_output(ToolSearchOutput { tools }))
     }
@@ -280,8 +272,6 @@ impl ToolSearchHandler {
         query: &str,
         limit: usize,
         router: &ToolRouter,
-
-        indirect_prefixes: &IndirectNamespacePrefixes<'_>,
     ) -> Vec<CodeModeSearchResult> {
         let mut tools = Vec::new();
         // Apply the exact step's nested-tool policy before limiting ranked results.
@@ -313,10 +303,10 @@ impl ToolSearchHandler {
                 }) else {
                     continue;
                 };
-                let mut description = definition.summary.clone();
-                indirect_prefixes
-                    .apply_code_mode_description(&definition.tool_name, &mut description);
-                tools.push(CodeModeSearchResult { name, description });
+                tools.push(CodeModeSearchResult {
+                    name,
+                    description: definition.summary.clone(),
+                });
                 if tools.len() == limit {
                     return tools;
                 }
@@ -382,15 +372,12 @@ mod tests {
         let replacement = cache.get_or_build(&replacement_registry, ToolSearchSourceListing::Omit);
         assert!(!Arc::ptr_eq(&without_sources, &replacement));
 
-        registry
-            .apply_functions_namespace_function_prefixes(
-                Some(&std::collections::BTreeMap::from([(
-                    "create_event".to_string(),
-                    "Guidance.".to_string(),
-                )])),
-                [ToolName::plain("create_event")],
-            )
-            .expect("valid function prefixes");
+        registry.apply_functions_namespace_function_prefixes(Some(
+            &std::collections::BTreeMap::from([(
+                "create_event".to_string(),
+                "Guidance.".to_string(),
+            )]),
+        ));
         let prefixed = cache.get_or_build(&registry, ToolSearchSourceListing::Include);
         let reused = cache.get_or_build(&registry, ToolSearchSourceListing::Include);
         assert!(Arc::ptr_eq(&prefixed, &reused));
@@ -407,9 +394,7 @@ mod tests {
         };
         tool.description = format!("Guidance.\n\n{}", tool.description);
         assert_eq!(prefixed.search("Create events", /*limit*/ 1), expected);
-        registry
-            .apply_functions_namespace_function_prefixes(/*prefixes*/ None, [])
-            .expect("clear prefixes");
+        registry.apply_functions_namespace_function_prefixes(/*prefixes*/ None);
         let cleared = cache.get_or_build(&registry, ToolSearchSourceListing::Include);
         assert_eq!(
             cleared.search("Create events", /*limit*/ 1),

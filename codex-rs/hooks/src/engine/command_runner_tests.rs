@@ -116,6 +116,7 @@ async fn hook_shell_startup_does_not_stop_on_controlling_terminal() {
         selection: crate::engine::HookSelection::fixture(HookEventName::SessionStart, None),
         timeout_sec: 2,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: AbsolutePathBuf::try_from(temp.path().join("hooks.json"))
             .expect("absolute hook configuration path")
@@ -220,6 +221,7 @@ async fn cmd_shell_runs_quoted_hook_command_path() {
         selection: crate::engine::HookSelection::fixture(HookEventName::SessionStart, None),
         timeout_sec: 10,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: source_path.into(),
         source: HookSource::User,
@@ -270,6 +272,7 @@ async fn fast_exiting_hook_preserves_stdout_when_stdin_is_not_consumed() {
         selection: crate::engine::HookSelection::fixture(HookEventName::SessionStart, None),
         timeout_sec: 10,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: source_path.into(),
         source: HookSource::User,
@@ -358,6 +361,7 @@ async fn command_hook_does_not_expose_configured_noise_auth_token() {
         selection: crate::engine::HookSelection::fixture(HookEventName::SessionStart, None),
         timeout_sec: 10,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: source_path.into(),
         source: HookSource::User,
@@ -496,6 +500,7 @@ fn write_handler(temp: &TempDir, source: &str) -> ConfiguredHandler {
         selection: crate::engine::HookSelection::fixture(HookEventName::UserPromptSubmit, None),
         timeout_sec: 10,
         status_message: None,
+        on_failure: Default::default(),
         additional_context_limit: Default::default(),
         source_path: AbsolutePathBuf::try_from(temp.path().join("hooks.json"))
             .expect("absolute test hook path")

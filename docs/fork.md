@@ -288,6 +288,20 @@ chat, overlay and draft stay put. A missing thread or an endpoint that cannot
 be safely reopened produces an error, not a local fallback. The URL remains
 copyable and is never sent to a web browser.
 
+## Pasted images
+
+Pasting an image file pins the local source immediately and copies it in the
+background. You can continue editing while it copies; a draft with that image
+can be sent only after the copy finishes. Under SSH, the terminal client keeps
+the copy and sends image bytes, not its local file path.
+
+Completed file copies live under `clipboard/pasted/` in the frontend Codex
+home. Drafts, undo, and local conversation history may still refer to them
+after you remove an image from the composer. They are not pruned automatically:
+a discarded draft can leave a copy, and terminating the client abruptly during
+a paste can leave a hidden `.stage-*` file. This storage is separate from the
+X11 clipboard keeper.
+
 ## Current X11 clipboard keeper
 
 The optional desktop-wide keeper retains only the current CLIPBOARD offer in

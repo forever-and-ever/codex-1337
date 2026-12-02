@@ -191,6 +191,8 @@
 //! - Treats a leading `!` revealed only by paste expansion as literal model input, not shell input.
 //! - Prunes local attached images so only placeholders that survive expansion are sent.
 //! - Preserves remote image URLs as separate attachments even when text is empty.
+//! - A pasted image path pins its open file and reserves a private attachment until the
+//!   copy publishes; submit or queue cannot consume the image while it is copying.
 //!
 //! When these paths clear the visible textarea after a successful submit or slash-command
 //! dispatch, they intentionally preserve the textarea kill buffer. That lets users `Ctrl+K` part
@@ -410,6 +412,7 @@ use super::mentions_v2::MentionV2Selection;
 use super::paste_burst::CharDecision;
 use super::paste_burst::PasteBurst;
 use super::prompt_args::parse_slash_name;
+use super::prompt_args::slash_args_elements;
 use super::skill_popup::MentionItem;
 use super::skill_popup::SkillPopup;
 use super::slash_commands::ServiceTierCommand;
@@ -493,8 +496,6 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::MentionBinding;
 use crate::bottom_pane::textarea::TextArea;
-use crate::clipboard_paste::normalize_pasted_path;
-use crate::clipboard_paste::pasted_image_format;
 use crate::history_cell;
 use crate::skills_helpers::skill_display_name;
 use crate::tui::FrameRequester;
@@ -709,6 +710,7 @@ pub(crate) struct ChatComposer {
     effort_observed: bool,
     luna_reserve_active: bool,
     attachments: AttachmentState,
+    image_paste_home: Option<PathBuf>,
     placeholder_text: String,
     blocks_direct_input: bool,
     child_text_input_enabled: bool,
@@ -907,6 +909,7 @@ impl ChatComposer {
             effort_observed: false,
             luna_reserve_active: false,
             attachments: AttachmentState::default(),
+            image_paste_home: None,
             placeholder_text,
             blocks_direct_input: false,
             child_text_input_enabled: false,
@@ -1361,32 +1364,6 @@ impl ChatComposer {
 
     pub(crate) fn record_replayed_user_message_history(&mut self, entry: HistoryEntry) {
         self.history.record_local_submission(entry);
-    }
-
-    pub fn handle_paste_image_path(&mut self, pasted: &str) -> bool {
-        let Some(path_buf) = normalize_pasted_path(pasted) else {
-            return false;
-        };
-
-        // Opening a serial device or FIFO can block the input loop.
-        if !path_buf.is_file() {
-            return false;
-        }
-
-        match image::image_dimensions(&path_buf) {
-            Ok((width, height)) => {
-                tracing::info!("OK: {pasted}");
-                tracing::debug!("image dimensions={}x{}", width, height);
-                let format = pasted_image_format(&path_buf);
-                tracing::debug!("attached image format={}", format.label());
-                self.attach_image(path_buf);
-                true
-            }
-            Err(err) => {
-                tracing::trace!("ERR: {err}");
-                false
-            }
-        }
     }
 
     /// Replace the composer content with text from an external editor.
@@ -3217,6 +3194,9 @@ impl ChatComposer {
         slash_validation: SlashValidation,
         pending_paste_handling: PendingPasteHandling,
     ) -> Option<(String, Vec<TextElement>)> {
+        if !self.image_pastes_ready() {
+            return None;
+        }
         let mut text = self.current_text();
         let original_input = text.clone();
         let original_text_elements = self.current_text_elements();
@@ -3393,6 +3373,9 @@ impl ChatComposer {
         }
         if let Some(result) = self.handle_parent_owned_submission() {
             return result;
+        }
+        if !self.image_pastes_ready() {
+            return (InputResult::None, true);
         }
         // Farm is immediate delegation even when the user presses the queue binding.
         // Dispatch validates and retains this rich draft until its server receipt arrives.
@@ -3599,7 +3582,7 @@ impl ChatComposer {
 
         self.stage_slash_command_history(&command);
 
-        let mut args_elements = slash_input::args_elements(
+        let mut args_elements = slash_args_elements(
             inline_command.rest,
             inline_command.rest_offset,
             &self.draft.textarea.text_elements(),
@@ -3633,7 +3616,7 @@ impl ChatComposer {
         let (prepared_text, prepared_elements) = self.prepare_submission_text(record_history)?;
         let (prepared_rest, prepared_rest_offset) = slash_input::prepared_args(&prepared_text)?;
         let mut args_elements =
-            slash_input::args_elements(prepared_rest, prepared_rest_offset, &prepared_elements);
+            slash_args_elements(prepared_rest, prepared_rest_offset, &prepared_elements);
         let trimmed_rest = prepared_rest.trim();
         args_elements = Self::trim_text_elements(prepared_rest, trimmed_rest, args_elements);
         self.draft.textarea.enter_vim_insert_mode();
@@ -7836,13 +7819,16 @@ mod tests {
                                 thread_id: "task-123".to_string(),
                                 title: "Review database migration".to_string(),
                                 cwd: "/workspace/project".to_string(),
-                                snippet: "database migration".to_string(),
                             },
                             crate::task_mentions::TaskMention {
                                 thread_id: "task-456".to_string(),
                                 title: "migration".to_string(),
                                 cwd: "/another/project".to_string(),
-                                snippet: "migration".to_string(),
+                            },
+                            crate::task_mentions::TaskMention {
+                                thread_id: "task-789".to_string(),
+                                title: "Unrelated task".to_string(),
+                                cwd: "/workspace/migration".to_string(),
                             },
                         ],
                     );
@@ -7874,7 +7860,6 @@ mod tests {
             thread_id: "task-123".to_string(),
             title: format!("task\n\t{}é{}", "a".repeat(154), "é".repeat(200)),
             cwd: "/workspace/project".to_string(),
-            snippet: String::new(),
         };
         composer.on_task_search_result("task", vec![task.clone()]);
         composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -11673,8 +11658,8 @@ mod tests {
         assert_eq!(composer.draft.textarea.text(), "[Image #1]");
     }
 
-    #[test]
-    fn pasting_filepath_attaches_image() {
+    #[tokio::test]
+    async fn pasting_filepath_preserves_image_and_draft_identity() {
         let tmp = tempdir().expect("create TempDir");
         let tmp_path: PathBuf = tmp.path().join("codex_tui_test_paste_image.png");
         let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
@@ -11691,12 +11676,29 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
 
-        let needs_redraw = composer.handle_paste(tmp_path.to_string_lossy().to_string());
-        assert!(needs_redraw);
+        composer.set_image_paste_home(tmp.path().join("frontend-home"));
+        assert!(composer.handle_paste(tmp_path.to_string_lossy().into_owned()));
         assert!(composer.draft.textarea.text().starts_with("[Image #1] "));
+        let path = composer
+            .local_image_paths()
+            .pop()
+            .expect("image reservation");
+        assert!(path.starts_with(tmp.path().join("frontend-home/clipboard")));
+        let accepted = composer.snapshot_draft();
+        composer.set_text_content("different draft".into(), Vec::new(), Vec::new());
 
-        let imgs = composer.take_recent_submission_images();
-        assert_eq!(imgs, vec![tmp_path]);
+        let expected = std::fs::read(&tmp_path).unwrap();
+        std::fs::remove_file(&tmp_path).unwrap();
+        crate::clipboard_paste::snapshot::wait_for_copy(&path)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        assert_eq!(composer.current_text(), "different draft");
+        assert!(composer.local_images().is_empty());
+
+        composer.restore_draft(accepted);
+        assert!(composer.image_pastes_ready());
+        assert_eq!(composer.take_recent_submission_images(), vec![path]);
     }
 
     #[test]

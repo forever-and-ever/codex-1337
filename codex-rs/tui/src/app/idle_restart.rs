@@ -9,7 +9,7 @@ use super::tui;
 
 impl App {
     pub(super) fn ready_for_idle_restart(&self) -> bool {
-        if self.local_shell.blocks_reload() {
+        if self.local_shell.blocks_reload() || crate::clipboard_paste::snapshot::copying_any() {
             return false;
         }
         if !matches!(self.farm.state, farm::FarmRequestState::Idle)

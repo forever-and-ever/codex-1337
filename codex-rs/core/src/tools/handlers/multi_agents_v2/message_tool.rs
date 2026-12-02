@@ -58,7 +58,15 @@ pub(super) async fn handle_agent_message_tool(
             message_origin: Some(serde_json::json!([turn.sub_id, call_id]).to_string()),
             target: AgentTarget::Id(receiver_thread_id),
             resume_config,
-            input: AgentInput::Message { message, mode },
+            input: AgentInput::Message {
+                message,
+                mode,
+                source_tool_call_id: session
+                    .services
+                    .rollout_thread_trace
+                    .is_enabled()
+                    .then(|| call_id.clone()),
+            },
             start_options: TurnStartOptions {
                 parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn)
                     .then(|| turn.sub_id.clone()),

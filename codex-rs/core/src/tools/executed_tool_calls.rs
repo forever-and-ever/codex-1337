@@ -4,7 +4,6 @@
 #[cfg(test)]
 #[path = "executed_tool_calls_direct_tests.rs"]
 mod direct_tests;
-mod mcp_attribution;
 mod request_metadata;
 
 use std::collections::HashMap;
@@ -21,8 +20,6 @@ use codex_features::Feature;
 use codex_features::Features;
 use codex_history::InitialHistory;
 use codex_protocol::ResponseItemId;
-use codex_protocol::mcp::McpAttribution;
-use codex_protocol::mcp::McpAttributionSource;
 use codex_protocol::models::ExecutedToolCall;
 use codex_protocol::models::ExecutedToolCallArguments;
 use codex_protocol::models::ResponseItem;
@@ -61,7 +58,6 @@ pub(crate) struct ExecutedToolCalls {
     state: Arc<Mutex<Option<ExecutedToolCallRecorderState>>>,
     retained_direct_metadata_bytes: Arc<AtomicUsize>,
     pending_direct_calls: Arc<AtomicUsize>,
-    mcp_attribution: mcp_attribution::McpAttributionRecorder,
 }
 
 // Avoid exposing recorded call arguments or result metadata through client Debug output.
@@ -263,24 +259,7 @@ impl ExecutedToolCalls {
             }))),
             retained_direct_metadata_bytes: Arc::new(AtomicUsize::new(0)),
             pending_direct_calls: Arc::new(AtomicUsize::new(0)),
-            mcp_attribution: mcp_attribution::McpAttributionRecorder::new(history),
         }
-    }
-
-    pub(crate) fn record_mcp_source(&self, source: McpAttributionSource) {
-        self.mcp_attribution.record(source);
-    }
-
-    pub(crate) fn mcp_attribution_snapshot(&self) -> McpAttribution {
-        self.mcp_attribution.snapshot()
-    }
-
-    pub(crate) fn mcp_attribution_checkpoint(&self, force: bool) -> Option<(McpAttribution, u64)> {
-        self.mcp_attribution.checkpoint(force)
-    }
-
-    pub(crate) fn mark_mcp_attribution_persisted(&self, revision: u64) {
-        self.mcp_attribution.mark_persisted(revision);
     }
 
     /// Consult the inventory attached to this exact exec output during actor sampling.
@@ -414,7 +393,7 @@ impl ExecutedToolCalls {
         &self,
         item: &mut ResponseItem,
         prepared: Option<(ExecutedToolCall, DirectCallPermit)>,
-        item_id_generator: &codex_protocol::ItemIdGenerator,
+        context_ids: &codex_thread_context_ids::ThreadContextIds,
     ) {
         let Some((call, permit)) = prepared else {
             return;
@@ -426,7 +405,7 @@ impl ExecutedToolCalls {
         if !permit.recording.ptr_eq(&Arc::downgrade(&state.recording)) {
             return;
         }
-        crate::session::assign_missing_item_id(item, item_id_generator);
+        crate::session::assign_missing_item_id(item, context_ids);
         if let Some(id) = item.id() {
             state.direct_calls.insert(id.clone(), call.clone());
         }

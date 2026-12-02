@@ -4,6 +4,7 @@ use super::Arc;
 use super::CodexResult;
 use super::ForkHistory;
 use super::ForkPersistence;
+use super::InheritedHistoryVisibility;
 use super::InitialHistory;
 use super::InterruptedTurnHistoryMarker;
 use super::NewThread;
@@ -79,6 +80,7 @@ impl ThreadManager {
         snapshot: ForkSnapshot,
         options: StartThreadOptions,
         prepared: PreparedFork,
+        inherited_history_visibility: InheritedHistoryVisibility,
     ) -> CodexResult<NewThread> {
         let history = InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
@@ -89,6 +91,7 @@ impl ThreadManager {
         let fork_persistence = ForkPersistence::Referenced {
             history_base: prepared.history_base,
             inherited_item_count: prepared.model_context.len(),
+            inherited_history_visibility,
         };
         let result = Box::pin(self.fork_thread_with_initial_history(
             options,

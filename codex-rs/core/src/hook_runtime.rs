@@ -245,6 +245,8 @@ pub(crate) async fn run_pre_tool_use_hooks(
         };
     };
 
+    let reason = reason.trim_end_matches('.');
+
     if tool_name.is_default_namespace()
         && matches!(tool_name.name.as_str(), "exec_command" | "python" | "bash")
         && let Some(command) = tool_input.get("command").and_then(Value::as_str)

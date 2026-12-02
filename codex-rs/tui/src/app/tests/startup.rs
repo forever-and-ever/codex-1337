@@ -1487,7 +1487,7 @@ async fn fresh_startup_notice_follows_session_attachment() {
     app.pending_server_version_notice =
         Some(crate::status::remote_connection::ServerVersionNotice {
             message: "Older server notice".to_string(),
-            offer_update: false,
+            show_local_service_status: false,
         });
     assert!(events.try_recv().is_err());
 
@@ -1577,7 +1577,7 @@ async fn remote_overview_startup_hides_disabled_older_server_notice() -> Result<
     app.pending_server_version_notice =
         Some(crate::status::remote_connection::ServerVersionNotice {
             message: "Older service".to_string(),
-            offer_update: false,
+            show_local_service_status: false,
         });
     app.reconnect.seen_version_notice = Some("old-key".to_string());
     app.local_settings.tui.show_server_version_notice = false;

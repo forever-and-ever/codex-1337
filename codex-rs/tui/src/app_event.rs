@@ -882,6 +882,10 @@ pub(crate) enum AppEvent {
 
     /// A blocking image-preparation worker has finished; payload stays with its widget.
     ImagesPrepared(Uuid),
+    ImagePasteFailed {
+        id: Uuid,
+        error: &'static str,
+    },
 
     /// Approve one retry of a recent auto-review denial selected in the TUI.
     ApproveRecentAutoReviewDenial {
@@ -2026,7 +2030,6 @@ pub(crate) enum AppEvent {
         turn_id: String,
         prompt: String,
     },
-
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.

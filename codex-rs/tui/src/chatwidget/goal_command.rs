@@ -5,6 +5,7 @@ use super::UserMessage;
 use super::slash_dispatch::SlashCommandDispatchSource;
 use crate::app_event::AppEvent;
 use crate::app_event::ThreadGoalSetMode;
+use crate::bottom_pane::prompt_args::slash_args_elements;
 use crate::goal_boxes::GoalBoxCommand;
 use crate::goal_files::GoalDraft;
 use codex_app_server_protocol::ThreadGoalStatus;
@@ -149,8 +150,7 @@ impl ChatWidget {
         };
 
         let payload_offset = args.trim_end().len() - payload.len();
-        let text_elements =
-            Self::slash_command_args_elements(payload, payload_offset, text_elements);
+        let text_elements = slash_args_elements(payload, payload_offset, text_elements);
         let draft = GoalDraft {
             objective: payload.to_string(),
             text_elements,

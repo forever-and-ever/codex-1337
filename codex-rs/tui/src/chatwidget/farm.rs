@@ -145,6 +145,9 @@ impl ChatWidget {
                 .send(AppEvent::OpenFarmRecovery { thread_id });
             return;
         }
+        if !self.bottom_pane.image_pastes_ready() {
+            return;
+        }
         if self.snapshot_local_images && !draft.composer.local_images.is_empty() {
             self.add_error_message("Farm cannot send local image attachments to a remote server yet; remove them or use an inline image.".into());
             return;

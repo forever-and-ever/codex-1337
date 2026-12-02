@@ -216,11 +216,11 @@ impl McpHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
-        let preparation: BoxFuture<'_, anyhow::Result<codex_mcp::PreparedMcpCall>> =
-            Box::pin(invocation.session.prepare_projected_mcp_call(
-                &invocation.step_context.mcp,
-                &self.definition.tool_info,
-            ));
+        let preparation: BoxFuture<'_, anyhow::Result<codex_mcp::PreparedMcpCall>> = Box::pin(
+            invocation
+                .session
+                .prepare_issued_mcp_call(&invocation.step_context.mcp, &self.definition.tool_info),
+        );
         let prepared_mcp_call = preparation.await;
         let prepared = prepared_mcp_call.as_ref().ok();
         // Use the executed call's binding; a later catalog refresh must not change eligibility.

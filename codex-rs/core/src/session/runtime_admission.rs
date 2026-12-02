@@ -26,6 +26,7 @@ impl Session {
         Some(ActiveTurn {
             task: None,
             turn_id: None,
+            admitted: false,
             sampling_interrupt: None,
             finishing: None,
             turn_state: Arc::new(Mutex::new(TurnState::default())),

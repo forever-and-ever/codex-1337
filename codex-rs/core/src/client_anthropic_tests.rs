@@ -660,7 +660,11 @@ async fn native_regular_replay_profiles(
                 },
             ))
             .await;
-        let mut client = test_model_client_with_thread_id(session.thread_id, SessionSource::Exec);
+        let mut client = test_model_client_with_ids(
+            session.thread_id,
+            SessionSource::Exec,
+            session.context_ids.clone(),
+        );
         Arc::get_mut(&mut client.state).unwrap().provider =
             codex_model_provider::ProviderHandle::custom(provider.clone());
         client.commit_provider_account(ProviderAccountSelection::ClaudeSubscription {

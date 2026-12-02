@@ -780,7 +780,10 @@ async fn subagents_inherit_spawn_metadata_without_live_parent_updates(
 
     for request in [&child_first, &grandchild] {
         let body = request.body_json();
-        let input = body["input"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let input = body["input"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let declares_web = |tools: &serde_json::Value| {
             responses::namespace_child_tool(tools, "web", "run").is_some()
         };

@@ -54,8 +54,8 @@ impl Session {
             .await;
     }
 
-    /// Prepares a projection authorized by the immutable binding of its issuing step.
-    pub(crate) async fn prepare_projected_mcp_call(
+    /// Prepares a call authorized by the immutable binding of its issuing step.
+    pub(crate) async fn prepare_issued_mcp_call(
         self: &Arc<Self>,
         issuing_binding: &codex_mcp::McpBinding,
         advertised_tool: &ToolInfo,
@@ -68,7 +68,7 @@ impl Session {
         }
         self.services
             .mcp_runtime
-            .prepare_projected_call(issuing_binding, advertised_tool)
+            .prepare_issued_call(issuing_binding, advertised_tool)
             .await
     }
 

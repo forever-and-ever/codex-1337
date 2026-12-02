@@ -371,8 +371,10 @@ async fn rejected_native_call_is_not_dispatched_and_keeps_its_result_on_resume()
     let history = session.clone_history().await;
     let recorded: Vec<_> = history.raw_items().cloned().collect();
     let restored: Vec<ResponseItem> = serde_json::from_value(json!(recorded)).unwrap();
-    let mut recovered =
-        crate::context_manager::ContextManager::new(Arc::clone(&session.item_id_generator));
+    let mut recovered = crate::context_manager::ContextManager::new(
+        session.context_ids.clone(),
+        /*retention*/ None,
+    );
     recovered.replace(restored);
     let normalized = recovered
         .clone()

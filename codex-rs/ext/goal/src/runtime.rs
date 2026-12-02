@@ -510,13 +510,13 @@ impl GoalRuntimeHandle {
             .unwrap_or_default();
         let goal = protocol_goal_from_state(goal);
         // TELOS(retained-goal-rules): retain the opening and carry the objective as untrusted data.
-        let request = opening.turn_input(&goal).with_additional_context(
-            [(
-                GOAL_OBJECTIVE_CONTEXT.to_owned(),
-                AdditionalContextEntry::new(goal.objective, AdditionalContextKind::Untrusted),
-            )]
-            .into(),
-        );
+        let request =
+            opening
+                .turn_input(&goal)
+                .with_additional_context(std::collections::BTreeMap::from([(
+                    GOAL_OBJECTIVE_CONTEXT.to_owned(),
+                    AdditionalContextEntry::new(goal.objective, AdditionalContextKind::Untrusted),
+                )]));
 
         match thread
             .start_turn_if_idle(request.on_start(TurnStartOptions {

@@ -453,6 +453,21 @@ tracestate = { shared = { tenant = "replacement", region = "us" }, lower = { ten
 }
 
 #[test]
+fn cloud_requirements_cannot_configure_daemon_updates() {
+    for table in ["features", "feature_requirements"] {
+        let err = compose(vec![layer(
+            "cloud",
+            "Cloud",
+            &format!("[{table}]\ndaemon_updates = false"),
+        )])
+        .unwrap_err();
+        assert!(
+            matches!(err, RequirementsCompositionError::Parse { message, .. } if message.contains("local managed requirements"))
+        );
+    }
+}
+
+#[test]
 fn provider_auth_missing_command_is_rejected_after_composition() {
     let err = compose(vec![
         layer("low", "Name", "[model_providers.gateway]\nname = 'Gateway'"),

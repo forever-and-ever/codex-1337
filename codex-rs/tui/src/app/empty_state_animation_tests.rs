@@ -116,7 +116,7 @@ async fn non_startup_history_dismisses_logo_until_a_new_thread() -> Result<()> {
         Box::new(history_cell::new_server_version_warning(
             crate::status::remote_connection::ServerVersionNotice {
                 message: "Server version differs from the client".into(),
-                offer_update: false,
+                show_local_service_status: false,
             },
         )),
     );

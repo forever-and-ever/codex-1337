@@ -1156,12 +1156,7 @@ async fn environment_tools_follow_the_step_context() {
             /*tool_suggest_candidates*/ None,
             /*wait_for_environment_tool_config*/ None,
         ),
-        super::hosted_model_tool_specs(
-            turn.as_ref(),
-            turn.model_info(),
-            turn.config.web_search_mode.value(),
-            &[],
-        ),
+        super::hosted_model_tool_specs(turn.as_ref(), turn.model_info(), &[]),
         &Default::default(),
     ));
 
@@ -2347,7 +2342,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             first_step_context.turn.as_ref(),
             first_step_context.turn.model_info(),
-            first_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2382,7 +2376,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             second_step_context.turn.as_ref(),
             second_step_context.turn.model_info(),
-            second_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2448,7 +2441,6 @@ async fn tool_search_cache_rebuilds_when_deferred_world_state_changes() {
             super::hosted_model_tool_specs(
                 step_context.turn.as_ref(),
                 step_context.turn.model_info(),
-                step_context.turn.config.web_search_mode.value(),
                 &[],
             ),
             &cache,
@@ -2778,7 +2770,10 @@ async fn excluded_deferred_namespaces_do_not_enable_nested_tool_guidance() {
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(exec.description.contains("`<nested_tools>` lists nested tools"));
+    assert!(
+        exec.description
+            .contains("`<nested_tools>` lists nested tools")
+    );
     assert!(!exec.description.contains("excluded__lookup("));
     plan.assert_registered_contains(&[
         &ToolName::namespaced("excluded", "lookup").to_string(),

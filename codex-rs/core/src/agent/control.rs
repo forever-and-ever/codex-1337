@@ -321,9 +321,11 @@ impl LocalAgentControl {
                 .submit_accepted_agent_mail(agent_id, state, communication, context, start_options)
                 .await;
         }
-        let observers = state.extensions.message_lifecycle_contributors();
-        let delivery = (!observers.is_empty())
-            .then(|| MessageDelivery::publish(context.sender_thread_id, observers));
+        let delivery = MessageDelivery::publish(
+            context.sender_thread_id,
+            context.source_tool_call_id.clone(),
+            state.extensions.message_lifecycle_contributors(),
+        );
         let log_content = crate::agent_communication::send_log_content(&communication);
         // Loaded recipients retain submission ordering with follow-ups and interrupts.
         let result = submit_loaded_agent_communication(

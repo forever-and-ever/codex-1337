@@ -307,6 +307,27 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
         .build_with_auto_env(&server)
         .await?;
 
+    if mode == ModeKind::Default {
+        core_test_support::submit_thread_settings(
+            &test.codex,
+            ThreadSettingsOverrides {
+                collaboration_mode: Some(collab_mode_for_model(
+                    ModeKind::Plan,
+                    MODEL,
+                    /*instructions*/ None,
+                )),
+                ..Default::default()
+            },
+        )
+        .await?;
+        mount_sse_once(
+            &server,
+            sse(vec![ev_response_created("plan"), ev_completed("plan")]),
+        )
+        .await;
+        test.submit_text_turn("plan").await?;
+    }
+
     core_test_support::submit_thread_settings(
         &test.codex,
         ThreadSettingsOverrides {
@@ -358,8 +379,22 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
                 text.contains("<instruction_diff>") && text.contains("collaboration_mode/")
             })
             .collect::<Vec<_>>();
-        assert_eq!(patches.len(), amendments, "{turn}");
-        if let Some(patch) = patches.first() {
+        let prior_mode_switch = usize::from(mode == ModeKind::Default);
+        assert_eq!(patches.len(), prior_mode_switch + amendments, "{turn}");
+        let (prior_patches, refresh_patches) = patches.split_at(prior_mode_switch);
+        if let Some(patch) = prior_patches.first() {
+            assert!(
+                patch
+                    .lines()
+                    .any(|line| line.starts_with('-') && line.contains(INACTIVE))
+            );
+            assert!(
+                patch
+                    .lines()
+                    .any(|line| line.starts_with('+') && line.contains(ORIGINAL))
+            );
+        }
+        if let Some(patch) = refresh_patches.first() {
             assert!(
                 patch
                     .lines()
@@ -371,7 +406,7 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
                     .any(|line| line.starts_with('+') && line.contains(UPDATED))
             );
         }
-        if let Some(patch) = patches.get(1) {
+        if let Some(patch) = refresh_patches.get(1) {
             assert!(
                 patch
                     .lines()
@@ -395,7 +430,7 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
         assert!(retained.contains(ORIGINAL), "{turn}");
         assert_eq!(
             retained.matches("<instruction_diff>").count(),
-            amendments,
+            prior_mode_switch + amendments,
             "{turn}"
         );
         requests.push(request);
@@ -431,11 +466,10 @@ async fn empty_collaboration_guidance_clears_prior_instructions_once(
     let server = start_mock_server().await;
     let model_slug = "catalog-collaboration-clear-model";
     let empty_model_slug = "catalog-collaboration-empty-model";
-    let default_text = "catalog default instructions";
+    let plan_text = "catalog plan instructions";
     let fallback_text = "legacy fallback instructions";
     let fallback = empty_instructions.map(|_| fallback_text);
-    let model =
-        model_with_collaboration_messages(model_slug, Some(default_text), empty_instructions);
+    let model = model_with_collaboration_messages(model_slug, empty_instructions, Some(plan_text));
     let empty_model =
         model_with_collaboration_messages(empty_model_slug, empty_instructions, empty_instructions);
     let mut builder = test_codex()
@@ -448,11 +482,11 @@ async fn empty_collaboration_guidance_clears_prior_instructions_once(
     let test = builder.build_with_auto_env(&server).await?;
 
     for (turn, mode, model, clear_count) in [
-        ("default", ModeKind::Default, model_slug, 0),
-        ("clear", ModeKind::Plan, model_slug, 1),
-        ("still-clear", ModeKind::Plan, model_slug, 1),
-        ("change-model", ModeKind::Plan, empty_model_slug, 1),
-        ("change-mode", ModeKind::Default, empty_model_slug, 1),
+        ("plan", ModeKind::Plan, model_slug, 0),
+        ("clear", ModeKind::Default, model_slug, 1),
+        ("still-clear", ModeKind::Default, model_slug, 1),
+        ("change-model", ModeKind::Default, empty_model_slug, 1),
+        ("change-mode", ModeKind::Plan, empty_model_slug, 1),
     ] {
         let response = mount_sse_once(
             &server,
@@ -477,7 +511,7 @@ async fn empty_collaboration_guidance_clears_prior_instructions_once(
             assert!(
                 amendments[0]
                     .lines()
-                    .any(|line| line.starts_with('-') && line.contains(default_text))
+                    .any(|line| line.starts_with('-') && line.contains(plan_text))
             );
         }
     }
@@ -505,9 +539,10 @@ async fn model_change_appends_new_catalog_collaboration_message() -> Result<()> 
     let second_slug = "catalog-collaboration-model-b";
     let first_text = "model A collaboration instructions";
     let second_text = "model B collaboration instructions";
-    let first = model_with_collaboration_messages(first_slug, Some(first_text), /*plan*/ None);
+    let first =
+        model_with_collaboration_messages(first_slug, /*default*/ None, Some(first_text));
     let second =
-        model_with_collaboration_messages(second_slug, Some(second_text), /*plan*/ None);
+        model_with_collaboration_messages(second_slug, /*default*/ None, Some(second_text));
     let mut builder = test_codex()
         .with_model(first_slug)
         .with_config(move |config| {
@@ -521,7 +556,7 @@ async fn model_change_appends_new_catalog_collaboration_message() -> Result<()> 
         &test.codex,
         ThreadSettingsOverrides {
             collaboration_mode: Some(collab_mode_for_model(
-                ModeKind::Default,
+                ModeKind::Plan,
                 first_slug,
                 Some("legacy instructions"),
             )),
@@ -1072,9 +1107,8 @@ async fn cold_resume_refreshes_legacy_collaboration_snapshot_once(
     const MODEL: &str = "catalog-collaboration-resume-model";
     const ORIGINAL: &str = "original collaboration instructions";
     const CURRENT: &str = "current collaboration instructions";
-    let builder_with_instructions = |instructions: &str| {
-        let model =
-            model_with_collaboration_messages(MODEL, Some(instructions), /*plan*/ None);
+    let builder_with_instructions = |instructions| {
+        let model = model_with_collaboration_messages(MODEL, instructions, /*plan*/ None);
         test_codex().with_model(MODEL).with_config(move |config| {
             config.model_catalog = Some(ModelsResponse {
                 models: vec![model],
@@ -1091,9 +1125,21 @@ async fn cold_resume_refreshes_legacy_collaboration_snapshot_once(
         ]),
     )
     .await;
-    let initial = builder_with_instructions(ORIGINAL)
+    let initial = builder_with_instructions(None)
         .build_with_auto_env(&server)
         .await?;
+    core_test_support::submit_thread_settings(
+        &initial.codex,
+        ThreadSettingsOverrides {
+            collaboration_mode: Some(collab_mode_for_model(
+                ModeKind::Default,
+                MODEL,
+                Some(ORIGINAL),
+            )),
+            ..Default::default()
+        },
+    )
+    .await?;
     initial.submit_text_turn("before upgrading").await?;
 
     let home = initial.home.clone();
@@ -1108,6 +1154,14 @@ async fn cold_resume_refreshes_legacy_collaboration_snapshot_once(
         .lines()
         .map(|original_line| {
             let mut line = codex_rollout::parse_rollout_line(original_line)?;
+            if let RolloutItem::TurnContext(context) = &mut line.item {
+                context.collaboration_mode = Some(collab_mode_for_model(
+                    ModeKind::Default,
+                    MODEL,
+                    Some(ORIGINAL),
+                ));
+                return serde_json::to_string(&line);
+            }
             if let RolloutItem::WorldState(world_state) = &mut line.item
                 && let Some(snapshot) = world_state.state.get_mut("collaboration_mode")
             {
@@ -1129,7 +1183,7 @@ async fn cold_resume_refreshes_legacy_collaboration_snapshot_once(
     );
     std::fs::write(&rollout_path, format!("{legacy_rollout}\n"))?;
 
-    let resumed = builder_with_instructions(CURRENT)
+    let resumed = builder_with_instructions(Some(CURRENT))
         .resume(&server, home, rollout_path)
         .await?;
     let mut previous_input = initial_response.single_request().input();

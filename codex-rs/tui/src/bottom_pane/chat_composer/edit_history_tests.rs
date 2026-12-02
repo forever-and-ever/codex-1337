@@ -611,24 +611,47 @@ fn vim_replace_delete_backward_restores_characters_hidden_by_prompt_prefixes() {
     );
 }
 
-#[test]
-fn vim_editing_modes_use_the_same_large_and_image_paste_handling() {
+#[tokio::test]
+async fn vim_editing_modes_use_the_same_large_and_image_paste_handling() {
     let temporary = tempfile::tempdir().expect("create image directory");
     let path = temporary.path().join("image.png");
     image::RgbaImage::new(/*width*/ 1, /*height*/ 1)
         .save(&path)
         .expect("write image");
-    for pasted in [
-        "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1),
-        path.to_string_lossy().into_owned(),
+    for (pasted, images) in [
+        ("x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1), 0),
+        (path.to_string_lossy().into_owned(), 1),
     ] {
         let mut insert = vim_composer("next");
+        insert.set_image_paste_home(temporary.path().to_path_buf());
         keys(&mut insert, "i");
         insert.handle_paste(pasted.clone());
+        let mut inserted = insert.draft_snapshot();
+        if images != 0 {
+            let reserved = insert.local_image_paths();
+            escape(&mut insert);
+            keys(&mut insert, "u");
+            assert!(insert.local_images().is_empty());
+            ctrl_r(&mut insert);
+            assert_eq!(insert.local_image_paths(), reserved);
+        }
         let mut replace = vim_composer("next");
+        replace.set_image_paste_home(temporary.path().to_path_buf());
         keys(&mut replace, "R");
         replace.handle_paste(pasted);
-        assert_eq!(replace.draft_snapshot(), insert.draft_snapshot());
+
+        let mut replaced = replace.draft_snapshot();
+        let expected = std::fs::read(&path).unwrap();
+        for draft in [&mut inserted, &mut replaced] {
+            assert_eq!(draft.local_images.len(), images);
+            for image in draft.local_images.drain(..) {
+                crate::clipboard_paste::snapshot::wait_for_copy(&image.path)
+                    .await
+                    .unwrap();
+                assert_eq!(std::fs::read(image.path).unwrap(), expected);
+            }
+        }
+        assert_eq!(replaced, inserted);
     }
 }
 

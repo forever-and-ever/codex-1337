@@ -213,20 +213,23 @@ async fn config_requirements_read_includes_remote_control_and_managed_hooks() ->
 
 [hooks]
 
-[[hooks.SessionStart]]
+[[hooks.PreToolUse]]
+selector = { type = "tool", namespace = "^fixture$", name = "^scan$" }
 
-[[hooks.SessionStart.hooks]]
+[[hooks.PreToolUse.hooks]]
 type = "command"
 command = "echo managed"
 additionalContextLimit = 4096
+onFailure = "block"
 
-[[hooks.SessionStart.hooks]]
+[[hooks.PreToolUse.hooks]]
 type = "mcp_tool"
 server = "security"
 tool = "scan"
 input = { path = "${tool_input.file_path}", metadata = { enabled = true, retries = 2 } }
 timeout = 30
 statusMessage = "Scanning file"
+onFailure = "continue"
 "#,
     )?;
     let mut mcp = TestAppServer::builder()
@@ -242,11 +245,18 @@ statusMessage = "Scanning file"
         .requirements
         .expect("managed requirements should be returned");
     assert_eq!(requirements.allow_remote_control, Some(false));
+    let selector = codex_protocol::HookSelector::Tool {
+        namespace: Some("^fixture$".to_string()),
+        name: Some("^scan$".to_string()),
+    };
     assert_eq!(
         requirements
             .hooks
             .expect("managed hooks should be returned")
-            .session_start[0]
+            .pre_tool_use
+            .into_iter()
+            .find(|group| group.selector.as_ref() == Some(&selector))
+            .expect("fixture hook group should be returned")
             .hooks,
         vec![
             ConfiguredHookHandler::Command {
@@ -255,6 +265,7 @@ statusMessage = "Scanning file"
                 timeout_sec: None,
                 r#async: false,
                 status_message: None,
+                on_failure: Some(codex_app_server_protocol::ConfiguredHookFailurePolicy::Block),
                 additional_context_limit: Some(4_096),
             },
             ConfiguredHookHandler::McpTool {
@@ -266,6 +277,7 @@ statusMessage = "Scanning file"
                 }))?,
                 timeout_sec: Some(30),
                 status_message: Some("Scanning file".to_string()),
+                on_failure: Some(codex_app_server_protocol::ConfiguredHookFailurePolicy::Continue),
             },
         ]
     );
@@ -1779,14 +1791,20 @@ writable_roots = [{}]
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_value_write_replaces_value() -> Result<()> {
+async fn config_value_write_replaces_value_despite_stale_daemon_update_setting() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let codex_home = temp_dir.path().canonicalize()?;
     write_config(
         &temp_dir,
         r#"
 model = "gpt-old"
+[features]
+daemon_updates = true
 "#,
+    )?;
+    std::fs::write(
+        codex_home.join("requirements.toml"),
+        "[features]\ndaemon_updates = false\n",
     )?;
 
     let mut mcp = TestAppServer::builder()

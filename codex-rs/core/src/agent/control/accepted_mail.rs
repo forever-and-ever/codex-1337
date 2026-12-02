@@ -96,8 +96,10 @@ impl LocalAgentControl {
             .ok_or_else(|| {
                 CodexErr::InvalidRequest("agent family root is not registered".into())
             })?;
-        let id =
-            (thread.session.item_id_generator)(codex_thread_store::ACCEPTED_AGENT_MAIL_ID_KIND);
+        let id = thread
+            .session
+            .context_ids
+            .next_item(codex_thread_store::ACCEPTED_AGENT_MAIL_ID_KIND);
         let origin = context.durable_origin(id.as_str());
         communication.id = None;
         let payload = serde_json::to_string(&communication).map_err(|error| {
@@ -133,6 +135,7 @@ impl LocalAgentControl {
         let delivery = thread.session.agent_mail.publications.publish(
             context.sender_thread_id,
             &record.id,
+            context.source_tool_call_id.clone(),
             manager.extensions.message_lifecycle_contributors(),
         );
         if !predecessors_published {

@@ -266,6 +266,15 @@ During a merge, look up each conflicted path in the index at the end and resolve
 
 ## Tool authority
 
+### private-mcp-by-default
+
+- Telos: independent chats do not share mutable state or failure in an eligible local MCP helper merely because their launch settings match.
+- Holds: `mcp_connection_sharing` defaults off; users may opt in. Optional cached stdio servers can still start lazily by default. Neither flag implies the other.
+- Owners: `codex-rs/features/src/lib.rs` (`FEATURES`).
+- Tripwire: inspect the two independent defaults in the registry; the shared-connection suite exercises opted-in protocol behavior, not this election.
+- Pressure: upstream #62552 made sharing the default while fixing compatibility with helpers that require initialization first. Keep the fixes independently.
+- Evidence: owner election during the 0.173 merge.
+
 ### managed-process-visibility
 
 - Telos: the managed local server permits the owner's chosen host-process and user-service access without changing every execution request.
@@ -720,9 +729,9 @@ During a merge, look up each conflicted path in the index at the end and resolve
 ### minimal-upstream-delta
 
 - Telos: each upstream merge conflicts only where the fork has a reason to differ.
-- Holds: an upstream file differs from upstream only by seams (module declaration, call, match arm, field holding fork state); `.github/workflows/rust-ci-full-nextest-platform.yml` and `.github/workflows/rust-release.yml` equal their bytes at the merged release tag; fork instructions live in fork-owned `AGENTS.md`; a stub keeps upstream call sites unchanged.
+- Holds: an upstream file differs from upstream only where the fork has an active requirement. Keep Rust CI and release workflows upstream except for the jobs, dependencies and artifacts of deliberately retired products: merging release chores must not restore the voice build or retired SDK packaging. Fork instructions live in fork-owned `AGENTS.md`; a stub keeps upstream call sites unchanged.
 - Owners: `AGENTS.md`.
-- Tripwire: none; `git diff --quiet <release tag> HEAD -- .github/workflows/rust-ci-full-nextest-platform.yml .github/workflows/rust-release.yml` would be one.
+- Tripwire: review the tag-to-candidate diff of `.github/workflows/rust-ci-full-nextest-platform.yml` and `.github/workflows/rust-release.yml` against the retained release products. Byte equality was the original check, before products were retired.
 - Pressure: every upstream merge.
 - Evidence: 311bcd0f11, 69467ed11f, e4b9e0a34f, 6aa3fee801.
 
@@ -762,7 +771,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/app/app_server_thread_ownership.rs`: fast-ui-thread
 - `codex-rs/tui/src/chatwidget/backend_banners.rs`: fast-ui-thread
 - `codex-rs/tui/src/chatwidget/transcript_export.rs`: fast-ui-thread
-- `codex-rs/features/src/lib.rs`: append-only-tool-declarations, framed-rollouts
+- `codex-rs/features/src/lib.rs`: append-only-tool-declarations, framed-rollouts, private-mcp-by-default
 - `codex-rs/core/src/session/step_context.rs`: append-only-tool-declarations
 - `codex-rs/core/src/session/world_state.rs`: append-only-tool-declarations, standing-context-trims, mcp-roster
 - `codex-rs/Cargo.toml`: one-dependency-graph, pipelined-crate-graph, removed-stacks

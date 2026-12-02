@@ -1,6 +1,7 @@
 #![allow(warnings, clippy::all)]
 
 use codex_utils_path as path_utils;
+use memchr::memmem::Finder;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -11,6 +12,9 @@ use std::num::NonZero;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::Mutex;
 use time::OffsetDateTime;
 use time::PrimitiveDateTime;
 use time::format_description::FormatItem;
@@ -154,6 +158,10 @@ const MAX_SCAN_FILES: usize = 10000;
 const HEAD_RECORD_LIMIT: usize = 10;
 const USER_EVENT_SCAN_LIMIT: usize = 200;
 
+// A Unicode escape can spell part of the event tag. Either marker requires a full decode.
+static EVENT_MSG_MARKERS: LazyLock<[Finder<'static>; 2]> =
+    LazyLock::new(|| [Finder::new(br#""event_msg""#), Finder::new(br"\u")]);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadSortKey {
     CreatedAt,
@@ -265,10 +273,10 @@ struct FilesByCreatedAtVisitor<'a> {
     page_size: usize,
     anchor_state: AnchorState,
     more_matches_available: bool,
-    filters: SummaryFilters<'a>,
+    filters: Arc<SummaryFilters>,
 }
 
-impl<'a> RolloutFileVisitor for FilesByCreatedAtVisitor<'a> {
+impl RolloutFileVisitor for FilesByCreatedAtVisitor<'_> {
     async fn visit(
         &mut self,
         ts: OffsetDateTime,
@@ -293,7 +301,7 @@ impl<'a> RolloutFileVisitor for FilesByCreatedAtVisitor<'a> {
             .and_then(format_rfc3339);
         if let Some(item) = build_thread_item(
             path,
-            &mut self.filters,
+            Arc::clone(&self.filters),
             updated_at,
             PreviewFilter::RequirePreview,
         )
@@ -392,19 +400,17 @@ pub async fn get_threads_in_root(
 
     let anchor = cursor.cloned();
 
-    let provider_matcher = config
-        .model_providers
-        .and_then(|filters| ProviderMatcher::new(filters, config.default_provider));
-
-    let filters = SummaryFilters {
-        allowed_sources: config.allowed_sources,
-        provider_matcher: provider_matcher.as_ref(),
+    let filters = Arc::new(SummaryFilters {
+        allowed_sources: config.allowed_sources.to_vec(),
+        provider_matcher: config
+            .model_providers
+            .and_then(|providers| ProviderMatcher::new(providers, config.default_provider)),
         cwd: config.cwd_filters.map(|wanted| CwdMatcher {
-            wanted,
-            matches: HashMap::new(),
+            wanted: wanted.to_vec(),
+            matches: Mutex::default(),
         }),
         include_attached_threads: config.include_attached_threads,
-    };
+    });
 
     match config.layout {
         ThreadListLayout::NestedByDate => {
@@ -425,7 +431,7 @@ async fn traverse_directories_for_paths(
     page_size: usize,
     anchor: Option<Cursor>,
     sort_key: ThreadSortKey,
-    filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     match sort_key {
         ThreadSortKey::CreatedAt => {
@@ -442,7 +448,7 @@ async fn traverse_flat_paths(
     page_size: usize,
     anchor: Option<Cursor>,
     sort_key: ThreadSortKey,
-    filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     match sort_key {
         ThreadSortKey::CreatedAt => {
@@ -464,7 +470,7 @@ async fn traverse_directories_for_paths_created(
     root: PathBuf,
     page_size: usize,
     anchor: Option<Cursor>,
-    filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     let mut items: Vec<ThreadItem> = Vec::with_capacity(page_size);
     let mut scanned_files = 0usize;
@@ -511,7 +517,7 @@ async fn traverse_directories_for_paths_updated(
     root: PathBuf,
     page_size: usize,
     anchor: Option<Cursor>,
-    mut filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     let mut items: Vec<ThreadItem> = Vec::with_capacity(page_size);
     let mut scanned_files = 0usize;
@@ -537,7 +543,7 @@ async fn traverse_directories_for_paths_updated(
         let updated_at_fallback = format_rfc3339(ts);
         if let Some(item) = build_thread_item(
             candidate.path,
-            &mut filters,
+            Arc::clone(&filters),
             updated_at_fallback,
             PreviewFilter::RequirePreview,
         )
@@ -571,7 +577,7 @@ async fn traverse_flat_paths_created(
     root: PathBuf,
     page_size: usize,
     anchor: Option<Cursor>,
-    mut filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     let mut items: Vec<ThreadItem> = Vec::with_capacity(page_size);
     let mut scanned_files = 0usize;
@@ -591,8 +597,13 @@ async fn traverse_flat_paths_created(
             .await
             .unwrap_or(None)
             .and_then(format_rfc3339);
-        if let Some(item) =
-            build_thread_item(path, &mut filters, updated_at, PreviewFilter::IncludeEmpty).await
+        if let Some(item) = build_thread_item(
+            path,
+            Arc::clone(&filters),
+            updated_at,
+            PreviewFilter::IncludeEmpty,
+        )
+        .await
         {
             items.push(item);
         }
@@ -622,7 +633,7 @@ async fn traverse_flat_paths_updated(
     root: PathBuf,
     page_size: usize,
     anchor: Option<Cursor>,
-    mut filters: SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
 ) -> io::Result<ThreadsPage> {
     let mut items: Vec<ThreadItem> = Vec::with_capacity(page_size);
     let mut scanned_files = 0usize;
@@ -648,7 +659,7 @@ async fn traverse_flat_paths_updated(
         let updated_at_fallback = format_rfc3339(ts);
         if let Some(item) = build_thread_item(
             candidate.path,
-            &mut filters,
+            Arc::clone(&filters),
             updated_at_fallback,
             PreviewFilter::IncludeEmpty,
         )
@@ -740,15 +751,14 @@ enum PreviewFilter {
 
 async fn build_thread_item(
     path: PathBuf,
-    filters: &mut SummaryFilters<'_>,
+    filters: Arc<SummaryFilters>,
     updated_at: Option<String>,
     preview_filter: PreviewFilter,
 ) -> Option<ThreadItem> {
-    // Read head and detect preview-bearing events; goal previews can appear before
-    // the first normal user message.
-    let summary = read_head_summary(&path, HEAD_RECORD_LIMIT, filters)
-        .await
-        .ok()??;
+    let summary =
+        compression::read_rollout_lines(&path, move |lines| read_head_summary(lines, &filters))
+            .await
+            .ok()??;
     if summary.saw_session_meta
         && (matches!(preview_filter, PreviewFilter::IncludeEmpty)
             || summary.preview.is_some()
@@ -819,12 +829,12 @@ async fn build_thread_item(
 pub async fn read_thread_item_from_rollout(path: PathBuf) -> Option<ThreadItem> {
     build_thread_item(
         path,
-        &mut SummaryFilters {
-            allowed_sources: &[],
+        Arc::new(SummaryFilters {
+            allowed_sources: Vec::new(),
             provider_matcher: None,
             cwd: None,
             include_attached_threads: true,
-        },
+        }),
         /*updated_at*/ None,
         PreviewFilter::RequirePreview,
     )
@@ -883,20 +893,20 @@ async fn walk_rollout_files(
     Ok(())
 }
 
-struct ProviderMatcher<'a> {
-    filters: &'a [String],
+struct ProviderMatcher {
+    filters: Vec<String>,
     matches_default_provider: bool,
 }
 
-impl<'a> ProviderMatcher<'a> {
-    fn new(filters: &'a [String], default_provider: &'a str) -> Option<Self> {
+impl ProviderMatcher {
+    fn new(filters: &[String], default_provider: &str) -> Option<Self> {
         if filters.is_empty() {
             return None;
         }
 
         let matches_default_provider = filters.iter().any(|provider| provider == default_provider);
         Some(Self {
-            filters,
+            filters: filters.to_vec(),
             matches_default_provider,
         })
     }
@@ -909,70 +919,84 @@ impl<'a> ProviderMatcher<'a> {
     }
 }
 
-struct CwdMatcher<'a> {
-    wanted: &'a [PathBuf],
-    matches: HashMap<OsString, bool>,
+struct CwdMatcher {
+    wanted: Vec<PathBuf>,
+    matches: Mutex<HashMap<OsString, bool>>,
 }
 
-impl CwdMatcher<'_> {
-    fn matches(&mut self, cwd: &Path) -> bool {
+impl CwdMatcher {
+    fn matches(&self, cwd: &Path) -> bool {
         // Canonicalization can distinguish spellings that Path equality folds.
         let raw = cwd.as_os_str();
-        if let Some(&matches) = self.matches.get(raw) {
+        let mut cache = self
+            .matches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&matches) = cache.get(raw) {
             return matches;
         }
         let matches = self
             .wanted
             .iter()
             .any(|filter| path_utils::paths_match_after_normalization(cwd, filter));
-        self.matches.insert(raw.to_owned(), matches);
+        cache.insert(raw.to_owned(), matches);
         matches
     }
 }
 
-struct SummaryFilters<'a> {
-    allowed_sources: &'a [SessionSource],
-    provider_matcher: Option<&'a ProviderMatcher<'a>>,
-    cwd: Option<CwdMatcher<'a>>,
+struct SummaryFilters {
+    allowed_sources: Vec<SessionSource>,
+    provider_matcher: Option<ProviderMatcher>,
+    cwd: Option<CwdMatcher>,
     include_attached_threads: bool,
 }
 
-impl SummaryFilters<'_> {
+impl SummaryFilters {
     /// Filters only the rollout's first session metadata; copied fork metadata cannot override it.
-    fn matches(&mut self, meta: &SessionMeta, is_attached: bool) -> bool {
+    fn matches(&self, meta: &SessionMeta, is_attached: bool) -> bool {
         (self.include_attached_threads || !is_attached)
             && (self.allowed_sources.is_empty() || self.allowed_sources.contains(&meta.source))
             && self
                 .provider_matcher
+                .as_ref()
                 .is_none_or(|matcher| matcher.matches(meta.model_provider.as_deref()))
             && self
                 .cwd
-                .as_mut()
+                .as_ref()
                 .is_none_or(|matcher| matcher.matches(&meta.cwd))
     }
 }
 
-async fn read_head_summary(
-    path: &Path,
-    head_limit: usize,
-    filters: &mut SummaryFilters<'_>,
+fn read_head_summary(
+    lines: &mut dyn Iterator<Item = io::Result<String>>,
+    filters: &SummaryFilters,
 ) -> io::Result<Option<HeadTailSummary>> {
-    let mut lines = compression::open_rollout_line_reader(path).await?;
     let mut summary = HeadTailSummary::default();
     let mut lines_scanned = 0usize;
+    let event_msg_markers = LazyLock::force(&EVENT_MSG_MARKERS);
 
-    while lines_scanned < head_limit
+    while lines_scanned < HEAD_RECORD_LIMIT
         || (summary.saw_session_meta
             && (summary.preview.is_none() || summary.first_user_message.is_none())
-            && lines_scanned < head_limit + USER_EVENT_SCAN_LIMIT)
+            && lines_scanned < HEAD_RECORD_LIMIT + USER_EVENT_SCAN_LIMIT)
     {
-        let line_opt = lines.next_line().await?;
-        let Some(line) = line_opt else { break };
+        let Some(line) = lines.next().transpose()? else {
+            break;
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         lines_scanned += 1;
+
+        // After the first session header, only events can change the summary.
+        if summary.saw_session_meta
+            && !event_msg_markers
+                .iter()
+                .any(|marker| marker.find(trimmed.as_bytes()).is_some())
+        {
+            continue;
+        }
 
         let parsed = crate::parse_rollout_line(trimmed);
         let rollout_line = match parsed {

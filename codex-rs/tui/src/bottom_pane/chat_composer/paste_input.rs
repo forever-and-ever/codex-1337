@@ -10,8 +10,26 @@
 use super::*;
 use crate::bottom_pane::paste_burst::FlushResult;
 use crate::bottom_pane::textarea::EditTarget;
+use crate::clipboard_paste::snapshot;
 
 impl ChatComposer {
+    pub(in crate::bottom_pane) fn set_image_paste_home(&mut self, home: PathBuf) {
+        self.image_paste_home = Some(home);
+    }
+
+    pub(in crate::bottom_pane) fn image_pastes_ready(&mut self) -> bool {
+        let paths = self
+            .attachments
+            .local_images
+            .iter()
+            .map(|image| image.path.as_path());
+        if let Some(message) = snapshot::submission_blocker(paths) {
+            self.show_footer_flash(Line::from(message), Duration::from_secs(3));
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn insert_str(&mut self, text: &str) {
         self.insert_str_at_target(
             self.draft.textarea.edit_target(),
@@ -200,8 +218,8 @@ impl ChatComposer {
     /// - If Vim search is active, inserts text into its query.
     /// - Otherwise, if the paste is larger than `LARGE_PASTE_CHAR_THRESHOLD` chars, inserts a
     ///   placeholder element (expanded on submit) and stores the full text in `pending_pastes`.
-    /// - Otherwise, if the paste looks like an image path, attaches the image and inserts a
-    ///   trailing space so the user can keep typing naturally.
+    /// - Otherwise, an open regular image path reserves an attachment and starts a background copy.
+    ///   A trailing space lets the user keep typing while the private file is published.
     /// - Otherwise, inserts the pasted text directly into the textarea.
     ///
     /// Composer edits clear paste-burst Enter suppression and sync popups.
@@ -227,9 +245,6 @@ impl ChatComposer {
             query.editor.insert_str(&pasted);
             return true;
         }
-        self.draft.textarea_state.get_mut().follow_cursor();
-        let started_edit = self.begin_direct_edit();
-        let elements_before = self.draft.textarea.element_payloads();
         let target = self.draft.textarea.edit_target();
         let before_cursor = &self.draft.textarea.text()[..target.start()];
         let current_line = before_cursor.rsplit('\n').next().unwrap_or_default();
@@ -247,6 +262,26 @@ impl ChatComposer {
             pasted
         };
         let char_count = pasted.chars().count();
+        let image = if (2..=LARGE_PASTE_CHAR_THRESHOLD).contains(&char_count)
+            && self.image_paste_enabled()
+            && !self.is_bang_shell_command()
+            && let Some(home) = self.image_paste_home.as_deref()
+            && let Some(source) = snapshot::Source::open(&pasted)
+        {
+            match source.start(home, self.frame_requester.clone(), &self.app_event_tx) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    self.draft.paste_burst.clear_after_explicit_paste();
+                    self.show_footer_flash(Line::from(error.to_string()), Duration::from_secs(3));
+                    return true;
+                }
+            }
+        } else {
+            None
+        };
+        self.draft.textarea_state.get_mut().follow_cursor();
+        let started_edit = self.begin_direct_edit();
+        let elements_before = self.draft.textarea.element_payloads();
         if char_count > LARGE_PASTE_CHAR_THRESHOLD {
             let placeholder = self.next_large_paste_placeholder(char_count);
             self.draft
@@ -255,12 +290,11 @@ impl ChatComposer {
             self.draft
                 .pending_pastes
                 .push((placeholder, pasted.into_owned()));
-        } else if char_count > 1
-            && self.image_paste_enabled()
-            && self.handle_paste_image_path(&pasted)
-        {
+        } else if let Some(path) = image {
+            self.attach_image(path);
             let cursor = self.draft.textarea.cursor();
             self.draft.textarea.insert_str_at(cursor, " ");
+            self.show_footer_flash(Line::from("Copying image…"), Duration::from_secs(2));
         } else {
             self.insert_str_at_target(target, &pasted, shell_prefix);
         }

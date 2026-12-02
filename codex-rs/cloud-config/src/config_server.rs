@@ -59,6 +59,25 @@ pub async fn config_server_bundle_loader(
     loader.with_config_server(config)
 }
 
+/// Git must apply the same policy as Codex without opening the OS keyring.
+/// Refuse protected login before constructing an anonymous bundle loader.
+pub async fn anonymous_config_server_bundle_loader(
+    config: &ConfigServer,
+    codex_home: PathBuf,
+    routes: &AuthRouteConfig,
+) -> std::io::Result<CloudConfigBundleLoader> {
+    let resolved = resolve_config_server(config, routes, ConfigServerDiscovery::Disabled).await?;
+    if resolved.oauth.is_some() {
+        return Err(std::io::Error::other(
+            "Git cannot verify Codex workspace policy using a protected login",
+        ));
+    }
+    let service =
+        config_server_service(resolved, &codex_home, routes).map_err(std::io::Error::other)?;
+    let (loader, _) = managed_config_bundle_loader_for_service(service);
+    Ok(loader.with_config_server(config.clone()))
+}
+
 async fn create_config_server_service(
     config: &ConfigServer,
     codex_home: &Path,
@@ -75,6 +94,14 @@ async fn create_config_server_service(
             )
         })?;
 
+    config_server_service(resolved, codex_home, routes)
+}
+
+fn config_server_service(
+    resolved: ConfigServer,
+    codex_home: &Path,
+    routes: &AuthRouteConfig,
+) -> Result<CloudConfigBundleService<ConfigServerSource>, CloudConfigBundleLoadError> {
     let factory = config_server_http_client_factory(&resolved, routes);
     let codex_home = codex_home.to_path_buf();
     let source = ConfigServerSource::from_config_server(resolved, codex_home.clone(), factory)?;

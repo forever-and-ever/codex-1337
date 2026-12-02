@@ -1239,7 +1239,7 @@ async fn v2_implicit_and_explicit_invocations_retain_their_step_catalog() -> Tes
             TurnInputContext {
                 step_store,
                 turn_id: "turn-1".to_string(),
-                user_input: vec![UserInput::Mention {
+                user_input: &[UserInput::Mention {
                     name: installed.name.clone(),
                     path: installed.main_prompt.as_str().to_string(),
                 }],

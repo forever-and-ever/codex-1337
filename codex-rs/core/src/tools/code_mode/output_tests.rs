@@ -81,9 +81,7 @@ fn completed_timing_preserves_content_and_distinguishes_zero_from_unavailable() 
                 post_tool_use_payload: None,
             }
             .into_response(/*file_backed_tool_audio*/ false);
-            let mut history = crate::context_manager::ContextManager::new(
-                codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
-            );
+            let mut history = crate::context_manager::ContextManager::default();
             history.record_annotated_items(
                 std::slice::from_mut(&mut envelope),
                 codex_protocol::protocol::TruncationPolicy::Tokens(1),
@@ -94,9 +92,7 @@ fn completed_timing_preserves_content_and_distinguishes_zero_from_unavailable() 
                 item: envelope.item.clone(),
                 metadata: serde_json::from_value(persisted).unwrap(),
             };
-            let mut history = crate::context_manager::ContextManager::new(
-                codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
-            );
+            let mut history = crate::context_manager::ContextManager::default();
             history.replay_annotated_item(
                 &replayed,
                 codex_protocol::protocol::TruncationPolicy::Bytes(1),

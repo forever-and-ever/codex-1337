@@ -116,6 +116,15 @@ async fn preserves_explicit_oauth_and_flag_off_without_discovery() {
         credentials_store: Default::default(),
     };
 
+    let protected = ConfigServer {
+        base_url: format!("https://{address}"),
+        oauth: Some(Box::new(explicit_oauth.clone())),
+    };
+    let home = tempfile::tempdir().unwrap();
+    crate::anonymous_config_server_bundle_loader(&protected, home.path().into(), &routes)
+        .await
+        .expect_err("Git must refuse explicit OAuth without fetching anonymous policy");
+
     for (discovery, oauth) in [
         (ConfigServerDiscovery::Disabled, None),
         (

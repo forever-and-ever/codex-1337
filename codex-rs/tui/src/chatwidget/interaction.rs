@@ -359,19 +359,26 @@ impl ChatWidget {
         KeyEventAction::None
     }
 
-    /// Attach a local image, deferring model validation while the draft awaits its destination.
-    ///
-    /// Ordinary paste still checks the active model. Handoff only retains the attachment locally;
-    /// submission validates the destination model and backend before admission.
-    pub(crate) fn attach_image(&mut self, path: PathBuf, context: ClipboardPasteContext) {
+    pub(super) fn allows_image_attachment(&mut self, context: ClipboardPasteContext) -> bool {
+        if self.has_active_view() {
+            return false;
+        }
         if context == ClipboardPasteContext::Composer && !self.current_model_supports_images() {
             self.add_to_history(history_cell::new_warning_event(
                 self.image_inputs_not_supported_message(),
             ));
             self.request_redraw();
+            return false;
+        }
+        true
+    }
+
+    /// Attach a local image, deferring model validation while a draft awaits its destination.
+    pub(crate) fn attach_image(&mut self, path: PathBuf, context: ClipboardPasteContext) {
+        if !self.allows_image_attachment(context) {
             return;
         }
-        tracing::info!("attach_image path={path:?}");
+        tracing::debug!("attaching frontend image");
         if context == ClipboardPasteContext::DraftHandoff && !self.has_active_view() {
             self.bottom_pane.settle_before_handoff_image();
         }

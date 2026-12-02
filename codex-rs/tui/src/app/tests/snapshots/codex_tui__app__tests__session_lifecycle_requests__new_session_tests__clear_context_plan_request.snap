@@ -8,10 +8,9 @@ Scenario: Clear context and implement the approved plan in a fresh thread.
 -- request 1 (request) --
 00:message/developer:
     Help the user.
-01:message/developer[3]:
+01:message/developer[2]:
     [01] <SKILLS_INSTRUCTIONS>
     [02] <PERMISSIONS_INSTRUCTIONS>
-    [03] <COLLABORATION_MODE>
 02:message/user:
     <ENVIRONMENT_CONTEXT>
 03:message/user:
