@@ -97,6 +97,7 @@ impl ChatWidget {
         let cwd_changed = self.current_cwd != session.cwd;
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
         self.thread_id = Some(session.thread_id);
+        self.is_subagent = session.is_subagent;
         self.read_only_history = session.read_only_history;
         self.thread_settings_confirmed = session.thread_settings_confirmed;
         self.sync_context_window_visibility();

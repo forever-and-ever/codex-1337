@@ -3278,6 +3278,24 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
             .expect("create saved task"),
         )?);
     }
+    let child = ThreadId::from_string(
+        &app_test_support::create_fake_rollout_with_source(
+            &app.config.codex_home,
+            "2025-01-04T12-00-00",
+            "2025-01-04T12:00:00Z",
+            "Worker",
+            Some(&app.config.model_provider_id),
+            None,
+            codex_protocol::protocol::SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+                parent_thread_id: saved[1],
+                depth: 1,
+                agent_path: None,
+                agent_nickname: None,
+                agent_role: None,
+            }),
+        )
+        .expect("create saved subagent"),
+    )?;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let backend = server.backend_id();
@@ -3328,6 +3346,26 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
     assert_eq!(app.visit_history.cursor(), Some(1));
     assert_eq!(app.visit_history.len(), 3);
     assert_eq!(app.current_displayed_thread_id(), Some(b));
+    // A worker is a detour, not a visit, even without a nickname or agent path.
+    Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, child)).await?;
+    assert_eq!(app.current_displayed_thread_id(), Some(child));
+    assert!(!app.observe_displayed_visit(backend));
+    assert_eq!(app.visit_history.cursor(), Some(1));
+    assert_eq!(
+        app.visit_history.thread_at(2).map(|key| key.thread_id),
+        Some(a)
+    );
+    Box::pin(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        forward(crossterm::event::MouseEventKind::Down(
+            crossterm::event::MouseButton::Back,
+        )),
+    ))
+    .await?;
+    Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
+    assert_eq!(app.current_displayed_thread_id(), Some(b));
+    assert!(!app.observe_displayed_visit(backend));
     // An unsuccessful open keeps the forward branch; a successful new visit replaces it.
     Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut server, ThreadId::new()))
         .await?;

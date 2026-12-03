@@ -795,6 +795,7 @@ mod tests {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,

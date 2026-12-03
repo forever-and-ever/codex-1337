@@ -45,6 +45,9 @@ impl VisitHistory {
 
 impl App {
     pub(super) fn observe_displayed_visit(&mut self, backend: BackendId) -> bool {
+        if self.chat_widget.is_subagent() {
+            return false;
+        }
         let Some(thread_id) = self.chat_widget.thread_id() else {
             return false;
         };
@@ -77,7 +80,10 @@ impl App {
         let Some(key) = self.visit_history.thread_at(index) else {
             return Ok(());
         };
-        if self.visit_history.cursor() == Some(index) {
+        if self.visit_history.cursor() == Some(index)
+            && key.backend == server.backend_id()
+            && self.chat_widget.thread_id() == Some(key.thread_id)
+        {
             return Ok(());
         }
         if key.backend != server.backend_id() {

@@ -276,8 +276,9 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
 After you visit a second conversation, the top row shows this window’s visit history.
 Click a name or use the arrows or mouse Back/Forward buttons. Opening a different
-conversation after going Back replaces the forward branch. History is not saved on
-exit; Alt+Left/Right still cycle through agents rather than through visits.
+conversation after going Back replaces the forward branch. Viewing a subagent does
+not add a visit or discard that branch; mouse Back returns to the last conversation.
+History is not saved on exit; Alt+Left/Right still cycle through agents.
 
 ## Saved-thread links
 

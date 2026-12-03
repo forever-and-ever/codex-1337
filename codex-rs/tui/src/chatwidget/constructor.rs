@@ -223,6 +223,7 @@ impl ChatWidget {
             read_only_thread: None,
             read_only_history: false,
             thread_settings_confirmed: false,
+            is_subagent: false,
             provider_error: None,
             fork_in_progress: false,
             misalignment_policy_violation: None,

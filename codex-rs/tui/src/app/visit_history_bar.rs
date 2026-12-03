@@ -367,10 +367,16 @@ impl App {
                 if !self.visit_input_available(tui, *mouse) {
                     return Ok(true);
                 }
-                self.displayed_visit().and_then(|visit| match mouse.kind {
-                    Down(Back) => visit.index.checked_sub(1),
-                    _ => (visit.index + 1 < self.visit_history.len()).then_some(visit.index + 1),
-                })
+                if self.chat_widget.is_subagent() && matches!(mouse.kind, Down(Back)) {
+                    self.visit_history.cursor()
+                } else {
+                    self.displayed_visit().and_then(|visit| match mouse.kind {
+                        Down(Back) => visit.index.checked_sub(1),
+                        _ => {
+                            (visit.index + 1 < self.visit_history.len()).then_some(visit.index + 1)
+                        }
+                    })
+                }
             }
             Down(Left) => {
                 if !self.visit_input_available(tui, *mouse) {

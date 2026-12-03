@@ -1462,6 +1462,7 @@ impl App {
                 .unwrap_or_default(),
         );
         session.thread_id = thread_id;
+        session.is_subagent = crate::app_server_session::thread_is_subagent(&notification.thread);
         // The primary session supplies defaults. The new thread supplies its own fork parent.
         session.set_fork_parent(notification.thread.forked_from_id.as_deref());
         session.daybreak_enabled = notification.thread.daybreak_enabled.unwrap_or(false);
