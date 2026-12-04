@@ -1726,7 +1726,7 @@ async fn subagent_approval_respects_root_ownership() -> Result<()> {
 }
 
 async fn check_subagent_approval_routing(mcp_first: bool) -> Result<()> {
-    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let codex_home = tempdir()?;
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     app.config.sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.path().abs());
@@ -1783,7 +1783,12 @@ async fn check_subagent_approval_routing(mcp_first: bool) -> Result<()> {
             parent_thread_id = child_thread_id;
         }
         if mcp_first {
-            send_failed_mcp_startup(&mut app, &app_server, parent_thread_id).await;
+            let before = app.server_operations.preview(Some(root));
+            for _ in 0..2 {
+                send_failed_mcp_startup(&mut app, &app_server, parent_thread_id).await;
+            }
+            // A status burst must neither grant a foreign thread ownership nor crowd out a pending user action.
+            assert_eq!(app.server_operations.preview(Some(root)), before);
         }
         let mut request = exec_approval_request(
             parent_thread_id,
@@ -1810,6 +1815,15 @@ async fn check_subagent_approval_routing(mcp_first: bool) -> Result<()> {
             ),
             (owned, owned, owned),
         );
+        if mcp_first {
+            app.settle_turn_submissions(&mut app_server).await?;
+            let verified = std::iter::from_fn(|| app_event_rx.try_recv().ok())
+                .filter(|event| matches!(event, AppEvent::VerifiedServerNotification(_)))
+                .count();
+            if depth == 1 {
+                assert_eq!(verified, if owned { 2 } else { 0 });
+            }
+        }
     }
     Ok(())
 }

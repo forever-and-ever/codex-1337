@@ -23,34 +23,42 @@ impl App {
         thread_id: ThreadId,
         notification: ServerNotification,
     ) {
+        // An unverified thread must not acquire a thread channel merely by emitting a status.
+        let pending = self
+            .server_operations
+            .pending_mcp_ownership
+            .entry(thread_id)
+            .or_default();
+        pending.push(notification);
+        if pending.len() > 1 {
+            return;
+        }
         let epoch = self.server_operations.epoch();
         self.request_server(
-                server,
-                UiRequestScope::Connection,
-                UiRequestKind::ReadOnly,
-                "Verifying MCP notification owner",
-                move |handle| async move {
-                    Ok(read_mcp_subagent_parent_thread_id(handle, thread_id).await)
-                },
-                move |app, _, result| {
-                    if let Ok(Some(parent_thread_id)) = result
-                        && app.is_family_thread(parent_thread_id)
-                    {
-                        app.app_event_tx
-                            .send(AppEvent::VerifiedServerNotification(Box::new(
-                                VerifiedServerNotification {
-                                    epoch,
-                                    notification,
-                                    verification: Verification::Mcp {
-                                        thread_id,
-                                        parent_thread_id,
-                                    },
-                                },
-                            )));
+            server,
+            UiRequestScope::Connection,
+            UiRequestKind::ThreadMetadataRead,
+            "Verifying MCP notification owner",
+            move |handle| async move { Ok(read_mcp_subagent_parent_thread_id(handle, thread_id).await) },
+            move |app, _, result| {
+                let Some(notifications) = app.server_operations.pending_mcp_ownership.remove(&thread_id) else {
+                    return Ok(());
+                };
+                if let Ok(Some(parent_thread_id)) = result
+                    && app.is_family_thread(parent_thread_id)
+                {
+                    for notification in notifications {
+                        let verified = VerifiedServerNotification {
+                            epoch,
+                            notification,
+                            verification: Verification::Mcp { thread_id, parent_thread_id },
+                        };
+                        app.app_event_tx.send(AppEvent::VerifiedServerNotification(Box::new(verified)));
                     }
-                    Ok(())
-                },
-            );
+                }
+                Ok(())
+            },
+        );
     }
 
     pub(in crate::app) fn verify_thread_closure(

@@ -310,23 +310,21 @@ impl App {
                 }),
             }),
         };
+        let operation = match (kind, scope) {
+            (UiRequestKind::ThreadMetadataRead, _) => ServerOperation::ThreadMetadataRead(request),
+            (_, UiRequestScope::Connection) => {
+                ServerOperation::Connection(ConnectionMutation::UiRequest(request))
+            }
+            (UiRequestKind::ReadOnly, _) => {
+                ServerOperation::Catalog(CatalogRequest::UiRequest(request))
+            }
+            (UiRequestKind::Mutation, _) => {
+                ServerOperation::Mutation(ThreadMutation::UiRequest(request))
+            }
+        };
         match scope {
-            UiRequestScope::Connection => self.enqueue_connection_operation(
-                server,
-                ServerOperation::Connection(ConnectionMutation::UiRequest(request)),
-            ),
+            UiRequestScope::Connection => self.enqueue_connection_operation(server, operation),
             UiRequestScope::Thread(thread_id) | UiRequestScope::DisplayedThread(thread_id) => {
-                let operation = match kind {
-                    UiRequestKind::ReadOnly => {
-                        ServerOperation::Catalog(CatalogRequest::UiRequest(request))
-                    }
-                    UiRequestKind::ThreadMetadataRead => {
-                        ServerOperation::ThreadMetadataRead(request)
-                    }
-                    UiRequestKind::Mutation => {
-                        ServerOperation::Mutation(ThreadMutation::UiRequest(request))
-                    }
-                };
                 self.enqueue_server_operation(server, thread_id, operation);
             }
         }

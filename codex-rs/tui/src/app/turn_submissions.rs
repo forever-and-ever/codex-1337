@@ -147,8 +147,8 @@ pub(in crate::app) use detach::DetachScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum OperationLane {
     Thread(ThreadId),
-    /// TELOS(warpaint): cosmetic reads never order or gate conversation work.
-    ThreadMetadata(ThreadId),
+    /// Background reads never gate conversation work or occupy its pending-input preview.
+    ThreadMetadata(OperationScope),
     Control(ThreadId),
     Exit,
     Connection,
@@ -173,6 +173,7 @@ pub(super) use navigation::SelectionAfter;
 pub(super) struct ServerOperations {
     lanes: HashMap<OperationLane, SubmissionLane>,
     navigation: navigation::NavigationOwner,
+    pub(in crate::app) pending_mcp_ownership: HashMap<ThreadId, Vec<ServerNotification>>,
     next_order: u64,
     epoch: u64,
     control_tx: mpsc::UnboundedSender<ServerCompletion>,
@@ -185,6 +186,7 @@ impl Default for ServerOperations {
         Self {
             lanes: HashMap::new(),
             navigation: navigation::NavigationOwner::default(),
+            pending_mcp_ownership: HashMap::new(),
             next_order: 0,
             epoch: 0,
             control_tx,

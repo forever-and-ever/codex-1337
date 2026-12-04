@@ -44,7 +44,7 @@ pub(in crate::app) enum ServerOperation {
     Mutation(ThreadMutation),
     Control(ControlOperation),
     Catalog(CatalogRequest),
-    /// TELOS(warpaint): silent hydration of persistent presentation metadata.
+    /// Silent thread metadata lookup; its target need not be attached.
     ThreadMetadataRead(ui_requests::UiRequest),
     Connection(ConnectionMutation),
     Realtime(RealtimeOperation),
@@ -225,7 +225,7 @@ impl ServerOperation {
             Self::Connection(_) => OperationLane::Connection,
             Self::Control(ControlOperation::DetachAndExit { .. }) => OperationLane::Exit,
             Self::Control(_) => OperationLane::Control(thread_id()),
-            Self::ThreadMetadataRead(_) => OperationLane::ThreadMetadata(thread_id()),
+            Self::ThreadMetadataRead(_) => OperationLane::ThreadMetadata(scope),
             Self::Mutation(_) | Self::Catalog(_) => OperationLane::Thread(thread_id()),
         }
     }

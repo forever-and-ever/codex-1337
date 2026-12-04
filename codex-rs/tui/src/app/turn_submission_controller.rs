@@ -515,7 +515,7 @@ impl App {
         let origin = active.origin.clone();
         let completions = self.thread_delivery.completion_tx.clone();
         let control_completions = self.server_operations.control_tx.clone();
-        let urgent = matches!(&active.request, SubmissionRequest::Operation(operation) if matches!(&**operation, ServerOperation::Control(_) | ServerOperation::Realtime(_) | ServerOperation::Response(_) | ServerOperation::Connection(_)));
+        let urgent = matches!(&active.request, SubmissionRequest::Operation(operation) if matches!(&**operation, ServerOperation::Control(_) | ServerOperation::Realtime(_) | ServerOperation::Response(_)));
         let settings_supported = server.operation_settings_supported();
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
             let outcome = if !permitted {
@@ -527,28 +527,20 @@ impl App {
             } else {
                 worker::send(handle, request, origin).await
             };
-            if urgent {
-                let _ = control_completions.send(ServerCompletion::Request(Box::new(
-                    ControlCompletion {
-                        scope,
+            if let OperationScope::Thread(thread_id) = scope && !urgent {
+                let _ = completions
+                    .send(LocalThreadCompletion::Submission {
+                        thread_id,
                         id,
                         epoch,
-                        outcome,
-                    },
+                        outcome: Box::new(outcome),
+                    })
+                    .await;
+            } else {
+                let _ = control_completions.send(ServerCompletion::Request(Box::new(
+                    ControlCompletion { scope, id, epoch, outcome },
                 )));
-                return;
             }
-            let OperationScope::Thread(thread_id) = scope else {
-                unreachable!("connection receipt must use owned completion channel")
-            };
-            let _ = completions
-                .send(LocalThreadCompletion::Submission {
-                    thread_id,
-                    id,
-                    epoch,
-                    outcome: Box::new(outcome),
-                })
-                .await;
         }));
         let key = match &active.request {
             SubmissionRequest::Operation(operation) => operation.lane(scope),
@@ -669,6 +661,7 @@ impl App {
             SubmissionEvent::Retire => {
                 self.supersede_pending_navigation();
                 self.drain_local_navigation_recovery().await;
+                self.server_operations.pending_mcp_ownership.clear();
                 self.server_operations.epoch = self
                     .server_operations
                     .epoch
@@ -686,7 +679,7 @@ impl App {
                     })
                     .filter_map(|lane| lane.active.origin.thread_id())
                     .collect::<HashSet<_>>();
-                if !lanes.is_empty() {
+                if lanes.keys().any(|key| !matches!(key, OperationLane::ThreadMetadata(_))) {
                     self.chat_widget.add_error_message("Connection changed while sending. The original may still be delivered; pending messages return as drafts and have not been resent.".into());
                 }
                 for (_, lane) in lanes {
