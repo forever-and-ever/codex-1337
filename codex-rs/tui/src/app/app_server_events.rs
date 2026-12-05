@@ -63,6 +63,9 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        let Some(event) = self.defer_rewind_server_event(event) else {
+            return;
+        };
         match event {
             AppServerEvent::Lagged { skipped } => {
                 tracing::warn!(
@@ -219,6 +222,7 @@ impl App {
         {
             return;
         }
+        self.invalidate_prompt_badges_on(&notification);
         self.handle_agent_picker_visibility_notification(app_server_client, &notification);
 
         if let ServerNotification::ThreadStarted(started) = &notification

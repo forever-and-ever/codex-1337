@@ -1,5 +1,6 @@
 //! Retirement changes family membership, never conversation history.
 use super::LocalAgentControl;
+use super::LocalAgentRuntime;
 use codex_agent_graph_store::AgentGraphStore;
 use codex_agent_graph_store::ThreadSpawnEdgeStatus;
 use codex_protocol::AgentPath;
@@ -8,6 +9,8 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
+use tokio::sync::OwnedRwLockWriteGuard;
 use tracing::warn;
 
 async fn retirement_descendants(
@@ -41,6 +44,34 @@ async fn retirement_descendants(
         }
     }
     Ok(descendants)
+}
+
+impl LocalAgentRuntime {
+    /// Freeze registration briefly while the caller reserves the live members.
+    pub(crate) async fn try_inspect_rewind_family(
+        &self,
+        root: ThreadId,
+    ) -> CodexResult<Option<(OwnedRwLockWriteGuard<()>, Vec<ThreadId>)>> {
+        let Ok(lifecycle) = Arc::clone(&self.lifecycle).try_write_owned() else {
+            return Ok(None);
+        };
+        let state = self.upgrade()?;
+        let graph = state.agent_graph_store();
+        let mut live_children = HashMap::<ThreadId, Vec<ThreadId>>::new();
+        for (parent, child) in state.list_live_thread_spawn_edges().await {
+            if self
+                .registry
+                .agent_metadata_for_thread(child)
+                .is_some_and(|metadata| {
+                    !metadata.agent_path.as_ref().is_some_and(AgentPath::is_root)
+                })
+            {
+                live_children.entry(parent).or_default().push(child);
+            }
+        }
+        let descendants = retirement_descendants(root, graph.as_deref(), &live_children).await?;
+        Ok(Some((lifecycle, descendants)))
+    }
 }
 
 impl LocalAgentControl {

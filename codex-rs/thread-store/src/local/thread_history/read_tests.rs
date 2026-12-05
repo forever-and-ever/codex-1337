@@ -1587,6 +1587,7 @@ async fn lineage_reads_page_across_parent_and_child_segments() {
 
     let gap_cursor = serde_json::to_string(&HistoryCursor {
         requested_thread_id: child_id,
+        leaf_id: child_id,
         rollout_ordinal: 6,
         include_anchor: true,
         scope: CursorScope::Turns,
@@ -1838,6 +1839,302 @@ async fn lineage_reads_nested_forks() {
         occurrence_turn.turns[0].root_turn_id.as_deref(),
         Some("causal-root")
     );
+}
+
+#[tokio::test]
+async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
+    let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let root = rollout_path(home.path(), thread_id);
+    append_dialogue(&root, thread_id, 1, "shared", &["shared-user"]);
+    let split = history_position(&root, thread_id, 5);
+    append_dialogue(&root, thread_id, 5, "original", &["original-user"]);
+    let live = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .expect("project current history including the future-hidden source tail");
+    assert_eq!(turn_ids(&live), ["original"]);
+
+    let sibling_id = ThreadId::default();
+    let parked = home.path().join(codex_rollout::ARCHIVED_SESSIONS_SUBDIR);
+    let sibling = parked.join(
+        rollout_path(home.path(), sibling_id)
+            .file_name()
+            .expect("rollout filename"),
+    );
+    write_rollout(&sibling, thread_id, Some(split));
+    append_dialogue(
+        &sibling,
+        thread_id,
+        6,
+        "replacement",
+        &["replacement-user", "steer"],
+    );
+    let nested_id = ThreadId::default();
+    let nested = rollout_path(home.path(), nested_id);
+    write_rollout(
+        &nested,
+        thread_id,
+        Some(history_position(&sibling, sibling_id, 11)),
+    );
+    append_dialogue(&nested, thread_id, 12, "nested", &["nested-user"]);
+    append_dialogue(&sibling, thread_id, 11, "sibling-tail", &["tail-user"]);
+
+    let leaf = crate::RewindBranchId(nested_id);
+    let read = |cursor, direction, anchor, leaf, path| {
+        super::super::branch_pages::list_branch_turns_at(
+            &store,
+            turn_params(
+                thread_id,
+                cursor,
+                1,
+                direction,
+                StoredTurnItemsView::Summary,
+            ),
+            leaf,
+            anchor,
+            path,
+        )
+    };
+    let center = read(
+        None,
+        SortDirection::Asc,
+        Some("replacement"),
+        leaf,
+        nested.clone(),
+    )
+    .await
+    .expect("rebuild cold archived ancestor and locate replacement");
+    assert_eq!(turn_ids(&center), ["replacement"]);
+    assert_eq!(
+        center.turns[0]
+            .items
+            .iter()
+            .map(|item| item.item_id.as_str())
+            .collect::<Vec<_>>(),
+        ["replacement-user", "steer", "replacement-agent"],
+    );
+    append_dialogue(&root, thread_id, 9, "live-append", &["live-user"]);
+    crate::local::thread_history_materialization::materialize_to_sqlite(&store, thread_id, &root)
+        .await
+        .expect("append unrelated live history after opening a parked branch cursor");
+    let newest = read(
+        center.next_cursor.clone(),
+        SortDirection::Asc,
+        None,
+        leaf,
+        nested.clone(),
+    )
+    .await
+    .expect("page into the selected nested tail");
+    assert_eq!(turn_ids(&newest), ["nested"]);
+    assert!(newest.next_cursor.is_none());
+    let oldest = read(
+        center.backwards_cursor,
+        SortDirection::Desc,
+        None,
+        leaf,
+        nested.clone(),
+    )
+    .await
+    .expect("page back to the shared prefix without revisiting the anchor");
+    assert_eq!(turn_ids(&oldest), ["shared"]);
+    assert!(oldest.next_cursor.is_none());
+
+    let twin = crate::RewindBranchId(ThreadId::default());
+    let twin_path = rollout_path(home.path(), twin.0);
+    fs::copy(&nested, &twin_path).expect("create equal-length history under a different leaf ID");
+    assert!(matches!(
+        read(center.next_cursor.clone(), SortDirection::Asc, None, twin, twin_path).await,
+        Err(ThreadStoreError::InvalidRequest { message }) if message.contains("different rollout leaf")
+    ));
+    append_dialogue(&nested, thread_id, 16, "changed-leaf", &["changed-user"]);
+    crate::local::thread_history_materialization::materialize_to_sqlite(&store, nested_id, &nested)
+        .await
+        .expect("append to the selected leaf itself");
+    assert!(matches!(
+        read(
+            center.next_cursor,
+            SortDirection::Asc,
+            None,
+            leaf,
+            nested.clone()
+        )
+        .await,
+        Err(ThreadStoreError::InvalidRequest { message }) if message.contains("reload without a cursor")
+    ));
+    assert!(matches!(
+        read(
+            None,
+            SortDirection::Asc,
+            Some("original"),
+            leaf,
+            nested.clone()
+        )
+        .await,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+
+    let sibling_selection = crate::RewindBranchId(sibling_id);
+    let archived = read(
+        None,
+        SortDirection::Desc,
+        None,
+        sibling_selection,
+        sibling.clone(),
+    )
+    .await
+    .expect("extend an ancestor's bounded projection when that rollout is selected");
+    assert_eq!(turn_ids(&archived), ["sibling-tail"]);
+
+    let items = super::super::branch_pages::list_branch_items_at(
+        &store,
+        item_params(thread_id, Some("replacement"), None, 1, SortDirection::Desc),
+        leaf,
+        nested.clone(),
+    )
+    .await
+    .expect("page typed items on the selected branch");
+    assert_eq!(item_ids(&items), ["replacement-agent"]);
+    let item_page = super::super::branch_pages::list_branch_items_at(
+        &store,
+        item_params(
+            thread_id,
+            Some("replacement"),
+            items.next_cursor,
+            10,
+            SortDirection::Desc,
+        ),
+        leaf,
+        nested.clone(),
+    )
+    .await
+    .expect("continue item page without revisiting its edge");
+    assert_eq!(item_ids(&item_page), ["steer", "replacement-user"]);
+
+    // An anchored ascending read inside the selected leaf neither reopens nor projects its ancestors.
+    fs::remove_file(sibling).expect("hide sibling ancestor");
+    let runtime = store.state_db().await.expect("state database");
+    let mut metadata = runtime
+        .get_thread(thread_id)
+        .await
+        .expect("read active metadata")
+        .expect("thread metadata");
+    metadata.rollout_path = nested.clone();
+    runtime
+        .upsert_thread(&metadata)
+        .await
+        .expect("switch physical history for the logical thread");
+    assert!(matches!(
+        store
+            .list_turns(turn_params(
+                thread_id,
+                live.backwards_cursor,
+                1,
+                SortDirection::Asc,
+                StoredTurnItemsView::NotLoaded
+            ))
+            .await,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+    let warm = read(None, SortDirection::Asc, Some("nested"), leaf, nested)
+        .await
+        .expect("read warm local rows without opening siblings");
+    assert_eq!(turn_ids(&warm), ["nested"]);
+}
+
+fn append_dialogue(
+    path: &std::path::Path,
+    thread_id: ThreadId,
+    start: u64,
+    turn_id: &str,
+    users: &[&str],
+) {
+    use std::io::Write;
+
+    use codex_protocol::items::AgentMessageContent;
+    use codex_protocol::items::AgentMessageItem;
+    use codex_protocol::items::TurnItem;
+    use codex_protocol::items::UserMessageItem;
+    use codex_protocol::models::MessagePhase;
+    use codex_protocol::protocol::ItemCompletedEvent;
+    use codex_protocol::protocol::TurnCompleteEvent;
+    use codex_protocol::protocol::TurnStartedEvent;
+    use codex_protocol::user_input::UserInput;
+
+    let turn_id = turn_id.to_string();
+    let completed = |item| {
+        EventMsg::ItemCompleted(ItemCompletedEvent {
+            content_token_count: None,
+            thread_id,
+            turn_id: turn_id.clone(),
+            item,
+            started_at_ms: None,
+            completed_at_ms: 1,
+        })
+    };
+    let prompts = users.iter().map(|&user| {
+        completed(TurnItem::UserMessage(UserMessageItem {
+            id: user.to_string(),
+            client_id: None,
+            source_response_item_id: None,
+            content: vec![UserInput::Text {
+                text: user.to_string(),
+                text_elements: Vec::new(),
+            }],
+        }))
+    });
+    let started = EventMsg::TurnStarted(TurnStartedEvent {
+        turn_attribution: None,
+        turn_id: turn_id.clone(),
+        root_turn_id: None,
+        trace_id: None,
+        started_at: None,
+        model_context_window: None,
+        collaboration_mode_kind: Default::default(),
+    });
+    let response = completed(TurnItem::AgentMessage(AgentMessageItem {
+        moderation: None,
+        id: format!("{turn_id}-agent"),
+        content: vec![AgentMessageContent::Text {
+            text: turn_id.clone(),
+        }],
+        phase: Some(MessagePhase::FinalAnswer),
+        memory_citation: None,
+        delivery: None,
+        questions: None,
+    }));
+    let complete = EventMsg::TurnComplete(TurnCompleteEvent {
+        root_turn_id: None,
+        turn_id: turn_id.clone(),
+        last_agent_message: None,
+        error: None,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
+    });
+    let items = std::iter::once(started)
+        .chain(prompts)
+        .chain([response, complete]);
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .expect("open fixture");
+    for (ordinal, item) in (start..).zip(items) {
+        let line = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal: Some(ordinal),
+            item: RolloutItem::EventMsg(item),
+        };
+        serde_json::to_writer(&mut file, &line).expect("serialize dialogue");
+        writeln!(file).expect("terminate rollout line");
+    }
 }
 
 async fn store_with_mode(history_mode: ThreadHistoryMode) -> (TempDir, LocalThreadStore, ThreadId) {

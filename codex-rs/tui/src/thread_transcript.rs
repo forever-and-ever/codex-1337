@@ -27,6 +27,7 @@ use std::path::Path;
 mod activity_pages;
 mod computer_groups;
 mod other_items;
+mod prompt_branches;
 pub(crate) mod tools;
 
 pub(crate) use activity_pages::fold_trailing_activity_details;
@@ -37,6 +38,8 @@ pub(crate) use activity_pages::is_hidden_activity_detail;
 )]
 pub(crate) use computer_groups::join_computer_groups;
 pub(crate) use computer_groups::older_computer_group;
+pub(crate) use prompt_branches::branch_turns_to_transcript_cells;
+pub(crate) use prompt_branches::project_items;
 
 pub(crate) type TranscriptCells = Vec<Arc<dyn HistoryCell>>;
 
@@ -133,28 +136,15 @@ pub(crate) fn thread_to_transcript_cells(
     metadata: &dyn Fn(ThreadId) -> crate::multi_agents::AgentMetadata,
     image_origin: crate::history_cell::ImagePathOrigin,
 ) -> TranscriptCells {
-    let cwd = thread.cwd;
-    let thread_id = ThreadId::from_string(&thread.id).ok();
-    let mut cells = Vec::new();
-    let mut owned = crate::code_mode_transcript::Reducers::default();
-    for turn in thread.turns {
-        append_thread_items(
-            &mut cells,
-            &mut owned,
-            thread_id,
-            cwd.as_path(),
-            turn.items,
-            raw_reasoning_visibility,
-            config,
-            metadata,
-            image_origin,
-        );
-        if let Some(error) = turn.error {
-            cells.push(Arc::new(crate::history_cell::new_error_event(
-                error.message,
-            )));
-        }
-    }
+    let mut cells = prompt_branches::project_turns(
+        ThreadId::from_string(&thread.id).ok(),
+        thread.cwd.as_path(),
+        thread.turns,
+        raw_reasoning_visibility,
+        config,
+        metadata,
+        image_origin,
+    );
     if cells.is_empty() {
         cells.push(Arc::new(PlainHistoryCell::new(vec![
             "No transcript content available".italic().dim().into(),
@@ -172,32 +162,29 @@ pub(crate) fn thread_items_to_transcript_cells(
     metadata: &dyn Fn(ThreadId) -> crate::multi_agents::AgentMetadata,
     image_origin: crate::history_cell::ImagePathOrigin,
 ) -> TranscriptCells {
-    let mut cells = Vec::new();
-    let mut owned = crate::code_mode_transcript::Reducers::default();
-    append_thread_items(
-        &mut cells,
-        &mut owned,
+    prompt_branches::project_items(
         thread_id,
         cwd,
-        items.into_iter().map(ThreadItem::untimed),
+        items
+            .into_iter()
+            .map(|item| (None, ThreadItem::untimed(item))),
         raw_reasoning_visibility,
         config,
         metadata,
         image_origin,
-    );
-    cells
+    )
 }
 
 #[expect(
     clippy::too_many_arguments,
     reason = "private body shared by the two projection entry points"
 )]
-fn append_thread_items(
+fn append_thread_items<'a>(
     cells: &mut TranscriptCells,
     owned: &mut crate::code_mode_transcript::Reducers,
     thread_id: Option<ThreadId>,
     cwd: &Path,
-    items: impl IntoIterator<Item = ThreadItem>,
+    items: impl IntoIterator<Item = (Option<&'a str>, ThreadItem)>,
     raw_reasoning_visibility: RawReasoningVisibility,
     config: Option<&Config>,
     metadata: &dyn Fn(ThreadId) -> crate::multi_agents::AgentMetadata,
@@ -207,11 +194,14 @@ fn append_thread_items(
         thread_id.and_then(|thread_id| InlineVisualizationContext::from_config(config, thread_id))
     });
     let mut pending: Option<crate::history_cell::ComputerActivityCell> = None;
-    for ThreadItem {
-        payload: item,
-        started_at_ms,
-        completed_at_ms,
-    } in items
+    for (
+        turn_id,
+        ThreadItem {
+            payload: item,
+            started_at_ms,
+            completed_at_ms,
+        },
+    ) in items
     {
         if let ThreadItemPayload::CodeModeOwned(scope) = item {
             flush_computer(&mut pending, cells);
@@ -280,6 +270,7 @@ fn append_thread_items(
                     started_at_ms,
                     completed_at_ms,
                 },
+                turn_id,
                 cwd,
                 raw_reasoning_visibility,
                 inline_visualization_context.clone(),
@@ -328,6 +319,7 @@ fn append_thread_items(
                         started_at_ms,
                         completed_at_ms,
                     },
+                    turn_id,
                     cwd,
                     raw_reasoning_visibility,
                     inline_visualization_context.clone(),
@@ -374,6 +366,7 @@ fn append_thread_items(
 /// Project one item without changing the active widget or its turn lifecycle.
 fn item_to_cells(
     item: ThreadItem,
+    turn_id: Option<&str>,
     cwd: &Path,
     raw_reasoning_visibility: RawReasoningVisibility,
     inline_visualization_context: Option<InlineVisualizationContext>,
@@ -446,10 +439,12 @@ fn item_to_cells(
                 UserHistoryCell {
                     timestamp: None,
                     presentation: Default::default(),
-                    prompt_identity: crate::prompt_order::UserPromptIdentity {
+                    prompt_identity: crate::prompt_order::UserPromptIdentity::from_item(
+                        turn_id,
+                        &item.id,
                         client_id,
                         source_response_item_id,
-                    },
+                    ),
                     message,
                     text_elements: elements,
                     local_image_paths: item.local_image_paths(),
@@ -590,6 +585,7 @@ pub(crate) fn scoped_item_cells(
     }
     item_to_cells(
         ThreadItem::untimed(item),
+        /*turn_id*/ None,
         cwd,
         RawReasoningVisibility::Hidden,
         /*inline_visualization_context*/ None,

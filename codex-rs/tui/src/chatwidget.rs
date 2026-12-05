@@ -814,7 +814,7 @@ pub(crate) struct ChatWidget {
     pub(crate) subagent_roster: crate::subagent_roster::SharedRoster,
     external_editor_state: ExternalEditorState,
     last_rendered_user_message_display: Option<UserMessageDisplay>,
-    last_rendered_user_message_client_id: Option<String>,
+    last_rendered_user_prompt: crate::prompt_order::UserPromptIdentity,
     last_non_retry_error: Option<(String, String)>,
     // Keep fixture storage alive until all other widget fields have been dropped.
     #[cfg(test)]
@@ -1300,16 +1300,12 @@ impl ChatWidget {
     fn on_committed_user_message(
         &mut self,
         items: &[UserInput],
-        client_id: Option<&str>,
+        identity: crate::prompt_order::UserPromptIdentity,
         from_replay: bool,
         turn_id: &str,
-        source_response_item_id: Option<&codex_protocol::ResponseItemId>,
         timestamp: Option<history_cell::HistoryTimestamp>,
     ) {
-        let identity = crate::prompt_order::UserPromptIdentity {
-            client_id: client_id.map(str::to_string),
-            source_response_item_id: source_response_item_id.cloned(),
-        };
+        let client_id = identity.client_id.as_deref();
         if let Some(input) = realtime::realtime_delegation_input(items) {
             if !from_replay && self.should_hide_realtime_delegation(turn_id) {
                 return;
@@ -1319,14 +1315,7 @@ impl ChatWidget {
                 text: input,
                 text_elements: Vec::new(),
             }];
-            self.on_committed_user_message(
-                &projected,
-                client_id,
-                from_replay,
-                turn_id,
-                source_response_item_id,
-                timestamp,
-            );
+            self.on_committed_user_message(&projected, identity, from_replay, turn_id, timestamp);
             return;
         }
         let display = Self::user_message_display_from_inputs(items);
@@ -1347,9 +1336,9 @@ impl ChatWidget {
             return;
         }
 
-        // Servers may omit media from receipts, so prefer the submission identity.
-        let already_rendered = client_id.is_some()
-            && self.last_rendered_user_message_client_id.as_deref() == client_id;
+        // Only an ID-less legacy echo falls back to comparing the display.
+        let same_prompt = identity.same_prompt(&self.last_rendered_user_prompt);
+        let already_rendered = same_prompt == Some(true);
         if self
             .input_queue
             .pending_steer
@@ -1375,7 +1364,8 @@ impl ChatWidget {
                 }
                 // Later receipts carry the wire media, which may differ from the local attachment.
                 self.last_rendered_user_message_display = Some(display);
-                self.last_rendered_user_message_client_id = Some(pending.client_id);
+                self.last_rendered_user_prompt = identity.clone();
+                self.last_rendered_user_prompt.client_id = Some(pending.client_id);
             } else if self.last_rendered_user_message_display.as_ref() != Some(&display) {
                 tracing::warn!(
                     "pending steer matched receipt but queue was empty when rendering committed user message"
@@ -1384,11 +1374,14 @@ impl ChatWidget {
             }
         } else if !already_rendered
             && !self.review.is_review_mode
-            && self.last_rendered_user_message_display.as_ref() != Some(&display)
+            && (same_prompt == Some(false)
+                || self.last_rendered_user_message_display.as_ref() != Some(&display))
         {
             self.on_identified_user_message_display(display, identity.clone(), timestamp);
+        } else if already_rendered {
+            self.last_rendered_user_prompt = identity.clone();
         }
-        self.bind_user_prompt(identity, timestamp);
+        self.bind_user_prompt(&identity, timestamp);
         if let Some(client_id) = client_id
             && self
                 .input_queue

@@ -108,17 +108,25 @@ async fn fork_lineage_stays_before_repeated_older_history_pages() {
 
 #[test]
 fn repeated_prompt_matching_removes_only_the_hidden_occurrence() {
-    let cells = vec![user_cell("repeat"), user_cell("other"), user_cell("repeat")];
-    let persisted = vec![
-        (("oldest", "unloaded"), user_cell("repeat")),
-        (("earlier", "hidden"), user_cell("repeat")),
-        (("middle", "middle"), user_cell("other")),
-        (("later", "hidden"), user_cell("repeat")),
+    let identified = |turn_id, item_id| {
+        let mut user = crate::history_cell::new_user_prompt(
+            "repeat".into(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        user.prompt_identity =
+            crate::prompt_order::UserPromptIdentity::from_item(Some(turn_id), item_id, None, None);
+        Arc::new(user) as Arc<dyn HistoryCell>
+    };
+    let cells = [
+        identified("earlier", "hidden"),
+        user_cell("repeat"),
+        identified("later", "hidden"),
     ];
     assert_eq!(
         hidden_transcript_indices(
             &cells,
-            persisted,
             &HashSet::from([("earlier", "hidden"), ("oldest", "unloaded")])
         ),
         vec![0],

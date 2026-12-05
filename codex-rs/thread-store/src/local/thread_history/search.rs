@@ -1,3 +1,4 @@
+use super::super::rollout_lineage::RolloutLineageSegment;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -36,6 +37,7 @@ const SNIPPET_CONTEXT_AFTER_CHARS: usize = 96;
 #[serde(rename_all = "camelCase")]
 struct SearchCursor {
     thread_id: ThreadId,
+    leaf_id: ThreadId,
     search_term: String,
     next_rollout_ordinal: i64,
     next_occurrence_index: usize,
@@ -79,6 +81,19 @@ pub(in crate::local) async fn search_thread_occurrences(
     let lineage = store
         .resolve_rollout_lineage_for_history_page(params.thread_id)
         .await?;
+    let leaf_id = lineage
+        .segments()
+        .last()
+        .map(RolloutLineageSegment::rollout_id)
+        .ok_or_else(|| invalid_cursor("missing history leaf"))?;
+    if cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.leaf_id != leaf_id)
+    {
+        return Err(invalid_cursor(
+            "position belongs to a different rollout leaf",
+        ));
+    }
     let cursor_segment = cursor
         .as_ref()
         .map(|cursor| {
@@ -227,6 +242,7 @@ ORDER BY rollout_ordinal ASC
             };
             let turn_cursor = serialize_cursor(
                 params.thread_id,
+                leaf_id,
                 CursorScope::Turns,
                 turn_rollout_ordinal,
                 /*include_anchor*/ true,
@@ -239,6 +255,7 @@ ORDER BY rollout_ordinal ASC
                         items,
                         next_cursor: Some(serialize_cursor_for_search(SearchCursor {
                             thread_id: params.thread_id,
+                            leaf_id,
                             search_term: params.search_term,
                             next_rollout_ordinal: row.rollout_ordinal,
                             next_occurrence_index: occurrence_index,

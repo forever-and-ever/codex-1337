@@ -140,6 +140,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         active_export: None,
         pending_revert: None,
         rewind: None,
+        badge_request: Default::default(),
         saved_openings: Default::default(),
         sidebars: HashMap::new(),
         side_companions: HashMap::new(),

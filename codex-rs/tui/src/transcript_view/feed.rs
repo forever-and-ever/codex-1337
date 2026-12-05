@@ -37,6 +37,8 @@ use super::Stylize;
 use super::TranscriptView;
 use super::disclosure;
 use super::invocation;
+use super::prompt_variants::PromptVariants;
+use super::prompt_variants::VariantBadge;
 use super::step_bills::Figures;
 use super::step_bills::Own;
 use super::step_bills::Split;
@@ -388,6 +390,7 @@ pub(super) struct HeaderPreparation {
     cells: Vec<Arc<dyn HistoryCell>>,
     header: Header,
     bills: StepBills,
+    badge: Option<VariantBadge>,
 }
 
 impl HeaderPreparation {
@@ -450,6 +453,7 @@ impl HeaderPreparation {
             &self.cells,
             &self.header,
             &self.bills,
+            self.badge,
             output_tokens,
             expanded,
             mode,
@@ -510,8 +514,17 @@ impl FeedIndex {
         cells: &[Arc<dyn HistoryCell>],
         header: &Header,
         bills: &StepBills,
+        variants: &PromptVariants,
     ) -> HeaderPreparation {
         let item = &self.items[header.item];
+        let badge = if matches!(item.kind, Kind::User { .. }) {
+            header
+                .scope
+                .first()
+                .and_then(|index| variants.badge(cells[*index].as_ref()))
+        } else {
+            None
+        };
         let mut sources = Vec::new();
         let mut remap = |index: usize| {
             let next = sources.len();
@@ -555,6 +568,7 @@ impl FeedIndex {
                 ..Self::default()
             },
             cells: sources,
+            badge,
             header,
             bills: bills.subset(&billed_steps),
         }
@@ -1218,6 +1232,7 @@ impl FeedIndex {
         cells: &[Arc<dyn HistoryCell>],
         header: &Header,
         bills: &StepBills,
+        badge: Option<VariantBadge>,
         output_tokens: &tool_output_tokens::ToolOutputTokens,
         expanded: &FoldState,
         mode: OutputMode,
@@ -1308,7 +1323,7 @@ impl FeedIndex {
                 )
             }
         } else {
-            let mut title = self.title(cells, header, expanded, width);
+            let mut title = self.title(cells, header, expanded, width, badge);
             let label_end = title.width().min(title_width);
             let mut controls = Vec::new();
             if let Title::Owned(index) = header.title
@@ -1457,6 +1472,7 @@ impl FeedIndex {
         header: &Header,
         expanded: &FoldState,
         width: u16,
+        badge: Option<VariantBadge>,
     ) -> Line<'static> {
         let item = &self.items[header.item];
         let cell = |index: usize| cells.get(index).map(AsRef::as_ref);
@@ -1470,7 +1486,7 @@ impl FeedIndex {
         let (title, speaker) = match (&item.kind, header.title) {
             (_, Title::Command) => (Line::from("Command".bold()), None),
             (Kind::User { .. }, _) => (
-                Line::from("User".bold()),
+                VariantBadge::user_heading(badge),
                 Some(crate::warpaint::Bracket::Prompt),
             ),
             (Kind::Entry { .. }, _) => (

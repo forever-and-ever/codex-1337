@@ -1941,10 +1941,16 @@ async fn older_pagination_reconciles_review_prompts_across_page_boundaries() -> 
             crate::app_server_session::ResumeModelSettings::RestoreFromThread,
         )
         .await?;
-    let initial_cells = crate::thread_transcript::thread_items_to_transcript_cells(
+    // The visible replay retains its turn envelopes even when the review marker is not loaded yet.
+    let initial_cells = crate::thread_transcript::project_items(
         Some(thread_id),
         &app.config.cwd,
-        started.turns.iter().flat_map(Turn::item_payloads).cloned(),
+        started.turns.iter().flat_map(|turn| {
+            turn.items
+                .iter()
+                .cloned()
+                .map(|item| (Some(turn.id.as_str()), item))
+        }),
         crate::thread_transcript::RawReasoningVisibility::Hidden,
         Some(&app.config),
         &|_| crate::multi_agents::AgentMetadata::default(),

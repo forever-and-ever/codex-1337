@@ -18,6 +18,7 @@ mod projects;
 mod queued_input;
 mod read_thread;
 mod revert_thread;
+pub(crate) mod rewind_tree;
 mod rollout_migration;
 mod warpaint;
 // This lands before the reader PRs that consume the shared lineage resolver.
@@ -189,6 +190,7 @@ struct LiveRecorderEntry {
     history_mode: ThreadHistoryMode,
     writer_lock: WriterLockGuard,
     realtime_seals: Arc<Mutex<RealtimeSeals>>,
+    rewind_watch: Option<Arc<Mutex<rewind_tree::RewindWatch>>>,
 }
 
 #[derive(Default)]
@@ -418,6 +420,7 @@ impl LocalThreadStore {
         rollout_id: ThreadId,
         history_mode: ThreadHistoryMode,
         writer_lock: WriterLockGuard,
+        rewind_watch: Option<rewind_tree::RewindWatch>,
     ) -> ThreadStoreResult<()> {
         match self.live_recorders.lock().await.entry(thread_id) {
             Entry::Occupied(entry) => Err(ThreadStoreError::InvalidRequest {
@@ -430,6 +433,7 @@ impl LocalThreadStore {
                     history_mode,
                     writer_lock,
                     realtime_seals: Arc::new(Mutex::new(RealtimeSeals::default())),
+                    rewind_watch: rewind_watch.map(|watch| Arc::new(Mutex::new(watch))),
                 });
                 Ok(())
             }

@@ -1027,6 +1027,78 @@
             },
             "method": {
               "enum": [
+                "thread/branches/read"
+              ],
+              "title": "Thread/branches/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadBranchesReadParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/branches/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
+                "thread/branches/page"
+              ],
+              "title": "Thread/branches/pageRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadBranchesPageParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/branches/pageRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
+                "thread/branches/checkout"
+              ],
+              "title": "Thread/branches/checkoutRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadBranchesCheckoutParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/branches/checkoutRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/revert"
               ],
               "title": "Thread/revertRequestMethod",
@@ -27107,6 +27179,237 @@
           "threadId"
         ],
         "title": "ThreadAttachmentUpdatedNotification",
+        "type": "object"
+      },
+      "ThreadBranchAction": {
+        "oneOf": [
+          {
+            "description": "Continue this existing leaf without creating a prompt version.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "checkout"
+                ],
+                "title": "CheckoutThreadBranchActionType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "title": "CheckoutThreadBranchAction",
+            "type": "object"
+          },
+          {
+            "description": "Prepare a replacement before the selected turn on this leaf.",
+            "properties": {
+              "beforeItemId": {
+                "type": "string"
+              },
+              "beforeTurnId": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "edit"
+                ],
+                "title": "EditThreadBranchActionType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "beforeItemId",
+              "beforeTurnId",
+              "type"
+            ],
+            "title": "EditThreadBranchAction",
+            "type": "object"
+          }
+        ]
+      },
+      "ThreadBranchAlternative": {
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "leafId": {
+            "description": "An existing continuation through this version.",
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemId",
+          "leafId",
+          "turnId"
+        ],
+        "type": "object"
+      },
+      "ThreadBranchHead": {
+        "properties": {
+          "leafId": {
+            "description": "The currently writable history.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Opaque guard for changes since the caller observed this head.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leafId",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ThreadBranchSplit": {
+        "properties": {
+          "alternatives": {
+            "description": "In creation order, including the displayed version.",
+            "items": {
+              "$ref": "#/definitions/v2/ThreadBranchAlternative"
+            },
+            "type": "array"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "turnId": {
+            "description": "The prompt occurrence on the displayed path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alternatives",
+          "itemId",
+          "turnId"
+        ],
+        "type": "object"
+      },
+      "ThreadBranchesCheckoutParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "action": {
+            "$ref": "#/definitions/v2/ThreadBranchAction"
+          },
+          "expected": {
+            "$ref": "#/definitions/v2/ThreadBranchHead"
+          },
+          "leafId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "expected",
+          "leafId",
+          "threadId"
+        ],
+        "title": "ThreadBranchesCheckoutParams",
+        "type": "object"
+      },
+      "ThreadBranchesPageParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "anchorTurnId": {
+            "description": "Inclusive starting turn; mutually exclusive with a continuation cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "description": "Opaque continuation scoped to this thread and leaf.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leafId": {
+            "type": "string"
+          },
+          "limit": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sortDirection": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/SortDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "leafId",
+          "threadId"
+        ],
+        "title": "ThreadBranchesPageParams",
+        "type": "object"
+      },
+      "ThreadBranchesReadParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "leafId": {
+            "description": "Omit to inspect the checked-out continuation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "title": "ThreadBranchesReadParams",
+        "type": "object"
+      },
+      "ThreadBranchesReadResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "latestLeafId": {
+            "description": "The leaf of the most recently admitted direct user conversation, not the last checkout.",
+            "type": "string"
+          },
+          "leafId": {
+            "type": "string"
+          },
+          "live": {
+            "$ref": "#/definitions/v2/ThreadBranchHead"
+          },
+          "splits": {
+            "description": "Only prompts on this leaf with more than one admitted version.",
+            "items": {
+              "$ref": "#/definitions/v2/ThreadBranchSplit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "latestLeafId",
+          "leafId",
+          "live",
+          "splits"
+        ],
+        "title": "ThreadBranchesReadResponse",
         "type": "object"
       },
       "ThreadClosedNotification": {

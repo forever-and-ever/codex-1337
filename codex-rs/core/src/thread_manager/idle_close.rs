@@ -15,10 +15,16 @@ use std::time::Instant;
 /// A quiet snapshot belonging to one runtime. Sealing revalidates its revision.
 pub struct IdleCloseEligibility {
     runtime: RuntimeHolds,
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 impl CodexThread {
+    pub(super) fn rewind_eligibility(&self) -> Option<IdleCloseEligibility> {
+        let runtime = self.runtime_holds();
+        let revision = runtime.rewind_revision()?;
+        Some(IdleCloseEligibility { runtime, revision })
+    }
+
     pub fn idle_close_eligibility(&self, delay: Duration) -> Option<IdleCloseEligibility> {
         let runtime = self.runtime_holds();
         match runtime.activity() {

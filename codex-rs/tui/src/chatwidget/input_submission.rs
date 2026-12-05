@@ -542,10 +542,7 @@ impl ChatWidget {
         if render_before_submit {
             self.on_identified_user_message_display(
                 user_message_display_for_history(submitted_message.clone(), &history_record),
-                crate::prompt_order::UserPromptIdentity {
-                    client_id: Some(client_user_message_id.clone()),
-                    source_response_item_id: None,
-                },
+                crate::prompt_order::UserPromptIdentity::optimistic(Some(&client_user_message_id)),
                 /*timestamp*/ None,
             );
         }
@@ -623,9 +620,6 @@ impl ChatWidget {
             );
         }
 
-        if render_in_history {
-            self.last_rendered_user_message_client_id = Some(client_user_message_id);
-        }
         if let Some(display) = submitted_image_display {
             // Match the server echo's portable media without changing the locally rendered cell.
             self.last_rendered_user_message_display = Some(display);

@@ -15,6 +15,7 @@ use tokio::sync::Mutex;
 pub(crate) enum IdleMailboxPolicy {
     Empty,
     RetainQueued,
+    Rewind,
 }
 
 impl Session {
@@ -74,7 +75,9 @@ impl Session {
             return IdleSeal::Busy;
         }
         let mailbox_ready = match mailbox {
-            IdleMailboxPolicy::Empty => self.input_queue.can_prove_mailbox_empty(),
+            IdleMailboxPolicy::Empty | IdleMailboxPolicy::Rewind => {
+                self.input_queue.can_prove_mailbox_empty()
+            }
             IdleMailboxPolicy::RetainQueued => self.input_queue.can_prove_mailbox_retainable(),
         };
         match mailbox_ready {
@@ -85,11 +88,21 @@ impl Session {
         let Ok(_state) = self.state.try_lock() else {
             return IdleSeal::Contended;
         };
-        if self.runtime_holds.seal(revision) {
+        let sealed = match mailbox {
+            IdleMailboxPolicy::Empty | IdleMailboxPolicy::RetainQueued => {
+                self.runtime_holds.seal(revision)
+            }
+            IdleMailboxPolicy::Rewind => self.runtime_holds.reserve_rewind(revision),
+        };
+        if sealed {
             IdleSeal::Sealed
         } else {
             IdleSeal::Busy
         }
+    }
+
+    pub(crate) fn wake_after_rewind_refusal(&self) {
+        self.input_queue.pending_work_wake.notify_one();
     }
 }
 

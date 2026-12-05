@@ -1098,10 +1098,10 @@ fn dialogue_mode_keeps_prompts_and_replies() {
     use crate::history_cell::UserHistoryCell;
     use crate::prompt_order::UserPromptIdentity;
 
-    let user = |text: &str| -> Arc<dyn HistoryCell> {
+    let user = |id: &str, text: &str| -> Arc<dyn HistoryCell> {
         Arc::new(UserHistoryCell {
             timestamp: None,
-            prompt_identity: UserPromptIdentity::default(),
+            prompt_identity: UserPromptIdentity::from_item(Some("same-turn"), id, None, None),
             message: text.into(),
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
@@ -1115,12 +1115,12 @@ fn dialogue_mode_keeps_prompts_and_replies() {
         ))
     };
     let mut cells = vec![
-        user("First prompt"),
+        user("opening", "First prompt"),
         message("commentary", "I'll inspect the code."),
         script_block("first-code", None, Some("model output inside code")),
         message("answer", "Final answer"),
         notice(),
-        user("Second prompt"),
+        user("steer", "Second prompt"),
         script_block("second-code", None, None),
     ];
     let mut view = TranscriptView::default();
@@ -1146,11 +1146,32 @@ fn dialogue_mode_keeps_prompts_and_replies() {
         crate::transcript_view::tests::render(view, cells, 104, 80)
     };
     paint(&mut view, &cells);
+    let alternative = |item_id: &str| codex_app_server_protocol::ThreadBranchAlternative {
+        leaf_id: item_id.into(),
+        turn_id: "same-turn".into(),
+        item_id: item_id.into(),
+    };
+    view.set_prompt_variants(&[
+        codex_app_server_protocol::ThreadBranchSplit {
+            turn_id: "same-turn".into(),
+            item_id: "opening".into(),
+            alternatives: vec![alternative("opening")],
+        },
+        codex_app_server_protocol::ThreadBranchSplit {
+            turn_id: "same-turn".into(),
+            item_id: "steer".into(),
+            alternatives: vec![alternative("previous-version"), alternative("steer")],
+        },
+    ]);
+    let badged = crate::transcript_view::tests::text(&paint(&mut view, &cells));
+    assert_eq!(badged.matches("User (2/2)").count(), 1, "{badged}");
+    assert!(!badged.contains("User (1/1)"), "{badged}");
     // Hiding the work being read still leaves the dialogue on screen.
     view.jump_to_entry(&cells, 2);
     view.toggle_lens(&cells);
     assert!(view.dialogue_only());
     let rendered = crate::transcript_view::tests::text(&paint(&mut view, &cells));
+    assert_eq!(rendered.matches("User (2/2)").count(), 1, "{rendered}");
     let headers = rendered
         .lines()
         .filter(|line| line.contains("Response"))
@@ -1192,7 +1213,10 @@ fn dialogue_mode_keeps_prompts_and_replies() {
     // Older pages and later answers join the dialogue by identity, not position.
     cells.splice(
         0..0,
-        [user("Older prompt"), script_block("older", None, None)],
+        [
+            user("older", "Older prompt"),
+            script_block("older", None, None),
+        ],
     );
     cells.push(notice());
     view.record_final_response("later-answer".into());
@@ -1208,7 +1232,7 @@ fn dialogue_mode_keeps_prompts_and_replies() {
             .contains("Later final")
     );
     // Until a final answer supersedes it, what the agent says after a prompt is its reply.
-    cells.push(user("Steer"));
+    cells.push(user("later-steer", "Steer"));
     cells.push(message("progress", "Still digging."));
     paint(&mut view, &cells);
     assert!(
@@ -1242,7 +1266,7 @@ fn dialogue_mode_keeps_prompts_and_replies() {
     // but one feed item: hiding the work must not strand its header.
     for readable in [false, true] {
         let cells = vec![
-            user("Question"),
+            user("question", "Question"),
             Arc::new(ThoughtCell::from_item(
                 codex_app_server_protocol::ThreadItem {
                     payload: ThreadItemPayload::Thought {

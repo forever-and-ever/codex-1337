@@ -83,7 +83,14 @@ pub(super) async fn create_thread(
         }
     }
     store
-        .insert_live_recorder(thread_id, recorder, thread_id, history_mode, writer_lock)
+        .insert_live_recorder(
+            thread_id,
+            recorder,
+            thread_id,
+            history_mode,
+            writer_lock,
+            None,
+        )
         .await?;
     *cursor = inherited_cursor;
     Ok(())
@@ -124,6 +131,8 @@ pub(super) async fn resume_thread(
             message: format!("thread {} is archived", params.thread_id),
         });
     }
+    let rewind_watch =
+        super::rewind_tree::recover_before_resume(store, params.thread_id, &rollout_path).await?;
     let history = match params.history {
         Some(history)
             if !matches!(
@@ -182,6 +191,7 @@ pub(super) async fn resume_thread(
             rollout_id,
             history_mode,
             writer_lock,
+            rewind_watch,
         )
         .await?;
     // TELOS(history-pruning): opening a thread is a use of its projection.
@@ -557,13 +567,28 @@ async fn write_and_project(
     // shutdown/discard/delete removes it. Keep the lookup defensive so late writes fail after
     // teardown.
     let mut cursor = store.live_writer_locks.lock(thread_id).await;
-    let (recorder, rollout_id, history_mode) = live_writer_parts(store, thread_id).await?;
+    let (recorder, rollout_id, history_mode, rewind_watch) = {
+        let live = store.live_recorders.lock().await;
+        let entry = live
+            .get(&thread_id)
+            .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+        (
+            entry.recorder.clone(),
+            entry.rollout_id,
+            entry.history_mode,
+            entry.rewind_watch.clone(),
+        )
+    };
     let sync_rollout_path = matches!(&write_op, RolloutWriteOp::Persist | RolloutWriteOp::Flush);
+    let mut user_prompt_completed = false;
     let checkpoint = match write_op {
         RolloutWriteOp::AppendItems(items) => {
             let mut items = into_persisted_rollout_items(items, history_mode);
             if items.is_empty() {
                 return Ok(());
+            }
+            if let Some(watch) = &rewind_watch {
+                user_prompt_completed = watch.lock().await.tracks_completion(&items);
             }
             let next = codex_rollout::stamp_item_ordinals(*cursor, &mut items);
             recorder
@@ -588,6 +613,19 @@ async fn write_and_project(
         .await
     {
         warn!("failed to project durable rollout for {thread_id}: {err}");
+    }
+    if user_prompt_completed {
+        match super::rewind_tree::observe_user_prompt(store, thread_id, recorder.rollout_path())
+            .await
+        {
+            Ok(false) => {
+                if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
+                    entry.rewind_watch = None;
+                }
+            }
+            Ok(true) => {}
+            Err(error) => warn!("failed to reconcile rewind tree of {thread_id}: {error}"),
+        }
     }
     if sync_rollout_path {
         sync_materialized_rollout_path(store, thread_id, recorder.rollout_path()).await?;

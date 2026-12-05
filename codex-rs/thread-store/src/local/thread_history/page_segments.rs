@@ -6,9 +6,11 @@ use super::read::HistoryCursor;
 use super::read::invalid_cursor;
 use crate::SortDirection;
 use crate::ThreadStoreResult;
+use codex_protocol::ThreadId;
 
 pub(super) struct PageSegments<'a, 'store> {
     lineage: &'a mut LineageWalk<'store>,
+    pub leaf_id: ThreadId,
     step: isize,
     next_depth: Option<usize>,
     cursor: Option<HistoryCursor>,
@@ -26,26 +28,42 @@ impl<'a, 'store> PageSegments<'a, 'store> {
         direction: SortDirection,
         cursor: Option<HistoryCursor>,
     ) -> ThreadStoreResult<Self> {
-        // Ascending reads must discover the oldest segment up front. Descending reads start
-        // at the leaf and seek only as far as the cursor, retaining all newer shadowing turns.
-        let (start, step) = match direction {
-            SortDirection::Asc => (lineage.resolve_all().await?.len().checked_sub(1), -1),
-            SortDirection::Desc => (Some(0), 1),
-        };
-        let mut next_depth = start;
-        if let Some(cursor) = &cursor {
-            loop {
-                let missing = || invalid_cursor("position outside thread lineage");
-                let depth = next_depth.ok_or_else(missing)?;
-                let (segment, _) = lineage.at_depth(depth).await?.ok_or_else(missing)?;
-                if segment.contains(cursor.rollout_ordinal) {
-                    break;
-                }
-                next_depth = depth.checked_add_signed(step);
-            }
+        let leaf_id = lineage.history_leaf_id().await?;
+        if cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.leaf_id != leaf_id)
+        {
+            return Err(invalid_cursor(
+                "position belongs to a different rollout leaf",
+            ));
         }
+        // A cursor requires only the anchor segment and newer segments, irrespective of order.
+        // A first ascending page without a cursor instead needs the oldest segment.
+        let next_depth = if let Some(cursor) = &cursor {
+            let mut depth = 0;
+            loop {
+                let (segment, _) = lineage
+                    .at_depth(depth)
+                    .await?
+                    .ok_or_else(|| invalid_cursor("position outside thread lineage"))?;
+                if segment.contains(cursor.rollout_ordinal) {
+                    break Some(depth);
+                }
+                depth += 1;
+            }
+        } else {
+            match direction {
+                SortDirection::Asc => lineage.resolve_all().await?.len().checked_sub(1),
+                SortDirection::Desc => Some(0),
+            }
+        };
+        let step = match direction {
+            SortDirection::Asc => -1,
+            SortDirection::Desc => 1,
+        };
         Ok(Self {
             lineage,
+            leaf_id,
             step,
             next_depth,
             cursor,

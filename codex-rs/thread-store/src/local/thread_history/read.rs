@@ -27,6 +27,19 @@ use crate::TurnPage;
 #[path = "read_tests.rs"]
 mod tests;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TurnReadView {
+    NotLoaded,
+    Summary,
+    Dialogue,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ItemReadWindow {
+    CreatedPositions,
+    FrozenSnapshots,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum CursorScope {
@@ -39,6 +52,7 @@ pub(super) enum CursorScope {
 #[serde(rename_all = "camelCase")]
 pub(super) struct HistoryCursor {
     pub requested_thread_id: ThreadId,
+    pub leaf_id: ThreadId,
     pub rollout_ordinal: u64,
     pub include_anchor: bool,
     pub scope: CursorScope,
@@ -110,17 +124,36 @@ pub(in crate::local) async fn list_turns(
         "list_turns",
     )
     .await?;
+    let cursor = parse_cursor(
+        params.cursor.as_deref(),
+        params.thread_id,
+        CursorScope::Turns,
+    )?;
+    let mut lineage = LineageWalk::for_history_page(store, params.thread_id);
+    let view = match params.items_view {
+        StoredTurnItemsView::NotLoaded => TurnReadView::NotLoaded,
+        StoredTurnItemsView::Summary => TurnReadView::Summary,
+    };
+    list_turns_in_lineage(store, &mut lineage, params, cursor, view).await
+}
+
+pub(super) async fn list_turns_in_lineage(
+    store: &LocalThreadStore,
+    lineage: &mut LineageWalk<'_>,
+    params: ListTurnsParams,
+    cursor: Option<HistoryCursor>,
+    view: TurnReadView,
+) -> ThreadStoreResult<TurnPage> {
     validate_page_size(params.page_size)?;
     let pool = store.thread_history_db().await?;
-    let mut lineage = LineageWalk::for_history_page(store, params.thread_id);
     let page = page_turn_rows(
         pool,
         params.thread_id,
-        &mut lineage,
-        params.cursor.as_deref(),
+        lineage,
+        cursor,
         params.page_size,
         params.sort_direction,
-        params.items_view,
+        view,
     )
     .await?;
     let mut turns = Vec::with_capacity(page.rows.len());
@@ -134,7 +167,7 @@ pub(in crate::local) async fn list_turns(
             {
                 // Synthetic fork-boundary rows are interrupted without local summary IDs.
                 // Load their summary from the earliest visible source turn.
-                load_inherited_summary_items(pool, &mut lineage, &turn).await?
+                load_inherited_summary_items(pool, lineage, &turn, view).await?
             }
             StoredTurnItemsView::Summary => turn.summary_items,
         };
@@ -160,7 +193,7 @@ pub(in crate::local) async fn list_turns(
 
 pub(in crate::local) async fn list_items(
     store: &LocalThreadStore,
-    mut params: ListItemsParams,
+    params: ListItemsParams,
 ) -> ThreadStoreResult<ItemPage> {
     validate_thread_for_paginated_reads(
         store,
@@ -169,6 +202,22 @@ pub(in crate::local) async fn list_items(
         "list_items",
     )
     .await?;
+    let mut lineage = LineageWalk::for_history_page(store, params.thread_id);
+    list_items_in_lineage(
+        store,
+        &mut lineage,
+        params,
+        ItemReadWindow::CreatedPositions,
+    )
+    .await
+}
+
+pub(super) async fn list_items_in_lineage(
+    store: &LocalThreadStore,
+    lineage: &mut LineageWalk<'_>,
+    mut params: ListItemsParams,
+    window: ItemReadWindow,
+) -> ThreadStoreResult<ItemPage> {
     if let Some(ids) = &params.item_ids {
         if params.turn_id.is_none()
             || params.position.is_some()
@@ -187,8 +236,7 @@ pub(in crate::local) async fn list_items(
     }
     validate_page_size(params.page_size)?;
     let pool = store.thread_history_db().await?;
-    let mut lineage = LineageWalk::for_history_page(store, params.thread_id);
-    let page = page_item_rows(pool, &mut lineage, &params).await?;
+    let page = page_item_rows(pool, lineage, &params, window).await?;
 
     Ok(ItemPage {
         items: page.rows.into_iter().map(|row| row.item).collect(),
@@ -231,6 +279,7 @@ async fn load_inherited_summary_items(
     pool: &sqlx::SqlitePool,
     lineage: &mut LineageWalk<'_>,
     turn: &StoredTurnRow,
+    view: TurnReadView,
 ) -> ThreadStoreResult<Vec<StoredThreadItem>> {
     let lineage = lineage.resolve_all().await?;
     let source = find_turn(pool, lineage.iter().rev(), turn.turn_id.as_str()).await?;
@@ -253,7 +302,10 @@ WHERE thread_id = ?
   AND turn_id = ?
   AND rollout_ordinal >= ?
   AND (? IS NULL OR rollout_ordinal < ?)
-  AND (item_id = ? OR item_id = ?)
+  AND (item_id = ? OR item_id = ?
+       OR (? AND (item_type = 'userMessage'
+                  OR (item_type = '' AND json_extract(item_json, '$.type') = 'userMessage'))))
+  AND (NOT ? OR ? IS NULL OR updated_at_ordinal < ?)
 ORDER BY rollout_ordinal ASC
         "#,
     )
@@ -264,6 +316,10 @@ ORDER BY rollout_ordinal ASC
     .bind(end_ordinal)
     .bind(source.first_user_item_id)
     .bind(source.final_agent_item_id)
+    .bind(view == TurnReadView::Dialogue)
+    .bind(view == TurnReadView::Dialogue)
+    .bind(end_ordinal)
+    .bind(end_ordinal)
     .fetch_all(pool)
     .await
     .map_err(super::thread_history_error)?;
@@ -288,6 +344,7 @@ pub(super) fn parse_cursor(
 
 pub(super) fn serialize_cursor(
     requested_thread_id: ThreadId,
+    leaf_id: ThreadId,
     scope: CursorScope,
     rollout_ordinal: i64,
     include_anchor: bool,
@@ -296,6 +353,7 @@ pub(super) fn serialize_cursor(
         u64::try_from(rollout_ordinal).map_err(|_| invalid_cursor("negative rollout ordinal"))?;
     serde_json::to_string(&HistoryCursor {
         requested_thread_id,
+        leaf_id,
         rollout_ordinal,
         include_anchor,
         scope,

@@ -1299,7 +1299,10 @@ async fn distinct_async_question_replies_with_identical_text_both_render() {
             text_elements: Vec::new(),
         }];
         chat.on_committed_user_message(
-            &items, /*client_id*/ None, /*from_replay*/ false, "turn", None,
+            &items,
+            Default::default(),
+            /*from_replay*/ false,
+            "turn",
             /*timestamp*/ None,
         );
     }

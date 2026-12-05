@@ -545,6 +545,14 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Pressure: upstream's compression worker (`mod worker` and `mod metrics` in `compression.rs`) and its materialization paths. Any upstream reader or test that opens the logical `.jsonl` path directly fails on a framed rollout. Route it through `existing_rollout_path`, `open_rollout_seekable_reader` or `read_rollout_text`; tests use `codex_rollout::test_support`.
 - Evidence: maintainer decision 2026-11-06. Production held 5,123 plain rollouts (38.4 GB) and 1,169 single-frame ones (6.0 GB). A deterministic sample of 102 plain rollouts (461 MiB) converts to 81 MiB (5.7×) in 1.2 s. Flushing after every line, the worst case for a live writer, gives 83 MiB (5.55×). `zstd -dc` reproduces the converted files byte for byte.
 
+### rewind-branches
+
+- Telos: one conversation keeps its alternate prompts without rewriting what the user said or what tools did.
+- Holds: prompt versions share a thread and its saved prefix. Sibling browsing reads a bounded dialogue page. Checkout selects an existing continuation without creating a version or moving the last-conversed anchor; edit is explicit, and an empty draft is not a sibling. A stale or unsafe checkout does not steer queued or active work to a different history.
+- Owners: the branch catalog and paginated history reader in `thread-store`, the three `thread/branches/*` app-server methods, and the TUI rewind and prompt-presentation modules. [User controls](fork.md#prompt-versions).
+- Tripwire: `thread_revert_replaces_paginated_history_before_turn` follows an original prompt and its replacement through browse, checkout, stale checkout rejection and the next actual model request.
+- Pressure: a rollout is not a logical thread; a checked-out leaf is not necessarily the last leaf on which the user spoke. Ordinary forks, side chats and subagents are not prompt versions.
+
 ### history-pruning
 
 - Telos: the SQLite history projection holds only what is in use, because it can always be rebuilt from rollouts.

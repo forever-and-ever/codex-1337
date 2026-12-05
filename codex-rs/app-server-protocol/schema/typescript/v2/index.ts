@@ -615,6 +615,14 @@ export type { ThreadAttachmentOwnerListResponse } from "./ThreadAttachmentOwnerL
 export type { ThreadAttachmentRemoveParams } from "./ThreadAttachmentRemoveParams";
 export type { ThreadAttachmentRemoveResponse } from "./ThreadAttachmentRemoveResponse";
 export type { ThreadAttachmentUpdatedNotification } from "./ThreadAttachmentUpdatedNotification";
+export type { ThreadBranchAction } from "./ThreadBranchAction";
+export type { ThreadBranchAlternative } from "./ThreadBranchAlternative";
+export type { ThreadBranchHead } from "./ThreadBranchHead";
+export type { ThreadBranchSplit } from "./ThreadBranchSplit";
+export type { ThreadBranchesCheckoutParams } from "./ThreadBranchesCheckoutParams";
+export type { ThreadBranchesPageParams } from "./ThreadBranchesPageParams";
+export type { ThreadBranchesReadParams } from "./ThreadBranchesReadParams";
+export type { ThreadBranchesReadResponse } from "./ThreadBranchesReadResponse";
 export type { ThreadClosedNotification } from "./ThreadClosedNotification";
 export type { ThreadCompactStartParams } from "./ThreadCompactStartParams";
 export type { ThreadCompactStartResponse } from "./ThreadCompactStartResponse";

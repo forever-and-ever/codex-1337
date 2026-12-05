@@ -10,6 +10,7 @@ use super::LocalThreadStore;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
+mod branch_pages;
 mod page_segments;
 mod read;
 mod realtime;
@@ -18,6 +19,8 @@ mod search;
 mod segment_paging;
 mod turn_lookup;
 
+pub(super) use branch_pages::list_branch_items;
+pub(super) use branch_pages::list_branch_turns;
 pub(super) use read::list_items;
 pub(super) use read::list_turns;
 pub(super) use realtime::list_timeline;

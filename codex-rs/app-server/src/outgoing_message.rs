@@ -60,6 +60,10 @@ pub(crate) use account_notifications::AccountNotification;
 #[path = "user_verification_auth.rs"]
 mod user_verification_auth;
 
+#[path = "outgoing_rewind_fence.rs"]
+mod rewind_fence;
+use rewind_fence::RewindRequestFences;
+
 /// Stable identifier for a client request scoped to a transport connection.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct ConnectionRequestId {
@@ -156,6 +160,7 @@ pub(crate) struct OutgoingMessageSender {
     sender: mpsc::Sender<OutgoingEnvelope>,
     process_reply_sender: mpsc::Sender<OutgoingEnvelope>,
     request_id_to_callback: Mutex<HashMap<RequestId, PendingCallbackEntry>>,
+    rewind_fences: RewindRequestFences,
     /// Incoming requests that are still waiting on a final response or error.
     /// We keep them here because this is where responses, errors, and
     /// disconnect cleanup all get handled.
@@ -358,6 +363,7 @@ impl OutgoingMessageSender {
             process_reply_sender: sender.clone(),
             sender,
             request_id_to_callback: Mutex::new(HashMap::new()),
+            rewind_fences: RewindRequestFences::default(),
             request_contexts: Mutex::new(HashMap::new()),
             analytics_events_client,
         }
@@ -578,6 +584,9 @@ impl OutgoingMessageSender {
         };
         {
             let mut request_id_to_callback = self.request_id_to_callback.lock().await;
+            if thread_id.is_some_and(|id| self.rewind_fences.contains(id)) {
+                return (outgoing_message_id, rx_approve);
+            }
             request_id_to_callback.insert(
                 id,
                 PendingCallbackEntry {

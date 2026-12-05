@@ -41,8 +41,13 @@ mod thread_resume;
 #[path = "thread_fork.rs"]
 mod thread_fork;
 
+#[path = "thread_history_cutover.rs"]
+mod thread_history_cutover;
+
 #[path = "thread_processes.rs"]
 mod thread_processes;
+
+mod thread_branch_pages;
 
 use thread_fork::ThreadForkOrigin;
 pub(crate) use thread_resume::ServerResume;
@@ -102,6 +107,7 @@ use codex_protocol::mcp::plain_output_text;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::LocalHistoryAccount;
 use codex_thread_store::PersistContext;
+use codex_thread_store::RewindThreadStore;
 use codex_thread_store::StoredThreadSearchResult;
 use codex_thread_store::ThreadSearchObserver;
 use codex_thread_store::ThreadSearchSourceKind;
@@ -2399,77 +2405,14 @@ impl ThreadRequestProcessor {
                 "thread/revert only supports paginated threads",
             ));
         }
-        let mut config = thread.config().await.as_ref().clone();
-        // Give the replacement its own pending lifetime before removal revokes the old runtime.
-        let ema_cancellation = config
-            .config_layer_stack
-            .mcp_ema_cancellation()
-            .for_startup();
-        config.config_layer_stack = config
-            .config_layer_stack
-            .with_mcp_ema_cancellation(ema_cancellation);
-        let runtime_snapshot = ThreadRevertRuntimeSnapshot {
-            config,
-            settings: thread.restorable_thread_settings().await,
-            client_mcp_extensions: thread.client_mcp_extensions(),
-        };
-
-        // Subscribe before shutdown so a pending idle unload either rejects this request or can
-        // no longer race the replacement runtime. The same listener then drains Core's shutdown
-        // events before we replace it.
-        if matches!(
-            self.ensure_conversation_listener(
-                thread_id,
-                request_id.connection_id,
-                /*raw_events_enabled*/ false,
-            )
-            .await?,
-            EnsureConversationListenerResult::ConnectionClosed
-        ) {
-            return Err(internal_error(format!(
-                "connection closed before thread {thread_id} could be reverted"
-            )));
+        if let Err(error) = self.thread_store.guard_legacy_revert(thread_id).await
+            && !matches!(error, ThreadStoreError::Unsupported { .. })
+        {
+            return Err(thread_store_mutation_error("revert", error));
         }
-        let thread_state = self.thread_state_manager.thread_state(thread_id).await;
-        let mut shutdown_drain = thread_state
-            .lock()
-            .await
-            .shutdown_drain
-            .clone()
-            .ok_or_else(|| {
-                internal_error(format!(
-                    "thread {thread_id} has no listener to drain shutdown events"
-                ))
-            })?;
-
-        match wait_for_thread_shutdown(&thread).await {
-            ThreadShutdownResult::Complete => {}
-            ThreadShutdownResult::SubmitFailed => {
-                return Err(internal_error(format!(
-                    "failed to shut down thread {thread_id} before revert"
-                )));
-            }
-            ThreadShutdownResult::TimedOut => {
-                return Err(internal_error(format!(
-                    "timed out shutting down thread {thread_id} before revert"
-                )));
-            }
-        }
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            shutdown_drain.wait_for(|drained| *drained),
-        )
-        .await
-        .map_err(|_| {
-            internal_error(format!(
-                "timed out waiting for thread {thread_id} listener to drain shutdown events"
-            ))
-        })?
-        .map_err(|_| {
-            internal_error(format!(
-                "thread {thread_id} listener stopped before draining shutdown events"
-            ))
-        })?;
+        let runtime_snapshot = self
+            .drain_history_runtime(request_id, thread_id, &thread)
+            .await?;
         // The listener is drained: even an interrupted turn is durable now. Inspect only the
         // suffix being reverted and remember the revision, not a collection of turn IDs.
         let receipt_to_retire = async {
@@ -2517,18 +2460,8 @@ impl ThreadRequestProcessor {
             }
         }
         .await;
-        if self
-            .thread_manager
-            .remove_thread(&thread_id)
-            .await
-            .is_none()
-        {
-            return Err(internal_error(format!(
-                "thread {thread_id} disappeared before revert"
-            )));
-        }
-        // Keep thread state and subscriptions across the internal reload. Full teardown would
-        // force clients to call thread/resume after a successful revert.
+        self.remove_drained_history_runtime(thread_id, &thread)
+            .await?;
         self.outgoing
             .cancel_requests_for_thread(thread_id, /*error*/ None)
             .await;
@@ -2574,6 +2507,7 @@ impl ThreadRequestProcessor {
                 request_id,
                 thread_id,
                 runtime_snapshot,
+                /*rewind_owner*/ None,
                 app_server_client_name,
                 app_server_client_version,
             )
@@ -2587,6 +2521,7 @@ impl ThreadRequestProcessor {
         request_id: &ConnectionRequestId,
         thread_id: ThreadId,
         runtime_snapshot: ThreadRevertRuntimeSnapshot,
+        rewind_owner: Option<&CodexThread>,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<ThreadRevertResponse, JSONRPCErrorError> {
@@ -2620,22 +2555,34 @@ impl ThreadRequestProcessor {
             )
             .await?;
         let response_history = thread_history.clone();
+        let trace = self.request_trace_context(request_id).await;
+        let auth = Arc::clone(&self.auth_manager);
+        let resumed = if let Some(owner) = rewind_owner {
+            Box::pin(self.thread_manager.resume_rewound_thread(
+                owner,
+                config,
+                thread_history,
+                auth,
+                trace,
+                client_mcp_extensions,
+            ))
+            .await
+        } else {
+            Box::pin(self.thread_manager.resume_thread_with_history(
+                config,
+                thread_history,
+                auth,
+                trace,
+                client_mcp_extensions,
+            ))
+            .await
+        };
         let NewThread {
             thread_id: resumed_thread_id,
             thread: codex_thread,
             session_configured,
             ..
-        } = self
-            .thread_manager
-            .resume_thread_with_history(
-                config,
-                thread_history,
-                self.auth_manager.clone(),
-                self.request_trace_context(request_id).await,
-                client_mcp_extensions,
-            )
-            .await
-            .map_err(|err| internal_error(format!("error reloading thread after revert: {err}")))?;
+        } = resumed.map_err(|err| internal_error(format!("error reloading thread history: {err}")))?;
         if resumed_thread_id != thread_id {
             return Err(internal_error(format!(
                 "thread {thread_id} reloaded as {resumed_thread_id} after revert"
@@ -4294,6 +4241,14 @@ impl ThreadRequestProcessor {
         // Path-based resume can use an empty request thread ID. Coordinate once its real
         // identity is known; unrelated loaded threads never wait for this cold startup.
         let _goal_resume_guard = if let InitialHistory::Resumed(resumed) = &thread_history {
+            if self
+                .pending_thread_unloads
+                .lock()
+                .await
+                .contains_key(&resumed.conversation_id)
+            {
+                return Err(thread_closing_for_resume(resumed.conversation_id));
+            }
             let guard = self
                 .thread_state_manager
                 .lock_goal_resume(resumed.conversation_id)

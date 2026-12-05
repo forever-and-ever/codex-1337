@@ -108,7 +108,10 @@ async fn attached_history_start(path: &Path, start: u64) -> std::io::Result<u64>
 
 // Resume can retain either a logical or canonical path. Validate both against the same
 // canonical managed roots so a nested symlink cannot escape this home.
-async fn managed_rollout_path(store: &LocalThreadStore, rollout_path: &Path) -> Option<PathBuf> {
+pub(super) async fn managed_rollout_path(
+    store: &LocalThreadStore,
+    rollout_path: &Path,
+) -> Option<PathBuf> {
     let physical = codex_rollout::existing_rollout_path(rollout_path).await?;
     let path = tokio::fs::canonicalize(physical).await.ok()?;
     for subdir in [
@@ -233,6 +236,27 @@ async fn resolve_ancestor_candidate(
             match RolloutBounds::read(&path, requested_thread_id, Some(rollout_id)).await {
                 Ok(bounds) => return Ok((path, bounds)),
                 Err(error) => rejected = Some((path, error)),
+            }
+        }
+        if excluded.is_none()
+            && let Some(state_db) = store.state_db().await
+            && let Ok(Some((owner, recorded))) =
+                state_db.rewind_physical_rollout_path(rollout_id).await
+        {
+            let archive = recorded.file_name().map(|name| {
+                store
+                    .config
+                    .codex_home
+                    .join(codex_rollout::ARCHIVED_SESSIONS_SUBDIR)
+                    .join(name)
+            });
+            for candidate in std::iter::once(recorded).chain(archive) {
+                if let Some(path) = managed_ancestor_path(store, &candidate, rollout_id).await {
+                    match RolloutBounds::read(&path, requested_thread_id, Some(owner)).await {
+                        Ok(bounds) => return Ok((path, bounds)),
+                        Err(error) => rejected = Some((path, error)),
+                    }
+                }
             }
         }
         let excluded_path = excluded

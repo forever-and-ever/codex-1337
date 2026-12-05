@@ -79,12 +79,10 @@ qualified forms.
   interrupted or steered turn keeps what it said. Work is everything else the transcript
   shows. Dialogue mode (Alt+W, `tui.keymap.global.toggle_dialogue`) hides the work in the
   main transcript; detailed and raw views always show it.
-- rewind, revert: a rewind is the user choosing an earlier prompt (Alt+Z,
-  `tui.keymap.global.rewind`; arrows choose, Enter confirms, Esc leaves) in the
-  dialogue lens, which stays on afterwards; the revert is the thread operation the confirmed
-  rewind requests, which drops that prompt's turn and everything after it and returns the
-  prompt to the composer. Draft undo (F7) and redo (Shift+F7) edit only the unsent
-  prompt; neither changes the conversation. Upstream's Esc-Esc backtracking is retired.
+- rewind, revert: rewind (Alt+Z, `tui.keymap.global.rewind`) opens the dialogue lens
+  at a user prompt. A revert starts an edit before that prompt and restores it to the
+  composer. Draft undo (F7) and redo (Shift+F7) edit only the unsent prompt.
+  See [Prompt versions](#prompt-versions) for branch navigation.
 - beat, glint, peripheral: the beat is the clock every TUI animation shares
   (`libshimmer::TICK`, 32 ms), so concurrent motion paints in one frame; it is no
   heartbeat. A glint repaints only the status row over the last full frame and writes the
@@ -271,6 +269,36 @@ Use the browser's `?` for scope, archive, sort, transcript and navigation
 shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
+
+## Prompt versions
+
+`User (1/2)` means the displayed prompt is the first of two versions. Those
+versions belong to the same conversation, not to separate entries in Agents.
+Prompts without siblings have no number.
+
+In **Alt+Z**, ↑/↓ choose a prompt. At a numbered prompt, ←/→ show a sibling
+and the conversation that followed it. Move down to explore another split.
+**End** shows the leaf where you last actually sent a prompt; browsing or
+switching branches doesn't change it. **Esc** leaves the displayed branch
+selected for your next message. If the server can't switch safely, it
+doesn't silently continue on another branch.
+
+**Enter** edits the highlighted prompt. Submitting its replacement gives the
+old and new prompts separate continuations; opening a draft alone doesn't
+give it a version number. Branch navigation never replays commands, restores
+files, or sends a prompt to the model. A steer within a running turn isn't an
+independently editable prompt.
+
+This tracks edits made with branch-aware rewind in a saved, paginated chat.
+It doesn't guess at alternate prompts discarded by older builds. An older
+server still offers its original rewind behavior, without sibling navigation.
+If a connection drops before checkout is confirmed, reopen the chat from
+Agents to see which branch the server kept. It won't send your draft to a
+guessed destination.
+
+Back up the state database together with the rollouts: rollouts hold the
+dialogue, while the database remembers which prompts are siblings and which
+leaf is selected. Copying the rollout files alone doesn't restore the tree.
 
 ## Back and Forward
 

@@ -189,6 +189,9 @@ impl App {
 
     pub(super) fn sync_owned_transcript(&mut self, width: u16) -> bool {
         self.sync_rewind();
+        if self.is_rewind_preview_visible() {
+            return false;
+        }
         let chat_widget = &self.chat_widget;
         let transcript_width = width.max(1);
         let view = &mut self.transcript_view;
@@ -534,7 +537,7 @@ impl App {
                 .rebind_observed_live_revision(previous, reflowed);
         }
         // TELOS(fast-ui-thread): preparation admits owned revisions to the worker caches.
-        if !self.transcript_view.dialogue_only() {
+        if !self.is_rewind_preview_visible() && !self.transcript_view.dialogue_only() {
             self.prepare_live_work();
         }
         self.chat_widget.sync_warnings(&self.transcript_cells);
@@ -565,15 +568,20 @@ impl App {
             self.composer_hint(transcript_width)
         };
         let now = Instant::now();
-        let turn_tip = if self.transcript_view.dialogue_only() {
+        let turn_tip = if self.is_rewind_preview_visible() || self.transcript_view.dialogue_only() {
             None
         } else {
             self.turn_tip(transcript_width, now, frames)
         };
-        let view = &mut self.transcript_view;
-        view.sync_history_tail(&self.transcript_cells);
+        let (view, cells) = super::rewind::viewport(
+            self.rewind.as_mut(),
+            self.chat_widget.thread_id(),
+            &mut self.transcript_view,
+            &self.transcript_cells,
+        );
+        view.sync_history_tail(cells);
         view.prepare_width(transcript_width);
-        if view.advance_search(&self.transcript_cells) {
+        if view.advance_search(cells) {
             frames.schedule_frame();
         }
         PreparedConversation {
@@ -618,7 +626,8 @@ impl App {
         let mut composer_gap = (!self.chat_widget.has_active_view()
             && !self.chat_widget.is_read_only_view())
         .then(crate::bottom_pane::ComposerGap::default);
-        let show_live_work = !self.transcript_view.dialogue_only();
+        let show_live_work =
+            !self.is_rewind_preview_visible() && !self.transcript_view.dialogue_only();
         if show_live_work && let Some(gap) = &mut composer_gap {
             gap.live_height = self.live_work.desired_height(transcript_width);
         }
@@ -632,7 +641,12 @@ impl App {
             self.prompt_navigation_footer(area.width.saturating_sub(/*rhs*/ 2))
         };
         let chat_widget = &self.chat_widget;
-        let view = &mut self.transcript_view;
+        let (view, cells) = super::rewind::viewport(
+            self.rewind.as_mut(),
+            self.chat_widget.thread_id(),
+            &mut self.transcript_view,
+            &self.transcript_cells,
+        );
         let live_work = &mut self.live_work;
         let active_key = chat_widget.active_cell_transcript_key();
         let footer_width = crate::bottom_pane::inset_footer_hint_area(area).width;
@@ -705,12 +719,8 @@ impl App {
         );
         chat_widget.rendered_selection.borrow_mut().areas.clear();
         ratatui::widgets::Clear.render(area, frame.buffer);
-        let mut completion_tip_area = view.render_with_turn_tip_space(
-            transcript_area,
-            frame.buffer,
-            &self.transcript_cells,
-            completion_tip,
-        );
+        let mut completion_tip_area =
+            view.render_with_turn_tip_space(transcript_area, frame.buffer, cells, completion_tip);
         if let Some(gap) = composer_gap.as_mut() {
             gap.needs_separator = (gap.live_height > 0
                 || available > header_height + 1 && prepared.turn_tip.is_none())
@@ -755,13 +765,13 @@ impl App {
             completion_tip_area = view.render_with_turn_tip_space(
                 transcript_area,
                 frame.buffer,
-                &self.transcript_cells,
+                cells,
                 completion_tip,
             );
             needs_redraw = false;
         }
         if !needs_redraw {
-            view.finish_collapse_layout(&self.transcript_cells);
+            view.finish_collapse_layout(cells);
         }
         let blossom_tick = chat_widget
             .empty_state_animation
@@ -834,7 +844,7 @@ impl App {
         live_work.capture_painted_frame();
         let animating = view.is_following()
             && active_key.is_some_and(|key| key.animation_tick.is_some())
-            || view.has_visible_animation(&self.transcript_cells);
+            || view.has_visible_animation(cells);
         let loading = view.is_loading_history() && motion == MotionMode::Animated;
         PaintedConversation {
             glint: None,
@@ -1313,7 +1323,7 @@ impl App {
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
     ) {
-        if !self.scrollback_has_older_history {
+        if self.is_rewind_preview_visible() || !self.scrollback_has_older_history {
             return;
         }
         let browsing_needs_history = self.browsing_needs_history() || self.rewind_needs_history();

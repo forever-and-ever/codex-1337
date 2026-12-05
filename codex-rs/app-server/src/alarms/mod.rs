@@ -1,4 +1,3 @@
-use codex_core::runtime_holds::RuntimeActivity;
 use codex_core::runtime_holds::RuntimeHold;
 use codex_core::runtime_holds::RuntimeHolds;
 use codex_core::runtime_holds::WeakRuntimeHolds;
@@ -105,7 +104,7 @@ impl Drop for AlarmArchiveGuard<'_> {
             if binding
                 .runtime
                 .upgrade()
-                .is_some_and(|runtime| !matches!(runtime.activity(), RuntimeActivity::Closing))
+                .is_some_and(|runtime| !runtime.is_closing())
             {
                 registry.bindings.entry(thread).or_insert(binding);
                 registry.refresh(thread, true);

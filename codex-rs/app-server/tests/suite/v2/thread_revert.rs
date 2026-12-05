@@ -1,3 +1,5 @@
+mod branches;
+
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
@@ -428,7 +430,7 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
     let server = responses::start_mock_server().await;
     mock_server::run(&[&server], async {
         let response_mock =
-            responses::mount_sse_sequence(&server, vec![responses::sse_completed("done"); 4]).await;
+            responses::mount_sse_sequence(&server, vec![responses::sse_completed("done"); 7]).await;
         let codex_home = TempDir::new()?;
         MockResponsesConfig::new(&server.uri())
             .with_model("gpt-5.5")
@@ -638,6 +640,7 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
             .await?,
             vec![turn_ids[0].clone(), third_turn.turn.id]
         );
+        branches::check_checkout(&mut mcp, &thread.id, &response_mock, codex_home.path()).await?;
         Ok(())
     })
     .await

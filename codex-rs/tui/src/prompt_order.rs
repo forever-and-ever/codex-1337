@@ -10,29 +10,74 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UserPromptIdentity {
+    pub(crate) anchor: Option<PromptAnchor>,
     pub(crate) client_id: Option<String>,
     pub(crate) source_response_item_id: Option<codex_protocol::ResponseItemId>,
 }
 
+/// The server's visible user item within its stable turn.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PromptAnchor {
+    pub(crate) turn_id: String,
+    pub(crate) item_id: String,
+}
+
+impl UserPromptIdentity {
+    pub(crate) fn optimistic(client_id: Option<&str>) -> Self {
+        Self {
+            client_id: client_id.map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
+    /// Legacy echoes can lack both a committed anchor and a client receipt.
+    pub(crate) fn same_prompt(&self, other: &Self) -> Option<bool> {
+        self.anchor
+            .as_ref()
+            .zip(other.anchor.as_ref())
+            .map(|(left, right)| left == right)
+            .or_else(|| {
+                self.client_id
+                    .as_ref()
+                    .zip(other.client_id.as_ref())
+                    .map(|(left, right)| left == right)
+            })
+    }
+
+    pub(crate) fn from_item(
+        turn_id: Option<&str>,
+        item_id: &str,
+        client_id: Option<String>,
+        source_response_item_id: Option<codex_protocol::ResponseItemId>,
+    ) -> Self {
+        Self {
+            anchor: turn_id.map(|turn_id| PromptAnchor {
+                turn_id: turn_id.to_owned(),
+                item_id: item_id.to_owned(),
+            }),
+            client_id,
+            source_response_item_id,
+        }
+    }
+}
+
+impl UserHistoryCell {
+    pub(crate) fn prompt_anchor(&self) -> Option<&PromptAnchor> {
+        self.prompt_identity.anchor.as_ref()
+    }
+}
+
 /// Admission clocks retained from history-page envelopes, never inferred from turn times.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct UserPromptClocks(HashMap<UserPromptIdentity, HistoryTimestamp>);
+pub(crate) struct UserPromptClocks(HashMap<PromptAnchor, HistoryTimestamp>);
 
 impl UserPromptClocks {
     pub(crate) fn record(&mut self, entry: &ThreadItemEntry) {
-        let ThreadItemPayload::UserMessage {
-            client_id,
-            source_response_item_id,
-            ..
-        } = &entry.item.payload
-        else {
+        let ThreadItemPayload::UserMessage { id, .. } = &entry.item.payload else {
             return;
         };
-        if client_id.is_none() && source_response_item_id.is_none() {
-            return;
-        }
         let timestamp = entry
             .item
             .completed_at_ms
@@ -45,9 +90,9 @@ impl UserPromptClocks {
             });
         if let Some(timestamp) = timestamp {
             self.0.insert(
-                UserPromptIdentity {
-                    client_id: client_id.clone(),
-                    source_response_item_id: source_response_item_id.clone(),
+                PromptAnchor {
+                    turn_id: entry.turn_id.clone(),
+                    item_id: id.clone(),
                 },
                 timestamp,
             );
@@ -59,7 +104,7 @@ impl UserPromptClocks {
         if user.timestamp.is_some() {
             return None;
         }
-        let timestamp = *self.0.get(&user.prompt_identity)?;
+        let timestamp = *self.0.get(user.prompt_anchor()?)?;
         let mut user = user.clone();
         user.timestamp = Some(timestamp);
         Some(user)

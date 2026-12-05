@@ -65,11 +65,19 @@ impl<'a> LineageWalk<'a> {
         store: &'a LocalThreadStore,
         thread_id: ThreadId,
     ) -> Self {
+        Self::for_history_page_at(store, thread_id, None)
+    }
+
+    pub(in crate::local) fn for_history_page_at(
+        store: &'a LocalThreadStore,
+        thread_id: ThreadId,
+        initial_path: Option<PathBuf>,
+    ) -> Self {
         Self::new(
             store,
             thread_id,
             LineageResolutionMode::HistoryPage,
-            /*initial_path*/ None,
+            initial_path,
             /*excluded*/ None,
         )
     }
@@ -104,6 +112,13 @@ impl<'a> LineageWalk<'a> {
             }
         }
         Ok(self.segments[..=depth].split_last())
+    }
+
+    pub(in crate::local) async fn history_leaf_id(&mut self) -> ThreadStoreResult<ThreadId> {
+        self.at_depth(0)
+            .await?
+            .map(|(leaf, _)| leaf.rollout_id())
+            .ok_or_else(|| malformed_lineage(self.requested_thread_id, "missing history leaf"))
     }
 
     async fn next_older(&mut self) -> ThreadStoreResult<bool> {

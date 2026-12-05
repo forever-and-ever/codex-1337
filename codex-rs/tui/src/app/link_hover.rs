@@ -117,6 +117,9 @@ impl App {
     }
 
     fn transcript_link_view(&self, mouse: MouseEvent) -> Option<&TranscriptView> {
+        if self.is_rewind_preview_visible() {
+            return None;
+        }
         if !mouse.modifiers.is_empty()
             && !mouse
                 .modifiers

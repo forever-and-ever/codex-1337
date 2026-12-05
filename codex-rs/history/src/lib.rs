@@ -18,6 +18,9 @@ pub use compaction_checkpoint::CompactionCheckpoint;
 mod initialization;
 pub use initialization::HistoryInitialization;
 
+mod rewind;
+pub use rewind::DirectUserTurn;
+
 use std::borrow::Borrow;
 use std::borrow::Cow;
 use std::ops::Deref;
@@ -70,6 +73,9 @@ pub struct ResponseItemEnvelope {
 ///
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 pub struct CodexHarnessMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_user_turn: Option<DirectUserTurn>,
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued_input: Option<QueuedInputReceipt>,
     /// Realtime provenance for an accepted ordinary turn input. Never model-visible.

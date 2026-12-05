@@ -62,6 +62,7 @@ mod thread_attachments;
 mod thread_metadata;
 mod thread_names;
 mod thread_read_state;
+pub mod thread_rewind;
 mod thread_section_order;
 mod thread_sections;
 mod threads;

@@ -277,6 +277,24 @@ impl ThreadQueueRequestProcessor {
         })
     }
 
+    pub(super) async fn ensure_no_pending_rewind_work(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<(), JSONRPCErrorError> {
+        if let Some(service) = self.service.as_ref()
+            && !service
+                .list_page(thread_id, /*offset*/ 0, /*limit*/ 1)
+                .await
+                .map_err(queue_error)?
+                .is_empty()
+        {
+            return Err(invalid_request(
+                "cannot change branches while the thread has queued submissions",
+            ));
+        }
+        Ok(())
+    }
+
     fn service(&self) -> Result<&QueuedItemService, JSONRPCErrorError> {
         self.service
             .as_deref()

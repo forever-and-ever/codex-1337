@@ -1154,6 +1154,7 @@ impl MessageProcessor {
             | ClientRequest::ThreadFarm { .. }
             | ClientRequest::ThreadFork { .. }
             | ClientRequest::ThreadResume { .. }
+            | ClientRequest::ThreadBranchesCheckout { .. }
             | ClientRequest::ThreadRevert { .. }
             | ClientRequest::ThreadSettingsUpdate { .. }
             | ClientRequest::ThreadExtensionAttach { .. }
@@ -1804,6 +1805,22 @@ impl MessageProcessor {
                     .thread_background_terminals_terminate(params)
                     .await
             }
+            ClientRequest::ThreadBranchesRead { params, .. } => self
+                .thread_processor
+                .thread_branches_read(params)
+                .await
+                .map(|response| Some(response.into())),
+            ClientRequest::ThreadBranchesCheckout { params, .. } => {
+                self.thread_processor
+                    .thread_branches_checkout(
+                        request_id.clone(),
+                        params,
+                        &self.thread_queue_processor,
+                        app_server_client_name.clone(),
+                        client_version.clone(),
+                    )
+                    .await
+            }
             ClientRequest::ThreadRevert { params, .. } => {
                 self.thread_processor
                     .thread_revert(
@@ -1889,6 +1906,11 @@ impl MessageProcessor {
             ClientRequest::ThreadTurnsList { params, .. } => {
                 self.thread_processor.thread_turns_list(params).await
             }
+            ClientRequest::ThreadBranchesPage { params, .. } => self
+                .thread_processor
+                .thread_branches_page(params)
+                .await
+                .map(|response| Some(ClientResponsePayload::ThreadBranchesPage(response))),
             ClientRequest::ThreadItemsList { params, .. } => {
                 self.thread_processor
                     .thread_items_list(&request_id, params)

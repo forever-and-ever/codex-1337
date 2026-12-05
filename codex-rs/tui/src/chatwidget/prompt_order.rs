@@ -19,10 +19,7 @@ impl ChatWidget {
         };
         self.on_identified_user_message_display(
             user_message_display_for_history(message, history),
-            UserPromptIdentity {
-                client_id: Some(client_id.to_owned()),
-                source_response_item_id: None,
-            },
+            UserPromptIdentity::optimistic(Some(client_id)),
             /*timestamp*/ None,
         );
     }
@@ -35,7 +32,7 @@ impl ChatWidget {
     ) {
         self.transcript.last_status_copy_targets = None;
         self.last_rendered_user_message_display = Some(display.clone());
-        self.last_rendered_user_message_client_id = None;
+        self.last_rendered_user_prompt = identity.clone();
         if !display.message.trim().is_empty()
             || !display.text_elements.is_empty()
             || !display.local_images.is_empty()
@@ -56,16 +53,18 @@ impl ChatWidget {
 
     pub(super) fn bind_user_prompt(
         &self,
-        identity: UserPromptIdentity,
+        identity: &UserPromptIdentity,
         timestamp: Option<history_cell::HistoryTimestamp>,
     ) {
         if identity.client_id.is_some()
-            && (identity.source_response_item_id.is_some() || timestamp.is_some())
+            && (identity.anchor.is_some()
+                || identity.source_response_item_id.is_some()
+                || timestamp.is_some())
             && let Some(thread_id) = self.thread_id
         {
             self.app_event_tx.send(AppEvent::BindUserPrompt {
                 thread_id,
-                identity,
+                identity: identity.clone(),
                 timestamp,
             });
         }

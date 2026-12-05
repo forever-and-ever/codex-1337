@@ -49,6 +49,8 @@ mod thread;
 mod thread_fork_snapshot;
 pub use thread_fork_snapshot::ThreadForkSnapshot;
 mod thread_attachment;
+mod thread_branches;
+pub use thread_branches::*;
 mod thread_data;
 mod thread_farm;
 mod thread_prediction;

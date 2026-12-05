@@ -35,12 +35,15 @@ impl App {
         {
             return;
         }
-        if user.prompt_identity != identity
-            && user.prompt_identity.source_response_item_id.is_some()
+        if (user.prompt_identity.anchor.is_some() && user.prompt_identity.anchor != identity.anchor)
+            || (user.prompt_identity.source_response_item_id.is_some()
+                && user.prompt_identity.source_response_item_id != identity.source_response_item_id)
         {
             tracing::warn!(client_id, "rejecting conflicting prompt source alias");
             return;
         }
+        let moved_anchor =
+            user.prompt_identity.source_response_item_id != identity.source_response_item_id;
         let mut user = user.clone();
         user.prompt_identity = identity;
         user.timestamp = timestamp.or(user.timestamp);
@@ -51,7 +54,9 @@ impl App {
                 cell: Arc::new(user),
             },
         );
-        self.reconcile_prompt_order(tui);
+        if moved_anchor {
+            self.reconcile_prompt_order(tui);
+        }
     }
 
     pub(super) fn reconcile_prompt_order(&mut self, tui: &mut tui::Tui) {

@@ -113,6 +113,27 @@ impl ThreadGoalRequestProcessor {
         (emit_thread_goal_update, thread_goal_state_db)
     }
 
+    pub(super) async fn ensure_no_active_rewind_goal(
+        &self,
+        thread_id: ThreadId,
+        thread: &CodexThread,
+    ) -> Result<(), JSONRPCErrorError> {
+        let (_, state_db) = self.pending_resume_goal_state(thread).await;
+        if let Some(db) = state_db
+            && db
+                .thread_goals()
+                .get_thread_goal(thread_id)
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .is_some_and(|goal| goal.status.is_active())
+        {
+            return Err(invalid_request(
+                "cannot change branches while the thread has an active goal",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn restore_inherited_goal_runtime(&self, thread_id: ThreadId) {
         if let Err(err) = self
             .goal_service

@@ -18,8 +18,19 @@ pub(crate) const DEFAULT_THREAD_UNLOAD_DELAY_SECS: u64 = 1800;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeActivity {
-    Held { count: NonZeroUsize, revision: u64 },
-    Quiet { since: Instant, revision: u64 },
+    Held {
+        count: NonZeroUsize,
+        viewers: usize,
+        revision: u64,
+    },
+    Quiet {
+        since: Instant,
+        revision: u64,
+    },
+    RewindReserved {
+        revision: u64,
+        viewers: usize,
+    },
     Closing,
 }
 
@@ -27,7 +38,9 @@ impl RuntimeActivity {
     fn next_revision(self) -> u64 {
         let revision = match self {
             Self::Held { revision, .. } | Self::Quiet { revision, .. } => revision,
-            Self::Closing => unreachable!("closing runtimes cannot admit work"),
+            Self::RewindReserved { .. } | Self::Closing => {
+                unreachable!("sealed runtimes cannot admit work")
+            }
         };
         revision
             .checked_add(1)
@@ -70,7 +83,16 @@ impl Default for RuntimeHolds {
 
 /// Dropping a controller is not settlement: the actual work owner retains this guard.
 #[derive(Debug)]
-pub struct RuntimeHold(RuntimeHolds);
+pub struct RuntimeHold {
+    runtime: RuntimeHolds,
+    kind: HoldKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HoldKind {
+    Work,
+    Viewer,
+}
 
 impl RuntimeHolds {
     pub fn subscribe(&self) -> watch::Receiver<RuntimeActivity> {
@@ -82,25 +104,51 @@ impl RuntimeHolds {
     }
 
     pub fn acquire(&self) -> Option<RuntimeHold> {
+        self.acquire_for(HoldKind::Work)
+    }
+
+    /// Viewers keep automatic eviction away, not an explicitly guarded rewind.
+    pub fn acquire_viewer(&self) -> Option<RuntimeHold> {
+        self.acquire_for(HoldKind::Viewer)
+    }
+
+    fn acquire_for(&self, kind: HoldKind) -> Option<RuntimeHold> {
         self.0
             .send_if_modified(|state| {
-                let count = match *state {
-                    RuntimeActivity::Held { count, .. } => count.get(),
-                    RuntimeActivity::Quiet { .. } => 0,
-                    RuntimeActivity::Closing => return false,
+                let (count, viewers) = match *state {
+                    RuntimeActivity::Held { count, viewers, .. } => (count.get(), viewers),
+                    RuntimeActivity::Quiet { .. } => (0, 0),
+                    RuntimeActivity::RewindReserved { .. } | RuntimeActivity::Closing => {
+                        return false;
+                    }
                 };
+                let count = count
+                    .checked_add(1)
+                    .and_then(NonZeroUsize::new)
+                    .unwrap_or_else(|| unreachable!("runtime holds exhausted"));
                 *state = RuntimeActivity::Held {
-                    count: NonZeroUsize::new(
-                        count
-                            .checked_add(1)
-                            .unwrap_or_else(|| unreachable!("runtime holds exhausted")),
-                    )
-                    .unwrap_or_else(|| unreachable!("acquisition is nonzero")),
+                    count,
+                    viewers: viewers + usize::from(matches!(kind, HoldKind::Viewer)),
                     revision: state.next_revision(),
                 };
                 true
             })
-            .then(|| RuntimeHold(self.clone()))
+            .then(|| RuntimeHold {
+                runtime: self.clone(),
+                kind,
+            })
+    }
+
+    pub(crate) fn rewind_revision(&self) -> Option<u64> {
+        match self.activity() {
+            RuntimeActivity::Quiet { revision, .. } => Some(revision),
+            RuntimeActivity::Held {
+                count,
+                viewers,
+                revision,
+            } if count.get() == viewers => Some(revision),
+            _ => None,
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -118,30 +166,103 @@ impl RuntimeHolds {
         })
     }
 
-    pub(crate) fn is_closing(&self) -> bool {
-        matches!(self.activity(), RuntimeActivity::Closing)
+    pub fn is_closing(&self) -> bool {
+        matches!(
+            self.activity(),
+            RuntimeActivity::RewindReserved { .. } | RuntimeActivity::Closing
+        )
+    }
+
+    pub(crate) fn reserve_rewind(&self, expected_revision: u64) -> bool {
+        self.0.send_if_modified(|state| {
+            let viewers = match *state {
+                RuntimeActivity::Quiet { revision, .. } if revision == expected_revision => 0,
+                RuntimeActivity::Held {
+                    count,
+                    viewers,
+                    revision,
+                } if revision == expected_revision && count.get() == viewers => viewers,
+                _ => return false,
+            };
+            *state = RuntimeActivity::RewindReserved {
+                revision: expected_revision,
+                viewers,
+            };
+            true
+        })
+    }
+
+    pub(crate) fn release_rewind(&self, expected_revision: u64) -> bool {
+        self.0.send_if_modified(|state| {
+            let RuntimeActivity::RewindReserved { revision, viewers } = *state else {
+                return false;
+            };
+            if revision != expected_revision {
+                return false;
+            }
+            let revision = expected_revision
+                .checked_add(1)
+                .unwrap_or_else(|| unreachable!("runtime activity revision exhausted"));
+            *state = activity_after_release(viewers, viewers, revision);
+            true
+        })
+    }
+}
+
+impl RuntimeHold {
+    /// Atomically transfer installation custody to a viewer.
+    pub fn into_viewer(mut self) -> Self {
+        if matches!(self.kind, HoldKind::Work) {
+            self.runtime.0.send_if_modified(|state| {
+                match state {
+                    RuntimeActivity::Held { viewers, .. } => *viewers += 1,
+                    RuntimeActivity::Closing => return false,
+                    _ => unreachable!("work held during conversion to a viewer"),
+                }
+                true
+            });
+            self.kind = HoldKind::Viewer;
+        }
+        self
     }
 }
 
 impl Drop for RuntimeHold {
     fn drop(&mut self) {
-        self.0.0.send_if_modified(|state| {
-            let RuntimeActivity::Held { count, .. } = *state else {
-                assert!(
-                    matches!(state, RuntimeActivity::Closing),
-                    "runtime hold lost custody"
-                );
-                return false;
-            };
-            let revision = state.next_revision();
-            *state = match NonZeroUsize::new(count.get() - 1) {
-                Some(count) => RuntimeActivity::Held { count, revision },
-                None => RuntimeActivity::Quiet {
-                    since: Instant::now(),
-                    revision,
-                },
-            };
+        let viewer = usize::from(matches!(self.kind, HoldKind::Viewer));
+        self.runtime.0.send_if_modified(|state| {
+            match *state {
+                RuntimeActivity::Held { count, viewers, .. } => {
+                    *state = activity_after_release(
+                        count.get() - 1,
+                        viewers - viewer,
+                        state.next_revision(),
+                    );
+                }
+                RuntimeActivity::RewindReserved { revision, viewers } if viewer == 1 => {
+                    *state = RuntimeActivity::RewindReserved {
+                        revision,
+                        viewers: viewers - 1,
+                    };
+                }
+                RuntimeActivity::Closing => return false,
+                _ => unreachable!("runtime hold lost custody"),
+            }
             true
         });
+    }
+}
+
+fn activity_after_release(count: usize, viewers: usize, revision: u64) -> RuntimeActivity {
+    match NonZeroUsize::new(count) {
+        Some(count) => RuntimeActivity::Held {
+            count,
+            viewers,
+            revision,
+        },
+        None => RuntimeActivity::Quiet {
+            since: Instant::now(),
+            revision,
+        },
     }
 }

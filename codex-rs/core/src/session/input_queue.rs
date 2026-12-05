@@ -32,6 +32,9 @@ pub(crate) use interjection::Interjection;
 /// Host capture metadata belonging to one input, including steers within another turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserInputMetadata {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) starts_direct_user_turn: bool,
+
     #[serde(skip)]
     pub(crate) queued_input_id: Option<String>,
     /// Private extension data carried with this queued input through completion.

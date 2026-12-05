@@ -834,6 +834,8 @@ pub(crate) enum AppEvent {
     },
     /// A key from the composer's stand-in while rewinding (`app/rewind.rs`).
     Rewind(crate::bottom_pane::RewindInput),
+    RewindCheckoutFinished(Box<crate::app::rewind::CheckoutFinished>),
+    RewindDeferredEvents(Vec<codex_app_server_client::AppServerEvent>),
     FinishPromptRevert {
         thread_id: ThreadId,
         selected_cell: Arc<dyn HistoryCell>,
@@ -1378,6 +1380,13 @@ pub(crate) enum AppEvent {
     FollowTranscript,
 
     InsertHistoryCell(Box<dyn HistoryCell>),
+    PromptBadgesLoaded {
+        id: Uuid,
+        result: Result<
+            codex_app_server_protocol::ThreadBranchesReadResponse,
+            codex_app_server_client::TypedRequestError,
+        >,
+    },
     BindUserPrompt {
         thread_id: ThreadId,
         identity: crate::prompt_order::UserPromptIdentity,

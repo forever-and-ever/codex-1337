@@ -124,6 +124,9 @@ impl App {
                     | AppEvent::ResetTranscriptForThreadSwitchPreservingScreen
                     | AppEvent::FinishPromptRevert { .. }
                     | AppEvent::ReconcilePromptRevert { .. }
+                    | AppEvent::Rewind(_)
+                    | AppEvent::RewindCheckoutFinished(_)
+                    | AppEvent::RewindDeferredEvents(_)
                     | AppEvent::PromptRevertPrepared { .. }
                     | AppEvent::PromptRevertFinished { .. }
                     | AppEvent::TranscriptExportProgress { .. }
@@ -590,6 +593,8 @@ impl App {
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::Rewind(input) => self.handle_rewind_input(tui, app_server, input),
+            AppEvent::RewindCheckoutFinished(finished) => self.finish_rewind_checkout(tui, app_server, *finished).await,
+            AppEvent::RewindDeferredEvents(events) => self.resume_rewind_events(app_server, events).await,
             AppEvent::FinishPromptRevert {
                 thread_id,
                 selected_cell,
@@ -687,6 +692,7 @@ impl App {
                 }
             }
             AppEvent::FollowTranscript => {
+                self.follow_rewind_checkout();
                 self.transcript_view.jump_to_latest();
                 tui.frame_requester().schedule_frame();
             }
@@ -706,6 +712,9 @@ impl App {
                 if self.chat_widget.thread_id() == Some(thread_id) {
                     self.bind_user_prompt_identity(tui, identity, timestamp);
                 }
+            }
+            AppEvent::PromptBadgesLoaded { id, result } => {
+                self.accept_prompt_badges(tui, id, result);
             }
             AppEvent::CodeModeTranscript { thread_id, admission } => {
                 self.apply_code_mode_admission(tui, thread_id, admission);

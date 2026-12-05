@@ -679,3 +679,359 @@ fn compress_rollout(path: &std::path::Path) -> std::path::PathBuf {
     }
     compressed_path
 }
+
+#[tokio::test]
+async fn rewind_preserves_nested_variants_and_tracks_admission_across_reopen() {
+    use crate::RewindBranchId;
+    use crate::RewindEditParams;
+    use crate::RewindSelection;
+    use crate::RewindThreadStore as _;
+
+    let home = TempDir::new().expect("home");
+    let config = test_config(home.path());
+    let db = codex_state::StateRuntime::init(
+        config.sqlite.clone(),
+        config.default_model_provider_id.clone(),
+    )
+    .await
+    .expect("open state");
+    let store = LocalThreadStore::new(config.clone(), Some(db.clone()));
+    let thread_id = ThreadId::new();
+    let root = RewindBranchId(thread_id);
+    create_paginated_thread(&store, thread_id).await;
+    for turn in ["opening", "old-tail", "old-end"] {
+        append_rewind_prompt(&store, thread_id, turn, /*direct*/ true).await;
+    }
+    let original_path = store
+        .live_rollout_path(thread_id)
+        .await
+        .expect("root rollout");
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close original");
+    codex_rollout::state_db::reconcile_rollout(
+        Some(db.as_ref()),
+        &original_path,
+        &config.default_model_provider_id,
+        /*builder*/ None,
+        &[],
+        /*archived_only*/ Some(false),
+        /*new_thread_memory_mode*/ None,
+    )
+    .await;
+
+    let begin = |tree: crate::RewindTree, turn: &str| RewindEditParams {
+        thread_id,
+        selection: tree.selection,
+        before_turn_id: turn.to_owned(),
+        before_item_id: format!("item-{turn}"),
+        multi_agent_version: None,
+    };
+    let original = store.read_rewind_tree(thread_id, None).await.expect("root");
+    let mut wrong_item = begin(original.clone(), "old-tail");
+    wrong_item.before_item_id = "item-old-end".to_owned();
+    assert!(store.validate_rewind_edit(wrong_item).await.is_err());
+    store
+        .begin_rewind_edit(begin(original, "old-tail"))
+        .await
+        .expect("open edit");
+    let draft = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("unsubmitted edit");
+    assert_ne!(draft.selection.leaf, root);
+    assert_eq!(draft.latest, root);
+    assert!(draft.splits.is_empty());
+
+    resume_rewind_thread(&store, thread_id).await;
+    append_rewind_prompt(&store, thread_id, "background", /*direct*/ false).await;
+    assert!(
+        store
+            .read_rewind_tree(thread_id, None)
+            .await
+            .expect("no variants yet")
+            .splits
+            .is_empty()
+    );
+    // Model the process stopping after the durable prompt but before catalog admission.
+    assert!(
+        store
+            .live_recorders
+            .lock()
+            .await
+            .get_mut(&thread_id)
+            .expect("live provisional writer")
+            .rewind_watch
+            .take()
+            .is_some()
+    );
+    append_rewind_prompt(&store, thread_id, "alternative", /*direct*/ true).await;
+    let unreconciled = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("durable user before catalog admission");
+    assert!(unreconciled.splits.is_empty());
+    assert_eq!(unreconciled.latest, root);
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close unreconciled writer");
+    drop(store);
+
+    let store = LocalThreadStore::new(config.clone(), Some(db.clone()));
+    resume_rewind_thread(&store, thread_id).await;
+    append_rewind_prompt(&store, thread_id, "deep-tail", /*direct*/ true).await;
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close alternative");
+    let alternative = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("first variant");
+    let a = alternative.selection.leaf;
+    assert_eq!(alternative.latest, a);
+    assert_eq!(alternative.splits[0].alternatives[0].turn_id, "old-tail");
+    assert_eq!(alternative.splits[0].alternatives[1].turn_id, "alternative");
+
+    // Editing the first prompt from a sibling goes back to the inherited original prompt, not
+    // to the sibling's creation edge. That sibling's full tail must still be reachable.
+    store
+        .begin_rewind_edit(begin(alternative, "opening"))
+        .await
+        .expect("edit inherited first turn");
+    resume_rewind_thread(&store, thread_id).await;
+    append_rewind_prompt(&store, thread_id, "new-opening", /*direct*/ true).await;
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close first-prompt variant");
+    let b = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("view first-prompt variant")
+        .selection
+        .leaf;
+    let a_view = store
+        .read_rewind_tree(thread_id, Some(a))
+        .await
+        .expect("look at nested alternative");
+    assert_eq!(a_view.latest, b);
+    assert_eq!(
+        a_view
+            .splits
+            .iter()
+            .map(|split| split.turn_id.as_str())
+            .collect::<Vec<_>>(),
+        ["opening", "alternative"]
+    );
+    assert_eq!(a_view.splits[0].alternatives[0].leaf, a);
+    assert_eq!(a_view.splits[0].alternatives[1].leaf, b);
+
+    store
+        .begin_rewind_edit(begin(a_view, "alternative"))
+        .await
+        .expect("edit replacement opening");
+    resume_rewind_thread(&store, thread_id).await;
+    append_rewind_prompt(&store, thread_id, "same-split", /*direct*/ true).await;
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close third sibling");
+    drop(store);
+
+    let store = LocalThreadStore::new(config, Some(db.clone()));
+    let third = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("reopened third sibling");
+    let c = third.selection.leaf;
+    assert_eq!(third.latest, c);
+    assert_eq!(
+        third.splits[1]
+            .alternatives
+            .iter()
+            .map(|choice| choice.leaf)
+            .collect::<Vec<_>>(),
+        [root, a, c]
+    );
+    let root_view = store
+        .read_rewind_tree(thread_id, Some(root))
+        .await
+        .expect("view root");
+    store
+        .checkout_rewind_branch(thread_id, root_view.selection)
+        .await
+        .expect("checkout root");
+    let root_active = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("checked out root");
+    assert_eq!(root_active.latest, c, "checkout is not conversation");
+    assert_eq!(
+        turn_ids(&store, thread_id).await,
+        ["opening", "old-tail", "old-end"]
+    );
+    let aba = root_active.selection.head.clone();
+    store
+        .checkout_rewind_branch(
+            thread_id,
+            RewindSelection {
+                leaf: c,
+                head: aba.clone(),
+            },
+        )
+        .await
+        .expect("checkout newest");
+    let c_head = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("newest head")
+        .selection
+        .head;
+    store
+        .checkout_rewind_branch(
+            thread_id,
+            RewindSelection {
+                leaf: root,
+                head: c_head,
+            },
+        )
+        .await
+        .expect("return to unchanged root file");
+    assert!(matches!(
+        store
+            .checkout_rewind_branch(thread_id, RewindSelection { leaf: c, head: aba })
+            .await,
+        Err(crate::ThreadStoreError::Conflict { .. })
+    ));
+
+    let untrusted = RewindBranchId(ThreadId::new());
+    assert!(
+        store
+            .read_rewind_tree(thread_id, Some(untrusted))
+            .await
+            .is_err()
+    );
+    let root_active = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("current root");
+    store
+        .begin_rewind_edit(begin(root_active, "old-end"))
+        .await
+        .expect("empty draft");
+    let original = store
+        .read_rewind_tree(thread_id, Some(root))
+        .await
+        .expect("browse original with an empty draft");
+    store
+        .checkout_rewind_branch(thread_id, original.selection)
+        .await
+        .expect("abandon empty edit by checking out an admitted branch");
+    let root_active = store
+        .read_rewind_tree(thread_id, None)
+        .await
+        .expect("root restored");
+    assert_eq!(root_active.selection.leaf, root);
+    assert_eq!(root_active.latest, c);
+    assert_eq!(root_active.splits.len(), 2);
+    resume_rewind_thread(&store, thread_id).await;
+    append_rewind_prompt(&store, thread_id, "followup", /*direct*/ true).await;
+    store
+        .shutdown_thread(thread_id)
+        .await
+        .expect("close root again");
+    assert_eq!(
+        store
+            .read_rewind_tree(thread_id, None)
+            .await
+            .expect("real followup")
+            .latest,
+        root
+    );
+    store
+        .delete_thread(DeleteThreadParams { thread_id })
+        .await
+        .expect("delete whole conversation");
+    assert!(
+        !db.has_rewind_catalog(thread_id)
+            .await
+            .expect("no dangling catalog")
+    );
+}
+
+async fn resume_rewind_thread(store: &LocalThreadStore, thread_id: ThreadId) {
+    store
+        .resume_thread(crate::ResumeThreadParams {
+            thread_id,
+            rollout_path: None,
+            history: None,
+            history_revision: None,
+            include_archived: false,
+            metadata: ThreadPersistenceMetadata {
+                cwd: Some(store.config.codex_home.clone()),
+                model_provider: store.config.default_model_provider_id.clone(),
+                memory_mode: ThreadMemoryMode::Enabled,
+            },
+        })
+        .await
+        .expect("resume actual rewind head");
+}
+
+async fn append_rewind_prompt(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    turn: &str,
+    direct: bool,
+) {
+    use codex_protocol::items::TurnItem;
+    use codex_protocol::items::UserMessageItem;
+    use codex_protocol::protocol::ItemCompletedEvent;
+    use codex_protocol::user_input::UserInput;
+
+    let item_id = format!("item-{turn}");
+    let input = vec![UserInput::Text {
+        text: "identical prompt text".to_owned(),
+        text_elements: Vec::new(),
+    }];
+    // Use a real canonical model record, so replay sees exactly the same prompt as the display.
+    let mut prompt = ResponseItemEnvelope::new(
+        serde_json::from_value(serde_json::json!({
+            "type": "message", "role": "user", "content": [{
+                "type": "input_text", "text": "identical prompt text"
+            }]
+        }))
+        .expect("model prompt"),
+    );
+    if direct {
+        prompt.metadata = Some(
+            serde_json::from_value(serde_json::json!({
+                "direct_user_turn": {"turn_id": turn, "item_id": item_id}
+            }))
+            .expect("direct admission evidence"),
+        );
+    }
+    let mut user = UserMessageItem::new(&input);
+    user.id = item_id;
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                turn_started(turn),
+                RolloutItem::ResponseItem(prompt),
+                RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+                    thread_id,
+                    turn_id: turn.to_owned(),
+                    item: TurnItem::UserMessage(user),
+                    content_token_count: None,
+                    started_at_ms: Some(10),
+                    completed_at_ms: 11,
+                })),
+                turn_completed(turn),
+            ],
+        })
+        .await
+        .expect("append one prompt");
+}

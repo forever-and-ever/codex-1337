@@ -309,10 +309,10 @@ impl ChatWidget {
                 ));
             }
             ThreadItemPayload::UserMessage {
+                id,
                 content,
                 client_id,
                 source_response_item_id,
-                ..
             } => {
                 if let Some(replies) = crate::async_question_reply::parse_input(&content) {
                     let ids = replies
@@ -329,10 +329,14 @@ impl ChatWidget {
                 }
                 self.on_committed_user_message(
                     &content,
-                    client_id.as_deref(),
+                    crate::prompt_order::UserPromptIdentity::from_item(
+                        Some(&turn_id),
+                        &id,
+                        client_id,
+                        source_response_item_id,
+                    ),
                     from_replay,
                     &turn_id,
-                    source_response_item_id.as_ref(),
                     timestamp,
                 );
             }

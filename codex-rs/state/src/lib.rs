@@ -36,6 +36,7 @@ pub use nfs_migration::NfsDbMigration;
 pub use nfs_migration::NfsDbMigrationOutcome;
 /// Preferred entrypoint: owns configuration and metrics.
 pub use runtime::StateRuntime;
+pub use runtime::thread_rewind;
 pub use sqlite::SqliteConfig;
 pub use sqlite::SqlitePoolWriteExt;
 

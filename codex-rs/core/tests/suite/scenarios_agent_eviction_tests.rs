@@ -3,16 +3,22 @@
 use super::*;
 use codex_core::ThreadEvictionOutcome;
 use codex_exec_server::CreateDirectoryOptions;
+use codex_history::InitialHistory;
+use codex_history::ResumedHistory;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
+use codex_thread_store::LoadThreadHistoryParams;
 use core_test_support::ThreadIdle;
 use core_test_support::responses;
 use core_test_support::submit_thread_settings;
 use pretty_assertions::assert_eq;
 
+#[test_case::test_case(false; "evicted_worker")]
+#[test_case::test_case(true; "hot_root_and_loaded_worker")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
+async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -55,6 +61,7 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
                 defer_loading: false,
             })],
             environments: Some(Vec::new()),
+            history_mode: rewind_root.then_some(ThreadHistoryMode::Paginated),
             ..StartThreadOptions::new(test.config.clone())
         })
         .await?;
@@ -77,6 +84,7 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
     let parent_id = test.session_configured.session_id.to_string();
     let mut created = test.thread_manager.subscribe_thread_created();
     let mut child_id = None;
+    let mut retained_worker = None;
 
     for (tool, arguments, answer) in [
         (
@@ -147,13 +155,23 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
         ThreadIdle::wait(&test.codex).await;
 
         {
-            let id = created.recv().await?;
+            let id = if let (true, Some(child_id)) = (rewind_root, child_id) {
+                child_id
+            } else {
+                created.recv().await?
+            };
             if let Some(child_id) = child_id {
                 assert_eq!(id, child_id, "the follow-up must reload the same child");
             } else {
                 child_id = Some(id);
             }
             let child = test.thread_manager.get_thread(id).await?;
+            if let Some(retained_worker) = retained_worker.as_ref() {
+                assert!(
+                    Arc::ptr_eq(&child, retained_worker),
+                    "the hot root must address the same loaded child"
+                );
+            }
             assert_eq!(child.environment_selections().await, configured);
             let call = wait_for_event_match(&child, |event| match event {
                 EventMsg::DynamicToolCallRequest(call) => Some(call.clone()),
@@ -161,6 +179,23 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
             })
             .await;
             assert_eq!(call.call_id, format!("worker-echo-{tool}"));
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                test.codex.runtime_holds().subscribe().wait_for(|activity| {
+                    matches!(
+                        activity,
+                        codex_core::runtime_holds::RuntimeActivity::Quiet { .. }
+                    )
+                }),
+            )
+            .await??;
+            assert!(
+                test.thread_manager
+                    .reserve_idle_family_for_rewind(&test.codex)
+                    .await?
+                    .is_none(),
+                "a running descendant must veto a branch cutover of the idle root"
+            );
             assert_eq!(
                 child
                     .current_turn_environment_selections(&call.turn_id)
@@ -226,22 +261,109 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
             ThreadIdle::wait(&test.codex).await;
             ThreadIdle::wait(&child).await;
             // Idle lifecycle delivery still precedes actual task settlement.
-            tokio::time::timeout(
-                Duration::from_secs(10),
-                child.runtime_holds().subscribe().wait_for(|activity| {
-                    matches!(
-                        activity,
-                        codex_core::runtime_holds::RuntimeActivity::Quiet { .. }
+            for thread in [&test.codex, &child] {
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    thread.runtime_holds().subscribe().wait_for(|activity| {
+                        matches!(
+                            activity,
+                            codex_core::runtime_holds::RuntimeActivity::Quiet { .. }
+                        )
+                    }),
+                )
+                .await??;
+            }
+            let runtime = test.codex.runtime_holds();
+            let viewer = runtime.acquire_viewer().expect("attach passive viewer");
+            let work = runtime.acquire().expect("hold background work");
+            assert!(
+                test.thread_manager
+                    .reserve_idle_family_for_rewind(&test.codex)
+                    .await?
+                    .is_none(),
+                "an idle turn with a background work hold is not quiescent"
+            );
+            drop(work);
+            let reservations = test
+                .thread_manager
+                .reserve_idle_family_for_rewind(&test.codex)
+                .await?
+                .expect("a viewer and stopped retained worker must not veto a branch cutover");
+            assert!(
+                runtime.acquire().is_none(),
+                "reservation must close new work admission"
+            );
+            drop(reservations);
+            assert!(
+                runtime.acquire().is_some(),
+                "refusal reopens the same runtime"
+            );
+            drop(viewer);
+            assert!(Arc::ptr_eq(
+                &child,
+                &test.thread_manager.get_thread(id).await?
+            ));
+            if tool == "spawn_agent" && rewind_root {
+                let settings = test.codex.restorable_thread_settings().await;
+                let former = Arc::clone(&test.codex);
+                let root_id = test.session_configured.thread_id;
+                let reservations = test
+                    .thread_manager
+                    .reserve_idle_family_for_rewind(&former)
+                    .await?
+                    .expect("retain loaded worker during root rewind");
+                former.shutdown_and_wait().await?;
+                test.thread_manager
+                    .remove_thread_if_matches(&root_id, &former)
+                    .await
+                    .expect("remove the settled former root");
+                let context = test
+                    .thread_store
+                    .load_latest_model_context(LoadThreadHistoryParams {
+                        thread_id: root_id,
+                        include_archived: false,
+                    })
+                    .await?;
+                let resumed = test
+                    .thread_manager
+                    .resume_rewound_thread(
+                        &former,
+                        test.config.clone(),
+                        InitialHistory::Resumed(ResumedHistory {
+                            history_revision: context.revision,
+                            conversation_id: root_id,
+                            history: Arc::new(context.items),
+                            rollout_path: former.rollout_path(),
+                        }),
+                        codex_core::test_support::auth_manager_from_auth_with_home(
+                            CodexAuth::from_api_key("rewind-key"),
+                            test.codex_home_path().to_path_buf(),
+                        ),
+                        /*parent_trace*/ None,
+                        former.client_mcp_extensions(),
                     )
-                }),
-            )
-            .await??;
-            if tool == "spawn_agent" {
+                    .await?;
+                resumed.thread.restore_thread_settings(settings).await?;
+                test.codex = resumed.thread;
+                test.session_configured = resumed.session_configured;
+                drop(reservations);
+                assert!(Arc::ptr_eq(
+                    &child,
+                    &test.thread_manager.get_thread(id).await?
+                ));
+                retained_worker = Some(child);
+            } else if tool == "spawn_agent" {
                 assert_eq!(
                     test.thread_manager.try_evict_v2_thread(child).await?,
                     ThreadEvictionOutcome::Evicted,
                 );
                 assert!(test.thread_manager.get_thread(id).await.is_err());
+                let reservations = test
+                    .thread_manager
+                    .reserve_idle_family_for_rewind(&test.codex)
+                    .await?
+                    .expect("an unloaded retained worker must not veto a branch cutover");
+                drop(reservations);
             }
             submit_thread_settings(&test.codex, ThreadSettingsOverrides::default()).await?;
         }
@@ -270,6 +392,19 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
             false, false, false, false, false, false, false, true, false, true
         ]
     );
+    if rewind_root {
+        let child_id = child_id.expect("loaded worker").to_string();
+        assert!(
+            requests.iter().any(|request| {
+                request.header("thread-id").as_deref() == Some(child_id.as_str())
+                    && request.body_json()["input"]
+                        .to_string()
+                        .contains("Continue the API migration.")
+            }),
+            "the loaded worker receives the reloaded root's follow-up by path"
+        );
+        return Ok(());
+    }
     let history = context_snapshot::format_request_history_snapshot(
         "A parent with no configured environment delegates an API migration and follows up after idle eviction. Each worker result wakes the parent for a turn of its own. The worker temporarily attaches a workspace, then resumes with no environment and its earlier answer. Complete model streams are grouped as parent, then worker.",
         &requests,

@@ -204,9 +204,9 @@ pub(crate) mod agents_overview_discovery;
 mod agents_overview_threads;
 mod agents_overview_usage;
 mod agents_overview_view;
-pub(crate) mod thread_browser;
 pub(crate) mod agents_task_directory;
 mod code_mode;
+pub(crate) mod thread_browser;
 mod visit_history;
 pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod accounts;
@@ -267,6 +267,7 @@ mod permission_shortcuts;
 mod platform_actions;
 mod plugin_mentions;
 mod presentation;
+mod prompt_badges;
 mod prompt_order;
 mod provider_models;
 mod transcript_splice;
@@ -293,7 +294,7 @@ mod reconnect;
 mod replay_filter;
 mod resize_reflow;
 mod resume_config;
-mod rewind;
+pub(crate) mod rewind;
 pub(crate) use mouse_paste::PasteEnvironment;
 mod pane_motion;
 mod safety_buffering;
@@ -748,6 +749,7 @@ pub(crate) struct App {
     active_export: Option<transcript_export::ActiveExport>,
     pending_revert: Option<prompt_revert::PendingRevert>,
     rewind: Option<rewind::Rewind>,
+    badge_request: prompt_badges::BadgeRequest,
     model_selection_generation: thread_settings::ModelSelectionGeneration,
 }
 
@@ -961,6 +963,9 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         self.refresh_link_hover(tui)?;
+        if self.handle_rewind_event(tui, app_server, &event) {
+            return Ok(AppRunControl::Continue);
+        }
         self.invalidate_mouse_paste(&event);
         self.finish_clipboard(tui, &event);
         let event = self.finish_mouse_paste(tui, event);
@@ -1260,7 +1265,11 @@ impl App {
         }
         if self.reconnect.offline
             && !self.chat_widget.keymap_contexts().is_warnings()
-            && self.overlay.as_ref().and_then(Overlay::input_transcript).is_none()
+            && self
+                .overlay
+                .as_ref()
+                .and_then(Overlay::input_transcript)
+                .is_none()
             && let TuiEvent::Key(key) = &event
             && !(self.overlay.is_none()
                 && self.chat_widget.no_modal_or_popup_active()
@@ -1408,6 +1417,9 @@ impl App {
                         owner.refresh_realtime_microphone_level();
                     }
                     self.chat_widget.pre_draw_tick();
+                    if tui.is_owned_screen() {
+                        self.request_prompt_badges(app_server);
+                    }
                     self.refresh_agents_overview_usage(app_server, tui.frame_requester());
                     if self.spare_full_frame(tui, &event, screen_size)? {
                         return Ok(AppRunControl::Continue);

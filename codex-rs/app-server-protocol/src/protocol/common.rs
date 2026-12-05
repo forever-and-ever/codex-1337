@@ -896,6 +896,23 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadBackgroundTerminalsTerminateResponse,
     },
+    ThreadBranchesRead => "thread/branches/read" {
+        params: v2::ThreadBranchesReadParams,
+        serialization: None,
+        response: v2::ThreadBranchesReadResponse,
+    },
+    ThreadBranchesPage => "thread/branches/page" {
+        params: v2::ThreadBranchesPageParams,
+        serialization: None,
+        manual_payload_conversion: manual,
+        response: v2::ThreadTurnsListResponse,
+    },
+    ThreadBranchesCheckout => "thread/branches/checkout" {
+        params: v2::ThreadBranchesCheckoutParams,
+        serialization: thread_id(params.thread_id),
+        manual_payload_conversion: manual,
+        response: v2::ThreadRevertResponse,
+    },
     ThreadRevert => "thread/revert" {
         params: v2::ThreadRevertParams,
         serialization: thread_id(params.thread_id),

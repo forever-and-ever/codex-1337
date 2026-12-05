@@ -557,7 +557,7 @@ fn scan_segment(
     })
 }
 
-fn retried_record_prefix(partial: &[u8], complete: &[u8]) -> bool {
+pub(super) fn retried_record_prefix(partial: &[u8], complete: &[u8]) -> bool {
     fn without_timestamp(record: &[u8]) -> Option<&[u8]> {
         let value = record.strip_prefix(b"{\"timestamp\":")?;
         let mut timestamp = serde_json::Deserializer::from_slice(value).into_iter::<String>();

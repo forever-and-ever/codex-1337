@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ThreadBranchAction": {
+      "oneOf": [
+        {
+          "description": "Continue this existing leaf without creating a prompt version.",
+          "properties": {
+            "type": {
+              "enum": [
+                "checkout"
+              ],
+              "title": "CheckoutThreadBranchActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "CheckoutThreadBranchAction",
+          "type": "object"
+        },
+        {
+          "description": "Prepare a replacement before the selected turn on this leaf.",
+          "properties": {
+            "beforeItemId": {
+              "type": "string"
+            },
+            "beforeTurnId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "edit"
+              ],
+              "title": "EditThreadBranchActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "beforeItemId",
+            "beforeTurnId",
+            "type"
+          ],
+          "title": "EditThreadBranchAction",
+          "type": "object"
+        }
+      ]
+    },
+    "ThreadBranchHead": {
+      "properties": {
+        "leafId": {
+          "description": "The currently writable history.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Opaque guard for changes since the caller observed this head.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "leafId",
+        "revision"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "action": {
+      "$ref": "#/definitions/ThreadBranchAction"
+    },
+    "expected": {
+      "$ref": "#/definitions/ThreadBranchHead"
+    },
+    "leafId": {
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "expected",
+    "leafId",
+    "threadId"
+  ],
+  "title": "ThreadBranchesCheckoutParams",
+  "type": "object"
+}

@@ -2960,10 +2960,9 @@ async fn reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions() {
                             text: text.into(),
                             text_elements: Vec::new(),
                         }],
-                        Some(id),
+                        crate::prompt_order::UserPromptIdentity::optimistic(Some(id)),
                         /*from_replay*/ false,
                         "turn-1",
-                        None,
                         /*timestamp*/ None,
                     );
                 }
@@ -3119,10 +3118,11 @@ async fn image_submission_is_portable_for_new_turns_and_steers() {
             for _ in 0..2 {
                 chat.on_committed_user_message(
                     &receipt,
-                    echo_client_id.then_some(client_user_message_id.as_str()),
+                    crate::prompt_order::UserPromptIdentity::optimistic(
+                        echo_client_id.then_some(client_user_message_id.as_str()),
+                    ),
                     /*from_replay*/ false,
                     "turn",
-                    None,
                     /*timestamp*/ None,
                 );
             }
@@ -3135,10 +3135,9 @@ async fn image_submission_is_portable_for_new_turns_and_steers() {
             assert!(chat.input_queue.pending_steer.is_none());
             chat.on_committed_user_message(
                 &items,
-                Some(&client_user_message_id),
+                crate::prompt_order::UserPromptIdentity::optimistic(Some(&client_user_message_id)),
                 /*from_replay*/ true,
                 "turn",
-                None,
                 /*timestamp*/ None,
             );
             let replayed = drain_insert_history(&mut rx);
@@ -3254,10 +3253,9 @@ async fn image_preparation_failure_restores_full_input_without_submitting() {
                     text: "already sent".into(),
                     text_elements: Vec::new(),
                 }],
-                Some(&pending_client_id),
+                crate::prompt_order::UserPromptIdentity::optimistic(Some(&pending_client_id)),
                 /*from_replay*/ false,
                 "turn",
-                None,
                 /*timestamp*/ None,
             );
             chat.input_queue_frontend.suppress_queue_autosend = false;

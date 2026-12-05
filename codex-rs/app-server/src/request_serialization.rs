@@ -1,3 +1,4 @@
+use codex_protocol::ThreadId;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -69,7 +70,10 @@ impl RequestSerializationQueueKey {
                 (Self::Global(name), RequestSerializationAccess::SharedRead)
             }
             ClientRequestSerializationScope::Thread { thread_id } => (
-                Self::Thread { thread_id },
+                Self::Thread {
+                    thread_id: ThreadId::from_string(&thread_id)
+                        .map_or_else(|_| thread_id, |id| id.to_string()),
+                },
                 RequestSerializationAccess::Exclusive,
             ),
             ClientRequestSerializationScope::ThreadPath { path } => (

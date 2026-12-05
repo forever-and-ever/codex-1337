@@ -6282,6 +6282,121 @@ class ThreadAttachmentUpdatedNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class CheckoutThreadBranchAction(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    type: Annotated[Literal["checkout"], Field(title="CheckoutThreadBranchActionType")]
+
+
+class EditThreadBranchAction(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    before_item_id: Annotated[str, Field(alias="beforeItemId")]
+    before_turn_id: Annotated[str, Field(alias="beforeTurnId")]
+    type: Annotated[Literal["edit"], Field(title="EditThreadBranchActionType")]
+
+
+class ThreadBranchAction(RootModel[CheckoutThreadBranchAction | EditThreadBranchAction]):
+    root: CheckoutThreadBranchAction | EditThreadBranchAction
+
+
+class ThreadBranchAlternative(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    item_id: Annotated[str, Field(alias="itemId")]
+    leaf_id: Annotated[
+        str, Field(alias="leafId", description="An existing continuation through this version.")
+    ]
+    turn_id: Annotated[str, Field(alias="turnId")]
+
+
+class ThreadBranchHead(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    leaf_id: Annotated[str, Field(alias="leafId", description="The currently writable history.")]
+    revision: Annotated[
+        str, Field(description="Opaque guard for changes since the caller observed this head.")
+    ]
+
+
+class ThreadBranchSplit(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    alternatives: Annotated[
+        list[ThreadBranchAlternative],
+        Field(description="In creation order, including the displayed version."),
+    ]
+    item_id: Annotated[str, Field(alias="itemId")]
+    turn_id: Annotated[
+        str, Field(alias="turnId", description="The prompt occurrence on the displayed path.")
+    ]
+
+
+class ThreadBranchesCheckoutParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    action: ThreadBranchAction
+    expected: ThreadBranchHead
+    leaf_id: Annotated[str, Field(alias="leafId")]
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadBranchesPageParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    anchor_turn_id: Annotated[
+        str | None,
+        Field(
+            alias="anchorTurnId",
+            description="Inclusive starting turn; mutually exclusive with a continuation cursor.",
+        ),
+    ] = None
+    cursor: Annotated[
+        str | None, Field(description="Opaque continuation scoped to this thread and leaf.")
+    ] = None
+    leaf_id: Annotated[str, Field(alias="leafId")]
+    limit: Annotated[int | None, Field(ge=0)] = None
+    sort_direction: Annotated[SortDirection | None, Field(alias="sortDirection")] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadBranchesReadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    leaf_id: Annotated[
+        str | None,
+        Field(alias="leafId", description="Omit to inspect the checked-out continuation."),
+    ] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadBranchesReadResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    latest_leaf_id: Annotated[
+        str,
+        Field(
+            alias="latestLeafId",
+            description="The leaf of the most recently admitted direct user conversation, not the last checkout.",
+        ),
+    ]
+    leaf_id: Annotated[str, Field(alias="leafId")]
+    live: ThreadBranchHead
+    splits: Annotated[
+        list[ThreadBranchSplit],
+        Field(description="Only prompts on this leaf with more than one admitted version."),
+    ]
+
+
 class ThreadClosedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9264,6 +9379,39 @@ class ThreadApproveGuardianDeniedActionRequest(BaseModel):
         Field(title="Thread/approveGuardianDeniedActionRequestMethod"),
     ]
     params: ThreadApproveGuardianDeniedActionParams
+
+
+class ThreadBranchesReadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["thread/branches/read"], Field(title="Thread/branches/readRequestMethod")
+    ]
+    params: ThreadBranchesReadParams
+
+
+class ThreadBranchesPageRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["thread/branches/page"], Field(title="Thread/branches/pageRequestMethod")
+    ]
+    params: ThreadBranchesPageParams
+
+
+class ThreadBranchesCheckoutRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["thread/branches/checkout"], Field(title="Thread/branches/checkoutRequestMethod")
+    ]
+    params: ThreadBranchesCheckoutParams
 
 
 class ThreadRevertRequest(BaseModel):
@@ -16396,6 +16544,9 @@ class ClientRequest(
         | ThreadCompactStartRequest
         | ThreadShellCommandRequest
         | ThreadApproveGuardianDeniedActionRequest
+        | ThreadBranchesReadRequest
+        | ThreadBranchesPageRequest
+        | ThreadBranchesCheckoutRequest
         | ThreadRevertRequest
         | ThreadListRequest
         | ThreadSectionListRequest
@@ -16533,6 +16684,9 @@ class ClientRequest(
         | ThreadCompactStartRequest
         | ThreadShellCommandRequest
         | ThreadApproveGuardianDeniedActionRequest
+        | ThreadBranchesReadRequest
+        | ThreadBranchesPageRequest
+        | ThreadBranchesCheckoutRequest
         | ThreadRevertRequest
         | ThreadListRequest
         | ThreadSectionListRequest

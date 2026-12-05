@@ -818,7 +818,7 @@ async fn assert_prompt_arrival_ordering() {
     };
     assert!(
         app.chat_widget
-            .submit_plain_user_turn_to(thread, "one".into())
+            .submit_plain_user_turn_to(thread, "same prompt".into())
             .is_ok()
     );
     drain(&mut app, &mut rx, &mut tui);
@@ -843,7 +843,7 @@ async fn assert_prompt_arrival_ordering() {
         client_id,
         source_response_item_id: Some(ResponseItemId::from_server(format!("msg-{name}"))),
         content: vec![UserInput::Text {
-            text: name.into(),
+            text: "same prompt".into(),
             text_elements: Vec::new(),
         }],
     };
@@ -933,12 +933,12 @@ async fn assert_prompt_arrival_ordering() {
     let expected = vec![
         "before-one-a",
         "before-one-b",
-        "one",
+        "same prompt",
         "legacy-between",
         "after-one-a",
         "before-two",
         "after-one-b",
-        "two",
+        "same prompt",
         "after-two-a",
         "after-two-b",
         "legacy-end",
@@ -959,7 +959,37 @@ async fn assert_prompt_arrival_ordering() {
             history_cell::HistoryTimestamp::from_millis(receipt_time + 120_000),
         ],
     );
+    let project = |app: &App, items: &[ThreadItemPayload]| {
+        crate::thread_transcript::project_items(
+            Some(thread),
+            &app.config.cwd,
+            items
+                .iter()
+                .cloned()
+                .map(|item| (Some("turn"), ThreadItem::untimed(item))),
+            RawReasoningVisibility::Hidden,
+            Some(&app.config),
+            &|_| crate::multi_agents::AgentMetadata::default(),
+            history_cell::ImagePathOrigin::Local,
+        )
+    };
     assert_eq!(labels(&project(&app, &items)), expected);
+    let anchors = |cells: &[Arc<dyn HistoryCell>]| {
+        cells
+            .iter()
+            .filter_map(|cell| {
+                cell.as_any()
+                    .downcast_ref::<history_cell::UserHistoryCell>()?
+                    .prompt_anchor()
+                    .cloned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected_anchors = ["ui-one", "ui-two"].map(|item_id| crate::prompt_order::PromptAnchor {
+        turn_id: "turn".into(),
+        item_id: item_id.into(),
+    });
+    assert_eq!(anchors(&app.transcript_cells), expected_anchors);
 
     // History envelopes carry the same admission receipts as live notifications.
     // Replaying a steer must not substitute the turn's start or the reload time.
@@ -1003,6 +1033,7 @@ async fn assert_prompt_arrival_ordering() {
         prefix.append(&mut paged.transcript_cells);
         clocks.stamp(&mut prefix);
         assert_eq!(timestamps(&prefix), expected_clocks);
+        assert_eq!(anchors(&prefix), expected_anchors);
         paged.transcript_cells = prefix;
         paged.reconcile_prompt_order(&mut tui);
         assert_eq!(

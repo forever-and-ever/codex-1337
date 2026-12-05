@@ -70,3 +70,36 @@ pub(crate) async fn load(
 pub(crate) async fn legacy(handle: &AppServerRequestHandle, thread_id: ThreadId) -> Result<Thread> {
     preparation::read_thread(RequestPolicy::Interactive, handle, thread_id, true).await
 }
+
+/// Hydrate the new bounded live tail using the cutover's historical boundary, not an
+/// unanchored thread read that could mix in subsequent live turns.
+pub(crate) async fn after_branch_checkout(
+    handle: &AppServerRequestHandle,
+    response: codex_app_server_protocol::ThreadRevertResponse,
+    image_origin: crate::history_cell::ImagePathOrigin,
+) -> (
+    codex_app_server_protocol::ThreadRevertResponse,
+    PreparedHistory,
+) {
+    let mut thread = response.thread.clone();
+    let (result, update) = preparation::prepare_anchored_thread_history(
+        RequestPolicy::Interactive,
+        handle,
+        &mut thread,
+        response.turns_backwards_cursor.clone(),
+        response.items_backwards_cursor.clone(),
+        None,
+        None,
+        HistoryHydrationScope::Initial,
+        true,
+        image_origin,
+    )
+    .await;
+    (
+        response,
+        PreparedHistory {
+            result: result.map(|()| thread),
+            observation: HistoryObservation(update),
+        },
+    )
+}

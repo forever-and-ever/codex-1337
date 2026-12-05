@@ -3,6 +3,7 @@ pub use idle_close::IdleCloseEligibility;
 mod agent_mail;
 mod fork_snapshot;
 mod idle_close;
+mod rewind;
 pub(crate) use fork_snapshot::fork_history_from_snapshot;
 mod managed;
 pub(crate) mod model_catalog;
@@ -1731,25 +1732,16 @@ impl ThreadManager {
         parent_trace: Option<W3cTraceContext>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> CodexResult<NewThread> {
-        let agent_control = self.agent_control_for_config(&config);
-        let (session_source, thread_source) = initial_history
-            .get_resumed_session_sources()
-            .unwrap_or_else(|| (self.state.session_source.clone(), None));
-        let options = StartThreadOptions {
+        let owner = self.agent_control_for_config(&config).into();
+        self.resume_thread_with_history_using(
+            config,
             initial_history,
-            session_source: Some(session_source),
-            thread_source,
+            auth_manager,
             parent_trace,
             client_mcp_extensions,
-            ..StartThreadOptions::new(config)
-        };
-        self.state
-            .spawn_thread(ThreadSpawnRequest::new(
-                options,
-                auth_manager,
-                agent_control,
-            ))
-            .await
+            owner,
+        )
+        .await
     }
 
     pub(crate) async fn start_thread_with_user_shell_override_for_tests(

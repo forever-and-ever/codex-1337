@@ -102,10 +102,7 @@ impl ThreadRuntimeLease {
         } = &*intent
             && current.same_runtime(runtime)
         {
-            return !matches!(
-                runtime.activity(),
-                codex_core::runtime_holds::RuntimeActivity::Closing
-            );
+            return !runtime.is_closing();
         }
         let Some(hold) = runtime.acquire() else {
             return false;
@@ -173,14 +170,14 @@ impl RuntimeLeases {
         });
         self.binding = RuntimeBinding::Bound {
             runtime,
-            viewer: viewed.then_some(hold),
+            viewer: viewed.then(|| hold.into_viewer()),
         };
     }
 
     pub(super) fn viewers(&mut self, viewed: bool) -> bool {
         if let RuntimeBinding::Bound { runtime, viewer } = &mut self.binding {
             if viewed {
-                let Some(hold) = runtime.acquire() else {
+                let Some(hold) = runtime.acquire_viewer() else {
                     return false;
                 };
                 if viewer.is_none() {

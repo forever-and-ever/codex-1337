@@ -5,13 +5,16 @@ use sqlx::Sqlite;
 
 use super::super::rollout_lineage::LineageWalk;
 use super::super::rollout_lineage::RolloutLineageSegment;
+use super::branch_pages::load_dialogue_items;
 use super::page_segments::PageSegments;
 use super::read::CursorScope;
 use super::read::HistoryCursor;
+use super::read::ItemReadWindow;
 use super::read::RolloutHistoryPosition;
 use super::read::StoredSummaryColumns;
 use super::read::StoredThreadItemRow;
 use super::read::StoredTurnRow;
+use super::read::TurnReadView;
 use super::read::parse_cursor;
 use super::read::serialize_cursor;
 use super::read::stored_thread_item_row;
@@ -21,7 +24,6 @@ use crate::ItemSortKey;
 use crate::ListItemsParams;
 use crate::ListItemsPosition;
 use crate::SortDirection;
-use crate::StoredTurnItemsView;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
@@ -86,12 +88,11 @@ pub(super) async fn page_turn_rows(
     pool: &sqlx::SqlitePool,
     requested_thread_id: ThreadId,
     lineage: &mut LineageWalk<'_>,
-    cursor: Option<&str>,
+    cursor: Option<HistoryCursor>,
     page_size: usize,
     direction: SortDirection,
-    items_view: StoredTurnItemsView,
+    view: TurnReadView,
 ) -> ThreadStoreResult<SegmentPage<StoredTurnRow>> {
-    let cursor = parse_cursor(cursor, requested_thread_id, CursorScope::Turns)?;
     let ordinal_column = HistoryOrdinalColumn::Rollout;
     let mut rows = Vec::new();
     let mut segments = PageSegments::from_cursor(lineage, direction, cursor).await?;
@@ -102,7 +103,7 @@ pub(super) async fn page_turn_rows(
         let segment = range.segment;
         let remaining = remaining_limit(page_size, rows.len())?;
         let mut query = QueryBuilder::<Sqlite>::new("");
-        if matches!(items_view, StoredTurnItemsView::Summary) {
+        if view != TurnReadView::NotLoaded {
             query.push("WITH page_turns AS (");
         }
         query.push(
@@ -138,7 +139,7 @@ WHERE thread_id =
         }
         push_cursor_clause(&mut query, direction, range.cursor.as_ref(), ordinal_column)?;
         push_order_and_limit(&mut query, direction, remaining, ordinal_column);
-        if matches!(items_view, StoredTurnItemsView::Summary) {
+        if view != TurnReadView::NotLoaded {
             query.push(
                 r#"
 )
@@ -165,14 +166,26 @@ LEFT JOIN thread_items AS first_user
   ON first_user.thread_id =
                 "#,
             );
-            push_summary_item_join(&mut query, segment, "first_user", "first_user_item_id")?;
+            push_summary_item_join(
+                &mut query,
+                segment,
+                view,
+                "first_user",
+                "first_user_item_id",
+            )?;
             query.push(
                 r#"
 LEFT JOIN thread_items AS final_agent
   ON final_agent.thread_id =
                 "#,
             );
-            push_summary_item_join(&mut query, segment, "final_agent", "final_agent_item_id")?;
+            push_summary_item_join(
+                &mut query,
+                segment,
+                view,
+                "final_agent",
+                "final_agent_item_id",
+            )?;
             let order = match direction {
                 SortDirection::Asc => "ASC",
                 SortDirection::Desc => "DESC",
@@ -181,32 +194,42 @@ LEFT JOIN thread_items AS final_agent
                 .push(" ORDER BY page_turns.rollout_ordinal ")
                 .push(order);
         }
-        rows.extend(
-            query
-                .build()
-                .fetch_all(pool)
-                .await
-                .map_err(thread_history_error)?
-                .into_iter()
-                .map(|row| {
-                    let summary_items = if matches!(items_view, StoredTurnItemsView::Summary) {
-                        StoredSummaryColumns::from_row(&row)?.into_stored_items()?
-                    } else {
-                        Vec::new()
-                    };
-                    let mut turn = stored_turn_row(row)?;
-                    turn.summary_items = summary_items;
-                    Ok(turn)
-                })
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
-        );
+        let mut segment_rows = query
+            .build()
+            .fetch_all(pool)
+            .await
+            .map_err(thread_history_error)?
+            .into_iter()
+            .map(|row| {
+                let summary_items = if view != TurnReadView::NotLoaded {
+                    StoredSummaryColumns::from_row(&row)?.into_stored_items()?
+                } else {
+                    Vec::new()
+                };
+                let mut turn = stored_turn_row(row)?;
+                turn.summary_items = summary_items;
+                Ok(turn)
+            })
+            .collect::<ThreadStoreResult<Vec<_>>>()?;
+        if view == TurnReadView::Dialogue {
+            let count = (page_size - rows.len()).min(segment_rows.len());
+            load_dialogue_items(pool, segment, &mut segment_rows[..count]).await?;
+        }
+        rows.extend(segment_rows);
     }
-    finish_page(requested_thread_id, CursorScope::Turns, rows, page_size)
+    finish_page(
+        requested_thread_id,
+        segments.leaf_id,
+        CursorScope::Turns,
+        rows,
+        page_size,
+    )
 }
 
 fn push_summary_item_join(
     query: &mut QueryBuilder<Sqlite>,
     segment: &RolloutLineageSegment,
+    view: TurnReadView,
     alias: &str,
     item_id_column: &str,
 ) -> ThreadStoreResult<()> {
@@ -228,6 +251,13 @@ fn push_summary_item_join(
             .push(alias)
             .push(".rollout_ordinal < ")
             .push_bind(sqlite_integer(end_ordinal)?);
+        if view == TurnReadView::Dialogue {
+            query
+                .push(" AND ")
+                .push(alias)
+                .push(".updated_at_ordinal < ")
+                .push_bind(sqlite_integer(end_ordinal)?);
+        }
     }
     Ok(())
 }
@@ -236,6 +266,7 @@ pub(super) async fn page_item_rows(
     pool: &sqlx::SqlitePool,
     lineage: &mut LineageWalk<'_>,
     params: &ListItemsParams,
+    window: ItemReadWindow,
 ) -> ThreadStoreResult<SegmentPage<StoredThreadItemRow>> {
     let (cursor, anchor_item_id) = match params.position.as_ref() {
         Some(ListItemsPosition::Cursor(cursor)) => (Some(cursor.as_str()), None),
@@ -294,6 +325,9 @@ pub(super) async fn page_item_rows(
             query.push_bind(segment.rollout_id().to_string());
             query.push(" AND item_id = ").push_bind(anchor_item_id);
             push_segment_range(&mut query, segment, HistoryOrdinalColumn::Rollout)?;
+            if window == ItemReadWindow::FrozenSnapshots {
+                push_inherited_snapshot_end(&mut query, segment)?;
+            }
             query.push(" AND turn_id = ").push_bind(turn_id);
             if let Some(ordinal) = query
                 .build_query_scalar::<i64>()
@@ -307,6 +341,7 @@ pub(super) async fn page_item_rows(
         }
         Some(HistoryCursor {
             requested_thread_id: params.thread_id,
+            leaf_id: lineage.history_leaf_id().await?,
             rollout_ordinal: u64::try_from(anchor.ok_or_else(invalid_item_anchor)?)
                 .map_err(thread_history_error)?,
             include_anchor: false,
@@ -344,6 +379,9 @@ FROM thread_items"#,
             .push(" WHERE thread_id = ")
             .push_bind(segment.rollout_id().to_string());
         push_segment_range(&mut query, segment, ordinal_column)?;
+        if window == ItemReadWindow::FrozenSnapshots {
+            push_inherited_snapshot_end(&mut query, segment)?;
+        }
         if let Some(update_boundary) = update_boundary {
             push_segment_range(&mut query, segment, HistoryOrdinalColumn::UpdatedAt)?;
             push_update_ordinal_boundary(&mut query, update_boundary)?;
@@ -379,6 +417,7 @@ FROM thread_items"#,
     }
     finish_page(
         params.thread_id,
+        segments.leaf_id,
         CursorScope::ItemsByCreatedAtOrdinal,
         rows,
         params.page_size,
@@ -439,6 +478,7 @@ WHERE thread_id =
     }
     finish_page(
         params.thread_id,
+        segments.leaf_id,
         CursorScope::ItemsByUpdatedAtOrdinal,
         rows,
         params.page_size,
@@ -459,6 +499,18 @@ fn push_segment_range(
         query.push(" AND ");
         ordinal_column.push(query);
         query.push(" < ").push_bind(sqlite_integer(end_ordinal)?);
+    }
+    Ok(())
+}
+
+fn push_inherited_snapshot_end(
+    query: &mut QueryBuilder<Sqlite>,
+    segment: &RolloutLineageSegment,
+) -> ThreadStoreResult<()> {
+    if let Some(end) = segment.end_ordinal() {
+        query
+            .push(" AND updated_at_ordinal < ")
+            .push_bind(sqlite_integer(end)?);
     }
     Ok(())
 }
@@ -512,6 +564,7 @@ fn remaining_limit(page_size: usize, row_count: usize) -> ThreadStoreResult<i64>
 
 fn finish_page<T: HasPosition>(
     requested_thread_id: ThreadId,
+    leaf_id: ThreadId,
     scope: CursorScope,
     mut rows: Vec<T>,
     page_size: usize,
@@ -523,6 +576,7 @@ fn finish_page<T: HasPosition>(
         .map(|row| {
             serialize_cursor(
                 requested_thread_id,
+                leaf_id,
                 scope.clone(),
                 row.position().rollout_ordinal,
                 /*include_anchor*/ true,
@@ -534,6 +588,7 @@ fn finish_page<T: HasPosition>(
             .map(|row| {
                 serialize_cursor(
                     requested_thread_id,
+                    leaf_id,
                     scope,
                     row.position().rollout_ordinal,
                     /*include_anchor*/ false,

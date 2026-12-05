@@ -792,7 +792,13 @@ async fn resume_preserves_recovery_turn_before_status_publication() -> Result<()
 
 #[tokio::test]
 async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
+    use super::super::thread_queue_processor::ThreadQueueRequestProcessor;
     use super::super::turn_processor::TurnRequestProcessor;
+    use codex_app_server_protocol::ThreadBranchAction;
+    use codex_app_server_protocol::ThreadBranchesCheckoutParams;
+    use codex_app_server_protocol::ThreadBranchesPageParams;
+    use codex_app_server_protocol::ThreadBranchesReadParams;
+    use codex_app_server_protocol::ThreadItemPayload;
     use codex_app_server_protocol::ThreadRevertParams;
     use codex_app_server_protocol::TurnInterruptParams;
     use codex_core::TurnInputRequest;
@@ -930,6 +936,65 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         .shutdown_drain
         .clone()
         .expect("listener installed");
+
+    let queue = ThreadQueueRequestProcessor::new(
+        test.thread_manager.clone(),
+        test.thread_store.clone(),
+        processor.outgoing.clone(),
+        processor.config_manager.clone(),
+        /*service*/ None,
+    );
+    test.codex.flush_rollout().await?;
+    let branches = processor
+        .thread_branches_read(ThreadBranchesReadParams {
+            thread_id: thread_id.to_string(),
+            leaf_id: None,
+        })
+        .await
+        .expect("read live paginated history without stopping its turn");
+    let page = processor
+        .thread_branches_page(ThreadBranchesPageParams {
+            thread_id: thread_id.to_string(),
+            leaf_id: branches.leaf_id.clone(),
+            anchor_turn_id: Some(first.clone()),
+            cursor: None,
+            sort_direction: None,
+            limit: Some(1),
+        })
+        .await
+        .expect("page the running branch without stopping its turn");
+    let item_id = page.data[0]
+        .items
+        .iter()
+        .find_map(|item| match &item.payload {
+            ThreadItemPayload::UserMessage { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("opening user prompt");
+    let refused = processor
+        .thread_branches_checkout(
+            request_id(/*id*/ 102),
+            ThreadBranchesCheckoutParams {
+                thread_id: thread_id.to_string(),
+                expected: branches.live,
+                leaf_id: branches.leaf_id,
+                action: ThreadBranchAction::Edit {
+                    before_turn_id: first.clone(),
+                    before_item_id: item_id,
+                },
+            },
+            &queue,
+            /*app_server_client_name*/ None,
+            /*app_server_client_version*/ None,
+        )
+        .await
+        .expect_err("branch mutation cannot stop unsettled live work");
+    assert_eq!(
+        refused,
+        invalid_request("cannot change branches while the thread has active or pending work")
+    );
+    assert!(!test.codex.has_shutdown_status());
+    assert!(!*drain.borrow());
 
     let revert = processor.thread_revert(
         request_id(/*id*/ 100),

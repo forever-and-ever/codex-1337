@@ -30,6 +30,7 @@ pub(crate) mod preparation;
 mod presentation;
 mod presented;
 mod prompt_header;
+mod prompt_variants;
 mod search;
 mod select_mode;
 mod selection;
@@ -162,6 +163,7 @@ pub(crate) struct TranscriptView {
     feed: feed::FeedIndex,
     dialogue: dialogue::Dialogue,
     lens: dialogue::Lens,
+    prompt_variants: prompt_variants::PromptVariants,
 }
 
 impl Default for TranscriptView {
@@ -217,6 +219,7 @@ impl Default for TranscriptView {
             feed: Default::default(),
             dialogue: Default::default(),
             lens: Default::default(),
+            prompt_variants: Default::default(),
         }
     }
 }

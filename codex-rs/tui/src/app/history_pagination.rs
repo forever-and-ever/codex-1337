@@ -16,7 +16,6 @@ use crate::history_cell::UserHistoryCell;
 use crate::history_cell::is_session_history_prefix_cell;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::thread_transcript::RawReasoningVisibility;
-use crate::thread_transcript::thread_items_to_transcript_cells;
 
 #[path = "history_completion.rs"]
 mod completion;
@@ -109,7 +108,7 @@ impl App {
             RawReasoningVisibility::Hidden
         };
         let width = tui.terminal.last_known_screen_size.width;
-        self.remove_hidden_review_cells(tui, &turns, &hidden_item_ids, thread_id, &cwd, visibility);
+        self.remove_hidden_review_cells(tui, &hidden_item_ids, thread_id);
         let mut cells = self.project_older_history_cells(
             tui,
             items,
@@ -179,44 +178,16 @@ impl App {
     fn remove_hidden_review_cells(
         &mut self,
         tui: &mut tui::Tui,
-        turns: &[Turn],
         hidden_item_ids: &HashSet<(&str, &str)>,
         thread_id: ThreadId,
-        cwd: &std::path::Path,
-        visibility: RawReasoningVisibility,
     ) {
         if hidden_item_ids.is_empty() {
             return;
         }
-        let user_items = turns
-            .iter()
-            .flat_map(|turn| turn.item_payloads().map(|item| (turn.id.as_str(), item)))
-            .filter(|(_, item)| matches!(item, ThreadItemPayload::UserMessage { .. }))
-            .map(|(turn, item)| ((turn, item.id()), item.clone()))
-            .collect::<Vec<_>>();
-        let projected_user_cells = thread_items_to_transcript_cells(
-            Some(thread_id),
-            cwd,
-            user_items.iter().map(|(_, item)| item.clone()),
-            visibility,
-            Some(&self.config),
-            &|thread| self.chat_widget.collab_agent_metadata(thread),
-            if self.app_server_target.uses_remote_workspace() {
-                history_cell::ImagePathOrigin::Remote
-            } else {
-                history_cell::ImagePathOrigin::Local
-            },
-        );
-        let persisted_user_cells = user_items
-            .into_iter()
-            .zip(projected_user_cells)
-            .map(|((item_id, _), cell)| (item_id, cell))
-            .collect();
         if self.chat_widget.thread_id() != Some(thread_id)
             && let Some(pane) = self.side_companions.get(&thread_id)
         {
-            let indices =
-                hidden_transcript_indices(&pane.cells, persisted_user_cells, hidden_item_ids);
+            let indices = hidden_transcript_indices(&pane.cells, hidden_item_ids);
             for index in indices {
                 self.commit_transcript_splice(
                     tui,
@@ -232,11 +203,7 @@ impl App {
             }
             return;
         }
-        let indices = hidden_transcript_indices(
-            &self.transcript_cells,
-            persisted_user_cells,
-            hidden_item_ids,
-        );
+        let indices = hidden_transcript_indices(&self.transcript_cells, hidden_item_ids);
         if indices.is_empty() {
             return;
         }
@@ -344,10 +311,12 @@ impl App {
         for (range, completed_turn) in completion::group_turn_items(&items, turns) {
             // Internal prompts stay invisible, but still separate adjacent tool groups.
             for visible in items[range].split(|item| hidden_item_ids.contains(&item.key())) {
-                let projected = thread_items_to_transcript_cells(
+                let projected = crate::thread_transcript::project_items(
                     Some(thread_id),
                     cwd,
-                    visible.iter().map(|entry| entry.item.payload.clone()),
+                    visible
+                        .iter()
+                        .map(|entry| (Some(entry.turn_id.as_str()), entry.item.clone())),
                     visibility,
                     Some(&self.config),
                     &|thread| self.chat_widget.collab_agent_metadata(thread),
@@ -544,36 +513,25 @@ fn history_prefix_len(cells: &[Arc<dyn HistoryCell>]) -> usize {
         .map_or(/*default*/ 0, |index| index + 1)
 }
 
-/// Match repeated user messages from newest to oldest so identical visible prompts stay distinct.
+/// Remove exact persisted occurrences, newest first so earlier splice positions stay valid.
 fn hidden_transcript_indices(
     cells: &[Arc<dyn HistoryCell>],
-    mut persisted_user_cells: Vec<((&str, &str), Arc<dyn HistoryCell>)>,
     hidden_item_ids: &HashSet<(&str, &str)>,
 ) -> Vec<usize> {
-    let mut indices = Vec::new();
-    for (index, cell) in cells.iter().enumerate().rev() {
-        let Some(user_cell) = cell.as_any().downcast_ref::<UserHistoryCell>() else {
-            continue;
-        };
-        let Some(position) = persisted_user_cells.iter().rposition(|(_, projected)| {
-            projected
+    cells
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(index, cell)| {
+            let anchor = cell
                 .as_any()
-                .downcast_ref::<UserHistoryCell>()
-                .is_some_and(|projected| {
-                    projected.message == user_cell.message
-                        && projected.text_elements == user_cell.text_elements
-                        && projected.local_image_paths == user_cell.local_image_paths
-                        && projected.remote_image_urls == user_cell.remote_image_urls
-                })
-        }) else {
-            continue;
-        };
-        if hidden_item_ids.contains(&persisted_user_cells[position].0) {
-            indices.push(index);
-        }
-        persisted_user_cells.truncate(position);
-    }
-    indices
+                .downcast_ref::<UserHistoryCell>()?
+                .prompt_anchor()?;
+            hidden_item_ids
+                .contains(&(anchor.turn_id.as_str(), anchor.item_id.as_str()))
+                .then_some(index)
+        })
+        .collect()
 }
 
 /// Preserve events received while the request was in flight and deduplicate overlapping pages.

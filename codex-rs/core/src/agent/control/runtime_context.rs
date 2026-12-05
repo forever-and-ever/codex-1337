@@ -15,6 +15,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 impl LocalAgentRuntime {
+    pub(crate) fn belongs_to(&self, manager: &Arc<ThreadManagerState>) -> bool {
+        self.manager.ptr_eq(&Arc::downgrade(manager))
+    }
+
     pub(crate) async fn root_thread(&self) -> CodexResult<Arc<CodexThread>> {
         let id = self
             .registry

@@ -527,6 +527,7 @@ pub(super) async fn start_or_steer(
         ..
     } = request;
     let human = crate::client::prompt_cache::is_human_message(&input, &start);
+    let direct = super::rewind_prompt::is_direct_user_input(&input, start.turn_trigger.as_deref());
     let has_explicit_input = match &input {
         SubmittedTurnInput::UserInput { content, .. } => !content.is_empty(),
         SubmittedTurnInput::ResponseItem(ResponseItem::FunctionCallOutput {
@@ -623,7 +624,10 @@ pub(super) async fn start_or_steer(
                         input,
                         sender_messages.as_ref(),
                         &turn_context.sub_id,
-                        input_metadata,
+                        UserInputMetadata {
+                            starts_direct_user_turn: direct,
+                            ..input_metadata
+                        },
                     )
                     .await,
                 );
@@ -668,6 +672,8 @@ async fn start_if_idle(
     } = request;
     let human = kind == TurnStartKind::User
         && crate::client::prompt_cache::is_human_message(&input, &start);
+    let direct = kind == TurnStartKind::User
+        && super::rewind_prompt::is_direct_user_input(&input, start.turn_trigger.as_deref());
     if session.input_queue.has_trigger_turn_mailbox_items().await {
         return Ok(TurnInputSubmission::NotSubmitted {
             reason: NotSubmittedReason::PendingTriggerTurn,
@@ -818,7 +824,10 @@ async fn start_if_idle(
                     input,
                     sender_messages.as_ref(),
                     &turn_context.sub_id,
-                    input_metadata,
+                    UserInputMetadata {
+                        starts_direct_user_turn: direct,
+                        ..input_metadata
+                    },
                 )
                 .await,
             );

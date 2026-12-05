@@ -415,6 +415,7 @@ impl TranscriptView {
         };
         let expanded_parts = &self.disclosure.expanded;
         let feed = &self.feed;
+        let variants = &self.prompt_variants;
         let bills = &self.step_bills;
         let invocations = &self.invocations;
         let output_tokens = &self.tool_output_tokens;
@@ -426,7 +427,7 @@ impl TranscriptView {
             let header = seat
                 .header
                 .as_ref()
-                .map(|header| feed.prepare_header(cells, header, bills));
+                .map(|header| feed.prepare_header(cells, header, bills, variants));
             let snapshot = background.then(|| {
                 invocations.snapshot(
                     std::iter::once(cell.as_ref())

@@ -274,6 +274,7 @@ pub(crate) mod inject;
 pub(crate) mod queued_input;
 mod reasoning_effort;
 mod recording_ids;
+mod rewind_prompt;
 pub(crate) mod submission;
 pub(crate) use reasoning_effort::RequestEffortUsage;
 pub(crate) use submission::Submission;
@@ -6108,9 +6109,10 @@ impl Session {
                 model_info,
                 vec![ResponseItemEnvelope {
                     item: response_item,
-                    metadata: queued_input::prompt_envelope_metadata(
+                    metadata: rewind_prompt::direct_user_turn_metadata(
                         &metadata,
                         &turn_context.sub_id,
+                        &user_message_item.id,
                     ),
                 }],
             )

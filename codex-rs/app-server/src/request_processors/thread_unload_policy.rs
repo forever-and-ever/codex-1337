@@ -58,7 +58,9 @@ impl UnloadingState {
         let quiet = match &self.runtime {
             Observation::Live { activity, .. } => match *activity.borrow() {
                 RuntimeActivity::Quiet { since, .. } => since,
-                RuntimeActivity::Held { .. } | RuntimeActivity::Closing => return None,
+                RuntimeActivity::Held { .. }
+                | RuntimeActivity::RewindReserved { .. }
+                | RuntimeActivity::Closing => return None,
             },
             Observation::Relay => since,
         };
