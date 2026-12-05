@@ -172,39 +172,46 @@ impl App {
         {
             return;
         }
-        if let Some(rewind) = &mut self.rewind {
+        if self.rewind.is_none() {
+            let thread_id = match self.rewindable_thread(tui) {
+                Ok(thread_id) => thread_id,
+                Err(refusal) => {
+                    self.chat_widget.add_info_message(refusal.into(), None);
+                    return;
+                }
+            };
+            self.rewind = Some(Rewind {
+                thread_id,
+                epoch: self.server_operations.epoch(),
+                frames: tui.frame_requester(),
+                phase: Phase::Browsing(None),
+                read: None,
+                metadata: Metadata::Pending,
+                preview: None,
+                routes: HashMap::new(),
+            });
+        }
+        if self.chat_widget.raw_output_mode() {
+            self.chat_widget.set_raw_output_mode(false);
+        }
+        self.transcript_view.show_dialogue(&self.transcript_cells);
+        self.chat_widget.show_rewind();
+        if let Some(rewind) = &mut self.rewind
+            && matches!(rewind.phase, Phase::Settled)
+        {
+            if let Some(preview) = &mut rewind.preview {
+                preview.view.show_dialogue(&preview.cells);
+            }
             let leaf_id = rewind
                 .metadata
                 .branches()
                 .map(|metadata| metadata.leaf_id.clone());
             rewind.phase = Phase::Browsing(None);
-            self.chat_widget.show_rewind();
             self.sync_rewind();
             self.request_rewind(server, Destination::Live(leaf_id));
             tui.frame_requester().schedule_frame();
             return;
         }
-        let thread_id = match self.rewindable_thread(tui) {
-            Ok(thread_id) => thread_id,
-            Err(refusal) => {
-                self.chat_widget.add_info_message(refusal.into(), None);
-                return;
-            }
-        };
-        self.rewind = Some(Rewind {
-            thread_id,
-            epoch: self.server_operations.epoch(),
-            frames: tui.frame_requester(),
-            phase: Phase::Browsing(None),
-            read: None,
-            metadata: Metadata::Pending,
-            preview: None,
-            routes: HashMap::new(),
-        });
-        self.transcript_view
-            .set_presentation(false, self.chat_widget.history_render_mode());
-        self.transcript_view.show_dialogue(&self.transcript_cells);
-        self.chat_widget.show_rewind();
         if let Some(index) = last_prompt(&self.transcript_cells) {
             self.select_rewind_prompt(index);
             self.transcript_view
@@ -880,12 +887,11 @@ impl App {
         let mut view = TranscriptView::default();
         view.set_keymap_bindings(&self.keymap);
         view.mouse_scroll_speed = self.local_settings.tui.mouse_scroll_speed.unwrap_or(1.0);
-        view.set_presentation(false, self.chat_widget.history_render_mode());
-        view.show_dialogue(&cells);
         view.set_prompt_variants(&window.metadata.splits);
         for answer in answers {
             view.record_final_response(answer);
         }
+        view.show_dialogue(&cells);
         view.set_highlight(index);
         if let Some(index) = index {
             view.jump_to_entry(&cells, index);
@@ -935,6 +941,7 @@ impl App {
                 preview.cells.splice(..0, cells);
                 preview.older = older.filter(|cursor| preview.older.as_ref() != Some(cursor));
                 preview.view.history_loaded(&preview.cells, 0..count);
+                preview.view.fold_responses(&preview.cells, 0..count);
             }
             SortDirection::Asc => {
                 // Stop following at the old boundary so a down-scroll can enter the new page.
@@ -943,7 +950,11 @@ impl App {
                 {
                     preview.view.jump_to_entry(&preview.cells, index);
                 }
+                let start = preview.cells.len();
                 preview.cells.extend(cells);
+                preview
+                    .view
+                    .fold_responses(&preview.cells, start..preview.cells.len());
                 preview.newer = newer.filter(|cursor| preview.newer.as_ref() != Some(cursor));
                 preview.view.sync_history_tail(&preview.cells);
             }

@@ -835,6 +835,7 @@ pub(crate) enum AppEvent {
     /// A key from the composer's stand-in while rewinding (`app/rewind.rs`).
     Rewind(crate::bottom_pane::RewindInput),
     RewindCheckoutFinished(Box<crate::app::rewind::CheckoutFinished>),
+    FoldReplayedResponses(ThreadId),
     RewindDeferredEvents(Vec<codex_app_server_client::AppServerEvent>),
     FinishPromptRevert {
         thread_id: ThreadId,

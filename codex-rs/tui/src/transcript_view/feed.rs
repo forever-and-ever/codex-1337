@@ -1976,6 +1976,32 @@ impl TranscriptView {
         )
     }
 
+    /// Fold the Response headers in this page, without setting a default for future replies.
+    pub(crate) fn fold_responses(&mut self, cells: &[Arc<dyn HistoryCell>], page: Range<usize>) {
+        use crate::history_cell::activity_parts::FoldGroup;
+        let Some(last) = page.clone().next_back() else {
+            return;
+        };
+        self.refresh_feed(cells, last);
+        let expanded = &mut self.disclosure.expanded;
+        let mut changed = false;
+        for role in &self.feed.roles[page] {
+            if let Role::Member(member) = role {
+                let item = &self.feed.items[member.item];
+                if item.kind.fold_group() == FoldGroup::Response && item.unfolded(expanded) {
+                    expanded.set(item.fold_mark.clone(), false);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.release_live_reading();
+            self.cache.clear();
+            self.live_key = None;
+            self.live_separated = None;
+        }
+    }
+
     pub(super) fn refresh_feed(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
         let frame = self.cache.frame();
         if !self

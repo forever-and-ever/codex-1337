@@ -276,7 +276,9 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 versions belong to the same conversation, not to separate entries in Agents.
 Prompts without siblings have no number.
 
-In **Alt+Z**, ↑/↓ choose a prompt. At a numbered prompt, ←/→ show a sibling
+**Alt+Z** opens dialogue mode and folds existing Response blocks so the
+prompts are easy to scan. Those replies stay folded after **Esc**; new replies
+open normally. ↑/↓ choose a prompt. At a numbered prompt, ←/→ show a sibling
 and the conversation that followed it. Move down to explore another split.
 **End** shows the leaf where you last actually sent a prompt; browsing or
 switching branches doesn't change it. **Esc** leaves the displayed branch

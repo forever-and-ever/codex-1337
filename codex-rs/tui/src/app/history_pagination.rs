@@ -150,6 +150,10 @@ impl App {
         self.transcript_view
             .history_loaded(&self.transcript_cells, inserted.clone());
         if !inserted.is_empty() {
+            if self.chat_widget.shows_rewind() && !self.is_rewind_preview_visible() {
+                self.transcript_view
+                    .fold_responses(&self.transcript_cells, inserted.clone());
+            }
             self.join_older_activity_group(tui, inserted.end, &turns);
         }
         self.reconcile_prompt_order(tui);

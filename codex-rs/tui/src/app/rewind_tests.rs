@@ -20,8 +20,8 @@ use crate::app::tests::make_test_app_with_channels;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::custom_terminal::test_support::last_rendered_buffer;
+use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::HistoryCell;
-use crate::history_cell::PlainHistoryCell;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 
@@ -78,7 +78,10 @@ fn block(text: &str) -> Vec<String> {
 }
 
 fn answer(text: &str) -> Arc<dyn HistoryCell> {
-    Arc::new(PlainHistoryCell::new(vec![text.to_owned().into()]))
+    Arc::new(AgentMarkdownCell::new(
+        text.to_owned(),
+        std::path::Path::new("/tmp"),
+    ))
 }
 
 // The server's newest admitted leaf differs from the leaf checked out on Escape. Keep the
@@ -320,10 +323,14 @@ async fn rewind_branch_scenario() -> Result<()> {
         color_eyre::eyre::bail!("ambiguous branch edit request was never issued");
     };
     let use_browser = async {
+        app.chat_widget.set_raw_output_mode(true);
+        app.transcript_view
+            .set_presentation(true, app.chat_widget.history_render_mode());
         for key in [REWIND, KeyCode::Up.into()] {
             press(&mut app, &mut tui, &mut server, &mut events, key).await?;
         }
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
+        assert!(app.transcript_view.dialogue_only());
         assert_eq!(highlighted(&tui), ["▽  User (1/2)", "(   Alpha"]);
         let frame = buffer_text(last_rendered_buffer(&tui.terminal));
         assert!(
@@ -369,7 +376,10 @@ async fn rewind_branch_scenario() -> Result<()> {
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
         assert_eq!(highlighted(&tui), ["▽  User (1/2)", "(   Beta nested one"]);
         let preview = buffer_text(last_rendered_buffer(&tui.terminal));
-        assert!(preview.contains("Retained answer one"), "{preview}");
+        assert!(
+            preview.contains("Response") && !preview.contains("Retained answer one"),
+            "{preview}"
+        );
         // The preview does not replace live cells or consume the existing draft.
         assert!(
             app.transcript_cells
@@ -571,6 +581,14 @@ async fn rewind_finds_a_prompt_in_older_history_and_keeps_it_through_pages() -> 
         .retain(|cell| !Arc::ptr_eq(cell, &older));
     app.render_owned_transcript(&mut tui, SIZE)?;
     assert!(app.rewind.is_none() && !app.chat_widget.shows_rewind());
+    app.transcript_cells.push(answer("fresh answer"));
+    app.transcript_view.jump_to_latest();
+    app.render_owned_transcript(&mut tui, SIZE)?;
+    let screen = buffer_text(last_rendered_buffer(&tui.terminal));
+    assert!(
+        screen.contains("fresh answer") && !screen.contains("recent answer"),
+        "{screen}"
+    );
     server.shutdown().await?;
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())

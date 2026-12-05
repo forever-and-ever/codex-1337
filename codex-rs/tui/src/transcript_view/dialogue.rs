@@ -95,7 +95,9 @@ impl TranscriptView {
 
     /// Rewind chooses among prompts, so it hides the work between them; the lens outlives it.
     pub(crate) fn show_dialogue(&mut self, cells: &[Arc<dyn HistoryCell>]) {
+        self.set_presentation(false, HistoryRenderMode::Rich);
         self.set_lens(cells, Lens::Dialogue);
+        self.fold_responses(cells, 0..cells.len());
     }
 
     pub(super) fn set_lens(&mut self, cells: &[Arc<dyn HistoryCell>], lens: Lens) {

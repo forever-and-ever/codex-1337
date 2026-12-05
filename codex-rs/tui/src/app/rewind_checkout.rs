@@ -536,6 +536,9 @@ impl App {
             ReplayKind::ThreadSnapshot,
             &self.app_server_target,
         );
+        // Replay enqueues the saved cells; fold them before delivering subsequent live turns.
+        self.app_event_tx
+            .send(AppEvent::FoldReplayedResponses(thread_id));
         if let Some(rewind) = &mut self.rewind
             && let Some(preview) = &mut rewind.preview
             && !edit
