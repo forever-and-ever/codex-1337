@@ -197,6 +197,9 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
 async fn thread_delete_preflights_external_fork_references_for_spawned_subtrees() -> Result<()> {
     let codex_home = TempDir::new()?;
 
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+
     let parent_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 0, "parent")?;
     let child_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 1, "child")?;
     let external_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 2, "external")?;
@@ -249,6 +252,17 @@ async fn thread_delete_preflights_external_fork_references_for_spawned_subtrees(
         .build_initialized()
         .await?;
 
+    let _: ThreadResumeResponse = mcp
+        .request(|request_id| ClientRequest::ThreadResume {
+            request_id,
+            params: ThreadResumeParams {
+                thread_id: parent_id.clone(),
+                exclude_turns: true,
+                ..Default::default()
+            },
+        })
+        .await?;
+
     let delete_id = mcp
         .send_thread_delete_request(ThreadDeleteParams {
             thread_id: parent_id.clone(),
@@ -263,6 +277,15 @@ async fn thread_delete_preflights_external_fork_references_for_spawned_subtrees(
         delete_err.error.message,
         format!("cannot delete thread {parent_thread_id}: forked history still references it")
     );
+
+    // Keeping the files is not enough: a rejected delete must leave the loaded parent usable.
+    let loaded: ThreadLoadedListResponse = mcp
+        .request(|request_id| ClientRequest::ThreadLoadedList {
+            request_id,
+            params: ThreadLoadedListParams::default(),
+        })
+        .await?;
+    assert!(loaded.data.contains(&parent_id));
 
     for thread_id in [parent_thread_id, child_thread_id, external_thread_id] {
         assert!(

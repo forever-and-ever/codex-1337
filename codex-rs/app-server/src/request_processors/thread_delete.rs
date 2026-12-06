@@ -46,7 +46,7 @@ impl ThreadRequestProcessor {
             .downcast_ref::<LocalThreadStore>()
         {
             store
-                .ensure_no_attached_threads(&thread_ids)
+                .preflight_thread_deletion(&thread_ids)
                 .await
                 .map_err(thread_store_delete_error)?;
         }

@@ -145,20 +145,28 @@ impl RolloutDeletionIndex {
         })
     }
 
-    /// Returns the history bases referenced by rollouts outside the deletion set.
-    pub fn external_history_bases<'a>(
-        &'a self,
-        deletion_rollout_ids: &'a HashSet<RolloutId>,
-    ) -> impl Iterator<Item = RolloutId> + 'a {
-        self.rollouts
-            .iter()
-            .filter(move |(rollout_id, _)| !deletion_rollout_ids.contains(rollout_id))
-            .flat_map(|(&rollout_id, rollout)| {
-                rollout
-                    .copies
-                    .iter()
-                    .filter_map(move |copy| copy.history_base.filter(|&base| base != rollout_id))
-            })
+    /// Finds a deletion candidate whose history is still needed by a surviving physical copy.
+    pub fn externally_referenced_thread(&self, thread_ids: &[ThreadId]) -> Option<ThreadId> {
+        let owners: HashSet<_> = thread_ids.iter().copied().collect();
+        for (&id, rollout) in &self.rollouts {
+            if owners.contains(&rollout.owner) {
+                continue;
+            }
+            for base in rollout.copies.iter().filter_map(|copy| copy.history_base) {
+                if base == id {
+                    continue;
+                }
+                if owners.contains(&base) {
+                    return Some(base);
+                }
+                if let Some(source) = self.rollouts.get(&base)
+                    && owners.contains(&source.owner)
+                {
+                    return Some(source.owner);
+                }
+            }
+        }
+        None
     }
 }
 

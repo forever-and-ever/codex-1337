@@ -1802,7 +1802,7 @@ mod tests {
             .await
             .expect_err("indexing must fail");
         first
-            .ensure_no_attached_threads(&[parent])
+            .preflight_thread_deletion(&[parent])
             .await
             .expect("failed creation must not leave an attached rollout");
         assert!(

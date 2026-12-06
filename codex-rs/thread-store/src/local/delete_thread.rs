@@ -33,15 +33,14 @@ struct ThreadRollouts {
 }
 
 impl LocalThreadStore {
-    /// Reject deletion while any candidate has attached threads. Call before stopping live work;
-    /// deletion repeats this check under existing writer ownership to cover concurrent creation.
-    pub async fn ensure_no_attached_threads(
+    /// Check known blockers before stopping live work. Deletion repeats the check under writer ownership.
+    pub async fn preflight_thread_deletion(
         &self,
         thread_ids: &[ThreadId],
     ) -> ThreadStoreResult<()> {
         ensure_diagnostic_logs_available(self)?;
-        let reference_index = scan_reference_index(self).await?;
-        check_attached_children(&reference_index, thread_ids)
+        checked_deletion_index(self, thread_ids).await?;
+        Ok(())
     }
 }
 
@@ -102,10 +101,9 @@ pub(super) async fn delete_thread(
     let _lifecycle_guard = store.live_writer_locks.lock_lifecycle(thread_id).await;
     let _live_writer_guard = store.live_writer_locks.lock(thread_id).await;
     let mut writer_guards = store.acquire_writer_locks(&[thread_id]).await?;
-    let reference_index = scan_reference_index(store).await?;
+    let reference_index = checked_deletion_index(store, &[thread_id]).await?;
     let thread_rollouts = ThreadRollouts::from_index(&reference_index, thread_id);
-    check_attached_children(&reference_index, &[thread_id])?;
-    ensure_no_external_references(&reference_index, std::slice::from_ref(&thread_rollouts))?;
+
     if let Some(cleanup) = &store.thread_data_cleanup {
         cleanup(vec![thread_id]).await?;
     }
@@ -147,13 +145,12 @@ pub(super) async fn delete_threads(
     }
 
     let mut writer_guards = store.acquire_writer_locks(&lock_thread_ids).await?;
-    let reference_index = scan_reference_index(store).await?;
+    let reference_index = checked_deletion_index(store, &lock_thread_ids).await?;
     let thread_rollouts = thread_ids
         .iter()
         .map(|thread_id| ThreadRollouts::from_index(&reference_index, *thread_id))
         .collect::<Vec<_>>();
-    check_attached_children(&reference_index, &lock_thread_ids)?;
-    ensure_no_external_references(&reference_index, thread_rollouts.as_slice())?;
+
     if let Some(cleanup) = &store.thread_data_cleanup {
         cleanup(thread_ids.clone()).await?;
     }
@@ -184,35 +181,20 @@ pub(super) async fn delete_state_rows(
         })
 }
 
-fn ensure_no_external_references(
-    reference_index: &RolloutDeletionIndex,
-    thread_rollouts: &[ThreadRollouts],
-) -> ThreadStoreResult<()> {
-    let deletion_rollout_ids = thread_rollouts
-        .iter()
-        .flat_map(|thread_rollouts| thread_rollouts.rollout_ids.iter().copied())
-        .collect::<HashSet<_>>();
-    let external_history_bases = reference_index
-        .external_history_bases(&deletion_rollout_ids)
-        .collect::<HashSet<_>>();
-    for thread_rollouts in thread_rollouts {
-        if !thread_rollouts
-            .rollout_ids
-            .is_disjoint(&external_history_bases)
-            || external_history_bases.contains(&thread_rollouts.thread_id)
-        {
-            return Err(referenced_thread_error(thread_rollouts.thread_id));
-        }
-    }
-    Ok(())
-}
-
-async fn scan_reference_index(store: &LocalThreadStore) -> ThreadStoreResult<RolloutDeletionIndex> {
-    RolloutDeletionIndex::scan(store.config.codex_home.as_path())
+async fn checked_deletion_index(
+    store: &LocalThreadStore,
+    thread_ids: &[ThreadId],
+) -> ThreadStoreResult<RolloutDeletionIndex> {
+    let index = RolloutDeletionIndex::scan(store.config.codex_home.as_path())
         .await
         .map_err(|err| ThreadStoreError::Internal {
             message: format!("cannot verify rollout references for deletion: {err:#}"),
-        })
+        })?;
+    check_attached_children(&index, thread_ids)?;
+    if let Some(owner) = index.externally_referenced_thread(thread_ids) {
+        return Err(referenced_thread_error(owner));
+    }
+    Ok(index)
 }
 
 fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreError {
