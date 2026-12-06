@@ -194,13 +194,14 @@ impl App {
         if self.chat_widget.raw_output_mode() {
             self.chat_widget.set_raw_output_mode(false);
         }
-        self.transcript_view.show_dialogue(&self.transcript_cells);
+        self.transcript_view
+            .set_prompt_selection(&self.transcript_cells, true);
         self.chat_widget.show_rewind();
         if let Some(rewind) = &mut self.rewind
             && matches!(rewind.phase, Phase::Settled)
         {
             if let Some(preview) = &mut rewind.preview {
-                preview.view.show_dialogue(&preview.cells);
+                preview.view.set_prompt_selection(&preview.cells, true);
             }
             let leaf_id = rewind
                 .metadata
@@ -884,14 +885,14 @@ impl App {
             ));
             return;
         }
-        let mut view = TranscriptView::default();
+        let mut view = self.transcript_view.branch_preview();
         view.set_keymap_bindings(&self.keymap);
         view.mouse_scroll_speed = self.local_settings.tui.mouse_scroll_speed.unwrap_or(1.0);
         view.set_prompt_variants(&window.metadata.splits);
         for answer in answers {
             view.record_final_response(answer);
         }
-        view.show_dialogue(&cells);
+        view.set_prompt_selection(&cells, true);
         view.set_highlight(index);
         if let Some(index) = index {
             view.jump_to_entry(&cells, index);
@@ -941,7 +942,6 @@ impl App {
                 preview.cells.splice(..0, cells);
                 preview.older = older.filter(|cursor| preview.older.as_ref() != Some(cursor));
                 preview.view.history_loaded(&preview.cells, 0..count);
-                preview.view.fold_responses(&preview.cells, 0..count);
             }
             SortDirection::Asc => {
                 // Stop following at the old boundary so a down-scroll can enter the new page.
@@ -950,11 +950,7 @@ impl App {
                 {
                     preview.view.jump_to_entry(&preview.cells, index);
                 }
-                let start = preview.cells.len();
                 preview.cells.extend(cells);
-                preview
-                    .view
-                    .fold_responses(&preview.cells, start..preview.cells.len());
                 preview.newer = newer.filter(|cursor| preview.newer.as_ref() != Some(cursor));
                 preview.view.sync_history_tail(&preview.cells);
             }
@@ -1007,10 +1003,16 @@ pub(super) fn viewport<'a>(
     view: &'a mut TranscriptView,
     cells: &'a [Arc<dyn HistoryCell>],
 ) -> (&'a mut TranscriptView, &'a [Arc<dyn HistoryCell>]) {
-    match rewind {
-        Some(rewind) if thread_id == Some(rewind.thread_id) => rewind.viewport(view, cells),
-        _ => (view, cells),
-    }
+    let rewind = rewind.filter(|rewind| thread_id == Some(rewind.thread_id));
+    let selecting = rewind
+        .as_ref()
+        .is_some_and(|rewind| !matches!(rewind.phase, Phase::Settled));
+    let (view, cells) = match rewind {
+        Some(rewind) => rewind.viewport(view, cells),
+        None => (view, cells),
+    };
+    view.set_prompt_selection(cells, selecting);
+    (view, cells)
 }
 
 fn final_responses(page: &ThreadTurnsListResponse) -> Vec<String> {

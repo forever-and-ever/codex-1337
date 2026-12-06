@@ -35,6 +35,7 @@ use super::Line;
 use super::Position;
 use super::Stylize;
 use super::TranscriptView;
+use super::dialogue::Lens;
 use super::disclosure;
 use super::invocation;
 use super::prompt_variants::PromptVariants;
@@ -791,15 +792,18 @@ impl FeedIndex {
         index: usize,
         width: u16,
         expanded: &FoldState,
+        lens: Lens,
         elided: &dyn Fn(usize) -> bool,
     ) -> Seat {
         let Some(Role::Member(member)) = self.roles.get(index) else {
             return Seat::LOOSE;
         };
         let item = &self.items[member.item];
+        let fold_reply = lens == Lens::PromptSelection
+            && item.kind.fold_group() == crate::history_cell::activity_parts::FoldGroup::Response;
         let disclosure = if !self.foldable(item, cells, width, elided) {
             HeaderDisclosure::FixedOpen
-        } else if item.unfolded(expanded) {
+        } else if !fold_reply && item.unfolded(expanded) {
             HeaderDisclosure::Expanded
         } else {
             HeaderDisclosure::Collapsed
@@ -1943,6 +1947,7 @@ impl TranscriptView {
             index,
             self.area.width.max(1),
             &self.disclosure.expanded,
+            self.lens,
             &|index| self.elides_cell(cells, index) || self.eclipsed(cells, index),
         );
         if let Some(Header {
@@ -1972,34 +1977,9 @@ impl TranscriptView {
             index,
             self.area.width.max(1),
             &self.disclosure.expanded,
+            self.lens,
             &|index| self.elides_cell(cells, index),
         )
-    }
-
-    /// Fold the Response headers in this page, without setting a default for future replies.
-    pub(crate) fn fold_responses(&mut self, cells: &[Arc<dyn HistoryCell>], page: Range<usize>) {
-        use crate::history_cell::activity_parts::FoldGroup;
-        let Some(last) = page.clone().next_back() else {
-            return;
-        };
-        self.refresh_feed(cells, last);
-        let expanded = &mut self.disclosure.expanded;
-        let mut changed = false;
-        for role in &self.feed.roles[page] {
-            if let Role::Member(member) = role {
-                let item = &self.feed.items[member.item];
-                if item.kind.fold_group() == FoldGroup::Response && item.unfolded(expanded) {
-                    expanded.set(item.fold_mark.clone(), false);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.release_live_reading();
-            self.cache.clear();
-            self.live_key = None;
-            self.live_separated = None;
-        }
     }
 
     pub(super) fn refresh_feed(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {

@@ -402,10 +402,14 @@ async fn rewind_branch_scenario() -> Result<()> {
             assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
         }
         assert!(highlighted(&tui).is_empty() && !app.chat_widget.shows_rewind());
+        app.render_owned_transcript(&mut tui, Size::new(80, 24))?;
         let kept = buffer_text(last_rendered_buffer(&tui.terminal));
         // The reopened composer occupies more rows than the rewind footer. The viewport
         // keeps the selected prompt rather than following the new live tail.
-        assert!(kept.contains("Beta nested one"), "{kept}");
+        assert!(
+            kept.contains("Beta nested one") && kept.contains("Retained answer one"),
+            "{kept}"
+        );
         assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
 
         press(&mut app, &mut tui, &mut server, &mut events, REWIND).await?;
@@ -583,10 +587,10 @@ async fn rewind_finds_a_prompt_in_older_history_and_keeps_it_through_pages() -> 
     assert!(app.rewind.is_none() && !app.chat_widget.shows_rewind());
     app.transcript_cells.push(answer("fresh answer"));
     app.transcript_view.jump_to_latest();
-    app.render_owned_transcript(&mut tui, SIZE)?;
+    app.render_owned_transcript(&mut tui, Size::new(80, 24))?;
     let screen = buffer_text(last_rendered_buffer(&tui.terminal));
     assert!(
-        screen.contains("fresh answer") && !screen.contains("recent answer"),
+        screen.contains("fresh answer") && screen.contains("recent answer"),
         "{screen}"
     );
     server.shutdown().await?;

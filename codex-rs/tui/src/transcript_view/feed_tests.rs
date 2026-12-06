@@ -1256,6 +1256,20 @@ fn dialogue_mode_keeps_prompts_and_replies() {
             .text()
             .contains("Dug out")
     );
+    // A sibling preview inherits the user's folds but never writes its temporary ones back.
+    let last = cells.len() - 1;
+    assert!(view.toggle_feed(&cells, last, "feed:reply:closing"));
+    let mut preview = view.branch_preview();
+    let screen =
+        |view: &mut TranscriptView| crate::transcript_view::tests::text(&paint(view, &cells));
+    preview.set_prompt_selection(&cells, true);
+    assert!(!screen(&mut preview).contains("Later final answer"));
+    preview.set_prompt_selection(&cells, false);
+    let reopened = screen(&mut preview);
+    assert!(
+        reopened.contains("Later final answer") && !reopened.contains("Dug out"),
+        "{reopened}"
+    );
     view.toggle_lens(&cells);
     assert!(!view.dialogue_only());
     for index in [1, 3, 4, 6, 8, cells.len()] {

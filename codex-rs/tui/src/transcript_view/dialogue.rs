@@ -36,6 +36,7 @@ pub(super) enum Lens {
     #[default]
     Work,
     Dialogue,
+    PromptSelection,
 }
 
 #[derive(Default)]
@@ -82,22 +83,34 @@ impl TranscriptView {
 
     /// Whether the lens hides the work; detailed and raw presentations show all of it.
     pub(crate) fn dialogue_only(&self) -> bool {
-        self.lens == Lens::Dialogue && !self.detailed && self.mode == HistoryRenderMode::Rich
+        self.lens != Lens::Work && !self.detailed && self.mode == HistoryRenderMode::Rich
     }
 
     pub(crate) fn toggle_lens(&mut self, cells: &[Arc<dyn HistoryCell>]) {
         let lens = match self.lens {
             Lens::Work => Lens::Dialogue,
-            Lens::Dialogue => Lens::Work,
+            Lens::Dialogue | Lens::PromptSelection => Lens::Work,
         };
         self.set_lens(cells, lens);
     }
 
-    /// Rewind chooses among prompts, so it hides the work between them; the lens outlives it.
-    pub(crate) fn show_dialogue(&mut self, cells: &[Arc<dyn HistoryCell>]) {
-        self.set_presentation(false, HistoryRenderMode::Rich);
-        self.set_lens(cells, Lens::Dialogue);
-        self.fold_responses(cells, 0..cells.len());
+    pub(crate) fn branch_preview(&self) -> Self {
+        let mut preview = Self::default();
+        preview
+            .disclosure
+            .expanded
+            .clone_from(&self.disclosure.expanded);
+        preview
+    }
+
+    /// Leaving the picker keeps dialogue mode, without changing the reader's own folds.
+    pub(crate) fn set_prompt_selection(&mut self, cells: &[Arc<dyn HistoryCell>], selecting: bool) {
+        if selecting {
+            self.set_presentation(false, HistoryRenderMode::Rich);
+            self.set_lens(cells, Lens::PromptSelection);
+        } else if self.lens == Lens::PromptSelection {
+            self.set_lens(cells, Lens::Dialogue);
+        }
     }
 
     pub(super) fn set_lens(&mut self, cells: &[Arc<dyn HistoryCell>], lens: Lens) {
@@ -105,6 +118,9 @@ impl TranscriptView {
             return;
         }
         self.end_selection(cells);
+        if self.lens == Lens::PromptSelection || lens == Lens::PromptSelection {
+            self.release_live_reading();
+        }
         self.lens = lens;
         self.cache.clear();
         self.suppressed_prompt_header = None;

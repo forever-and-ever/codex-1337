@@ -126,7 +126,6 @@ impl App {
                     | AppEvent::ReconcilePromptRevert { .. }
                     | AppEvent::Rewind(_)
                     | AppEvent::RewindCheckoutFinished(_)
-                    | AppEvent::FoldReplayedResponses(_)
                     | AppEvent::RewindDeferredEvents(_)
                     | AppEvent::PromptRevertPrepared { .. }
                     | AppEvent::PromptRevertFinished { .. }
@@ -595,11 +594,6 @@ impl App {
             }
             AppEvent::Rewind(input) => self.handle_rewind_input(tui, app_server, input),
             AppEvent::RewindCheckoutFinished(finished) => self.finish_rewind_checkout(tui, app_server, *finished).await,
-            AppEvent::FoldReplayedResponses(thread_id) => {
-                if self.current_displayed_thread_id() == Some(thread_id) {
-                    self.transcript_view.fold_responses(&self.transcript_cells, 0..self.transcript_cells.len());
-                }
-            }
             AppEvent::RewindDeferredEvents(events) => self.resume_rewind_events(app_server, events).await,
             AppEvent::FinishPromptRevert {
                 thread_id,
