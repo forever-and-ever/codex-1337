@@ -768,9 +768,7 @@ impl ListSelectionView {
                     let marker = if item.is_current { " (current)" } else { "" };
                     let name_with_marker = format!("{name}{marker}");
                     let is_disabled = item.is_disabled || item.disabled_reason.is_some();
-                    let wrap_prefix = if self.is_searchable {
-                        // The number keys don't work when search is enabled (since we let the
-                        // numbers be used for the search query).
+                    let wrap_prefix = if !self.row_shortcuts_enabled() {
                         format!("{prefix} ")
                     } else if self.gutter == PickerGutter::ExplicitShortcuts {
                         item.display_shortcut.map_or_else(
@@ -1047,6 +1045,11 @@ impl ListSelectionView {
 
     fn search_field_visible(&self) -> bool {
         self.is_searchable && self.search_active
+    }
+
+    fn row_shortcuts_enabled(&self) -> bool {
+        !self.is_searchable
+            || (self.gutter == PickerGutter::Ordinals && !self.search_field_visible())
     }
 
     fn on_demand_search_active(&self) -> bool {
@@ -1438,7 +1441,7 @@ impl BottomPaneView for ListSelectionView {
                 code: KeyCode::Char(c),
                 modifiers,
                 ..
-            } if !self.is_searchable
+            } if self.row_shortcuts_enabled()
                 && !modifiers.contains(KeyModifiers::CONTROL)
                 && !modifiers.contains(KeyModifiers::ALT) =>
             {
@@ -2900,6 +2903,7 @@ mod tests {
                     .map(|n| SelectionItem {
                         name: format!("Row {n}"),
                         description: Some(format!("Blurb {n}")),
+                        search_value: Some(format!("Row {n} Blurb {n}")),
                         ..Default::default()
                     })
                     .collect(),
@@ -2915,6 +2919,9 @@ mod tests {
         assert_eq!(rows[9].name_prefix_spans[0].content, "      ");
         // The shimmer catalogue labels every row, but does not create multi-key shortcuts.
         view.gutter = super::PickerGutter::Ordinals;
+        view.is_searchable = true;
+        view.search_mode = super::SearchMode::OnDemand(crate::key_hint::plain(KeyCode::Char('/')));
+        view.search_active = false;
         let rows = view.build_rows();
         assert_eq!(rows[8].name_prefix_spans[0].content, "›  9. ");
         assert_eq!(rows[9].name_prefix_spans[0].content, "  10. ");
@@ -2923,9 +2930,16 @@ mod tests {
             description_col(&rendered, "9. Row 9", "Blurb 9"),
             description_col(&rendered, "10. Row 10", "Blurb 10"),
         );
-        view.handle_key_event(KeyEvent::from(KeyCode::Down));
-        view.handle_key_event(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(view.take_last_selected_index(), Some(9));
+        view.handle_key_event(KeyEvent::from(KeyCode::Char('/')));
+        for ch in "blurb 10".chars() {
+            view.handle_key_event(KeyEvent::from(KeyCode::Char(ch)));
+        }
+        assert_eq!(view.selected_actual_idx(), Some(9));
+        assert_eq!(view.visible_len(), 1);
+        view.handle_key_event(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(view.visible_len(), 10);
+        view.handle_key_event(KeyEvent::from(KeyCode::Char('9')));
+        assert_eq!(view.take_last_selected_index(), Some(8));
     }
 
     #[test]

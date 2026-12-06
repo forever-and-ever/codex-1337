@@ -1,6 +1,7 @@
 //! `/shimmer`: the stock roster beside a live preview of the highlighted shimmer; `r` engages a
 //! random other one.
 
+use crate::bottom_pane::SearchMode;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -62,11 +63,22 @@ pub(crate) fn picker(
             .position(|recipe| std::ptr::eq(*recipe, engaged))
     });
     let roll = key_hint::plain(KeyCode::Char('r'));
+    let slash = KeyCode::Char('/');
+    let filter = key_hint::plain(slash);
+    let search_hint = Line::from(vec![
+        key_hint::plain(KeyCode::Enter).into(),
+        " select · ".dim(),
+        key_hint::plain(KeyCode::Esc).into(),
+        " clear filter".dim(),
+    ]);
     let mut hint = Vec::new();
     if let Some(accept) = keymap.primary_hint(ListAction::Accept) {
         hint.extend([accept.into(), " select · ".dim()]);
     }
     hint.extend([roll.into(), " random".dim()]);
+    if keymap.action_for(slash.into()).is_none() && !keymap.has_chord_prefix(slash.into()) {
+        hint.extend([" · ".dim(), filter.into(), " filter".dim()]);
+    }
     if let Some(cancel) = keymap.primary_hint(ListAction::Cancel) {
         hint.extend([" · ".dim(), cancel.into(), " back".dim()]);
     }
@@ -78,6 +90,8 @@ pub(crate) fn picker(
         .map(|(index, recipe)| SelectionItem {
             name: recipe.name().to_owned(),
             description: Some(recipe.blurb().to_owned()),
+            search_value: Some(format!("{} {}", recipe.name(), recipe.blurb())),
+            search_footer_hint: Some(search_hint.clone()),
             is_current: current == Some(index),
             dismiss_on_select: true,
             actions: vec![Box::new(move |_: &AppEventSender| live::engage(recipe))],
@@ -94,6 +108,10 @@ pub(crate) fn picker(
     let widest = widest_row(&items);
     let params = SelectionViewParams {
         title: Some("Shimmer".to_owned()),
+        is_searchable: true,
+        search_mode: SearchMode::OnDemand(filter),
+        search_placeholder: Some("Filter by name or description".to_owned()),
+        footer_hint: Some(search_hint),
         items,
         initial_selected_idx: current,
         max_visible_rows: recipes.len(),
