@@ -39,45 +39,50 @@ pub(crate) async fn activate(session: &Session, turn: &TurnContext, input: &[Res
         return;
     }
 
-    // Resolve against the same selected environments and turn-scoped filesystem grants as a step.
-    let environments = session.services.turn_environments.snapshot().await;
-    let snapshot = session.host_skills_for_step(turn, &environments).await;
-    let registrations: Vec<_> = candidates
-        .into_iter()
-        .filter_map(|name| {
-            trusted_tool_gate_skill(snapshot.outcome(), &turn.config.codex_home, name)
-                .map(|registration| (name, registration))
-        })
-        .collect();
-    if registrations.is_empty() {
-        return;
-    }
-    let live = if same_skill_settings(&turn.config, &config) {
-        None
-    } else {
-        let Some(snapshot) = discover_tool_gate_skills_for_config(session, &config).await else {
+    // Keep the host-discovery and persistence futures out of every turn-input frame.
+    let activation: futures::future::BoxFuture<'_, ()> = Box::pin(async {
+        // Resolve against the same selected environments and turn-scoped filesystem grants as a step.
+        let environments = session.services.turn_environments.snapshot().await;
+        let snapshot = session.host_skills_for_step(turn, &environments).await;
+        let registrations: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|name| {
+                trusted_tool_gate_skill(snapshot.outcome(), &turn.config.codex_home, name)
+                    .map(|registration| (name, registration))
+            })
+            .collect();
+        if registrations.is_empty() {
             return;
+        }
+        let live = if same_skill_settings(&turn.config, &config) {
+            None
+        } else {
+            let Some(snapshot) = discover_tool_gate_skills_for_config(session, &config).await
+            else {
+                return;
+            };
+            Some(snapshot)
         };
-        Some(snapshot)
-    };
 
-    let invocation = Invocation::new(input);
-    let names: BTreeSet<_> = registrations
-        .into_iter()
-        .filter_map(|(name, registration)| {
-            let current = live.as_ref().is_none_or(|snapshot| {
-                trusted_tool_gate_skill(snapshot.outcome(), &config.codex_home, name).as_ref()
-                    == Some(&registration)
-            });
-            (current && invocation.accepts(name, |path| registration.matches_path(path)))
-                .then(|| name.to_owned())
-        })
-        .collect();
-    if !names.is_empty()
-        && let Err(error) = session.activate_tool_gate_skills(&names).await
-    {
-        warn!(%error, ?names, "could not activate tool-gate skills");
-    }
+        let invocation = Invocation::new(input);
+        let names: BTreeSet<_> = registrations
+            .into_iter()
+            .filter_map(|(name, registration)| {
+                let current = live.as_ref().is_none_or(|snapshot| {
+                    trusted_tool_gate_skill(snapshot.outcome(), &config.codex_home, name).as_ref()
+                        == Some(&registration)
+                });
+                (current && invocation.accepts(name, |path| registration.matches_path(path)))
+                    .then(|| name.to_owned())
+            })
+            .collect();
+        if !names.is_empty()
+            && let Err(error) = session.activate_tool_gate_skills(&names).await
+        {
+            warn!(%error, ?names, "could not activate tool-gate skills");
+        }
+    });
+    activation.await;
 }
 
 struct Invocation<'a> {

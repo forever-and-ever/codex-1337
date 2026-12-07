@@ -209,57 +209,59 @@ impl Session {
         clippy::expect_used,
         reason = "poisoned permission grants must not authorize skill discovery"
     )]
-    pub(super) async fn discover_host_skills(
-        &self,
-        per_turn_config: &Config,
-        source: &SessionSource,
+    pub(super) fn discover_host_skills<'a>(
+        &'a self,
+        per_turn_config: &'a Config,
+        source: &'a SessionSource,
         effective_skill_roots: Vec<PluginSkillRoot>,
-        turn_environments: &TurnEnvironmentSnapshot,
-    ) -> Option<HostSkillDiscovery> {
-        if crate::guardian::is_basic_session_source(source)
-            || (per_turn_config
-                .features
-                .enabled(Feature::SkipHostSkillDiscovery)
-                && !self.services.extensions.requires_host_skill_discovery())
-        {
-            return None;
-        }
-        let (skills_input, fs) = crate::skills::skills_load_input_for_environments(
-            per_turn_config,
-            &self.services.plugins_manager,
-            effective_skill_roots,
-            turn_environments,
-        );
-        let access = fs.map(|environment| {
-            let grants = self
+        turn_environments: &'a TurnEnvironmentSnapshot,
+    ) -> futures::future::BoxFuture<'a, Option<HostSkillDiscovery>> {
+        Box::pin(async move {
+            if crate::guardian::is_basic_session_source(source)
+                || (per_turn_config
+                    .features
+                    .enabled(Feature::SkipHostSkillDiscovery)
+                    && !self.services.extensions.requires_host_skill_discovery())
+            {
+                return None;
+            }
+            let (skills_input, fs) = crate::skills::skills_load_input_for_environments(
+                per_turn_config,
+                &self.services.plugins_manager,
+                effective_skill_roots,
+                turn_environments,
+            );
+            let access = fs.map(|environment| {
+                let grants = self
+                    .services
+                    .granted_permissions_by_environment_id
+                    .lock()
+                    .expect("session permission grants lock poisoned")
+                    .get(&environment.selection.environment_id)
+                    .cloned();
+                environment.fs_accessor(grants)
+            });
+            let snapshot = self
                 .services
-                .granted_permissions_by_environment_id
-                .lock()
-                .expect("session permission grants lock poisoned")
-                .get(&environment.selection.environment_id)
-                .cloned();
-            environment.fs_accessor(grants)
-        });
-        let snapshot = self
-            .services
-            .skills_service
-            .snapshot_for_config_on_executor(
-                &skills_input,
-                fs.zip(access.as_ref()).map(|(environment, access)| {
-                    (
-                        environment.environment().filesystem_ref(),
-                        access as &dyn EnvironmentAccess,
-                    )
-                }),
-            )
-            .await;
-        let repository = fs
-            .zip(access.as_ref())
-            .map(|(environment, access)| (environment.cwd().clone(), access.cache_key()));
-        Some(HostSkillDiscovery {
-            input: Arc::new(skills_input),
-            repository,
-            snapshot: Arc::new(snapshot),
+                .skills_service
+                .snapshot_for_config_on_executor(
+                    &skills_input,
+                    fs.zip(access.as_ref()).map(|(environment, access)| {
+                        (
+                            environment.environment().filesystem_ref(),
+                            access as &dyn EnvironmentAccess,
+                        )
+                    }),
+                )
+                .await;
+            let repository = fs
+                .zip(access.as_ref())
+                .map(|(environment, access)| (environment.cwd().clone(), access.cache_key()));
+            Some(HostSkillDiscovery {
+                input: Arc::new(skills_input),
+                repository,
+                snapshot: Arc::new(snapshot),
+            })
         })
     }
 }
