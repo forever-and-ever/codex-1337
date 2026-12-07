@@ -193,12 +193,11 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn exit_code(&mut self) -> io::Result<Option<i32>> {
-        self.child.as_mut().map_or(Ok(Some(1)), |child| {
-            child
-                .try_wait()
-                .map(|status| status.map(|status| status.code().unwrap_or(1)))
-        })
+    pub(super) fn exit_status(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        self.child
+            .as_mut()
+            .ok_or_else(|| io::Error::other("UI worker is missing its child"))?
+            .try_wait()
     }
 }
 

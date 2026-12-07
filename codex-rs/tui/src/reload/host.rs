@@ -23,8 +23,13 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
+mod failure;
+
+use self::failure::Failure;
+use self::failure::RecoveryReport;
+
 const RESTARTING: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HRestarting...";
-const FAILED: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HUI reload failed. Drafts are retained.\r\nR: retry update   B: previous UI   Ctrl+C: exit";
+const FAILED: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HUI reload failed. Drafts are retained.\r\nR: retry update   B: previous UI   Ctrl+C: exit\r\n";
 const CONFIRM_EXIT: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[HExit and discard retained input? Y / N";
 
 pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
@@ -52,6 +57,7 @@ pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
         worker: None,
         generation: 0,
         checkpoint: None,
+        recovery: RecoveryReport::default(),
         rejected_candidate: None,
         reload: Reload::Idle,
         size: crossterm::terminal::size()?,
@@ -123,7 +129,7 @@ async fn supervise(
             Reload::Checking(admission) => {
                 let now = Instant::now();
                 if now >= admission.expires {
-                    host.reject_admission(&io::Error::new(
+                    host.reject_admission(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "UI checkpoint probe timed out",
                     ));
@@ -135,11 +141,11 @@ async fn supervise(
             Reload::Replacing { deadline, .. } => match deadline.poll(Instant::now()) {
                 Transition::Wait(duration) => Some(duration),
                 Transition::Rollback => {
-                    host.rollback(&launched);
+                    host.rollback(host.deadline_failure(), &launched);
                     Some(Duration::ZERO)
                 }
                 Transition::Failed => {
-                    host.fail();
+                    host.fail(host.deadline_failure());
                     None
                 }
             },
@@ -159,12 +165,12 @@ async fn supervise(
             } => {},
             _ = exits.recv() => {
                 if let Some(worker) = &mut host.worker
-                    && let Some(code) = worker.exit_code()?
+                    && let Some(status) = worker.exit_status()?
                 {
                     if !host.reload.replacing() && !host.reload.failed() {
-                        if code != 0 && host.checkpoint.is_some() { host.fail(); }
-                        else { exiting = Some((code, Instant::now() + Duration::from_millis(/*millis*/ 200))); }
-                    } else { host.reject(&launched); }
+                        if !status.success() && host.checkpoint.is_some() { host.fail(Failure::Exited(status)); }
+                        else { exiting = Some((status.code().unwrap_or(1), Instant::now() + Duration::from_millis(/*millis*/ 200))); }
+                    } else { host.reject(Failure::Exited(status), &launched); }
                 }
             }
             result = async {
@@ -188,8 +194,8 @@ async fn supervise(
                         // consume queued input that is also present in the checkpoint.
                         drop(reply);
                     }
-                    Ok(_) => host.reject_admission(&io::Error::other("UI exited during reload admission")),
-                    Err(error) => host.reject_admission(&error),
+                    Ok(_) => host.reject_admission(io::Error::other("UI exited during reload admission")),
+                    Err(error) => host.reject_admission(error),
                 }
             }
             Some((generation, result)) = launches.recv() => {
@@ -197,18 +203,18 @@ async fn supervise(
                     match result {
                         Ok(mut worker) => {
                             if let Err(error) = worker.resize(host.size) {
-                                if host.reload.replacing() { host.reject(&launched); continue; }
+                                if host.reload.replacing() { host.reject(Failure::Resize(error), &launched); continue; }
                                 return Err(error);
                             }
-                            if let Some(code) = worker.exit_code()? {
+                            if let Some(status) = worker.exit_status()? {
                                 if !host.reload.replacing() && !host.reload.failed() {
-                                    exiting = Some((code, Instant::now() + Duration::from_millis(/*millis*/ 200)));
+                                    exiting = Some((status.code().unwrap_or(1), Instant::now() + Duration::from_millis(/*millis*/ 200)));
                                     host.worker = Some(worker);
-                                } else { host.reject(&launched); }
+                                } else { host.reject(Failure::Exited(status), &launched); }
                             } else { host.worker = Some(worker); }
                         },
-                        Err(_) if host.reload.replacing() => host.reject(&launched),
-                        Err(error) => return Err(error),
+                        Err(error) if host.reload.replacing() => host.reject(error, &launched),
+                        Err(error) => return Err(io::Error::other(error)),
                     }
                 }
             }
@@ -258,6 +264,7 @@ async fn supervise(
                         // Input ownership has transferred. Never recover a later crash
                         // from this now-stale snapshot and resend already-used queues.
                         host.checkpoint = None;
+                        host.recovery = RecoveryReport::default();
                         // Show a replacement only once it can accept input. A
                         // half-ready frame must not invite keystrokes we discard.
                         host.output.append(&mut host.pending_output);
@@ -284,7 +291,7 @@ async fn supervise(
                         if confirm_exit {
                             if bytes[..count].iter().any(|key| matches!(key, b'y' | b'Y')) { break 0 }
                             confirm_exit = false;
-                            host.paint(FAILED);
+                            host.paint_failure();
                             continue;
                         }
                         if bytes[..count].iter().any(|key| matches!(key, 3 | 4)) {
@@ -372,6 +379,7 @@ struct Host {
     worker: Option<Worker>,
     generation: u64,
     checkpoint: Option<serde_json::Value>,
+    recovery: RecoveryReport,
     rejected_candidate: Option<PathBuf>,
     reload: Reload,
     size: (u16, u16),
@@ -383,7 +391,7 @@ struct Host {
     reaper: worker_process::Reaper,
 }
 
-type Launched = mpsc::Sender<(u64, io::Result<Worker>)>;
+type Launched = mpsc::Sender<(u64, Result<Worker, Failure>)>;
 
 impl Host {
     fn paint(&mut self, screen: &[u8]) {
@@ -399,8 +407,9 @@ impl Host {
         }
         self.input.clear();
         self.generation += 1;
+        self.recovery.trying(&executable);
         let Some(slot) = worker_process::Slot::reserve(&self.slots) else {
-            self.fail();
+            self.fail(Failure::NoWorkerSlot);
             return;
         };
         let generation = self.generation;
@@ -422,28 +431,35 @@ impl Host {
         tokio::task::spawn_blocking(move || {
             let result = tokio::runtime::Handle::current().block_on(async {
                 if negotiate {
-                    launch.negotiate().await?;
+                    launch.negotiate().await.map_err(Failure::Protocol)?;
                 }
-                launch.spawn()
+                launch.spawn().map_err(Failure::Start)
             });
             let _ = launched.blocking_send((generation, result));
         });
     }
 
-    fn reject(&mut self, launched: &Launched) {
+    fn reject(&mut self, failure: Failure, launched: &Launched) {
         let transition = match &mut self.reload {
             Reload::Replacing { deadline, .. } => Some(deadline.reject(Instant::now())),
             _ => None,
         };
         match transition {
-            Some(Transition::Rollback) => {
-                self.rollback(launched);
-            }
-            _ => self.fail(),
+            Some(Transition::Rollback) => self.rollback(failure, launched),
+            _ => self.fail(failure),
         }
     }
 
-    fn rollback(&mut self, launched: &Launched) {
+    fn deadline_failure(&self) -> Failure {
+        if self.worker.is_some() {
+            Failure::StartupTimedOut
+        } else {
+            Failure::LaunchTimedOut
+        }
+    }
+
+    fn rollback(&mut self, failure: Failure, launched: &Launched) {
+        self.recovery.record(failure);
         if let Reload::Replacing { idle_candidate, .. } = &mut self.reload
             && let Some(candidate) = idle_candidate.take()
         {
@@ -452,7 +468,7 @@ impl Host {
         self.launch(self.previous.clone(), launched);
     }
 
-    fn reject_admission(&mut self, error: &io::Error) {
+    fn reject_admission(&mut self, error: io::Error) {
         if let Reload::Checking(admission) = std::mem::replace(&mut self.reload, Reload::Idle) {
             match admission.origin {
                 Origin::Worker {
@@ -464,18 +480,27 @@ impl Host {
                     }
                     let _ = reply.send(control::Response::Error(error.to_string()));
                 }
-                Origin::Recovery => self.reload = Reload::Failed,
+                Origin::Recovery => {
+                    self.recovery.trying(&self.installed);
+                    self.fail(Failure::Checkpoint(error));
+                }
             }
         }
     }
 
-    fn fail(&mut self) {
+    fn fail(&mut self, failure: Failure) {
+        self.recovery.record(failure);
         self.worker = None;
         self.pending_output.clear();
         self.generation += 1;
         self.reload = Reload::Failed;
         self.input.clear();
+        self.paint_failure();
+    }
+
+    fn paint_failure(&mut self) {
         self.paint(FAILED);
+        self.output.extend(self.recovery.lines().bytes());
     }
 }
 

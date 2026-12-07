@@ -164,18 +164,15 @@ async fn live_reload_retains_steering_and_times_out_without_replaying_input() ->
     terminal.write_input(b"/reload")?;
     terminal.read_output(Duration::from_millis(/*millis*/ 100))?;
     terminal.write_input(b"\r")?;
-    let start = Instant::now();
-    while !terminal.screen_contains("UI reload failed")
-        && start.elapsed() < Duration::from_secs(/*secs*/ 7)
-    {
-        terminal.read_output(Duration::from_millis(/*millis*/ 20))?;
-    }
-    ensure!(
-        terminal.screen_contains("UI reload failed"),
-        "reload did not reach recovery: {}",
-        terminal.screen_contents()
-    );
-    let recovery_screen = terminal.screen_contents();
+    terminal.wait_for_screen("UI reload failed")?;
+    terminal.write_input(b"\x03")?;
+    terminal.wait_for_screen("Exit and discard retained input?")?;
+    terminal.write_input(b"n")?;
+    terminal.wait_for_screen("UI reload failed")?;
+    let executable = codex_utils_cargo_bin::cargo_bin("codex")?.canonicalize()?;
+    let recovery_screen = terminal
+        .screen_contents()
+        .replace(executable.to_string_lossy().as_ref(), "<codex binary>");
     blocked.send(false)?;
     terminal.write_input(b"b")?;
     terminal.wait_for_screen("retain-this-steering")?;
