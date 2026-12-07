@@ -8,5 +8,6 @@ expression: popup
 › 1. Yes, implement this plan          Switch to Default and start coding
   2. Yes, clear context and implement  Fresh thread with this plan
   3. No, stay in Plan mode             Continue planning with the model
+  4. Annotate this plan                Review the plan and leave comments
 
   enter select · esc back

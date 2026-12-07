@@ -270,6 +270,21 @@ shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
+## Review a proposed plan
+
+Choose **Annotate this plan** after a completed plan, or use `/plan-review` to
+open a saved plan in the current conversation. Drag across a passage and
+right-click the selection to start a note. Click an existing note to edit it;
+click overlapping highlights to choose between them. Enter saves the note,
+Shift+Enter inserts a newline, and Esc cancels the edit. Shift+arrow selects
+text without a mouse. The note rail moves below the plan in a tall terminal.
+
+Saved notes stay in this client's Codex home, keyed to the backend, conversation
+and exact plan item. Editing or reopening a note does not contact the model.
+Ctrl+S in the review sends the comments together as one follow-up in Plan mode.
+A new plan has its own notes; neither closing the review nor restarting the TUI
+sends anything.
+
 ## Prompt versions
 
 `User (1/2)` means the displayed prompt is the first of two versions. Those

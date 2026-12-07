@@ -712,6 +712,10 @@ impl ServerOperations {
         }
     }
 
+    pub(super) fn navigation_pending(&self) -> bool {
+        !self.navigation.is_empty()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.lanes.is_empty() && self.navigation.is_empty() && self.control_rx.is_empty()
     }

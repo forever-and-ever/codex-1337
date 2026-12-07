@@ -65,8 +65,8 @@ pub(super) struct TranscriptState {
     pub(super) agent_timestamp: Option<crate::history_cell::HistoryTimestamp>,
     pub(super) last_flushed_agent_message: Option<FlushedAgentMessage>,
     pub(super) active_streamed_agent_message: Option<(String, String)>,
-    /// Raw markdown of the most recently completed proposed plan.
-    pub(super) latest_proposed_plan_markdown: Option<String>,
+    /// Latest proposed plan output in this turn, with item identity when authoritative.
+    pub(super) latest_proposed_plan: Option<super::plan_review_entry::ProposedPlan>,
     /// Whether this turn already produced a copyable response.
     pub(super) saw_copy_source_this_turn: bool,
     /// Whether the current turn emitted a plan update.
@@ -130,7 +130,7 @@ impl TranscriptState {
         self.last_flushed_agent_message = None;
         self.saw_plan_update_this_turn = false;
         self.saw_plan_item_this_turn = false;
-        self.latest_proposed_plan_markdown = None;
+        self.latest_proposed_plan = None;
         self.plan_delta_buffer.clear();
         self.plan_item_active = false;
     }

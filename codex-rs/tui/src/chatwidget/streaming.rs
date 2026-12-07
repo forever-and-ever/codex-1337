@@ -364,15 +364,8 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn on_plan_item_completed(&mut self, text: String) {
-        let (plan_text, source) = if text.trim().is_empty() {
-            (
-                self.transcript.plan_delta_buffer.trim().to_string(),
-                self.transcript.plan_delta_buffer.clone(),
-            )
-        } else {
-            (text.clone(), text)
-        };
+    pub(super) fn on_plan_item_completed(&mut self, item_id: String, text: String) {
+        let (plan_text, source) = self.record_plan_item(item_id, text);
         if !plan_text.trim().is_empty() {
             if !self
                 .plan_stream_controller
@@ -382,7 +375,6 @@ impl ChatWidget {
                 self.transcript
                     .record_agent_markdown(plan_text.clone(), source);
             }
-            self.transcript.latest_proposed_plan_markdown = Some(plan_text.clone());
         }
         // Plan commit ticks can hide the status row; remember whether we streamed plan output so
         // completion can restore it once stream queues are idle.

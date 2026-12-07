@@ -281,12 +281,9 @@ impl ChatWidget {
         let default_mask = collaboration_modes::default_mode_mask(self.model_catalog.as_ref());
         let context_usage_label = self.plan_implementation_context_usage_label();
 
-        self.bottom_pane
-            .show_selection_view(plan_implementation::selection_view_params(
-                default_mask,
-                self.transcript.latest_proposed_plan_markdown.as_deref(),
-                context_usage_label.as_deref(),
-            ));
+        let params =
+            self.plan_implementation_selection(default_mask, context_usage_label.as_deref());
+        self.bottom_pane.show_selection_view(params);
         self.notify(Notification::PlanModePrompt {
             title: PLAN_IMPLEMENTATION_TITLE.to_string(),
         });

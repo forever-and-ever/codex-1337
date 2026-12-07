@@ -328,6 +328,7 @@ mod tests {
             commands,
             vec![
                 SlashCommand::Rename,
+                SlashCommand::PlanReview,
                 SlashCommand::Agents,
                 SlashCommand::Copy,
                 SlashCommand::Export,

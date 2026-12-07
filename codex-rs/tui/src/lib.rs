@@ -208,6 +208,7 @@ mod npm_registry;
 pub(crate) mod onboarding;
 mod oss_selection;
 mod pager_overlay;
+mod plan_review;
 mod projectless;
 mod prompt_order;
 mod render;

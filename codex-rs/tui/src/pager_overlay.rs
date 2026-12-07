@@ -48,6 +48,7 @@ pub(crate) enum Overlay {
         on_first_focused_frame: Option<Box<dyn FnOnce() + Send>>,
     },
     Static(StaticOverlay),
+    PlanReview(crate::plan_review::ReviewOverlay),
     Analytics(Box<crate::analytics::AnalyticsView>),
 }
 
@@ -148,6 +149,7 @@ impl Overlay {
             Overlay::Transcript(_) | Overlay::TranscriptPreview { .. } | Overlay::Analytics(_) => {
                 tui::MouseCapture::Enabled
             }
+            Overlay::PlanReview(_) => tui::MouseCapture::Enabled,
             Overlay::Static(_) => tui::MouseCapture::Disabled,
         };
         tui.set_mouse_capture(mouse_capture)?;
@@ -172,6 +174,7 @@ impl Overlay {
                 }
                 result
             }
+            Overlay::PlanReview(o) => o.handle_event(tui, event),
             Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };
@@ -187,6 +190,7 @@ impl Overlay {
             Overlay::Transcript(o) | Overlay::TranscriptPreview { transcript: o, .. } => {
                 o.is_done()
             }
+            Overlay::PlanReview(o) => o.is_done(),
             Overlay::Static(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
         }

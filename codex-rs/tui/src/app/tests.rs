@@ -1,5 +1,7 @@
 //! App-level orchestration tests for the TUI.
 
+#[path = "tests/plan_review_tests.rs"]
+mod plan_review_tests;
 #[path = "tests/scripted_server.rs"]
 pub(in crate::app) mod scripted_server;
 #[path = "tests/terminal_size_telemetry_tests.rs"]

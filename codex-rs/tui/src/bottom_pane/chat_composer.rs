@@ -601,6 +601,7 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Hooks
                 | SlashCommand::Status
                 | SlashCommand::Warnings
+                | SlashCommand::PlanReview
                 | SlashCommand::Daemon
                 | SlashCommand::Reload
                 | SlashCommand::Jira

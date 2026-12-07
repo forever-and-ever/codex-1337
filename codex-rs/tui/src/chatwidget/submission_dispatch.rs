@@ -5,7 +5,11 @@ use super::AppEvent;
 use super::ChatWidget;
 use super::CodexOpTarget;
 use super::PARENT_OWNED_INPUT_MESSAGE;
+use super::ShellEscapePolicy;
 use super::ThreadId;
+use super::UserMessageHistoryRecord;
+use super::UserMessageSource;
+use super::input_queue;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum UserTurnDispatch {
@@ -56,6 +60,46 @@ impl ChatWidget {
                 }
             }
         }
+    }
+
+    pub(super) fn prepare_scoped_prompt(
+        &mut self,
+        prompt: &str,
+        source: UserMessageSource,
+    ) -> Option<AppCommand> {
+        if !self.is_session_configured()
+            || self.is_user_turn_pending_or_running()
+            || self.pending_image_submission.is_some()
+            || self.input_queue.rate_limit_recovery_pending
+            || self.safety_recourse.is_some()
+            || self.submission_settings_pending()
+            || crate::reload::worker::is_activating()
+        {
+            return None;
+        }
+        let thread_id = self.thread_id?;
+        let op = self
+            .submit_user_message_with_dispatch(
+                prompt.into(),
+                UserMessageHistoryRecord::UserMessageText,
+                ShellEscapePolicy::Disallow,
+                source,
+                None,
+                UserTurnDispatch::Prepared,
+            )
+            .1?;
+        // Recovery targets ordinary input on the same thread, not the initiating UI operation.
+        match &mut self.input_queue.turn {
+            input_queue::UserTurnInput::AwaitingStart(
+                input_queue::PendingTurnStart::Submitted(input),
+            )
+            | input_queue::UserTurnInput::Started(input) => {
+                input.source = UserMessageSource::Prompt;
+                input.dispatch = UserTurnDispatch::Thread(thread_id);
+            }
+            _ => {}
+        }
+        Some(op)
     }
 
     pub(super) fn submit_op_with_target(

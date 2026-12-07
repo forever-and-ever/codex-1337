@@ -70,6 +70,25 @@ fn assert_literal_plan_prompt(chat: &ChatWidget, op: Result<Op, TryRecvError>, p
 }
 
 #[tokio::test]
+async fn review_feedback_prepares_one_literal_plan_turn_only_for_its_owner() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5")).await;
+    let owner = ThreadId::new();
+    chat.thread_id = Some(owner);
+    chat.set_feature_enabled(Feature::CollaborationModes, true);
+    let text = "! reconsider this command rather than running it";
+    assert!(chat.prepare_plan_feedback(owner, text).is_err());
+    let mask = collaboration_modes::plan_mask(chat.model_catalog.as_ref()).expect("plan mask");
+    chat.set_collaboration_mask(mask);
+    assert!(chat.prepare_plan_feedback(ThreadId::new(), text).is_err());
+    let op = chat
+        .prepare_plan_feedback(owner, text)
+        .expect("prepared review");
+    assert_literal_plan_prompt(&chat, Ok(op), text.into());
+    // The App dispatches the prepared turn on its verified backend, never a second implicit turn.
+    assert!(ops.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn plan_draft_footer_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.set_token_info(Some(make_token_info(
@@ -87,12 +106,34 @@ async fn plan_draft_footer_snapshot() {
 
 #[tokio::test]
 async fn plan_implementation_popup_snapshot() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
-    chat.on_plan_item_completed("- Step 1\n- Step 2\n".to_string());
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
+    let backend_id = crate::backend_id::BackendId::new();
+    let thread_id = ThreadId::new();
+    Arc::make_mut(&mut chat.model_catalog).backend = Some(backend_id);
+    chat.thread_id = Some(thread_id);
+    chat.transcript.plan_delta_buffer = "- Stale streamed text".into();
+    let markdown = "- Step 1\n- Step 2\n";
+    chat.on_plan_item_completed("plan-1".into(), markdown.into());
     chat.open_plan_implementation_prompt();
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("plan_implementation_popup", popup);
+
+    // The action belongs to the proposal that created it, not to the view's
+    // current thread when the delayed event is selected.
+    chat.thread_id = Some(ThreadId::new());
+    chat.handle_key_event(KeyEvent::from(KeyCode::Char('4')));
+    let event = std::iter::from_fn(|| rx.try_recv().ok())
+        .find(|event| matches!(event, AppEvent::PlanReview(_)));
+    assert_matches!(
+        event,
+        Some(AppEvent::PlanReview(crate::plan_review::Event::Open {
+            backend_id: owner,
+            thread_id: thread,
+            item_id,
+            markdown: source,
+        })) if owner == backend_id && thread == thread_id && item_id == "plan-1" && source == markdown
+    );
 }
 
 #[tokio::test]
@@ -101,7 +142,7 @@ async fn plan_implementation_popup_context_usage_snapshot() {
     chat.set_token_info(Some(make_token_info(
         /*total_tokens*/ 90_000, /*context_window*/ 100_000,
     )));
-    chat.on_plan_item_completed("- Step 1\n- Step 2\n".to_string());
+    chat.on_plan_item_completed("plan-1".into(), "- Step 1\n- Step 2\n".to_string());
     chat.open_plan_implementation_prompt();
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
@@ -135,7 +176,7 @@ async fn plan_implementation_popup_yes_emits_submit_message_event() {
 async fn plan_implementation_popup_clear_context_emits_clear_submit_event() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     let plan_markdown = "- Step 1\n- Step 2\n";
-    chat.on_plan_item_completed(plan_markdown.to_string());
+    chat.on_plan_item_completed("plan-1".into(), plan_markdown.to_string());
     let _ = drain_insert_history(&mut rx);
     chat.open_plan_implementation_prompt();
 
@@ -847,7 +888,7 @@ async fn plan_implementation_popup_shows_once_when_replay_precedes_live_turn_com
 
     chat.on_task_started();
     chat.on_plan_delta("- Step 1\n- Step 2\n".to_string());
-    chat.on_plan_item_completed("- Step 1\n- Step 2\n".to_string());
+    chat.on_plan_item_completed("plan-1".into(), "- Step 1\n- Step 2\n".to_string());
 
     chat.replay_thread_turns(
         vec![AppServerTurn {
@@ -977,7 +1018,7 @@ async fn plan_implementation_popup_shows_after_proposed_plan_output() {
 
     chat.on_task_started();
     chat.on_plan_delta("- Step 1\n- Step 2\n".to_string());
-    chat.on_plan_item_completed("- Step 1\n- Step 2\n".to_string());
+    chat.on_plan_item_completed("plan-1".into(), "- Step 1\n- Step 2\n".to_string());
     chat.on_task_complete(
         /*last_agent_message*/ None, /*completion*/ None, /*from_replay*/ false,
     );
@@ -1000,6 +1041,7 @@ async fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
 
     chat.on_task_started();
     chat.on_plan_item_completed(
+        "plan-1".into(),
         "- Step 1
 - Step 2
 "
@@ -1043,6 +1085,7 @@ async fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
 
     chat.on_task_started();
     chat.on_plan_item_completed(
+        "plan-1".into(),
         "- Initial plan
 "
         .to_string(),
@@ -1064,6 +1107,7 @@ async fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
 
     complete_user_message(&mut chat, "user-1", "Please revise.");
     chat.on_plan_item_completed(
+        "plan-1".into(),
         "- Revised plan
 "
         .to_string(),
@@ -1133,7 +1177,7 @@ async fn plan_completion_restores_status_indicator_after_streaming_plan_output()
     assert_eq!(chat.bottom_pane.status_indicator_visible(), false);
     assert_eq!(chat.bottom_pane.is_task_running(), true);
 
-    chat.on_plan_item_completed("- Step 1\n".to_string());
+    chat.on_plan_item_completed("plan-1".into(), "- Step 1\n".to_string());
 
     assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
     assert_eq!(chat.bottom_pane.is_task_running(), true);
@@ -1185,9 +1229,9 @@ async fn finalizing_plan_before_first_commit_tick_stops_stream_interval() {
                 None,
             );
             assert!(chat.transcript.plan_delta_buffer.is_empty());
-            assert!(chat.transcript.latest_proposed_plan_markdown.is_none());
+            assert!(chat.transcript.latest_proposed_plan.is_none());
         } else {
-            chat.on_plan_item_completed("- Step 1\n".into());
+            chat.on_plan_item_completed("plan-1".into(), "- Step 1\n".into());
         }
         assert!(chat.plan_stream_controller.is_none());
         let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();

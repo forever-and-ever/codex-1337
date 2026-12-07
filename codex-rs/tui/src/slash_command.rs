@@ -49,6 +49,7 @@ pub enum SlashCommand {
     Slow,
     Alarms,
     Plan,
+    PlanReview,
     Voice,
     Goal,
     Agents,
@@ -159,6 +160,7 @@ impl SlashCommand {
             }
             SlashCommand::Daybreak => "turn Daybreak on or off",
             SlashCommand::Plan => "switch to Plan mode",
+            SlashCommand::PlanReview => "annotate a completed plan",
             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
             SlashCommand::Goal => crate::chatwidget::goal_command::GOAL_DESCRIPTION,
             SlashCommand::Agents => "open the agent command center",
@@ -242,6 +244,7 @@ impl SlashCommand {
                 | SlashCommand::Warnings
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
+                | SlashCommand::PlanReview
                 | SlashCommand::Rename
         )
     }
@@ -276,6 +279,7 @@ impl SlashCommand {
                 | SlashCommand::DebugConfig
                 | SlashCommand::Pwd
                 | SlashCommand::Rollout
+                | SlashCommand::PlanReview
                 | SlashCommand::Copy
                 | SlashCommand::Raw
         )
@@ -303,6 +307,7 @@ impl SlashCommand {
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
             SlashCommand::Diff
+            | SlashCommand::PlanReview
             | SlashCommand::Fork
             | SlashCommand::Account
             | SlashCommand::Archive

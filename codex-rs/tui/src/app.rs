@@ -236,6 +236,8 @@ mod jira;
 mod jira_preview;
 mod jira_view;
 pub(crate) mod local_shell;
+mod plan_review;
+pub(crate) mod plan_review_selection;
 pub(crate) use farm::FarmFailure;
 mod file_change_approvals;
 mod history_pagination;
@@ -910,6 +912,16 @@ impl App {
             {
                 tui.frame_requester().schedule_interactive_frame();
             }
+        }
+        if matches!(self.overlay, Some(Overlay::PlanReview(_)))
+            && matches!(
+                &event,
+                TuiEvent::Key(_) | TuiEvent::Mouse(_) | TuiEvent::Paste(_)
+            )
+        {
+            self.handle_backtrack_overlay_event(tui, app_server, event)
+                .await?;
+            return Ok(AppRunControl::Continue);
         }
         self.observe_visit_press(&event);
         if self.handle_jira_input(tui, app_server, &event)? {

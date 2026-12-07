@@ -74,6 +74,7 @@ impl App {
                     | AppEvent::RefreshClaudeQuota { .. }
                     | AppEvent::ClaudeQuotaLoaded { .. }
                     | AppEvent::JiraFinished { .. }
+                    | AppEvent::PlanReview(_)
                     | AppEvent::FarmFinished { .. }
                     | AppEvent::RestoreFarmReceipt { .. }
                     | AppEvent::OpenWarnings
@@ -2995,6 +2996,7 @@ impl App {
             AppEvent::Farm { thread_id, mode, submission } => {
                 self.start_farm(tui, app_server, thread_id, mode, submission).await;
             }
+            AppEvent::PlanReview(review) => self.handle_plan_review(tui, app_server, review).await?,
             AppEvent::OpenJira => self.open_jira(tui, app_server),
             AppEvent::JiraFinished { token, result } => self.finish_jira(tui, app_server, token, result).await,
             AppEvent::FarmFinished { request_id, result } => {

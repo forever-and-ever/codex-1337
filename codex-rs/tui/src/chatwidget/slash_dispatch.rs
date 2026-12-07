@@ -457,6 +457,7 @@ impl ChatWidget {
             SlashCommand::Plan => {
                 self.apply_plan_slash_command();
             }
+            SlashCommand::PlanReview => self.request_plan_review(),
             SlashCommand::Goal => {
                 if !self.config.features.enabled(Feature::Goals) {
                     return;
@@ -1375,6 +1376,7 @@ impl ChatWidget {
             | SlashCommand::Account
             | SlashCommand::Presets
             | SlashCommand::Plan
+            | SlashCommand::PlanReview
             | SlashCommand::Alarms
             | SlashCommand::Goal
             | SlashCommand::Side

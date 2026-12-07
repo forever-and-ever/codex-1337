@@ -397,7 +397,7 @@ impl ChatWidget {
                     from_replay,
                 );
             }
-            ThreadItemPayload::Plan { text, .. } => self.on_plan_item_completed(text),
+            ThreadItemPayload::Plan { id, text } => self.on_plan_item_completed(id, text),
             item @ ThreadItemPayload::Thought { .. } => {
                 // Reasoning has no live row; its disclosure owns formatting, not insertion probes.
                 self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(

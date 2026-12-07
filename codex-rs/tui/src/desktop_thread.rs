@@ -75,6 +75,11 @@ impl DesktopRoute {
         }
     }
 
+    /// Persistent client-side namespace for state bound to this logical backend.
+    pub(crate) fn backend_namespace(&self) -> String {
+        format!("{:x}", sha2::digest::Output::<Sha256>::from(self.namespace))
+    }
+
     fn thread_key(&self, thread: ThreadId) -> [u8; 32] {
         Sha256::new()
             .chain_update(self.namespace)

@@ -93,6 +93,7 @@ impl ChatWidget {
         let previous_thread_id = self.thread_id;
         if previous_thread_id != Some(session.thread_id) {
             self.dismiss_stale_model_picker();
+            self.transcript.latest_proposed_plan = None;
         }
         let cwd_changed = self.current_cwd != session.cwd;
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
