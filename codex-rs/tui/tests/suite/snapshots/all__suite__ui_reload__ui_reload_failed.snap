@@ -5,3 +5,9 @@ expression: recovery_screen
 ---
 UI reload failed. Drafts are retained.
 R: retry update   B: previous UI   Ctrl+C: exit
+
+Did not become ready before the reload deadline
+  UI: <codex binary>
+
+Did not become ready before the reload deadline
+  UI: <codex binary>
