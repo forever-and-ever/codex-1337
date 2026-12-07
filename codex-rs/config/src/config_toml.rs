@@ -559,6 +559,13 @@ pub struct ConfigToml {
     /// User-level skill config entries keyed by SKILL.md path.
     pub skills: Option<SkillsConfig>,
 
+    /// MCP tool gates from trusted config layers. Project and session settings are rejected.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tool_gates::ToolGates::is_empty"
+    )]
+    pub tool_gates: crate::tool_gates::ToolGates,
+
     /// Lifecycle hooks configured inline in TOML plus user-level overrides.
     pub hooks: Option<HooksToml>,
 

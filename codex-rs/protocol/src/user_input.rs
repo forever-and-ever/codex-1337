@@ -66,6 +66,10 @@ pub struct TextElement {
     pub byte_range: ByteRange,
     /// Optional human-readable placeholder for the element, displayed in the UI.
     placeholder: Option<String>,
+    /// Literal input context, such as pasted bytes, not an atomic placeholder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    verbatim: bool,
 }
 
 impl TextElement {
@@ -73,14 +77,25 @@ impl TextElement {
         Self {
             byte_range,
             placeholder,
+            verbatim: false,
         }
+    }
+
+    pub fn verbatim(byte_range: ByteRange) -> Self {
+        Self {
+            byte_range,
+            placeholder: None,
+            verbatim: true,
+        }
+    }
+
+    pub fn is_verbatim(&self) -> bool {
+        self.verbatim
     }
 
     /// Returns a copy of this element with a remapped byte range.
     ///
-    /// The placeholder is preserved as-is; callers must ensure the new range
-    /// still refers to the same logical element (and same placeholder)
-    /// within the new text.
+    /// The element's kind and placeholder are preserved.
     pub fn map_range<F>(&self, map: F) -> Self
     where
         F: FnOnce(ByteRange) -> ByteRange,
@@ -88,6 +103,7 @@ impl TextElement {
         Self {
             byte_range: map(self.byte_range),
             placeholder: self.placeholder.clone(),
+            verbatim: self.verbatim,
         }
     }
 
@@ -106,6 +122,9 @@ impl TextElement {
     }
 
     pub fn placeholder<'a>(&'a self, text: &'a str) -> Option<&'a str> {
+        if self.verbatim {
+            return None;
+        }
         self.placeholder
             .as_deref()
             .or_else(|| text.get(self.byte_range.start..self.byte_range.end))

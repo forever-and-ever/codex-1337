@@ -32,6 +32,8 @@ pub(crate) use interjection::Interjection;
 /// Host capture metadata belonging to one input, including steers within another turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserInputMetadata {
+    #[serde(skip)]
+    pub(crate) direct_user_submission: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) starts_direct_user_turn: bool,
 
@@ -367,10 +369,12 @@ impl InputQueue {
         active_turn: &Mutex<Option<ActiveTurn>>,
         client_id: &str,
         content: Vec<ResolvedUserInput>,
+        direct_user_submission: bool,
     ) -> PendingSteerMutationOutcome {
         self.mutate_pending_steer(active_turn, |pending_input| {
             let Some(TurnInput::UserInput {
                 content: pending_content,
+                metadata,
                 ..
             }) = pending_input
                 .items
@@ -389,6 +393,7 @@ impl InputQueue {
                 return false;
             };
             *pending_content = content;
+            metadata.direct_user_submission = direct_user_submission;
             true
         })
         .await

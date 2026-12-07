@@ -44,6 +44,15 @@ pub async fn conversation_history_tools(
     let mut tools = Vec::new();
     for name in ["search_messages", "read_messages"] {
         let raw_name = format!("user_message.{name}");
+        if !crate::mcp_tool_exposure::gates::allows_host_method(
+            &parent.session,
+            CODEX_APPS_MCP_SERVER_NAME,
+            &raw_name,
+        )
+        .await
+        {
+            continue;
+        }
         let Some(prepared) = binding.prepare_call(
             &McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
             &raw_name,
@@ -121,8 +130,14 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
         Box::pin(async move {
             let result: anyhow::Result<Box<dyn ToolOutput>> = async {
                 let parent = self.parent.upgrade().context("Parent thread has stopped")?;
-                let binding = history_binding(&parent).await?;
                 let raw_name = format!("user_message.{}", self.function.name);
+                crate::mcp_tool_exposure::gates::require_host_method(
+                    &parent,
+                    CODEX_APPS_MCP_SERVER_NAME,
+                    &raw_name,
+                )
+                .await?;
+                let binding = history_binding(&parent).await?;
                 let prepared = binding
                     .prepare_call(
                         &McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),

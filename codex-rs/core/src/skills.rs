@@ -1,3 +1,5 @@
+pub(crate) mod tool_gate_invocation;
+
 use crate::config::Config;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::session::session::Session;

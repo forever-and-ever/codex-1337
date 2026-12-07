@@ -4096,6 +4096,19 @@ async fn interrupted_fork_snapshot_does_not_synthesize_turn_id_for_legacy_histor
     config.codex_home = temp_dir.path().join("codex-home").abs();
     config.cwd = config.codex_home.abs();
     std::fs::create_dir_all(&config.codex_home).expect("create codex home");
+    config.tool_gates = serde_json::from_value(serde_json::json!([
+        {
+            "server": "depot",
+            "method_prefix": "shopping.",
+            "any_explicit_skill": ["shopping"]
+        },
+        {
+            "server": "depot",
+            "method_prefix": "papers.",
+            "any_explicit_skill": ["papers"]
+        }
+    ]))
+    .expect("configure gates");
 
     let auth_manager =
         AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
@@ -4152,6 +4165,117 @@ async fn interrupted_fork_snapshot_does_not_synthesize_turn_id_for_legacy_histor
         )
         .await
         .expect("fork interrupted snapshot");
+    let shopping = std::collections::BTreeSet::from(["shopping".to_owned()]);
+    assert_eq!(
+        forked
+            .thread
+            .session
+            .tool_gate_skills()
+            .await
+            .expect("read fork grants"),
+        std::collections::BTreeSet::new(),
+    );
+    source
+        .thread
+        .session
+        .activate_tool_gate_skills(&shopping)
+        .await
+        .expect("activate parent tool gate");
+    assert_eq!(
+        forked
+            .thread
+            .session
+            .tool_gate_skills()
+            .await
+            .expect("read updated fork grants"),
+        shopping,
+    );
+
+    let earlier = manager
+        .fork_thread_from_store_history(
+            ForkSnapshot::TruncateBeforeNthUserMessage(0),
+            StartThreadOptions::new(config.clone()),
+            source_history.clone(),
+            Some(source.thread_id),
+        )
+        .await
+        .expect("fork before the opening message");
+    assert_eq!(
+        earlier
+            .thread
+            .session
+            .tool_gate_skills()
+            .await
+            .expect("read earlier fork grants"),
+        shopping,
+    );
+    let imported = manager
+        .fork_thread_from_history(
+            ForkSnapshot::Interrupted,
+            StartThreadOptions::new(config.clone()),
+            source_history.clone(),
+        )
+        .await
+        .expect("copy history without a verified source");
+    assert_eq!(
+        imported
+            .thread
+            .session
+            .tool_gate_skills()
+            .await
+            .expect("read copied thread grants"),
+        std::collections::BTreeSet::new(),
+    );
+
+    let mut ephemeral_config = config;
+    ephemeral_config.ephemeral = true;
+    let ephemeral = manager
+        .fork_thread_from_store_history(
+            ForkSnapshot::TruncateBeforeNthUserMessage(0),
+            StartThreadOptions::new(ephemeral_config),
+            source_history,
+            Some(source.thread_id),
+        )
+        .await
+        .expect("create an ephemeral fork");
+    let papers = std::collections::BTreeSet::from(["papers".to_owned()]);
+    source
+        .thread
+        .session
+        .activate_tool_gate_skills(&papers)
+        .await
+        .expect("activate a grant after creating the ephemeral fork");
+    source
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shut down source");
+    let _ = manager.remove_thread(&source.thread_id).await;
+    state_db
+        .as_ref()
+        .expect("local state")
+        .delete_thread(source.thread_id)
+        .await
+        .expect("delete durable source");
+    assert_eq!(
+        ephemeral
+            .thread
+            .session
+            .tool_gate_skills()
+            .await
+            .expect("read ephemeral grants"),
+        shopping
+            .union(&papers)
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>(),
+    );
+    ephemeral
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shut down the ephemeral fork");
+    assert!(ephemeral.thread.session.ephemeral_tool_gates().is_none());
+
     let forked_path = forked
         .thread
         .rollout_path()

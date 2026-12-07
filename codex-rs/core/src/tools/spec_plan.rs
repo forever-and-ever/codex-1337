@@ -123,7 +123,7 @@ struct CoreToolPlanContext<'a> {
 
 #[instrument(level = "trace", skip_all)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_tool_router(
+pub(crate) async fn build_tool_router(
     session: &Session,
     turn_context: &TurnContext,
     model_info: &ModelInfo,
@@ -157,9 +157,13 @@ pub(crate) fn build_tool_router(
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
     add_core_tool_sources(&context, &mut registry);
 
+    let gate_snapshot =
+        crate::mcp_tool_exposure::gates::StepToolGates::capture(session, turn_context, step_store)
+            .await;
     let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
         mcp,
         &turn_context.config,
+        gate_snapshot.as_ref(),
         apps_enabled,
         &mcp.config().mcp_server_catalog,
         model_info.supports_search_tool,
@@ -193,6 +197,7 @@ pub(crate) fn build_tool_router(
         hosted_specs,
         &session.services.tool_search_handler_cache,
     )
+    .map(|router| router.with_mcp_gate_snapshot(gate_snapshot))
 }
 
 /// Use the effective mode because the model can override the thread's configured mode.

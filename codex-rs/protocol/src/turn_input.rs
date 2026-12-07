@@ -114,6 +114,8 @@ impl From<ResponseItem> for InjectedResponseItem {
 #[derive(Clone, Debug)]
 pub struct TurnInputRequest<I = UserInput> {
     pub input: TurnInput<I>,
+    /// Set only at a host-owned submission boundary; never interpreted from input data.
+    pub direct_user_submission: bool,
     /// Optional host-assigned UUID for the Responses message created from [`TurnInput::UserInput`].
     /// Ignored for all other inputs, including raw user-role Responses items.
     pub user_item_uuid: Option<uuid::Uuid>,
@@ -180,6 +182,7 @@ impl<I> TurnInputRequest<I> {
     pub fn new(input: TurnInput<I>) -> Self {
         Self {
             input,
+            direct_user_submission: false,
             user_item_uuid: None,
             user_input_extension_data: BTreeMap::new(),
             thread_settings: ThreadSettingsOverrides::default(),
@@ -196,6 +199,11 @@ impl<I> TurnInputRequest<I> {
             content,
             client_id: None,
         })
+    }
+
+    pub fn from_direct_user(mut self, direct: bool) -> Self {
+        self.direct_user_submission = direct;
+        self
     }
 
     /// Persistent thread settings applied when Core accepts this input.

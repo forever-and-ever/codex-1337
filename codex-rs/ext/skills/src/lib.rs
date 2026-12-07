@@ -29,6 +29,7 @@ mod sources;
 mod state;
 mod step_state;
 mod telemetry;
+mod tool_gate_trust;
 mod tools;
 mod warnings;
 mod world_state_catalogs;
@@ -56,6 +57,9 @@ pub use sources::SkillProviderSource;
 pub use sources::SkillProviders;
 pub use state::SkillsThreadState;
 pub use telemetry::record_plugin_turn_usage;
+pub use tool_gate_trust::TrustedToolGateSkill;
+pub use tool_gate_trust::retain_trusted_tool_gate_skills;
+pub use tool_gate_trust::trusted_tool_gate_skill;
 
 /// Selected environments whose discovery can use a turn-scoped filesystem grant.
 pub struct TurnSkillFilesystemGrants {

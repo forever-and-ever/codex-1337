@@ -66,6 +66,9 @@ pub mod thread_rewind;
 mod thread_section_order;
 mod thread_sections;
 mod threads;
+mod tool_gate_skills;
+
+pub use tool_gate_skills::ToolGateSkillReceipt;
 
 pub use alarms::AlarmTrigger;
 pub use alarms::ThreadAlarm;

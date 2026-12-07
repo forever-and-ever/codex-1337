@@ -1153,6 +1153,8 @@ impl Session {
         let prevent_root_enrollment = thread_extension_init
             .remove::<crate::agent::helper_daybreak::PreventRootEnrollment>()
             .is_some();
+        let tool_gate_parent =
+            thread_extension_init.remove::<super::tool_gate_state::ToolGateParent>();
         let mcp_thread_init = thread_extension_init.clone();
         let thread_extension_data = codex_extension_api::ExtensionData::new_with_init(
             thread_id.to_string(),
@@ -1957,6 +1959,9 @@ impl Session {
                 // published after SessionConfigured so MCP events follow it.
                 mcp_runtime,
                 mcp_handler_cache: Default::default(),
+                live_tool_gates: crate::mcp_tool_exposure::gates::LiveToolGates::new(
+                    &session_configuration.original_config_do_not_use,
+                ),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
                 ),
@@ -2192,7 +2197,13 @@ impl Session {
             } else {
                 (super::startup_prewarm::PrewarmInput::Base, None)
             };
-            sess.schedule_startup_prewarm(input).await;
+            let deferred_tool_gate_prewarm = if let Some(parent) = tool_gate_parent {
+                Some((parent, input))
+            } else {
+                Box::pin(sess.initialize_tool_gate_lineage(/*parent*/ None, &config.tool_gates)).await?;
+                sess.schedule_startup_prewarm(input).await;
+                None
+            };
             let session_start_source = match &initial_history {
                 InitialHistory::Forked(_) if forked_from_id.is_some() => {
                     codex_hooks::SessionStartSource::Fork
@@ -2209,6 +2220,10 @@ impl Session {
             // record_initial_history can emit events. We record only after the SessionConfiguredEvent is emitted.
             Box::pin(sess.record_initial_history(initial_history)).await;
             Box::pin(sess.record_inherited_items(inherited_items)).await?;
+            if let Some((parent, input)) = deferred_tool_gate_prewarm {
+                Box::pin(sess.initialize_tool_gate_lineage(Some(&parent), &config.tool_gates)).await?;
+                sess.schedule_startup_prewarm(input).await;
+            }
             if sess.services.auth_manager.is_account_scoped()
                 && matches!(&session_start_source, codex_hooks::SessionStartSource::Resume) {
                 sess.try_ensure_rollout_materialized(PersistContext::Standard).await?;

@@ -731,7 +731,7 @@ impl App {
                 Ok(true)
             }
             AppCommand::UserTurn {
-                turn_trigger: _,
+                turn_trigger,
                 client_user_message_id,
                 items,
                 pending_steer_replacement: _,
@@ -819,7 +819,7 @@ impl App {
                     explicit_profile
                         .and_then(RuntimePermissionProfileOverride::turn_permission_profile),
                 );
-                let params = crate::app_server_session::turn_start_params(
+                let mut params = crate::app_server_session::turn_start_params(
                     thread_id,
                     client_user_message_id.clone(),
                     items.to_vec(),
@@ -836,6 +836,7 @@ impl App {
                     final_output_json_schema.clone(),
                     cyber_access_program.map(Into::into),
                 )?;
+                params.turn_trigger = Some((*turn_trigger).to_string());
                 self.enqueue_user_turn(app_server, thread_id, op.clone(), params)
                     .await?;
                 Ok(true)

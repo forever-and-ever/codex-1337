@@ -789,6 +789,7 @@ impl ConfigLayerStack {
         for layer in self.layers_low_to_high() {
             merge_toml_values(&mut merged, &layer.config);
         }
+        crate::tool_gates::compose(&mut merged, self.layers_low_to_high());
         if let Some(requirements) = &self.model_provider_requirements {
             crate::model_provider_requirements::apply(&mut merged, requirements);
         }
@@ -894,6 +895,7 @@ pub(crate) fn validate_enabled_config_layers<'a>(
     layers: impl IntoIterator<Item = &'a ConfigLayerEntry>,
 ) -> std::io::Result<()> {
     for layer in layers.into_iter().filter(|layer| !layer.is_disabled()) {
+        crate::tool_gates::validate_layer(layer)?;
         validate_shell_environment_policy_filter_config(&layer.config).map_err(|error| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

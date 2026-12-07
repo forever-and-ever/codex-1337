@@ -182,8 +182,8 @@ impl ChatWidget {
             detail: None,
         }));
         input.push(UserInput::Text {
+            text_elements: app_server_text_elements(&text, &elements),
             text,
-            text_elements: app_server_text_elements(&elements),
         });
         for binding in bindings {
             let skill_path = binding

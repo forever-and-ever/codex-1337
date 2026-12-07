@@ -21,6 +21,9 @@ use std::collections::HashMap;
 use super::super::rmcp_client::remote_aware_environment_id;
 use super::super::rmcp_client::remote_aware_stdio_server_bin;
 
+#[path = "scenarios_skill_tool_gates.rs"]
+mod skill_tool_gates;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changed_sections_and_entries_append_without_repeating_the_catalog() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -277,7 +280,10 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog() -> 
                     "compaction changed the semantic retained prefix",
                 );
                 let appended = &input[previous.len()..];
-                (appended, core_test_support::nested_tools::fragments(appended))
+                (
+                    appended,
+                    core_test_support::nested_tools::fragments(appended),
+                )
             }
             13 => (
                 input.as_slice(),
@@ -290,7 +296,10 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog() -> 
                     "retained context changed at request {index}"
                 );
                 let appended = &input[previous.len()..];
-                (appended, core_test_support::nested_tools::fragments(appended))
+                (
+                    appended,
+                    core_test_support::nested_tools::fragments(appended),
+                )
             }
         };
         declarations.push(
@@ -332,12 +341,18 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog() -> 
         panic!("re-enabling amends the roster once: {:?}", amendments[9])
     };
     assert!(reenabled.starts_with(&format!("<nested_tools>\nAdded or changed:\n{cwd}: ")));
-    for entry in [echo, "- tools.list_mcp_resources: ", "- tools.read_mcp_resource: "] {
+    for entry in [
+        echo,
+        "- tools.list_mcp_resources: ",
+        "- tools.read_mcp_resource: ",
+    ] {
         assert!(reenabled.contains(entry), "re-enabling omitted {entry}");
     }
     assert_eq!(
         amendments[10],
-        [format!("<nested_tools>\nAdded or changed:\n{revised}\n</nested_tools>")]
+        [format!(
+            "<nested_tools>\nAdded or changed:\n{revised}\n</nested_tools>"
+        )]
     );
     // Namespace guidance, eager/deferred movement, an unchanged catalogue, frozen exec
     // sections and compaction leave the roster alone.

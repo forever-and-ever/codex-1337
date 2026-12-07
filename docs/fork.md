@@ -529,6 +529,28 @@ server response or blocked on terminal output, provided its own OS thread can
 run. It is not a crash debugger: SIGSTOP, death, process-wide corruption, severe
 resource exhaustion and total CPU starvation can prevent a reply.
 
+## Skill-gated MCP tools
+
+A fresh conversation normally receives every otherwise-enabled MCP method. To keep a specialist family out of unrelated conversations, put a gate in operator configuration (for example, the backend's `$CODEX_HOME/config.toml`):
+
+```toml
+[[tool_gates]]
+server = "depot"
+method_prefix = "shopping."
+any_explicit_skill = ["shopping", "find-best-seller"]
+
+[[tool_gates]]
+server = "depot"
+method_prefix = "papers."
+any_explicit_skill = ["papers"]
+```
+
+Use the MCP server's **raw method name**, before provider or JavaScript aliasing. Use `method` for one exact name or `method_prefix` ending in a dot for a family. Rules accumulate across trusted layers and must not overlap. A project or session layer that sets `tool_gates`, even to an empty array, is rejected. An empty policy leaves existing tool exposure unchanged.
+
+Pick the skill or mention it as unquoted prose in your prompt (for example, “please use $papers for this comparison”). A matching skill must be enabled, explicitly invoked, and installed at `$CODEX_HOME/skills/<name>/SKILL.md` with `policy.allow_implicit_invocation: false` in `agents/openai.yaml`. Code examples, marked pastes and messages from other agents cannot activate it. Plain text from a client without paste markers is indistinguishable from typing. The automatic ad-fontes skill still manages local reference corpora; it does not open the papers tools.
+
+The grant flows **downward** to existing and future subagents, farms and ordinary forks, never upward or sideways. Rewinding before the invocation does not remove it. Starting an unrelated thread starts clean. The server does not reconstruct grants or parentage from copied transcript text. Ephemeral threads keep grants in memory; the owning backend preserves them when it deletes a durable parent, but an independent process deleting that parent cannot notify an in-memory child. The grant controls which MCP methods the harness exposes and executes; it does not override ordinary tool disables, approval rules or sandboxing.
+
 ## Provider data
 
 OpenAI, Anthropic and OpenRouter are equally trusted with conversation data. A

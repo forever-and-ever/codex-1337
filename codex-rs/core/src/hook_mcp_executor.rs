@@ -50,12 +50,15 @@ impl HookMcpExecutor for CoreHookMcpExecutor {
                         host_apps || call.expected_app_connector_id.is_none(),
                         "an App connector requires the host Apps registration"
                     );
+                    let session = self
+                        .session
+                        .get()
+                        .and_then(Weak::upgrade)
+                        .context("MCP hook session is unavailable")?;
+                    crate::mcp_tool_exposure::gates::require_host_method(
+                        &session, &call.server, &call.tool,
+                    ).await?;
                     if host_apps {
-                        let session = self
-                            .session
-                            .get()
-                            .and_then(Weak::upgrade)
-                            .context("App hook session is unavailable")?;
                         loop {
                             // Invalidation happens before asynchronous publication. Capture first
                             // so refresh cannot pair new authority with an old runtime.

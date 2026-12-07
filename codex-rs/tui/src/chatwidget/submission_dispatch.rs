@@ -10,6 +10,8 @@ use super::ThreadId;
 use super::UserMessageHistoryRecord;
 use super::UserMessageSource;
 use super::input_queue;
+use crate::chatwidget::UserMessage;
+use codex_protocol::user_input::TextElement;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum UserTurnDispatch {
@@ -78,9 +80,15 @@ impl ChatWidget {
             return None;
         }
         let thread_id = self.thread_id?;
+        let mut message = UserMessage::from(prompt);
+        if prompt.contains('$') {
+            message
+                .text_elements
+                .push(TextElement::verbatim((0..prompt.len()).into()));
+        }
         let op = self
             .submit_user_message_with_dispatch(
-                prompt.into(),
+                message,
                 UserMessageHistoryRecord::UserMessageText,
                 ShellEscapePolicy::Disallow,
                 source,

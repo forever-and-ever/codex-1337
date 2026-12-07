@@ -12,6 +12,11 @@ use crate::bottom_pane::paste_burst::FlushResult;
 use crate::bottom_pane::textarea::EditTarget;
 use crate::clipboard_paste::snapshot;
 
+enum TextOrigin {
+    Typed,
+    Pasted,
+}
+
 impl ChatComposer {
     pub(in crate::bottom_pane) fn set_image_paste_home(&mut self, home: PathBuf) {
         self.image_paste_home = Some(home);
@@ -35,6 +40,7 @@ impl ChatComposer {
             self.draft.textarea.edit_target(),
             text,
             ShellPrefixHandling::Interpret,
+            TextOrigin::Typed,
         );
     }
 
@@ -43,6 +49,7 @@ impl ChatComposer {
         target: EditTarget,
         text: &str,
         shell_prefix: ShellPrefixHandling,
+        origin: TextOrigin,
     ) {
         self.draft.skill_completion_space = None;
         if !text.is_empty() && self.sparkle.draft.get() == sparkle::SparkleDraft::Untouched {
@@ -55,7 +62,10 @@ impl ChatComposer {
         let inserts_shell_prefix = matches!(shell_prefix, ShellPrefixHandling::Interpret)
             && target.start() == 0
             && text.starts_with('!');
-        self.draft.textarea.insert_str_at_target(target, text);
+        match origin {
+            TextOrigin::Typed => self.draft.textarea.insert_str_at_target(target, text),
+            TextOrigin::Pasted => self.draft.textarea.insert_paste_at_target(target, text),
+        }
         if let Some(elements_before) = elements_before {
             self.reconcile_deleted_elements(elements_before);
         }
@@ -99,7 +109,10 @@ impl ChatComposer {
                     textarea.insert_str_at(snapshot.cursor, &ch.to_string());
                 }
             }
-            FlushResult::Paste(pasted) => textarea.insert_str_at(snapshot.cursor, &pasted),
+            FlushResult::Paste(pasted) => {
+                textarea.set_cursor(snapshot.cursor);
+                textarea.insert_paste_at_target(textarea.edit_target(), &pasted);
+            }
             FlushResult::None => {}
         }
         snapshot.text = textarea.text().to_owned();
@@ -296,7 +309,7 @@ impl ChatComposer {
             self.draft.textarea.insert_str_at(cursor, " ");
             self.show_footer_flash(Line::from("Copying image…"), Duration::from_secs(2));
         } else {
-            self.insert_str_at_target(target, &pasted, shell_prefix);
+            self.insert_str_at_target(target, &pasted, shell_prefix, TextOrigin::Pasted);
         }
         if is_blockquote {
             let textarea = &mut self.draft.textarea;

@@ -82,6 +82,7 @@ impl ThreadManager {
         prepared: PreparedFork,
         inherited_history_visibility: InheritedHistoryVisibility,
     ) -> CodexResult<NewThread> {
+        let tool_gate_source = Some(prepared.source_thread_id);
         let history = InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
             conversation_id: prepared.source_thread_id,
@@ -99,6 +100,7 @@ impl ThreadManager {
                 snapshot,
                 initial_history: history,
                 persistence: fork_persistence,
+                tool_gate_source,
             },
         ))
         .await;

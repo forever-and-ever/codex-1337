@@ -767,6 +767,14 @@ pub(crate) async fn record_pending_input(
             client_id,
             metadata,
         } => {
+            if metadata.direct_user_submission
+                && matches!(
+                    persist_context,
+                    PersistContext::TurnStart | PersistContext::SteeredUserInput
+                )
+            {
+                crate::skills::tool_gate_invocation::activate(sess, turn_context, &content).await;
+            }
             sess.record_user_prompt_and_emit_turn_item(
                 turn_context.as_ref(),
                 model_info,

@@ -8835,6 +8835,10 @@
             "string",
             "null"
           ]
+        },
+        "verbatim": {
+          "description": "Literal input context, such as pasted bytes, not an atomic placeholder.",
+          "type": "boolean"
         }
       },
       "required": [

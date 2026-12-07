@@ -102,6 +102,7 @@ fn runtimes_by_name_with_catalog(
     append_mcp_tools(
         tools,
         config,
+        /*gates*/ None,
         apps_enabled,
         mcp_server_catalog,
         search_tool_enabled,
@@ -259,6 +260,7 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let allowed = append_mcp_tools(
         &tools,
         &config,
+        /*gates*/ None,
         /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ false,
@@ -276,6 +278,7 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let disabled = append_mcp_tools(
         &tools,
         &config,
+        /*gates*/ None,
         /*apps_enabled*/ false,
         &catalog,
         /*search_tool_enabled*/ false,
@@ -287,6 +290,7 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let restricted = append_mcp_tools(
         &tools,
         &restricted_config,
+        /*gates*/ None,
         /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ false,
@@ -298,6 +302,7 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let restored = append_mcp_tools(
         &tools,
         &config,
+        /*gates*/ None,
         /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ true,
@@ -443,6 +448,7 @@ async fn app_tool_registration_uses_trusted_catalog_metadata_and_preserves_sourc
     append_mcp_tools(
         &mcp_tools,
         &config,
+        /*gates*/ None,
         /*apps_enabled*/ true,
         &ResolvedMcpCatalog::default(),
         /*search_tool_enabled*/ false,

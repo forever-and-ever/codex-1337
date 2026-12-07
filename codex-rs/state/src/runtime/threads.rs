@@ -1283,6 +1283,8 @@ ON CONFLICT(id) DO UPDATE SET
         }
 
         let mut tx = self.pool.begin_immediate().await?;
+        self.preserve_tool_gate_receipts_before_deletion(&mut tx, thread_ids)
+            .await?;
         for thread_id_string in &thread_id_strings {
             sqlx::query("DELETE FROM thread_dynamic_tools WHERE thread_id = ?")
                 .bind(thread_id_string)

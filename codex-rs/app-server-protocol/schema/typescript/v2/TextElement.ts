@@ -11,4 +11,8 @@ byteRange: ByteRange,
 /**
  * Optional human-readable placeholder for the element, displayed in the UI.
  */
-placeholder: string | null, };
+placeholder: string | null,
+/**
+ * Literal input context, such as pasted bytes, not an atomic placeholder.
+ */
+verbatim?: boolean, };

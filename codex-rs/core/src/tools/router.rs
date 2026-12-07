@@ -41,6 +41,7 @@ use crate::tools::context::AgentMessageEncoding;
 pub use crate::tools::context::ToolCallSource;
 
 mod mcp_declarations;
+mod mcp_gate_snapshot;
 mod nested_tools;
 
 const EXPOSURE_DIRECT: &str = "direct";
@@ -149,6 +150,7 @@ pub struct ToolRouter {
     tool_namespaces_info: Option<TurnToolNamespacesInfo>,
     can_manage_children: bool,
     nested_tools: Arc<[codex_code_mode::RosterEntry]>,
+    mcp_gate_snapshot: Option<crate::mcp_tool_exposure::gates::StepToolGates>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +202,7 @@ impl ToolRouter {
             tool_namespaces_info,
             can_manage_children: false,
             nested_tools: Arc::default(),
+            mcp_gate_snapshot: None,
         };
         router.can_manage_children = !child_management_tools.is_empty()
             && child_management_tools

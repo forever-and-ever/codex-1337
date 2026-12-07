@@ -392,7 +392,11 @@ impl TurnRequestProcessor {
             .collect();
         let replaced = pending_steer_mutation_applied(
             thread
-                .replace_pending_steer(&params.client_user_message_id, content)
+                .replace_pending_steer(
+                    &params.client_user_message_id,
+                    content,
+                    /*direct_user_submission*/ true,
+                )
                 .await
                 .map_err(|error| {
                     internal_error(format!("failed to replace pending steer: {error}"))
@@ -798,7 +802,14 @@ impl TurnRequestProcessor {
             )
             .await?;
 
+        let direct_user_submission = params.parent_turn_id.is_none()
+            && params.root_turn_id.is_none()
+            && matches!(
+                params.turn_trigger.as_deref(),
+                None | Some("user" | "composer" | "exec")
+            );
         let request = TurnInputRequest::new(input)
+            .from_direct_user(direct_user_submission)
             .with_thread_settings(thread_settings)
             .on_start(TurnStartOptions {
                 turn_trigger: params.turn_trigger,
@@ -1313,6 +1324,7 @@ impl TurnRequestProcessor {
                     content: mapped_items,
                     client_id: params.client_user_message_id,
                 })
+                .from_direct_user(true)
                 .with_additional_context(additional_context)
                 .with_responses_metadata(params.responsesapi_client_metadata)
                 .with_responses_metadata_patch(params.responsesapi_client_metadata_patch),

@@ -6027,6 +6027,12 @@ class TextElement(BaseModel):
             description="Optional human-readable placeholder for the element, displayed in the UI."
         ),
     ] = None
+    verbatim: Annotated[
+        bool | None,
+        Field(
+            description="Literal input context, such as pasted bytes, not an atomic placeholder."
+        ),
+    ] = None
 
 
 class TextPosition(BaseModel):

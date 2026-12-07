@@ -465,6 +465,10 @@ pub struct TextElement {
     pub byte_range: ByteRange,
     /// Optional human-readable placeholder for the element, displayed in the UI.
     placeholder: Option<String>,
+    /// Literal input context, such as pasted bytes, not an atomic placeholder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    verbatim: bool,
 }
 
 impl TextElement {
@@ -472,6 +476,7 @@ impl TextElement {
         Self {
             byte_range,
             placeholder,
+            verbatim: false,
         }
     }
 
@@ -486,16 +491,21 @@ impl TextElement {
 
 impl From<CoreTextElement> for TextElement {
     fn from(value: CoreTextElement) -> Self {
-        Self::new(
-            value.byte_range.into(),
-            value._placeholder_for_conversion_only().map(str::to_string),
-        )
+        Self {
+            byte_range: value.byte_range.into(),
+            placeholder: value._placeholder_for_conversion_only().map(str::to_string),
+            verbatim: value.is_verbatim(),
+        }
     }
 }
 
 impl From<TextElement> for CoreTextElement {
     fn from(value: TextElement) -> Self {
-        Self::new(value.byte_range.into(), value.placeholder)
+        if value.verbatim {
+            Self::verbatim(value.byte_range.into())
+        } else {
+            Self::new(value.byte_range.into(), value.placeholder)
+        }
     }
 }
 

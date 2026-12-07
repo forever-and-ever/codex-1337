@@ -280,6 +280,7 @@ pub(crate) async fn resolve_client_turn_input(
     };
     Ok(TurnInputRequest {
         input,
+        direct_user_submission: request.direct_user_submission,
         user_item_uuid: request.user_item_uuid,
         user_input_extension_data: request.user_input_extension_data,
         thread_settings: request.thread_settings,
@@ -816,12 +817,18 @@ impl CodexThread {
         &self,
         client_id: &str,
         content: Vec<codex_protocol::user_input::UserInput>,
+        direct_user_submission: bool,
     ) -> CodexResult<PendingSteerMutationOutcome> {
         let content = resolve_client_inputs(content).await?;
         Ok(self
             .session
             .input_queue
-            .replace_pending_steer(&self.session.active_turn, client_id, content)
+            .replace_pending_steer(
+                &self.session.active_turn,
+                client_id,
+                content,
+                direct_user_submission,
+            )
             .await)
     }
 
@@ -1843,6 +1850,7 @@ impl CodexThread {
         arguments: Option<serde_json::Value>,
         meta: Option<serde_json::Value>,
     ) -> anyhow::Result<CallToolResult> {
+        crate::mcp_tool_exposure::gates::require_host_method(&self.session, server, tool).await?;
         self.session.refresh_mcp_if_dirty().await;
         self.session
             .services

@@ -363,7 +363,7 @@ pub(crate) async fn run_turn(
     required_servers.dedup();
 
     // run_turn owns the step used to seed context and make the first sampling request.
-    let first_step_context = match sess
+    let mut first_step_context = match sess
         .capture_step_context_with_required_mcp_servers(
             Arc::clone(&turn_context),
             &cancellation_token,
@@ -494,6 +494,21 @@ pub(crate) async fn run_turn(
     .await?
     {
         return Ok(None);
+    }
+
+    // An accepted input may grant tools that were absent from the pre-hook step.
+    if crate::mcp_tool_exposure::gates::changed_since_capture(&sess, &first_step_context).await {
+        first_step_context = sess
+            .capture_step_context_with_required_mcp_servers(
+                Arc::clone(&turn_context),
+                &cancellation_token,
+                required_servers,
+                required_plugins,
+            )
+            .await?;
+        world_state = sess
+            .record_step_world_state_if_changed(first_step_context.as_ref())
+            .await?;
     }
 
     // Guardian can replace its submitted prompt with response items during finalization.
@@ -2528,7 +2543,8 @@ pub(super) async fn built_tools(
         step_store,
         tool_suggest_candidates.as_ref(),
         dynamic_tools,
-    )?;
+    )
+    .await?;
     if let Some(candidates) = tool_suggest_candidates
         && candidates.presentation == ToolSuggestPresentation::RecommendationContext
     {

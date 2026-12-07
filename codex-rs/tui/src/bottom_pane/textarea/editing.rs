@@ -61,6 +61,13 @@ impl TextArea {
         }
     }
 
+    pub(crate) fn insert_paste_at_target(&mut self, target: EditTarget, text: &str) {
+        let start = target.start();
+        let end = start + self.filter_line_breaks(text).len();
+        self.insert_str_at_target(target, text);
+        self.paste_spans.mark(start..end);
+    }
+
     pub fn insert_element(&mut self, text: &str) -> u64 {
         self.insert_element_at_target(self.edit_target(), text)
     }

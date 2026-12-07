@@ -31,6 +31,7 @@ pub(crate) enum RuntimeConfigRefresh {
 #[serde(default)]
 struct McpRefreshToml {
     features: Option<FeaturesToml>,
+    tool_gates: codex_config::tool_gates::ToolGates,
     plugins: codex_config::types::PluginsConfigToml,
     #[serde(rename = "apps")]
     _apps: Option<codex_config::types::AppsConfigToml>,
@@ -221,6 +222,7 @@ impl Config {
                 .retain_guardian_policy_from(&self.config_layer_stack);
         }
         config.plugins = cfg.plugins;
+        config.tool_gates = cfg.tool_gates;
         if enterprise_retired {
             config.disable_mcp_enterprise_auth();
         }

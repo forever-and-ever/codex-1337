@@ -17,6 +17,8 @@ use codex_tools::ToolName;
 use tracing::instrument;
 use tracing::warn;
 
+pub(crate) mod gates;
+
 const MAX_AGENT_PLUGIN_MCP_SPEC_BYTES: usize = 8_000;
 const MAX_AGENT_PLUGIN_MCP_TOTAL_BYTES: usize = 64_000;
 
@@ -105,6 +107,7 @@ impl McpHandlerCache {
         &self,
         binding: &Arc<McpBinding>,
         config: &Config,
+        gates: Option<&gates::StepToolGates>,
         apps_enabled: bool,
         mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
         search_tool_enabled: bool,
@@ -118,6 +121,7 @@ impl McpHandlerCache {
         append_mcp_tools(
             binding.tools(),
             config,
+            gates,
             apps_enabled,
             mcp_server_catalog,
             search_tool_enabled,
@@ -133,6 +137,7 @@ impl McpHandlerCache {
 fn append_mcp_tools(
     all_mcp_tools: &[McpToolInfo],
     config: &Config,
+    gates: Option<&gates::StepToolGates>,
     apps_enabled: bool,
     mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
     search_tool_enabled: bool,
@@ -161,6 +166,9 @@ fn append_mcp_tools(
     let mut agent_plugin_bytes = 0usize;
     let mut pruned_shared_definitions = false;
     for tool in non_app_tools.chain(app_tools) {
+        if gates.is_some_and(|gates| !gates.allows(tool.server_name(), &tool.tool.name)) {
+            continue;
+        }
         let tool_name = tool.canonical_tool_name();
         let server = mcp_server_catalog.server(tool.server_key());
         let agent_plugin = server.is_some_and(|server| server.source().is_agent_plugin());

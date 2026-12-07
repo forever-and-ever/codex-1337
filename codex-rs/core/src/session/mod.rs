@@ -306,6 +306,7 @@ mod service_tier;
 pub(crate) use sampling_interrupt::SamplingInterrupt;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
+pub(crate) mod skill_tool_gates;
 pub(crate) mod startup_prewarm;
 mod step_activation;
 pub(crate) mod step_admission;
@@ -315,6 +316,7 @@ mod terminal_watch;
 pub(crate) mod thread_settings;
 pub(crate) mod time_reminder;
 mod token_budget;
+pub(crate) mod tool_gate_state;
 mod tool_input;
 // TELOS(recoverable-output): media preparation preserves its added diagnostic text.
 mod prepared_tool_budget;
@@ -5319,6 +5321,13 @@ impl Session {
                 .token_budget
                 .as_ref()
                 .is_some_and(|config| config.use_history_notes_extension)
+                && crate::mcp_tool_exposure::gates::allows_turn_method(
+                    self,
+                    turn_context,
+                    "notes",
+                    "thread_hint",
+                )
+                .await
                 && let Some((text, source_tool_namespace)) = self
                     .services
                     .mcp_runtime

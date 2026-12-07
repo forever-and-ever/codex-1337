@@ -538,6 +538,27 @@ async fn handle_approved_mcp_tool_call(
     let outcome_guard = McpCallSpanOutcomeGuard::new(span.clone());
     let result = async {
         let result = async {
+            let gate_admission = Box::pin(crate::mcp_tool_exposure::gates::admit_step_method(
+                sess,
+                step_context,
+                &server,
+                &tool_name,
+            ))
+            .await;
+            let gate_admission = match gate_admission {
+                Ok(gate_admission) => gate_admission,
+                Err(error) => {
+                    let message = error.to_string();
+                    admission_error = Some(error);
+                    return Err(message);
+                }
+            };
+            let admit = || {
+                gate_admission
+                    .authorize_handoff(sess)
+                    .map_err(McpAdmissionError)?;
+                admit()
+            };
             let result = prepared_call
                 .call_with_admission(/*requested_timeout*/ None, admit, || {
                     Box::pin(async {

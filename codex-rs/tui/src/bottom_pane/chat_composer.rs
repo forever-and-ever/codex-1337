@@ -185,7 +185,7 @@
 //!   Bare `!!` views the client-only result or restores a retained, never-started command into
 //!   an empty composer without executing it. Hidden paste expansion cannot create local execution
 //!   intent; attachments are rejected.
-//! - Expands pending paste placeholders so element ranges align with the final text.
+//! - Expands pending paste placeholders to literal spans and rebases other element ranges.
 //! - Trims whitespace and rebases elements when `trim_submission` is enabled (the default).
 //!   Otherwise, preserves both.
 //! - Treats a leading `!` revealed only by paste expansion as literal model input, not shell input.
@@ -434,6 +434,7 @@ use crate::render::renderable::Renderable;
 use crate::slash_command::SlashCommand;
 use crate::style::user_message_style;
 use codex_protocol::ThreadId;
+#[cfg(test)]
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_protocol::user_input::TextElement;
@@ -2714,19 +2715,16 @@ impl ChatComposer {
                 if new_start >= new_end {
                     return None;
                 }
-                let placeholder = trimmed.get(new_start..new_end).map(str::to_string);
-                Some(TextElement::new(
-                    ByteRange {
-                        start: new_start,
-                        end: new_end,
-                    },
-                    placeholder,
-                ))
+                let mut element = elem.map_range(|_| (new_start..new_end).into());
+                if !element.is_verbatim() {
+                    element.set_placeholder(trimmed.get(new_start..new_end).map(str::to_string));
+                }
+                Some(element)
             })
             .collect()
     }
 
-    /// Expand large-paste placeholders using element ranges and rebuild other element spans.
+    /// Expand large-paste placeholders and retain provenance on the literal output bytes.
     pub(crate) fn expand_pending_pastes(
         text: &str,
         mut elements: Vec<TextElement>,
@@ -2762,27 +2760,24 @@ impl ChatComposer {
                 rebuilt.push_str(&text[cursor..start]);
             }
             let elem_text = &text[start..end];
+            let new_start = rebuilt.len();
             let placeholder = elem.placeholder(text).map(str::to_string);
             let replacement = placeholder
                 .as_deref()
                 .and_then(|ph| pending_by_placeholder.get_mut(ph))
                 .and_then(VecDeque::pop_front);
             if let Some(actual) = replacement {
-                // Stage 3: inline actual paste payloads and drop their placeholder elements.
+                // Stage 3: the placeholder becomes a non-atomic pasted span.
                 rebuilt.push_str(actual);
+                rebuilt_elements.push(TextElement::verbatim((new_start..rebuilt.len()).into()));
             } else {
                 // Stage 4: keep non-paste elements, updating their byte ranges for the new text.
-                let new_start = rebuilt.len();
                 rebuilt.push_str(elem_text);
-                let new_end = rebuilt.len();
-                let placeholder = placeholder.or_else(|| Some(elem_text.to_string()));
-                rebuilt_elements.push(TextElement::new(
-                    ByteRange {
-                        start: new_start,
-                        end: new_end,
-                    },
-                    placeholder,
-                ));
+                let mut element = elem.map_range(|_| (new_start..rebuilt.len()).into());
+                if !element.is_verbatim() {
+                    element.set_placeholder(placeholder.or_else(|| Some(elem_text.to_string())));
+                }
+                rebuilt_elements.push(element);
             }
             cursor = end;
         }
@@ -3313,6 +3308,15 @@ impl ChatComposer {
                     Vec::new()
                 },
             });
+        }
+        if !text.contains('$')
+            && !self
+                .draft
+                .pending_pastes
+                .iter()
+                .any(|(_, pasted)| pasted.contains('$'))
+        {
+            text_elements.retain(|element| !element.is_verbatim());
         }
         self.draft.pending_pastes.clear();
         Some((text, text_elements))
@@ -9006,17 +9010,27 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
 
-        let sanitized = "_count_rows\tindent\ntwo";
-        let needs_redraw =
-            composer.handle_paste("_count_r\x1b[13;2:3uows\tindent\n\0two\u{7f}".to_string());
+        let sanitized = "_count_rows\tindent\ntwo $papers";
+        let needs_redraw = composer
+            .handle_paste("_count_r\x1b[13;2:3uows\tindent\n\0two\u{7f} $papers".to_string());
         assert!(needs_redraw);
         assert_eq!(composer.draft.textarea.text(), sanitized);
         assert!(composer.draft.pending_pastes.is_empty());
 
+        composer.insert_str(" and $shopping");
         let (result, _) =
             composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         match result {
-            InputResult::Submitted { text, .. } => assert_eq!(text, sanitized),
+            InputResult::Submitted {
+                text,
+                text_elements,
+            } => {
+                assert_eq!(text, format!("{sanitized} and $shopping"));
+                assert_eq!(
+                    text_elements,
+                    vec![TextElement::verbatim((0..sanitized.len()).into())]
+                );
+            }
             _ => panic!("expected Submitted"),
         }
     }
@@ -9900,8 +9914,14 @@ mod tests {
                     ..
                 } => {
                     assert_eq!(text, expected_text);
-                    assert!(text_elements.is_empty());
                     assert_eq!(action, expected_action);
+                    match action {
+                        QueuedInputAction::Literal => assert_eq!(
+                            text_elements,
+                            vec![TextElement::verbatim((0..expected_text.len()).into())],
+                        ),
+                        _ => assert!(text_elements.is_empty()),
+                    }
                 }
                 other => panic!("expected bang shell input to queue, got {other:?}"),
             }

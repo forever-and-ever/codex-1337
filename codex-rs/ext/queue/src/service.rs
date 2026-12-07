@@ -494,6 +494,7 @@ impl QueuedItemService {
         let cleanup_id = id.clone();
         let submission = thread.start_queued_input_if_idle(
                 TurnInputRequest::new(input)
+                    .from_direct_user(true)
                     .with_responses_metadata(responsesapi_client_metadata)
                     .with_trace(trace)
                     .on_start(TurnStartOptions {

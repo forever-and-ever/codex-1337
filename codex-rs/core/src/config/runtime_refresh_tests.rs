@@ -13,6 +13,7 @@ use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core_plugins::PluginLoadOutcome;
 use codex_exec_server::LOCAL_FS;
 use pretty_assertions::assert_eq;
+use std::collections::BTreeSet;
 
 async fn base_config() -> (tempfile::TempDir, Config) {
     let home = tempfile::tempdir().unwrap();
@@ -129,6 +130,49 @@ async fn plugin_refresh_resolves_only_the_final_layer_combination() {
         .unwrap();
     assert_eq!(refreshed.plugins, corrected.plugins);
     assert!(refreshed.plugins.allows_plugin("example@marketplace"));
+}
+
+#[tokio::test]
+async fn tool_gate_refresh_revalidates_the_final_layer_combination() -> anyhow::Result<()> {
+    let (_home, base) = base_config().await;
+    let gate = |method: &str, skill: &str| {
+        format!(
+            "[[tool_gates]]\nserver = 'depot'\nmethod = {method:?}\nany_explicit_skill = [{skill:?}]\n"
+        )
+    };
+    let user = gate("shopping.search", "shopping");
+    let managed = gate("papers.search", "papers");
+    let current = layered_config(&base, &user, &managed, "", "").await;
+    let incoming = layered_config(
+        &base,
+        &gate("shopping.search", "find-best-seller"),
+        &gate("papers.search", "paper-review"),
+        "",
+        "",
+    )
+    .await;
+    let conflicting = layered_config(&base, &managed, &user, "", "").await;
+    for (scope, user_skill, managed_skill) in [
+        (RuntimeConfigRefresh::User, "find-best-seller", "papers"),
+        (
+            RuntimeConfigRefresh::UserFiles,
+            "find-best-seller",
+            "papers",
+        ),
+        (RuntimeConfigRefresh::Mcp, "shopping", "paper-review"),
+    ] {
+        let refreshed = current.resolve_runtime_refresh(&incoming, scope)?;
+        assert_eq!(
+            refreshed.tool_gates.skill_names().collect::<BTreeSet<_>>(),
+            BTreeSet::from([user_skill, managed_skill])
+        );
+        let error = current
+            .resolve_runtime_refresh(&conflicting, scope)
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("refresh accepted an overlapping tool gate"))?;
+        assert!(error.to_string().contains("overlapping tool_gates"));
+    }
+    Ok(())
 }
 
 #[tokio::test]

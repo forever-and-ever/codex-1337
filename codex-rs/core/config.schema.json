@@ -5398,6 +5398,64 @@
         }
       ]
     },
+    "ToolGate": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "any_explicit_skill": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "method": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "server": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "any_explicit_skill",
+            "method",
+            "server"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "any_explicit_skill": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "method_prefix": {
+              "pattern": "^.+\\.$",
+              "type": "string"
+            },
+            "server": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "any_explicit_skill",
+            "method_prefix",
+            "server"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ToolRegistryConfigToml": {
       "additionalProperties": false,
       "properties": {
@@ -9495,6 +9553,13 @@
       "format": "uint64",
       "minimum": 0.0,
       "type": "integer"
+    },
+    "tool_gates": {
+      "description": "MCP tool gates from trusted config layers. Project and session settings are rejected.",
+      "items": {
+        "$ref": "#/definitions/ToolGate"
+      },
+      "type": "array"
     },
     "tool_output_token_limit": {
       "description": "Token budget applied when storing tool/function outputs in the context manager.",

@@ -814,12 +814,17 @@ impl ToolRegistry {
         }
 
         let dispatch_trace = ToolDispatchTrace::start(&invocation);
-        let registered_tool = match self.registered_tool(&tool_name).filter(|_| {
+        let registered_tool = self.registered_tool(&tool_name).filter(|_| {
             // TELOS(startup-tool-ceiling): dispatch cannot exceed captured startup authority.
             self.tool_policy.allows(&tool_name) && invocation.session.tool_policy.allows(&tool_name)
-        }) {
-            Some(tool) => tool,
-            None => {
+        });
+        let registered_tool = match registered_tool {
+            Some(tool)
+                if crate::mcp_tool_exposure::gates::allows_invocation(&invocation, tool).await =>
+            {
+                tool
+            }
+            _ => {
                 let message = unsupported_tool_call_message(&invocation.payload, &tool_name);
                 let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
                 let mut tool_result_tags = Vec::with_capacity(2);

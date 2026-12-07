@@ -2582,7 +2582,8 @@ impl ThreadRequestProcessor {
             thread: codex_thread,
             session_configured,
             ..
-        } = resumed.map_err(|err| internal_error(format!("error reloading thread history: {err}")))?;
+        } = resumed
+            .map_err(|err| internal_error(format!("error reloading thread history: {err}")))?;
         if resumed_thread_id != thread_id {
             return Err(internal_error(format!(
                 "thread {thread_id} reloaded as {resumed_thread_id} after revert"
@@ -6007,7 +6008,7 @@ impl ThreadRequestProcessor {
                 .await
         } else {
             self.thread_manager
-                .fork_thread_from_history(
+                .fork_thread_from_store_history(
                     thread_fork::snapshot_from_request(snapshot),
                     fork_options,
                     InitialHistory::Resumed(ResumedHistory {
@@ -6016,6 +6017,8 @@ impl ThreadRequestProcessor {
                         history: history_items,
                         rollout_path: source_thread.rollout_path.clone(),
                     }),
+                    // A path import does not establish lineage from a local thread ID.
+                    path.is_none().then_some(source_thread_id),
                 )
                 .await
         };

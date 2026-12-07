@@ -338,8 +338,17 @@ fn append_text_with_rebased_elements(
     }));
 }
 
-pub(super) fn app_server_text_elements(elements: &[TextElement]) -> Vec<AppServerTextElement> {
-    elements.iter().cloned().map(Into::into).collect()
+pub(super) fn app_server_text_elements(
+    text: &str,
+    elements: &[TextElement],
+) -> Vec<AppServerTextElement> {
+    let carries_skill_sigil = text.contains('$');
+    elements
+        .iter()
+        .filter(|element| carries_skill_sigil || !element.is_verbatim())
+        .cloned()
+        .map(Into::into)
+        .collect()
 }
 
 fn build_placeholder_mapping(
@@ -904,14 +913,11 @@ impl ChatWidget {
                     &mut text_elements,
                     text,
                     current_text_elements.iter().map(|element| {
-                        let range = element.byte_range.clone();
-                        TextElement::new(
-                            range.clone().into(),
-                            element
-                                .placeholder()
-                                .or_else(|| text.get(range.start..range.end))
-                                .map(str::to_string),
-                        )
+                        let mut core = TextElement::from(element.clone());
+                        if !core.is_verbatim() {
+                            core.set_placeholder(core.placeholder(text).map(str::to_string));
+                        }
+                        core
                     }),
                 ),
                 UserInput::Image {

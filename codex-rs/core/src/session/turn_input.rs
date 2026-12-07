@@ -492,6 +492,7 @@ fn user_input_metadata(
         .as_mut()
         .and_then(|map| map.remove(DICTATION_KEY));
     UserInputMetadata {
+        direct_user_submission: request.direct_user_submission,
         used_dictation: patch.or(replacement).and_then(|value| value.parse().ok()),
         origin: UserInputOrigin::from_turn_trigger(request.start.turn_trigger.as_deref()),
         response_item_uuid: request.user_item_uuid,

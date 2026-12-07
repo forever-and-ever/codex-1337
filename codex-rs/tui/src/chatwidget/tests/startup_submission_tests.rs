@@ -341,6 +341,7 @@ async fn startup_submission_waits_for_protected_view_and_preserves_paste_provena
         "  !echo hi\n# visible tail".to_string(),
         "!echo hi\n# visible tail".to_string(),
         format!("!echo {}", "x".repeat(/*n*/ 1000)),
+        format!("!echo {} $papers", "x".repeat(/*n*/ 1000)),
     ] {
         let (mut source, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         source.handle_paste(payload.clone());
@@ -373,8 +374,17 @@ async fn startup_submission_waits_for_protected_view_and_preserves_paste_provena
             assert_matches!(op_rx.try_recv(), Ok(Op::RunUserShellCommand { command })
                 if command == payload.trim_start().trim_start_matches('!'));
         } else {
+            let text = payload.trim().to_string();
+            let text_elements = if text.contains('$') {
+                vec![
+                    codex_protocol::user_input::TextElement::verbatim((0..text.len()).into())
+                        .into(),
+                ]
+            } else {
+                Vec::new()
+            };
             assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { items, .. } if items == vec![UserInput::Text {
-                text: payload.trim().to_string(), text_elements: Vec::new(),
+                text, text_elements,
             }]);
         }
         assert_no_submit_op(&mut op_rx);

@@ -1356,12 +1356,23 @@ disabled_tools = [
 #[tokio::test]
 async fn refresh_runtime_config_updates_runtime_refreshable_fields_and_keeps_session_static_settings()
  {
-    let (session, _turn_context) = make_session_and_context().await;
+    use crate::mcp_tool_exposure::gates::admit_step_method;
+
+    let (session, turn_context) = make_session_and_context().await;
+    let issued = StepContext::for_test(Arc::new(turn_context));
+    let admitted = admit_step_method(&session, &issued, "depot", "shopping.lookup")
+        .await
+        .expect("ungated method is admitted by the issuing step");
     let codex_home = session.codex_home().await;
     std::fs::create_dir_all(&codex_home).expect("create codex home");
     std::fs::write(
         codex_home.join(CONFIG_TOML_FILE),
-        r#"[apps.calendar]
+        r#"[[tool_gates]]
+server = "depot"
+method_prefix = "shopping."
+any_explicit_skill = ["shopping"]
+
+[apps.calendar]
 enabled = false
 destructive_enabled = false
 
@@ -1389,9 +1400,25 @@ disabled_tools = [
         .set_enabled(Feature::CodexAppsMcp20260728, apps_protocol_enabled)
         .expect("set Codex Apps MCP protocol rollout");
 
-    let _ = session
-        .refresh_runtime_config(Arc::clone(&original), next_config)
-        .await;
+    assert_eq!(
+        session
+            .refresh_runtime_config(Arc::clone(&original), next_config)
+            .await,
+        crate::ConfigRefreshOutcome::Published
+    );
+
+    // A cell can retain its ungated step while an administrator publishes a restriction.
+    assert!(admitted.authorize_handoff(&session).is_err());
+    assert!(
+        admit_step_method(&session, &issued, "depot", "shopping.lookup")
+            .await
+            .is_err()
+    );
+    assert!(
+        admit_step_method(&session, &issued, "depot", "papers.lookup")
+            .await
+            .is_ok()
+    );
 
     let config = session.get_config().await;
     let apps_toml = config
@@ -6772,6 +6799,9 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     let services = SessionServices {
         mcp_runtime,
         mcp_handler_cache: Default::default(),
+        live_tool_gates: crate::mcp_tool_exposure::gates::LiveToolGates::new(
+            &session_configuration.original_config_do_not_use,
+        ),
         agent_models_managers: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
@@ -8908,6 +8938,9 @@ where
     let services = SessionServices {
         mcp_runtime,
         mcp_handler_cache: Default::default(),
+        live_tool_gates: crate::mcp_tool_exposure::gates::LiveToolGates::new(
+            &session_configuration.original_config_do_not_use,
+        ),
         agent_models_managers: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,

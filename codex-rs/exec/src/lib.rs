@@ -115,6 +115,7 @@ use codex_protocol::protocol::ReviewRequest;
 use codex_protocol::protocol::ReviewTarget;
 use codex_protocol::protocol::SessionConfiguredEvent;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::user_input::TextElement;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::canonicalize_existing_preserving_symlinks;
@@ -903,7 +904,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             }
         }
         (ExecCommand::Run(args), imgs) => {
-            let prompt_text = resolve_root_prompt(args.prompt.clone());
+            let (prompt_text, text_elements) = resolve_root_prompt(args.prompt.clone());
             let mut items: Vec<UserInput> = imgs
                 .into_iter()
                 .chain(args.images.iter().cloned())
@@ -911,8 +912,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .collect();
             items.push(UserInput::Text {
                 text: prompt_text.clone(),
-                // CLI input doesn't track UI element ranges, so none are available here.
-                text_elements: Vec::new(),
+                text_elements,
             });
             let output_schema = load_output_schema(output_schema_path);
             (
@@ -2511,16 +2511,18 @@ fn resolve_prompt(prompt_arg: Option<String>) -> String {
     }
 }
 
-fn resolve_root_prompt(prompt_arg: Option<String>) -> String {
+fn resolve_root_prompt(prompt_arg: Option<String>) -> (String, Vec<TextElement>) {
     match prompt_arg {
         Some(prompt) if prompt != "-" => {
             if let Some(stdin_text) = read_prompt_from_stdin(StdinPromptBehavior::OptionalAppend) {
-                prompt_with_stdin_context(&prompt, &stdin_text)
+                let text = prompt_with_stdin_context(&prompt, &stdin_text);
+                let context = TextElement::verbatim((prompt.len()..text.len()).into());
+                (text, vec![context])
             } else {
-                prompt
+                (prompt, Vec::new())
             }
         }
-        maybe_dash => resolve_prompt(maybe_dash),
+        maybe_dash => (resolve_prompt(maybe_dash), Vec::new()),
     }
 }
 

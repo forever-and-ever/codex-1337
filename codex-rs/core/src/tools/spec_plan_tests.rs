@@ -602,6 +602,7 @@ async fn reviewer_tool_policy_exclude_optional_core_tools() {
         /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
+    .await
     .expect("build internal Guardian tool router");
 
     assert_eq!(
@@ -656,6 +657,7 @@ async fn reviewer_tool_policy_respect_managed_shell_restrictions() {
             /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         )
+        .await
         .expect("build internal Guardian tool router");
 
         assert_eq!(
@@ -693,6 +695,7 @@ async fn reviewer_tool_policy_preserve_code_mode() {
         /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
+    .await
     .expect("build internal Guardian tool router");
 
     assert!(
@@ -764,6 +767,7 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
             /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         )
+        .await
         .expect("build internal Guardian tool router");
 
         assert_eq!(

@@ -3,6 +3,8 @@
 use super::*;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
+use crate::config::ConfigBuilder;
+use codex_config::CloudConfigBundleLoader;
 use codex_config::CloudConfigBundlePolicy;
 use codex_config::CloudConfigBundleSnapshot;
 use codex_config::loader::load_guardian_policy_snapshot;
@@ -117,6 +119,77 @@ async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()
         "Guardian policy source changed before publication"
     );
     manager.shutdown_all_threads_bounded(UPDATE_TIMEOUT).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspended_mcp_reload_cannot_remove_a_tool_gate() -> anyhow::Result<()> {
+    let (session, _) = make_session_and_context().await;
+    let before = session.get_config().await;
+    let policy = CloudConfigBundlePolicy::default();
+    let gate = CloudConfigBundleFixture::enterprise_config(
+        "[[tool_gates]]\nserver = 'depot'\nmethod = 'papers.search'\nany_explicit_skill = ['papers']",
+    )
+    .into_bundle();
+    let builder = || {
+        ConfigBuilder::without_managed_config_for_tests()
+            .codex_home(before.codex_home.to_path_buf())
+            .fallback_cwd(Some(before.cwd.to_path_buf()))
+    };
+    let mut snapshot = CloudConfigBundleSnapshot {
+        bundle: Ok(Some(gate.clone())),
+        config_server: None,
+        binding: None,
+    };
+    policy.publish_snapshot(&mut snapshot);
+    let checked = builder()
+        .cloud_config_bundle(CloudConfigBundleLoader::from_snapshot(snapshot))
+        .build()
+        .await?;
+    assert_eq!(
+        session.refresh_mcp_config(before.clone(), checked).await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    let current = session.get_config().await;
+    assert!(!current.tool_gates.is_empty());
+
+    let replacement =
+        CloudConfigBundleFixture::enterprise_config("model = 'replacement'").into_bundle();
+    assert!(policy.observe_remote_bundle(&replacement).is_some());
+    let mut snapshot = CloudConfigBundleSnapshot {
+        bundle: Ok(Some(replacement)),
+        config_server: None,
+        binding: None,
+    };
+    policy.publish_snapshot(&mut snapshot);
+    let incoming = builder()
+        .cloud_config_bundle(CloudConfigBundleLoader::from_snapshot(snapshot))
+        .build()
+        .await?;
+    assert!(incoming.tool_gates.is_empty());
+    assert!(policy.observe_remote_bundle(&gate).is_some());
+    assert_eq!(
+        session
+            .refresh_mcp_config(current.clone(), incoming.clone())
+            .await,
+        crate::ConfigRefreshOutcome::Rejected
+    );
+    assert_eq!(
+        session.new_default_turn().await.config.tool_gates,
+        current.tool_gates
+    );
+
+    // A user refresh retains the session's managed inputs; it must not revive
+    // the managed gate removal that failed publication during suspension.
+    let rejected = session.get_config().await;
+    assert_eq!(
+        session.refresh_runtime_config(rejected, incoming).await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    assert_eq!(
+        session.new_default_turn().await.config.tool_gates,
+        current.tool_gates
+    );
     Ok(())
 }
 

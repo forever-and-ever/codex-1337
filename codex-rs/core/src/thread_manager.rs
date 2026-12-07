@@ -4,6 +4,7 @@ mod agent_mail;
 mod fork_snapshot;
 mod idle_close;
 mod rewind;
+mod tool_gate_lineage;
 pub(crate) use fork_snapshot::fork_history_from_snapshot;
 mod managed;
 pub(crate) mod model_catalog;
@@ -251,6 +252,7 @@ struct ForkHistory {
     snapshot: ForkSnapshot,
     initial_history: InitialHistory,
     persistence: ForkPersistence,
+    tool_gate_source: Option<ThreadId>,
 }
 
 /// Preserve legacy `fork_legacy_thread(usize, ...)` callsites by mapping them to the
@@ -517,6 +519,7 @@ struct ThreadSpawnRequest {
     parent_originator: Option<String>,
     prepared_child: Option<PreparedChildOrigin>,
     forked_from_thread_id: Option<ThreadId>,
+    tool_gate_source: Option<ThreadId>,
     fork_persistence: ForkPersistence,
     inherited_environments: Option<TurnEnvironmentSnapshot>,
     inherited_instructions: Option<SessionInstructions>,
@@ -541,6 +544,7 @@ impl ThreadSpawnRequest {
             parent_originator: None,
             prepared_child: None,
             forked_from_thread_id: None,
+            tool_gate_source: None,
             fork_persistence: ForkPersistence::Copied,
             inherited_environments: None,
             inherited_instructions: None,
@@ -1593,6 +1597,7 @@ impl ThreadManager {
                 agent_control,
             );
             request.forked_from_thread_id = forked_from_thread_id;
+            request.tool_gate_source = forked_from_thread_id;
             request
         };
         request.startup = startup;
@@ -1949,7 +1954,14 @@ impl ThreadManager {
     {
         let snapshot = snapshot.into();
         let history = self.legacy_initial_history_from_rollout_path(path).await?;
-        self.fork_thread_from_history(snapshot, options, history)
+        let verified_source = match self.verified_legacy_tool_gate_source(&history).await {
+            Err(error) if options.config.tool_gates.is_empty() => {
+                warn!(%error, "could not verify optional tool gate fork lineage");
+                None
+            }
+            result => result?,
+        };
+        self.fork_thread_from_store_history(snapshot, options, history, verified_source)
             .await
     }
 
@@ -1982,13 +1994,11 @@ impl ThreadManager {
     where
         S: Into<ForkSnapshot>,
     {
-        self.fork_thread_with_initial_history(
+        self.fork_thread_from_store_history(
+            snapshot.into(),
             options,
-            ForkHistory {
-                snapshot: snapshot.into(),
-                initial_history: history,
-                persistence: ForkPersistence::Copied,
-            },
+            history,
+            /*verified_source*/ None,
         )
         .await
     }
@@ -2018,6 +2028,7 @@ impl ThreadManager {
             snapshot,
             initial_history: history,
             persistence: mut fork_persistence,
+            tool_gate_source,
         } = fork_history;
         // `forked_from_id()` describes this history's existing lineage. When
         // forking a resumed thread, the child copies the resumed thread itself.
@@ -2128,6 +2139,7 @@ impl ThreadManager {
         };
         let mut request = ThreadSpawnRequest::new(options, auth, agent_control);
         request.forked_from_thread_id = source_thread_id;
+        request.tool_gate_source = tool_gate_source;
         request.fork_persistence = fork_persistence;
         request.inherited_instructions = Some(instructions);
         self.state.spawn_thread(request).await
@@ -2530,6 +2542,7 @@ impl ThreadManagerState {
         request.inherited_runtime_auth = Some(runtime_auth);
         request.startup = startup;
         request.parent_thread_id = parent_thread_id;
+        request.tool_gate_source = parent_thread_id;
         request.inherited_exec_policy = inherited_exec_policy;
         if forked {
             request.forked_from_thread_id = parent_thread_id;
@@ -2554,6 +2567,7 @@ impl ThreadManagerState {
         request.inherited_runtime_auth = Some(runtime_auth);
         request.ready_notification = ThreadReadyNotification::Defer;
         request.parent_thread_id = Some(parent_thread_id);
+        request.tool_gate_source = Some(parent_thread_id);
         let history_initialization = match &request.options.initial_history {
             InitialHistory::Forked(_) => {
                 request.forked_from_thread_id = Some(parent_thread_id);
@@ -2670,6 +2684,7 @@ impl ThreadManagerState {
     }
 
     async fn spawn_thread_inner(&self, mut request: ThreadSpawnRequest) -> CodexResult<NewThread> {
+        Box::pin(request.bind_tool_gate_parent(self)).await?;
         let cancellation = request
             .options
             .config
@@ -2712,6 +2727,7 @@ impl ThreadManagerState {
             parent_originator,
             prepared_child,
             forked_from_thread_id,
+            tool_gate_source: _,
             fork_persistence,
             inherited_environments,
             inherited_instructions,

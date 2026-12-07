@@ -348,6 +348,11 @@ impl ToolCallRuntime {
                         // Readiness and admission remain cancellable even when the handler must finish.
                         let (guard, admission_started) = async {
                             if let Some(tool_runtime) = tool_runtime
+                                && crate::mcp_tool_exposure::gates::can_wait_for_readiness(
+                                    &session,
+                                    &step_context,
+                                    tool_runtime.as_ref(),
+                                )
                                 && let Some(readiness) = tool_runtime.wait_until_ready(&session)
                             {
                                 readiness

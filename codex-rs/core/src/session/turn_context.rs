@@ -1329,10 +1329,6 @@ impl Session {
     }
 
     #[instrument(name = "turn_context.build", level = "trace", skip_all, fields(?build_mode))]
-    #[expect(
-        clippy::expect_used,
-        reason = "poisoned session grants must not authorize discovery"
-    )]
     async fn new_turn_context_from_configuration(
         &self,
         sub_id: String,
@@ -1394,54 +1390,16 @@ impl Session {
             &plugin_outcome,
             per_turn_config.codex_home.as_path(),
         );
-        let skill_discovery = if matches!(build_mode, TurnContextBuildMode::InjectItems)
-            || crate::guardian::is_basic_session_source(&session_configuration.session_source)
-            || (per_turn_config
-                .features
-                .enabled(Feature::SkipHostSkillDiscovery)
-                && !self.services.extensions.requires_host_skill_discovery())
-        {
-            // Executor and orchestrator catalogs are supplied independently of host skills.
+        let skill_discovery = if matches!(build_mode, TurnContextBuildMode::InjectItems) {
             None
         } else {
-            let effective_skill_roots = plugin_outcome.effective_plugin_skill_roots();
-            let (skills_input, fs) = crate::skills::skills_load_input_for_environments(
+            self.discover_host_skills(
                 &per_turn_config,
-                &self.services.plugins_manager,
-                effective_skill_roots,
+                &session_configuration.session_source,
+                plugin_outcome.effective_plugin_skill_roots(),
                 &turn_environments,
-            );
-            let access = fs.map(|environment| {
-                let grants = self
-                    .services
-                    .granted_permissions_by_environment_id
-                    .lock()
-                    .expect("session permission grants lock poisoned")
-                    .get(&environment.selection.environment_id)
-                    .cloned();
-                environment.fs_accessor(grants)
-            });
-            let snapshot = self
-                .services
-                .skills_service
-                .snapshot_for_config_on_executor(
-                    &skills_input,
-                    fs.zip(access.as_ref()).map(|(environment, access)| {
-                        (
-                            environment.environment().filesystem_ref(),
-                            access as &dyn EnvironmentAccess,
-                        )
-                    }),
-                )
-                .await;
-            let repository = fs
-                .zip(access.as_ref())
-                .map(|(environment, access)| (environment.cwd().clone(), access.cache_key()));
-            Some(HostSkillDiscovery {
-                input: Arc::new(skills_input),
-                repository,
-                snapshot: Arc::new(snapshot),
-            })
+            )
+            .await
         };
         let step_settings = Arc::new(ResolvedStepSettings::new(
             Arc::clone(&session_configuration.step_settings),

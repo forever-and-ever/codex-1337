@@ -73,8 +73,11 @@ impl ChatWidget {
                 .then(|| self.turn_lifecycle.last_turn_id.clone())
                 .flatten(),
             input: vec![codex_app_server_protocol::UserInput::Text {
+                text_elements: super::user_messages::app_server_text_elements(
+                    &text,
+                    &text_elements,
+                ),
                 text,
-                text_elements: text_elements.into_iter().map(Into::into).collect(),
             }],
         })
     }

@@ -56,6 +56,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod editing;
 mod hyperlinks;
 mod mouse;
+mod paste_spans;
 pub(in crate::bottom_pane) mod register;
 mod single_line;
 mod vim;
@@ -153,6 +154,7 @@ pub(crate) struct TextArea {
     wrap_cache: RefCell<Option<WrapCache>>,
     preferred_col: Option<usize>,
     elements: Vec<TextElement>,
+    paste_spans: paste_spans::PasteSpans,
     next_element_id: u64,
     kill_buffer: String,
     kill_buffer_kind: KillBufferKind,
@@ -228,6 +230,7 @@ impl TextArea {
             wrap_cache: RefCell::new(None),
             preferred_col: None,
             elements: Vec::new(),
+            paste_spans: paste_spans::PasteSpans::default(),
             next_element_id: 1,
             kill_buffer: String::new(),
             kill_buffer_kind: KillBufferKind::Characterwise,
@@ -288,6 +291,7 @@ impl TextArea {
         self.cursor_pos = self.cursor_pos.clamp(0, self.text.len());
         // Stage 2: rebuild element ranges from scratch against the new text.
         self.elements.clear();
+        self.paste_spans.clear();
         if let Some(elements) = elements {
             for elem in elements {
                 let mut start = elem.byte_range.start.min(self.text.len());
@@ -297,6 +301,10 @@ impl TextArea {
                 if start >= end {
                     continue;
                 }
+                if elem.is_verbatim() {
+                    self.paste_spans.mark(start..end);
+                    continue;
+                }
                 let id = self.next_element_id();
                 self.elements.push(TextElement {
                     id,
@@ -304,6 +312,9 @@ impl TextArea {
                 });
             }
             self.elements.sort_by_key(|e| e.range.start);
+            for atom in &self.elements {
+                self.paste_spans.edit(atom.range.clone(), atom.range.len());
+            }
         }
         // Stage 3: clamp the cursor and reset derived state tied to the prior content.
         // The kill buffer is editing history rather than visible-buffer state, so full-buffer
@@ -1673,7 +1684,8 @@ impl TextArea {
     }
 
     pub fn text_elements(&self) -> Vec<UserTextElement> {
-        self.elements
+        let mut elements: Vec<_> = self
+            .elements
             .iter()
             .map(|e| {
                 let placeholder = self.text.get(e.range.clone()).map(str::to_string);
@@ -1685,7 +1697,12 @@ impl TextArea {
                     placeholder,
                 )
             })
-            .collect()
+            .collect();
+        if !self.paste_spans.is_empty() {
+            elements.extend(self.paste_spans.elements());
+            elements.sort_by_key(|element| element.byte_range.start);
+        }
+        elements
     }
 
     pub(crate) fn text_element_snapshots(&self) -> Vec<TextElementSnapshot> {
@@ -1766,6 +1783,7 @@ impl TextArea {
 
         self.mouse_selection = None;
         self.text.replace_range(range, new);
+        self.paste_spans.edit(start..end, inserted_len);
         self.wrap_cache.replace(None);
         self.preferred_col = None;
 
@@ -1811,6 +1829,7 @@ impl TextArea {
     }
 
     fn add_element(&mut self, range: Range<usize>) -> u64 {
+        self.paste_spans.edit(range.clone(), range.len());
         let id = self.next_element_id();
         self.elements.push(TextElement { id, range });
         self.elements.sort_by_key(|e| e.range.start);
@@ -1945,6 +1964,7 @@ impl TextArea {
     }
 
     fn shift_elements(&mut self, at: usize, removed: usize, inserted: usize) {
+        self.paste_spans.edit(at..at + removed, inserted);
         // Generic shift: for pure insert, removed = 0; for delete, inserted = 0.
         let end = at + removed;
         let diff = inserted as isize - removed as isize;

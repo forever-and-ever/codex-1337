@@ -639,6 +639,7 @@ pub enum ThreadStoreConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub anthropic_prompt_cache: codex_config::AnthropicPromptCache,
+    pub tool_gates: codex_config::tool_gates::ToolGates,
     pub wrangler: codex_config::config_toml::WranglerConfig,
     /// App-server-owned destination policy; other runtimes remain unmanaged.
     pub application_network_policy: codex_http_client::NetworkPolicy,
@@ -4771,6 +4772,7 @@ impl Config {
             plugins: cfg.plugins,
             wrangler: cfg.wrangler,
             anthropic_prompt_cache: cfg.anthropic_prompt_cache,
+            tool_gates: cfg.tool_gates,
             prefer_mxc,
             model,
             daybreak_enabled: cfg.daybreak.unwrap_or(false),

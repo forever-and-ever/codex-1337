@@ -14,6 +14,8 @@ use codex_config::McpServerAuth;
 use codex_features::Feature;
 use tracing::warn;
 
+mod tool_gate_policy;
+
 impl Session {
     pub(crate) async fn disable_mcp_enterprise_auth(&self) {
         {
@@ -243,6 +245,7 @@ impl Session {
                     // Publish ordinary changes under the last valid requirements,
                     // but revoke enterprise authority until a valid policy is loaded.
                     let config = Arc::make_mut(&mut config);
+                    tool_gate_policy::retain_checked_tool_gates(config, current);
                     config.disable_mcp_enterprise_auth();
                     config.config_layer_stack = config
                         .config_layer_stack
@@ -284,6 +287,7 @@ impl Session {
                     .clone()
                     .with_mcp_ema_cancellation(cancellation);
             }
+            self.services.live_tool_gates.publish(&config);
             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
             state.guardian_config_snapshots.clear();
             drop(policy_guard);

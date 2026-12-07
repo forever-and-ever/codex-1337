@@ -54,6 +54,7 @@ mod state;
 mod strict_config;
 pub mod test_support;
 mod thread_config;
+pub mod tool_gates;
 mod tui_effects;
 mod tui_keymap;
 mod tui_mouse_scroll;
