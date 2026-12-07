@@ -486,18 +486,7 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
                         "pause-turn",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue after settings update?",
-                                "options": [{
-                                    "label": "Yes (Recommended)",
-                                    "description": "Continue the current turn."
-                                }, {
-                                    "label": "No",
-                                    "description": "Stop the current turn."
-                                }]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue after settings update?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -562,7 +551,7 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes (Recommended)".to_string()],
                         },

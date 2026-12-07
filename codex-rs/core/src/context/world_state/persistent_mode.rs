@@ -54,13 +54,13 @@ impl PersistentModeState {
     pub(crate) fn new(
         enabled: bool,
         instructions_template: &str,
-        request_user_input_async_available: bool,
+        request_user_input_available: bool,
     ) -> Self {
         let instructions = if enabled {
             instructions_template.trim().replace(
                 "{{ approval_request_channel }}",
-                if request_user_input_async_available {
-                    " via functions.request_user_input_async"
+                if request_user_input_available {
+                    " via functions.request_user_input"
                 } else {
                     ""
                 },

@@ -513,7 +513,7 @@ async fn apply_turn_attribution_update(
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "confirm_path".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1815,18 +1815,7 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
         let request_user_input_call_id = "user-input-call";
         let calendar_call_id = "calendar-call-after-user-input";
         let request_user_input_args = json!({
-            "questions": [{
-                "id": "confirm_path",
-                "header": "Confirm",
-                "question": "Proceed with the plan?",
-                "options": [{
-                    "label": "Yes (Recommended)",
-                    "description": "Continue the current plan."
-                }, {
-                    "label": "No",
-                    "description": "Stop and revisit the approach."
-                }]
-            }]
+            "blocking": true, "questions": [{"title": "Proceed with the plan?", "options": ["Yes (Recommended)", "No"]}]
         })
         .to_string();
         let calendar_args = serde_json::to_string(&json!({

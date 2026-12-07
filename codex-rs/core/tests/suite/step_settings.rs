@@ -197,18 +197,7 @@ fn pause_call(call_id: &str) -> Value {
         call_id,
         "request_user_input",
         &json!({
-            "questions": [{
-                "id": "continue",
-                "header": "Continue",
-                "question": "Continue after the settings update?",
-                "options": [{
-                    "label": "Yes (Recommended)",
-                    "description": "Continue the current turn."
-                }, {
-                    "label": "No",
-                    "description": "Stop the current turn."
-                }]
-            }]
+            "blocking": true, "questions": [{"title": "Continue after the settings update?", "options": ["Yes (Recommended)", "No"]}]
         })
         .to_string(),
     )
@@ -234,7 +223,7 @@ async fn answer_paused_turn(thread: &CodexThread, turn_id: &str) -> Result<()> {
             id: turn_id.to_string(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -2486,8 +2475,6 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                 let channel_post = namespace_child_tool(&body, "wrangler_agents", "post").expect("post");
                 json!({
                     "model": body["model"],
-                    "async_description": tool("request_user_input_async")["description"],
-                    "async_parameters": tool("request_user_input_async")["parameters"],
                     "multi_agent_messages": multi_agent_messages,
                     "channel_post_description": channel_post["description"].as_str().expect("post description").split("\n\n").last(),
                     "channel_post_required": channel_post["parameters"]["required"],
@@ -2500,8 +2487,6 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
         [MODEL_A, MODEL_B]
             .map(|model| json!({
                 "model": model,
-                "async_description": format!("Async message description for {model}."),
-                "async_parameters": async_parameters(model),
                 "multi_agent_messages": MULTI_AGENT_TOOLS
                     .map(|name| (name.to_string(), json!({
                         "description": format!("{name} description for {model}."),

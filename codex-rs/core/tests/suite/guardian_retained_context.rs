@@ -142,13 +142,7 @@ async fn record_answer(
                 ev_function_call(
                     call_id,
                     "request_user_input",
-                    &json!({"questions": [{
-                        "id": "publish", "header": "Publish", "question": question,
-                        "options": [
-                            {"label": "Yes", "description": "Publish privately."},
-                            {"label": "No", "description": "Keep local."}
-                        ]
-                    }]})
+                    &json!({"blocking": true, "questions": [{"title": question, "options": ["Yes", "No"]}]})
                     .to_string(),
                 ),
                 ev_completed(&format!("ask-{call_id}")),
@@ -173,7 +167,7 @@ async fn record_answer(
             id: request.turn_id.clone(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "publish".to_owned(),
+                    "q1".to_owned(),
                     RequestUserInputAnswer {
                         answers: vec![answer.to_owned()],
                     },
@@ -674,13 +668,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                     ev_function_call(
                         call_id,
                         "request_user_input",
-                        &json!({"questions": [{
-                            "id": "publish", "header": "Publish", "question": question,
-                            "options": [
-                                {"label": "Yes", "description": "Publish privately."},
-                                {"label": "No", "description": "Keep local."}
-                            ]
-                        }]})
+                        &json!({"blocking": true, "questions": [{"title": question, "options": ["Yes", "No"]}]})
                         .to_string(),
                     ),
                     ev_completed(call_id),
@@ -726,7 +714,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                     id: request.turn_id.clone(),
                     response: RequestUserInputResponse {
                         answers: HashMap::from([(
-                            "publish".to_owned(),
+                            "q1".to_owned(),
                             RequestUserInputAnswer {
                                 answers: vec![answer.to_owned()],
                             },
@@ -766,7 +754,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                     serde_json::from_str(&output.context("answer text")?)?;
                 assert_eq!(
                     output,
-                    json!({"answers": {"publish": {"answers": [answer.questions[0].answer]}}})
+                    json!({"answers": {"q1": {"answers": [answer.questions[0].answer]}}})
                 );
             }
         }

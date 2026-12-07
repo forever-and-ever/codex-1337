@@ -16,15 +16,14 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=09a98c4f351673ed):
-        - namespace/functions; hash=8b4e4f50da951489
+00:additional_tools/developer (1; hash=7ce09c9a73b5616a):
+        - namespace/functions; hash=1905ec4e7e773a42
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
 01:message/developer:
     You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]

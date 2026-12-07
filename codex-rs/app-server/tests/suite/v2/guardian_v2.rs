@@ -379,18 +379,7 @@ async fn wait_for_luna_request(state: &MockResponsesState, index: usize) -> Resu
 
 fn user_input_request_events() -> Vec<Value> {
     let arguments = json!({
-        "questions": [{
-            "id": "browser_authorization",
-            "header": "Browser",
-            "question": "Can I keep using the browser?",
-            "options": [{
-                "label": "Continue (Recommended)",
-                "description": "Continue browsing."
-            }, {
-                "label": "Stop",
-                "description": "Stop using the browser."
-            }]
-        }]
+        "blocking": true, "questions": [{"title": "Can I keep using the browser?", "options": ["Continue (Recommended)", "Stop using the browser."]}]
     });
     vec![
         responses::ev_response_created("guardian-user-input"),
@@ -1258,7 +1247,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             let answers = if matches!(lifecycle, ThreadLifecycle::UserInputEmpty) {
                 json!({})
             } else {
-                json!({ "browser_authorization": { "answers": [USER_INPUT_RESTRICTION] } })
+                json!({ "q1": { "answers": [USER_INPUT_RESTRICTION] } })
             };
             submit_user_input_response(&mut app_server, answers).await?;
         }
@@ -1866,8 +1855,8 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             submit_user_input_response(
                 &mut app_server,
                 json!({
-                    "browser_authorization": {
-                        "answers": [if matches!(lifecycle, ThreadLifecycle::RootUserInputCompaction) { "Continue" } else { "Stop" }]
+                    "q1": {
+                        "answers": [if matches!(lifecycle, ThreadLifecycle::RootUserInputCompaction) { "Continue" } else { "Stop using the browser." }]
                     }
                 }),
             )
@@ -1982,7 +1971,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             let restriction = if matches!(lifecycle, ThreadLifecycle::RootUserInputCompaction) {
                 ROOT_RESTRICTION
             } else if lifecycle.has_root_user_input() {
-                "assistant: Can I keep using the browser?\nassistant: Stop: Stop using the browser.\nuser: Stop\n"
+                "assistant: Can I keep using the browser?\nuser: Stop using the browser.\n"
             } else {
                 ROOT_RESTRICTION
             };

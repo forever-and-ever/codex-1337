@@ -1,15 +1,8 @@
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
-use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
-use crate::tools::handlers::parse_arguments;
 use crate::tools::handlers::request_user_input_spec::REQUEST_USER_INPUT_TOOL_NAME;
-use crate::tools::handlers::request_user_input_spec::RequestUserInputToolArgs;
-use crate::tools::handlers::request_user_input_spec::create_request_user_input_tool;
-use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args;
-use crate::tools::handlers::request_user_input_spec::request_user_input_tool_description;
-use crate::tools::handlers::request_user_input_spec::request_user_input_unavailable_message;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use codex_features::Feature;
@@ -31,52 +24,29 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        create_request_user_input_tool(request_user_input_tool_description(&self.available_modes))
+        super::user_questions::spec(&self.available_modes)
     }
 
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
     where
         ToolInvocation: 'a,
     {
-        Box::pin(self.handle_call(invocation))
+        Box::pin(super::user_questions::ask(self, invocation))
     }
 }
 
 impl RequestUserInputHandler {
-    async fn handle_call(
+    pub(super) async fn wait_for_answers(
         &self,
         invocation: ToolInvocation,
+        args: RequestUserInputArgs,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let ToolInvocation {
             session,
             turn,
             call_id,
-            payload,
             ..
         } = invocation;
-
-        let arguments = match payload {
-            ToolPayload::Function { arguments } => arguments,
-            _ => {
-                return Err(FunctionCallError::RespondToModel(format!(
-                    "{REQUEST_USER_INPUT_TOOL_NAME} handler received unsupported payload"
-                )));
-            }
-        };
-
-        let mode = turn.collaboration_mode().mode;
-        if let Some(message) = request_user_input_unavailable_message(mode, &self.available_modes) {
-            return Err(FunctionCallError::RespondToModel(message));
-        }
-
-        let args: RequestUserInputToolArgs = parse_arguments(&arguments)?;
-        let args = normalize_request_user_input_tool_args(args)
-            .map_err(FunctionCallError::RespondToModel)?;
-        let args = RequestUserInputArgs {
-            questions: args.questions,
-            is_blocking: mode == ModeKind::Plan,
-            auto_resolution_ms: None,
-        };
         let questions = args.questions.clone();
         let accepted = session
             .request_user_input(turn.as_ref(), call_id.clone(), args)
@@ -109,18 +79,8 @@ impl RequestUserInputHandler {
                     if answers.is_empty() {
                         return None;
                     }
-                    let mut question_text = question.question.clone();
-                    for option in question
-                        .options
-                        .iter()
-                        .flatten()
-                        .filter(|option| response.answers.contains(&option.label))
-                    {
-                        question_text
-                            .push_str(&format!("\n{}: {}", option.label, option.description));
-                    }
                     Some(VerifiedQuestionAnswer {
-                        question: question_text,
+                        question: question.question.clone(),
                         answer: answers.join("\n"),
                     })
                 })

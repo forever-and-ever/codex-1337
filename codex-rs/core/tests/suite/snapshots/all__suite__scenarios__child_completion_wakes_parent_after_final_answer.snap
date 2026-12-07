@@ -16,15 +16,14 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b77cfe1ed149a70f):
-        - namespace/functions; hash=c5a83e0ff55bf5b3
+00:additional_tools/developer (2; hash=9c2d21d387468fca):
+        - namespace/functions; hash=01f1a42f62cd6714
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent
@@ -67,15 +66,14 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 03)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=b77cfe1ed149a70f):
-        - namespace/functions; hash=c5a83e0ff55bf5b3
+00:additional_tools/developer (2; hash=9c2d21d387468fca):
+        - namespace/functions; hash=01f1a42f62cd6714
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent

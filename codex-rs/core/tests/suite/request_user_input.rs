@@ -122,20 +122,9 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
     };
 
     let call_id = "user-input-call";
-    let expected_is_blocking = mode == ModeKind::Plan;
+    let expected_is_blocking = true;
     let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
+        "blocking": true, "questions": [{"title": "Proceed with the plan?", "options": ["Yes (Recommended)", "No"]}]
     });
     let request_args = request_args.to_string();
 
@@ -209,7 +198,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
 
     let mut answers = HashMap::new();
     answers.insert(
-        "confirm_path".to_string(),
+        "q1".to_string(),
         RequestUserInputAnswer {
             answers: vec!["yes".to_string()],
         },
@@ -232,7 +221,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
         output_json,
         json!({
             "answers": {
-                "confirm_path": { "answers": ["yes"] }
+                "q1": { "answers": ["yes"] }
             }
         })
     );
@@ -278,18 +267,7 @@ async fn request_user_input_interrupt_emits_deferred_token_count(
 
     let call_id = "user-input-interrupt";
     let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
+        "blocking": true, "questions": [{"title": "Proceed with the plan?", "options": ["Yes (Recommended)", "No"]}]
     })
     .to_string();
 
@@ -373,18 +351,7 @@ where
     let mode_slug = mode_name.to_lowercase().replace(' ', "-");
     let call_id = format!("user-input-{mode_slug}-call");
     let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
+        "blocking": true, "questions": [{"title": "Proceed with the plan?", "options": ["Yes (Recommended)", "No"]}]
     })
     .to_string();
 

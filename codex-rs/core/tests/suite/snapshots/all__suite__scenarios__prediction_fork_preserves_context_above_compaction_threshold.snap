@@ -16,15 +16,14 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=4317b2c4815e4fe9):
-        - namespace/functions; hash=99ace0451c4e3d55
+00:additional_tools/developer (2; hash=332b8239205b6250):
+        - namespace/functions; hash=0c9c000a2abdff56
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/new_context
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15

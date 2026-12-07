@@ -290,7 +290,7 @@ async fn history_notes_and_async_message_emit_control_tool_analytics() -> Result
         ),
         (
             "functions",
-            "request_user_input_async",
+            "request_user_input",
             json!({"questions": [{"title": "PRIVATE_MESSAGE"}]}),
         ),
         (
@@ -300,7 +300,7 @@ async fn history_notes_and_async_message_emit_control_tool_analytics() -> Result
         ),
         (
             "functions",
-            "request_user_input_async",
+            "request_user_input",
             json!({"questions": [{"title": " "}]}),
         ),
     ];

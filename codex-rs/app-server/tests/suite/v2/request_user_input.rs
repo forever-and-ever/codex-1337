@@ -29,18 +29,7 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 
 fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<String> {
     let tool_call_arguments = serde_json::to_string(&json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
+        "blocking": true, "questions": [{"title": "Proceed with the plan?", "options": ["Yes (Recommended)", "No"]}]
     }))?;
 
     Ok(responses::sse(vec![
@@ -61,11 +50,11 @@ async fn request_user_input_round_trip() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn request_user_input_default_mode_forwards_non_blocking() -> Result<()> {
+async fn request_user_input_default_mode_forwards_explicit_block() -> Result<()> {
     request_user_input_round_trip_for_mode(
         ModeKind::Default,
         /*enable_default_mode_feature*/ true,
-        /*expected_is_blocking*/ false,
+        /*expected_is_blocking*/ true,
     )
     .await
 }
@@ -166,7 +155,7 @@ async fn request_user_input_round_trip_for_mode(
             request_id,
             serde_json::json!({
                 "answers": {
-                    "confirm_path": { "answers": ["yes"] }
+                    "q1": { "answers": ["yes"] }
                 }
             }),
         )

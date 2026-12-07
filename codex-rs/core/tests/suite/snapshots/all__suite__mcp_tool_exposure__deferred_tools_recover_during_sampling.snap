@@ -19,8 +19,8 @@ Scenario: Deferred namespaces appear after Apps recovers between sampling reques
 03:message/user:
     use an app after it recovers
 -- request 2 (turn; Apps recovered) --
-04:function_call/request_user_input:{"questions":[{"header":"Continue","id":"continue","options":[{"description":"Continue the test.","label...:"No"}],"question":"Continue after Apps recovers?"}]} [hash=31004ebd8cd711b2]
-05:function_call_output:{"answers":{"continue":{"answers":["Yes (Recommended)"]}}}
+04:function_call/request_user_input:{"blocking":true,"questions":[{"options":["Yes (Recommended)","No"],"title":"Continue after Apps recovers?"}]}
+05:function_call_output:{"answers":{"q1":{"answers":["Yes (Recommended)"]}}}
 06:message/developer[2]:
     [01] <instruction_diff>
         Apply this update to the previously supplied apps_instructions instructions; unchanged instructions remain in force.

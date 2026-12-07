@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=35bf28ca3e36c1f0):
-        - namespace/functions; hash=d67e825601f090ca
+00:additional_tools/developer (1; hash=7ce09c9a73b5616a):
+        - namespace/functions; hash=1905ec4e7e773a42
           - custom/exec
           - function/wait
           - custom/python
@@ -63,8 +63,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 05)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=35bf28ca3e36c1f0):
-        - namespace/functions; hash=d67e825601f090ca
+00:additional_tools/developer (1; hash=7ce09c9a73b5616a):
+        - namespace/functions; hash=1905ec4e7e773a42
           - custom/exec
           - function/wait
           - custom/python

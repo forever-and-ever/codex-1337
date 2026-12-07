@@ -22,21 +22,21 @@ use tokio::sync::Mutex;
 
 #[test_case(None, RenderedVerifiedAnswers { fragments: vec![], complete: true }; "empty")]
 #[test_case(Some(("other_question", "A".to_owned())), RenderedVerifiedAnswers { fragments: vec![], complete: true }; "unrequested question")]
-#[test_case(Some(("pick_one", " ".to_owned())), RenderedVerifiedAnswers { fragments: vec![], complete: true }; "blank answer")]
-#[test_case(Some(("pick_one", "A".to_owned())), RenderedVerifiedAnswers {
-    fragments: vec!["assistant: Pick one\nassistant: A: A\nuser: A\n".to_owned()],
+#[test_case(Some(("q1", " ".to_owned())), RenderedVerifiedAnswers { fragments: vec![], complete: true }; "blank answer")]
+#[test_case(Some(("q1", "A".to_owned())), RenderedVerifiedAnswers {
+    fragments: vec!["assistant: Pick one\nuser: A\n".to_owned()],
     complete: true,
 }; "genuine answer")]
-#[test_case(Some(("pick_one", "A\nB".to_owned())), RenderedVerifiedAnswers {
+#[test_case(Some(("q1", "A\nB".to_owned())), RenderedVerifiedAnswers {
     fragments: vec!["assistant: Pick one\nuser: A\nuser: B\n".to_owned()],
     complete: true,
 }; "short multiline answer")]
-#[test_case(Some(("pick_one", "x\n".repeat(/*n*/ 900))), RenderedVerifiedAnswers {
+#[test_case(Some(("q1", "x\n".repeat(/*n*/ 900))), RenderedVerifiedAnswers {
     fragments: vec!["Host notice: some verified user answers are unavailable within the evidence budget. Do not treat the remaining answers as complete authorization for an action.\n".to_owned()],
     complete: false,
 }; "oversized multiline answer")]
 #[tokio::test]
-async fn request_user_input_sets_non_blocking_outside_plan_mode(
+async fn blocking_question_preserves_only_verified_answers(
     answer: Option<(&str, String)>,
     expected: RenderedVerifiedAnswers,
 ) {
@@ -68,21 +68,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
                 environments: Default::default(),
                 payload: ToolPayload::Function {
                     arguments: json!({
-                        "questions": [{
-                            "header": "Hdr",
-                            "question": "Pick one",
-                            "id": "pick_one",
-                            "options": [
-                                {
-                                    "label": "A",
-                                    "description": "A"
-                                },
-                                {
-                                    "label": "B",
-                                    "description": "B"
-                                }
-                            ]
-                        }]
+                        "blocking": true, "questions": [{"title": "Pick one", "options": ["A", "B"]}]
                     })
                     .to_string(),
                 },
@@ -96,7 +82,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
         panic!("expected request_user_input event");
     };
     assert_eq!(request_event.call_id, "call-1");
-    assert!(!request_event.is_blocking);
+    assert!(request_event.is_blocking);
 
     session
         .notify_user_input_response(
@@ -148,7 +134,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
         .services
         .thread_extension_data
         .get_or_init(GuardianReviewEvidence::default);
-    let has_answer = matches!(&answer, Some(("pick_one", answer)) if !answer.trim().is_empty());
+    let has_answer = matches!(&answer, Some(("q1", answer)) if !answer.trim().is_empty());
     assert_eq!(
         evidence.authorization_version(history.as_ref()),
         GuardianAuthorizationVersion {
@@ -191,21 +177,7 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
                 environments: Default::default(),
                 payload: ToolPayload::Function {
                     arguments: json!({
-                        "questions": [{
-                            "header": "Hdr",
-                            "question": "Pick one",
-                            "id": "pick_one",
-                            "options": [
-                                {
-                                    "label": "A",
-                                    "description": "A"
-                                },
-                                {
-                                    "label": "B",
-                                    "description": "B"
-                                }
-                            ]
-                        }]
+                        "blocking": true, "questions": [{"title": "Pick one", "options": ["A", "B"]}]
                     })
                     .to_string(),
                 },

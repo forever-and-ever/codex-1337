@@ -112,7 +112,7 @@ async fn native_stop_hook_uses_plugin_policy_refreshed_during_turn(
                 ev_function_call(
                     "pause",
                     "request_user_input",
-                    r#"{"questions":[{"id":"continue","header":"Continue","question":"Continue?","options":[{"label":"Yes","description":"Finish."},{"label":"No","description":"Stop."}]}]}"#,
+                    r#"{"blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]}"#,
                 ),
                 ev_completed("paused-step"),
             ]),
@@ -211,7 +211,7 @@ async fn native_stop_hook_uses_plugin_policy_refreshed_during_turn(
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

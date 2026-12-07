@@ -1871,7 +1871,7 @@ async fn explicit_history_runs_resume_session_start_hook() -> Result<()> {
         .thread;
     resumed
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "continue".to_string(),
+            text: "q1".to_string(),
             text_elements: Vec::new(),
         }]))
         .await?;
@@ -3750,7 +3750,7 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
                 ev_function_call(
                     request_user_input_call_id,
                     "request_user_input",
-                    r#"{"questions":[{"id":"continue","header":"Continue","question":"Continue?","options":[{"label":"Yes (Recommended)","description":"Run it."},{"label":"No","description":"Stop."}]}]}"#,
+                    r#"{"blocking": true, "questions": [{"title": "Continue?", "options": ["Yes (Recommended)", "No"]}]}"#,
                 ),
                 ev_completed("resp-1"),
             ]),
@@ -3848,7 +3848,7 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

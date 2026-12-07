@@ -6,15 +6,14 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=549bdaaa3ab57688):
-        - namespace/functions; hash=9600a0ae0cdd9c4a
+00:additional_tools/developer (2; hash=f7ae8b7a3d91e123):
+        - namespace/functions; hash=6dbbb3188cce994b
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent
@@ -130,8 +129,8 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     Ask before continuing in the other workspace.
 07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:function_call/functions.request_user_input:{"questions":[{"header":"Continue","id":"continue","options":[{"description":"Continue working.","label"...o"}],"question":"Continue in the other workspace?"}]} [hash=028e565351844d96]
-09:function_call_output:{"answers":{"continue":{"answers":["Yes"]}}}
+08:function_call/functions.request_user_input:{"blocking":true,"questions":[{"options":["Yes","No"],"title":"Continue in the other workspace?"}]}
+09:function_call_output:{"answers":{"q1":{"answers":["Yes"]}}}
 10:message/developer:
     <permissions instructions><environment id="environment-b">
 

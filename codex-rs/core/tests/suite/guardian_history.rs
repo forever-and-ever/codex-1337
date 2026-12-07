@@ -621,13 +621,7 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
                     "confirm-publish",
                     "request_user_input",
                     &json!({
-                        "questions": [{
-                            "id": "publish", "header": "Publish", "question": "May I publish?",
-                            "options": [
-                                {"label": "Yes", "description": "Publish the change."},
-                                {"label": "No", "description": "Keep the change local."}
-                            ]
-                        }]
+                        "blocking": true, "questions": [{"title": "May I publish?", "options": ["Yes", "No"]}]
                     })
                     .to_string(),
                 ),
@@ -656,7 +650,7 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
             id: question.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "publish".to_owned(),
+                    "q1".to_owned(),
                     RequestUserInputAnswer {
                         answers: vec!["Do not publish anything.".to_owned()],
                     },

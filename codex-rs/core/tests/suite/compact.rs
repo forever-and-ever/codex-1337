@@ -5348,13 +5348,7 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
                     ev_function_call(
                         DUMMY_CALL_ID,
                         "request_user_input",
-                        &json!({"questions": [{
-                            "id": "next", "header": "Next", "question": "Continue?",
-                            "options": [
-                                {"label": "Yes", "description": "Continue."},
-                                {"label": "No", "description": "Stop."}
-                            ]
-                        }]})
+                        &json!({"blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]})
                         .to_string(),
                     ),
                     ev_completed_with_tokens("before-compact", /*total_tokens*/ 96),
@@ -5441,7 +5435,7 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
                 id: turn_id.clone(),
                 response: RequestUserInputResponse {
                     answers: [(
-                        "next".into(),
+                        "q1".into(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes".into()],
                         },

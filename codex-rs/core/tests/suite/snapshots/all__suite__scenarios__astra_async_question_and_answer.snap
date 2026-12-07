@@ -1,20 +1,19 @@
 ---
 source: core/tests/suite/scenarios.rs
-expression: "context_snapshot::format_context_snapshot(\"Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+expression: "context_snapshot::format_context_snapshot(\"Astra uses the harness question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
-Scenario: Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
+Scenario: Astra uses the harness question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=61afe9e7b2eb063b):
-        - namespace/functions; hash=2419c8545fcb5e4d
+00:additional_tools/developer (2; hash=e82a9d6e6afd8dfc):
+        - namespace/functions; hash=cb615a30740a8c02
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent
@@ -49,7 +48,7 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
     Draft a short launch update. Ask me who it is for and keep working while I answer.
 07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (request) --
-08:function_call/functions.request_user_input_async:{"questions":[{"options":["Internal team","Customers"],"title":"Who should receive the launch update?"}]}
+08:function_call/functions.request_user_input:{"questions":[{"options":["Internal team","Customers"],"title":"Who should receive the launch update?"}]}
 09:function_call_output:{"accepted":true}
 -- request 3 (request) --
 10:message/assistant:

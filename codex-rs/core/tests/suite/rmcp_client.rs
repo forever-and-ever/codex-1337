@@ -970,15 +970,7 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
                         "pause",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue?",
-                                "options": [
-                                    {"label": "Yes (Recommended)", "description": "Continue."},
-                                    {"label": "No", "description": "Stop."}
-                                ]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -1072,7 +1064,7 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes (Recommended)".to_string()],
                         },

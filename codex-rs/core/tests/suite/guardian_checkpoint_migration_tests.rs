@@ -256,12 +256,7 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
                     "ask",
                     "request_user_input",
                     // Keep the transcript independent of serde_json's preserve_order feature.
-                    concat!(
-                        r#"{"questions":[{"header":"Publish","id":"publish","options":["#,
-                        r#"{"description":"Private repository only.","label":"Private"},"#,
-                        r#"{"description":"Keep local.","label":"Nowhere"}],"#,
-                        r#""question":"Where may I publish?"}]}"#,
-                    ),
+                    r#"{"blocking":true,"questions":[{"title":"Where may I publish?","options":["Private repository only.","Keep local."]}]}"#,
                 ),
                 responses::ev_completed("question"),
             ]),
@@ -285,7 +280,7 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
         .submit(Op::UserInputAnswer {
             id: question.turn_id.clone(),
             response: serde_json::from_value(json!({
-                "answers": {"publish": {"answers": ["Private"]}}
+                "answers": {"q1": {"answers": ["Private repository only."]}}
             }))?,
         })
         .await?;
@@ -389,8 +384,8 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
         turn_id: question.turn_id,
         call_id: "ask".to_owned(),
         questions: vec![VerifiedQuestionAnswer {
-            question: "Where may I publish?\nPrivate: Private repository only.".to_owned(),
-            answer: "Private".to_owned(),
+            question: "Where may I publish?".to_owned(),
+            answer: "Private repository only.".to_owned(),
         }],
     };
     // The answer has survived suffix replay, both compactions, and checkpoint replay.

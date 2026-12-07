@@ -6,15 +6,14 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=192d5b122a548b01):
-        - namespace/functions; hash=16aff76d362ec9c9
+00:additional_tools/developer (2; hash=e82a9d6e6afd8dfc):
+        - namespace/functions; hash=cb615a30740a8c02
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent
@@ -70,15 +69,14 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 2 (after request 3: settings changed (model))
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=192d5b122a548b01):
-        - namespace/functions; hash=16aff76d362ec9c9
+00:additional_tools/developer (2; hash=e82a9d6e6afd8dfc):
+        - namespace/functions; hash=cb615a30740a8c02
           - custom/exec
           - function/wait
           - custom/python
           - custom/bash
           - function/write_stdin
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent
@@ -162,12 +160,11 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 3 (after request 5: input diverged at item 00, settings changed (model))
 -- request 6 (turn) --
-00:additional_tools/developer (2; hash=8eca37ef4118f830):
-        - namespace/functions; hash=719cf6016d6433ee
+00:additional_tools/developer (2; hash=13e9ee3dbd7c9433):
+        - namespace/functions; hash=4423f0f21f55251f
           - custom/exec
           - function/wait
           - function/request_user_input
-          - function/request_user_input_async
           - function/fence
         - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
           - function/wait_agent

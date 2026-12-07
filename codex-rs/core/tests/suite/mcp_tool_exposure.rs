@@ -1657,18 +1657,7 @@ async fn apps_guidance_and_deferred_namespace_appear_after_recovery_within_a_tur
                     call_id,
                     "request_user_input",
                     &json!({
-                        "questions": [{
-                            "id": "continue",
-                            "header": "Continue",
-                            "question": "Continue after Apps recovers?",
-                            "options": [{
-                                "label": "Yes (Recommended)",
-                                "description": "Continue the test."
-                            }, {
-                                "label": "No",
-                                "description": "Stop the test."
-                            }]
-                        }]
+                        "blocking": true, "questions": [{"title": "Continue after Apps recovers?", "options": ["Yes (Recommended)", "No"]}]
                     })
                     .to_string(),
                 ),
@@ -1750,7 +1739,7 @@ async fn apps_guidance_and_deferred_namespace_appear_after_recovery_within_a_tur
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1869,15 +1858,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
     let recovery = startup.hold_next_successful_initialize();
     let test = builder().restart_with_auto_env(&server, &warm).await?;
     let question = json!({
-        "questions": [{
-            "id": "continue",
-            "header": "Continue",
-            "question": "Continue the tool call?",
-            "options": [
-                {"label": "Yes (Recommended)", "description": "Continue."},
-                {"label": "No", "description": "Stop."}
-            ]
-        }]
+        "blocking": true, "questions": [{"title": "Continue the tool call?", "options": ["Yes (Recommended)", "No"]}]
     });
     let response = mount_sse_sequence(
         &server,
@@ -1958,7 +1939,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             id: discovered.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -2008,7 +1989,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             id: invoked.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

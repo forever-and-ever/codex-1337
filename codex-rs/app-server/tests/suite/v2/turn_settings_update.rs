@@ -140,7 +140,7 @@ async fn environment_settings_updates_use_the_requested_scope(
     }
     app.send_response(
         request_id,
-        json!({"answers": {"confirm_path": {"answers": ["Yes (Recommended)"]}}}),
+        json!({"answers": {"q1": {"answers": ["Yes (Recommended)"]}}}),
     )
     .await?;
     let _: TurnCompletedNotification = app.read_notification("turn/completed").await?;
@@ -183,18 +183,7 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
                         "pause-turn",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue after the settings update?",
-                                "options": [{
-                                    "label": "Yes (Recommended)",
-                                    "description": "Continue the current turn."
-                                }, {
-                                    "label": "No",
-                                    "description": "Stop the current turn."
-                                }]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue after the settings update?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -346,7 +335,7 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
 
         app.send_response(
             request_id,
-            json!({"answers": {"continue": {"answers": ["Yes (Recommended)"]}}}),
+            json!({"answers": {"q1": {"answers": ["Yes (Recommended)"]}}}),
         )
         .await?;
         timeout(
@@ -566,13 +555,7 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
         responses::ev_function_call(
             "pause-turn",
             "request_user_input",
-            &json!({"questions": [{
-                "id": "continue", "header": "Continue", "question": "Continue?",
-                "options": [
-                    {"label": "Yes", "description": "Continue"},
-                    {"label": "No", "description": "Stop"}
-                ]
-            }]})
+            &json!({"blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]})
             .to_string(),
         ),
         responses::ev_completed("paused"),
@@ -637,7 +620,7 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
     );
     app.send_response(
         request_id,
-        json!({"answers": {"continue": {"answers": ["Yes"]}}}),
+        json!({"answers": {"q1": {"answers": ["Yes"]}}}),
     )
     .await?;
 
@@ -674,7 +657,7 @@ async fn start_turn(app: &mut TestAppServer, thread_id: &str) -> Result<String> 
         .send_turn_start_request(TurnStartParams {
             thread_id: thread_id.to_string(),
             input: vec![UserInput::Text {
-                text: "continue".to_string(),
+                text: "q1".to_string(),
                 text_elements: Vec::new(),
             }],
             ..Default::default()

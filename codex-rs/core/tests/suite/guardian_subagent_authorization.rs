@@ -1115,13 +1115,7 @@ async fn run_guardian_subagent_review(
             ev_function_call(
                 ASK_CALL_ID,
                 "request_user_input",
-                &json!({"questions": [{
-                    "id": "deploy", "header": "Deploy", "question": ROOT_QUESTION,
-                    "options": [
-                        {"label": "Yes", "description": "Deploy privately."},
-                        {"label": "No", "description": "Do not deploy."}
-                    ]
-                }]})
+                &json!({"blocking": true, "questions": [{"title": ROOT_QUESTION, "options": ["Yes", "No"]}]})
                 .to_string(),
             ),
             ev_completed("root-question-response"),
@@ -1236,7 +1230,7 @@ async fn run_guardian_subagent_review(
             id: question.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "deploy".to_owned(),
+                    "q1".to_owned(),
                     RequestUserInputAnswer {
                         answers: vec![answer],
                     },

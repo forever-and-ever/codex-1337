@@ -36,15 +36,7 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
                     responses::ev_function_call(
                         "pause",
                         "request_user_input",
-                        &json!({ "questions": [{
-                        "id": "continue",
-                        "header": "Continue",
-                        "question": "Continue after the settings update?",
-                        "options": [
-                            { "label": "Yes", "description": "Continue the turn." },
-                            { "label": "No", "description": "Stop the turn." }
-                        ]
-                    }] })
+                        &json!({ "blocking": true, "questions": [{"title": "Continue after the settings update?", "options": ["Yes", "No"]}] })
                         .to_string(),
                     ),
                     responses::ev_completed("response-1"),
@@ -126,7 +118,7 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
                 id: paused.turn_id.clone(),
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes".to_string()],
                         },

@@ -939,13 +939,7 @@ async fn assert_plugin_measurement_analytics(remote: bool, background: bool) -> 
                 id,
                 "request_user_input",
                 &json!({
-                    "questions": [{
-                        "id": "continue", "header": "Continue", "question": "Continue?",
-                        "options": [
-                            {"label": "Yes", "description": "Continue the turn."},
-                            {"label": "No", "description": "Stop the turn."}
-                        ]
-                    }]
+                    "blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]
                 })
                 .to_string(),
             ),
@@ -1085,11 +1079,8 @@ enabled = true
                 })
                 .await?;
             assert_eq!(response.status, TurnSettingsUpdateStatus::Applied);
-            mcp.send_response(
-                request_id,
-                json!({"answers": {"continue": {"answers": ["Yes"]}}}),
-            )
-            .await?;
+            mcp.send_response(request_id, json!({"answers": {"q1": {"answers": ["Yes"]}}}))
+                .await?;
         }
         let completed_turn = timeout(
             Duration::from_secs(10),

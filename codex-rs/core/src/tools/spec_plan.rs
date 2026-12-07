@@ -23,7 +23,7 @@ use crate::tools::handlers::PlanHandler;
 use crate::tools::handlers::ReadMcpResourceHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::RequestPluginInstallHandler;
-use crate::tools::handlers::RequestUserInputAsyncHandler;
+
 use crate::tools::handlers::RequestUserInputHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::SleepHandler;
@@ -1339,33 +1339,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         registry.add_with_exposure(
             RequestUserInputHandler {
                 available_modes: request_user_input_available_modes(features),
-            },
-            ToolExposure::DirectModelOnly,
-        );
-    }
-
-    if turn_context.config.experimental_request_user_input_enabled
-        && context
-            .model_info
-            .experimental_supported_tools
-            .iter()
-            // Existing model catalogs still advertise the previous name.
-            .any(|tool| {
-                matches!(
-                    tool.as_str(),
-                    "request_user_input_async" | "send_user_message_async"
-                )
-            })
-    {
-        let model_messages = ResolvedModelMessages::from_model(context.model_info);
-        registry.add_with_exposure(
-            RequestUserInputAsyncHandler {
-                description: model_messages
-                    .request_user_input_async_description()
-                    .to_string(),
-                parameters: model_messages
-                    .request_user_input_async_parameters_override()
-                    .map(str::to_owned),
             },
             ToolExposure::DirectModelOnly,
         );

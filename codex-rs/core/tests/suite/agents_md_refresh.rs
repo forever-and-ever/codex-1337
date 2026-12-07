@@ -291,9 +291,7 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
                 sse(vec![
             ev_response_created("waiting"),
             responses::ev_function_call("pause", "request_user_input", &json!({
-                "questions": [{"id": "continue", "header": "Continue", "question": "Continue?",
-                    "options": [{"label": "Yes", "description": "Continue the turn."},
-                        {"label": "No", "description": "Stop the turn."}]}]
+                "blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]
             }).to_string()),
             ev_completed("waiting"),
         ]),
@@ -331,7 +329,7 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes".to_string()],
                         },

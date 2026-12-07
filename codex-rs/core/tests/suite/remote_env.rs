@@ -902,18 +902,7 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
                         "pause-turn",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue after settings update?",
-                                "options": [{
-                                    "label": "Yes (Recommended)",
-                                    "description": "Continue the test."
-                                }, {
-                                    "label": "No",
-                                    "description": "Stop the test."
-                                }]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue after settings update?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -1022,7 +1011,7 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes (Recommended)".to_string()],
                         },
@@ -1080,13 +1069,7 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
                     ev_function_call(
                         "pause-for-switch",
                         "request_user_input",
-                        &json!({"questions": [{
-                            "id": "continue", "header": "Continue", "question": "Continue?",
-                            "options": [
-                                {"label": "Yes", "description": "Continue the test."},
-                                {"label": "No", "description": "Stop the test."}
-                            ]
-                        }]})
+                        &json!({"blocking": true, "questions": [{"title": "Continue?", "options": ["Yes", "No"]}]})
                         .to_string(),
                     ),
                     ev_completed("first"),
@@ -1164,7 +1147,7 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes".to_string()],
                         },
@@ -1227,18 +1210,7 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                         "pause-for-environment",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue after the environment starts?",
-                                "options": [{
-                                    "label": "Yes (Recommended)",
-                                    "description": "Continue the test."
-                                }, {
-                                    "label": "No",
-                                    "description": "Stop the test."
-                                }]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue after the environment starts?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -1381,7 +1353,7 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes (Recommended)".to_string()],
                         },
@@ -3645,18 +3617,7 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
                         "wait-for-startup",
                         "request_user_input",
                         &json!({
-                            "questions": [{
-                                "id": "continue",
-                                "header": "Continue",
-                                "question": "Continue after startup?",
-                                "options": [{
-                                    "label": "Yes (Recommended)",
-                                    "description": "Continue the test."
-                                }, {
-                                    "label": "No",
-                                    "description": "Stop the test."
-                                }]
-                            }]
+                            "blocking": true, "questions": [{"title": "Continue after startup?", "options": ["Yes (Recommended)", "No"]}]
                         })
                         .to_string(),
                     ),
@@ -3718,7 +3679,7 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "continue".to_string(),
+                        "q1".to_string(),
                         RequestUserInputAnswer {
                             answers: vec!["Yes (Recommended)".to_string()],
                         },

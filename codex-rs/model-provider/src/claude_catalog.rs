@@ -7,9 +7,6 @@ use codex_protocol::openai_models::ToolMode;
 use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::protocol::MultiAgentVersion;
 
-/// The asynchronous question tool is a harness affordance; nothing in it depends on the model.
-const REQUEST_USER_INPUT_ASYNC: &str = "request_user_input_async";
-
 // The bundled role texts describe GPT's channels; native Claude reads each agent message in the
 // envelope the Anthropic adapter gives it.
 const ROOT_AGENT_ROLE: &str = r#"You are `/root`, the primary agent of a team working on the user's goals.
@@ -49,15 +46,6 @@ pub(crate) fn normalize_model_info(
     model.supported_in_api = true;
     // The tool descriptions promise this default; the catalogue's byte fallback is a quarter of it.
     model.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 10_000);
-    if !model
-        .experimental_supported_tools
-        .iter()
-        .any(|tool| tool == REQUEST_USER_INPUT_ASYNC)
-    {
-        model
-            .experimental_supported_tools
-            .push(REQUEST_USER_INPUT_ASYNC.to_string());
-    }
     model
         .model_messages
         .get_or_insert_default()

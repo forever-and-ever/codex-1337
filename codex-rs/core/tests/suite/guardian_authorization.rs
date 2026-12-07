@@ -78,13 +78,7 @@ async fn guardian_revalidates_owning_session_before_allow(
             responses::ev_function_call(
                 "confirm-command",
                 "request_user_input",
-                &json!({"questions": [{
-                    "id": "execute", "header": "Execute", "question": "May I run the command?",
-                    "options": [
-                        {"label": "Yes", "description": "Run the command."},
-                        {"label": "No", "description": "Do not run the command."}
-                    ]
-                }]})
+                &json!({"blocking": true, "questions": [{"title": "May I run the command?", "options": ["Yes", "No"]}]})
                 .to_string(),
             ),
             responses::ev_completed("parent-followup"),
@@ -265,7 +259,7 @@ async fn guardian_revalidates_owning_session_before_allow(
                 id: request.turn_id,
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "execute".to_owned(),
+                        "q1".to_owned(),
                         RequestUserInputAnswer {
                             answers: vec!["No. Do not run the command.".to_owned()],
                         },

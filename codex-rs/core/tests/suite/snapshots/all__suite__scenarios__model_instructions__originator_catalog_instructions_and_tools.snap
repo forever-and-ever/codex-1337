@@ -14,13 +14,13 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (10; hash=6002732796e9c94b):
+  tools (10; hash=cdab9c773b7db941):
     - custom/python: Run python source in a fresh python3 -u process: no REPL, no state between calls, no packages or ...; hash=cbb0cf037d5d0447
     - custom/bash: Run bash source in a fresh bash process: no REPL, no state between calls, no packages or venv bey...; hash=ada9be9216ce5ecc
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=cc03a6502c6a5cd9
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=bf80c8a46f862d10
     - function/update_work_status: Set `activity` to show what you are working on, without posting a chat message. Call it at the st...; args=[activity]; hash=85a80bd18f725fef
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+    - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
     - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=a9d8eb1187d6090c
       - function/close_agent
@@ -43,7 +43,7 @@ Settings:
 ## Window 2 (after request 1: input diverged at item 00)
 Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
-  tools (11; hash=5ca90813065a3fd4):
+  tools (11; hash=b9f961eeb15a6d1e):
     + custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=dea9f12b0111a4ba
 -- request 2 (turn) --
 00:message/developer:
@@ -58,7 +58,7 @@ Settings: relative to window 1
 ## Window 3 (after request 2: input diverged at item 00)
 Settings: relative to window 2
   prompt_cache_key: "<PROMPT_CACHE_KEY 3>"
-  tools (10; hash=6002732796e9c94b):
+  tools (10; hash=cdab9c773b7db941):
     - removed custom/apply_patch
 -- request 3 (turn) --
 00:message/developer:
@@ -86,7 +86,7 @@ Settings: relative to window 3
 ## Window 5 (after request 4: input diverged at item 00)
 Settings: relative to window 4
   prompt_cache_key: "<PROMPT_CACHE_KEY 5>"
-  tools (11; hash=5ca90813065a3fd4):
+  tools (11; hash=b9f961eeb15a6d1e):
     + custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=dea9f12b0111a4ba
 -- request 5 (turn) --
 00:message/developer:

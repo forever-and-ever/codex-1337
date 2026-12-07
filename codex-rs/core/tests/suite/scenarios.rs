@@ -1123,7 +1123,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
                 ev_function_call_with_namespace(
                     "audience-question",
                     "functions",
-                    "request_user_input_async",
+                    "request_user_input",
                     &json!({"questions": [{"title": question, "options": ["Internal team", "Customers"]}]}).to_string(),
                 ),
                 ev_completed("question-response"),
@@ -1244,15 +1244,18 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
             .expect("Responses Lite tools")
             .iter()
             .flat_map(|namespace| namespace["tools"].as_array().into_iter().flatten())
-            .find(|tool| tool["name"] == "request_user_input_async")
+            .find(|tool| tool["name"] == "request_user_input")
             .expect("the async question tool should be directly visible to the model");
-        assert_eq!(tool["parameters"], parameters);
+        assert_eq!(
+            tool["parameters"]["properties"]["blocking"]["type"],
+            "boolean"
+        );
     }
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(
         "astra_async_question_and_answer",
         context_snapshot::format_context_snapshot(
-            "Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.",
+            "Astra uses the harness question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.",
             &entries,
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )
@@ -1274,13 +1277,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                     "pause-for-switch",
                     "functions",
                     "request_user_input",
-                    &json!({"questions": [{
-                        "id": "continue", "header": "Continue", "question": "Continue in the other workspace?",
-                        "options": [
-                            {"label": "Yes", "description": "Continue working."},
-                            {"label": "No", "description": "Stop working."}
-                        ]
-                    }]}).to_string(),
+                    &json!({"blocking": true, "questions": [{"title": "Continue in the other workspace?", "options": ["Yes", "No"]}]}).to_string(),
                 ),
                 ev_completed("first-step"),
             ]),
@@ -1400,7 +1397,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

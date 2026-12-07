@@ -376,7 +376,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
             submit_user_input_response(
                 &mut app_server,
                 json!({
-                    "browser_authorization": {"answers": [&answer]}
+                    "q1": {"answers": [&answer]}
                 }),
             )
             .await?;

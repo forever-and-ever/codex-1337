@@ -13,15 +13,6 @@ use pretty_assertions::assert_eq;
 async fn account_routes_do_not_leak_into_catalog_or_admit_openai_fallbacks() {
     let speak_claude = |model: &mut ModelInfo| {
         model.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 10_000);
-        if !model
-            .experimental_supported_tools
-            .iter()
-            .any(|tool| tool == REQUEST_USER_INPUT_ASYNC)
-        {
-            model
-                .experimental_supported_tools
-                .push(REQUEST_USER_INPUT_ASYNC.to_string());
-        }
         model
             .model_messages
             .get_or_insert_default()

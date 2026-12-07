@@ -1273,18 +1273,7 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
                     "pause-for-thread-instructions",
                     "request_user_input",
                     &json!({
-                        "questions": [{
-                            "id": "continue",
-                            "header": "Continue",
-                            "question": "Continue after updating thread instructions?",
-                            "options": [{
-                                "label": "Yes (Recommended)",
-                                "description": "Continue the current turn."
-                            }, {
-                                "label": "No",
-                                "description": "Stop the current turn."
-                            }]
-                        }]
+                        "blocking": true, "questions": [{"title": "Continue after updating thread instructions?", "options": ["Yes (Recommended)", "No"]}]
                     })
                     .to_string(),
                 ),
@@ -1323,7 +1312,7 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "q1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

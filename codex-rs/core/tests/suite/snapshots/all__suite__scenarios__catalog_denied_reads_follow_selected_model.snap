@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=cfac16ef59f6d654):
-        - namespace/functions; hash=5209ab3d33319708
+00:additional_tools/developer (2; hash=32783418361159e4):
+        - namespace/functions; hash=1e45e3e61266dfa2
           - custom/python
           - custom/bash
           - function/exec_command
@@ -57,8 +57,8 @@ Settings:
 Settings: relative to window 1
   model: "catalog-denied-reads-b"
 -- request 2 (turn) --
-00:additional_tools/developer (2; hash=cfac16ef59f6d654):
-        - namespace/functions; hash=5209ab3d33319708
+00:additional_tools/developer (2; hash=32783418361159e4):
+        - namespace/functions; hash=1e45e3e61266dfa2
           - custom/python
           - custom/bash
           - function/exec_command
