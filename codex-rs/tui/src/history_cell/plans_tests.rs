@@ -18,9 +18,8 @@ fn finalized_plan_reuses_rendered_transcript_lines() {
         .expect("render cache should be populated")
         .1 = vec![HyperlinkLine::from("cached")];
 
-    assert_eq!(
-        visible_lines(cell.transcript_hyperlink_lines(width)),
-        vec![Line::from("cached")]
+    assert!(
+        visible_lines(cell.transcript_hyperlink_lines(width)).ends_with(&[Line::from("cached")])
     );
 }
 

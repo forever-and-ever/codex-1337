@@ -11,6 +11,7 @@ pub(crate) enum FoldGroup {
     Message,
     Injection,
     User,
+    Plan,
     Preamble,
     Alarm,
     Compaction,

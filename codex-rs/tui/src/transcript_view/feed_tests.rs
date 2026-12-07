@@ -907,6 +907,69 @@ fn steps_fold_under_one_header_with_their_figures() {
 }
 
 #[tokio::test]
+async fn proposed_plan_folds_independently_of_the_response() {
+    use crossterm::event::KeyModifiers;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+
+    let plan = crate::history_cell::new_proposed_plan(
+        "Check migration safety".into(),
+        std::path::Path::new("/tmp"),
+    );
+    let cells = [message("reply", "Here is the approach"), Arc::new(plan)];
+    let mut view = TranscriptView::default();
+    let paint = |view: &mut TranscriptView| {
+        crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+            view, &cells, 76, 20,
+        ))
+    };
+    let click = |view: &mut TranscriptView| {
+        let layout = view.current_layout(&cells, 1).unwrap();
+        let targets = layout.fold_targets();
+        let [target] = targets.as_slice() else {
+            panic!("the proposed plan must have one fold");
+        };
+        let (row, columns, _) = layout.fold_position(target).unwrap();
+        let visible_row = view
+            .visible
+            .iter()
+            .position(|visible| visible.index == 1 && visible.row == row)
+            .unwrap();
+        assert!(matches!(
+            view.handle_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: columns.start,
+                    row: u16::try_from(visible_row).unwrap(),
+                    modifiers: KeyModifiers::NONE,
+                },
+                &cells,
+            ),
+            Some(crate::transcript_view::input::ViewAction::Changed)
+        ));
+    };
+    let expanded = paint(&mut view);
+    assert_eq!(expanded.matches("Proposed Plan").count(), 1);
+    assert!(expanded.contains("Check migration safety"));
+
+    click(&mut view);
+    let collapsed = paint(&mut view);
+    assert!(collapsed.contains("Proposed Plan"));
+    assert!(collapsed.contains("Here is the approach"));
+    assert!(!collapsed.contains("Check migration safety"));
+    assert!(
+        view.prepare_entry_layout(&cells, 1, /*full_content*/ true)
+            .unwrap()
+            .text()
+            .contains("Check migration safety")
+    );
+
+    click(&mut view);
+    assert!(paint(&mut view).contains("Check migration safety"));
+}
+
+#[tokio::test]
 async fn grouped_folds_follow_history_arrivals_without_changing_other_kinds() {
     use crossterm::event::KeyModifiers;
     use crossterm::event::MouseButton;

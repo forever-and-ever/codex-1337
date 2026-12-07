@@ -1,9 +1,13 @@
 //! Proposed-plan and plan-update history cells, including foreground contrast on the plan fill.
 
+use super::activity_parts::ActivityParts;
 use super::markdown_render_cache::MarkdownRenderCache;
+use super::output_provenance::OutputMode;
 use super::*;
 use crate::style::accent_color;
 use crate::terminal_hyperlinks::lines_with_sources_eq;
+use crate::transcript_view::EntryKind;
+use crate::transcript_view::FeedEntry;
 use codex_protocol::plan_update::PlanUpdateEvent;
 
 /// Apply the plan surface after Markdown layout, keeping retained reflow styles in sync.
@@ -142,6 +146,29 @@ pub(crate) struct ProposedPlanCell {
     rendered_lines: MarkdownRenderCache,
 }
 
+const PROPOSED_PLAN_TITLE: &str = "Proposed Plan";
+
+impl FeedEntry for ProposedPlanCell {
+    fn feed_kind(&self) -> EntryKind {
+        EntryKind::Plan
+    }
+
+    fn feed_id(&self) -> String {
+        format!("plan:{:x}", std::ptr::from_ref(self).addr())
+    }
+
+    fn feed_title(&self) -> Line<'static> {
+        Line::from(PROPOSED_PLAN_TITLE.bold())
+    }
+
+    fn feed_body(&self, width: u16, _expanded: &FoldState, _mode: OutputMode) -> ActivityParts {
+        ActivityParts {
+            lines: self.render_body(width, crate::markdown_render::ListSpacing::Uniform),
+            ..ActivityParts::default()
+        }
+    }
+}
+
 /// Transient proposed-plan history emitted while a plan is still streaming.
 ///
 /// The lines are already rendered for the stream's current width. A finalized transcript should not
@@ -160,12 +187,20 @@ impl ProposedPlanCell {
         width: u16,
         list_spacing: crate::markdown_render::ListSpacing,
     ) -> Vec<HyperlinkLine> {
-        self.rendered_lines.render(width, list_spacing, || {
-            let mut lines = vec![
-                HyperlinkLine::new(vec!["• ".dim(), "Proposed Plan".bold()].into()),
-                HyperlinkLine::new(Line::from(" ")),
-            ];
+        let mut lines = vec![
+            HyperlinkLine::new(vec!["• ".dim(), PROPOSED_PLAN_TITLE.bold()].into()),
+            HyperlinkLine::new(Line::from(" ")),
+        ];
+        lines.extend(self.render_body(width, list_spacing));
+        lines
+    }
 
+    fn render_body(
+        &self,
+        width: u16,
+        list_spacing: crate::markdown_render::ListSpacing,
+    ) -> Vec<HyperlinkLine> {
+        self.rendered_lines.render(width, list_spacing, || {
             let mut plan_lines = vec![HyperlinkLine::new(Line::from(" "))];
             let plan_style = proposed_plan_style();
             let wrap_width = width.saturating_sub(4).max(1) as usize;
@@ -182,12 +217,10 @@ impl ProposedPlanCell {
             plan_lines.extend(prefix_proposed_plan_lines(body));
             plan_lines.push(HyperlinkLine::new(Line::from(" ")));
 
-            lines.extend(
-                plan_lines
-                    .into_iter()
-                    .map(|line| style_proposed_plan_line(line, plan_style)),
-            );
-            lines
+            plan_lines
+                .into_iter()
+                .map(|line| style_proposed_plan_line(line, plan_style))
+                .collect()
         })
     }
 }

@@ -108,6 +108,9 @@ pub(super) fn feed_entry(cell: &dyn HistoryCell) -> Option<&dyn FeedEntry> {
     if let Some(arrival) = any.downcast_ref::<ArrivalCell>() {
         return Some(arrival);
     }
+    if let Some(plan) = any.downcast_ref::<crate::history_cell::ProposedPlanCell>() {
+        return Some(plan);
+    }
     if let Some(preamble) = any.downcast_ref::<PreambleCell>() {
         return Some(preamble);
     }
@@ -216,6 +219,7 @@ struct Item {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     Arrival(codex_protocol::step_admission::ArrivalKind),
+    Plan,
     Preamble,
     Alarm,
     Compaction,
@@ -260,6 +264,7 @@ impl Kind {
                 EntryKind::Arrival(ArrivalKind::InterAgent) => FoldGroup::Message,
                 EntryKind::Arrival(ArrivalKind::Injection) => FoldGroup::Injection,
                 EntryKind::Arrival(ArrivalKind::User) => FoldGroup::User,
+                EntryKind::Plan => FoldGroup::Plan,
                 EntryKind::Preamble => FoldGroup::Preamble,
                 EntryKind::Alarm => FoldGroup::Alarm,
                 EntryKind::Compaction => FoldGroup::Compaction,
