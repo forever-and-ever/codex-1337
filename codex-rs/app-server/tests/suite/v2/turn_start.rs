@@ -2437,7 +2437,8 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
         .build_initialized()
         .await?;
 
-    let model = "mock-model-collab";
+    // The stock catalog for this model contains its own Default prompt.
+    let model = "gpt-6.2-astra";
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some(model.to_string()),
@@ -2445,12 +2446,14 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
         })
         .await?;
 
-    let plan = "# Plan Mode (Conversational)";
-    let default = "# Collaboration Mode: Default";
+    let bundled = codex_prompts::ResolvedModelMessages::bundled().collaboration_modes();
+    let plan = bundled.plan.text();
+    let default = bundled.default.text();
     let mut previous_projection = Vec::new();
     let mut mode_text = String::new();
-    for (prompt, mode, instructions, added_header) in [
+    for (prompt, mode, instructions, expected_text) in [
         ("Start", None, None, None),
+        ("Still in Default", None, None, None),
         (
             "Continue",
             Some(ModeKind::Default),
@@ -2512,21 +2515,18 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
             "old collaboration fragments remain byte-for-byte: {prompt}",
         );
         let updates = &projection[previous_projection.len()..];
-        if let Some(added_header) = added_header {
+        if let Some(expected_text) = expected_text {
             let [update] = updates else {
                 panic!("expected one collaboration amendment for {prompt}: {updates:?}");
             };
             mode_text = InstructionUpdate::parse(update, "collaboration_mode")
                 .unwrap()
                 .apply(&mode_text);
-            let header = mode_text
-                .strip_prefix("<collaboration_mode>")
-                .unwrap()
-                .lines()
-                .next()
-                .unwrap()
-                .trim_end_matches("</collaboration_mode>");
-            assert_eq!(header, added_header, "{prompt}");
+            assert_eq!(
+                mode_text,
+                format!("<collaboration_mode>{expected_text}</collaboration_mode>"),
+                "{prompt}"
+            );
         } else {
             assert!(
                 updates.is_empty(),

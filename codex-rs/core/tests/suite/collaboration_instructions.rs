@@ -258,9 +258,7 @@ async fn catalog_collaboration_messages_track_mode_changes() -> Result<()> {
 #[test_case(ModeKind::Default; "default")]
 #[test_case(ModeKind::Plan; "plan")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
-    mode: ModeKind,
-) -> Result<()> {
+async fn stock_catalog_refresh_cannot_redefine_collaboration_modes(mode: ModeKind) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     const ETAG_1: &str = "\"collaboration-models-1\"";
@@ -323,9 +321,7 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
         &test.codex,
         ThreadSettingsOverrides {
             collaboration_mode: Some(collab_mode_for_model(
-                mode,
-                MODEL,
-                Some("legacy fallback instructions"),
+                mode, MODEL, /*instructions*/ None,
             )),
             ..Default::default()
         },
@@ -333,12 +329,16 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
     .await?;
 
     let mut requests = Vec::new();
-    for (turn, etag, refreshed_instructions, amendments) in [
-        ("original", ETAG_2, Some(UPDATED), 0),
-        ("updated", ETAG_2, None, 1),
-        ("unchanged", ETAG_3, Some(""), 1),
-        ("cleared", ETAG_3, None, 2),
-        ("still-cleared", ETAG_3, None, 2),
+    let bundled = codex_prompts::ResolvedModelMessages::bundled().collaboration_modes();
+    let expected = match mode {
+        ModeKind::Default => bundled.default.text(),
+        ModeKind::Plan => bundled.plan.text(),
+    };
+    for (turn, etag, refreshed_instructions) in [
+        ("original", ETAG_2, Some(UPDATED)),
+        ("updated", ETAG_2, None),
+        ("unchanged", ETAG_3, Some("")),
+        ("cleared", ETAG_3, None),
     ] {
         if let Some(instructions) = refreshed_instructions {
             models_mocks
@@ -354,57 +354,27 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
         test.submit_text_turn(turn).await?;
         let request = response.single_request();
         let dev_texts = request.message_input_texts("developer");
-        // Catalog refresh must preserve the old prefix and append amendments at the
-        // same authority, not repeatedly replace the instruction document in full.
-        assert_eq!(
-            dev_texts
-                .iter()
-                .filter(|text| text.starts_with(COLLABORATION_MODE_OPEN_TAG))
-                .count(),
-            1,
-            "{turn}"
-        );
-        let patches = dev_texts
+        // An upstream catalog edit (including an explicit empty string) is not a
+        // collaboration-mode transition. Only the user's actual mode switch changes the prefix.
+        let original = dev_texts
             .iter()
-            .filter(|text| InstructionUpdate::parse(text, "collaboration_mode").is_some())
-            .collect::<Vec<_>>();
-        let prior_mode_switch = usize::from(mode == ModeKind::Default);
-        assert_eq!(patches.len(), prior_mode_switch + amendments, "{turn}");
-        let (prior_patches, refresh_patches) = patches.split_at(prior_mode_switch);
-        let project = |patch: &str, before: &str| {
-            InstructionUpdate::parse(patch, "collaboration_mode")
-                .unwrap()
-                .apply(&collab_xml(before))
-        };
-        if let Some(patch) = prior_patches.first() {
-            assert_eq!(project(patch, INACTIVE), collab_xml(ORIGINAL));
+            .find(|text| text.starts_with(COLLABORATION_MODE_OPEN_TAG))
+            .expect("initial Plan instructions");
+        assert_eq!(original, &collab_xml(bundled.plan.text()));
+        let patches = collaboration_amendments(&dev_texts);
+        if mode == ModeKind::Default {
+            let [switch] = patches.as_slice() else {
+                panic!("expected only the mode switch: {turn}")
+            };
+            assert_eq!(
+                InstructionUpdate::parse(switch, "collaboration_mode")
+                    .unwrap()
+                    .apply(original),
+                collab_xml(expected)
+            );
+        } else {
+            assert!(patches.is_empty(), "{turn}");
         }
-        if let Some(patch) = refresh_patches.first() {
-            assert_eq!(project(patch, ORIGINAL), collab_xml(UPDATED));
-        }
-        if let Some(patch) = refresh_patches.get(1) {
-            assert!(project(patch, UPDATED).is_empty());
-        }
-        let inventory = test
-            .codex
-            .context_inventory()
-            .await
-            .map_err(anyhow::Error::msg)?;
-        // The inventory retains superseded instructions beside their amendments.
-        let retained = inventory
-            .sources
-            .iter()
-            .filter_map(|source| match source {
-                codex_protocol::ContextSource::Prompt { text, .. } => Some(text.as_str()),
-                codex_protocol::ContextSource::ToolDeclarations { .. } => None,
-            })
-            .collect::<String>();
-        assert!(retained.contains(ORIGINAL), "{turn}");
-        assert_eq!(
-            retained.matches("<instruction_diff>").count(),
-            prior_mode_switch + amendments,
-            "{turn}"
-        );
         requests.push(request);
     }
 

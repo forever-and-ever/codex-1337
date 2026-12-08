@@ -272,6 +272,15 @@ shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
+## Collaboration prompts
+
+Default and Plan each have one built-in prompt, shared by all stock models:
+[`default.md`](../codex-rs/collaboration-mode-templates/templates/default.md) and
+[`plan.md`](../codex-rs/collaboration-mode-templates/templates/plan.md). A provider
+catalog refresh cannot change them. A custom catalog or explicitly supplied
+mode instructions can. Starting in ordinary Default adds no mode reminder;
+switching back from Plan does.
+
 ## Review a proposed plan
 
 Inline, the first plan shows its full body. Later plans open on whichever takes

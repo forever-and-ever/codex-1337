@@ -45,14 +45,12 @@ fn instruction_updates_are_applied_once_in_retained_history() {
     )];
     let mut previous = None;
 
-    for instructions in [Some("old instructions"), Some("new instructions"), None] {
+    for instructions in [Some("old instructions"), Some("new instructions"), Some("")] {
         let mut world_state = WorldState::default();
         world_state.add_section(CollaborationModeState::from_collaboration_mode(
             Some(ModeKind::Default),
             &settings(instructions),
-            ResolvedModelMessages::bundled().collaboration_modes(),
-            /*update_plan_enabled*/ true,
-            /*custom_model_catalog*/ false,
+            None,
         ));
         let expected: ResponseItem = ContextualUserFragment::into(CollaborationModeInstructions {
             instructions: instructions.unwrap_or_default().to_string(),
@@ -78,7 +76,7 @@ fn instruction_updates_are_applied_once_in_retained_history() {
                 .render_history_fragment_diff(previous.as_ref(), &[])
                 .1
                 .len(),
-            usize::from(instructions.is_some()),
+            usize::from(instructions.is_some_and(|text| !text.is_empty())),
         );
     }
 }
@@ -105,9 +103,7 @@ fn catalog_collaboration_messages_select_mode_variant() {
             let state = CollaborationModeState::from_collaboration_mode(
                 Some(mode),
                 &settings(Some("legacy instructions")),
-                messages,
-                /*update_plan_enabled*/ true,
-                /*custom_model_catalog*/ false,
+                Some(messages),
             );
 
             assert_eq!(state.instructions.as_deref(), Some(expected));
@@ -124,9 +120,7 @@ fn empty_catalog_collaboration_message_suppresses_legacy_instructions() {
     let state = CollaborationModeState::from_collaboration_mode(
         Some(ModeKind::Plan),
         &settings(Some("legacy plan instructions")),
-        messages,
-        /*update_plan_enabled*/ true,
-        /*custom_model_catalog*/ false,
+        Some(messages),
     );
 
     assert_eq!(
@@ -150,9 +144,7 @@ fn missing_catalog_collaboration_message_uses_legacy_instructions() {
         let state = CollaborationModeState::from_collaboration_mode(
             Some(ModeKind::Plan),
             &settings(instructions),
-            messages,
-            /*update_plan_enabled*/ true,
-            /*custom_model_catalog*/ false,
+            Some(messages),
         );
         assert_eq!(
             state.instructions.as_deref(),
@@ -175,9 +167,7 @@ fn legacy_collaboration_mode_snapshots_refresh_catalog_messages_once() {
             let state = CollaborationModeState::from_collaboration_mode(
                 Some(ModeKind::Default),
                 &settings(Some("stale legacy instructions")),
-                messages,
-                /*update_plan_enabled*/ true,
-                /*custom_model_catalog*/ false,
+                Some(messages),
             );
 
             assert_eq!(
@@ -215,11 +205,5 @@ fn settings(instructions: Option<&str>) -> Settings {
 }
 
 fn collaboration_mode_state(mode: ModeKind, instructions: &str) -> CollaborationModeState {
-    CollaborationModeState::from_collaboration_mode(
-        Some(mode),
-        &settings(Some(instructions)),
-        ResolvedModelMessages::bundled().collaboration_modes(),
-        /*update_plan_enabled*/ true,
-        /*custom_model_catalog*/ false,
-    )
+    CollaborationModeState::from_collaboration_mode(Some(mode), &settings(Some(instructions)), None)
 }

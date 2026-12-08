@@ -1034,15 +1034,20 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
         input.contains("Do the work") && input.contains("Continue the unfinished work"),
         "{input}"
     );
-    let collaboration = input
-        .rsplit("<collaboration_mode>")
-        .next()
-        .context("collaboration instructions")?;
-    assert_eq!(
-        collaboration.contains("# Plan Mode"),
-        mode == "plan",
-        "{input}"
-    );
+    let plan = codex_prompts::ResolvedModelMessages::bundled()
+        .collaboration_modes()
+        .plan
+        .text();
+    let plan_block = format!("<collaboration_mode>{plan}</collaboration_mode>");
+    let has_plan = body["input"]
+        .as_array()
+        .context("request input")?
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .any(|part| part["text"].as_str() == Some(plan_block.as_str()));
+    assert_eq!(has_plan, mode == "plan");
     successor.kill().await?;
     Ok(())
 }

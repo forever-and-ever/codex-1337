@@ -416,9 +416,13 @@ impl Session {
             world_state.add_instruction_section(CollaborationModeState::from_collaboration_mode(
                 step_context.active_collaboration_mode,
                 &settings.effective_collaboration_mode().settings,
-                model_messages.collaboration_modes(),
-                turn_context.config.update_plan_enabled,
-                turn_context.config.model_catalog.is_some(),
+                // Mode policy is shared across providers. Only an operator-supplied catalog
+                // can override the presets sent by the client.
+                turn_context
+                    .config
+                    .model_catalog
+                    .as_ref()
+                    .map(|_| model_messages.collaboration_modes()),
             ));
         }
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {

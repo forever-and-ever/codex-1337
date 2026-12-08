@@ -6,7 +6,6 @@ use super::WorldStateUpdate;
 use crate::context::ContextualUserFragment;
 use codex_prompts::ResolvedCollaborationModeMessages;
 use codex_prompts::ResolvedModelMessages;
-use codex_prompts::without_update_plan_instructions;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::models::ContentItem;
@@ -28,45 +27,29 @@ impl CollaborationModeState {
     pub(crate) fn from_collaboration_mode(
         mode: Option<ModeKind>,
         settings: &Settings,
-        messages: ResolvedCollaborationModeMessages<'_>,
-        update_plan_enabled: bool,
-        custom_model_catalog: bool,
+        custom_catalog: Option<ResolvedCollaborationModeMessages<'_>>,
     ) -> Self {
         let bundled = ResolvedModelMessages::bundled().collaboration_modes();
+        let preset = mode
+            .filter(|_| custom_catalog.is_none())
+            .map(|kind| match kind {
+                ModeKind::Default => bundled.default.text(),
+                ModeKind::Plan => bundled.plan.text(),
+            });
         let supplied = settings
             .developer_instructions
             .as_deref()
+            .or(preset)
             .filter(|text| !text.is_empty() && (mode.is_some() || *text != bundled.default.text()));
-        let catalog_instructions = match mode {
-            None if custom_model_catalog => messages
+        let catalog_instructions = custom_catalog.and_then(|messages| match mode {
+            None => messages
                 .initial
                 .filter(|text| !text.is_empty())
                 .or_else(|| messages.default.catalog_override()),
-            None => None,
             Some(ModeKind::Default) => messages.default.catalog_override(),
             Some(ModeKind::Plan) => messages.plan.catalog_override(),
-        };
-        let instructions = catalog_instructions.or(supplied).map(str::to_string);
-        let instructions = instructions.map(|instructions| {
-            if update_plan_enabled {
-                return instructions;
-            }
-            let builtin = match catalog_instructions {
-                Some(_) => !custom_model_catalog,
-                None => {
-                    // Without a catalog override, mode settings may contain a built-in
-                    // preset or custom text. Compare whole strings against bundled presets
-                    // only to recognize built-in text whose disabled update_plan guidance
-                    // we can strip; custom instructions stay unchanged.
-                    instructions == bundled.default.text() || instructions == bundled.plan.text()
-                }
-            };
-            if builtin {
-                without_update_plan_instructions(&instructions)
-            } else {
-                instructions
-            }
         });
+        let instructions = catalog_instructions.or(supplied).map(str::to_owned);
         // Keep an empty-state snapshot so removing instructions clears retained history only once.
         let fragment = CollaborationModeInstructions {
             instructions: instructions.clone().unwrap_or_default(),

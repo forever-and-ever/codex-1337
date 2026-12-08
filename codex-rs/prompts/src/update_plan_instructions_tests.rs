@@ -13,8 +13,8 @@ fn disabled_omits_checklist_sections_and_preserves_other_planning() {
 }
 
 #[test]
-fn disabled_omits_legacy_tool_and_plan_mode_cross_reference_sections() {
-    let instructions = "# Plan Mode\nKeep planning.\n\n## Plan Mode vs update_plan tool\nThe tools are separate.\n\n## Execution\nDo not edit.\n\n## Plan tool\nWhen using the planning tool:\n- Update steps.\n";
+fn disabled_omits_legacy_tool_section() {
+    let instructions = "# Plan Mode\nKeep planning.\n\n## Execution\nDo not edit.\n\n## Plan tool\nWhen using the planning tool:\n- Update steps.\n";
     assert_eq!(
         without_update_plan_instructions(instructions),
         "# Plan Mode\nKeep planning.\n\n## Execution\nDo not edit.\n\n",

@@ -272,11 +272,9 @@ async fn prompt_tools_are_consistent_across_requests(
             .single_request()
             .message_input_texts("developer")
             .join("\n");
-        if custom_instructions || expected_update_plan_enabled {
-            assert!(developer_text.contains(&mode_instructions));
-        } else {
+        assert!(developer_text.contains(&mode_instructions));
+        if !custom_instructions && !expected_update_plan_enabled {
             assert!(!developer_text.contains("update_plan"));
-            assert!(developer_text.contains("Plan Mode (Conversational)"));
         }
         if let Some(instructions) = &config.developer_instructions {
             assert!(
