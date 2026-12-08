@@ -388,34 +388,54 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
     // Paint-only liveness survives header insertion, spacers and reflow without becoming source.
     let label = "Code Mode (α)";
     let label_width = unicode_width::UnicodeWidthStr::width(label);
-    let header = super::HeaderRows {
-        lines: vec![super::HeaderRows::label(Line::from(label), 0..label_width)],
-        fold: None,
-        controls: Vec::new(),
-        tool_mark: None,
-    }
-    .with_tool_mark(Some(crate::motion::MotionMode::Animated), 40);
-    let mark_column = u16::try_from(label_width + 1).unwrap();
-    let nested = TextLayout::with_invocation_rows(
-        vec![super::HeaderRows::label(Line::from(label), 0..label_width)],
-        40,
-        Vec::new(),
-    )
-    .with_tool_mark(super::ToolMark {
-        row: 0,
-        column: mark_column,
-        motion: crate::motion::MotionMode::Animated,
-    })
-    .with_fold_header(header)
-    .with_leading_separator();
-    for width in [40, 20, 40] {
-        let layout = nested.rewrap(width);
+    let title_column = usize::from(crate::transcript_geometry::TITLE_COLUMN);
+    let triangle = crate::transcript_geometry::CONTROL_COLUMN + 1;
+    let beside_fold = triangle + 1;
+    let target = crate::history_cell::activity_parts::FoldTarget::Part("feed:code".into());
+    let nested_mark = u16::try_from(label_width + 1).unwrap();
+    for (width, unfolded, feed_mark) in [
+        (40, None, triangle),
+        (20, Some(false), beside_fold),
+        (40, Some(true), beside_fold),
+    ] {
+        let header = super::HeaderRows {
+            lines: vec![super::HeaderRows::label(
+                Line::from(format!("{}{label}", " ".repeat(title_column))),
+                title_column..title_column + label_width,
+            )],
+            fold: unfolded.map(|unfolded| (target.clone(), unfolded)),
+            controls: Vec::new(),
+            tool_mark: None,
+        }
+        .with_gutter_tool_mark(Some(crate::motion::MotionMode::Animated));
+        let layout = TextLayout::with_invocation_rows(
+            vec![super::HeaderRows::label(Line::from(label), 0..label_width)],
+            40,
+            Vec::new(),
+        )
+        .with_tool_mark(super::ToolMark {
+            row: 0,
+            column: nested_mark,
+            motion: crate::motion::MotionMode::Animated,
+        })
+        .with_fold_header(header)
+        .with_leading_separator()
+        .rewrap(width);
         let area = ratatui::layout::Rect::new(0, 0, width, 6);
         let mut buffer = ratatui::buffer::Buffer::empty(area);
         layout.render(area, &mut buffer, 0);
-        for row in [1, 2] {
-            assert_eq!(buffer[(mark_column, row)].symbol(), "•");
+        for (row, column) in [(1, feed_mark), (2, nested_mark)] {
+            assert_eq!(buffer[(column, row)].symbol(), "•");
             assert!(layout.has_animated_tool_mark(usize::from(row)));
+        }
+        if let Some(unfolded) = unfolded {
+            let (row, hit, _) = layout.fold_position(&target).expect("fold stays clickable");
+            assert_eq!(row, 1);
+            assert!(hit.contains(&triangle));
+            assert_eq!(
+                buffer[(triangle, 1)].symbol(),
+                crate::render::disclosure::glyph(unfolded).trim(),
+            );
         }
         assert_eq!(layout.text(), format!("{label}\n{label}"));
         let mut lines = Vec::new();

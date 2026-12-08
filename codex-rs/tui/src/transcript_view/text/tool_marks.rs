@@ -50,6 +50,22 @@ impl HeaderRows {
         }
         self
     }
+
+    pub(in crate::transcript_view) fn with_gutter_tool_mark(
+        mut self,
+        motion: Option<MotionMode>,
+    ) -> Self {
+        use crate::transcript_geometry::CONTROL_COLUMN;
+        use crate::transcript_geometry::CONTROL_COLUMNS;
+
+        // A live fold uses both glyphs without moving the triangle or crowding the title.
+        self.tool_mark = motion.map(|motion| ToolMark {
+            row: 0,
+            column: CONTROL_COLUMN + CONTROL_COLUMNS / 2 + u16::from(self.fold.is_some()),
+            motion,
+        });
+        self
+    }
 }
 
 impl TextLayout {
