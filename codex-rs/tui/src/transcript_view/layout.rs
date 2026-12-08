@@ -319,7 +319,12 @@ impl TranscriptView {
 }
 
 /// Zero for a loose entry drawn as before; otherwise a digest of everything its feed rows show.
-fn feed_digest(seat: &Seat, revision: u64, bills: u64, plan_view: Option<PlanView>) -> u64 {
+fn feed_digest(
+    seat: &Seat,
+    revision: u64,
+    bills: u64,
+    plan_view: Option<(super::EntryKey, Option<PlanView>)>,
+) -> u64 {
     if *seat == Seat::LOOSE {
         return 0;
     }

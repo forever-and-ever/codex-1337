@@ -414,7 +414,7 @@ impl TranscriptView {
             .then(|| self.feed.plan_predecessors.get(&index))
             .flatten()
             .and_then(|&previous| cells.get(previous));
-        let plan_view = plan_base.map(|_| self.disclosure.raw_plans.view(cell));
+        let selected_plan_view = plan_base.and_then(|_| self.disclosure.plan_overrides.view(cell));
         let presentation = CellPresentation {
             bidi_layout: self.bidi_layout,
             separated,
@@ -426,7 +426,7 @@ impl TranscriptView {
                 &seat,
                 self.feed.revision,
                 self.step_bills.revision(),
-                plan_view,
+                plan_base.map(|base| (EntryKey::cell(base), selected_plan_view)),
             ),
             detailed: full_content,
         };
@@ -443,9 +443,7 @@ impl TranscriptView {
                 TextLayout::for_terminal(lines, width, presentation.bidi_layout)
             };
             let cell = Arc::clone(cell);
-            let plan_base = plan_base
-                .filter(|_| plan_view == Some(plan::PlanView::Diff))
-                .cloned();
+            let plan_base = plan_base.cloned();
             let edits = feed.edit_sources(cells, index);
             let header = seat
                 .header
@@ -477,6 +475,19 @@ impl TranscriptView {
                 {
                     return terminal_layout(cell.display_hyperlink_lines(width), width);
                 }
+                let diff_body = plan_base
+                    .as_deref()
+                    .and_then(plan::completed_source)
+                    .and_then(|previous| {
+                        plan::diff_body(previous, plan::completed_source(cell.as_ref())?, selected_plan_view)
+                    });
+                let plan_view = plan_base.as_ref().map(|_| {
+                    if diff_body.is_some() {
+                        plan::PlanView::Diff
+                    } else {
+                        plan::PlanView::Raw
+                    }
+                });
                 let mut header = header;
                 let content = if header.as_mut().is_some_and(|header| {
                     header.keep_empty_code_mode_open(
@@ -583,12 +594,9 @@ impl TranscriptView {
                             width,
                         ),
                         Content::Body => {
-                            let parts = if let Some(previous) =
-                                plan_base.as_deref().and_then(plan::completed_source)
-                                && let Some(current) = plan::completed_source(cell.as_ref())
-                            {
+                            let parts = if let Some(lines) = diff_body {
                                 ActivityParts {
-                                    lines: plan::diff_body(previous, current),
+                                    lines,
                                     ..ActivityParts::default()
                                 }
                             } else {

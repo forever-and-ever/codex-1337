@@ -105,6 +105,12 @@ impl PlanDiff {
         }
     }
 
+    /// Compare logical lines, including diff headings and context. Terminal wrapping
+    /// does not change an automatic selection during resize.
+    pub(crate) fn fits_full_plan(&self, current: &str) -> bool {
+        self.lines().count() <= current.lines().count()
+    }
+
     pub(crate) fn hunks(&self) -> &[PlanHunk] {
         match self {
             Self::Changed(hunks) => hunks,

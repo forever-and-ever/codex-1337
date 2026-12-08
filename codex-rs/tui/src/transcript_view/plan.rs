@@ -81,31 +81,20 @@ impl PlanView {
 }
 
 #[derive(Default)]
-pub(super) struct RawPlans(HashMap<EntryKey, Weak<dyn HistoryCell>>);
+pub(super) struct PlanOverrides(HashMap<EntryKey, (Weak<dyn HistoryCell>, PlanView)>);
 
-impl RawPlans {
-    pub(super) fn view(&self, cell: &Arc<dyn HistoryCell>) -> PlanView {
-        if self.0.contains_key(&EntryKey::cell(cell)) {
-            PlanView::Raw
-        } else {
-            PlanView::Diff
-        }
+impl PlanOverrides {
+    pub(super) fn view(&self, cell: &Arc<dyn HistoryCell>) -> Option<PlanView> {
+        self.0.get(&EntryKey::cell(cell)).map(|(_, view)| *view)
     }
 
     pub(super) fn set(&mut self, cell: &Arc<dyn HistoryCell>, mode: PlanView) {
-        let key = EntryKey::cell(cell);
-        match mode {
-            PlanView::Raw => {
-                self.0.insert(key, Arc::downgrade(cell));
-            }
-            PlanView::Diff => {
-                self.0.remove(&key);
-            }
-        }
+        self.0
+            .insert(EntryKey::cell(cell), (Arc::downgrade(cell), mode));
     }
 
     pub(super) fn reap(&mut self) {
-        self.0.retain(|_, cell| cell.strong_count() != 0);
+        self.0.retain(|_, (cell, _)| cell.strong_count() != 0);
     }
 }
 
@@ -116,14 +105,23 @@ pub(super) fn completed_source(cell: &dyn HistoryCell) -> Option<&str> {
         .filter(|source| !source.trim().is_empty())
 }
 
-pub(super) fn diff_body(previous: &str, current: &str) -> Vec<HyperlinkLine> {
+pub(super) fn diff_body(
+    previous: &str,
+    current: &str,
+    selected: Option<PlanView>,
+) -> Option<Vec<HyperlinkLine>> {
+    if selected == Some(PlanView::Raw) {
+        return None;
+    }
     let diff = PlanDiff::between(previous, current);
-    render_plan_rows(
-        diff.lines().cloned().map(HyperlinkLine::new).collect(),
-        /*first*/ false,
-        /*top*/ true,
-        /*bottom*/ true,
-    )
+    (selected == Some(PlanView::Diff) || diff.fits_full_plan(current)).then(|| {
+        render_plan_rows(
+            diff.lines().cloned().map(HyperlinkLine::new).collect(),
+            /*first*/ false,
+            /*top*/ true,
+            /*bottom*/ true,
+        )
+    })
 }
 
 #[cfg(test)]

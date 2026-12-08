@@ -103,9 +103,12 @@ fn inline_plan_views_update_when_an_authoritative_predecessor_arrives_or_is_repl
     let hydrated = text(&render(&mut view, &cells, 80, 30));
     assert_eq!(hydrated.matches("[diff]").count(), 1, "{hydrated}");
     assert!(
-        hydrated.contains("− Ship the previous strategy"),
+        hydrated.contains("Ship the current strategy")
+            && !hydrated.contains("− Ship the previous strategy"),
         "{hydrated}"
     );
+    click_tab(&mut view, &cells, 2, PlanView::Diff);
+    assert!(text(&render(&mut view, &cells, 80, 30)).contains("− Ship the previous strategy"));
     assert!(!hydrated.contains("− Draft discarded"), "{hydrated}");
 
     let replacement = completed("Ship the corrected strategy\n");

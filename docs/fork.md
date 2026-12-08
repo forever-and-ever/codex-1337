@@ -272,14 +272,16 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
 ## Review a proposed plan
 
-Inline, the first plan shows its full body. Later plans default to **[diff]**:
-each compares two complete, consecutive plan items in this conversation.
-**[raw]** shows the full proposal. Switching one entry never changes another
+Inline, the first plan shows its full body. Later plans open on whichever takes
+fewer logical lines: **[raw]** for the full proposal or **[diff]** against the
+previous complete plan. Diff headings and context count; ties open on the diff.
+Both tabs remain available. Switching one entry never changes another
 entry’s baseline. If older history hasn’t loaded yet, the first visible plan
 shows its body rather than guessing what came before it.
 
 Choose **Annotate this plan**, or use `/plan-review` to reopen a saved plan.
-A revision opens on **Changes**, with changed passages and a little context.
+Review uses the same shorter-view default. **Changes** shows changed passages
+with a little context.
 Use **[** and **]** to move between changes, **Enter** to jump to the changed
 passage in the current plan, or **d** to switch between Changes and the full
 plan. Deleted passages belong to the previous plan and cannot receive a new

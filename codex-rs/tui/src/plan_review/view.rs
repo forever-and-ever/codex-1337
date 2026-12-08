@@ -122,7 +122,8 @@ impl ReviewView {
     ) {
         self.comparison = match result {
             Ok(Some(diff)) => {
-                let surface = if matches!(self.comparison, Comparison::Pending)
+                let surface = if diff.fits_full_plan(self.markdown())
+                    && matches!(self.comparison, Comparison::Pending)
                     && matches!(self.phase, Phase::Ready(Focus::Plan))
                 {
                     self.pointer_ready = false;

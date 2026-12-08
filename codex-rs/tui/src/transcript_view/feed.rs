@@ -2009,7 +2009,7 @@ impl TranscriptView {
             .feed
             .verify(cells, index, frame, self.step_bills.revision())
         {
-            self.disclosure.raw_plans.reap();
+            self.disclosure.plan_overrides.reap();
             let scoped = self.disclosure.expanded.has_item_defaults()
                 || self.invocations.has_item_defaults();
             let prior_scopes: HashMap<_, _> = if scoped {

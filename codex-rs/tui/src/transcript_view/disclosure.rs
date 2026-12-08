@@ -18,7 +18,7 @@ use super::*;
 
 pub(super) struct Disclosure {
     pub(super) expanded: FoldState,
-    pub(super) raw_plans: super::plan::RawPlans,
+    pub(super) plan_overrides: super::plan::PlanOverrides,
     output_modes: HashMap<String, OutputChoice>,
     output_revision: u64,
     pub(super) focused: Option<ActivityFocus>,
@@ -45,7 +45,7 @@ impl Default for Disclosure {
     fn default() -> Self {
         Self {
             expanded: FoldState::new(),
-            raw_plans: super::plan::RawPlans::default(),
+            plan_overrides: super::plan::PlanOverrides::default(),
             output_modes: HashMap::new(),
             output_revision: 0,
             focused: None,
@@ -716,7 +716,7 @@ impl TranscriptView {
                 return;
             };
             collapsing = false;
-            self.disclosure.raw_plans.set(cell, view);
+            self.disclosure.plan_overrides.set(cell, view);
         } else if let FoldTarget::OutputMode(mode) = target {
             collapsing = false;
             self.disclosure.output_revision = self

@@ -158,8 +158,8 @@ fn overlapping_notes_are_distinct_keyboard_targets_and_new_selection_can_be_canc
 
 #[test]
 fn a_revision_starts_at_changes_and_only_current_text_can_be_annotated() -> Result<()> {
-    let previous = "# Plan\n\nRemove this\nA\nB\nC\nD\nE\nF\nShip red";
-    let current = "# Plan\n\nA\nB\nC\nD\nE\nF\nShip 🐋 now";
+    let previous = "# Plan\n\nRemove this\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nShip red";
+    let current = "# Plan\n\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nShip 🐋 now";
     let mut review = ReviewDriver::new(current, Vec::new());
     review.key(KeyCode::Char('z'), KeyModifiers::NONE);
     review.compare(previous);
