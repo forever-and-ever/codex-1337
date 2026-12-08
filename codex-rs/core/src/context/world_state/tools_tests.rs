@@ -87,7 +87,7 @@ fn renders_added_removed_and_updated_namespace_descriptions() {
     let tools = ToolsState::new(
         [
             ("app".to_string(), "control the Codex App".to_string()),
-            ("kept".to_string(), "unchanged".to_string()),
+            ("kept".to_string(), "unchanged namespace purpose.".repeat(8)),
             (
                 "gmail".to_string(),
                 "access your Google Gmail Account".to_string(),
@@ -96,7 +96,7 @@ fn renders_added_removed_and_updated_namespace_descriptions() {
         metrics.clone(),
     );
     let previous = BTreeMap::from([
-        ("kept".to_string(), "unchanged".to_string()),
+        ("kept".to_string(), "unchanged namespace purpose.".repeat(8)),
         ("gmail".to_string(), "old Gmail description".to_string()),
         (
             "hotline".to_string(),
@@ -332,18 +332,16 @@ fn redistributes_description_space_after_short_and_empty_descriptions() {
 fn reserves_names_and_shares_descriptions_across_added_and_removed_groups() {
     // Both groups' names leave 15 bytes, shared between descriptions and ellipses.
     let namespace = "a".repeat(/*n*/ 3992);
-    let tools = ToolsState::new(
-        [(namespace.clone(), "AAAAAAAA".to_string())],
-        Arc::new(RecordingMetrics::default()),
+    let added = BTreeMap::from([(namespace.clone(), "AAAAAAAA".to_string())]);
+    let removed = BTreeMap::from([("z".to_string(), "ZZZZZZZZ".to_string())]);
+    let rendering = super::render_namespace_groups(
+        &[
+            ("Added deferred tool namespaces", &added),
+            ("Removed deferred tool namespaces", &removed),
+        ],
+        false,
     );
-    let previous = BTreeMap::from([("z".to_string(), "ZZZZZZZZ".to_string())]);
-
-    let rendered = tools
-        .render_fragment_diff(PreviousSectionState::Known(&previous))
-        .1
-        .expect("tools state delta should render")
-        .render()
-        .expect_text();
+    let rendered = format!("<tools>{}</tools>", rendering.body);
 
     assert_eq!(
         rendered,
@@ -392,11 +390,10 @@ fn omits_whole_names_per_group_only_after_dropping_every_description() {
 }
 
 #[test]
-fn reserves_the_empty_state_notice_when_all_namespaces_are_removed() {
-    // The names and empty-state notice leave 15 bytes for descriptions and ellipses.
+fn withdrawing_the_last_namespaces_does_not_relist_them() {
     let namespace = "a".repeat(/*n*/ 3988);
     let previous = BTreeMap::from([
-        (namespace.clone(), "long namespace".to_string()),
+        (namespace, "long namespace".to_string()),
         ("z".to_string(), "short namespace".to_string()),
     ]);
 
@@ -408,13 +405,8 @@ fn reserves_the_empty_state_notice_when_all_namespaces_are_removed() {
         .expect_text();
 
     assert_eq!(
-        (rendered.len(), rendered),
-        (
-            MAX_RENDERED_FRAGMENT_BYTES,
-            format!(
-                "<tools>\nRemoved deferred tool namespaces:\n- {namespace}: lon...\n- z: sh...\nNo deferred tool namespaces remain.\n</tools>"
-            )
-        )
+        rendered,
+        "<tools>\nNo deferred tool namespaces remain.\n</tools>"
     );
 }
 

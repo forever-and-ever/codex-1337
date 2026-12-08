@@ -105,21 +105,8 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
     I drafted the launch notes.
 10:message/developer[3]:
     [01] <instruction_diff>
-        Apply this update to the previously supplied collaboration_mode instructions; unchanged instructions remain in force.
-        --- collaboration_mode/82b8e7ea4fb5ee7896740d7ed843a40e35ffddd3
-        +++ collaboration_mode/2687327fef606d4f05fadbc06e08dbb3c62d3699
-        @@ -1,16 +1 @@
-        -<collaboration_mode># Collaboration Mode: Default
-        -
-        -You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
-        <OMITTED 9 LINES; ~129 TOKENS; hash=c38c53bde0684da6>
-        -If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
-        -
-        -Never use the `request_user_input` tool for permission requests or permission-related escalations.
-        -</collaboration_mode>
-        \\ No newline at end of file
-        +<collaboration_mode>Plan Mode: prepare a plan before making changes.</collaboration_mode>
-        \\ No newline at end of file
+        Replace collaboration_mode instructions in full:
+        <collaboration_mode>Plan Mode: prepare a plan before making changes.</collaboration_mode>
         </instruction_diff>
     [02] cutoff_budget: 350 tokens remain.
     [03] install_budget: 350 tokens remain.
@@ -178,21 +165,8 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
     </compaction_continuation>
 09:message/developer[3]:
     [01] <instruction_diff>
-        Apply this update to the previously supplied collaboration_mode instructions; unchanged instructions remain in force.
-        --- collaboration_mode/82b8e7ea4fb5ee7896740d7ed843a40e35ffddd3
-        +++ collaboration_mode/2687327fef606d4f05fadbc06e08dbb3c62d3699
-        @@ -1,16 +1 @@
-        -<collaboration_mode># Collaboration Mode: Default
-        -
-        -You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
-        <OMITTED 9 LINES; ~129 TOKENS; hash=c38c53bde0684da6>
-        -If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
-        -
-        -Never use the `request_user_input` tool for permission requests or permission-related escalations.
-        -</collaboration_mode>
-        \\ No newline at end of file
-        +<collaboration_mode>Plan Mode: prepare a plan before making changes.</collaboration_mode>
-        \\ No newline at end of file
+        Replace collaboration_mode instructions in full:
+        <collaboration_mode>Plan Mode: prepare a plan before making changes.</collaboration_mode>
         </instruction_diff>
     [02] cutoff_budget: 350 tokens remain.
     [03] install_budget: 350 tokens remain.

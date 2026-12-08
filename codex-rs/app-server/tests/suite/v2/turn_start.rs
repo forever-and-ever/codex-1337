@@ -96,6 +96,7 @@ use codex_utils_absolute_path::test_support::PathExt;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_LIST_TOOL;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::mock_server;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
@@ -2447,7 +2448,7 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
     let plan = "# Plan Mode (Conversational)";
     let default = "# Collaboration Mode: Default";
     let mut previous_projection = Vec::new();
-    let mut current_header = None;
+    let mut mode_text = String::new();
     for (prompt, mode, instructions, added_header) in [
         ("Start", None, None, None),
         (
@@ -2503,12 +2504,7 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
         );
         let projection: Vec<String> = texts
             .into_iter()
-            .filter(|text| {
-                text.starts_with("<instruction_diff>")
-                    && text
-                        .lines()
-                        .any(|line| line.starts_with("--- collaboration_mode/"))
-            })
+            .filter(|text| InstructionUpdate::parse(text, "collaboration_mode").is_some())
             .collect();
         assert_eq!(
             projection.get(..previous_projection.len()),
@@ -2520,19 +2516,17 @@ async fn turn_start_preserves_explicit_default_guidance_and_defers_stock_default
             let [update] = updates else {
                 panic!("expected one collaboration amendment for {prompt}: {updates:?}");
             };
-            let header = |prefix: &str| {
-                update.lines().find_map(|line| {
-                    line.strip_prefix(prefix)
-                        .map(|header| header.trim_end_matches("</collaboration_mode>"))
-                })
-            };
-            assert_eq!(header("-<collaboration_mode>"), current_header, "{prompt}");
-            assert_eq!(
-                header("+<collaboration_mode>"),
-                Some(added_header),
-                "{prompt}"
-            );
-            current_header = Some(added_header);
+            mode_text = InstructionUpdate::parse(update, "collaboration_mode")
+                .unwrap()
+                .apply(&mode_text);
+            let header = mode_text
+                .strip_prefix("<collaboration_mode>")
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .trim_end_matches("</collaboration_mode>");
+            assert_eq!(header, added_header, "{prompt}");
         } else {
             assert!(
                 updates.is_empty(),

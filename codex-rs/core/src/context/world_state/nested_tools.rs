@@ -18,6 +18,7 @@ use codex_extension_api::RenderedWorldStateFragment;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::input_text;
+use codex_utils_output_truncation::TextAmendment;
 use std::sync::Arc;
 
 /// `None` lets the roster the thread inherited stand, saying nothing.
@@ -50,6 +51,7 @@ impl WorldStateSection for NestedToolsState {
         let body = match previous {
             PreviousSectionState::Known(told) => {
                 codex_code_mode::render_roster_amendment(&current, told)
+                    .map(TextAmendment::into_inner)
             }
             PreviousSectionState::Absent | PreviousSectionState::Unknown => {
                 codex_code_mode::render_roster(entries)

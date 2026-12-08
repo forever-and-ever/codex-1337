@@ -20,6 +20,7 @@ use codex_protocol::models::ContentItemNamespace;
 use codex_protocol::models::input_text;
 use codex_protocol::protocol::TOOLS_CLOSE_TAG;
 use codex_protocol::protocol::TOOLS_OPEN_TAG;
+use codex_utils_output_truncation::TextAmendment;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -45,6 +46,12 @@ struct RenderedNamespaces {
     body: String,
     before: FragmentSize,
     after: FragmentSize,
+}
+
+impl RenderedNamespaces {
+    fn is_complete(&self) -> bool {
+        self.before.bytes == self.after.bytes && self.before.namespaces == self.after.namespaces
+    }
 }
 
 impl ToolsState {
@@ -130,13 +137,34 @@ impl WorldStateSection for ToolsState {
                     .filter(|(namespace, _)| !self.deferred_namespaces.contains_key(*namespace))
                     .map(|(namespace, description)| (namespace.clone(), description.clone()))
                     .collect();
-                render_namespace_groups(
+                let delta = render_namespace_groups(
                     &[
                         ("Added deferred tool namespaces", &added),
                         ("Removed deferred tool namespaces", &removed),
                     ],
                     self.deferred_namespaces.is_empty(),
-                )
+                );
+                let replacement = render_namespace_groups(
+                    &[(
+                        "Complete replacement list of deferred tool namespaces",
+                        &self.deferred_namespaces,
+                    )],
+                    self.deferred_namespaces.is_empty(),
+                );
+                // A clipped listing cannot replace the complete facts a sparse delta preserves.
+                if !replacement.is_complete() {
+                    delta
+                } else if !delta.is_complete() {
+                    replacement
+                } else {
+                    TextAmendment::cheapest(
+                        (TOOLS_OPEN_TAG, TOOLS_CLOSE_TAG),
+                        replacement,
+                        delta,
+                        |r| &r.body,
+                    )
+                    .into_inner()
+                }
             }
         };
         record_fragment_metrics(self.metrics.as_ref(), previous, &rendered);

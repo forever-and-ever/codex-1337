@@ -51,6 +51,7 @@ use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
 use codex_thread_store::ThreadStoreError;
 use core_test_support::hooks::trust_discovered_hooks;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::mock_server;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::assert_parent_turn;
@@ -1971,12 +1972,6 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
     };
     let inherited_texts = annotated_texts(&child_input[..parent_input.len()]);
     let appended_texts = annotated_texts(&child_input[parent_input.len()..]);
-    let changed_lines = |text: &str, marker: char| {
-        text.lines()
-            .filter(|line| !line.starts_with("--- ") && !line.starts_with("+++ "))
-            .filter_map(|line| line.strip_prefix(marker).map(str::to_owned))
-            .collect::<Vec<_>>()
-    };
     let role_updates = appended_texts
         .iter()
         .filter(|(_, kind, _)| kind == "context.instruction_diff/multi_agent_usage_hint")
@@ -2013,16 +2008,22 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
         );
         let (authority, _, amendment) = role_updates[0];
         assert_eq!(authority, "developer");
-        assert!(amendment.starts_with("<instruction_diff>\n"));
-        assert!(amendment.contains("\n--- multi_agent_usage_hint/"));
-        assert!(amendment.contains("\n+++ multi_agent_usage_hint/"));
-        assert_eq!(
-            changed_lines(amendment, '-'),
-            vec![format!("<multi_agent_role>{INHERITED_MODEL} root role.")]
-        );
-        assert_eq!(
-            changed_lines(amendment, '+'),
-            vec![format!("<multi_agent_role>{expected_model} subagent role.")]
+        let parent = inherited_texts
+            .iter()
+            .find(|(_, kind, _)| {
+                matches!(
+                    kind.as_str(),
+                    "multi_agent.role_instructions" | "multi_agent.usage_hint"
+                )
+            })
+            .expect("inherited root role");
+        assert!(parent.2.contains(&format!("{INHERITED_MODEL} root role.")));
+        let child = InstructionUpdate::parse(amendment, "multi_agent_usage_hint")
+            .unwrap()
+            .apply(&parent.2);
+        assert!(
+            child.contains(&format!("{expected_model} subagent role."))
+                && !child.contains("root role.")
         );
     }
     if matches!(
@@ -2050,22 +2051,24 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
                     assert_eq!(authority, "developer");
                     assert!(policy.is_none(), "initial policy is published once");
                     assert!(text.starts_with(MULTI_AGENT_MODE_OPEN_TAG));
-                    policy = Some(policy_kind(text));
+                    policy = Some(text.clone());
                 }
                 "context.instruction_diff/multi_agent_mode" => {
                     assert_eq!(authority, "developer");
-                    assert!(text.starts_with("<instruction_diff>\n"));
-                    assert!(text.contains("\n--- multi_agent_mode/"));
-                    assert!(text.contains("\n+++ multi_agent_mode/"));
-                    assert_eq!(
-                        policy_kind(&changed_lines(text, '-').join("\n")),
-                        policy.expect("amendment has a preceding policy")
+                    let previous = policy.as_deref().expect("amendment has a preceding policy");
+                    policy = Some(
+                        InstructionUpdate::parse(text, "multi_agent_mode")
+                            .unwrap()
+                            .apply(previous),
                     );
-                    policy = Some(policy_kind(&changed_lines(text, '+').join("\n")));
                 }
                 _ => continue,
             }
-            transitions.push(policy.expect("policy publication has an endpoint"));
+            transitions.push(policy_kind(
+                policy
+                    .as_deref()
+                    .expect("policy publication has an endpoint"),
+            ));
         }
         let expected = if matches!(
             selection,

@@ -93,14 +93,8 @@ Settings: relative to window 1
           - custom/exec
 08:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied base_instructions instructions; unchanged instructions remain in force.
-    --- base_instructions/ab3b949ce7eb774e1e6461dc93032c2a43a78d23
-    +++ base_instructions/ea87cb61a89c989d6339a9e07faa727e0a569172
-    @@ -1 +1 @@
-    -Use the available tools to help the user.
-    \\ No newline at end of file
-    +Review results before responding.
-    \\ No newline at end of file
+    Replace base_instructions instructions in full:
+    Review results before responding.
     </instruction_diff>
 09:message/developer:
     <model_instructions>

@@ -42,6 +42,7 @@ use codex_utils_path_uri::PathUri;
 use codex_utils_string::approx_bytes_for_tokens;
 use core_test_support::PathBufExt;
 use core_test_support::create_directory_symlink;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::load_default_config_for_test;
 use core_test_support::mock_server;
 use core_test_support::responses;
@@ -230,35 +231,15 @@ fn remove_agents_md_world_state_section(rollout_path: &Path) -> Result<()> {
 }
 
 pub(super) fn instruction_fragments(request: &responses::ResponsesRequest) -> Vec<String> {
-    request
-        .message_input_texts("user")
-        .into_iter()
-        .filter_map(|text| {
-            if text.starts_with("# AGENTS.md instructions") {
-                Some(text)
-            } else if text.starts_with("<instruction_diff>")
-                && text.contains("previously supplied agents_md instructions")
-            {
-                // Compare literal patch contents without coupling provider lifecycle cases to hashes.
-                Some(
-                    text.lines()
-                        .skip_while(|line| !line.starts_with("@@ "))
-                        .take_while(|line| *line != "</instruction_diff>")
-                        .map(|line| format!("{line}\n"))
-                        .collect(),
-                )
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-fn expected_instruction_amendment(before: &str, after: &str) -> String {
-    similar::TextDiff::from_lines(before, after)
-        .unified_diff()
-        .context_radius(3)
-        .to_string()
+    let mut values = Vec::new();
+    for text in request.message_input_texts("user") {
+        if text.starts_with("# AGENTS.md instructions") {
+            values.push(text);
+        } else if let Some(update) = InstructionUpdate::parse(&text, "agents_md") {
+            values.push(update.apply(values.last().map_or("", String::as_str)));
+        }
+    }
+    values
 }
 
 fn expected_instruction_fragment(cwd: &PathUri, contents: &str) -> String {
@@ -789,8 +770,8 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
             .map(|fragments| fragments.last().cloned().expect("instructions message"))
             .collect::<Vec<_>>();
         assert!(latest_instruction_fragments[0].contains(PROJECT_INSTRUCTIONS));
-        assert!(latest_instruction_fragments[1].contains(&format!("-{PROJECT_INSTRUCTIONS}")));
-        assert!(latest_instruction_fragments[2].contains(&format!("+{PROJECT_INSTRUCTIONS}")));
+        assert!(!latest_instruction_fragments[1].contains(PROJECT_INSTRUCTIONS));
+        assert!(latest_instruction_fragments[2].contains(PROJECT_INSTRUCTIONS));
 
         Ok(())
     })
@@ -1235,13 +1216,10 @@ async fn thread_provider_composes_and_clears_only_its_instructions() -> Result<(
             "{GLOBAL_INSTRUCTIONS}\n\n{TASK_USER_INSTRUCTIONS}\n\n{PROJECT_SEPARATOR}\n\n{PROJECT_INSTRUCTIONS}"
         ),
     );
-    let cleared = expected_instruction_amendment(
-        &initial,
-        &expected_instruction_fragment(
+    let cleared = expected_instruction_fragment(
             cwd,
             &format!("{GLOBAL_INSTRUCTIONS}\n\n{PROJECT_SEPARATOR}\n\n{PROJECT_INSTRUCTIONS}"),
-        ),
-    );
+        );
     assert_eq!(
         response_mock
             .requests()
@@ -1332,15 +1310,12 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
             "{GLOBAL_INSTRUCTIONS}\n\n{TASK_USER_INSTRUCTIONS}\n\n{PROJECT_SEPARATOR}\n\n{PROJECT_INSTRUCTIONS}"
         ),
     );
-    let updated = expected_instruction_amendment(
-        &initial,
-        &expected_instruction_fragment(
+    let updated = expected_instruction_fragment(
             cwd,
             &format!(
                 "{GLOBAL_INSTRUCTIONS}\n\n{UPDATED_TASK_USER_INSTRUCTIONS}\n\n{PROJECT_SEPARATOR}\n\n{PROJECT_INSTRUCTIONS}"
             ),
-        ),
-    );
+        );
     assert_eq!(
         response_mock
             .requests()
@@ -1499,12 +1474,9 @@ async fn thread_provider_enforces_its_own_limit_before_startup_and_sampling() ->
         // The full thread budget is independent of global instructions and wrapping.
         // Changing environments must also remove the previously selected repository docs.
         let host_text = "x".repeat(approx_bytes_for_tokens(/*tokens*/ 10_000));
-        let expected = expected_instruction_amendment(
-            &instruction_fragments(&response_mock.requests()[0])[0],
-            &expected_provider_only_instruction_fragment(&format!(
-                "{GLOBAL_INSTRUCTIONS}\n\n{host_text}"
-            )),
-        );
+        let expected = expected_provider_only_instruction_fragment(&format!(
+            "{GLOBAL_INSTRUCTIONS}\n\n{host_text}"
+        ));
         fixture.provider.set_instructions(Some(Instructions {
             text: host_text,
             source: None,
@@ -1674,10 +1646,7 @@ async fn fork_preserves_thread_instructions(
         let final_fragments = if offline {
             vec![
                 initial.clone(),
-                expected_instruction_amendment(
-                    &initial,
-                    &expected_provider_only_instruction_fragment(UPDATED_TASK_USER_INSTRUCTIONS),
-                ),
+                expected_provider_only_instruction_fragment(UPDATED_TASK_USER_INSTRUCTIONS),
             ]
         } else {
             vec![initial.clone()]
@@ -1778,9 +1747,8 @@ async fn thread_provider_lives_with_its_session_across_resume() -> Result<()> {
         );
         assert_eq!(
             instruction_fragments(&requests[1]).last(),
-            Some(&expected_instruction_amendment(
-                &expected_provider_only_instruction_fragment(UPDATED_TASK_USER_INSTRUCTIONS),
-                &expected_provider_only_instruction_fragment("cold session instructions"),
+            Some(&expected_provider_only_instruction_fragment(
+                "cold session instructions"
             )),
         );
         Ok(())
@@ -1867,13 +1835,10 @@ async fn fresh_thread_composes_global_before_project_and_reports_sources() -> Re
     );
     let fragments = instruction_fragments(&requests[0]);
     assert_eq!(fragments, vec![expected_fragment.clone()]);
-    let updated_fragment = expected_instruction_amendment(
-        &expected_fragment,
-        &expected_instruction_fragment(
+    let updated_fragment = expected_instruction_fragment(
             &test.executor_environment().selection().cwd,
             &format!("{NEW_GLOBAL_INSTRUCTIONS}\n\n{PROJECT_SEPARATOR}\n\n{PROJECT_INSTRUCTIONS}"),
-        ),
-    );
+        );
     assert_eq!(
         instruction_fragments(&requests[1]),
         vec![expected_fragment, updated_fragment]
@@ -2096,12 +2061,9 @@ async fn multi_environment_thread_refreshes_global_and_keeps_repository_snapshot
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2);
     assert_single_instruction_fragment(&requests[0], &expected);
-    let replacement = expected_instruction_amendment(
-        &expected,
-        &expected_provider_only_instruction_fragment(
+    let replacement = expected_provider_only_instruction_fragment(
             &contents.replace(GLOBAL_INSTRUCTIONS, NEW_GLOBAL_INSTRUCTIONS),
-        ),
-    );
+        );
     assert_eq!(
         instruction_fragments(&requests[1]),
         vec![expected, replacement]
@@ -2448,10 +2410,7 @@ async fn fork_injects_changed_agents_md_once() -> Result<()> {
             "fork should replay the parent's original structured input prefix"
         );
         let initial = expected_provider_only_instruction_fragment(OLD_GLOBAL_INSTRUCTIONS);
-        let replacement = expected_instruction_amendment(
-            &initial,
-            &expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS),
-        );
+        let replacement = expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS);
         assert_eq!(instruction_fragments(&requests[0]), vec![initial.clone()]);
         assert_eq!(
             instruction_fragments(&requests[1]),
@@ -2461,10 +2420,8 @@ async fn fork_injects_changed_agents_md_once() -> Result<()> {
             instruction_fragments(&requests[2]),
             vec![initial.clone(), replacement.clone()]
         );
-        let refreshed = expected_instruction_amendment(
-            &expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS),
-            &expected_provider_only_instruction_fragment("instructions changed after fork"),
-        );
+        let refreshed =
+            expected_provider_only_instruction_fragment("instructions changed after fork");
         assert_eq!(
             instruction_fragments(&requests[3]),
             vec![initial, replacement, refreshed]
@@ -2606,10 +2563,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     // that applied snapshot without independently loading the global provider.
     let expected_fragment = expected_provider_only_instruction_fragment(OLD_GLOBAL_INSTRUCTIONS);
     assert_single_instruction_fragment(&seed_request, &expected_fragment);
-    let replacement = expected_instruction_amendment(
-        &expected_fragment,
-        &expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS),
-    );
+    let replacement = expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS);
     let inherited_fragments = vec![expected_fragment, replacement];
     assert_eq!(instruction_fragments(&spawn_request), inherited_fragments);
     if fork_context {
@@ -2680,10 +2634,8 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     let parent_follow_up =
         responses::mount_sse_once(&server, responses::sse_completed("parent-refresh")).await;
     test.submit_turn("refresh the parent independently").await?;
-    let refreshed = expected_instruction_amendment(
-        &expected_provider_only_instruction_fragment(NEW_GLOBAL_INSTRUCTIONS),
-        &expected_provider_only_instruction_fragment("instructions changed after child creation"),
-    );
+    let refreshed =
+        expected_provider_only_instruction_fragment("instructions changed after child creation");
     let mut parent_fragments = instruction_fragments(&spawn_request);
     parent_fragments.push(refreshed);
     assert_eq!(

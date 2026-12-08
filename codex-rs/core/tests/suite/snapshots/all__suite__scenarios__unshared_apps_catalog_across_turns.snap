@@ -158,21 +158,11 @@ Settings: relative to window 1
     done
 05:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/f907247ac78588f8d51d9480070283ca20d14f13
-    +++ permissions/a1b8a4a13d60c79324289b623760bf4eb84842a1
-    @@ -1,59 +1,4 @@
-     <permissions instructions>
-    -Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sa... permits reading files. Network access is restricted. [hash=97967fa3e5bd20df]
-    -# Escalation Requests
-    <OMITTED 52 LINES; ~797 TOKENS; hash=9c26088a69ccaa18>
-    -- ["npm", "run", "dev"]
-    -- ["gh", "pr", "check"]
-    -- ["cargo", "test"]
-    +Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access...ll commands are permitted. Network access is enabled. [hash=e4271d3231be6838]
-    +Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-     </permissions instructions>
-    \\ No newline at end of file
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+    </permissions instructions>
     </instruction_diff>
 06:message/user:
     <ENVIRONMENT_CONTEXT>

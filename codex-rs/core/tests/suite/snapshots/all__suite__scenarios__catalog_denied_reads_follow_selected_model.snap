@@ -101,18 +101,15 @@ Settings: relative to window 1
     </model_instructions>
 06:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/<REVISION 1>
-    +++ permissions/<REVISION 2>
-    @@ -1,7 +1,7 @@
-     <permissions instructions>
-     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: ...ries requires approval. Network access is restricted. [hash=b5e1d0aaf611842e]
-     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    -Model A denied reads:
-    +Model B denied reads:
-     The active permission profile denies reading these paths/globs. Do not request escalation or additional... to read them; these denials are policy restrictions. [hash=620df85da4caa0c7]
-     - path `<CWD>/catalog-denied`
-     - glob `<CWD>/catalog-secrets/*.key`
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
+    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+    Model B denied reads:
+    The active permission profile denies reading these paths/globs. Do not request escalation or additional ... to read them; these denials are policy restrictions. [hash=46af8c20fb529219]
+    - path `<CWD>/catalog-denied`
+    - glob `<CWD>/catalog-secrets/*.key`
+    </permissions instructions>
     </instruction_diff>
 07:message/user:
     Continue with the selected model.

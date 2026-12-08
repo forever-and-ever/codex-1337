@@ -6,6 +6,8 @@
 //! of the opening catalog stays valid. A catalog that omits entries under budget pressure cannot
 //! be amended, because the model never saw the omitted entries, so it is replaced whole.
 
+use codex_utils_output_truncation::AmendmentForm;
+use codex_utils_output_truncation::TextAmendment;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 
@@ -379,8 +381,19 @@ impl Section {
             return (Shown::Listed(listing), Post::Nothing);
         }
         let amendment = self.amendment(&changes, restored);
-        if amendment.len() >= catalog.body.len() {
-            return list(catalog);
+        let replacement = format!(
+            "\nThis replaces the previous {} listing.{}",
+            self.voice.id, catalog.body
+        );
+        let (form, amendment) = TextAmendment::cheapest(
+            (SKILLS_INSTRUCTIONS_OPEN_TAG, SKILLS_INSTRUCTIONS_CLOSE_TAG),
+            replacement,
+            amendment,
+            String::as_str,
+        )
+        .into_parts();
+        if let AmendmentForm::Replacement = form {
+            return (listed(catalog), Post::News(amendment));
         }
         let shown = Shown::Listed(Listing {
             usage: listing.usage,
@@ -435,12 +448,15 @@ impl Section {
 }
 
 fn list(catalog: &Catalog) -> (Shown, Post) {
-    let shown = Shown::Listed(Listing {
+    (listed(catalog), Post::News(catalog.body.clone()))
+}
+
+fn listed(catalog: &Catalog) -> Shown {
+    Shown::Listed(Listing {
         usage: catalog.usage,
         abridged: catalog.abridged,
         roster: catalog.muster.roster(),
-    });
-    (shown, Post::News(catalog.body.clone()))
+    })
 }
 
 pub(crate) fn executor_section(

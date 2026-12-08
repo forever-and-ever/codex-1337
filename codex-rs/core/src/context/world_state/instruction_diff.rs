@@ -1,6 +1,8 @@
 //! Full instruction values belong to the harness; amendments alone enter a live window.
 //! Every section renders through here, so a blank fragment with nothing to revoke never enters.
 
+use codex_utils_output_truncation::TextAmendment;
+
 #[path = "instruction_projection.rs"]
 mod projection;
 
@@ -36,7 +38,7 @@ pub(super) enum Entry {
 }
 
 pub(super) enum Amendment {
-    Unified(&'static str),
+    Literal(&'static str),
     Semantic(Option<WorldStateContextFragment>),
 }
 
@@ -60,14 +62,14 @@ impl Entry {
             return render_eloquent(self.renderer(), previous, latest);
         };
         let instruction_id = match amendment {
-            Amendment::Unified(identity) => *identity,
+            Amendment::Literal(identity) => *identity,
             Amendment::Semantic(_) => id,
         };
         let prior = stored
             .and_then(|snapshot| revision(snapshot, instruction_id))
             .filter(|revision| revision.retained(retained));
         let (current, state, rendered) = match amendment {
-            Amendment::Unified(_) => {
+            Amendment::Literal(_) => {
                 let (state, full) =
                     render_eloquent(section.as_ref(), PreviousSectionState::Absent, None);
                 let Canonical::Instruction(current) = canonical(&full) else {
@@ -111,9 +113,9 @@ impl Entry {
             }
             Some(mut prior) => {
                 let updates = match amendment {
-                    Amendment::Unified(_) => {
-                        diff(instruction_id, prior.current.as_ref(), current.as_ref())
-                            .map(WorldStateUpdate::fragment)
+                    Amendment::Literal(_) => {
+                        amend(instruction_id, prior.current.as_ref(), current.as_ref())
+                            .map(|update| WorldStateUpdate::fragment(update.into_inner()))
                             .into_iter()
                             .collect()
                     }
@@ -178,7 +180,7 @@ impl WorldState {
         );
         self.sections.insert(
             id,
-            Entry::Instruction(Box::new(section), Amendment::Unified(identity)),
+            Entry::Instruction(Box::new(section), Amendment::Literal(identity)),
         );
     }
 }
@@ -323,8 +325,9 @@ pub(super) fn retire_missing(
         let was_retained = prior.retained(retained);
         if let Some(before) = prior.current.take()
             && was_retained
-            && let Some(removal) = diff(id, Some(&before), None)
+            && let Some(removal) = amend(id, Some(&before), None)
         {
+            let removal = removal.into_inner();
             prior.lineage.push(removal.fingerprint());
             updates.push(WorldStateUpdate::fragment(removal));
         }
@@ -390,8 +393,8 @@ fn reading(text: Option<&Text>) -> Option<(&Authority, &str)> {
     text.map(|text| (&text.authority, text.text.as_str()))
 }
 
-/// Patches `before` into `after`; agreeing texts need no amendment.
-fn diff(id: &str, before: Option<&Text>, after: Option<&Text>) -> Option<Text> {
+/// Appends the cheapest equivalent update at the original authority.
+fn amend(id: &str, before: Option<&Text>, after: Option<&Text>) -> Option<TextAmendment<Text>> {
     if let (Some(before), Some(after)) = (before, after) {
         assert_eq!(
             before.authority, after.authority,
@@ -414,14 +417,24 @@ fn diff(id: &str, before: Option<&Text>, after: Option<&Text>) -> Option<Text> {
         .context_radius(3)
         .header(&format!("{id}/{from}"), &format!("{id}/{to}"))
         .to_string();
-    Some(Text {
-        authority,
+    let replacement = match after {
+        Some(_) => format!("{OPEN}\nReplace {id} instructions in full:\n{new}\n{CLOSE}"),
+        None => format!("{OPEN}\nRevoke {id} instructions.\n{CLOSE}"),
+    };
+    let wrap = |text| Text {
+        authority: authority.clone(),
         metadata: endpoint.metadata.clone(),
         kind: ContentItemKind(format!("{DIFF_KIND_PREFIX}{id}")),
-        text: format!(
+        text,
+    };
+    Some(TextAmendment::cheapest(
+        ("", ""),
+        wrap(replacement),
+        wrap(format!(
             "{OPEN}\nApply this update to the previously supplied {id} instructions; unchanged instructions remain in force.\n{patch}{CLOSE}"
-        ),
-    })
+        )),
+        |candidate| &candidate.text,
+    ))
 }
 
 fn fingerprint(role: &str, kind: &ContentItemKind, text: &str) -> WorldStateHash {

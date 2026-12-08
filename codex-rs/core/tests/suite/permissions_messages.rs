@@ -20,6 +20,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -44,7 +45,7 @@ fn permissions_texts(request: &ResponsesRequest) -> Vec<String> {
         .into_iter()
         .filter(|text| {
             text.contains("<permissions instructions>")
-                || text.starts_with("<instruction_diff>\nApply this update to the previously supplied permissions instructions;")
+                || InstructionUpdate::parse(text, "permissions").is_some()
         })
         .map(|text| text.replace("\r\n", "\n"))
         .collect()
@@ -63,12 +64,10 @@ fn permissions_annotations(
                 .flatten()
                 .enumerate()
                 .filter(|(_, content)| {
-                    content["text"]
-                        .as_str()
-                        .is_some_and(|text| {
-                            text.contains("<permissions instructions>")
-                                || text.starts_with("<instruction_diff>\nApply this update to the previously supplied permissions instructions;")
-                        })
+                    content["text"].as_str().is_some_and(|text| {
+                        text.contains("<permissions instructions>")
+                            || InstructionUpdate::parse(text, "permissions").is_some()
+                    })
                 })
                 .map(|(index, _)| {
                     (
@@ -284,8 +283,14 @@ async fn catalog_approval_instruction_parts_are_sent_in_initial_permissions(
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0], first);
         assert!(updates[1].starts_with("<instruction_diff>\n"));
-        assert!(updates[1].contains("\n-Catalog permission tool\n+# request_permissions Tool\n"));
-        assert!(updates[1].contains("\n-Catalog automatic review\n"));
+        let current = InstructionUpdate::parse(&updates[1], "permissions")
+            .unwrap()
+            .apply(&first);
+        assert!(current.contains("# request_permissions Tool"));
+        assert!(
+            !current.contains("Catalog permission tool")
+                && !current.contains("Catalog automatic review")
+        );
         assert_eq!(
             permissions_annotations(&next),
             vec![
@@ -819,13 +824,15 @@ async fn resume_replays_permissions_messages() -> Result<()> {
 
     let permissions = permissions_texts(&req3.single_request());
     assert_eq!(permissions.len(), 3);
-    // TELOS(instruction-amendments): resume replays both directional amendments, not full copies.
-    assert!(permissions[0].starts_with("<permissions instructions>"));
-    assert!(permissions[1].starts_with("<instruction_diff>"));
-    assert!(permissions[1].contains("+Approval policy is currently never."));
-    assert!(permissions[2].starts_with("<instruction_diff>"));
-    assert!(permissions[2].contains("-Approval policy is currently never."));
-    assert!(permissions[2].contains("+# Escalation Requests"));
+    let changed = InstructionUpdate::parse(&permissions[1], "permissions")
+        .unwrap()
+        .apply(&permissions[0]);
+    let restored = InstructionUpdate::parse(&permissions[2], "permissions")
+        .unwrap()
+        .apply(&changed);
+    assert!(changed.contains("Approval policy is currently never."));
+    assert!(!restored.contains("Approval policy is currently never."));
+    assert!(restored.contains("# Escalation Requests"));
 
     Ok(())
 }
@@ -1080,9 +1087,10 @@ pub(super) async fn catalog_denied_reads_model_change_requests() -> Result<Vec<R
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0], first);
         assert!(updates[1].starts_with("<instruction_diff>\n"));
-        assert!(updates[1].contains("\n-Model A denied reads:\n+Model B denied reads:\n"));
-        assert!(updates[1].contains(&format!("- path `{denied_path}`")));
-        assert!(updates[1].contains(&format!("- glob `{denied_glob}`")));
+        let current = InstructionUpdate::parse(&updates[1], "permissions").unwrap().apply(&first);
+        assert!(current.contains("Model B denied reads:") && !current.contains("Model A denied reads:"));
+        assert!(current.contains(&format!("- path `{denied_path}`")));
+        assert!(current.contains(&format!("- glob `{denied_glob}`")));
         assert_eq!(
             permissions_texts(&requests[2]),
             permissions_texts(&requests[1])

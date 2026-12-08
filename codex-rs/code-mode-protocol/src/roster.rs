@@ -4,6 +4,7 @@
 use crate::ToolDefinition;
 use crate::discovery::compact_tool_summary;
 use crate::presentation::ToolDialect;
+use codex_utils_output_truncation::TextAmendment;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -70,10 +71,10 @@ pub fn render_roster(entries: &[RosterEntry]) -> Option<String> {
 }
 
 /// What changed since the roster the model last read; nothing when the two agree.
-pub fn render_roster_amendment(entries: &RosterRecord, told: &RosterRecord) -> Option<String> {
-    if entries.is_empty() {
-        return (!told.is_empty()).then(|| "\nNo rostered tools remain.\n".to_owned());
-    }
+pub fn render_roster_amendment(
+    entries: &RosterRecord,
+    told: &RosterRecord,
+) -> Option<TextAmendment<String>> {
     let mut body = String::from("\n");
     let mut removed = String::new();
     let mut previous = told.iter().peekable();
@@ -99,7 +100,23 @@ pub fn render_roster_amendment(entries: &RosterRecord, told: &RosterRecord) -> O
         body.push_str("Removed:\n");
         body.push_str(&removed);
     }
-    (body.len() > 1).then_some(body)
+    if body.len() == 1 {
+        return None;
+    }
+    let mut replacement = if entries.is_empty() {
+        "\nNo rostered tools remain.\n".to_owned()
+    } else {
+        format!("\nReplacement roster. {HEADER}\n")
+    };
+    for (name, purpose) in entries {
+        let _ = writeln!(replacement, "- {name}: {purpose}");
+    }
+    Some(TextAmendment::cheapest(
+        ROSTER_TAGS,
+        replacement,
+        body,
+        String::as_str,
+    ))
 }
 
 #[cfg(test)]

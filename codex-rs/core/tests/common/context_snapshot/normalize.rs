@@ -255,10 +255,11 @@ impl Normalizer {
             Regex::new(r"^(---|\+\+\+) ([^/]+)/([0-9a-f]{40})$")
                 .expect("instruction revision regex")
         });
+        let is_replacement = text.starts_with("<instruction_diff>\nReplace ");
         let normalized = text
             .split('\n')
             .map(|line| {
-                let (prefix, body) = if line.starts_with(['+', '-', ' ']) {
+                let (prefix, body) = if !is_replacement && line.starts_with(['+', '-', ' ']) {
                     line.split_at(1)
                 } else {
                     ("", line)

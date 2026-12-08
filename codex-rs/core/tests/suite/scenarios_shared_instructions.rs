@@ -2,7 +2,6 @@
 
 use super::super::agents_md::RecordingThreadInstructionsProvider;
 use super::super::agents_md::expected_provider_only_instruction_fragment;
-use super::super::agents_md::instruction_fragments as instruction_history;
 use super::super::agents_md::persisted_resume_history;
 use super::super::agents_md::submit_thread_turn;
 use super::*;
@@ -127,11 +126,18 @@ async fn running_descendants_refresh_only_shared_thread_instructions(shared: boo
             let changes = instruction_changes(&request);
             assert_eq!(changes.len(), if shared { change_count } else { 0 });
             if let Some(changed) = changes.first() {
-                assert!(changed.contains(&format!("-{INITIAL}\n+{UPDATED}")));
+                assert_eq!(
+                    InstructionUpdate::parse(changed, "agents_md")
+                        .unwrap()
+                        .apply(&expected_provider_only_instruction_fragment(INITIAL)),
+                    expected_provider_only_instruction_fragment(UPDATED)
+                );
             }
             if let Some(removed) = changes.get(1) {
-                assert!(removed.contains(&format!("-{UPDATED}")));
-                assert!(removed.contains("/removed"));
+                assert!(matches!(
+                    InstructionUpdate::parse(removed, "agents_md"),
+                    Some(InstructionUpdate::Revoke)
+                ));
             }
             request_history.push(request);
         }
@@ -311,8 +317,16 @@ async fn guardian_tracks_shared_instruction_updates_in_running_descendants() -> 
             vec![0, 0, 1, 1, 0, 2, 2, 0, 2],
         );
         let changes = instruction_changes(&requests[8]);
-        assert!(changes[0].contains(&format!("-{INITIAL}\n+{UPDATED}")));
-        assert!(changes[1].contains(&format!("-{UPDATED}")));
+        assert_eq!(
+            InstructionUpdate::parse(&changes[0], "agents_md")
+                .unwrap()
+                .apply(&expected_provider_only_instruction_fragment(INITIAL)),
+            expected_provider_only_instruction_fragment(UPDATED)
+        );
+        assert!(matches!(
+            InstructionUpdate::parse(&changes[1], "agents_md"),
+            Some(InstructionUpdate::Revoke)
+        ));
         let reviewers = [1, 4, 7].map(|index| {
             let metadata = requests[index].body_json()["client_metadata"].clone();
             assert_eq!(metadata["x-openai-subagent"], "guardian");
@@ -337,7 +351,8 @@ fn instruction_changes(request: &responses::ResponsesRequest) -> Vec<String> {
 }
 
 fn instruction_fragments(request: &responses::ResponsesRequest) -> Vec<String> {
-    instruction_history(request)
+    request
+        .message_input_texts("user")
         .into_iter()
         .filter(|text| text.starts_with("# AGENTS.md instructions"))
         .collect()

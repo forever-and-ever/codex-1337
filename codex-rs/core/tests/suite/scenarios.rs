@@ -27,6 +27,7 @@ use codex_attachment_store::AttachmentStoreErrorKind;
 use codex_attachment_store::UploadContent;
 use codex_core::RequestCountry;
 use codex_protocol_test_support::ContentItemTestExt;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::mock_server;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -4419,7 +4420,9 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
                     .any(|part| {
                         part["text"].as_str().is_some_and(|body| {
                             !body.starts_with("<compaction_continuation>")
-                                && if body.starts_with("<instruction_diff>") {
+                                && if body.starts_with("<instruction_diff>")
+                                    && !body.starts_with("<instruction_diff>\nReplace ")
+                                {
                                     body.lines().any(|line| {
                                         line.starts_with('+')
                                             && !line.starts_with("+++")
@@ -5401,8 +5404,7 @@ async fn catalog_plugin_guidance_follows_model_and_survives_resume() -> Result<(
                 .into_iter()
                 .filter(|text| {
                     text.starts_with("<plugins_instructions>")
-                        || (text.starts_with("<instruction_diff>")
-                            && text.contains("--- plugins_instructions/"))
+                        || (InstructionUpdate::parse(text, "plugins_instructions").is_some())
                 })
                 .collect::<Vec<_>>()
         })
@@ -5421,34 +5423,6 @@ async fn catalog_plugin_guidance_follows_model_and_survives_resume() -> Result<(
     );
     let catalog_a = "<plugins_instructions>\n## Plugins\nCatalog intro A: {{literal}}.\n### How to use plugins\nCatalog usage A.\nKeep this line.\n</plugins_instructions>";
     let catalog_b = "<plugins_instructions>\n## Plugins\nCatalog intro B.\n### How to use plugins\nCatalog usage B.\n</plugins_instructions>";
-    // Fork instruction ownership amends the canonical value, never replays replacement prose.
-    let amendment = |before: &str, after: &str| {
-        let patch = similar::TextDiff::from_lines(before, after)
-            .unified_diff()
-            .context_radius(3)
-            .header(
-                "plugins_instructions/<BEFORE>",
-                "plugins_instructions/<AFTER>",
-            )
-            .to_string();
-        format!(
-            "<instruction_diff>\nApply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.\n{patch}</instruction_diff>"
-        )
-    };
-    let normalize_revision = |text: &str| {
-        text.lines()
-            .map(|line| {
-                if line.starts_with("--- plugins_instructions/") {
-                    "--- plugins_instructions/<BEFORE>"
-                } else if line.starts_with("+++ plugins_instructions/") {
-                    "+++ plugins_instructions/<AFTER>"
-                } else {
-                    line
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
     let mut expected = vec![bundled.to_string()];
     for (index, change) in [
         None,
@@ -5466,14 +5440,14 @@ async fn catalog_plugin_guidance_follows_model_and_survives_resume() -> Result<(
     .enumerate()
     {
         if let Some((before, after)) = change {
-            expected.push(amendment(before, after));
+            let update =
+                InstructionUpdate::parse(guidance[index].last().unwrap(), "plugins_instructions")
+                    .unwrap();
+            assert_eq!(update.apply(before), after);
+            expected.push(guidance[index].last().unwrap().clone());
         }
         assert_eq!(
-            guidance[index]
-                .iter()
-                .map(|text| normalize_revision(text))
-                .collect::<Vec<_>>(),
-            expected,
+            guidance[index], expected,
             "canonical plugin transition {index} (including resume, invalid/null fallback and removal)",
         );
     }
@@ -5486,9 +5460,10 @@ async fn catalog_plugin_guidance_follows_model_and_survives_resume() -> Result<(
     assert_eq!(
         guidance[9]
             .iter()
-            .filter(|text| text
-                .lines()
-                .any(|line| line == "+Catalog intro A: {{literal}}."))
+            .filter(
+                |text| InstructionUpdate::parse(text, "plugins_instructions")
+                    .is_some_and(|update| update.introduces("Catalog intro A: {{literal}}."))
+            )
             .count(),
         2
     );

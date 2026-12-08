@@ -64,6 +64,7 @@ use codex_protocol::user_input::UserInput;
 use codex_thread_context_ids_test_support::thread_context_ids;
 use core_test_support::TestCodexResponsesRequestKind;
 use core_test_support::apps_test_server::AppsTestServer;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::load_default_config_for_test;
 use core_test_support::mock_server;
 use core_test_support::responses::ResponsesRequest;
@@ -2368,8 +2369,7 @@ async fn resume_without_apps_checkpoint_restores_bundled_guidance_once() -> anyh
             .filter(|text| {
                 text.starts_with("<apps_instructions>")
                     || text.starts_with("<catalog_apps_instructions>")
-                    || (text.starts_with("<instruction_diff>")
-                        && text.contains("previously supplied apps_instructions instructions"))
+                    || (InstructionUpdate::parse(text, "apps_instructions").is_some())
             })
             .collect::<Vec<_>>()
     };
@@ -2380,17 +2380,26 @@ async fn resume_without_apps_checkpoint_restores_bundled_guidance_once() -> anyh
         .expect("bundled, replaced, then retired");
     assert!(bundled.starts_with("<apps_instructions>"));
     assert!(replacement.contains(CATALOG_APPS_GUIDANCE));
-    assert!(retirement.contains("+++ apps_instructions/removed"));
-    assert!(retirement.contains(&format!(
-        "-<catalog_apps_instructions>{CATALOG_APPS_GUIDANCE}"
-    )));
+    let replaced = InstructionUpdate::parse(&replacement, "apps_instructions")
+        .unwrap()
+        .apply(&bundled);
+    assert!(replaced.contains(CATALOG_APPS_GUIDANCE));
+    assert!(
+        InstructionUpdate::parse(&retirement, "apps_instructions")
+            .unwrap()
+            .apply(&replaced)
+            .is_empty()
+    );
     let restoration = guidance(&requests[3])
         .last()
         .expect("bundled guidance restoration")
         .clone();
-    assert!(restoration.starts_with("<instruction_diff>"));
-    assert!(restoration.contains("+<apps_instructions>"));
-    assert!(restoration.contains(&bundled.replace('\n', "\n+")));
+    assert_eq!(
+        InstructionUpdate::parse(&restoration, "apps_instructions")
+            .unwrap()
+            .apply(""),
+        bundled
+    );
     let expected = vec![bundled.clone(), replacement, retirement, restoration];
     assert_eq!(guidance(&requests[0]), expected[..1]);
     assert_eq!(guidance(&requests[1]), expected[..2]);

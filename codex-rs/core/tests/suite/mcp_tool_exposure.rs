@@ -1846,7 +1846,7 @@ enabled = false
         .collect::<Vec<_>>();
     assert_eq!(tools_states[0], tools_states[1]);
     assert_eq!(tools_states[2].len(), 2);
-    assert!(tools_states[2][1].contains("Removed deferred tool namespaces:\n"));
+    assert!(!tools_states[2][1].contains("Removed deferred tool namespaces:\n"));
     assert!(tools_states[2][1].contains("No deferred tool namespaces remain.\n"));
     insta::assert_snapshot!(
         "deferred_tools_initial_unchanged_and_removed",

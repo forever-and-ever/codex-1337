@@ -16,6 +16,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest as Request;
 use core_test_support::skip_if_no_network;
@@ -97,25 +98,14 @@ fn base_amendments(request: &Request) -> Vec<String> {
     request
         .message_input_texts("developer")
         .into_iter()
-        .filter(|text| {
-            text.starts_with("<instruction_diff>") && text.contains("base_instructions/")
-        })
+        .filter(|text| InstructionUpdate::parse(text, "base_instructions").is_some())
         .collect()
 }
 
 fn assert_base_amendment(request: &Request, index: usize, before: &str, after: &str) {
     let amendments = base_amendments(request);
-    let patch = &amendments[index];
-    for (prefix, text) in [('-', before), ('+', after)] {
-        if !text.is_empty() {
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.strip_prefix(prefix) == Some(text)),
-                "{patch}"
-            );
-        }
-    }
+    let update = InstructionUpdate::parse(&amendments[index], "base_instructions").unwrap();
+    assert_eq!(update.apply(before), after);
 }
 
 fn assert_request_base(request: &Request, base: &str) {

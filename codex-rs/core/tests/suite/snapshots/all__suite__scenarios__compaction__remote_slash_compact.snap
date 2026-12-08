@@ -351,21 +351,11 @@ Settings: same as window 1
     </compaction_continuation>
 12:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/2418d9b66a97dd285dddf9a6cb5f036be2c038f1
-    +++ permissions/a1b8a4a13d60c79324289b623760bf4eb84842a1
-    @@ -1,8 +1,4 @@
-     <permissions instructions>
-    -Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sa... permits reading files. Network access is restricted. [hash=97967fa3e5bd20df]
-    -# Escalation Requests
-    -
-    -Commands run in the sandbox unless an approved rule lets them run unrestricted. To run a command outsid... request it directly rather than asking in a message. [hash=5b143516131ded97]
-    -
-    -Escalate when the task requires it: to write outside the writable roots (for example, tests that write ...ous, but never circumvent approvals with other tools. [hash=9a25bdebe2d31782]
-    +Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access...ll commands are permitted. Network access is enabled. [hash=e4271d3231be6838]
-    +Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-     </permissions instructions>
-    \\ No newline at end of file
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+    </permissions instructions>
     </instruction_diff>
 13:message/user:
     <environment_context>

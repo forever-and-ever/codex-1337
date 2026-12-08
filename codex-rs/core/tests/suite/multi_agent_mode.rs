@@ -12,6 +12,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MULTI_AGENT_MODE_OPEN_TAG;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::mock_server;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -108,13 +109,10 @@ fn count_containing(texts: &[&str], target: &str) -> usize {
     texts
         .iter()
         .filter(|text| {
-            if text.starts_with("<instruction_diff>") {
-                text.lines().any(|line| {
-                    line.starts_with('+') && !line.starts_with("+++") && line.contains(target)
-                })
-            } else {
-                text.contains(target)
-            }
+            ["multi_agent_mode", "multi_agent_usage_hint"]
+                .iter()
+                .find_map(|id| InstructionUpdate::parse(text, id))
+                .map_or_else(|| text.contains(target), |update| update.introduces(target))
         })
         .count()
 }
@@ -240,16 +238,16 @@ async fn mode_hints_override_reasoning_effort(
         let hosted_default = disable_native_tools && matches!(source, ModeHintSource::CatalogHint);
         for (index, texts) in [&first_texts, &second_texts].into_iter().enumerate() {
             let proactive = usize::from(hosted_default && index == 1);
+            assert!(count_containing(texts, expected_hint) > 0);
             assert_eq!(
                 (
-                    count_containing(texts, expected_hint),
                     count_containing(texts, NO_SPAWN_TEXT),
                     count_containing(texts, PROACTIVE_TEXT),
                     count_containing(texts, "using multi-agent tools"),
                     count_containing(texts, "using collaboration tools"),
                     count_containing(texts, CATALOG_PROACTIVE_TEXT),
                 ),
-                (1, usize::from(hosted_default), proactive, proactive, 0, 0)
+                (usize::from(hosted_default), proactive, proactive, 0, 0)
             );
             assert_eq!(count_containing(texts, suppressed_hint), 0);
         }
@@ -392,13 +390,8 @@ async fn model_switch_refreshes_catalog_role_and_mode(
                     .iter()
                     .position(|text| {
                         (text.starts_with("<multi_agent_role>") && text.contains(role))
-                            || (text.starts_with("<instruction_diff>")
-                                && text.contains("multi_agent_usage_hint/")
-                                && text.lines().any(|line| {
-                                    line.starts_with('+')
-                                        && !line.starts_with("+++")
-                                        && line.contains(role)
-                                }))
+                            || InstructionUpdate::parse(text, "multi_agent_usage_hint")
+                                .is_some_and(|change| change.introduces(role))
                     })
                     .expect("catalog root role or its amendment")
             });
@@ -512,24 +505,15 @@ async fn clearing_configured_mode_hint_appends_revocation() -> Result<()> {
         let amendments = resumed_texts
             .iter()
             .copied()
-            .filter(|text| {
-                text.starts_with("<instruction_diff>") && text.contains("multi_agent_mode/")
-            })
+            .filter(|text| InstructionUpdate::parse(text, "multi_agent_mode").is_some())
             .collect::<Vec<_>>();
         let [revocation] = amendments.as_slice() else {
             panic!("expected one mode-hint revocation: {amendments:?}")
         };
-        assert!(revocation.contains("+++ multi_agent_mode/removed"));
-        assert!(
-            revocation
-                .lines()
-                .any(|line| line.starts_with('-') && line.contains(CUSTOM_MODE_HINT_TEXT))
-        );
-        assert!(
-            !revocation
-                .lines()
-                .any(|line| line.starts_with('+') && !line.starts_with("+++"))
-        );
+        assert!(matches!(
+            InstructionUpdate::parse(revocation, "multi_agent_mode"),
+            Some(InstructionUpdate::Revoke)
+        ));
 
         Ok(())
     })
@@ -733,9 +717,10 @@ async fn disabling_hosted_multi_agent_after_cold_resume_resets_proactive_mode() 
 
     let resumed_input = requests[1].input();
     let resumed_texts = developer_texts(&resumed_input);
-    let mut modes = resumed_texts
-        .into_iter()
-        .filter(|text| text.contains(MULTI_AGENT_MODE_OPEN_TAG));
+    let mut modes = resumed_texts.into_iter().filter(|text| {
+        text.contains(MULTI_AGENT_MODE_OPEN_TAG)
+            || InstructionUpdate::parse(text, "multi_agent_mode").is_some()
+    });
     assert!(
         modes
             .next()
@@ -743,25 +728,10 @@ async fn disabling_hosted_multi_agent_after_cold_resume_resets_proactive_mode() 
             .contains(PROACTIVE_TEXT)
     );
     let revocation = modes.next().expect("mode revocation");
-    assert!(revocation.starts_with("<instruction_diff>"));
-    assert!(revocation.contains("+++ multi_agent_mode/removed"));
-    let removed = revocation
-        .lines()
-        .filter(|line| !line.starts_with("---"))
-        .filter_map(|line| line.strip_prefix('-'))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let original_mode = first_texts
-        .iter()
-        .find(|text| text.contains(MULTI_AGENT_MODE_OPEN_TAG))
-        .expect("original hosted mode");
-    assert_eq!(removed, *original_mode);
-    assert!(
-        !revocation
-            .lines()
-            .any(|line| line.starts_with('+') && !line.starts_with("+++")),
-        "disabling hosted collaboration revokes the prior mode without adding replacement instructions"
-    );
+    assert!(matches!(
+        InstructionUpdate::parse(revocation, "multi_agent_mode"),
+        Some(InstructionUpdate::Revoke)
+    ));
     assert_eq!(modes.next(), None);
 
     Ok(())

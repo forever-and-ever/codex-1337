@@ -21,6 +21,7 @@ use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::openai_models::default_input_modalities;
 use codex_protocol::protocol::MULTI_AGENT_MODE_OPEN_TAG;
 use codex_protocol::protocol::MultiAgentVersion;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::mock_server;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_completed;
@@ -939,11 +940,11 @@ async fn multi_agent_v2_resume_refreshes_changed_wait_guidance(
         assert_eq!(developer_messages.iter().flatten().filter(|text| text.as_str() == initial_usage_hint).count(), 1,
             "the original usage-hint prefix must remain intact");
         let amendments = developer_messages.iter().flatten()
-            .filter(|text| text.starts_with("<instruction_diff>") && text.contains("multi_agent_usage_hint/"))
+            .filter(|text| InstructionUpdate::parse(text, "multi_agent_usage_hint").is_some())
             .collect::<Vec<_>>();
         let [amendment] = amendments.as_slice() else { panic!("expected one usage-hint amendment: {amendments:?}") };
-        let sign = if resumed_wait_agent_enabled { '+' } else { '-' };
-        assert!(amendment.lines().any(|line| line.strip_prefix(sign) == Some(wait_guidance)), "{amendment}");
+        let current = InstructionUpdate::parse(amendment, "multi_agent_usage_hint").unwrap().apply(&initial_usage_hint);
+        assert_eq!(current.contains(wait_guidance), resumed_wait_agent_enabled);
         let active_mode_position = developer_messages
             .iter()
             .rposition(|group| {

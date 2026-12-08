@@ -27,3 +27,21 @@ fn tool_text_matches_reference_tokenizer_without_interpreting_control_markers() 
         );
     }
 }
+
+#[test]
+fn amendments_price_tokens_instead_of_bytes_and_prefer_replacement_on_a_tie() {
+    let choose = |replacement: &'static str, delta: &'static str| {
+        crate::TextAmendment::cheapest(("<tools>", "</tools>"), replacement, delta, |s| s)
+            .into_inner()
+    };
+    // Framed o200k costs: 8 vs 11; UTF-8 costs rank them in the opposite order.
+    assert_eq!(
+        choose(" internationalization", "q2Z8p"),
+        " internationalization"
+    );
+    assert_eq!(
+        choose("q2Z8p", " internationalization"),
+        " internationalization"
+    );
+    assert_eq!(choose(" same", " word"), " same");
+}

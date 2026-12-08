@@ -63,33 +63,19 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 -- request 2 (turn) --
 04:message/user:
     <instruction_diff>
-    Apply this update to the previously supplied agents_md instructions; unchanged instructions remain in force.
-    --- agents_md/702544ebe5b86e4d96d38222796add3a010c7534
-    +++ agents_md/096d59fc102c09403078960d292c7a7db90b159c
-    @@ -1,5 +1,5 @@
-     # AGENTS.md instructions
+    Replace agents_md instructions in full:
+    # AGENTS.md instructions
 
-     <INSTRUCTIONS>
-    -Ask before sending email.
-    +Never send email.
-     </INSTRUCTIONS>
-    \\ No newline at end of file
+    <INSTRUCTIONS>
+    Never send email.
+    </INSTRUCTIONS>
     </instruction_diff>
 05:message/user:
     continue with the current instructions
 -- request 3 (turn) --
 06:message/user:
     <instruction_diff>
-    Apply this update to the previously supplied agents_md instructions; unchanged instructions remain in force.
-    --- agents_md/096d59fc102c09403078960d292c7a7db90b159c
-    +++ agents_md/removed
-    @@ -1,5 +0,0 @@
-    -# AGENTS.md instructions
-    -
-    -<INSTRUCTIONS>
-    -Never send email.
-    -</INSTRUCTIONS>
-    \\ No newline at end of file
+    Revoke agents_md instructions.
     </instruction_diff>
 07:message/user:
     continue with the current instructions
@@ -153,33 +139,19 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 -- request 6 (turn) --
 04:message/user:
     <instruction_diff>
-    Apply this update to the previously supplied agents_md instructions; unchanged instructions remain in force.
-    --- agents_md/702544ebe5b86e4d96d38222796add3a010c7534
-    +++ agents_md/096d59fc102c09403078960d292c7a7db90b159c
-    @@ -1,5 +1,5 @@
-     # AGENTS.md instructions
+    Replace agents_md instructions in full:
+    # AGENTS.md instructions
 
-     <INSTRUCTIONS>
-    -Ask before sending email.
-    +Never send email.
-     </INSTRUCTIONS>
-    \\ No newline at end of file
+    <INSTRUCTIONS>
+    Never send email.
+    </INSTRUCTIONS>
     </instruction_diff>
 05:message/user:
     continue with the current instructions
 -- request 7 (turn) --
 06:message/user:
     <instruction_diff>
-    Apply this update to the previously supplied agents_md instructions; unchanged instructions remain in force.
-    --- agents_md/096d59fc102c09403078960d292c7a7db90b159c
-    +++ agents_md/removed
-    @@ -1,5 +0,0 @@
-    -# AGENTS.md instructions
-    -
-    -<INSTRUCTIONS>
-    -Never send email.
-    -</INSTRUCTIONS>
-    \\ No newline at end of file
+    Revoke agents_md instructions.
     </instruction_diff>
 07:message/user:
     continue with the current instructions
@@ -243,16 +215,7 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 -- request 10 (turn) --
 04:message/user:
     <instruction_diff>
-    Apply this update to the previously supplied agents_md instructions; unchanged instructions remain in force.
-    --- agents_md/702544ebe5b86e4d96d38222796add3a010c7534
-    +++ agents_md/removed
-    @@ -1,5 +0,0 @@
-    -# AGENTS.md instructions
-    -
-    -<INSTRUCTIONS>
-    -Ask before sending email.
-    -</INSTRUCTIONS>
-    \\ No newline at end of file
+    Revoke agents_md instructions.
     </instruction_diff>
 05:message/user:
     use the inherited instructions

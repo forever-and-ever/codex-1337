@@ -15,6 +15,7 @@ use codex_protocol::protocol::COLLABORATION_MODE_OPEN_TAG;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
+use core_test_support::instruction_update::InstructionUpdate;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -121,9 +122,7 @@ fn count_messages_containing(texts: &[String], target: &str) -> usize {
 fn collaboration_amendments(texts: &[String]) -> Vec<&str> {
     texts
         .iter()
-        .filter(|text| {
-            text.starts_with("<instruction_diff>") && text.contains("--- collaboration_mode/")
-        })
+        .filter(|text| InstructionUpdate::parse(text, "collaboration_mode").is_some())
         .map(String::as_str)
         .collect()
 }
@@ -138,17 +137,8 @@ fn assert_collaboration_amendment(texts: &[String], before: &str, after: &str) {
     assert_eq!(count_messages_containing(&full, &collab_xml(after)), 0);
     let amendments = collaboration_amendments(texts);
     assert_eq!(amendments.len(), 1);
-    for (sign, expected) in [('-', before), ('+', after)] {
-        let changed = amendments[0]
-            .lines()
-            .filter_map(|line| line.strip_prefix(sign))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            changed.contains(expected.trim()),
-            "{sign} {expected:?}: {changed}"
-        );
-    }
+    let update = InstructionUpdate::parse(amendments[0], "collaboration_mode").unwrap();
+    assert_eq!(update.apply(&collab_xml(before)), collab_xml(after));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -376,43 +366,24 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
         );
         let patches = dev_texts
             .iter()
-            .filter(|text| {
-                text.contains("<instruction_diff>") && text.contains("collaboration_mode/")
-            })
+            .filter(|text| InstructionUpdate::parse(text, "collaboration_mode").is_some())
             .collect::<Vec<_>>();
         let prior_mode_switch = usize::from(mode == ModeKind::Default);
         assert_eq!(patches.len(), prior_mode_switch + amendments, "{turn}");
         let (prior_patches, refresh_patches) = patches.split_at(prior_mode_switch);
+        let project = |patch: &str, before: &str| {
+            InstructionUpdate::parse(patch, "collaboration_mode")
+                .unwrap()
+                .apply(&collab_xml(before))
+        };
         if let Some(patch) = prior_patches.first() {
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.starts_with('-') && line.contains(INACTIVE))
-            );
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.starts_with('+') && line.contains(ORIGINAL))
-            );
+            assert_eq!(project(patch, INACTIVE), collab_xml(ORIGINAL));
         }
         if let Some(patch) = refresh_patches.first() {
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.starts_with('-') && line.contains(ORIGINAL))
-            );
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.starts_with('+') && line.contains(UPDATED))
-            );
+            assert_eq!(project(patch, ORIGINAL), collab_xml(UPDATED));
         }
         if let Some(patch) = refresh_patches.get(1) {
-            assert!(
-                patch
-                    .lines()
-                    .any(|line| line.starts_with('-') && line.contains(UPDATED))
-            );
+            assert!(project(patch, UPDATED).is_empty());
         }
         let inventory = test
             .codex
@@ -510,9 +481,10 @@ async fn empty_collaboration_guidance_clears_prior_instructions_once(
         assert_eq!(count_messages_containing(&dev_texts, fallback_text), 0);
         if clear_count > 0 {
             assert!(
-                amendments[0]
-                    .lines()
-                    .any(|line| line.starts_with('-') && line.contains(plan_text))
+                InstructionUpdate::parse(amendments[0], "collaboration_mode")
+                    .unwrap()
+                    .apply(&collab_xml(plan_text))
+                    .is_empty()
             );
         }
     }

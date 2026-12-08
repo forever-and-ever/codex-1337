@@ -126,8 +126,7 @@ async fn catalog_apps_instructions_follow_selected_model() -> Result<()> {
                 .filter(|text| {
                     text.starts_with("<apps_instructions>")
                         || text.starts_with("<catalog_apps_instructions>")
-                        || (text.starts_with("<instruction_diff>")
-                            && text.contains("previously supplied apps_instructions instructions"))
+                        || (InstructionUpdate::parse(text, "apps_instructions").is_some())
                 })
                 .collect::<Vec<_>>()
         })
@@ -137,23 +136,20 @@ async fn catalog_apps_instructions_follow_selected_model() -> Result<()> {
         vec![1, 2, 3, 4, 4, 5, 5, 5]
     );
     assert!(guidance[0][0].starts_with("<apps_instructions>"));
-    assert!(
-        guidance[2][2]
-            .contains("+<catalog_apps_instructions>  Calendar guidance A: {{literal}}.\n")
+    let project = |text: &str, before: &str| {
+        InstructionUpdate::parse(text, "apps_instructions")
+            .unwrap()
+            .apply(before)
+    };
+    assert!(project(&guidance[1][1], &guidance[0][0]).is_empty());
+    let a = project(&guidance[2][2], "");
+    assert!(a.starts_with("<catalog_apps_instructions>  Calendar guidance A: {{literal}}.\n"));
+    let b = project(&guidance[3][3], &a);
+    assert_eq!(
+        b,
+        "<catalog_apps_instructions>Calendar guidance B.</catalog_apps_instructions>"
     );
-    assert!(
-        guidance[3][3]
-            .contains("-<catalog_apps_instructions>  Calendar guidance A: {{literal}}.\n")
-    );
-    assert!(guidance[3][3].contains(
-        "+<catalog_apps_instructions>Calendar guidance B.</catalog_apps_instructions>\n"
-    ));
-    for removal in [&guidance[1][1], &guidance[5][4]] {
-        assert!(removal.contains("+++ apps_instructions/removed"));
-    }
-    assert!(guidance[5][4].contains(
-        "-<catalog_apps_instructions>Calendar guidance B.</catalog_apps_instructions>\n"
-    ));
+    assert!(project(&guidance[5][4], &b).is_empty());
     for pair in guidance.windows(2) {
         assert!(
             pair[1].starts_with(&pair[0]),

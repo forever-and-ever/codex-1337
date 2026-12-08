@@ -147,25 +147,14 @@ Settings: relative to window 1
     Use the bundled plugin guidance.
 03:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.
-    --- plugins_instructions/fc8a7f0d8f2186a80b0e17a51b301dc5cd7a967d
-    +++ plugins_instructions/feee79558bc6a3370f2ab2735c613a2974097dd6
-    @@ -1,11 +1,7 @@
-     <plugins_instructions>
-     ## Plugins
-    -A plugin is a local bundle of skills, MCP servers, and apps.
-    +Catalog intro A: {{literal}}.
-     ### How to use plugins
-    -- Skill naming: If a plugin contributes skills, those skill entries are prefixed with `plugin_name:` in the Skills list.
-    -- MCP naming: Plugin-provided MCP tools keep standard MCP identifiers such as `mcp__server__tool`; use tool provenance to tell which plugin they come from.
-    -- Trigger rules: If the user explicitly names a plugin, prefer capabilities associated with that plugin for that turn.
-    -- Relationship to capabilities: Plugins are not invoked directly. Use their underlying skills, MCP tools, and app tools to help solve the task.
-    -- Relevance: Determine what a plugin can help with from explicit user mention or from the plugin-associ..., MCP tools, and apps exposed elsewhere in this turn. [hash=02103c3c709520f1]
-    -- Missing/blocked: If the user requests a plugin that does not have relevant callable capabilities for ..., say so briefly and continue with the best fallback. [hash=e08c80b401240d31]
-    +Catalog usage A.
-    +Keep this line.
-     </plugins_instructions>
-    \\ No newline at end of file
+    Replace plugins_instructions instructions in full:
+    <plugins_instructions>
+    ## Plugins
+    Catalog intro A: {{literal}}.
+    ### How to use plugins
+    Catalog usage A.
+    Keep this line.
+    </plugins_instructions>
     </instruction_diff>
 04:message/user:
     Continue with the selected model.
@@ -173,20 +162,13 @@ Settings: relative to window 1
     Continue with the selected model.
 06:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.
-    --- plugins_instructions/feee79558bc6a3370f2ab2735c613a2974097dd6
-    +++ plugins_instructions/9f703c753b4806a84cd900163d60359e44372664
-    @@ -1,7 +1,6 @@
-     <plugins_instructions>
-     ## Plugins
-    -Catalog intro A: {{literal}}.
-    +Catalog intro B.
-     ### How to use plugins
-    -Catalog usage A.
-    -Keep this line.
-    +Catalog usage B.
-     </plugins_instructions>
-    \\ No newline at end of file
+    Replace plugins_instructions instructions in full:
+    <plugins_instructions>
+    ## Plugins
+    Catalog intro B.
+    ### How to use plugins
+    Catalog usage B.
+    </plugins_instructions>
     </instruction_diff>
 07:message/user:
     Continue with the selected model.
@@ -202,24 +184,18 @@ Settings: relative to window 1
     Continue after restarting with the same guidance.
 10:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.
-    --- plugins_instructions/9f703c753b4806a84cd900163d60359e44372664
-    +++ plugins_instructions/fc8a7f0d8f2186a80b0e17a51b301dc5cd7a967d
-    @@ -1,6 +1,11 @@
-     <plugins_instructions>
-     ## Plugins
-    -Catalog intro B.
-    +A plugin is a local bundle of skills, MCP servers, and apps.
-     ### How to use plugins
-    -Catalog usage B.
-    +- Skill naming: If a plugin contributes skills, those skill entries are prefixed with `plugin_name:` in the Skills list.
-    +- MCP naming: Plugin-provided MCP tools keep standard MCP identifiers such as `mcp__server__tool`; use tool provenance to tell which plugin they come from.
-    +- Trigger rules: If the user explicitly names a plugin, prefer capabilities associated with that plugin for that turn.
-    +- Relationship to capabilities: Plugins are not invoked directly. Use their underlying skills, MCP tools, and app tools to help solve the task.
-    +- Relevance: Determine what a plugin can help with from explicit user mention or from the plugin-associ..., MCP tools, and apps exposed elsewhere in this turn. [hash=c8ea017ae23115ff]
-    +- Missing/blocked: If the user requests a plugin that does not have relevant callable capabilities for ..., say so briefly and continue with the best fallback. [hash=83feae35f92be74f]
-     </plugins_instructions>
-    \\ No newline at end of file
+    Replace plugins_instructions instructions in full:
+    <plugins_instructions>
+    ## Plugins
+    A plugin is a local bundle of skills, MCP servers, and apps.
+    ### How to use plugins
+    - Skill naming: If a plugin contributes skills, those skill entries are prefixed with `plugin_name:` in the Skills list.
+    - MCP naming: Plugin-provided MCP tools keep standard MCP identifiers such as `mcp__server__tool`; use tool provenance to tell which plugin they come from.
+    - Trigger rules: If the user explicitly names a plugin, prefer capabilities associated with that plugin for that turn.
+    - Relationship to capabilities: Plugins are not invoked directly. Use their underlying skills, MCP tools, and app tools to help solve the task.
+    - Relevance: Determine what a plugin can help with from explicit user mention or from the plugin-associa..., MCP tools, and apps exposed elsewhere in this turn. [hash=620459a4e7b590f0]
+    - Missing/blocked: If the user requests a plugin that does not have relevant callable capabilities for t..., say so briefly and continue with the best fallback. [hash=746b0469a8f6cb3e]
+    </plugins_instructions>
     </instruction_diff>
 11:message/user:
     Continue with the selected model.
@@ -229,39 +205,20 @@ Settings: relative to window 1
     Continue with the selected model.
 14:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.
-    --- plugins_instructions/fc8a7f0d8f2186a80b0e17a51b301dc5cd7a967d
-    +++ plugins_instructions/removed
-    @@ -1,11 +0,0 @@
-    -<plugins_instructions>
-    -## Plugins
-    -A plugin is a local bundle of skills, MCP servers, and apps.
-    -### How to use plugins
-    -- Skill naming: If a plugin contributes skills, those skill entries are prefixed with `plugin_name:` in the Skills list.
-    -- MCP naming: Plugin-provided MCP tools keep standard MCP identifiers such as `mcp__server__tool`; use tool provenance to tell which plugin they come from.
-    -- Trigger rules: If the user explicitly names a plugin, prefer capabilities associated with that plugin for that turn.
-    -- Relationship to capabilities: Plugins are not invoked directly. Use their underlying skills, MCP tools, and app tools to help solve the task.
-    -- Relevance: Determine what a plugin can help with from explicit user mention or from the plugin-associ..., MCP tools, and apps exposed elsewhere in this turn. [hash=02103c3c709520f1]
-    -- Missing/blocked: If the user requests a plugin that does not have relevant callable capabilities for ..., say so briefly and continue with the best fallback. [hash=e08c80b401240d31]
-    -</plugins_instructions>
-    \\ No newline at end of file
+    Revoke plugins_instructions instructions.
     </instruction_diff>
 15:message/user:
     Continue with the selected model.
 16:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied plugins_instructions instructions; unchanged instructions remain in force.
-    --- plugins_instructions/absent
-    +++ plugins_instructions/feee79558bc6a3370f2ab2735c613a2974097dd6
-    @@ -0,0 +1,7 @@
-    +<plugins_instructions>
-    +## Plugins
-    +Catalog intro A: {{literal}}.
-    +### How to use plugins
-    +Catalog usage A.
-    +Keep this line.
-    +</plugins_instructions>
-    \\ No newline at end of file
+    Replace plugins_instructions instructions in full:
+    <plugins_instructions>
+    ## Plugins
+    Catalog intro A: {{literal}}.
+    ### How to use plugins
+    Catalog usage A.
+    Keep this line.
+    </plugins_instructions>
     </instruction_diff>
 17:message/user:
     Continue with the selected model.

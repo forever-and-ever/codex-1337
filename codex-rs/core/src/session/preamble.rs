@@ -517,10 +517,27 @@ impl std::io::Write for CensusWriter {
 pub(super) fn context_label(text: &str) -> String {
     const WIDTH: usize = 60;
     if text.starts_with("<instruction_diff>")
-        && let Some(section) = text.lines().find_map(|line| {
-            line.strip_prefix("--- ")
-                .and_then(|header| header.rsplit_once('/').map(|(section, _)| section))
-        })
+        && let Some(section) = text
+            .lines()
+            .nth(1)
+            .and_then(|header| {
+                header
+                    .strip_prefix("Replace ")?
+                    .strip_suffix(" instructions in full:")
+            })
+            .or_else(|| {
+                text.lines()
+                    .nth(1)?
+                    .strip_prefix("Revoke ")?
+                    .strip_suffix(" instructions.")
+            })
+            .or_else(|| {
+                text.lines().find_map(|line| {
+                    line.strip_prefix("--- ")?
+                        .rsplit_once('/')
+                        .map(|(section, _)| section)
+                })
+            })
     {
         let name = if section == "agents_md" {
             "AGENTS.md".to_string()

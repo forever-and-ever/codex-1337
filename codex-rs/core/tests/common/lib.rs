@@ -34,6 +34,7 @@ pub mod context_snapshot;
 pub mod exec_server;
 pub mod guardian;
 pub mod hooks;
+pub mod instruction_update;
 pub mod mock_server;
 pub mod nested_tools;
 pub mod network_policy_mcp;

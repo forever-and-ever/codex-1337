@@ -2220,6 +2220,7 @@ name = "codex-code-mode-protocol"
 version = "0.174.0"
 dependencies = [
  "codex-protocol",
+ "codex-utils-output-truncation",
  "glob",
  "pretty_assertions",
  "prost",
@@ -4339,6 +4340,7 @@ dependencies = [
  "codex-tools",
  "codex-utils-absolute-path",
  "codex-utils-cargo-bin",
+ "codex-utils-output-truncation",
  "codex-utils-path-uri",
  "codex-utils-plugins",
  "codex-utils-string",
@@ -5420,6 +5422,7 @@ dependencies = [
  "codex-utils-path-uri",
  "codex-utils-rustls-provider",
  "ctor 0.6.3",
+ "diffy",
  "futures",
  "notify",
  "pretty_assertions",

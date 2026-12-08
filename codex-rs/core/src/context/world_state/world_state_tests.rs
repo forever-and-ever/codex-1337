@@ -163,6 +163,22 @@ fn render_diff_restores_the_typed_section_snapshot() {
         });
         state
     };
+    // A sparse edit should keep the prefix and send a patch, not repeat the complete policy.
+    let long = (0..96)
+        .map(|i| format!("Rule {i}: retain the existing instruction.\n"))
+        .collect::<String>();
+    let (base, entries) = state(&long).render_full();
+    let retained = crate::context_manager::updates::merge_world_state_updates(entries);
+    let edited = long.replace("Rule 42:", "Rule forty-two:");
+    let (_, delta) = state(&edited).render_history_diff(Some(&base), &retained);
+    let updates = crate::context_manager::updates::merge_world_state_updates(delta);
+    let [ResponseItem::Message { content, .. }] = updates.as_slice() else {
+        panic!("expected one update")
+    };
+    let [ContentItem::InputText { text }] = content.as_slice() else {
+        panic!("expected text")
+    };
+    assert!(text.contains("@@ ") && text.contains("+Rule forty-two:") && !text.contains("Rule 0:"));
     let before = state("before");
     let after = state("after");
     assert!(
@@ -182,8 +198,8 @@ fn render_diff_restores_the_typed_section_snapshot() {
         panic!("expected text");
     };
     assert!(text.contains("<instruction_diff>"));
-    assert!(text.contains("-before"));
-    assert!(text.contains("+after"));
+    assert!(!text.contains("before"));
+    assert!(text.contains("Replace test instructions in full:\nafter\n"));
     history.extend(amendment);
     let restored = WorldStateSnapshot::from(&snapshot.into_object());
     assert!(

@@ -52,14 +52,8 @@ Settings:
 -- request 2 (turn) --
 05:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied base_instructions instructions; unchanged instructions remain in force.
-    --- base_instructions/079624e9709674ad3bb4233f0b15a8d2eed72bb4
-    +++ base_instructions/b3ed4e103ac76e1860e9698c95433f1cc6091a5d
-    @@ -1 +1 @@
-    -Help the user complete their task.
-    \\ No newline at end of file
-    +Check your work before responding.
-    \\ No newline at end of file
+    Replace base_instructions instructions in full:
+    Check your work before responding.
     </instruction_diff>
 06:message/user:
     Continue with refreshed instructions.

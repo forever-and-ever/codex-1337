@@ -1,4 +1,8 @@
-//! Shared byte/token truncation for model-visible error details, tool output, and exec output.
+//! Bounded rendering and token accounting for model-visible text.
+
+mod text_amendment;
+pub use text_amendment::AmendmentForm;
+pub use text_amendment::TextAmendment;
 
 mod token_count;
 pub use token_count::count_o200k_arrival;

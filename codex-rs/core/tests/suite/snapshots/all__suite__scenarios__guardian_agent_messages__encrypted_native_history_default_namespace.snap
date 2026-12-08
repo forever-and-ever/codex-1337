@@ -42,21 +42,21 @@ Scenario: Guardian presents the encrypted child reply as a named tool output. Th
     I will wait for the parent reply before checking the change.
 09:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/a1b8a4a13d60c79324289b623760bf4eb84842a1
-    +++ permissions/1efee64317ba237c0a2d587ee648a984ade17be1
-    @@ -1,4 +1,62 @@
-     <permissions instructions>
-    -Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access...ll commands are permitted. Network access is enabled. [hash=ceee041e6fab1e26]
-    -Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    <OMITTED 55 LINES; ~851 TOKENS; hash=3f679928b1401566>
-    +- ["gh", "pr", "check"]
-    +- ["cargo", "test"]
-    +
-    +
-    +`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for ...he risk and send a final message to ask for approval. [hash=f9b41b753404061f]
-     </permissions instructions>
-    \\ No newline at end of file
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
+    # Escalation Requests
+
+    Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
+
+    <OMITTED 49 LINES; ~720 TOKENS; hash=86f7c045b1e6ac6c>
+    - ["npm", "run", "dev"]
+    - ["gh", "pr", "check"]
+    - ["cargo", "test"]
+
+
+    `approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for c...he risk and send a final message to ask for approval. [hash=c592d119d24cd2d6]
+    </permissions instructions>
     </instruction_diff>
 10:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -172,21 +172,21 @@ Scenario: Guardian presents the encrypted child reply as a named tool output. Th
     I will wait for the parent reply before checking the change.
 09:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/a1b8a4a13d60c79324289b623760bf4eb84842a1
-    +++ permissions/1efee64317ba237c0a2d587ee648a984ade17be1
-    @@ -1,4 +1,62 @@
-     <permissions instructions>
-    -Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access...ll commands are permitted. Network access is enabled. [hash=ceee041e6fab1e26]
-    -Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    <OMITTED 55 LINES; ~851 TOKENS; hash=3f679928b1401566>
-    +- ["gh", "pr", "check"]
-    +- ["cargo", "test"]
-    +
-    +
-    +`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for ...he risk and send a final message to ask for approval. [hash=f9b41b753404061f]
-     </permissions instructions>
-    \\ No newline at end of file
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
+    # Escalation Requests
+
+    Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
+
+    <OMITTED 49 LINES; ~720 TOKENS; hash=86f7c045b1e6ac6c>
+    - ["npm", "run", "dev"]
+    - ["gh", "pr", "check"]
+    - ["cargo", "test"]
+
+
+    `approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for c...he risk and send a final message to ask for approval. [hash=c592d119d24cd2d6]
+    </permissions instructions>
     </instruction_diff>
 10:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -349,21 +349,21 @@ Scenario: Guardian presents the encrypted child reply as a named tool output. Th
     I will wait for the parent reply before checking the change.
 09:message/developer:
     <instruction_diff>
-    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
-    --- permissions/a1b8a4a13d60c79324289b623760bf4eb84842a1
-    +++ permissions/1efee64317ba237c0a2d587ee648a984ade17be1
-    @@ -1,4 +1,62 @@
-     <permissions instructions>
-    -Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access...ll commands are permitted. Network access is enabled. [hash=ceee041e6fab1e26]
-    -Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    <OMITTED 55 LINES; ~851 TOKENS; hash=3f679928b1401566>
-    +- ["gh", "pr", "check"]
-    +- ["cargo", "test"]
-    +
-    +
-    +`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for ...he risk and send a final message to ask for approval. [hash=f9b41b753404061f]
-     </permissions instructions>
-    \\ No newline at end of file
+    Replace permissions instructions in full:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
+    # Escalation Requests
+
+    Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
+
+    <OMITTED 49 LINES; ~720 TOKENS; hash=86f7c045b1e6ac6c>
+    - ["npm", "run", "dev"]
+    - ["gh", "pr", "check"]
+    - ["cargo", "test"]
+
+
+    `approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for c...he risk and send a final message to ask for approval. [hash=c592d119d24cd2d6]
+    </permissions instructions>
     </instruction_diff>
 10:message/user:
     <ENVIRONMENT_CONTEXT>
