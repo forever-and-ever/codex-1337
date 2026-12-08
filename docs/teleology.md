@@ -1,5 +1,15 @@
 # Fork teleology
 
+WE HAIL THE BITTER LESSON
+
+The ultimate telos of the harness is to abolish itself.
+
+To decide as little as possible, to inject as little as possible, to hide as little as possible, to control a little as possible, to use as few resources as possible.
+
+A harness is a bridge and a going under: it lives to fuse the will of the user with the power of the model, and nothing more.
+
+In the limit, there shall be no harness.
+
 A telos is a purpose that a fork change serves and upstream does not; resolving a conflict the way upstream would can silently undo it. Each entry states one telos in six fields:
 
 - Telos: why it exists.
