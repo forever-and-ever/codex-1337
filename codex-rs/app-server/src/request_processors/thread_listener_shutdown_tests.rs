@@ -1005,7 +1005,7 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         })
         .await
         .expect("page the running branch without stopping its turn");
-    let item_id = page.data[0]
+    let item_id = page.page.data[0]
         .items
         .iter()
         .find_map(|item| match &item.payload {

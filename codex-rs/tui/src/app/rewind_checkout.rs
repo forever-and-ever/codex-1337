@@ -203,7 +203,7 @@ impl App {
                         )
                         .await
                     {
-                        Ok(page) => page,
+                        Ok(page) => page.page,
                         Err(error) => {
                             return Ok(Err(format!("Could not load the selected prompt: {error}")));
                         }

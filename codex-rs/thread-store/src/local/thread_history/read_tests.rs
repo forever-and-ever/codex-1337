@@ -1912,6 +1912,10 @@ async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
     .expect("rebuild cold archived ancestor and locate replacement");
     assert_eq!(turn_ids(&center), ["replacement"]);
     assert_eq!(
+        center.editable_prompts.into_iter().collect::<Vec<_>>(),
+        [("replacement".to_owned(), "replacement-user".to_owned())]
+    );
+    assert_eq!(
         center.turns[0]
             .items
             .iter()

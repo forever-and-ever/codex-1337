@@ -178,6 +178,66 @@ pub(super) async fn list_branch_turns_at(
     Ok(page)
 }
 
+/// A visible source item, not the first user item left after clipping a fork.
+pub(super) struct Opening {
+    path: PathBuf,
+    offset: u64,
+    item: String,
+}
+
+impl Opening {
+    pub(super) fn visible(
+        segment: &RolloutLineageSegment,
+        offset: Option<i64>,
+        first: Option<&String>,
+        items: &[crate::StoredThreadItem],
+    ) -> Option<Self> {
+        let first = first?;
+        // Dialogue queries enforce the source segment's creation and update boundaries.
+        items
+            .iter()
+            .any(|item| &item.item_id == first)
+            .then_some(())?;
+        Some(Self {
+            path: segment.rollout_path.clone(),
+            offset: u64::try_from(offset?).ok()?,
+            item: first.clone(),
+        })
+    }
+}
+
+/// Read only physical turn starts from the segments the page actually visited. A synthetic
+/// boundary row carries the witness from the same ancestor that supplied its dialogue.
+pub(super) async fn verified_openings(
+    openings: Vec<(String, Opening)>,
+) -> ThreadStoreResult<std::collections::BTreeMap<String, String>> {
+    if openings.is_empty() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut by_path = HashMap::<_, Vec<_>>::new();
+        for (turn, Opening { path, offset, item }) in openings {
+            by_path.entry(path).or_default().push((offset, turn, item));
+        }
+        let mut editable = std::collections::BTreeMap::new();
+        for (path, mut offsets) in by_path {
+            let input = codex_rollout::open_rollout_seekable_reader(&path, || false)
+                .map_err(thread_history_error)?;
+            let mut records = std::io::BufReader::new(input);
+            offsets.sort_unstable_by_key(|(offset, _, _)| *offset);
+            for (offset, turn, item) in offsets {
+                if super::super::rewind_tree::is_opening_user_boundary(&mut records, offset, &turn)?
+                {
+                    editable.insert(turn, item);
+                }
+            }
+        }
+        Ok(editable)
+    })
+    .await
+    .map_err(thread_history_error)?
+}
+
 pub(in crate::local) async fn list_branch_items(
     store: &LocalThreadStore,
     params: ListItemsParams,
@@ -312,6 +372,12 @@ pub(super) async fn load_dialogue_items(
             std::mem::take(&mut turn.summary_items)
                 .into_iter()
                 .filter(|item| Some(&item.item_id) == turn.final_agent_item_id.as_ref()),
+        );
+        turn.opening = Opening::visible(
+            segment,
+            turn.byte_offset,
+            turn.first_user_item_id.as_ref(),
+            &items,
         );
         turn.summary_items = items;
     }

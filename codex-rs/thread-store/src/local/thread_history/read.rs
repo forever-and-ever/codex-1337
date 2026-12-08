@@ -64,6 +64,8 @@ pub(super) struct RolloutHistoryPosition {
 }
 
 pub(super) struct StoredTurnRow {
+    pub byte_offset: Option<i64>,
+    pub opening: Option<super::branch_pages::Opening>,
     pub position: RolloutHistoryPosition,
     pub turn_id: String,
     pub root_turn_id: Option<String>,
@@ -157,7 +159,8 @@ pub(super) async fn list_turns_in_lineage(
     )
     .await?;
     let mut turns = Vec::with_capacity(page.rows.len());
-    for turn in page.rows {
+    let mut openings = Vec::new();
+    for mut turn in page.rows {
         let items = match params.items_view {
             StoredTurnItemsView::NotLoaded => Vec::new(),
             StoredTurnItemsView::Summary
@@ -167,10 +170,15 @@ pub(super) async fn list_turns_in_lineage(
             {
                 // Synthetic fork-boundary rows are interrupted without local summary IDs.
                 // Load their summary from the earliest visible source turn.
-                load_inherited_summary_items(pool, lineage, &turn, view).await?
+                load_inherited_summary_items(pool, lineage, &mut turn, view).await?
             }
             StoredTurnItemsView::Summary => turn.summary_items,
         };
+        if turn.status != StoredTurnStatus::InProgress
+            && let Some(opening) = turn.opening
+        {
+            openings.push((turn.turn_id.clone(), opening));
+        }
         turns.push(StoredTurn {
             turn_id: turn.turn_id,
             root_turn_id: turn.root_turn_id,
@@ -185,6 +193,7 @@ pub(super) async fn list_turns_in_lineage(
     }
 
     Ok(TurnPage {
+        editable_prompts: super::branch_pages::verified_openings(openings).await?,
         turns,
         next_cursor: page.next_cursor,
         backwards_cursor: page.backwards_cursor,
@@ -278,7 +287,7 @@ pub(super) async fn validate_thread_for_paginated_reads(
 async fn load_inherited_summary_items(
     pool: &sqlx::SqlitePool,
     lineage: &mut LineageWalk<'_>,
-    turn: &StoredTurnRow,
+    turn: &mut StoredTurnRow,
     view: TurnReadView,
 ) -> ThreadStoreResult<Vec<StoredThreadItem>> {
     let lineage = lineage.resolve_all().await?;
@@ -314,7 +323,7 @@ ORDER BY rollout_ordinal ASC
     .bind(start_ordinal)
     .bind(end_ordinal)
     .bind(end_ordinal)
-    .bind(source.first_user_item_id)
+    .bind(&source.first_user_item_id)
     .bind(source.final_agent_item_id)
     .bind(view == TurnReadView::Dialogue)
     .bind(view == TurnReadView::Dialogue)
@@ -323,7 +332,19 @@ ORDER BY rollout_ordinal ASC
     .fetch_all(pool)
     .await
     .map_err(super::thread_history_error)?;
-    rows.into_iter().map(stored_thread_item).collect()
+    let items = rows
+        .into_iter()
+        .map(stored_thread_item)
+        .collect::<ThreadStoreResult<Vec<_>>>()?;
+    if view == TurnReadView::Dialogue {
+        turn.opening = super::branch_pages::Opening::visible(
+            segment,
+            source.rollout_byte_offset,
+            source.first_user_item_id.as_ref(),
+            &items,
+        );
+    }
+    Ok(items)
 }
 
 pub(super) fn parse_cursor(
@@ -380,6 +401,8 @@ pub(super) fn stored_turn_row(row: sqlx::sqlite::SqliteRow) -> ThreadStoreResult
         .transpose()
         .map_err(super::thread_history_error)?;
     Ok(StoredTurnRow {
+        byte_offset: row.try_get("rollout_byte_offset")?,
+        opening: None,
         position: RolloutHistoryPosition {
             rollout_ordinal: row.try_get("rollout_ordinal")?,
         },

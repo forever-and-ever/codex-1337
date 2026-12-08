@@ -625,6 +625,7 @@ export type { ThreadBranchHead } from "./ThreadBranchHead";
 export type { ThreadBranchSplit } from "./ThreadBranchSplit";
 export type { ThreadBranchesCheckoutParams } from "./ThreadBranchesCheckoutParams";
 export type { ThreadBranchesPageParams } from "./ThreadBranchesPageParams";
+export type { ThreadBranchesPageResponse } from "./ThreadBranchesPageResponse";
 export type { ThreadBranchesReadParams } from "./ThreadBranchesReadParams";
 export type { ThreadBranchesReadResponse } from "./ThreadBranchesReadResponse";
 export type { ThreadClosedNotification } from "./ThreadClosedNotification";

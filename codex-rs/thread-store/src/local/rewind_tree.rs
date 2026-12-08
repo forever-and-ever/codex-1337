@@ -42,6 +42,7 @@ use crate::TurnPage;
 
 mod admission;
 pub(super) use admission::RewindWatch;
+pub(super) use admission::is_opening_user_boundary;
 pub(super) use admission::observe_user_prompt;
 pub(super) use admission::recover_before_resume;
 
@@ -451,7 +452,9 @@ async fn edit_boundary(
             let path = part.rollout_path.clone();
             let turn_id = params.before_turn_id.clone();
             let matches = tokio::task::spawn_blocking(move || {
-                admission::is_opening_user_boundary(&path, offset, &turn_id)
+                let reader = codex_rollout::open_rollout_seekable_reader(&path, || false)
+                    .map_err(internal)?;
+                is_opening_user_boundary(&mut std::io::BufReader::new(reader), offset, &turn_id)
             })
             .await
             .map_err(internal)??;

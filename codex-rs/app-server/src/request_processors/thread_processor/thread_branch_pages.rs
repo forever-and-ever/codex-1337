@@ -1,6 +1,7 @@
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadBranchesPageParams;
+use codex_app_server_protocol::ThreadBranchesPageResponse;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::Turn;
@@ -25,7 +26,7 @@ impl ThreadRequestProcessor {
     pub(crate) async fn thread_branches_page(
         &self,
         params: ThreadBranchesPageParams,
-    ) -> Result<ThreadTurnsListResponse, JSONRPCErrorError> {
+    ) -> Result<ThreadBranchesPageResponse, JSONRPCErrorError> {
         let ThreadBranchesPageParams {
             thread_id,
             leaf_id,
@@ -115,10 +116,24 @@ impl ThreadRequestProcessor {
         if direction == SortDirection::Desc {
             data.reverse();
         }
-        Ok(ThreadTurnsListResponse {
-            data,
-            next_cursor: page.next_cursor,
-            backwards_cursor: page.backwards_cursor,
+        let mut editable = page.editable_prompts;
+        for turn in &data {
+            if editable.get(&turn.id).is_some_and(|id| {
+                !turn.item_payloads().any(|item| {
+                    matches!(item,
+                ThreadItemPayload::UserMessage {id: shown, ..} if shown == id)
+                })
+            }) {
+                editable.remove(&turn.id);
+            }
+        }
+        Ok(ThreadBranchesPageResponse {
+            page: ThreadTurnsListResponse {
+                data,
+                next_cursor: page.next_cursor,
+                backwards_cursor: page.backwards_cursor,
+            },
+            editable_prompts: Some(editable),
         })
     }
 }

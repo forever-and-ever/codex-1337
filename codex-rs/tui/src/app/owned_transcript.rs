@@ -1326,7 +1326,7 @@ impl App {
         if self.is_rewind_preview_visible() || !self.scrollback_has_older_history {
             return;
         }
-        let browsing_needs_history = self.browsing_needs_history() || self.rewind_needs_history();
+        let browsing_needs_history = self.browsing_needs_history();
         let view = &mut self.transcript_view;
         if !browsing_needs_history
             && !view.needs_history(&self.transcript_cells)

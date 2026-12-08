@@ -908,8 +908,7 @@ client_request_definitions! {
     ThreadBranchesPage => "thread/branches/page" {
         params: v2::ThreadBranchesPageParams,
         serialization: None,
-        manual_payload_conversion: manual,
-        response: v2::ThreadTurnsListResponse,
+        response: v2::ThreadBranchesPageResponse,
     },
     ThreadBranchesCheckout => "thread/branches/checkout" {
         params: v2::ThreadBranchesCheckoutParams,

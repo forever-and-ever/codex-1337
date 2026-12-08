@@ -2,10 +2,12 @@
 //! Leaf IDs are opaque and scoped to one logical conversation.
 
 use super::SortDirection;
+use super::ThreadTurnsListResponse;
 use crate::JsonSchema;
 use crate::TS;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +78,19 @@ pub struct ThreadBranchesPageParams {
     pub sort_direction: Option<SortDirection>,
     #[ts(optional = nullable)]
     pub limit: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadBranchesPageResponse {
+    #[serde(flatten)]
+    pub page: ThreadTurnsListResponse,
+    /// Turn → opening user item, only for boundaries on this page eligible for editing.
+    #[serde(default)]
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editable_prompts: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

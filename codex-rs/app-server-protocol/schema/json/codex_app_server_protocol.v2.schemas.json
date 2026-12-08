@@ -25113,6 +25113,46 @@
       "title": "ThreadBranchesPageParams",
       "type": "object"
     },
+    "ThreadBranchesPageResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "backwardsCursor": {
+          "description": "Opaque cursor to pass as `cursor` when reversing `sortDirection`. This is only populated when the page contains at least one turn. Use it with the opposite `sortDirection` to include the anchor turn again and catch updates to that turn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "items": {
+            "$ref": "#/definitions/Turn"
+          },
+          "type": "array"
+        },
+        "editablePrompts": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Turn → opening user item, only for boundaries on this page eligible for editing.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "nextCursor": {
+          "description": "Opaque cursor to pass to the next call to continue after the last turn. if None, there are no more turns to return.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "title": "ThreadBranchesPageResponse",
+      "type": "object"
+    },
     "ThreadBranchesReadParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {

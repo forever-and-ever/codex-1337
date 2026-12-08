@@ -58,7 +58,7 @@ typed_requests! {
     thread_goal_timebox_set(api::ThreadGoalTimeboxSetParams) -> api::ThreadGoalTimeboxSetResponse = ThreadGoalTimeboxSet;
     thread_goal_quotabox_set(api::ThreadGoalQuotaboxSetParams) -> api::ThreadGoalQuotaboxSetResponse = ThreadGoalQuotaboxSet;
     thread_branches_read(api::ThreadBranchesReadParams) -> api::ThreadBranchesReadResponse = ThreadBranchesRead;
-    thread_branches_page(api::ThreadBranchesPageParams) -> api::ThreadTurnsListResponse = ThreadBranchesPage;
+    thread_branches_page(api::ThreadBranchesPageParams) -> api::ThreadBranchesPageResponse = ThreadBranchesPage;
     thread_branches_checkout(api::ThreadBranchesCheckoutParams) -> api::ThreadRevertResponse = ThreadBranchesCheckout;
     turn_interrupt(api::TurnInterruptParams) -> api::TurnInterruptResponse = TurnInterrupt;
     #[cfg(test)]

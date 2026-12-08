@@ -17362,6 +17362,34 @@ class Thread(BaseModel):
     ]
 
 
+class ThreadBranchesPageResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    backwards_cursor: Annotated[
+        str | None,
+        Field(
+            alias="backwardsCursor",
+            description="Opaque cursor to pass as `cursor` when reversing `sortDirection`. This is only populated when the page contains at least one turn. Use it with the opposite `sortDirection` to include the anchor turn again and catch updates to that turn.",
+        ),
+    ] = None
+    data: list[Turn]
+    editable_prompts: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="editablePrompts",
+            description="Turn → opening user item, only for boundaries on this page eligible for editing.",
+        ),
+    ] = None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            alias="nextCursor",
+            description="Opaque cursor to pass to the next call to continue after the last turn. if None, there are no more turns to return.",
+        ),
+    ] = None
+
+
 class ThreadForkResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -18157,6 +18185,7 @@ TurnStartedServerNotification.model_rebuild()
 TurnCompletedServerNotification.model_rebuild()
 ThreadSearchPartialServerNotification.model_rebuild()
 Thread.model_rebuild()
+ThreadBranchesPageResponse.model_rebuild()
 CodeModeOwnedThreadItem.model_rebuild()
 ThreadItemEntry.model_rebuild()
 CodeModeOwnedThreadItemPayload.model_rebuild()

@@ -666,6 +666,15 @@ impl TranscriptView {
     }
 
     pub(crate) fn jump_to_entry(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
+        self.jump_to_entry_at(cells, index, false);
+    }
+
+    /// Rewind's version badge is in the heading, before the first byte of prompt content.
+    pub(crate) fn jump_to_prompt_heading(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
+        self.jump_to_entry_at(cells, index, true);
+    }
+
+    fn jump_to_entry_at(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize, heading: bool) {
         self.cancel_beginning();
         self.release_live_reading();
         let snapshot = self.snapshot_cells();
@@ -673,9 +682,12 @@ impl TranscriptView {
         self.position = Position::Reading(Anchor {
             key: self.entry_key(cells, index),
             index,
-            offset: self
-                .layout(cells, index)
-                .map_or(0, |layout| layout.content_start()),
+            offset: if heading {
+                0
+            } else {
+                self.layout(cells, index)
+                    .map_or(0, |layout| layout.content_start())
+            },
             row_bias: 0,
         });
     }

@@ -582,6 +582,9 @@ pub struct StoredTurn {
 /// A page of stored turns.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TurnPage {
+    /// Visible edit boundaries on a rewind branch page; ordinary history does not request them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub editable_prompts: std::collections::BTreeMap<String, String>,
     /// Turns returned for this page.
     pub turns: Vec<StoredTurn>,
     /// Opaque cursor to continue listing.

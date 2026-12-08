@@ -1,8 +1,6 @@
 //! Browser gestures act on a paged projection until Escape checks it out or Enter prepares an
 //! edit. Switching branches does not rewrite the last-chat destination.
 
-use std::sync::Arc;
-
 use codex_protocol::ThreadId;
 use color_eyre::eyre::Result;
 use crossterm::event::KeyCode;
@@ -15,13 +13,10 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::app::App;
 use crate::app::owned_transcript::tests::attach_thread;
 use crate::app::owned_transcript::tests::buffer_text;
-use crate::app::owned_transcript::tests::user_cell;
 use crate::app::tests::make_test_app_with_channels;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::custom_terminal::test_support::last_rendered_buffer;
-use crate::history_cell::AgentMarkdownCell;
-use crate::history_cell::HistoryCell;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 
@@ -77,13 +72,6 @@ fn block(text: &str) -> Vec<String> {
     vec!["▽  User".to_owned(), format!("(   {text}")]
 }
 
-fn answer(text: &str) -> Arc<dyn HistoryCell> {
-    Arc::new(AgentMarkdownCell::new(
-        text.to_owned(),
-        std::path::Path::new("/tmp"),
-    ))
-}
-
 // The server's newest admitted leaf differs from the leaf checked out on Escape. Keep the
 // wire witnessed: rendering another leaf is not permission to checkout or edit it.
 #[tokio::test]
@@ -132,21 +120,31 @@ async fn rewind_branch_scenario() -> Result<()> {
             },
         }
     };
-    let page = |turns, newer: Option<&str>| ThreadTurnsListResponse {
-        data: turns,
-        next_cursor: newer.map(str::to_owned),
-        backwards_cursor: None,
+    let page = |turns: Vec<codex_app_server_protocol::Turn>, newer: Option<&str>| {
+        codex_app_server_protocol::ThreadBranchesPageResponse {
+            editable_prompts: Some(
+                turns
+                    .iter()
+                    .map(|turn| (turn.id.clone(), format!("prompt-{}", turn.id)))
+                    .collect(),
+            ),
+            page: ThreadTurnsListResponse {
+                data: turns,
+                next_cursor: newer.map(str::to_owned),
+                backwards_cursor: None,
+            },
+        }
     };
     let thread_id = ThreadId::new();
     let (mut app, mut events, _operations) = make_test_app_with_channels().await;
     attach_thread(&mut app, thread_id);
+    // A clipped live window starts after the real opener. Its first visible user is a steer.
+    let mut clipped = prompt_turn("steer", "Midturn steer");
+    clipped.id = "a-tail".into();
     app.transcript_cells = crate::thread_transcript::branch_turns_to_transcript_cells(
         thread_id,
         app.config.cwd.as_path(),
-        vec![
-            prompt_turn("a", "Alpha"),
-            prompt_turn("a-tail", "Alpha tail"),
-        ],
+        vec![prompt_turn("a", "Alpha"), clipped],
         crate::thread_transcript::RawReasoningVisibility::Hidden,
         Some(&app.config),
         &|thread| app.chat_widget.collab_agent_metadata(thread),
@@ -210,13 +208,23 @@ async fn rewind_branch_scenario() -> Result<()> {
                         ("leaf-b2", None, Some("beta-next")) => {
                             page(vec![prompt_turn("b2", "Beta nested two")], None)
                         }
-                        ("leaf-b1", Some("b1"), None) => page(
-                            vec![
-                                prompt_turn("b1", "Beta nested one"),
-                                answered_turn("b1-tail", "Beta tail one", "Retained answer one"),
-                            ],
-                            None,
-                        ),
+                        ("leaf-b1", Some("b1"), None) => {
+                            let mut first = prompt_turn("b1", "Beta nested one");
+                            first
+                                .items
+                                .extend(prompt_turn("b1-steer", "Kept steer").items);
+                            page(
+                                vec![
+                                    first,
+                                    answered_turn(
+                                        "b1-tail",
+                                        "Beta tail one",
+                                        "Retained answer one",
+                                    ),
+                                ],
+                                None,
+                            )
+                        }
                         ("leaf-a", Some("a"), None) => {
                             if params.limit == Some(1) {
                                 assert!(checked_out, "a prompt edit read requires Enter");
@@ -236,16 +244,15 @@ async fn rewind_branch_scenario() -> Result<()> {
                             assert_eq!(params.limit, Some(1));
                             page(vec![prompt_turn("a-tail", "Alpha tail")], None)
                         }
+                        ("provisional", None, None) => page(Vec::new(), None),
                         ("leaf-a", None, None) => {
                             assert_eq!(params.limit, Some(super::PAGE_TURNS));
                             assert_eq!(params.sort_direction, Some(SortDirection::Desc));
-                            page(
-                                vec![
-                                    prompt_turn("a-tail", "Alpha tail"),
-                                    prompt_turn("a", "Alpha"),
-                                ],
-                                None,
-                            )
+                            let mut tail = prompt_turn("a-tail", "Alpha tail");
+                            tail.status = codex_app_server_protocol::TurnStatus::Interrupted;
+                            tail.items
+                                .extend(prompt_turn("steer", "Midturn steer").items);
+                            page(vec![tail, prompt_turn("a", "Alpha")], None)
                         }
                         _ => {
                             color_eyre::eyre::bail!("unexpected branch page: {params:?}");
@@ -326,9 +333,22 @@ async fn rewind_branch_scenario() -> Result<()> {
         app.chat_widget.set_raw_output_mode(true);
         app.transcript_view
             .set_presentation(true, app.chat_widget.history_render_mode());
-        for key in [REWIND, KeyCode::Up.into()] {
-            press(&mut app, &mut tui, &mut server, &mut events, key).await?;
-        }
+        press(&mut app, &mut tui, &mut server, &mut events, REWIND).await?;
+        assert!(
+            highlighted(&tui).is_empty(),
+            "never offer an unverified live row"
+        );
+        settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
+        assert_eq!(highlighted(&tui).last(), block("Alpha tail").last());
+        assert!(!buffer_text(last_rendered_buffer(&tui.terminal)).contains("Midturn steer"));
+        press(
+            &mut app,
+            &mut tui,
+            &mut server,
+            &mut events,
+            KeyCode::Up.into(),
+        )
+        .await?;
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
         assert!(app.transcript_view.dialogue_only());
         assert_eq!(highlighted(&tui), ["▽  User (1/2)", "(   Alpha"]);
@@ -377,7 +397,9 @@ async fn rewind_branch_scenario() -> Result<()> {
         assert_eq!(highlighted(&tui), ["▽  User (1/2)", "(   Beta nested one"]);
         let preview = buffer_text(last_rendered_buffer(&tui.terminal));
         assert!(
-            preview.contains("Response") && !preview.contains("Retained answer one"),
+            preview.contains("Response")
+                && !preview.contains("Retained answer one")
+                && !preview.contains("Kept steer"),
             "{preview}"
         );
         // The preview does not replace live cells or consume the existing draft.
@@ -407,7 +429,9 @@ async fn rewind_branch_scenario() -> Result<()> {
         // The reopened composer occupies more rows than the rewind footer. The viewport
         // keeps the selected prompt rather than following the new live tail.
         assert!(
-            kept.contains("Beta nested one") && kept.contains("Retained answer one"),
+            kept.contains("Beta nested one")
+                && kept.contains("Retained answer one")
+                && kept.contains("Kept steer"),
             "{kept}"
         );
         assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
@@ -542,58 +566,5 @@ async fn settle_rewind(
         }
     }
     app.render_owned_transcript(tui, SIZE)?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn rewind_finds_a_prompt_in_older_history_and_keeps_it_through_pages() -> Result<()> {
-    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
-    attach_thread(&mut app, ThreadId::new());
-    app.scrollback_has_older_history = true;
-    app.transcript_cells = vec![answer("recent answer")];
-    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    tui.set_owned_screen(/*owned*/ true)?;
-    app.render_owned_transcript(&mut tui, SIZE)?;
-
-    press(&mut app, &mut tui, &mut server, &mut events, REWIND).await?;
-    assert!(app.chat_widget.shows_rewind() && app.rewind_needs_history());
-
-    let older = user_cell("older prompt");
-    app.transcript_cells
-        .splice(0..0, [Arc::clone(&older), user_cell("newer prompt")]);
-    app.render_owned_transcript(&mut tui, SIZE)?;
-    // Older history arrives above the reading position, which may leave the heading out of view.
-    assert_eq!(highlighted(&tui).last(), block("newer prompt").last());
-    assert!(!app.rewind_needs_history());
-    press(
-        &mut app,
-        &mut tui,
-        &mut server,
-        &mut events,
-        KeyCode::Up.into(),
-    )
-    .await?;
-    assert!(app.rewind_needs_history());
-
-    app.transcript_cells
-        .splice(0..0, [user_cell("oldest prompt"), answer("oldest answer")]);
-    app.render_owned_transcript(&mut tui, SIZE)?;
-    assert_eq!(highlighted(&tui).last(), block("older prompt").last());
-
-    app.transcript_cells
-        .retain(|cell| !Arc::ptr_eq(cell, &older));
-    app.render_owned_transcript(&mut tui, SIZE)?;
-    assert!(app.rewind.is_none() && !app.chat_widget.shows_rewind());
-    app.transcript_cells.push(answer("fresh answer"));
-    app.transcript_view.jump_to_latest();
-    app.render_owned_transcript(&mut tui, Size::new(80, 24))?;
-    let screen = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(
-        screen.contains("fresh answer") && screen.contains("recent answer"),
-        "{screen}"
-    );
-    server.shutdown().await?;
-    tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }

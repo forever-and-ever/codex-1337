@@ -7,6 +7,7 @@ use std::sync::Arc;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadBranchesPageParams;
+use codex_app_server_protocol::ThreadBranchesPageResponse;
 use codex_app_server_protocol::ThreadBranchesReadParams;
 use codex_app_server_protocol::ThreadBranchesReadResponse;
 use codex_app_server_protocol::ThreadTurnsListResponse;
@@ -21,7 +22,6 @@ use super::App;
 use super::AppServerSession;
 use super::TypedRequestError;
 use super::tui;
-use super::turn_submissions::SubmissionFailure;
 use super::turn_submissions::ui_requests::UiRequestHandle;
 use super::turn_submissions::ui_requests::UiRequestKind;
 use super::turn_submissions::ui_requests::UiRequestScope;
@@ -110,22 +110,24 @@ enum PageDemand {
 
 struct BranchWindow {
     metadata: ThreadBranchesReadResponse,
-    page: ThreadTurnsListResponse,
+    page: ThreadBranchesPageResponse,
     order: SortDirection,
 }
 
 pub(super) struct Preview {
     pub(super) view: TranscriptView,
-    pub(super) cells: Vec<Arc<dyn HistoryCell>>,
+    cells: Vec<Arc<dyn HistoryCell>>,
+    picker: Vec<Arc<dyn HistoryCell>>,
+    live: bool,
     older: Option<String>,
     newer: Option<String>,
 }
 
 enum ReadResult {
-    Legacy,
-    Live(ThreadBranchesReadResponse),
+    Legacy(Vec<codex_app_server_protocol::Turn>),
+    Refresh(ThreadBranchesReadResponse),
     Window(Box<BranchWindow>),
-    More(ThreadTurnsListResponse),
+    More(ThreadBranchesPageResponse),
 }
 
 impl Drop for Rewind {
@@ -141,8 +143,8 @@ impl Rewind {
         }
     }
 
-    fn cells<'a>(&'a self, live: &'a [Arc<dyn HistoryCell>]) -> &'a [Arc<dyn HistoryCell>] {
-        self.preview.as_ref().map_or(live, |preview| &preview.cells)
+    fn choices(&self) -> &[Arc<dyn HistoryCell>] {
+        self.preview.as_ref().map_or(&[], |preview| &preview.picker)
     }
 
     fn index(&self, cells: &[Arc<dyn HistoryCell>]) -> Option<usize> {
@@ -155,11 +157,16 @@ impl Rewind {
     fn viewport<'a>(
         &'a mut self,
         view: &'a mut TranscriptView,
-        cells: &'a [Arc<dyn HistoryCell>],
     ) -> (&'a mut TranscriptView, &'a [Arc<dyn HistoryCell>]) {
-        self.preview
-            .as_mut()
-            .map_or((view, cells), |preview| (&mut preview.view, &preview.cells))
+        let Some(preview) = &mut self.preview else {
+            return (view, &[]);
+        };
+        let cells = if matches!(self.phase, Phase::Settled) {
+            &preview.cells
+        } else {
+            &preview.picker
+        };
+        (&mut preview.view, cells)
     }
 }
 
@@ -201,7 +208,7 @@ impl App {
             && matches!(rewind.phase, Phase::Settled)
         {
             if let Some(preview) = &mut rewind.preview {
-                preview.view.set_prompt_selection(&preview.cells, true);
+                preview.view.set_prompt_selection(&preview.picker, true);
             }
             let leaf_id = rewind
                 .metadata
@@ -213,13 +220,7 @@ impl App {
             tui.frame_requester().schedule_frame();
             return;
         }
-        if let Some(index) = last_prompt(&self.transcript_cells) {
-            self.select_rewind_prompt(index);
-            self.transcript_view
-                .jump_to_entry(&self.transcript_cells, index);
-        }
         self.request_rewind(server, Destination::Live(None));
-        self.request_owned_history(tui, server);
         tui.frame_requester().schedule_frame();
     }
 
@@ -254,7 +255,7 @@ impl App {
             RewindInput::Left => self.sibling_rewind(server, -1),
             RewindInput::Right => self.sibling_rewind(server, 1),
             RewindInput::LastChat if matches!(rewind.metadata, Metadata::Legacy) => {
-                if let Some(index) = last_prompt(&self.transcript_cells) {
+                if let Some(index) = last_prompt(rewind.choices()) {
                     self.select_rewind_prompt(index);
                 }
             }
@@ -262,7 +263,7 @@ impl App {
             RewindInput::Dismiss => self.close_rewind(),
             RewindInput::Edit => self.confirm_rewind(server),
             RewindInput::Keep => {
-                if rewind.preview.is_some() {
+                if rewind.preview.as_ref().is_some_and(|preview| !preview.live) {
                     if let Some(rewind) = &mut self.rewind {
                         rewind.cancel_read();
                     }
@@ -380,19 +381,17 @@ impl App {
         }
         match &rewind.phase {
             Phase::Browsing(Some(_)) => {
-                let index = rewind.index(rewind.cells(&self.transcript_cells));
-                let (view, _) = rewind.viewport(&mut self.transcript_view, &self.transcript_cells);
+                let index = rewind.index(rewind.choices());
+                let (view, _) = rewind.viewport(&mut self.transcript_view);
                 view.set_highlight(index);
                 if index.is_none() {
                     self.close_rewind();
                 }
             }
             Phase::Browsing(None) => {
-                if let Some(index) = last_prompt(rewind.cells(&self.transcript_cells)) {
+                if let Some(index) = last_prompt(rewind.choices()) {
                     self.select_rewind_prompt(index);
-                } else if matches!(rewind.metadata, Metadata::Legacy)
-                    && !self.scrollback_has_older_history
-                {
+                } else if matches!(rewind.metadata, Metadata::Legacy) {
                     // A provisional branch may have no local prompts but End can still
                     // return to the last branch that admitted a real user message.
                     self.close_rewind();
@@ -406,9 +405,9 @@ impl App {
     }
 
     pub(super) fn is_rewind_preview_visible(&self) -> bool {
-        self.rewind.as_ref().is_some_and(|rewind| {
-            self.chat_widget.thread_id() == Some(rewind.thread_id) && rewind.preview.is_some()
-        })
+        self.rewind
+            .as_ref()
+            .is_some_and(|rewind| self.chat_widget.thread_id() == Some(rewind.thread_id))
     }
 
     fn rewind_preview(&mut self) -> Option<&mut Preview> {
@@ -417,20 +416,6 @@ impl App {
             return None;
         }
         rewind.preview.as_mut()
-    }
-
-    pub(super) fn rewind_needs_history(&self) -> bool {
-        let Some(rewind) = &self.rewind else {
-            return false;
-        };
-        rewind.preview.is_none()
-            && match &rewind.phase {
-                Phase::Browsing(None) => true,
-                Phase::Browsing(Some(_)) => rewind
-                    .index(&self.transcript_cells)
-                    .is_some_and(|index| !self.transcript_cells[..index].iter().any(is_prompt)),
-                _ => false,
-            }
     }
 
     fn rewindable_thread(&self, tui: &tui::Tui) -> Result<ThreadId, &'static str> {
@@ -451,9 +436,9 @@ impl App {
 
     fn select_rewind_prompt(&mut self, index: usize) {
         if let Some(rewind) = &mut self.rewind {
-            let (view, cells) = rewind.viewport(&mut self.transcript_view, &self.transcript_cells);
+            let (view, cells) = rewind.viewport(&mut self.transcript_view);
             view.set_highlight(Some(index));
-            view.ensure_entry_visible(cells, index);
+            view.jump_to_prompt_heading(cells, index);
             let prompt = Arc::clone(&cells[index]);
             rewind.phase = Phase::Browsing(Some(prompt));
         }
@@ -471,7 +456,7 @@ impl App {
         }) {
             return;
         }
-        let cells = rewind.cells(&self.transcript_cells);
+        let cells = rewind.choices();
         let Some(index) = rewind.index(cells) else {
             return;
         };
@@ -504,7 +489,7 @@ impl App {
                 Destination::Sibling { anchor, .. } => Some(anchor),
                 _ => None,
             });
-        let cells = rewind.cells(&self.transcript_cells);
+        let cells = rewind.choices();
         let Some(anchor) = pending.or_else(|| {
             rewind
                 .index(cells)
@@ -548,7 +533,7 @@ impl App {
         if rewind.read.is_some() {
             return;
         }
-        let cells = rewind.cells(&self.transcript_cells);
+        let cells = rewind.choices();
         let Some(selected_cell) = rewind.index(cells).map(|index| &cells[index]) else {
             return;
         };
@@ -618,7 +603,7 @@ impl App {
         let Some(rewind) = self.rewind.as_mut() else {
             return;
         };
-        let (view, cells) = rewind.viewport(&mut self.transcript_view, &self.transcript_cells);
+        let (view, cells) = rewind.viewport(&mut self.transcript_view);
         view.promote_presented_frame();
         match event {
             TuiEvent::Key(key) => {
@@ -689,7 +674,8 @@ impl App {
                 }),
             _ => None,
         };
-        let read_only = matches!(destination, Destination::Live(_));
+        let refresh = matches!(destination, Destination::Live(Some(_)));
+        let latest = matches!(destination, Destination::Latest);
         let permit_legacy = matches!(destination, Destination::Live(None));
         let read_id = RequestId::String(format!("rewind-read-{id}"));
         let resolve_id = RequestId::String(format!("rewind-resolve-{id}"));
@@ -744,7 +730,7 @@ impl App {
                         order,
                     })));
                 }
-                let mut metadata = handle
+                let result = handle
                     .thread_branches_read(
                         read_id,
                         ThreadBranchesReadParams {
@@ -752,11 +738,28 @@ impl App {
                             leaf_id,
                         },
                     )
-                    .await?;
-                if read_only {
-                    return Ok(ReadResult::Live(metadata));
+                    .await;
+                let mut metadata = match result {
+                    Err(TypedRequestError::Server { source, .. })
+                        if permit_legacy && source.code == -32601 =>
+                    {
+                        let response: codex_app_server_protocol::ThreadReadResponse = handle
+                            .request_typed(codex_app_server_protocol::ClientRequest::ThreadRead {
+                                request_id: resolve_id,
+                                params: codex_app_server_protocol::ThreadReadParams {
+                                    thread_id,
+                                    include_turns: true,
+                                },
+                            })
+                            .await?;
+                        return Ok(ReadResult::Legacy(response.thread.turns));
+                    }
+                    other => other?,
+                };
+                if refresh {
+                    return Ok(ReadResult::Refresh(metadata));
                 }
-                if metadata.leaf_id != metadata.latest_leaf_id {
+                if latest && metadata.leaf_id != metadata.latest_leaf_id {
                     metadata = handle
                         .thread_branches_read(
                             resolve_id,
@@ -788,12 +791,7 @@ impl App {
                 })))
             },
             move |app, server, result| {
-                let result = match result {
-                    Err(SubmissionFailure::Rejected(TypedRequestError::Server {
-                        source, ..
-                    })) if permit_legacy && source.code == -32601 => Ok(ReadResult::Legacy),
-                    _ => result.map_err(ToString::to_string),
-                };
+                let result = result.map_err(ToString::to_string);
                 app.finish_rewind_read(server, id, result);
                 Ok(())
             },
@@ -829,10 +827,49 @@ impl App {
         if !matches!(rewind.phase, Phase::Settled) {
             self.chat_widget.set_rewind_status(RewindStatus::Browse);
         }
+        let result = result.and_then(|read| match &read {
+            ReadResult::Window(window) if window.page.editable_prompts.is_none() => {
+                Err("Update the app server to browse verified rewind points.".to_owned())
+            }
+            ReadResult::More(page) if page.editable_prompts.is_none() => {
+                Err("Update the app server to browse verified rewind points.".to_owned())
+            }
+            _ => Ok(read),
+        });
         let advance = result.is_ok();
         match result {
-            Ok(ReadResult::Legacy) => rewind.metadata = Metadata::Legacy,
-            Ok(ReadResult::Live(metadata)) => {
+            Ok(ReadResult::Legacy(turns)) => {
+                // Legacy revert addresses a resident cell. Never guess an opener from a
+                // clipped viewport or by its text: intersect complete turns with resident IDs.
+                let ids = turns
+                    .iter()
+                    .filter(|turn| turn.status != codex_app_server_protocol::TurnStatus::InProgress)
+                    .filter_map(|turn| {
+                        turn.item_payloads().find_map(|item| match item {
+                            codex_app_server_protocol::ThreadItemPayload::UserMessage {
+                                id,
+                                ..
+                            } => Some((turn.id.clone(), id.clone())),
+                            _ => None,
+                        })
+                    })
+                    .collect();
+                let picker = picker_cells(
+                    &self.transcript_cells,
+                    &ids,
+                    self.app_server_target.uses_remote_workspace(),
+                );
+                rewind.metadata = Metadata::Legacy;
+                rewind.preview = Some(Preview {
+                    view: self.transcript_view.branch_preview(),
+                    cells: Vec::new(),
+                    picker,
+                    live: true,
+                    older: None,
+                    newer: None,
+                });
+            }
+            Ok(ReadResult::Refresh(metadata)) => {
                 if let Some(preview) = &mut rewind.preview {
                     preview.view.set_prompt_variants(&metadata.splits);
                 } else {
@@ -871,13 +908,21 @@ impl App {
     }
 
     fn install_rewind_window(&mut self, window: BranchWindow, destination: &Destination) {
-        let answers = final_responses(&window.page);
-        let (cells, older, newer) = self.project_rewind_page(window.page, window.order);
+        let Some(editable) = window.page.editable_prompts else {
+            return;
+        };
+        let answers = final_responses(&window.page.page);
+        let (cells, older, newer) = self.project_rewind_page(window.page.page, window.order);
+        let picker = picker_cells(
+            &cells,
+            &editable,
+            self.app_server_target.uses_remote_workspace(),
+        );
         let index = match destination {
-            Destination::Sibling { anchor, .. } => cells
+            Destination::Sibling { anchor, .. } => picker
                 .iter()
                 .position(|cell| anchor_of(cell) == Some(anchor)),
-            _ => last_prompt(&cells),
+            _ => last_prompt(&picker),
         };
         if index.is_none() && matches!(destination, Destination::Sibling { .. }) {
             self.chat_widget.set_rewind_status(RewindStatus::Notice(
@@ -892,19 +937,21 @@ impl App {
         for answer in answers {
             view.record_final_response(answer);
         }
-        view.set_prompt_selection(&cells, true);
+        view.set_prompt_selection(&picker, true);
         view.set_highlight(index);
         if let Some(index) = index {
-            view.jump_to_entry(&cells, index);
+            view.jump_to_prompt_heading(&picker, index);
         }
         if let Some(rewind) = &mut self.rewind {
             if rewind.frames.prepares_in_background() {
                 view.enable_background_preparation(rewind.frames.clone());
             }
-            rewind.phase = Phase::Browsing(index.map(|index| Arc::clone(&cells[index])));
+            rewind.phase = Phase::Browsing(index.map(|index| Arc::clone(&picker[index])));
             rewind.preview = Some(Preview {
                 view,
                 cells,
+                picker,
+                live: matches!(destination, Destination::Live(None)),
                 older,
                 newer,
             });
@@ -927,9 +974,17 @@ impl App {
         }
     }
 
-    fn extend_rewind_window(&mut self, page: ThreadTurnsListResponse, direction: SortDirection) {
-        let answers = final_responses(&page);
-        let (cells, older, newer) = self.project_rewind_page(page, direction);
+    fn extend_rewind_window(&mut self, page: ThreadBranchesPageResponse, direction: SortDirection) {
+        let Some(editable) = page.editable_prompts else {
+            return;
+        };
+        let answers = final_responses(&page.page);
+        let (cells, older, newer) = self.project_rewind_page(page.page, direction);
+        let picker = picker_cells(
+            &cells,
+            &editable,
+            self.app_server_target.uses_remote_workspace(),
+        );
         let Some(preview) = self.rewind_preview() else {
             return;
         };
@@ -938,21 +993,23 @@ impl App {
         }
         match direction {
             SortDirection::Desc => {
-                let count = cells.len();
+                let count = picker.len();
+                preview.picker.splice(..0, picker);
                 preview.cells.splice(..0, cells);
                 preview.older = older.filter(|cursor| preview.older.as_ref() != Some(cursor));
-                preview.view.history_loaded(&preview.cells, 0..count);
+                preview.view.history_loaded(&preview.picker, 0..count);
             }
             SortDirection::Asc => {
                 // Stop following at the old boundary so a down-scroll can enter the new page.
                 if preview.view.is_following()
-                    && let Some(index) = preview.cells.len().checked_sub(1)
+                    && let Some(index) = preview.picker.len().checked_sub(1)
                 {
-                    preview.view.jump_to_entry(&preview.cells, index);
+                    preview.view.jump_to_entry(&preview.picker, index);
                 }
                 preview.cells.extend(cells);
                 preview.newer = newer.filter(|cursor| preview.newer.as_ref() != Some(cursor));
-                preview.view.sync_history_tail(&preview.cells);
+                preview.picker.extend(picker);
+                preview.view.sync_history_tail(&preview.picker);
             }
         }
     }
@@ -1008,11 +1065,32 @@ pub(super) fn viewport<'a>(
         .as_ref()
         .is_some_and(|rewind| !matches!(rewind.phase, Phase::Settled));
     let (view, cells) = match rewind {
-        Some(rewind) => rewind.viewport(view, cells),
+        Some(rewind) => rewind.viewport(view),
         None => (view, cells),
     };
     view.set_prompt_selection(cells, selecting);
     (view, cells)
+}
+
+fn picker_cells(
+    cells: &[Arc<dyn HistoryCell>],
+    editable: &std::collections::BTreeMap<String, String>,
+    remote: bool,
+) -> Vec<Arc<dyn HistoryCell>> {
+    cells
+        .iter()
+        .filter(|cell| {
+            as_prompt(cell).is_none_or(|prompt| {
+                prompt
+                    .prompt_anchor()
+                    .is_some_and(|anchor| editable.get(&anchor.turn_id) == Some(&anchor.item_id))
+                    && !(remote
+                        && (!prompt.local_image_paths.is_empty()
+                            || prompt.message.trim_start().starts_with(['/', '!'])))
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 fn final_responses(page: &ThreadTurnsListResponse) -> Vec<String> {

@@ -130,13 +130,11 @@ pub(in crate::local) async fn recover_before_resume(
     Ok(Some(RewindWatch::default()))
 }
 
-pub(super) fn is_opening_user_boundary(
-    path: &Path,
+pub(in crate::local) fn is_opening_user_boundary(
+    records: &mut (impl BufRead + Seek),
     offset: u64,
     turn_id: &str,
 ) -> ThreadStoreResult<bool> {
-    let input = codex_rollout::open_rollout_seekable_reader(path, || false).map_err(internal)?;
-    let mut records = BufReader::new(input);
     records.seek(SeekFrom::Start(offset)).map_err(internal)?;
     let mut line = Vec::new();
     records.read_until(b'\n', &mut line).map_err(internal)?;
