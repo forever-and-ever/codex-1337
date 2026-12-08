@@ -97,6 +97,7 @@ pub(super) fn footer_lines(
                     Command::Move(_)
                         | Command::Section(_)
                         | Command::Filter(_)
+                        | Command::ToggleUnloaded
                         | Command::Activate
                         | Command::Cancel
                         | Command::Quit
@@ -189,6 +190,7 @@ pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'
             | Command::Cancel
             | Command::Quit => 0,
             Command::Filter(_)
+            | Command::ToggleUnloaded
             | Command::Search
             | Command::Group
             | Command::Scope

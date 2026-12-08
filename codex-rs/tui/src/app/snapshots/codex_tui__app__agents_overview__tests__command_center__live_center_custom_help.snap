@@ -10,9 +10,9 @@ expression: "screen(&view, 100, 24)"
   Navigate                  View                            Tasks
   ⌃c        Quit            ⌃f    Search                    ⌃n   New task
   esc       Back to chat    ⌃s    Change grouping           ⌃o   Resume
-  enter/f5  Open            tab   Next status filter        f    Fork
-  k         Up              ⇧tab  Previous status filter    z r  Rename
-  j/↓       Down                                            z p  Pin/unpin
+  enter/f5  Open            u     Hide unloaded tasks       f    Fork
+  k         Up              tab   Next status filter        z r  Rename
+  j/↓       Down            ⇧tab  Previous status filter    z p  Pin/unpin
   pgdn      Page down                                       ⌃w   Hide
   f6        First                                           del  Delete
   f7        Last

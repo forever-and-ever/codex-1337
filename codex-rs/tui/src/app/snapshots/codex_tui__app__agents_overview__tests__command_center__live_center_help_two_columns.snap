@@ -10,19 +10,19 @@ expression: "screen(&view, width, height)"
   Navigate                    View
   ⌃c          Quit            ⌃f    Search
   esc         Back to chat    ⌃s    Change grouping
-  enter/→/⌃l  Open            tab   Next status filter
-  ↑/⌃p/⌃k/k   Up              ⇧tab  Previous status filter
-  ↓/⌃j/j      Down
-  pgup/⌃b     Page up         Tasks
-  pgdn        Page down       ⌃n     New task
-  home        First           ⌃o     Resume
-  end         Last            f      Fork
+  enter/→/⌃l  Open            u     Hide unloaded tasks
+  ↑/⌃p/⌃k/k   Up              tab   Next status filter
+  ↓/⌃j/j      Down            ⇧tab  Previous status filter
+  pgup/⌃b     Page up
+  pgdn        Page down       Tasks
+  home        First           ⌃n     New task
+  end         Last            ⌃o     Resume
+                              f      Fork
                               ⌃r     Rename
+                              ⌃x     Stop
                               ⌃a/⌃e  Archive
                               ⌃w     Hide
                               del    Delete
-
-
 
   ?/⌃c/esc back  ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll
   pgup/⌃b/pgdn/⌃f page  home/end first/last

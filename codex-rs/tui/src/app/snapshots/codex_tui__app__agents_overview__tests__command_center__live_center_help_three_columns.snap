@@ -10,12 +10,12 @@ expression: "screen(&view, width, height)"
   Navigate                    View                            Tasks
   ⌃c          Quit            ⌃f    Search                    ⌃n     New task
   esc         Back to chat    ⌃s    Change grouping           ⌃o     Resume
-  enter/→/⌃l  Open            tab   Next status filter        f      Fork
-  ↑/⌃p/⌃k/k   Up              ⇧tab  Previous status filter    ⌃r     Rename
-  ↓/⌃j/j      Down                                            ⌃a/⌃e  Archive
-  pgup/⌃b     Page up                                         ⌃w     Hide
-  pgdn        Page down                                       del    Delete
-  home        First
+  enter/→/⌃l  Open            u     Hide unloaded tasks       f      Fork
+  ↑/⌃p/⌃k/k   Up              tab   Next status filter        ⌃r     Rename
+  ↓/⌃j/j      Down            ⇧tab  Previous status filter    ⌃x     Stop
+  pgup/⌃b     Page up                                         ⌃a/⌃e  Archive
+  pgdn        Page down                                       ⌃w     Hide
+  home        First                                           del    Delete
   end         Last
 
 

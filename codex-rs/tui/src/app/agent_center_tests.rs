@@ -896,6 +896,17 @@ async fn live_center_navigation_and_complete_hints() {
     assert!(tiny.contains("Unloaded task"));
     assert!(tiny.contains("? all shortcuts"));
 
+    let toggle = KeyEvent::from(KeyCode::Char('u'));
+    view.handle_key_event(toggle);
+    let filtered = screen(&view, 100, 24);
+    assert!(
+        filtered.contains("Loaded 2") && !filtered.contains("Unloaded task"),
+        "{filtered}"
+    );
+    assert_ne!(selected(&view), unloaded);
+    view.handle_key_event(toggle);
+    assert!(screen(&view, 100, 24).contains("Unloaded task"));
+
     let repeat_help =
         KeyEvent::new_with_kind(KeyCode::Char('?'), KeyModifiers::NONE, KeyEventKind::Repeat);
     view.handle_key_event(KeyCode::Char('?').into());

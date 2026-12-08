@@ -157,13 +157,26 @@ impl AgentsOverviewView {
             Move(_) => unreachable!("non-navigation list action in Agents inventory"),
             Section(direction) => self.select_section(direction),
             Activate => self.activate_center(mode),
+            ToggleUnloaded => {
+                if key.kind == KeyEventKind::Press {
+                    let mut state = self.state();
+                    state.hide_unloaded = !state.hide_unloaded;
+                    if state.status_filter >= state.status_groups().len() {
+                        state.status_filter = 0;
+                    }
+                    state.scroll = 0;
+                    drop(state);
+                    self.reconcile_command_center_selection();
+                }
+            }
             Filter(direction) => {
+                let mut state = self.state();
+                let count = state.status_groups().len();
                 let step = match direction {
                     SectionDirection::Next => 1,
-                    SectionDirection::Previous => TASK_FILTERS.len() - 1,
+                    SectionDirection::Previous => count - 1,
                 };
-                let mut state = self.state();
-                state.status_filter = (state.status_filter + step) % TASK_FILTERS.len();
+                state.status_filter = (state.status_filter + step) % count;
                 state.scroll = 0;
                 drop(state);
                 self.reconcile_command_center_selection();

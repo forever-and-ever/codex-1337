@@ -51,6 +51,7 @@ pub(super) enum Command {
     ArchiveList,
     Transcript,
     MoreInDirectory,
+    ToggleUnloaded,
     Fork,
     Rename,
     Pin,
@@ -82,6 +83,7 @@ use Command::Scope;
 use Command::Search;
 use Command::Section;
 use Command::Stop;
+use Command::ToggleUnloaded;
 use Command::Transcript;
 use KeymapContext::{Agents, List};
 use ListAction::{JumpBottom, JumpTop, MoveDown, MoveUp, PageDown, PageUp};
@@ -227,7 +229,8 @@ impl AgentsOverviewViewState {
 
 impl AgentsOverviewView {
     pub(super) fn send_browser(&self, command: BrowserCommand) {
-        self.app_event_tx.send(crate::app_event::AppEvent::ThreadBrowser(command));
+        self.app_event_tx
+            .send(crate::app_event::AppEvent::ThreadBrowser(command));
     }
 
     pub(super) fn route_browser_command(
@@ -427,6 +430,8 @@ impl AgentsOverviewView {
                     Previous => "Previous status filter",
                 },
             ),
+            ToggleUnloaded if state.hide_unloaded => ("show unloaded", "Show unloaded tasks"),
+            ToggleUnloaded => ("hide unloaded", "Hide unloaded tasks"),
             Erase => ("erase", "Erase character"),
             Search if mode == Mode::Search => ("exit search", "Exit search"),
             Search => ("search", "Search"),
@@ -661,8 +666,11 @@ impl AgentsOverviewView {
                 }
             };
             match mode {
-                Mode::Browse if state.browser.directory.is_some() => {
-                    fixed(MoreInDirectory, key_hint::ctrl(KeyCode::Char('g')));
+                Mode::Browse => {
+                    fixed(ToggleUnloaded, key_hint::plain(KeyCode::Char('u')));
+                    if state.browser.directory.is_some() {
+                        fixed(MoreInDirectory, key_hint::ctrl(KeyCode::Char('g')));
+                    }
                 }
                 Mode::History => {
                     fixed(Scope, key_hint::plain(KeyCode::Tab));

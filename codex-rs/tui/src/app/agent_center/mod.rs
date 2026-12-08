@@ -23,6 +23,15 @@ pub(super) const TASK_FILTERS: &[Option<AgentsOverviewGroup>] = &[
     Some(AgentsOverviewGroup::Unloaded),
 ];
 
+impl AgentsOverviewViewState {
+    fn status_groups(&self) -> &'static [Option<AgentsOverviewGroup>] {
+        match TASK_FILTERS.split_last() {
+            Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if self.hide_unloaded => loaded,
+            _ => TASK_FILTERS,
+        }
+    }
+}
+
 impl super::super::App {
     pub(in crate::app) fn agents_shortcut_mode(&self) -> Option<Mode> {
         (self.overlay.is_none()

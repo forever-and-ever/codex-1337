@@ -244,10 +244,14 @@ impl Renderable for AgentsOverviewView {
                 title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
             }
             line(title, inset(layout.header), buf);
-            let labels = TASK_FILTERS
+            let labels = state
+                .status_groups()
                 .iter()
                 .map(|group| {
-                    let label = group.map_or("All", AgentsOverviewGroup::label);
+                    let label = group.map_or(
+                        if state.hide_unloaded { "Loaded" } else { "All" },
+                        AgentsOverviewGroup::label,
+                    );
                     let count = self
                         .rows
                         .iter()
