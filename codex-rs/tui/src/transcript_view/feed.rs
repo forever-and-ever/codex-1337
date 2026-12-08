@@ -1488,7 +1488,7 @@ impl FeedIndex {
             controls,
             tool_mark: None,
         }
-        .with_tool_mark(motion, TITLE_COLUMN.saturating_add(title_width as u16))
+        .with_gutter_tool_mark(motion)
     }
 
     fn title(

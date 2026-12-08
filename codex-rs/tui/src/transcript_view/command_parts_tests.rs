@@ -131,8 +131,9 @@ fn invocation_ports_preserve_sources_across_completion_and_reflow() {
             .enumerate()
             .find(|(_, line)| line.contains(title))
             .unwrap_or_else(|| panic!("missing {title} (active={active}) in {text}"));
-        let column = line.find(title).unwrap();
-        assert_eq!(line[column..].contains('•'), active, "{line}");
+        let gutter = &line[..line.find(title).unwrap()];
+        assert_eq!(line.contains('•'), active, "{line}");
+        let column = unicode_width::UnicodeWidthStr::width(gutter);
         let expected = if active {
             crate::render::header::work_style()
         } else {
