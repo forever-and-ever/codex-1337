@@ -14,6 +14,9 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::keymap::RuntimeKeymap;
+use crate::plan_diff::PlanDiff;
+
 use super::AppEvent;
 use super::AppEventSender;
 use super::Event;
@@ -27,12 +30,16 @@ use super::TuiEvent;
 #[test]
 fn dragging_over_an_existing_note_creates_a_second_note_and_send_waits_for_save() -> Result<()> {
     let mut review = ReviewDriver::new(
-        "alpha 界 target",
-        vec![note(4, 0, "alpha 界", "Existing note")],
+        "alpha [界](https://example.test) target",
+        vec![note(4, 0, "alpha [界", "Existing note")],
     );
     review.paint();
     let left = review.source(1)?;
-    let right = review.source(6)?;
+    let right = review.source(7)?;
+    assert!(
+        review.source(12).is_err(),
+        "link target must not be painted"
+    );
     review.mouse(MouseEventKind::Down(MouseButton::Left), left);
     review.mouse(MouseEventKind::Drag(MouseButton::Left), right);
     review.mouse(MouseEventKind::Up(MouseButton::Left), right);
@@ -47,10 +54,13 @@ fn dragging_over_an_existing_note_creates_a_second_note_and_send_waits_for_save(
     review.key(KeyCode::Enter, KeyModifiers::NONE);
 
     let (before, after) = review.take_save()?;
-    assert_eq!(before, [note(4, 0, "alpha 界", "Existing note")]);
+    assert_eq!(before, [note(4, 0, "alpha [界", "Existing note")]);
     assert_eq!(
         after,
-        [before[0].clone(), note(5, 1, "lpha 界", "First\nsecond\n!")]
+        [
+            before[0].clone(),
+            note(5, 1, "lpha [界", "First\nsecond\n!")
+        ]
     );
     assert_eq!(review.view.notes, before);
     review.key(KeyCode::Char('s'), KeyModifiers::CONTROL);
@@ -65,6 +75,12 @@ fn dragging_over_an_existing_note_creates_a_second_note_and_send_waits_for_save(
     assert_eq!(review.take_save()?, (before, after.clone()));
     review.view.saved(Ok(()));
     assert_eq!(review.view.browse.active_note, Some(5));
+    review.key(KeyCode::Char('v'), KeyModifiers::NONE);
+    review.paint();
+    review.source(12).context("source view exposes the URL")?;
+    review.key(KeyCode::Char('v'), KeyModifiers::NONE);
+    review.paint();
+    assert!(review.source(12).is_err());
 
     review.key(KeyCode::Char('s'), KeyModifiers::CONTROL);
     review.key(KeyCode::Char('s'), KeyModifiers::CONTROL);
@@ -75,7 +91,7 @@ fn dragging_over_an_existing_note_creates_a_second_note_and_send_waits_for_save(
     else {
         return Err(anyhow!("expected a batched send"));
     };
-    assert_eq!(markdown, "alpha 界 target");
+    assert_eq!(markdown, "alpha [界](https://example.test) target");
     assert_eq!(notes, after);
     assert!(!review.view.is_done());
     assert!(review.events.try_recv().is_err());
@@ -140,6 +156,65 @@ fn overlapping_notes_are_distinct_keyboard_targets_and_new_selection_can_be_canc
     Ok(())
 }
 
+#[test]
+fn a_revision_starts_at_changes_and_only_current_text_can_be_annotated() -> Result<()> {
+    let previous = "# Plan\n\nRemove this\nA\nB\nC\nD\nE\nF\nShip red";
+    let current = "# Plan\n\nA\nB\nC\nD\nE\nF\nShip 🐋 now";
+    let mut review = ReviewDriver::new(current, Vec::new());
+    review.key(KeyCode::Char('z'), KeyModifiers::NONE);
+    review.compare(previous);
+    assert!(review.rendered_text().contains("Changes 1/2"));
+    assert!(review.rendered_text().contains("Remove this"));
+
+    review.key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(review.rendered_text().contains("Changes 1/2"));
+    assert!(review.events.try_recv().is_err());
+    review.key(KeyCode::Char(']'), KeyModifiers::NONE);
+    assert!(review.rendered_text().contains("Changes 2/2"));
+    review.key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(review.rendered_text().contains("Ship 🐋"));
+
+    review.key(KeyCode::End, KeyModifiers::SHIFT);
+    review.key(KeyCode::Enter, KeyModifiers::NONE);
+    review
+        .view
+        .input(TuiEvent::Paste("Confirm destination".into()));
+    review.key(KeyCode::Enter, KeyModifiers::NONE);
+    let (_, after) = review.take_save()?;
+    let start = current.find("Ship").context("current passage")?;
+    assert_eq!(
+        after,
+        [note(1, start, "Ship 🐋 now", "Confirm destination")]
+    );
+    Ok(())
+}
+
+#[test]
+fn comparison_arrival_does_not_interrupt_an_in_progress_selection() -> Result<()> {
+    let mut review = ReviewDriver::new("New version", Vec::new());
+    review.paint();
+    let start = review.source(0)?;
+    let end = review.source(2)?;
+    review.mouse(MouseEventKind::Down(MouseButton::Left), start);
+
+    review.compare("Previous version");
+    assert!(review.rendered_text().contains("d: changes"));
+    review.mouse(MouseEventKind::Drag(MouseButton::Left), end);
+    review.mouse(MouseEventKind::Up(MouseButton::Left), end);
+    review.mouse(MouseEventKind::Down(MouseButton::Right), end);
+    review.view.input(TuiEvent::Paste("A note".into()));
+    review.key(KeyCode::Enter, KeyModifiers::NONE);
+    let (_, after) = review.take_save()?;
+    assert_eq!(after, [note(1, 0, "New", "A note")]);
+
+    review.view.saved(Ok(()));
+    review.key(KeyCode::Char('d'), KeyModifiers::NONE);
+    assert!(review.rendered_text().contains("Changes 1/1"));
+    review.key(KeyCode::Char('d'), KeyModifiers::NONE);
+    assert!(review.rendered_text().contains("d: changes"));
+    Ok(())
+}
+
 struct ReviewDriver {
     view: ReviewView,
     events: UnboundedReceiver<AppEvent>,
@@ -159,9 +234,29 @@ impl ReviewDriver {
         }
     }
 
+    fn compare(&mut self, previous: &str) {
+        let diff = PlanDiff::between(previous, self.view.markdown());
+        self.view
+            .set_comparison(Ok(Some(diff)), RuntimeKeymap::defaults().pager);
+    }
+
     fn paint(&mut self) {
+        self.render_buffer();
+    }
+
+    fn rendered_text(&mut self) -> String {
+        self.render_buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    fn render_buffer(&mut self) -> Buffer {
         let area = Rect::new(0, 0, 100, 30);
-        self.view.paint(area, &mut Buffer::empty(area));
+        let mut buf = Buffer::empty(area);
+        self.view.paint(area, &mut buf);
+        buf
     }
 
     fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) {

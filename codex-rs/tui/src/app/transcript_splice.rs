@@ -2,7 +2,11 @@ use super::App;
 use super::Arc;
 use super::HistoryCell;
 use super::Overlay;
+use super::resize_reflow::trailing_run_start;
 use super::tui;
+use crate::history_cell::PlanSource;
+use crate::history_cell::ProposedPlanStreamCell;
+use crate::history_cell::new_plan_from_source;
 use std::ops::Range;
 
 pub(super) enum TranscriptSplice {
@@ -27,6 +31,37 @@ pub(super) enum TranscriptSplice {
 }
 
 impl App {
+    pub(super) fn consolidate_proposed_plan(
+        &mut self,
+        tui: &mut tui::Tui,
+        source: PlanSource,
+    ) -> super::Result<()> {
+        let end = self.transcript_cells.len();
+        let start = trailing_run_start::<ProposedPlanStreamCell>(&self.transcript_cells);
+        let cwd = self.chat_widget.session_cwd().to_path_buf();
+        let cell = Arc::new(new_plan_from_source(source, &cwd));
+        if start == end {
+            self.insert_retained_history_cell(tui, cell);
+            self.maybe_finish_stream_reflow(tui)?;
+        } else {
+            let range = start..end;
+            let splice = if tui.is_owned_screen() {
+                TranscriptSplice::Members {
+                    range,
+                    cells: vec![cell],
+                    retained: Vec::new(),
+                }
+            } else {
+                TranscriptSplice::Revision { range, cell }
+            };
+            self.commit_transcript_splice(tui, splice);
+            self.finish_required_stream_reflow(tui);
+        }
+        self.chat_widget.note_stream_consolidation_completed();
+        self.insert_pending_usage_output_after_stream_shutdown(tui);
+        Ok(())
+    }
+
     pub(super) fn commit_transcript_splice(
         &mut self,
         tui: &mut tui::Tui,

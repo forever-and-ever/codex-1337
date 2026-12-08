@@ -18,9 +18,11 @@ use super::feed;
 use super::feed_digest;
 use super::holds_control;
 use super::invocation;
+use super::plan;
 use super::rewrap;
 use super::yield_head;
 use crate::history_cell::ToolOutputGroup;
+use crate::history_cell::activity_parts::ActivityParts;
 use crate::history_cell::activity_parts::FoldState;
 use std::sync::Weak;
 
@@ -408,6 +410,11 @@ impl TranscriptView {
                 ),
                 None => false,
             };
+        let plan_base = (seat.content == Content::Body && plan::PlanView::controls_fit(width))
+            .then(|| self.feed.plan_predecessors.get(&index))
+            .flatten()
+            .and_then(|&previous| cells.get(previous));
+        let plan_view = plan_base.map(|_| self.disclosure.raw_plans.view(cell));
         let presentation = CellPresentation {
             bidi_layout: self.bidi_layout,
             separated,
@@ -415,7 +422,12 @@ impl TranscriptView {
             expanded,
             disclosure,
             continued_edit,
-            feed: feed_digest(&seat, self.feed.revision, self.step_bills.revision()),
+            feed: feed_digest(
+                &seat,
+                self.feed.revision,
+                self.step_bills.revision(),
+                plan_view,
+            ),
             detailed: full_content,
         };
         let expanded_parts = &self.disclosure.expanded;
@@ -431,6 +443,9 @@ impl TranscriptView {
                 TextLayout::for_terminal(lines, width, presentation.bidi_layout)
             };
             let cell = Arc::clone(cell);
+            let plan_base = plan_base
+                .filter(|_| plan_view == Some(plan::PlanView::Diff))
+                .cloned();
             let edits = feed.edit_sources(cells, index);
             let header = seat
                 .header
@@ -568,13 +583,23 @@ impl TranscriptView {
                             width,
                         ),
                         Content::Body => {
-                            let parts = feed::entry_body(
-                                cell.as_ref(),
-                                content_width,
-                                &expanded_parts,
-                                output_mode,
-                            )
-                            .expect("feed body requires a feed entry");
+                            let parts = if let Some(previous) =
+                                plan_base.as_deref().and_then(plan::completed_source)
+                                && let Some(current) = plan::completed_source(cell.as_ref())
+                            {
+                                ActivityParts {
+                                    lines: plan::diff_body(previous, current),
+                                    ..ActivityParts::default()
+                                }
+                            } else {
+                                feed::entry_body(
+                                    cell.as_ref(),
+                                    content_width,
+                                    &expanded_parts,
+                                    output_mode,
+                                )
+                                .expect("feed body requires a feed entry")
+                            };
                             let mut layout = terminal_layout(
                                 crate::transcript_geometry::rich_lines(parts.lines),
                                 width,
@@ -691,6 +716,7 @@ impl TranscriptView {
                         &output_tokens,
                         &expanded_parts,
                         output_mode,
+                        plan_view,
                         invocations,
                         full_content,
                         width,

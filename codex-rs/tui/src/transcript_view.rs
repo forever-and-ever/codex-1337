@@ -26,6 +26,7 @@ pub(crate) use live_preparation::OwnedLiveTail;
 mod mutations;
 mod pagination;
 mod parked;
+mod plan;
 pub(crate) mod preparation;
 mod presentation;
 mod presented;
@@ -71,6 +72,7 @@ pub(crate) use feed::HeaderDisclosure;
 pub(crate) use input::JumpTarget;
 pub(crate) use input::ViewAction;
 pub(crate) use layout::ActivityTranscriptLines;
+pub(crate) use plan::PlanView;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum EntryKey {

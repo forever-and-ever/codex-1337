@@ -19,6 +19,7 @@ pub(crate) enum FoldTarget {
     },
     Thought(Vec<String>),
     OutputMode(super::output_provenance::OutputMode),
+    PlanView(crate::transcript_view::PlanView),
     Invocation {
         call_id: String,
         action: super::invocation::Action,
@@ -28,7 +29,7 @@ pub(crate) enum FoldTarget {
 impl FoldTarget {
     pub(crate) fn ids(&self, activity: &[String]) -> Vec<String> {
         match self {
-            Self::Activity | Self::OutputMode(_) => activity.to_vec(),
+            Self::Activity | Self::OutputMode(_) | Self::PlanView(_) => activity.to_vec(),
             Self::Part(id) | Self::GroupedPart { id, .. } => vec![id.clone()],
             Self::Thought(ids) => ids.clone(),
             Self::Invocation { call_id, .. } => vec![call_id.clone()],

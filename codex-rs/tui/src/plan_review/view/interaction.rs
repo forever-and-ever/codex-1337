@@ -122,6 +122,7 @@ impl Browse {
         if kind == KeyEventKind::Press {
             match (code, modifiers) {
                 (KeyCode::Esc, KeyModifiers::NONE) => return Action::Close,
+                (KeyCode::Char('v'), KeyModifiers::NONE) => return Action::TogglePresentation,
                 (KeyCode::Tab, KeyModifiers::NONE) => {
                     return Action::Focus(Focus::Notes(NoteList::new(
                         notes.iter().map(|note| note.id).collect(),
@@ -141,6 +142,19 @@ impl Browse {
         }
 
         if !matches!(modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT) {
+            return Action::Stay;
+        }
+        if !matches!(
+            code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End
+        ) {
             return Action::Stay;
         }
         let (row, column) = geometry.source_position(self.caret).unwrap_or_default();
@@ -179,7 +193,7 @@ impl Browse {
                 self.clear_selection();
             }
         }
-        Action::Stay
+        Action::Browse
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent, geometry: &Geometry) -> Action {
@@ -194,6 +208,9 @@ impl Browse {
                     });
                 if let Some(id) = geometry.note_hit(point.x, point.y) {
                     return Action::Edit(id);
+                }
+                if self.gesture.is_some() {
+                    return Action::Browse;
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -235,12 +252,14 @@ impl Browse {
                             .source_rows
                             .saturating_sub(usize::from(geometry.source.height)),
                     );
+                    return Action::Browse;
                 } else if geometry.ledger.contains(point) {
                     self.ledger_top = self.ledger_top.saturating_add_signed(delta).min(
                         geometry
                             .ledger_rows
                             .saturating_sub(usize::from(geometry.ledger.height)),
                     );
+                    return Action::Browse;
                 }
             }
             _ => {}

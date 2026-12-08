@@ -38,6 +38,8 @@ use super::TranscriptView;
 use super::dialogue::Lens;
 use super::disclosure;
 use super::invocation;
+use super::plan;
+use super::plan::PlanView;
 use super::prompt_variants::PromptVariants;
 use super::prompt_variants::VariantBadge;
 use super::step_bills::Figures;
@@ -136,6 +138,7 @@ pub(super) struct FeedIndex {
     frame: Option<u64>,
     cells: Vec<usize>,
     bills: u64,
+    pub(super) plan_predecessors: HashMap<usize, usize>,
     /// Identifies source cells, not visits: displayed and current revisions coexist.
     /// A rebuild counter would invalidate pending layouts each time navigation switches sources.
     pub(super) revision: u64,
@@ -446,6 +449,7 @@ impl HeaderPreparation {
         output_tokens: &tool_output_tokens::ToolOutputTokens,
         expanded: &FoldState,
         mode: OutputMode,
+        plan_view: Option<PlanView>,
         invocations: &invocation::Invocations,
         full: bool,
         width: u16,
@@ -458,6 +462,7 @@ impl HeaderPreparation {
             output_tokens,
             expanded,
             mode,
+            plan_view,
             invocations,
             full,
             width,
@@ -646,7 +651,14 @@ impl FeedIndex {
         let mut placed_users: HashMap<String, usize> = HashMap::new();
         let mut last_item = None;
         let mut last_step: Option<&str> = None;
+        let mut previous_plan = None;
+        self.plan_predecessors.clear();
         for (index, cell) in cells.iter().enumerate() {
+            if plan::completed_source(cell.as_ref()).is_some()
+                && let Some(previous) = previous_plan.replace(index)
+            {
+                self.plan_predecessors.insert(index, previous);
+            }
             let contribution = Contribution::of(cell.as_ref(), dialogue);
             if let Some((kind, key)) =
                 entry_kind(cell, &cell_nodes[index], last_step, &mut placed_users)
@@ -1240,6 +1252,7 @@ impl FeedIndex {
         output_tokens: &tool_output_tokens::ToolOutputTokens,
         expanded: &FoldState,
         mode: OutputMode,
+        plan_view: Option<PlanView>,
         invocations: &invocation::Invocations,
         full: bool,
         width: u16,
@@ -1326,6 +1339,14 @@ impl FeedIndex {
                     Vec::new(),
                 )
             }
+        } else if let Some(plan_view) = plan_view
+            && header.disclosure.unfolded()
+        {
+            plan_view.header(
+                self.title(cells, header, expanded, width, badge),
+                title_width,
+                width,
+            )
         } else {
             let mut title = self.title(cells, header, expanded, width, badge);
             let label_end = title.width().min(title_width);
@@ -1988,6 +2009,7 @@ impl TranscriptView {
             .feed
             .verify(cells, index, frame, self.step_bills.revision())
         {
+            self.disclosure.raw_plans.reap();
             let scoped = self.disclosure.expanded.has_item_defaults()
                 || self.invocations.has_item_defaults();
             let prior_scopes: HashMap<_, _> = if scoped {

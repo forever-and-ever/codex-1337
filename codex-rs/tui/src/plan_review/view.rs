@@ -1,3 +1,4 @@
+mod changes;
 mod chrome;
 mod interaction;
 mod paint;
@@ -9,6 +10,7 @@ use std::io;
 use std::mem;
 use std::ops::Range;
 
+use crossterm::event::KeyCode;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
@@ -16,12 +18,17 @@ use ratatui::layout::Rect;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
+use crate::keymap::PagerKeymap;
+use crate::plan_diff::PlanDiff;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 
 use super::Event;
 use super::ReviewKey;
 use super::ReviewNote;
+use changes::Changes;
+use changes::Comparison;
+use changes::Surface;
 use interaction::Browse;
 use interaction::Editor;
 use interaction::NoteList;
@@ -41,6 +48,7 @@ pub(crate) struct ReviewView {
     browse: Browse,
     phase: Phase,
     notice: Option<String>,
+    comparison: Comparison,
 }
 
 enum Phase {
@@ -61,6 +69,10 @@ enum Focus {
 
 enum Action {
     Stay,
+    Browse,
+    TogglePresentation,
+    ToggleComparison,
+    JumpToChange(usize),
     Focus(Focus),
     OpenAt(Range<usize>),
     Add(Range<usize>),
@@ -91,6 +103,7 @@ impl ReviewView {
             browse: Browse::default(),
             phase: Phase::Ready(Focus::Plan),
             notice: None,
+            comparison: Comparison::default(),
         }
     }
 
@@ -100,6 +113,31 @@ impl ReviewView {
 
     pub(crate) fn markdown(&self) -> &str {
         &self.markdown
+    }
+
+    pub(crate) fn set_comparison(
+        &mut self,
+        result: Result<Option<PlanDiff>, String>,
+        keymap: PagerKeymap,
+    ) {
+        self.comparison = match result {
+            Ok(Some(diff)) => {
+                let surface = if matches!(self.comparison, Comparison::Pending)
+                    && matches!(self.phase, Phase::Ready(Focus::Plan))
+                {
+                    self.pointer_ready = false;
+                    Surface::Changes
+                } else {
+                    Surface::Plan
+                };
+                Comparison::Available {
+                    changes: Box::new(Changes::new(diff, keymap)),
+                    surface,
+                }
+            }
+            Ok(None) => Comparison::FirstPlan,
+            Err(reason) => Comparison::Unavailable(format!("Changes unavailable: {reason}")),
+        };
     }
 
     pub(crate) fn is_done(&self) -> bool {
@@ -175,10 +213,24 @@ impl ReviewView {
             (_, TuiEvent::Mouse(_)) if !self.pointer_ready => Action::Stay,
             (_, TuiEvent::Key(key)) if key.kind == KeyEventKind::Release => Action::Stay,
             (Focus::Plan, TuiEvent::Key(key)) => {
-                self.browse
-                    .key(key, &self.document, &self.geometry, &self.notes)
+                if matches!(self.comparison, Comparison::Available { .. })
+                    && changes::plain_press(key, KeyCode::Char('d'))
+                {
+                    Action::ToggleComparison
+                } else if let Some(changes) = self.comparison.shown_mut() {
+                    changes.key(key)
+                } else {
+                    self.browse
+                        .key(key, &self.document, &self.geometry, &self.notes)
+                }
             }
-            (Focus::Plan, TuiEvent::Mouse(mouse)) => self.browse.mouse(mouse, &self.geometry),
+            (Focus::Plan, TuiEvent::Mouse(mouse)) => {
+                if let Some(changes) = self.comparison.shown_mut() {
+                    changes.mouse(mouse)
+                } else {
+                    self.browse.mouse(mouse, &self.geometry)
+                }
+            }
             (Focus::Notes(list), TuiEvent::Key(key)) => list.key(key),
             (Focus::Notes(list), TuiEvent::Mouse(mouse)) => list.mouse(mouse),
             (Focus::Editor(editor), TuiEvent::Key(key)) => editor.key(key),
@@ -208,13 +260,31 @@ impl ReviewView {
     }
 
     fn apply(&mut self, action: Action) {
-        if matches!(action, Action::Stay) {
+        if !matches!(action, Action::Stay) {
+            self.comparison.keep_plan();
+        }
+        if matches!(action, Action::Stay | Action::Browse) {
             return;
         }
         self.notice = None;
         self.browse.cancel_gesture();
         match action {
-            Action::Stay => {}
+            Action::Stay | Action::Browse => {}
+            Action::ToggleComparison | Action::JumpToChange(_) => {
+                self.comparison.toggle();
+                if let Action::JumpToChange(offset) = action {
+                    self.browse.jump(offset);
+                }
+                self.pointer_ready = false;
+                self.geometry = Geometry::default();
+            }
+            Action::TogglePresentation => {
+                self.browse.source_top = self
+                    .document
+                    .toggle_presentation(&self.markdown, self.browse.source_top);
+                self.pointer_ready = false;
+                self.geometry = Geometry::default();
+            }
             Action::Close => self.phase = Phase::Closed,
             Action::Focus(focus) => self.phase = Phase::Ready(focus),
             Action::OpenAt(range) => {
@@ -231,6 +301,9 @@ impl ReviewView {
                 }
             }
             Action::Add(range) => {
+                let Some(range) = self.document.visible_selection(range) else {
+                    return;
+                };
                 if self
                     .markdown
                     .get(range.clone())
@@ -346,13 +419,34 @@ impl ReviewView {
             Phase::Sending => (None, Some("Sending notes…")),
             Phase::Closed => return None,
         };
+        let hints = if ready && let Some(focus) = focus.as_deref() {
+            Some(match focus {
+                Focus::Plan => self.comparison.shown().map_or(
+                    chrome::Hints::Plan {
+                        presentation: self.document.presentation,
+                        has_changes: matches!(self.comparison, Comparison::Available { .. }),
+                    },
+                    chrome::Hints::Changes,
+                ),
+                Focus::Notes(_) => chrome::Hints::Notes,
+                Focus::Editor(_) => chrome::Hints::Editor,
+            })
+        } else {
+            None
+        };
         let body = chrome::surround(
             area,
             buf,
             self.notes.len(),
-            notice,
-            if ready { focus.as_deref() } else { None },
+            notice.or_else(|| self.comparison.notice()),
+            hints,
         );
+        if matches!(focus.as_deref(), Some(Focus::Plan) | None)
+            && let Some(changes) = self.comparison.shown_mut()
+        {
+            changes.paint(body, buf);
+            return None;
+        }
         let modal_note = match focus.as_deref() {
             Some(Focus::Notes(list)) => list.selected(),
             Some(Focus::Editor(editor)) => editor.target().id(),
@@ -392,12 +486,17 @@ impl ReviewView {
 
         let cursor = match focus {
             Some(Focus::Notes(list)) => {
-                chrome::notes(body, buf, list, &self.notes);
+                chrome::notes(body, buf, list, &self.notes, &self.document);
                 None
             }
-            Some(Focus::Editor(editor)) => {
-                chrome::editor(body, buf, editor, &self.markdown, &self.notes)
-            }
+            Some(Focus::Editor(editor)) => chrome::editor(
+                body,
+                buf,
+                editor,
+                &self.markdown,
+                &self.document,
+                &self.notes,
+            ),
             Some(Focus::Plan) => self.geometry.source_cursor(self.browse.caret),
             None => None,
         };

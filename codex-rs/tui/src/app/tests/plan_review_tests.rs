@@ -13,7 +13,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 async fn next_review(events: &mut UnboundedReceiver<AppEvent>) -> Result<Event> {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while let Some(event) = events.recv().await {
-            if let AppEvent::PlanReview(event) = event {
+            if let AppEvent::PlanReview(event) = event
+                && !matches!(&event, Event::Compared { .. })
+            {
                 return Ok(event);
             }
         }

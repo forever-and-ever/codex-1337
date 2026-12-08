@@ -1,3 +1,4 @@
+use crate::history_cell::PlanSource;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationModeMask;
 
@@ -55,23 +56,20 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn record_plan_item(&mut self, item_id: String, text: String) -> (String, String) {
-        let (plan, source) = if text.trim().is_empty() {
-            let source = self.transcript.plan_delta_buffer.clone();
-            (ProposedPlan::Streamed(source.trim().to_owned()), source)
+    pub(super) fn record_plan_item(&mut self, item_id: String, text: String) -> PlanSource {
+        if text.trim().is_empty() {
+            let streamed = self.transcript.plan_delta_buffer.clone();
+            let markdown = streamed.trim();
+            self.transcript.latest_proposed_plan =
+                (!markdown.is_empty()).then(|| ProposedPlan::Streamed(markdown.to_owned()));
+            PlanSource::Interrupted(streamed)
         } else {
-            let source = text.clone();
-            (
-                ProposedPlan::Completed(CompletedPlan {
-                    item_id,
-                    markdown: text,
-                }),
-                source,
-            )
-        };
-        let displayed = plan.markdown().to_owned();
-        self.transcript.latest_proposed_plan = (!displayed.is_empty()).then_some(plan);
-        (displayed, source)
+            self.transcript.latest_proposed_plan = Some(ProposedPlan::Completed(CompletedPlan {
+                item_id,
+                markdown: text.clone(),
+            }));
+            PlanSource::Completed(text)
+        }
     }
 
     pub(super) fn plan_implementation_selection(

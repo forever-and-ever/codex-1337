@@ -209,8 +209,9 @@ pub(crate) fn feedback(markdown: &str, notes: &[ReviewNote]) -> Result<String, S
 
     let mut ordered: Vec<_> = notes.iter().collect();
     ordered.sort_unstable_by_key(|note| (note.range.start, note.range.end, note.id));
-    let mut message =
-        String::from("Please revise the proposed plan to address these review notes.");
+    let mut message = String::from(
+        "Revise the proposed plan to address these notes. Preserve the wording, headings, and order of unaffected passages. Change other passages only as needed for correctness or consistency. Return the complete revised plan, not a patch.",
+    );
     for note in ordered {
         let start = note.range.start;
         let line = line_starts.partition_point(|offset| *offset <= start);

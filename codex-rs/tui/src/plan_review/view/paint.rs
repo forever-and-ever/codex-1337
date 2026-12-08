@@ -1,5 +1,6 @@
-//! Review uses source-preserving Markdown: every displayed grapheme has one byte range.
+//! Review layout maps displayed graphemes back to the immutable Markdown source.
 mod marks;
+mod projection;
 mod text;
 
 use std::collections::BTreeSet;
@@ -17,6 +18,7 @@ use ratatui::widgets::Widget;
 use self::marks::Marks;
 use self::marks::Palette;
 use self::marks::intersects;
+use self::projection::Projection;
 use self::text::Layout;
 use self::text::Text;
 use crate::plan_review::ReviewNote;
@@ -26,10 +28,26 @@ use crate::warpaint::Ground;
 #[derive(Debug)]
 pub(super) struct Document {
     text: Text,
+    pub(super) presentation: Presentation,
     source: Arc<Layout>,
     scroll: Option<Scroll>,
     area: Rect,
     aspect: Aspect,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Presentation {
+    Rendered,
+    Source,
+}
+
+impl Presentation {
+    pub(super) fn switch_hint(self) -> &'static str {
+        match self {
+            Self::Rendered => "v: show source",
+            Self::Source => "v: show rendered",
+        }
+    }
 }
 
 pub(super) struct PaintState<'a> {
@@ -122,7 +140,8 @@ impl Geometry {
 impl Document {
     pub(super) fn new(source: &str) -> Self {
         Self {
-            text: Text::new(source),
+            text: Text::new(source.len(), Projection::markdown(source)),
+            presentation: Presentation::Rendered,
             source: Arc::default(),
             scroll: None,
             area: Rect::ZERO,
@@ -132,6 +151,26 @@ impl Document {
 
     pub(super) fn adjacent(&self, offset: usize, forward: bool) -> Option<Range<usize>> {
         self.text.adjacent(offset, forward)
+    }
+
+    pub(super) fn visible_selection(&self, range: Range<usize>) -> Option<Range<usize>> {
+        self.text.visible_selection(range)
+    }
+
+    pub(super) fn quote<'a>(&'a self, range: Range<usize>, source_quote: &'a str) -> &'a str {
+        self.text.quote(range).unwrap_or(source_quote)
+    }
+
+    pub(super) fn toggle_presentation(&mut self, markdown: &str, top: usize) -> usize {
+        let anchor = self.source.rows.get(top).map_or(0, |row| row.start);
+        let (next, projection) = match self.presentation {
+            Presentation::Source => (Presentation::Rendered, Projection::markdown(markdown)),
+            Presentation::Rendered => (Presentation::Source, Projection::literal(markdown)),
+        };
+        self.presentation = next;
+        self.text = Text::new(markdown.len(), projection);
+        self.source = Arc::new(self.text.wrap(self.source.width));
+        self.source.row_for(anchor).unwrap_or_default()
     }
 
     pub(super) fn paint(
@@ -181,12 +220,11 @@ impl Document {
         }
 
         // A rail follows source scrolling until the user scrolls the notes or selects one.
-        let follows_source = rail
-            && state.active.is_none()
-            && self
-                .scroll
-                .as_ref()
-                .is_none_or(|last| last.source != source_top && last.ledger == state.ledger_top);
+        let follows_source =
+            rail && state.active.is_none()
+                && self.scroll.as_ref().is_none_or(|last| {
+                    last.source != source_top && last.ledger == state.ledger_top
+                });
         let ledger_top = if follows_source {
             notes.partition_point(|&(row, _)| row < source_top)
         } else {

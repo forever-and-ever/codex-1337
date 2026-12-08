@@ -13,10 +13,12 @@ use crate::keymap::RuntimeKeymap;
 use codex_protocol::ThreadId;
 use crossterm::event::KeyEvent;
 
+use super::plan::PlanView;
 use super::*;
 
 pub(super) struct Disclosure {
     pub(super) expanded: FoldState,
+    pub(super) raw_plans: super::plan::RawPlans,
     output_modes: HashMap<String, OutputChoice>,
     output_revision: u64,
     pub(super) focused: Option<ActivityFocus>,
@@ -43,6 +45,7 @@ impl Default for Disclosure {
     fn default() -> Self {
         Self {
             expanded: FoldState::new(),
+            raw_plans: super::plan::RawPlans::default(),
             output_modes: HashMap::new(),
             output_revision: 0,
             focused: None,
@@ -152,7 +155,7 @@ impl TranscriptView {
         }
         let target = &focused.target;
         let style = match target {
-            FoldTarget::OutputMode(_) | FoldTarget::Invocation { .. } => {
+            FoldTarget::OutputMode(_) | FoldTarget::PlanView(_) | FoldTarget::Invocation { .. } => {
                 crate::render::disclosure::tab_style()
             }
             _ => crate::render::disclosure::style(true),
@@ -243,12 +246,13 @@ impl TranscriptView {
                 | FoldTarget::GroupedPart { .. }
                 | FoldTarget::Invocation { .. }
                 | FoldTarget::OutputMode(_)
+                | FoldTarget::PlanView(_)
         ) {
             return false;
         }
         let grouped = !matches!(
             target,
-            FoldTarget::Invocation { .. } | FoldTarget::OutputMode(_)
+            FoldTarget::Invocation { .. } | FoldTarget::OutputMode(_) | FoldTarget::PlanView(_)
         ) || !visible.layout.is_feed_header_control(&target);
         let ids = Arc::clone(&visible.activity_ids);
         let Some(index) = self.canonical_fold_index(cells, &ids, &target) else {
@@ -372,6 +376,15 @@ impl TranscriptView {
                         OutputMode::Fmt
                     };
                     self.toggle_activity(cells, focused, FoldTarget::OutputMode(mode));
+                    return Some(ViewAction::Changed);
+                }
+                if matches!(target, FoldTarget::PlanView(_)) {
+                    let view = if action == ListAction::MoveLeft {
+                        PlanView::Raw
+                    } else {
+                        PlanView::Diff
+                    };
+                    self.toggle_activity(cells, focused, FoldTarget::PlanView(view));
                     return Some(ViewAction::Changed);
                 }
                 let ids = target.ids(&self.activity_ids(cells, focused));
@@ -698,6 +711,12 @@ impl TranscriptView {
             } else {
                 self.invocations.apply(call_id, *action);
             }
+        } else if let FoldTarget::PlanView(view) = target {
+            let Some(cell) = cells.get(index) else {
+                return;
+            };
+            collapsing = false;
+            self.disclosure.raw_plans.set(cell, view);
         } else if let FoldTarget::OutputMode(mode) = target {
             collapsing = false;
             self.disclosure.output_revision = self
@@ -731,13 +750,15 @@ impl TranscriptView {
             },
             target => target,
         };
+        if !matches!(target, FoldTarget::PlanView(_)) {
+            self.cache.clear();
+            self.live_key = None;
+            self.live_separated = None;
+        }
         self.disclosure.focused = Some(ActivityFocus {
             ids: activity_ids,
             target,
         });
-        self.cache.clear();
-        self.live_key = None;
-        self.live_separated = None;
         if anchor.index == index
             && let Some(layout) = self.current_layout(cells, index)
         {

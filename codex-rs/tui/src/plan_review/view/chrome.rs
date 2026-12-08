@@ -9,18 +9,30 @@ use ratatui::widgets::Widget;
 
 use crate::history_cell::sanitize_user_text;
 
-use super::Focus;
 use super::ReviewNote;
+use super::changes::Changes;
 use super::interaction::Editor;
 use super::interaction::NoteList;
 use super::interaction::Target;
+use super::paint::Presentation;
+
+#[derive(Clone, Copy)]
+pub(super) enum Hints<'a> {
+    Plan {
+        presentation: Presentation,
+        has_changes: bool,
+    },
+    Changes(&'a Changes),
+    Notes,
+    Editor,
+}
 
 pub(super) fn surround(
     area: Rect,
     buf: &mut Buffer,
     count: usize,
     notice: Option<&str>,
-    focus: Option<&Focus>,
+    hints: Option<Hints<'_>>,
 ) -> Rect {
     let horizontal = u16::from(area.width > 4);
     let area = Rect {
@@ -32,19 +44,39 @@ pub(super) fn surround(
         "Plan review · {count} {}",
         if count == 1 { "note" } else { "notes" }
     );
-    Line::from(heading).bold().render(row(area, 0), buf);
+    let mut header = vec![heading.bold()];
+    match &hints {
+        Some(Hints::Plan {
+            presentation,
+            has_changes,
+        }) => {
+            if *has_changes {
+                header.push("   d: changes".dim());
+            }
+            header.push(format!("   {}", presentation.switch_hint()).dim());
+        }
+        Some(Hints::Changes(changes)) => {
+            header.push(format!("   {} · d: full plan", changes.heading()).dim());
+        }
+        _ => {}
+    }
+    Line::from(header).render(row(area, 0), buf);
 
-    let hints = match focus {
-        Some(Focus::Plan) => [
-            "Shift+arrows: select · Enter: add/edit · Drag, then right-click: add",
-            "Tab: notes · Ctrl+S: send all · Esc: close · Click a note: edit",
+    let hints = match hints {
+        Some(Hints::Plan { .. }) => [
+            "Shift+arrows: select · Enter: add/edit · Drag, then right-click: add".into(),
+            "Tab: notes · Ctrl+S: send all · Esc: close · Click a note: edit".into(),
         ],
-        Some(Focus::Notes(_)) => [
-            "↑/↓: select · Enter: edit · →: jump to text",
-            "Delete: remove note · Esc: back to plan",
+        Some(Hints::Changes(changes)) => changes.hints(),
+        Some(Hints::Notes) => [
+            "↑/↓: select · Enter: edit · →: jump to text".into(),
+            "Delete: remove note · Esc: back to plan".into(),
         ],
-        Some(Focus::Editor(_)) => ["Enter: save · Shift+Enter: newline · Esc: cancel", ""],
-        None => ["", ""],
+        Some(Hints::Editor) => [
+            "Enter: save · Shift+Enter: newline · Esc: cancel".into(),
+            String::new(),
+        ],
+        None => [String::new(), String::new()],
     };
 
     let mut body = below(area, 1);
@@ -66,7 +98,13 @@ pub(super) fn surround(
     body
 }
 
-pub(super) fn notes(body: Rect, buf: &mut Buffer, list: &mut NoteList, notes: &[ReviewNote]) {
+pub(super) fn notes(
+    body: Rect,
+    buf: &mut Buffer,
+    list: &mut NoteList,
+    notes: &[ReviewNote],
+    document: &super::Document,
+) {
     let panel = popup(body, buf, "Notes", 14);
     list.rows = panel;
     let height = usize::from(panel.height);
@@ -86,7 +124,7 @@ pub(super) fn notes(body: Rect, buf: &mut Buffer, list: &mut NoteList, notes: &[
             let line = Line::from(format!(
                 "#{id}  {}  —  {}",
                 safe_line(&note.text, panel.width),
-                safe_line(&note.quote, panel.width),
+                safe_line(document.quote(note.range.clone(), &note.quote), panel.width),
             ));
             let line = if Some(*id) == list.selected() {
                 line.reversed()
@@ -103,16 +141,22 @@ pub(super) fn editor(
     buf: &mut Buffer,
     editor: &mut Editor,
     markdown: &str,
+    document: &super::Document,
     notes: &[ReviewNote],
 ) -> Option<(u16, u16)> {
     let (title, quote) = match editor.target() {
-        Target::New(range) => ("Add note", markdown.get(range.clone())),
+        Target::New(range) => (
+            "Add note",
+            markdown
+                .get(range.clone())
+                .map(|source| document.quote(range.clone(), source)),
+        ),
         Target::Existing(id) => (
             "Edit note",
             notes
                 .iter()
                 .find(|note| note.id == *id)
-                .map(|note| note.quote.as_str()),
+                .map(|note| document.quote(note.range.clone(), &note.quote)),
         ),
     };
     let mut panel = popup(body, buf, title, 12);

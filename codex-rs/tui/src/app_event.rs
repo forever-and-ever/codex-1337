@@ -1481,9 +1481,9 @@ pub(crate) enum AppEvent {
     /// Replace the contiguous run of streaming `ProposedPlanStreamCell`s at the
     /// end of the transcript with a single source-backed `ProposedPlanCell`.
     ///
-    /// Emitted by `ChatWidget::on_plan_item_completed` after plan stream
-    /// finalization.
-    ConsolidateProposedPlan(String),
+    /// Only a completion item supplies a comparison baseline. An interrupted stream
+    /// retains its partial source for reflow.
+    ConsolidateProposedPlan(crate::history_cell::PlanSource),
     PreparedStream(crate::streaming::completion::PreparedStream),
 
     StartCommitAnimation,

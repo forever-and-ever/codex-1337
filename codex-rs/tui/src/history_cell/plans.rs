@@ -97,14 +97,13 @@ pub(crate) fn new_plan_update(event: PlanUpdateEvent) -> PlanUpdateCell {
     }
 }
 
-/// Create a proposed-plan cell that snapshots the session cwd for later markdown rendering.
-///
-/// The plan body is stored as raw markdown so terminal resize reflow can render it again at the
-/// current width. Callers should use `new_proposed_plan_stream` only for transient live streaming
-/// cells, then consolidate to this source-backed cell when the plan is complete.
 pub(crate) fn new_proposed_plan(plan_markdown: String, cwd: &Path) -> ProposedPlanCell {
+    new_plan_from_source(PlanSource::Completed(plan_markdown), cwd)
+}
+
+pub(crate) fn new_plan_from_source(source: PlanSource, cwd: &Path) -> ProposedPlanCell {
     ProposedPlanCell {
-        plan_markdown,
+        source,
         cwd: cwd.to_path_buf(),
         rendered_lines: MarkdownRenderCache::default(),
     }
@@ -140,7 +139,7 @@ pub(crate) fn prefix_proposed_plan_lines(lines: Vec<HyperlinkLine>) -> Vec<Hyper
 /// session cwd needed for stable local-link rendering during later transcript reflow.
 #[derive(Debug)]
 pub(crate) struct ProposedPlanCell {
-    plan_markdown: String,
+    pub(super) source: PlanSource,
     /// Session cwd used to keep local file-link display aligned with live streamed plan rendering.
     cwd: PathBuf,
     rendered_lines: MarkdownRenderCache,
@@ -205,7 +204,7 @@ impl ProposedPlanCell {
             let plan_style = proposed_plan_style();
             let wrap_width = width.saturating_sub(4).max(1) as usize;
             let mut body = crate::markdown::render_markdown_agent_with_list_spacing(
-                &self.plan_markdown,
+                self.source.markdown(),
                 Some(wrap_width),
                 Some(self.cwd.as_path()),
                 /*inline_visualization_context*/ None,
@@ -227,7 +226,7 @@ impl ProposedPlanCell {
 
 impl HistoryCell for ProposedPlanCell {
     fn copy_source(&self) -> Option<&str> {
-        Some(&self.plan_markdown)
+        Some(self.source.markdown())
     }
 
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -247,7 +246,7 @@ impl HistoryCell for ProposedPlanCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        raw_lines_from_source(&self.plan_markdown)
+        raw_lines_from_source(self.source.markdown())
     }
 }
 

@@ -31,7 +31,13 @@ fn maps_markdown_bytes_through_wrapping_and_overlapping_graphemes() {
         },
     );
 
-    assert_eq!(render.source_hit(4, 3), Some(2..3));
+    assert_eq!(buf[(2, 3)].symbol(), "r");
+    assert!(
+        buf[(2, 3)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert_eq!(render.source_hit(2, 3), Some(2..3));
     assert_eq!(render.source_hit(2, 4), Some(11..12));
     assert_eq!(render.source_hit(9, 4), Some(18..21));
     assert_eq!(render.source_hit(10, 4), Some(18..21));
@@ -177,4 +183,20 @@ fn rail_notes_align_to_anchors_without_extending_the_document() {
     assert_eq!(geometry.note_hit(geometry.ledger.x, area.y + 6), None);
     assert_eq!(geometry.note_hit(geometry.ledger.x, area.y + 11), Some(3));
     assert_eq!(geometry.note_row(3), Some(2));
+}
+
+#[test]
+fn source_tokens_for_rendered_list_code_and_entities_survive_a_view_switch() {
+    let source = "# _Plan_\n\n- [x] Use `foo` &amp; **foo**\n\n```sh\nfoo\n```\n";
+    let mut doc = Document::new(source);
+    let all = 0..source.len();
+    assert_eq!(
+        doc.quote(all.clone(), source),
+        "Plan\n\n• ☑ Use foo & foo\n\nfoo\n"
+    );
+    let amp = source.find("&amp;").unwrap();
+    assert_eq!(doc.adjacent(amp, true), Some(amp..amp + 5));
+    assert_eq!(doc.quote(amp..amp + 5, "&amp;"), "&");
+    doc.toggle_presentation(source, 0);
+    assert_eq!(doc.quote(all, source), source);
 }

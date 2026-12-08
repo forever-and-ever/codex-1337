@@ -1,28 +1,24 @@
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::ops::Range;
 
-use pulldown_cmark::Event;
-use pulldown_cmark::Options;
-use pulldown_cmark::Parser;
-use pulldown_cmark::Tag;
 use ratatui::buffer::Buffer;
 use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use unicode_linebreak::linebreaks;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::warpaint::Figure;
+use super::projection::Projection;
 
 #[derive(Debug)]
 pub(super) struct Text {
-    source: String,
+    display: String,
+    source_len: usize,
     pub(super) glyphs: Vec<Glyph>,
 }
 
 #[derive(Debug)]
 pub(super) struct Glyph {
     pub(super) bytes: Range<usize>,
+    display: Range<usize>,
     pub(super) style: Style,
     shape: Shape,
     break_after: bool,
@@ -57,55 +53,47 @@ pub(super) struct Row {
 }
 
 impl Text {
-    pub(super) fn new(source: &str) -> Self {
-        let mut syntax = Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH)
-            .into_offset_iter()
-            .filter_map(|(event, bytes)| Some((bytes, syntax_style(&event)?)))
-            .collect::<Vec<_>>();
-        syntax.sort_by_key(|(bytes, _)| (bytes.start, Reverse(bytes.end)));
-
-        let mut active = BinaryHeap::<usize>::new();
-        let mut next = 0;
-        let mut breaks = linebreaks(source).peekable();
-        let glyphs = source
-            .grapheme_indices(true)
-            .map(|(start, grapheme)| {
-                let end = start + grapheme.len();
-                while syntax
-                    .get(next)
-                    .is_some_and(|(bytes, _)| bytes.start <= start)
-                {
-                    active.push(next);
-                    next += 1;
-                }
-                while active.peek().is_some_and(|&i| syntax[i].0.end <= start) {
-                    active.pop();
-                }
-                let style = active.peek().map_or_else(Style::default, |&i| syntax[i].1);
-                while breaks.peek().is_some_and(|&(offset, _)| offset < end) {
-                    breaks.next();
-                }
-                let break_after = breaks.next_if(|&(offset, _)| offset == end).is_some();
-                let shape = match grapheme {
-                    "\n" | "\r\n" | "\r" => Shape::LineEnd,
-                    "\t" => Shape::Tab,
-                    text if text.contains(char::is_control) => Shape::Replacement,
-                    text => match text.cell_width() {
-                        0 => Shape::Replacement,
-                        width => Shape::Literal(width),
-                    },
-                };
-                Glyph {
-                    bytes: start..end,
-                    style,
-                    shape,
-                    break_after,
-                }
-            })
-            .collect();
-
+    pub(super) fn new(source_len: usize, projection: Projection) -> Self {
+        let Projection { display, runs } = projection;
+        let glyphs = {
+            let mut breaks = linebreaks(&display).peekable();
+            let mut run = 0;
+            display
+                .grapheme_indices(true)
+                .map(|(start, grapheme)| {
+                    let end = start + grapheme.len();
+                    while runs[run].display.end <= start {
+                        run += 1;
+                    }
+                    let first = &runs[run];
+                    while runs[run].display.end < end {
+                        run += 1;
+                    }
+                    while breaks.peek().is_some_and(|&(offset, _)| offset < end) {
+                        breaks.next();
+                    }
+                    let shape = match grapheme {
+                        "\n" | "\r\n" | "\r" => Shape::LineEnd,
+                        "\t" => Shape::Tab,
+                        text if text.contains(char::is_control) => Shape::Replacement,
+                        text => match text.cell_width() {
+                            0 => Shape::Replacement,
+                            width => Shape::Literal(width),
+                        },
+                    };
+                    Glyph {
+                        bytes: first.start(start)..runs[run].end(end),
+                        display: start..end,
+                        style: first.style,
+                        shape,
+                        break_after: breaks.next_if(|&(offset, _)| offset == end).is_some(),
+                    }
+                })
+                .collect()
+        };
         Self {
-            source: source.to_owned(),
+            display,
+            source_len,
             glyphs,
         }
     }
@@ -146,7 +134,7 @@ impl Text {
             .is_none_or(|glyph| matches!(glyph.shape, Shape::LineEnd))
         {
             rows.push(Row {
-                start: self.source.len(),
+                start: self.source_len,
                 glyphs: start..start,
             });
         }
@@ -166,7 +154,7 @@ impl Text {
             width,
             rows,
             positions,
-            bytes: self.source.len(),
+            bytes: self.source_len,
         }
     }
 
@@ -197,7 +185,7 @@ impl Text {
         }
         let symbol = match glyph.shape {
             Shape::LineEnd | Shape::Tab => " ",
-            Shape::Literal(wide) if wide == cells => &self.source[glyph.bytes.clone()],
+            Shape::Literal(wide) if wide == cells => &self.display[glyph.display.clone()],
             Shape::Literal(_) | Shape::Replacement => "�",
         };
         let start = x + position.cells.start;
@@ -218,19 +206,23 @@ impl Glyph {
     }
 }
 
-fn syntax_style(event: &Event<'_>) -> Option<Style> {
-    let ink = Style::default();
-    Some(match event {
-        Event::Start(Tag::Heading { .. }) => ink.fg(Figure::Label.color()).bold(),
-        Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => ink.fg(Figure::Code.color()),
-        Event::Start(Tag::Link { .. } | Tag::Image { .. }) => ink.fg(Figure::Link.color()),
-        Event::Start(Tag::BlockQuote) => ink.fg(Figure::InkMuted.color()),
-        Event::Start(Tag::Emphasis) => ink.italic(),
-        Event::Start(Tag::Strong) => ink.bold(),
-        Event::Start(Tag::Strikethrough) => ink.crossed_out(),
-        Event::Rule => ink.fg(Figure::Rule.color()),
-        _ => return None,
-    })
+impl Text {
+    pub(super) fn visible_selection(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let hits = self.selected(range);
+        Some(hits.first()?.bytes.start..hits.last()?.bytes.end)
+    }
+
+    fn selected(&self, range: Range<usize>) -> &[Glyph] {
+        let start = self.glyphs.partition_point(|g| g.bytes.end <= range.start);
+        let end = self.glyphs.partition_point(|g| g.bytes.start < range.end);
+        self.glyphs.get(start..end).unwrap_or_default()
+    }
+
+    pub(super) fn quote(&self, range: Range<usize>) -> Option<&str> {
+        let hits = self.selected(range);
+        self.display
+            .get(hits.first()?.display.start..hits.last()?.display.end)
+    }
 }
 
 impl Layout {
@@ -238,9 +230,11 @@ impl Layout {
         if offset > self.bytes {
             return None;
         }
-        self.rows
-            .partition_point(|row| row.start <= offset)
-            .checked_sub(1)
+        (!self.rows.is_empty()).then(|| {
+            self.rows
+                .partition_point(|row| row.start <= offset)
+                .saturating_sub(1)
+        })
     }
 
     pub(super) fn position_for(&self, offset: usize) -> Option<(usize, u16)> {

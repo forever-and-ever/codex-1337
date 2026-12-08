@@ -21,7 +21,9 @@ fn inbound_fallback_records_only_variant_names() {
             label: "private label".to_string(),
             format: crate::clipboard_copy::CopyFormat::PlainText,
         },
-        AppEvent::ConsolidateProposedPlan("private tuple payload".to_string()),
+        AppEvent::ConsolidateProposedPlan(crate::history_cell::PlanSource::Completed(
+            "private tuple payload".to_string(),
+        )),
         AppEvent::SettingsSelectionClosed,
     ] {
         log_inbound_app_event_with(&logger, &event);

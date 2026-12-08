@@ -35,6 +35,10 @@ pub(crate) enum Event {
         markdown: String,
         result: Result<Vec<ReviewNote>, String>,
     },
+    Compared {
+        instance: Uuid,
+        result: Result<Option<crate::plan_diff::PlanDiff>, String>,
+    },
     Save {
         key: ReviewKey,
         before: Vec<ReviewNote>,
@@ -59,6 +63,7 @@ impl fmt::Debug for Event {
             Self::Selection(_) => "Selection",
             Self::Open { .. } => "Open",
             Self::Loaded { .. } => "Loaded",
+            Self::Compared { .. } => "Compared",
             Self::Save { .. } => "Save",
             Self::Saved { .. } => "Saved",
             Self::Send { .. } => "Send",
@@ -70,6 +75,7 @@ pub(crate) struct ReviewOverlay {
     pub(crate) instance: Uuid,
     pub(crate) backend: BackendId,
     pub(crate) phase: Phase,
+    pub(crate) _history_lookup: tokio_util::sync::DropGuard,
 }
 
 pub(crate) enum Phase {

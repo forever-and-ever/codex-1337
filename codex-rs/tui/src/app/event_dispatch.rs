@@ -5,7 +5,6 @@
 
 use super::rate_limit_refresh::RateLimitReadStatus;
 use super::rate_limit_refresh::RateLimitRefreshOutcome;
-use super::resize_reflow::trailing_run_start;
 mod continuations;
 
 use super::*;
@@ -804,43 +803,7 @@ impl App {
                 self.correct_flushed_agent_message(tui, &item, cell, preserve_scrollback)?;
             }
             AppEvent::ConsolidateProposedPlan(source) => {
-                let end = self.transcript_cells.len();
-                let start = trailing_run_start::<history_cell::ProposedPlanStreamCell>(
-                    &self.transcript_cells,
-                );
-                let cwd = self.chat_widget.session_cwd().to_path_buf();
-                let consolidated: Arc<dyn HistoryCell> =
-                    Arc::new(history_cell::new_proposed_plan(source, &cwd));
-
-                if start < end {
-                    self.native_history.consolidate(&self.transcript_cells[start..end], &consolidated);
-                    if tui.is_owned_screen() {
-                        self.transcript_view.replace_group(&self.transcript_cells, start..end, &consolidated);
-                    } else {
-                        self.transcript_view.replace_range(&self.transcript_cells, start..end, &consolidated);
-                    }
-                    self.transcript_cells
-                        .splice(start..end, std::iter::once(consolidated.clone()));
-
-                    if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                        t.regroup_cells(start..end, consolidated.clone());
-                        tui.frame_requester().schedule_frame();
-                    }
-
-                    self.finish_required_stream_reflow(tui);
-                } else {
-                    let deferred = tui.is_owned_screen() || self.native_history.insert(&consolidated);
-                    self.transcript_cells.push(consolidated.clone());
-                    if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                        t.insert_cell(consolidated.clone());
-                        tui.frame_requester().schedule_frame();
-                    }
-                    self.render_inserted_history_cell(tui, &consolidated, deferred);
-
-                    self.maybe_finish_stream_reflow(tui)?;
-                }
-                self.chat_widget.note_stream_consolidation_completed();
-                self.insert_pending_usage_output_after_stream_shutdown(tui);
+                self.consolidate_proposed_plan(tui, source)?;
             }
             AppEvent::StartCommitAnimation => {
                 if tui.presentation_mode() != crate::tui::PresentationMode::Normal {

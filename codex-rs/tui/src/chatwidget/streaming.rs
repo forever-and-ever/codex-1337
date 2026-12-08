@@ -69,17 +69,8 @@ impl ChatWidget {
     /// Preserve received answer and plan source before ordinary turn termination.
     pub(super) fn flush_answer_and_plan_streams(&mut self) {
         self.flush_answer_stream(/*completed_message*/ None, &[]);
-        if let Some(mut controller) = self.take_prepared_plan_stream(None) {
-            self.clear_active_stream_tail();
-            let (cell, source) = controller.finalize();
-            if let Some(cell) = cell {
-                self.add_boxed_history(cell);
-            }
-            if let Some(source) = source {
-                self.note_stream_consolidation_queued();
-                self.app_event_tx
-                    .send(AppEvent::ConsolidateProposedPlan(source));
-            }
+        if let Some(controller) = self.plan_stream_controller.take() {
+            self.finish_plan_stream(controller, /*completed*/ None);
             self.request_pending_usage_output_insertion_after_stream_shutdown();
             if self.stream_controllers_idle() {
                 self.app_event_tx.send(AppEvent::StopCommitAnimation);
@@ -364,73 +355,37 @@ impl ChatWidget {
     }
 
     pub(super) fn on_plan_item_completed(&mut self, item_id: String, text: String) {
-        let (plan_text, source) = self.record_plan_item(item_id, text);
-        if !plan_text.trim().is_empty() {
-            if !self
-                .plan_stream_controller
+        let source = self.record_plan_item(item_id, text);
+        let controller = self.plan_stream_controller.take();
+        if !source.markdown().trim().is_empty()
+            && !controller
                 .as_ref()
                 .is_some_and(PlanStreamController::is_background)
-            {
-                self.transcript
-                    .record_agent_markdown(plan_text.clone(), source);
-            }
+        {
+            self.transcript.record_agent_markdown(
+                source
+                    .completed()
+                    .unwrap_or_else(|| source.markdown().trim())
+                    .to_owned(),
+                source.markdown().to_owned(),
+            );
         }
-        // Plan commit ticks can hide the status row; remember whether we streamed plan output so
-        // completion can restore it once stream queues are idle.
-        let should_restore_after_stream = self.plan_stream_controller.is_some();
         self.transcript.plan_delta_buffer.clear();
         self.transcript.plan_item_active = false;
         self.transcript.saw_plan_item_this_turn = true;
-        let (finalized_streamed_cell, consolidated_plan_source) =
-            if let Some(controller) = self.plan_stream_controller.take() {
-                let Some(mut controller) =
-                    self.prepare_plan_stream(controller, Some(plan_text.clone()))
-                else {
-                    self.status_state.pending_status_indicator_restore = true;
-                    self.maybe_restore_status_indicator_after_stream_idle();
-                    self.request_pending_usage_output_insertion_after_stream_shutdown();
-                    if self.stream_controllers_idle() {
-                        self.app_event_tx.send(AppEvent::StopCommitAnimation);
-                    }
-                    return;
-                };
-                let source_only = controller.has_live_tail() && controller.tail_starts_stream();
-                self.clear_active_stream_tail();
-                let (cell, source) = controller.finalize();
-                if source_only {
-                    (None, source)
-                } else {
-                    (cell, source)
-                }
-            } else {
-                (None, None)
-            };
-        if let Some(cell) = finalized_streamed_cell {
-            self.add_boxed_history(cell);
-            // TODO: Replace streamed output with the final plan item text if plan streaming is
-            // removed or if we need to reconcile mismatches between streamed and final content.
-            if let Some(source) = consolidated_plan_source {
-                self.note_stream_consolidation_queued();
-                self.app_event_tx
-                    .send(AppEvent::ConsolidateProposedPlan(source));
-            }
-        } else if !plan_text.is_empty() {
-            self.add_to_history(history_cell::new_proposed_plan(
-                plan_text,
-                &self.session_cwd().to_path_buf(),
-            ));
-        } else if let Some(source) = consolidated_plan_source {
-            self.note_stream_consolidation_queued();
-            self.app_event_tx
-                .send(AppEvent::ConsolidateProposedPlan(source));
-        }
-        if should_restore_after_stream {
+        if let Some(controller) = controller {
+            self.finish_plan_stream(controller, Some(source));
             self.status_state.pending_status_indicator_restore = true;
             self.maybe_restore_status_indicator_after_stream_idle();
             self.request_pending_usage_output_insertion_after_stream_shutdown();
             if self.stream_controllers_idle() {
                 self.app_event_tx.send(AppEvent::StopCommitAnimation);
             }
+        } else if !source.markdown().trim().is_empty() {
+            self.add_to_history(history_cell::new_plan_from_source(
+                source,
+                &self.session_cwd().to_path_buf(),
+            ));
         }
     }
 

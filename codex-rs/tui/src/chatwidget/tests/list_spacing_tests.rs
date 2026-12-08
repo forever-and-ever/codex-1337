@@ -95,8 +95,8 @@ async fn list_spacing_streams_compact_then_reflows_on_completion_or_interruption
                                 as Box<dyn HistoryCell>);
                         }
                         AppEvent::ConsolidateProposedPlan(final_source) => {
-                            assert_eq!(final_source.trim_end(), source);
-                            completed = Some(Box::new(history_cell::new_proposed_plan(
+                            assert_eq!(final_source.markdown().trim_end(), source);
+                            completed = Some(Box::new(history_cell::new_plan_from_source(
                                 final_source,
                                 &chat.config.cwd,
                             ))

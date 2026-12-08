@@ -84,6 +84,7 @@ impl TranscriptView {
     /// Call after inserting the older page and before replacing the old group cells. Unlike
     /// streamed text finalization, group summaries cannot preserve offsets by concatenation.
     /// Search keeps both sides of the join so it can finish scanning the newly inserted page.
+    #[cfg(test)]
     pub(crate) fn replace_group(
         &mut self,
         cells: &[Arc<dyn HistoryCell>],

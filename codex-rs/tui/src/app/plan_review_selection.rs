@@ -158,6 +158,67 @@ fn completed_plans(items: impl IntoIterator<Item = ThreadItemPayload>) -> Vec<Co
         .collect()
 }
 
+/// Pages are newest first. Pass over newer revisions until this exact item, then
+/// take the next distinct completed body, including across a page boundary.
+pub(super) async fn compare_with_predecessor(
+    backend_id: BackendId,
+    thread_id: ThreadId,
+    item_id: String,
+    current: String,
+    handle: AppServerRequestHandle,
+) -> Result<Option<crate::plan_diff::PlanDiff>> {
+    let mut search = Search {
+        backend_id,
+        thread_id,
+        after: None,
+    };
+    let mut seen_cursors = HashSet::new();
+    let mut found = false;
+    loop {
+        let page = search.load(&handle).await?;
+        if let Some(previous) = preceding_body(&item_id, &current, &mut found, page.plans)? {
+            return Ok(Some(
+                tokio::task::spawn_blocking(move || {
+                    crate::plan_diff::PlanDiff::between(&previous, &current)
+                })
+                .await?,
+            ));
+        }
+        let Some(next) = page.older else {
+            ensure!(
+                found,
+                "selected revision was not found in this conversation"
+            );
+            return Ok(None);
+        };
+        ensure!(
+            seen_cursors.insert(next.clone()),
+            "plan history cursor repeated"
+        );
+        search.after = Some(next);
+    }
+}
+
+fn preceding_body(
+    selected: &str,
+    current: &str,
+    found: &mut bool,
+    page: Vec<CompletedPlan>,
+) -> Result<Option<String>> {
+    for plan in page {
+        if plan.item_id == selected {
+            ensure!(
+                plan.markdown == current,
+                "saved plan text does not match this revision"
+            );
+            *found = true;
+        } else if *found {
+            return Ok(Some(plan.markdown));
+        }
+    }
+    Ok(None)
+}
+
 fn plan_title(markdown: &str) -> String {
     sanitize_user_text(markdown.into())
         .lines()
@@ -336,5 +397,95 @@ impl App {
 impl CancelLookup {
     fn cancel(&self) {
         self.0.cancel();
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cold_review_reads_the_previous_complete_plan_without_resuming_the_thread() -> Result<()>
+    {
+        use crate::legacy_core::config::ConfigBuilder;
+        use serde_json::json;
+        use std::io::Write;
+        let home = tempfile::tempdir()?;
+        let stamp = "2025-01-02T10-00-00";
+        let at = "2025-01-02T10:00:00Z";
+        let id = app_test_support::create_fake_paginated_rollout(
+            home.path(),
+            stamp,
+            at,
+            "Review this plan",
+            Some("openai"),
+            None,
+        )
+        .map_err(|err| color_eyre::eyre::eyre!(err.to_string()))?;
+        let path = app_test_support::rollout_path(home.path(), stamp, &id);
+        let mut ordinal = std::fs::read_to_string(&path)?.lines().count();
+        let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+        let mut event = |payload: serde_json::Value| -> std::io::Result<()> {
+            writeln!(
+                file,
+                "{}",
+                json!({"timestamp": at, "type": "event_msg", "ordinal": ordinal, "payload": payload})
+            )?;
+            ordinal += 1;
+            Ok(())
+        };
+        for (plan_id, text) in [("p1", "First"), ("p2", "Second"), ("p3", "Third")] {
+            event(json!({"type":"task_started","turn_id":plan_id,"model_context_window":null}))?;
+            event(
+                json!({"type":"item_completed","thread_id":id,"turn_id":plan_id,"item":{"type":"Plan","id":plan_id,"text":text}}),
+            )?;
+            event(json!({"type":"task_complete","turn_id":plan_id,"last_agent_message":null}))?;
+        }
+        let config = ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await?;
+        let server = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
+        let compare = |item: &str, body: &str| {
+            compare_with_predecessor(
+                server.backend_id(),
+                ThreadId::from_string(&id).expect("fixture thread"),
+                item.into(),
+                body.into(),
+                server.request_handle(),
+            )
+        };
+        let diff = compare("p3", "Third").await?.expect("prior revision");
+        assert!(diff.lines().any(|line| line.to_string() == "− Second"));
+        assert!(diff.lines().any(|line| line.to_string() == "+ Third"));
+        assert!(compare("p1", "First").await?.is_none());
+        server.shutdown().await?;
+        Ok(())
+    }
+
+    #[test]
+    fn comparison_crosses_history_pages_without_using_a_newer_or_duplicate_plan() -> Result<()> {
+        let plan = |id: &str, body: &str| CompletedPlan {
+            item_id: id.into(),
+            markdown: body.into(),
+        };
+        let mut found = false;
+        let selected = "A policy\nKeep as written\nDeploy locally.";
+        let prior = "A policy\nKeep as written\nDeploy globally.";
+        assert!(preceding_body("3", selected, &mut found, vec![plan("4", "newer")])?.is_none());
+        assert!(preceding_body("3", selected, &mut found, vec![plan("3", selected)])?.is_none());
+        let before = preceding_body(
+            "3",
+            selected,
+            &mut found,
+            vec![
+                plan("3", selected),
+                plan("2", prior),
+                plan("1", "other draft"),
+            ],
+        )?;
+        assert_eq!(before.as_deref(), Some(prior));
+        assert!(preceding_body("3", selected, &mut false, vec![plan("3", "wrong body")]).is_err());
+        Ok(())
     }
 }

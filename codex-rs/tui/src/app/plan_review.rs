@@ -46,11 +46,15 @@ impl App {
                     item_id,
                 };
                 let instance = Uuid::new_v4();
+                let lookup = tokio_util::sync::CancellationToken::new();
+                let handle = (!self.reconnect.offline).then(|| server.request_handle());
+                let selected = key.item_id.clone();
                 tui.enter_alt_screen()?;
                 self.cancel_pending_key_chord();
                 self.overlay = Some(Overlay::PlanReview(ReviewOverlay {
                     instance,
                     backend: backend_id,
+                    _history_lookup: lookup.clone().drop_guard(),
                     phase: Phase::Loading(Box::new(StaticOverlay::with_title(
                         vec!["Loading saved notes…".into()],
                         "Plan review".into(),
@@ -68,12 +72,26 @@ impl App {
                     .await
                     .map_err(|error| error.to_string())
                     .and_then(std::convert::identity);
+                    let opened = result.is_ok();
                     tx.send(AppEvent::PlanReview(Event::Loaded {
                         instance,
                         key,
-                        markdown,
+                        markdown: markdown.clone(),
                         result,
                     }));
+                    if !opened {
+                        return;
+                    }
+                    let result = match handle {
+                        Some(handle) => tokio::select! {
+                            () = lookup.cancelled() => return,
+                            result = super::plan_review_selection::compare_with_predecessor(
+                                backend_id, thread_id, selected, markdown, handle,
+                            ) => result.map_err(|error| error.to_string()),
+                        },
+                        None => Err("Reconnect to compare plan revisions.".into()),
+                    };
+                    tx.send(AppEvent::PlanReview(Event::Compared { instance, result }));
                 });
             }
             Event::Loaded {
@@ -108,6 +126,17 @@ impl App {
                             "Could not open saved plan notes: {reason}"
                         ));
                     }
+                }
+            }
+            Event::Compared { instance, result } => {
+                let current = self.current_displayed_thread_id();
+                if let Some(Overlay::PlanReview(slot)) = &mut self.overlay
+                    && slot.instance == instance
+                    && slot.backend == server.backend_id()
+                    && let Phase::Ready(view) = &mut slot.phase
+                    && current == Some(view.key().thread_id)
+                {
+                    view.set_comparison(result, self.keymap.pager.clone());
                 }
             }
             Event::Save { key, before, after } => {

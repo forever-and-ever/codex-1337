@@ -272,18 +272,30 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
 ## Review a proposed plan
 
-Choose **Annotate this plan** after a completed plan, or use `/plan-review` to
-open a saved plan in the current conversation. Drag across a passage and
-right-click the selection to start a note. Click an existing note to edit it;
-click overlapping highlights to choose between them. Enter saves the note,
-Shift+Enter inserts a newline, and Esc cancels the edit. Shift+arrow selects
-text without a mouse. The note rail moves below the plan in a tall terminal.
+Inline, the first plan shows its full body. Later plans default to **[diff]**:
+each compares two complete, consecutive plan items in this conversation.
+**[raw]** shows the full proposal. Switching one entry never changes another
+entry’s baseline. If older history hasn’t loaded yet, the first visible plan
+shows its body rather than guessing what came before it.
+
+Choose **Annotate this plan**, or use `/plan-review` to reopen a saved plan.
+A revision opens on **Changes**, with changed passages and a little context.
+Use **[** and **]** to move between changes, **Enter** to jump to the changed
+passage in the current plan, or **d** to switch between Changes and the full
+plan. Deleted passages belong to the previous plan and cannot receive a new
+annotation. The first version opens directly on the full plan.
+
+Select words in the formatted plan, or press **v** for Markdown source.
+Drag across a passage and right-click the selection to start a note. Click
+an existing note to edit it; click overlapping highlights to choose between
+them. Enter saves the note, Shift+Enter inserts a newline, and Esc cancels
+the edit. Shift+arrow selects text without a mouse.
 
 Saved notes stay in this client's Codex home, keyed to the backend, conversation
-and exact plan item. Editing or reopening a note does not contact the model.
-Ctrl+S in the review sends the comments together as one follow-up in Plan mode.
-A new plan has its own notes; neither closing the review nor restarting the TUI
-sends anything.
+and exact plan item. Neither switching views nor reopening notes contacts the
+model. Ctrl+S sends the comments as one follow-up in Plan mode and asks for a
+complete revised plan that preserves unaffected wording. A new plan has its own
+notes; neither closing the review nor restarting the TUI sends anything.
 
 ## Prompt versions
 

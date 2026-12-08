@@ -8,6 +8,7 @@
 use super::feed;
 use super::feed::Content;
 use super::feed::Seat;
+use super::plan::PlanView;
 use crate::history_cell::ActivityDisclosure;
 use crate::history_cell::ReasoningSummaryCell;
 use crate::history_cell::output_provenance::OutputMode;
@@ -318,12 +319,12 @@ impl TranscriptView {
 }
 
 /// Zero for a loose entry drawn as before; otherwise a digest of everything its feed rows show.
-fn feed_digest(seat: &Seat, revision: u64, bills: u64) -> u64 {
+fn feed_digest(seat: &Seat, revision: u64, bills: u64, plan_view: Option<PlanView>) -> u64 {
     if *seat == Seat::LOOSE {
         return 0;
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (seat, revision, bills).hash(&mut hasher);
+    (seat, revision, bills, plan_view).hash(&mut hasher);
     hasher.finish() | 1
 }
 

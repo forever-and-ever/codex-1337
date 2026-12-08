@@ -406,6 +406,7 @@ impl TranscriptOverlay {
     }
 
     /// Grouping may change compact previews; retain the reader's revision before replacing cells.
+    #[cfg(test)]
     pub(crate) fn regroup_cells(
         &mut self,
         range: std::ops::Range<usize>,

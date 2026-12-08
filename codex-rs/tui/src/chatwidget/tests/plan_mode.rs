@@ -1185,7 +1185,12 @@ async fn plan_completion_restores_status_indicator_after_streaming_plan_output()
     assert_eq!(chat.bottom_pane.status_indicator_visible(), false);
     assert_eq!(chat.bottom_pane.is_task_running(), true);
 
-    chat.on_plan_item_completed("plan-1".into(), "- Step 1\n".to_string());
+    // The final item may correct already committed deltas; only its body is a revision.
+    let final_plan = "- Corrected step\n";
+    chat.on_plan_item_completed("plan-1".into(), final_plan.to_string());
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| {
+        matches!(event, AppEvent::ConsolidateProposedPlan(source) if source.completed() == Some(final_plan))
+    }));
 
     assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
     assert_eq!(chat.bottom_pane.is_task_running(), true);
