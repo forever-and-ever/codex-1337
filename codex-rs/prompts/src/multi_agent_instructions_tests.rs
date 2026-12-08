@@ -20,10 +20,9 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
             DEFAULT_MULTI_AGENT_V2_DIRECT_USAGE_HINT_TEXT.to_string()
         };
         let expected_body = format!(
-            "Role.\n## Work\nContinue.\n{exposure}\n\n{shared}\n{wait}\n\nThere are 2 available concurrency slots, meaning that up to 2 agents can be active at once, including you.\n\n{model_override}"
+            "Role.\n## Work\nContinue.\n{exposure}\n\n{shared}\n{wait}\n\n2 available concurrency slots, including yours.\n\n{model_override}"
         );
         let instructions = MultiAgentRoleInstructions::Composed {
-            version: codex_protocol::protocol::MultiAgentVersion::V2,
             base: "Role.\n## Plan tool\nOmit role checklist guidance.\n## Work\nContinue."
                 .to_string(),
             omit_update_plan_instructions: true,

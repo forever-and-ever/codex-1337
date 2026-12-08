@@ -15,6 +15,41 @@ fn skill(kind: SkillSourceKind, name: &str) -> SkillCatalogEntry {
 }
 
 #[test]
+fn native_imagegen_gates_only_the_bundled_roster_entry() {
+    let mut catalog = SkillCatalog {
+        entries: vec![
+            skill(SkillSourceKind::Host, "imagegen").with_prompt_scope(SkillScope::System),
+            skill(SkillSourceKind::Host, "imagegen").with_prompt_scope(SkillScope::Repo),
+            skill(SkillSourceKind::Host, "openai-docs").with_prompt_scope(SkillScope::System),
+            skill(SkillSourceKind::Host, "skill-installer").with_prompt_scope(SkillScope::System),
+        ],
+        ..Default::default()
+    };
+    let step = codex_extension_api::ExtensionData::new("step");
+    crate::NoNativeImagegen::filter_roster(&step, &mut catalog);
+    assert!(
+        catalog
+            .entries
+            .iter()
+            .all(SkillCatalogEntry::is_model_visible)
+    );
+    step.insert(crate::NoNativeImagegen);
+    crate::NoNativeImagegen::filter_roster(&step, &mut catalog);
+    assert!(
+        catalog.entries[0].enabled,
+        "explicitly selected skills remain readable"
+    );
+    assert_eq!(
+        catalog
+            .entries
+            .iter()
+            .map(SkillCatalogEntry::is_model_visible)
+            .collect::<Vec<_>>(),
+        [false, true, true, true]
+    );
+}
+
+#[test]
 fn partial_cloud_merges_matches_without_disabling_unmatched_installations() {
     for (cloud_is_partial, cloud_has_match) in [
         (None, false),

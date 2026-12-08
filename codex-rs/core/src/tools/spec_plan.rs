@@ -106,7 +106,9 @@ use std::collections::btree_map::Entry;
 use std::sync::Arc;
 use tracing::instrument;
 
-const IMAGEGEN_TOOL_NAME: &str = "imagegen";
+pub(crate) fn imagegen_tool_name() -> ToolName {
+    ToolName::namespaced(ImageGenerationSettings::NAMESPACE, "imagegen")
+}
 
 #[derive(Clone, Copy)]
 struct CoreToolPlanContext<'a> {
@@ -700,6 +702,7 @@ fn spec_for_model_request(
     let tool_mode = effective_tool_mode(turn_context, model_info);
     if matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
         && exposure.is_available_in_code_mode()
+        && !(tool_name.is_default_namespace() && tool_name.name == "write_stdin")
         && !is_excluded_from_code_mode(turn_context, tool_name)
         && codex_code_mode::is_code_mode_nested_tool(spec.name())
         && code_mode_tool_names
@@ -1700,7 +1703,7 @@ fn append_extension_tool_executors(
         if is_standalone_web_search && (!standalone_web_search_enabled || !web_search_mode_on) {
             continue;
         }
-        if tool_name == ToolName::namespaced(ImageGenerationSettings::NAMESPACE, IMAGEGEN_TOOL_NAME)
+        if tool_name == imagegen_tool_name()
             && !image_generation_available(turn_context, model_info)
         {
             continue;

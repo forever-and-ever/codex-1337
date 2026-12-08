@@ -1584,7 +1584,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
             .join("\n");
         insta::allow_duplicates! {
             insta::assert_snapshot!(permissions, @r#"
-            Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted.
+            Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working directory and writable roots unless restricted; other writes require approval. `:workspace_roots/.git` is directly under each listed root, not every repository. Network access is restricted.
             - path `C:\workspace\blocked`
             - glob `C:\workspace\private\**`
             "#);

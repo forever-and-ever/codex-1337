@@ -1,1 +1,1 @@
-Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is {{ network_access }}.
+Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working directory and writable roots unless restricted; other writes require approval. `:workspace_roots/.git` is directly under each listed root, not every repository. Network access is {{ network_access }}.

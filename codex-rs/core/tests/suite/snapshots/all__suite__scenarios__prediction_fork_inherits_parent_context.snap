@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=a87b7f47887e84ab):
-        - namespace/functions; hash=11b15a219cca3819
+00:additional_tools/developer (2; hash=614fbc5cffb4d9b2):
+        - namespace/functions; hash=990959cd5ede7d7c
           - custom/python
           - custom/bash
           - function/exec_command
@@ -93,8 +93,8 @@ Settings:
 ## Window 2 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=a87b7f47887e84ab):
-        - namespace/functions; hash=11b15a219cca3819
+00:additional_tools/developer (2; hash=614fbc5cffb4d9b2):
+        - namespace/functions; hash=990959cd5ede7d7c
           - custom/python
           - custom/bash
           - function/exec_command

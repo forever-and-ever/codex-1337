@@ -16,8 +16,8 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=f4a27ae40d54be36):
-        - namespace/functions; hash=1e45e3e61266dfa2
+00:additional_tools/developer (2; hash=288f325e87306350):
+        - namespace/functions; hash=dd5b185d02345f78
           - custom/python
           - custom/bash
           - function/exec_command
@@ -64,8 +64,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 01)
 Settings: same as window 1
 -- request 4 (compaction) --
-00:additional_tools/developer (2; hash=f4a27ae40d54be36):
-        - namespace/functions; hash=1e45e3e61266dfa2
+00:additional_tools/developer (2; hash=288f325e87306350):
+        - namespace/functions; hash=dd5b185d02345f78
           - custom/python
           - custom/bash
           - function/exec_command
@@ -106,8 +106,8 @@ Settings: same as window 1
 ## Window 3 (after request 4: input diverged at item 02)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=f4a27ae40d54be36):
-        - namespace/functions; hash=1e45e3e61266dfa2
+00:additional_tools/developer (2; hash=288f325e87306350):
+        - namespace/functions; hash=dd5b185d02345f78
           - custom/python
           - custom/bash
           - function/exec_command

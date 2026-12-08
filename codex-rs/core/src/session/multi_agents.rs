@@ -61,7 +61,6 @@ pub(crate) fn resolve_usage_hints(
             ));
         }
         Some(MultiAgentRoleInstructions::Composed {
-            version: multi_agent_messages.role_version,
             base: base.to_owned(),
             omit_update_plan_instructions,
             max_concurrency: config.max_concurrent_threads_per_session,

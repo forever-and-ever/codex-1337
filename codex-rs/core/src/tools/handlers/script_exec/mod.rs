@@ -62,14 +62,14 @@ impl ToolExecutor<ToolInvocation> for ScriptExecHandler {
             ""
         };
         let background = if self.resumable {
-            "`background: true` returns a session ID for `write_stdin` at once; otherwise the call waits for the process to exit."
+            "Default: wait for exit. `background: true` returns a `write_stdin` session ID immediately."
         } else {
-            "`background: true` is rejected here, and a call is subject to the one-shot execution limit."
+            "One-shot execution limit; no background sessions."
         };
         ToolSpec::Freeform(FreeformTool {
             name: language.to_string(),
             description: format!(
-                "Run {language} source in a fresh {interpreter} process: no REPL, no state between calls, no packages or venv beyond the environment's own. The input is the source alone, at most 64 KiB, with no JSON wrapper or Markdown fence. An optional first line, after a shebang if there is one, sets options: `# @exec: {{\"workdir\": \"/path\", \"max_output_tokens\": 2000}}`. `workdir` is resolved against the environment's cwd, the default. `max_output_tokens` defaults to 10000, within this model's limit. `sandbox_permissions: \"require_escalated\"` requests unsandboxed execution under the approval policy, and only then may `justification` explain the request.{environment} An unknown, duplicate, null or invalid option rejects the call before anything runs. {background} The process uses the environment's PATH, sandbox, network restrictions and approvals; the source does not arrive on stdin, which is not a TTY. For anything else, including `with_additional_permissions`, use `exec_command`."
+                "Run raw {language} source (≤64 KiB) in a fresh {interpreter}, using the environment's PATH, sandbox and approvals; no TTY. Options go first, after any shebang: `# @exec: {{\"workdir\":\"/path\",\"max_output_tokens\":2000}}`. Paths are relative to the environment cwd (default); output defaults to 10000 tokens within the model limit. Set `sandbox_permissions: \"require_escalated\"` to request approval; only then is `justification` allowed.{environment} Invalid or repeated options reject the call. {background} For `with_additional_permissions` or other options use `exec_command`."
             ),
             defer_loading: None,
             format: FreeformToolFormat {

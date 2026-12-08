@@ -19,6 +19,24 @@ pub(crate) fn status_line_version(server_version: Option<&str>) -> String {
     }
 }
 
+/// Upstream publishes release notes; the managed bundle updates independently on idle.
+#[cfg(not(debug_assertions))]
+pub(crate) fn release_notice(latest: String) -> Box<dyn crate::history_cell::HistoryCell> {
+    if Distribution::running().is_some() {
+        Box::new(crate::history_cell::SessionNoticeCell(
+            crate::history_cell::new_info_event(
+                format!("Upstream Codex {latest} released."),
+                Some("https://github.com/openai/codex/releases/latest".to_string()),
+            ),
+        ))
+    } else {
+        Box::new(crate::history_cell::UpdateAvailableHistoryCell::new(
+            latest,
+            crate::update_action::get_update_action(),
+        ))
+    }
+}
+
 fn format_status_version(server_version: &str, revision: Option<u64>) -> String {
     let server = server_version.strip_prefix('v').unwrap_or(server_version);
     let suffix = if server == "unknown" || server.ends_with("-1337") {

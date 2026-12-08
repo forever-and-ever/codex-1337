@@ -19,9 +19,9 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (18; hash=872e478f5970b97f):
-    - custom/python: Run python source in a fresh python3 -u process: no REPL, no state between calls, no packages or ...; hash=dc412f7942b064f2
-    - custom/bash: Run bash source in a fresh bash process: no REPL, no state between calls, no packages or venv bey...; hash=8de202422c572e2b
+  tools (18; hash=9e801fc39dd40172):
+    - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=7f932c42beb2f23e
+    - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=4c160a6f024620fd
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, environment_id, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=d9f055bcf33dc89b
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=bf80c8a46f862d10
     - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, environment_id, server]; hash=54340f513f7e4f23
@@ -29,7 +29,7 @@ Settings:
     - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[environment_id, server, uri]; hash=507004d19d969bae
     - function/update_work_status: Set `activity` to show what you are working on, without posting a chat message. Call it at the st...; args=[activity]; hash=85a80bd18f725fef
     - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
-    - custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=6673c610c90583ae
+    - custom/apply_patch: Edit files with a raw patch.; hash=6004091fe86d6b97
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[environment_id, path]; hash=919f5105a7799bf4
     - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=5dd3bb26471219ee
       - function/close_agent

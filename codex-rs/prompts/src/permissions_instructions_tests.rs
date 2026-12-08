@@ -161,7 +161,7 @@ fn renders_sandbox_mode_text() {
             NetworkAccess::Restricted,
             ResolvedPermissionMessages::new(/*messages*/ None),
         ),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted."
+        "Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working directory and writable roots unless restricted; other writes require approval. `:workspace_roots/.git` is directly under each listed root, not every repository. Network access is restricted."
     );
 
     assert_eq!(
@@ -954,7 +954,7 @@ fn suppressed_writable_roots_leave_the_path_budget_for_denied_reads() {
     );
     assert!(instructions.text.contains(&denied[0]));
     assert!(instructions.text.contains(&globs[0]));
-    assert!(!instructions.text.contains("writable root"));
+    assert!(roots.iter().all(|root| !instructions.text.contains(root)));
     assert!(!instructions.text.contains(OMITTED_PERMISSION_PATHS));
 }
 

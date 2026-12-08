@@ -151,7 +151,7 @@ impl<'a> CatalogRenderingContext<'a> {
     }
 
     fn render_world_state_catalogs(&self) -> [RenderedCatalogContribution; 3] {
-        let catalogs = CatalogContributions {
+        let mut catalogs = CatalogContributions {
             executor: CatalogContribution {
                 catalog: self
                     .step_state
@@ -174,6 +174,7 @@ impl<'a> CatalogRenderingContext<'a> {
                 },
             ),
         };
+        crate::NoNativeImagegen::filter_roster(self.input.step_store, &mut catalogs.host.catalog);
         let total_limit = self.metadata_budget.limit();
         let default_cloud_limit = total_limit - total_limit / FILESYSTEM_BUDGET_DIVISOR;
         let executor_aliases = Some(
