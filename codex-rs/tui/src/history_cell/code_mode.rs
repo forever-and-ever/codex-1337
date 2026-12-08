@@ -310,6 +310,17 @@ impl CodeModeCell {
         )
     }
 
+    pub(crate) fn same_identity(&self, other: &Self) -> bool {
+        match (self.owner(), other.owner()) {
+            (Some(left), Some(right)) => {
+                left.thread_id == right.thread_id && left.exec_call_id == right.exec_call_id
+            }
+            (None, None) => self.exec_call_id() == other.exec_call_id(),
+            // Unscoped histories use the original flat disclosure-key namespace.
+            _ => self.identity() == other.identity(),
+        }
+    }
+
     pub(crate) fn script(&self) -> Option<&str> {
         self.facts().iter().find_map(|fact| match &fact.event {
             CodeModeEvent::Started { script, .. } => script.as_deref(),

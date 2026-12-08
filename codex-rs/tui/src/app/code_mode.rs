@@ -193,7 +193,7 @@ impl App {
         if let Some(index) = self.transcript_cells.iter().position(|cell| {
             cell.as_any()
                 .downcast_ref::<history_cell::CodeModeCell>()
-                .is_some_and(|old| old.identity() == block.identity())
+                .is_some_and(|old| old.same_identity(block))
         }) {
             // The older page holds the block's start, so the block moves there with all it
             // knows. Existing reading/selection snapshots retain the old source revision.
@@ -210,7 +210,7 @@ impl App {
         if let Some(index) = page.iter().position(|cell| {
             cell.as_any()
                 .downcast_ref::<history_cell::CodeModeCell>()
-                .is_some_and(|old| old.identity() == block.identity())
+                .is_some_and(|old| old.same_identity(block))
         }) {
             page[index] = canonical;
         } else {
@@ -223,10 +223,18 @@ impl App {
         let Some(identity) = incoming.activity_ids().first().cloned() else {
             return;
         };
-        let existing = self
-            .transcript_cells
-            .iter()
-            .position(|cell| cell.activity_ids().first() == Some(&identity));
+        let block = incoming
+            .as_any()
+            .downcast_ref::<history_cell::CodeModeCell>();
+        let existing = self.transcript_cells.iter().position(|cell| {
+            if let Some((block, old)) =
+                block.zip(cell.as_any().downcast_ref::<history_cell::CodeModeCell>())
+            {
+                block.same_identity(old)
+            } else {
+                cell.activity_ids().first() == Some(&identity)
+            }
+        });
         if let Some(index) = existing {
             if self.transcript_cells[index]
                 .as_any()
