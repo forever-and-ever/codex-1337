@@ -16,4 +16,6 @@ exec bwrap --unshare-net --unshare-pid --die-with-parent \
   --setenv TERM xterm-256color --setenv LANG C.UTF-8 --setenv TZ UTC \
   --setenv SHELL /bin/bash --setenv XDG_RUNTIME_DIR "$runtime" \
   --setenv MOCK_API_KEY mock --setenv PROBE_TURNS "${PROBE_TURNS:-160}" \
+  --setenv PROBE_STORAGE "${PROBE_STORAGE:-paginated}" \
+  --setenv PROBE_OWNERSHIP "${PROBE_OWNERSHIP:-scoped}" \
   --setenv TOKIO_WORKER_THREADS 2 -- /usr/bin/python3 /latency.py

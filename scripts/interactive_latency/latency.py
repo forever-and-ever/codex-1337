@@ -8,6 +8,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -29,7 +30,17 @@ trust_level = "trusted"
 """
 
 
-def seed(label: str, salt: int, count: int) -> str:
+class Storage(StrEnum):
+    PAGINATED = "paginated"
+    FULL = "full"
+
+
+class Ownership(StrEnum):
+    SCOPED = "scoped"
+    UNSCOPED = "unscoped"
+
+
+def seed(label: str, salt: int, count: int, ownership: Ownership) -> str:
     thread = str(uuid.UUID(int=salt))
     rows = []
 
@@ -84,7 +95,10 @@ def seed(label: str, salt: int, count: int) -> str:
                 "completed_at_ms": 1796126400005 + 1000 * n,
                 "item": item,
             }
-            event("code_mode_owned", owner=owner, payload=payload)
+            if ownership is Ownership.SCOPED:
+                event("code_mode_owned", owner=owner, payload=payload)
+            else:
+                row("event_msg", **payload)
 
         def phase(tag: str, **fields):
             item = {
@@ -181,13 +195,13 @@ def wait_ready():
 
 def score(
     session: str, event: Callable[[], object], correct: Callable[[str], bool]
-) -> float:
+) -> tuple[int, int]:
     start = time.monotonic_ns()
     event()
     while time.monotonic_ns() - start < 20_000_000_000:
         frame = tmux("capture-pane", "-p", "-t", session)
         if correct(frame):
-            return (time.monotonic_ns() - start) / 1e6
+            return start, time.monotonic_ns()
         # The timer runs until the terminal projects the predicate, not until an assumed sleep expires.
         time.sleep(0.001)
     raise TimeoutError(frame)
@@ -204,7 +218,10 @@ def resources(pid: int) -> dict:
     }
 
 
-def exercise(session: str, thread: str, label: str, n: int, server_pid: int):
+def exercise(
+    session: str, thread: str, label: str, n: int, server_pid: int, storage: Storage
+):
+    paged = storage is Storage.PAGINATED
     latest = f"{label} inspection {n - 1:03d} complete."
     user = f"Inspect {label} diagnostic {n - 1:03d}."
 
@@ -214,7 +231,7 @@ def exercise(session: str, thread: str, label: str, n: int, server_pid: int):
     def key(name, predicate):
         return score(session, lambda: tmux("send-keys", "-t", session, name), predicate)
 
-    result = {
+    spans = {
         "attach_ms": score(
             session,
             lambda: tmux(
@@ -244,22 +261,45 @@ def exercise(session: str, thread: str, label: str, n: int, server_pid: int):
         ),
         ("unfold_ms", "Enter", lambda f: bottom(f) and "▽  Response" in f),
         ("leave_focus_ms", "Escape", lambda f: bottom(f) and "enter details" not in f),
-        ("raw_ms", "C-t", lambda f: bottom(f) and "Called (Code Mode" in f),
+        (
+            "raw_ms",
+            "C-t",
+            lambda f: (
+                bottom(f)
+                and "Called (Code Mode" in f
+                and f"Report {n - 1}: checksum accepted" in f
+                and (not paged or f"Command printf diagnostic-{n - 1}-" in f)
+            ),
+        ),
         (
             "scroll_ms",
             "PageUp",
             lambda f: (
                 latest not in f
                 and "Back to bottom" in f
-                and f"{label} inspection {n - 3:03d} complete." in f
+                and f"{label} inspection {n - (2 if paged else 3):03d} complete." in f
             ),
+        ),
+        *(
+            [
+                (
+                    "earliest_ms",
+                    "C-Home",
+                    lambda f: (
+                        f"Inspect {label} diagnostic 000." in f
+                        and "Earlier messages available." not in f
+                    ),
+                )
+            ]
+            if paged
+            else []
         ),
         ("latest_ms", "Escape", lambda f: bottom(f) and "Back to bottom" not in f),
     ]
     for metric, name, predicate in measured:
-        result[metric] = key(name, predicate)
-    result["draft_ms"] = key("x", lambda f: "› x" in f and latest in f)
-    result["clear_draft_ms"] = key("BSpace", bottom)
+        spans[metric] = key(name, predicate)
+    spans["draft_ms"] = key("x", lambda f: "› x" in f and latest in f)
+    spans["clear_draft_ms"] = key("BSpace", bottom)
     workers = json.loads(
         subprocess.check_output(["codex", "debug", "ui", "list", "--json"])
     )["workers"]
@@ -271,8 +311,12 @@ def exercise(session: str, thread: str, label: str, n: int, server_pid: int):
             ["codex", "debug", "ui", "dump", "--pid", str(pid), "--json"]
         )
     )
+    result = {metric: (end - start) / 1e6 for metric, (start, end) in spans.items()}
     result.update(
-        worker=resources(pid), server=resources(server_pid), stages=dump["stages"]
+        phase_ns=spans,
+        worker=resources(pid),
+        server=resources(server_pid),
+        stages=dump["stages"],
     )
     tmux("kill-session", "-t", session)
     return result
@@ -284,8 +328,21 @@ def main():
         raise RuntimeError("expected the run.sh fixture namespace and 6–999 turns")
     CODEX.mkdir()
     (CODEX / "config.toml").write_text(CONFIG)
-    alpha = seed("Alpha", 12345, turns)
-    beta = seed("Bravo", 23456, turns)
+    ownership = Ownership(os.environ["PROBE_OWNERSHIP"])
+    alpha = seed("Alpha", 12345, turns, ownership)
+    beta = seed("Bravo", 23456, turns, ownership)
+    storage = Storage(os.environ["PROBE_STORAGE"])
+    if storage is Storage.PAGINATED:
+        report = json.loads(
+            subprocess.check_output(["codex", "migrate-rollouts", "--apply", "--json"])
+        )
+        migrated = {
+            entry["thread_id"]
+            for entry in report["outcomes"]
+            if entry["status"] == "migrated"
+        }
+        if migrated != {alpha, beta}:
+            raise ValueError(f"fixture history not paginated: {report}")
     tmux("new-session", "-d", "-s", "anchor", "sleep", "infinity")
     with subprocess.Popen(
         ["codex", "app-server", "--listen", ENDPOINT], stdout=subprocess.DEVNULL
@@ -294,7 +351,9 @@ def main():
             wait_ready()
             result = {}
             for session, thread, label in (("a", alpha, "Alpha"), ("b", beta, "Bravo")):
-                result[label] = exercise(session, thread, label, turns, server.pid)
+                result[label] = exercise(
+                    session, thread, label, turns, server.pid, storage
+                )
             print(json.dumps(result))
         finally:
             server.terminate()
