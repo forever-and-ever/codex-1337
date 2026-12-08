@@ -424,7 +424,10 @@ binary bytes reuses the number. The allocator is durable XDG state at
 The immutable bundle's `distribution` manifest carries `tui_revision`; preserve that
 manifest when copying a release. The status line pairs the connected server version
 with the running executable's revision, never the latest installation's revision.
-Uninstalled development binaries display `tui-dev`.
+Uninstalled development binaries display `tui-dev`. In a managed install,
+`check_for_update_on_startup` controls the upstream Codex release reminder.
+It links to upstream's release notes; it neither offers an upstream installer
+nor controls this fork's idle rollover.
 
 The production and staging managed app servers start with `--managed-daemon`
 for restart recovery and channel-owned alarms. Systemd supervision alone does

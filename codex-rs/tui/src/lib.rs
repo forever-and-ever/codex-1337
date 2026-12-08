@@ -1098,7 +1098,9 @@ async fn run_ratatui_app(
     let workload_identity_selected = is_workload_identity_selected();
     color_eyre::install()?;
 
-    tooltips::announcement::prewarm(initial_config.http_client_factory());
+    if initial_config.show_tooltips {
+        tooltips::announcement::prewarm(initial_config.http_client_factory());
+    }
 
     // Forward panic reports through tracing so they appear in the UI status
     // line, but do not swallow the default/color-eyre panic handler.
@@ -1117,7 +1119,7 @@ async fn run_ratatui_app(
         use crate::update_prompt::UpdatePromptOutcome;
 
         let skip_update_prompt = cli.prompt.as_ref().is_some_and(|prompt| !prompt.is_empty());
-        if !skip_update_prompt {
+        if !skip_update_prompt && codex_install_context::Distribution::running().is_none() {
             startup_draft.flush_pending_events(&mut tui).await?;
             match update_prompt::run_update_prompt_if_needed(&mut tui, &initial_config).await? {
                 UpdatePromptOutcome::Continue => {}

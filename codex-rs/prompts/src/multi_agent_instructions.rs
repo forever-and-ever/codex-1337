@@ -9,14 +9,11 @@ use codex_protocol::models::input_text;
 
 const DEFAULT_MULTI_AGENT_V2_MODEL_OVERRIDE_USAGE_HINT_TEXT: &str = "Full-history forks (`fork_turns` omitted or `\"all\"`) inherit the parent model and reasoning effort and do not accept overrides. Only set `model` or `reasoning_effort` when explicitly requested by the user, applicable `AGENTS.md` instructions, or skill instructions; when doing so, set `fork_turns` to `\"none\"`.";
 const DEFAULT_MULTI_AGENT_V2_WAIT_AGENT_USAGE_HINT_TEXT: &str =
-    "When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.";
+    "Let `wait_agent` block; do not poll.";
 const DEFAULT_MULTI_AGENT_V2_DIRECT_USAGE_HINT_TEXT: &str = "Agent-control tools cannot be called from inside `exec`. Call `spawn_agent`, `send_message`, `followup_task`, `wait_agent`, `interrupt_agent`, and `list_agents` directly using the exact exposed names in their tool definitions. They are intentionally absent from the JavaScript `tools.*` namespace. Tools available inside `exec` are listed in `ALL_TOOLS` and accessed through `tools.*`.";
 const DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT: &str = "When `exec` is available, non-blocking agent-control tools can also be called inside it through `tools.*` (listed in `ALL_TOOLS`); batch them with other calls.";
-const DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT: &str = r#"All agents share the same directory. In detail:
-- All agents have access to the same container and filesystem as you.
-- All agents use the same current working directory.
-- As a result, edits made by one agent are immediately visible to all other agents.
-"#;
+const DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT: &str =
+    "Agents share a working directory and see each other's edits.\n";
 
 /// Multi-agent role text and the captured capabilities used to render its context segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +22,6 @@ pub enum MultiAgentRoleInstructions {
     Configured(String),
     /// Selected catalog or bundled text, composed with captured runtime guidance.
     Composed {
-        version: codex_protocol::protocol::MultiAgentVersion,
         base: String,
         omit_update_plan_instructions: bool,
         max_concurrency: usize,
@@ -68,7 +64,6 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
         input_text(match self {
             Self::Configured(text) => text.clone(),
             Self::Composed {
-                version,
                 base,
                 omit_update_plan_instructions,
                 max_concurrency,
@@ -86,11 +81,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                 } else {
                     String::new()
                 };
-                let shared = if *version == codex_protocol::protocol::MultiAgentVersion::V3 {
-                    "Agents share the working directory and can see each other's edits.\n"
-                } else {
-                    DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT
-                };
+                let shared = DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT;
                 let concurrency = concurrency_guidance(*max_concurrency);
                 let exposure = if *agent_tools_in_code_mode {
                     DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT
@@ -116,9 +107,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
 }
 
 fn concurrency_guidance(max_concurrency: usize) -> String {
-    format!(
-        "There are {max_concurrency} available concurrency slots, meaning that up to {max_concurrency} agents can be active at once, including you."
-    )
+    format!("{max_concurrency} available concurrency slots, including yours.")
 }
 
 #[cfg(test)]

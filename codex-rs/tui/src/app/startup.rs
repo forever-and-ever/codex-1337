@@ -1372,10 +1372,7 @@ See the Codex keymap documentation for supported actions and examples."
             let control = Box::pin(app.handle_event(
                 tui,
                 &mut app_server,
-                AppEvent::InsertHistoryCell(Box::new(UpdateAvailableHistoryCell::new(
-                    latest_version,
-                    crate::update_action::get_update_action(),
-                ))),
+                AppEvent::InsertHistoryCell(crate::version::release_notice(latest_version)),
             ))
             .await;
             match startup_try!(control) {

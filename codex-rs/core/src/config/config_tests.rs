@@ -12464,7 +12464,7 @@ max_concurrent_threads_per_session = 17
     .expect("multi-agent v2 config should parse");
 
     let config = resolve_multi_agent_v2_config(&config_toml);
-    let concurrency_guidance = "There are 17 available concurrency slots, meaning that up to 17 agents can be active at once, including you.";
+    let concurrency_guidance = "17 available concurrency slots, including yours.";
     let messages = ResolvedModelMessages::bundled().multi_agent();
     assert!(config.wait_agent_enabled);
     for wait_agent_enabled in [true, false] {
@@ -12479,10 +12479,7 @@ max_concurrent_threads_per_session = 17
                 .body()
                 .expect_text();
             assert!(hint.contains(concurrency_guidance));
-            assert_eq!(
-                hint.contains("When calling `wait_agent`, prefer longer waits"),
-                wait_agent_enabled
-            );
+            assert_eq!(hint.contains("Let `wait_agent` block"), wait_agent_enabled);
         }
     }
 

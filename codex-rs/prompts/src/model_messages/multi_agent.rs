@@ -51,7 +51,6 @@ const PROACTIVE_MULTI_AGENT_MODE_TEXT: &str = "Proactive multi-agent delegation 
 /// Model-only role bases and mode alternatives for runtime selection.
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedMultiAgentMessages<'a> {
-    pub role_version: MultiAgentVersion,
     pub root: ResolvedMessage<'a>,
     pub subagent: ResolvedMessage<'a>,
     pub explicit: ResolvedMessage<'a>,
@@ -90,7 +89,6 @@ impl<'a> ResolvedMultiAgentMessages<'a> {
             )
         };
         Self {
-            role_version,
             root: ResolvedMessage::new(role.and_then(|role| role.root.as_deref()), root),
             subagent: ResolvedMessage::new(
                 role.and_then(|role| role.subagent.as_deref()),

@@ -6,8 +6,8 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=968f48cecdba561d):
-        - namespace/functions; hash=dbe4bf4c0bc71199
+00:additional_tools/developer (3; hash=a4a8b84923178046):
+        - namespace/functions; hash=1c1710b2f05fb92c
           - custom/python
           - custom/bash
           - function/exec_command

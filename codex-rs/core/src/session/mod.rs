@@ -4894,6 +4894,9 @@ impl Session {
                 &dynamic_tools,
             )
             .await?;
+            if !tool_router.exposes_tool(&crate::tools::spec_plan::imagegen_tool_name()) {
+                extension_data.insert(codex_skills_extension::NoNativeImagegen);
+            }
             Ok::<_, CodexErr>((executor_hook_sources, mcp, tool_router, extension_data))
         });
         // Returned warnings must finish delivery even if tools fail or preparation is cancelled.

@@ -6,8 +6,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=e82a9d6e6afd8dfc):
-        - namespace/functions; hash=cb615a30740a8c02
+00:additional_tools/developer (2; hash=8361287cc83977bf):
+        - namespace/functions; hash=e694207ff4aa0347
           - custom/exec
           - function/wait
           - custom/python
@@ -60,8 +60,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
 ## Window 2 (after request 4: input diverged at item 06)
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=e82a9d6e6afd8dfc):
-        - namespace/functions; hash=cb615a30740a8c02
+00:additional_tools/developer (2; hash=8361287cc83977bf):
+        - namespace/functions; hash=e694207ff4aa0347
           - custom/exec
           - function/wait
           - custom/python

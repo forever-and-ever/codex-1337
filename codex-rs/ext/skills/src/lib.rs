@@ -1,3 +1,5 @@
+pub use native_imagegen::NoNativeImagegen;
+
 mod aliases;
 pub mod catalog;
 mod catalog_delta;
@@ -15,6 +17,7 @@ mod host_roots;
 mod host_service;
 mod host_snapshot;
 mod invocation;
+mod native_imagegen;
 mod loader;
 mod preparation;
 pub mod provider;

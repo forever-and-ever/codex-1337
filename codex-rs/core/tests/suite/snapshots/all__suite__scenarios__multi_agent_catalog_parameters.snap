@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b58607803a955590):
-        - namespace/functions; hash=1905ec4e7e773a42
+00:additional_tools/developer (2; hash=95cda90ad14f08eb):
+        - namespace/functions; hash=e90ed14f15408387
           - custom/exec
           - function/wait
           - custom/python
@@ -91,13 +91,13 @@ Settings:
 
     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
     `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 17 LINES; ~172 TOKENS; hash=1880e979c121dc83>
-    - All agents use the same current working directory.
-    - As a result, edits made by one agent are immediately visible to all other agents.
+    <OMITTED 14 LINES; ~143 TOKENS; hash=67797474e46f2ff1>
 
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+    Agents share a working directory and see each other's edits.
 
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+    Let `wait_agent` block; do not poll.
+
+    4 available concurrency slots, including yours.
 
     Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
 04:message/developer:

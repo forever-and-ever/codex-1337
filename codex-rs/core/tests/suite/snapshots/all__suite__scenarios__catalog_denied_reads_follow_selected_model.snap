@@ -16,8 +16,8 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=32783418361159e4):
-        - namespace/functions; hash=1e45e3e61266dfa2
+00:additional_tools/developer (2; hash=89d6eb21c06edee2):
+        - namespace/functions; hash=dd5b185d02345f78
           - custom/python
           - custom/bash
           - function/exec_command
@@ -36,7 +36,7 @@ Settings:
     Help with the workspace.
 02:message/developer:
     <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
+    Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working director..., not every repository. Network access is restricted. [hash=609cefe90488d16d]
     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
     Model A denied reads:
     The active permission profile denies reading these paths/globs. Do not request escalation or additional ... to read them; these denials are policy restrictions. [hash=46af8c20fb529219]
@@ -58,8 +58,8 @@ Settings:
 Settings: relative to window 1
   model: "catalog-denied-reads-b"
 -- request 2 (turn) --
-00:additional_tools/developer (2; hash=32783418361159e4):
-        - namespace/functions; hash=1e45e3e61266dfa2
+00:additional_tools/developer (2; hash=89d6eb21c06edee2):
+        - namespace/functions; hash=dd5b185d02345f78
           - custom/python
           - custom/bash
           - function/exec_command
@@ -78,7 +78,7 @@ Settings: relative to window 1
     Help with the workspace.
 02:message/developer:
     <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
+    Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working director..., not every repository. Network access is restricted. [hash=609cefe90488d16d]
     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
     Model A denied reads:
     The active permission profile denies reading these paths/globs. Do not request escalation or additional ... to read them; these denials are policy restrictions. [hash=46af8c20fb529219]
@@ -103,7 +103,7 @@ Settings: relative to window 1
     <instruction_diff>
     Replace permissions instructions in full:
     <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
+    Filesystem sandboxing defines access. `sandbox_mode` is `workspace-write`: write in the working director..., not every repository. Network access is restricted. [hash=609cefe90488d16d]
     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
     Model B denied reads:
     The active permission profile denies reading these paths/globs. Do not request escalation or additional ... to read them; these denials are policy restrictions. [hash=46af8c20fb529219]
