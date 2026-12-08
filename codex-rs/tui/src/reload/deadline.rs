@@ -3,8 +3,9 @@
 use std::time::Duration;
 use std::time::Instant;
 
-const CANDIDATE: Duration = Duration::from_secs(/*secs*/ 3);
-const TOTAL: Duration = Duration::from_secs(/*secs*/ 5);
+// A worker signals Ready after session restoration, not merely after process startup.
+const CANDIDATE: Duration = Duration::from_secs(/*secs*/ 10);
+const TOTAL: Duration = Duration::from_secs(/*secs*/ 20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Generation {
