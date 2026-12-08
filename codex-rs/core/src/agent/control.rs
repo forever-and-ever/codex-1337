@@ -54,6 +54,7 @@ use futures::StreamExt;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Weak;
+use tracing::Instrument;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -79,6 +80,7 @@ mod execution;
 
 pub(crate) use execution::FamilyExecution;
 mod accepted_mail;
+mod guardian_root_evidence;
 mod inspection;
 mod interrupt;
 mod legacy;
@@ -103,6 +105,7 @@ mod user_authorization;
 mod watch;
 
 pub(crate) use crate::agent::types::ListedAgent;
+pub use guardian_root_evidence::GuardianRootEvidence;
 
 /// Per-session controller handle for a local agent tree.
 /// Handles retain a session identity and share their tree's `LocalAgentRuntime`.
@@ -321,11 +324,8 @@ impl LocalAgentControl {
                 .submit_accepted_agent_mail(agent_id, state, communication, context, start_options)
                 .await;
         }
-        let delivery = MessageDelivery::publish(
-            context.sender_thread_id,
-            context.source_tool_call_id.clone(),
-            state.extensions.message_lifecycle_contributors(),
-        );
+        let delivery =
+            MessageDelivery::publish(&context, state.extensions.message_lifecycle_contributors());
         let log_content = crate::agent_communication::send_log_content(&communication);
         // Loaded recipients retain submission ordering with follow-ups and interrupts.
         let result = submit_loaded_agent_communication(
@@ -359,12 +359,12 @@ impl LocalAgentControl {
         .await
     }
 
-    async fn handle_thread_request_result(
+    async fn handle_thread_request_result<T>(
         &self,
         agent_id: ThreadId,
         state: &Arc<ThreadManagerState>,
-        result: CodexResult<String>,
-    ) -> CodexResult<String> {
+        result: CodexResult<T>,
+    ) -> CodexResult<T> {
         if result
             .as_ref()
             .is_err_and(|err| matches!(err.details(), CodexErrorDetails::InternalAgentDied))
@@ -536,9 +536,9 @@ impl LocalAgentControl {
             };
             let child_thread = state.get_thread(child_thread_id).await.ok();
             let child_uses_multi_agent_v2 = match child_thread.as_ref() {
-                Some(child_thread) => {
-                    child_thread.multi_agent_version() == Some(MultiAgentVersion::V2)
-                }
+                Some(child_thread) => child_thread
+                    .multi_agent_version()
+                    .is_some_and(MultiAgentVersion::uses_v2_runtime),
                 None => true,
             };
             if child_agent_path.is_some() && child_uses_multi_agent_v2 {
@@ -590,7 +590,7 @@ impl LocalAgentControl {
             {
                 MultiAgentVersion::Disabled => None,
                 MultiAgentVersion::V1 => Some(ContentItemNamespace::MultiAgentV1),
-                MultiAgentVersion::V2 => Some(
+                MultiAgentVersion::V2 | MultiAgentVersion::V3 => Some(
                     config
                         .multi_agent_v2
                         .tool_namespace
@@ -696,14 +696,15 @@ impl LocalAgentControl {
         let Some(agent_graph_store) = state.agent_graph_store() else {
             return Ok(false);
         };
-        if let Err(err) = agent_graph_store
-            .upsert_thread_spawn_edge(
+        let span = tracing::info_span!("agent.spawn.upsert_thread_spawn_edge").or_current();
+        let upsert = span.in_scope(|| {
+            agent_graph_store.upsert_thread_spawn_edge(
                 parent_thread_id,
                 child_thread_id,
                 codex_agent_graph_store::ThreadSpawnEdgeStatus::Open,
             )
-            .await
-        {
+        });
+        if let Err(err) = upsert.instrument(span).await {
             warn!("failed to persist thread-spawn edge: {err}");
             return Err(CodexErr::Fatal(
                 "failed to persist spawned agent relationship".to_string(),

@@ -343,6 +343,20 @@ async fn features_list_honors_cloud_managed_feature_requirements() -> Result<()>
 }
 
 #[test]
+fn removed_cloud_flag_is_rejected_before_starting_a_session() -> Result<()> {
+    let home = TempDir::new()?;
+    for args in [&["--cloud"][..], &["resume", "--cloud", "--last"]] {
+        codex_command(home.path())?
+            .args(args)
+            .assert()
+            .failure()
+            .stdout("")
+            .stderr(contains("unexpected argument '--cloud'"));
+    }
+    Ok(())
+}
+
+#[test]
 fn remote_start_rejects_add_dir_before_connecting() -> Result<()> {
     let home = TempDir::new()?;
     let output = codex_command(home.path())?

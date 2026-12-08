@@ -96,6 +96,8 @@ pub(super) struct PopupState {
     pub(super) restricted_input_mode: Option<super::RestrictedInputMode>,
     pub(super) dismissed_file_token: Option<DismissedToken>,
     pub(super) current_file_query: Option<String>,
+    /// Only frontend-owned matches may be opened for image attachment.
+    pub(super) local_file_paths: bool,
     pub(super) dismissed_mention_token: Option<DismissedToken>,
 }
 

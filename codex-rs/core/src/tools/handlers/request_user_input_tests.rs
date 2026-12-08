@@ -2,6 +2,7 @@ use super::*;
 use crate::GuardianAuthorizationVersion;
 use crate::context::GuardianReviewEvidence;
 use crate::session::step_context::StepContext;
+use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::session::tests::update_selected_settings_for_test;
 use crate::session::tests::update_turn_settings_for_test;
@@ -19,6 +20,40 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use test_case::test_case;
 use tokio::sync::Mutex;
+
+#[tokio::test]
+async fn nonblocking_request_user_input_remains_available_in_restricted_threads() {
+    let (session, mut turn) = make_session_and_context().await;
+    turn.root_capabilities_restricted = true;
+    let turn = Arc::new(turn);
+
+    let result = RequestUserInputHandler {
+        available_modes: Vec::new(),
+    }
+    .handle(ToolInvocation {
+        session: Arc::new(session),
+        step_context: StepContext::for_test(Arc::clone(&turn)),
+        turn,
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
+        call_id: "call-1".into(),
+        tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
+        source: crate::tools::context::ToolCallSource::Direct,
+        native_call: None,
+        environments: Default::default(),
+        payload: ToolPayload::Function {
+            arguments: json!({"questions": [{"title": "Pick one", "options": ["A", "B"]}]})
+                .to_string(),
+        },
+    })
+    .await;
+
+    assert!(
+        result
+            .expect("child can ask the user")
+            .success_for_logging()
+    );
+}
 
 #[test_case(None, RenderedVerifiedAnswers { fragments: vec![], complete: true }; "empty")]
 #[test_case(Some(("other_question", "A".to_owned())), RenderedVerifiedAnswers { fragments: vec![], complete: true }; "unrequested question")]
@@ -61,7 +96,7 @@ async fn blocking_question_preserves_only_verified_answers(
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,
                 native_call: None,
@@ -138,6 +173,7 @@ async fn blocking_question_preserves_only_verified_answers(
     assert_eq!(
         evidence.authorization_version(history.as_ref()),
         GuardianAuthorizationVersion {
+            root_runtime_id: None,
             user_message_revision: original_history.user_message_revision() + u64::from(has_answer),
             retained_context_complete: expected.complete,
         },
@@ -145,7 +181,7 @@ async fn blocking_question_preserves_only_verified_answers(
 }
 
 #[tokio::test]
-async fn request_user_input_sets_blocking_from_turn_mode() {
+async fn request_user_input_blocks_when_requested_in_plan() {
     let (session, mut turn, events) = make_session_and_context_with_rx().await;
     update_turn_settings_for_test(
         Arc::get_mut(&mut turn).expect("turn context should be uniquely owned"),
@@ -170,7 +206,7 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,
                 native_call: None,

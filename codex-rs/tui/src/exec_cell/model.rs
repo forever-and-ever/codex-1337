@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 use std::time::Instant;
 
+use super::command_output_line;
 use super::live_output::LiveCommandOutput;
 use super::outcome::CommandOutcome;
 use crate::history_cell::ActivityGroup;
@@ -75,7 +76,7 @@ impl CommandOutput {
     pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = Cow<'_, str>> {
         match self.live_output.as_ref() {
             Some(output) => Either::Left(output.lines()),
-            None => Either::Right(self.aggregated_output.lines().map(Cow::Borrowed)),
+            None => Either::Right(self.aggregated_output.lines().map(command_output_line)),
         }
     }
 
@@ -83,7 +84,7 @@ impl CommandOutput {
     pub(crate) fn transcript_lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
         match self.live_output.as_ref() {
             Some(output) => Either::Left(output.transcript_lines()),
-            None => Either::Right(self.aggregated_output.lines().map(Cow::Borrowed)),
+            None => Either::Right(self.aggregated_output.lines().map(command_output_line)),
         }
     }
 }
@@ -149,7 +150,8 @@ impl ExecCell {
 
     pub(crate) fn mark_failed(&mut self) {
         for call in self.group.calls.iter_mut() {
-            if call.duration.is_none() {
+            // Unified exec processes survive turn interruption and report their own exit.
+            if call.duration.is_none() && call.source != ExecCommandSource::UnifiedExecStartup {
                 let elapsed = call
                     .start_time
                     .map(|st| st.elapsed())

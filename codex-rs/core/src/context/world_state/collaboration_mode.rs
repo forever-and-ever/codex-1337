@@ -33,17 +33,19 @@ impl CollaborationModeState {
         custom_model_catalog: bool,
     ) -> Self {
         let bundled = ResolvedModelMessages::bundled().collaboration_modes();
-        let catalog_instructions = match mode {
-            None if custom_model_catalog => messages.default.catalog_override(),
-            None => None,
-            Some(ModeKind::Default) => messages.default.catalog_override(),
-            Some(ModeKind::Plan) => messages.plan.catalog_override(),
-        };
-        // Before Plan, preserve custom caller text only when it would win over the catalog.
         let supplied = settings
             .developer_instructions
             .as_deref()
             .filter(|text| !text.is_empty() && (mode.is_some() || *text != bundled.default.text()));
+        let catalog_instructions = match mode {
+            None if custom_model_catalog => messages
+                .initial
+                .filter(|text| !text.is_empty())
+                .or_else(|| messages.default.catalog_override()),
+            None => None,
+            Some(ModeKind::Default) => messages.default.catalog_override(),
+            Some(ModeKind::Plan) => messages.plan.catalog_override(),
+        };
         let instructions = catalog_instructions.or(supplied).map(str::to_string);
         let instructions = instructions.map(|instructions| {
             if update_plan_enabled {

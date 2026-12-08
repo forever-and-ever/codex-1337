@@ -52,7 +52,7 @@ fn markdown_transcript_preserves_messages_and_formats_activity() {
             "■ Export failed: missing parent".into(),
         ])),
         Arc::new(PlainHistoryCell::new(vec![
-            "• Copy unconfirmed; /export saves chat".into(),
+            "• Try pasting. If the text isn’t there, use /export to save the chat.".into(),
         ])),
         user("", vec!["image.png".into()]),
         user("[Image #1] describe this", vec!["image.png".into()]),
@@ -210,17 +210,25 @@ fn persisted_transcript_includes_file_and_mcp_details() {
 }
 
 #[test]
-fn transcript_file_resolves_relative_paths_and_refuses_to_overwrite() {
+fn transcript_export_never_overwrites_the_resolved_path() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    let path = write_transcript(
+    let result = write_transcript(
         directory.path(),
         "conversation.md".as_ref(),
         "# First export\n",
     )
     .expect("write first export");
 
-    assert_eq!(path, directory.path().join("conversation.md"));
-    assert!(write_transcript(directory.path(), &path, "# Second export\n").is_err());
+    let path = directory.path().join("conversation.md");
+    assert_eq!(result, path);
+    assert!(
+        write_transcript(
+            directory.path(),
+            "conversation.md".as_ref(),
+            "# Second export\n",
+        )
+        .is_err()
+    );
     assert_eq!(
         std::fs::read_to_string(&path).expect("read"),
         "# First export\n"

@@ -226,7 +226,10 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
             .expect("parsed rollout")
             .into_iter()
             .filter_map(|line| match line.item {
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => match event.item {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } => match event.item {
                     codex_protocol::items::TurnItem::Preamble(item) => Some(item),
                     _ => None,
                 },

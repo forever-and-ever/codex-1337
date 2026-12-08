@@ -142,7 +142,7 @@ async fn luna_reserve_status_tracks_the_active_model() {
             name: chat.config.model_providers[provider_id].name.clone(),
         },
     );
-    chat.open_model_popup_with_presets(chat.model_catalog.models.clone());
+    chat.open_model_popup_with_presets(chat.model_catalog.models().to_vec());
     assert_chatwidget_snapshot!(
         "reserve_model_picker_offers_provider_choices",
         render_bottom_popup(&chat, /*width*/ 80)

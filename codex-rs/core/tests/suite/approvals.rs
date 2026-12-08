@@ -36,6 +36,7 @@ use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
+use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
@@ -638,7 +639,7 @@ async fn submit_turn_preserving_active_permission_profile(
             .with_thread_settings(ThreadSettingsOverrides {
                 environments: Some(local_requests(test.config.cwd.clone())),
                 approval_policy: Some(approval_policy),
-                approvals_reviewer: Some(ApprovalsReviewer::User),
+                approvals_reviewer: Some(test.config.approvals_reviewer),
                 collaboration_mode: Some(CollaborationMode {
                     mode: ModeKind::Default,
                     settings: Settings {
@@ -2227,6 +2228,153 @@ async fn approving_apply_patch_for_session_skips_future_prompts_for_same_file() 
     Ok(())
 }
 
+#[cfg(unix)]
+#[test_case(true, None; "no_heading_with_permissions")]
+#[test_case(true, Some("Permission rule remembered"); "catalog_heading_with_full_permissions")]
+#[test_case(false, Some("Permission rule remembered"); "catalog_heading_with_permissions_omitted")]
+#[test_case(false, None; "no_heading_with_permissions_omitted")]
+#[tokio::test(flavor = "current_thread")]
+async fn approved_execpolicy_amendment_stays_out_of_model_context(
+    include_permissions_instructions: bool,
+    catalog_heading: Option<&'static str>,
+) -> Result<()> {
+    use codex_protocol::openai_models::ApprovalMessages;
+    use codex_protocol::openai_models::ModelMessages;
+    use codex_protocol::openai_models::PermissionMessages;
+
+    let full_approval_override = catalog_heading.is_some();
+    let server = start_mock_server().await;
+    let approval_policy = AskForApproval::OnRequest;
+    let sandbox_policy = SandboxPolicy::new_read_only_policy();
+    let sandbox_policy_for_config = sandbox_policy.clone();
+    let mut builder = test_codex()
+        .with_model_info_override("gpt-5.4", move |model_info| {
+            model_info.use_responses_lite = true;
+            model_info.model_messages = Some(ModelMessages {
+                permissions: Some(PermissionMessages {
+                    approved_command_prefix_saved: catalog_heading.map(Into::into),
+                    ..Default::default()
+                }),
+                approvals: full_approval_override.then(|| ApprovalMessages {
+                    on_request: Some("Full catalog approval message".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        })
+        .with_config(move |config| {
+            config.include_permissions_instructions = include_permissions_instructions;
+            config.permissions.approval_policy = Constrained::allow_any(approval_policy);
+            config
+                .features
+                .disable(Feature::DeferredExecutor)
+                .expect("test config should allow feature update");
+            config.workspace_roots_explicit = false;
+            let permission_profile = PermissionProfile::from_legacy_sandbox_policy_for_cwd(
+                &sandbox_policy_for_config,
+                config.cwd.as_path(),
+            );
+            config
+                .permissions
+                .can_set_permission_profile(&permission_profile)
+                .expect("set permission profile");
+            config
+                .permissions
+                .set_workspace_roots(vec![config.cwd.clone()]);
+            config
+                .permissions
+                .set_permission_profile(permission_profile)
+                .expect("set permission profile");
+            config.workspace_roots = config.permissions.workspace_roots().to_vec();
+        });
+    let test = builder.build(&server).await?;
+
+    let call_id = "permissions-prefix";
+    let (event, expected_command) = ActionKind::RunCommand {
+        command: "touch permissions-prefix.txt",
+    }
+    .prepare(
+        &test,
+        &server,
+        call_id,
+        SandboxPermissions::RequireEscalated,
+    )
+    .await?;
+    let expected_command =
+        expected_command.expect("execpolicy amendment scenario should produce a shell command");
+    let expected_execpolicy_amendment = ExecPolicyAmendment::new(vec![
+        "touch".to_string(),
+        "permissions-prefix.txt".to_string(),
+    ]);
+
+    let _ = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-permissions-prefix-1"),
+            event,
+            ev_completed("resp-permissions-prefix-1"),
+        ]),
+    )
+    .await;
+    let follow_up = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-permissions-prefix", "done"),
+            ev_completed("resp-permissions-prefix-2"),
+        ]),
+    )
+    .await;
+
+    submit_turn(&test, "permissions-prefix", approval_policy, sandbox_policy).await?;
+
+    let approval = expect_exec_approval(&test, expected_command.as_str()).await;
+    assert_eq!(
+        approval.proposed_execpolicy_amendment,
+        Some(expected_execpolicy_amendment.clone())
+    );
+    test.codex
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: None,
+            decision: ReviewDecision::ApprovedExecpolicyAmendment {
+                proposed_execpolicy_amendment: expected_execpolicy_amendment,
+            },
+        })
+        .await?;
+    wait_for_completion(&test).await;
+
+    let request = follow_up.single_request();
+    let developer_messages = request.message_input_texts("developer");
+    let permissions = developer_messages
+        .iter()
+        .filter(|text| text.contains("<permissions instructions>"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        permissions.len(),
+        usize::from(include_permissions_instructions)
+    );
+    if include_permissions_instructions && full_approval_override {
+        assert!(permissions[0].contains("Full catalog approval message"));
+    }
+    assert!(
+        developer_messages.iter().all(|text| {
+            !text.contains("Approved command prefix saved:")
+                && !text.contains("Permission rule remembered")
+        }),
+        "saved command rules must not be injected into model context"
+    );
+    let saved = fs::read_to_string(test.home.path().join("rules").join("default.rules"))?;
+    assert!(
+        saved.contains(
+            r#"prefix_rule(pattern=["touch", "permissions-prefix.txt"], decision="allow")"#
+        ),
+        "approval must still persist the exact command prefix"
+    );
+    assert!(test.cwd.path().join("permissions-prefix.txt").is_file());
+
+    Ok(())
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[cfg(unix)]
 async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts() -> Result<()> {
@@ -2710,15 +2858,21 @@ touch {outside_path:?}
 }
 
 #[cfg(unix)]
-#[test_case(Some(ReviewDecision::Approved); "approved")]
-#[test_case(Some(ReviewDecision::denied("rejected by user")); "denied")]
-#[test_case(None; "allow_rule_skips_approval_without_widening")]
+#[test_case(ApprovalsReviewer::User, Some(ReviewDecision::Approved); "approved")]
+#[test_case(ApprovalsReviewer::User, Some(ReviewDecision::denied("rejected by user")); "denied")]
+#[test_case(ApprovalsReviewer::User, None; "allow_rule_skips_approval_without_widening")]
+#[test_case(ApprovalsReviewer::AutoReview, Some(ReviewDecision::Approved); "allow_rule_approved_by_auto_review")]
+#[test_case(ApprovalsReviewer::AutoReview, Some(ReviewDecision::denied("rejected by guardian")); "allow_rule_denied_by_auto_review")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn explicit_escalation_with_denied_reads(decision: Option<ReviewDecision>) -> Result<()> {
+async fn explicit_escalation_with_denied_reads(
+    reviewer: ApprovalsReviewer,
+    decision: Option<ReviewDecision>,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let home = Arc::new(TempDir::new()?);
-    if decision.is_none() {
+    let auto_review = reviewer == ApprovalsReviewer::AutoReview;
+    if decision.is_none() || auto_review {
         let rules = home.path().join("rules");
         fs::create_dir(&rules)?;
         fs::write(
@@ -2732,6 +2886,7 @@ async fn explicit_escalation_with_denied_reads(decision: Option<ReviewDecision>)
     let mut builder = test_codex()
         .with_home(home)
         .with_config(move |config| {
+            config.approvals_reviewer = reviewer;
             config.permissions.approval_policy = Constrained::allow_any(approval_policy);
             config.features.enable(Feature::UnifiedExec).unwrap();
             let mut file_system = PermissionProfile::workspace_write_with(
@@ -2776,27 +2931,45 @@ async fn explicit_escalation_with_denied_reads(decision: Option<ReviewDecision>)
         SandboxPermissions::RequireEscalated,
         /*justification*/ None,
     )?;
-    mount_sse_once(&server, sse(vec![event, ev_completed("run")])).await;
-    let response = mount_sse_once(&server, sse(vec![ev_completed("done")])).await;
+    let mut bodies = vec![sse(vec![event, ev_completed("run")])];
+    if auto_review {
+        let assessment = match &decision {
+            Some(ReviewDecision::Approved) => json!({"outcome": "allow"}),
+            Some(ReviewDecision::Denied { rejection }) => {
+                json!({"outcome": "deny", "rationale": rejection})
+            }
+            other => panic!("unexpected Guardian decision: {other:?}"),
+        };
+        bodies.push(sse(vec![
+            ev_assistant_message("guardian", &assessment.to_string()),
+            ev_completed("guardian"),
+        ]));
+    }
+    bodies.push(sse(vec![ev_completed("done")]));
+    let responses = mount_sse_sequence(&server, bodies).await;
     submit_turn_preserving_active_permission_profile(&test, "run the command", approval_policy)
         .await?;
     let approved = decision == Some(ReviewDecision::Approved);
-    let rejected = decision.is_some() && !approved;
-    if let Some(decision) = decision {
+    if !auto_review && let Some(decision) = &decision {
         let request = expect_exec_approval(&test, command).await;
         assert!(!outside_marker.exists() && !workspace_marker.exists());
         test.codex
             .submit(Op::ExecApproval {
                 id: request.effective_approval_id(),
                 turn_id: None,
-                decision,
+                decision: decision.clone(),
             })
             .await?;
     }
     wait_for_completion_without_approval(&test).await;
-    let result = parse_result(&response.single_request().function_call_output(call_id));
-    if rejected {
-        assert!(result.stdout.contains("rejected by user"), "{result:?}");
+    let requests = responses.requests();
+    let reviews = requests.iter().filter(|request| {
+        request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
+    });
+    assert_eq!(reviews.count(), usize::from(auto_review));
+    let result = parse_result(&requests.last().unwrap().function_call_output(call_id));
+    if let Some(ReviewDecision::Denied { rejection }) = decision {
+        assert!(result.stdout.contains(&rejection), "{result:?}");
         assert!(!workspace_marker.exists());
     } else {
         assert_eq!(result.stdout, "protected\n");

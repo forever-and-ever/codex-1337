@@ -60,8 +60,8 @@ impl TranscriptView {
         key: Option<ActiveCellTranscriptKey>,
         lines: impl FnOnce(u16) -> Option<Vec<HyperlinkLine>>,
     ) -> bool {
-        self.sync_search_live_layout(width, key, |width, _| {
-            lines(width).map(|lines| TextLayout::new(lines, width))
+        self.sync_search_live_layout(width, key, |width, view| {
+            lines(width).map(|lines| TextLayout::for_terminal(lines, width, view.bidi_layout))
         })
     }
 
@@ -78,7 +78,7 @@ impl TranscriptView {
         if key.is_some_and(|key| key.cacheable) && self.search.live_key == next {
             return false;
         }
-        let live = render(width, self).map(Arc::new);
+        let live = render(width, self).map(|layout| Arc::new(layout.with_block_index()));
         let changed = self.search.live.as_ref().map(|layout| layout.text())
             != live.as_ref().map(|layout| layout.text());
         if changed {

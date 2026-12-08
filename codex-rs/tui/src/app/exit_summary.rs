@@ -92,6 +92,16 @@ impl App {
 }
 
 impl AppExitInfo {
+    #[expect(
+        clippy::print_stdout,
+        reason = "The terminal is restored before the CLI prints the exit summary."
+    )]
+    pub fn print_exit_messages(self) {
+        for line in self.format_exit_messages(crate::stdout_supports_color()) {
+            println!("{line}");
+        }
+    }
+
     /// Format the terminal summary for both the CLI and standalone TUI binaries.
     pub fn format_exit_messages(self, color_enabled: bool) -> Vec<String> {
         let color_command = |command: String| {

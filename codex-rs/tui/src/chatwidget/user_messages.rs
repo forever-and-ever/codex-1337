@@ -146,6 +146,8 @@ pub(super) struct ThreadComposerState {
     pub(super) text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) shell_mode: Option<bool>,
+    #[serde(skip)]
+    pub(super) disconnected_command: Option<crate::bottom_pane::DisconnectedCommandState>,
     pub(super) local_images: Vec<LocalImageAttachment>,
     pub(super) remote_image_urls: Vec<String>,
     pub(super) text_elements: Vec<TextElement>,

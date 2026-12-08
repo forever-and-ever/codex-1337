@@ -9,7 +9,7 @@ use crate::WindowsSandboxProxySettingsMode;
 #[cfg(target_os = "linux")]
 use crate::bwrap::WSL1_BWRAP_WARNING;
 use crate::policy_transforms::effective_permission_profile;
-use crate::policy_transforms::should_require_platform_sandbox;
+use crate::policy_transforms::should_require_platform_sandbox_for_convention;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -18,6 +18,7 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::sandbox::SandboxOverride;
 pub use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -195,8 +196,7 @@ pub struct SandboxTransformRequest<'a> {
 }
 
 fn prepare_native_sandbox(
-    exec: &mut SandboxExecRequest,
-    trust_bundle: Option<&AbsolutePathBuf>,
+    exec: &SandboxExecRequest,
 ) -> Result<(AbsolutePathBuf, AbsolutePathBuf), SandboxTransformError> {
     let cwd =
         exec.cwd
@@ -211,13 +211,6 @@ fn prepare_native_sandbox(
             source,
         }
     })?;
-    if let Some(trust_bundle) = trust_bundle {
-        exec.permission_profile = with_managed_mitm_ca_readable_root(
-            std::mem::take(&mut exec.permission_profile),
-            Some(trust_bundle),
-            &policy_cwd,
-        );
-    }
     Ok((cwd, policy_cwd))
 }
 
@@ -321,6 +314,7 @@ pub(super) trait SandboxBackend {
 
 #[derive(Clone, Default)]
 pub struct SandboxManager {
+    executor_path_convention: Option<PathConvention>,
     #[cfg(windows)]
     windows_token_session: Option<WindowsSandboxProxySettingsMode>,
     linux_sandbox_pid_namespace: LinuxSandboxPidNamespace,
@@ -332,6 +326,12 @@ pub struct SandboxManager {
 impl SandboxManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Evaluate the need for sandboxing using the selected executor's path convention.
+    pub fn with_executor_path_convention(mut self, convention: PathConvention) -> Self {
+        self.executor_path_convention = Some(convention);
+        self
     }
 
     /// Creates a manager that applies the narrower runtime profile required by filesystem helpers.
@@ -417,10 +417,12 @@ impl SandboxManager {
             SandboxablePreference::Auto => {
                 let (file_system_policy, network_policy) =
                     permission_profile.to_runtime_permissions();
-                should_require_platform_sandbox(
+                should_require_platform_sandbox_for_convention(
                     &file_system_policy,
                     network_policy,
                     has_managed_network_requirements,
+                    self.executor_path_convention
+                        .unwrap_or(PathConvention::native()),
                 )
             }
         }
@@ -429,7 +431,7 @@ impl SandboxManager {
     /// Prepare filesystem and network enforcement for a command on the execution host.
     pub fn transform(
         &self,
-        request: SandboxTransformRequest<'_>,
+        mut request: SandboxTransformRequest<'_>,
     ) -> Result<WrappedSandboxCommand, SandboxTransformError> {
         let mut runtime_readable_paths = Vec::new();
         if let SandboxExecutables::Executor {
@@ -466,12 +468,10 @@ impl SandboxManager {
                 }
             }
         }
-        let mut command = request.command;
-        let SandboxNetwork {
-            enforce_managed_network,
-            proxy: network,
-            environment_id,
-        } = request.network;
+        let command = &mut request.command;
+        let network = request.network.proxy;
+        let environment_id = request.network.environment_id;
+        let enforce_managed_network = request.network.enforce_managed_network;
         let is_file_system_helper = matches!(self.operation, SandboxOperation::FileSystemHelper);
         if is_file_system_helper
             && (network.is_some() || enforce_managed_network || command.managed_network.is_some())
@@ -481,18 +481,48 @@ impl SandboxManager {
                 "filesystem helpers cannot use managed networking",
             )));
         }
+        // Bind the proxy before resolving HOME and TMPDIR from the child environment.
+        let managed_network = command.managed_network.take();
+        let managed_network = match (managed_network, network) {
+            // A caller-prepared route already includes shell-specific credential handling.
+            (None, Some(proxy)) => {
+                let prepared = proxy
+                    .prepare_for_optional_environment(
+                        std::mem::take(&mut command.env),
+                        environment_id,
+                    )
+                    .map_err(|err| {
+                        SandboxTransformError::EnvironmentNetworkProxy(err.to_string())
+                    })?;
+                command.env = prepared.env;
+                Some(prepared.sandbox_context)
+            }
+            (route, _) => route,
+        };
         let permissions = effective_permission_profile(
             request.permissions,
             command.additional_permissions.as_ref(),
         );
         let policy = PreparedLaunchPolicy::resolve(
             permissions,
-            request.sandbox_policy_cwd,
-            request.workspace_roots,
-            &runtime_readable_paths,
+            &request,
             &self.operation,
+            &runtime_readable_paths,
         )
         .map_err(SandboxTransformError::InvalidPolicy)?;
+        let linux_binding = policy.linux_binding;
+        #[cfg(unix)]
+        let linux_binding = linux_binding.map(|binding| binding.for_policy(&policy.permissions));
+        #[cfg(unix)]
+        if let SandboxSelection::Platform { preference, .. } = &mut request.selection
+            && *preference == SandboxablePreference::Auto
+            && linux_binding
+                .as_ref()
+                .is_some_and(launch::LinuxBinding::needs_encoding)
+        {
+            *preference = SandboxablePreference::Require;
+        }
+        let command = request.command;
         let backend = match request.selection {
             SandboxSelection::Explicit(sandbox) => sandbox,
             SandboxSelection::Platform {
@@ -542,26 +572,11 @@ impl SandboxManager {
         .filter(|path| path.to_str().is_none())
         .map(OsStr::to_owned);
         let inner_arg_count = 1 + command.args.len();
-        let managed_network = match (command.managed_network, network) {
-            // A caller-prepared route already includes shell-specific credential handling.
-            (None, Some(proxy)) => {
-                let prepared = proxy
-                    .prepare_for_optional_environment(command.env, environment_id)
-                    .map_err(|err| {
-                        SandboxTransformError::EnvironmentNetworkProxy(err.to_string())
-                    })?;
-                command.env = prepared.env;
-                Some(prepared.sandbox_context)
-            }
-            (route, _) => route,
-        };
         let wrapped = |request, windows_session| WrappedSandboxCommand {
             request,
             windows_session,
             inner_arg_count,
         };
-        let managed_network = managed_network
-            .filter(|_| enforce_managed_network || backend == SandboxType::MacosSeatbelt);
         let mut argv = Vec::with_capacity(1 + command.args.len());
         argv.push(command.program.to_string_lossy().into_owned());
         argv.extend(command.args);
@@ -582,15 +597,8 @@ impl SandboxManager {
         if backend == SandboxType::None {
             return Ok(wrapped(exec, None));
         }
-        let managed_mitm_ca_trust_bundle_path = match request.executables {
-            SandboxExecutables::Executor { .. } => None,
-            SandboxExecutables::Launcher(_) => network
-                .and_then(NetworkProxy::managed_mitm_ca_trust_bundle_path)
-                .filter(|path| {
-                    path.to_str()
-                        .is_some_and(codex_network_proxy::is_managed_mitm_ca_trust_bundle_path)
-                }),
-        };
+        let managed_network = managed_network
+            .filter(|_| enforce_managed_network || backend == SandboxType::MacosSeatbelt);
         #[cfg(windows)]
         let mut session = None;
         #[cfg(not(windows))]
@@ -602,6 +610,7 @@ impl SandboxManager {
                 sandbox_exe,
                 use_legacy_landlock: request.use_legacy_landlock,
                 route: enforce_managed_network.then(|| managed_network.unwrap_or_default()),
+                binding: linux_binding,
             },
             #[cfg(target_os = "macos")]
             SandboxType::MacosSeatbelt => &mut crate::seatbelt::Seatbelt {
@@ -630,7 +639,7 @@ impl SandboxManager {
             }
             #[cfg(not(windows))]
             SandboxType::WindowsRestrictedToken => {
-                prepare_native_sandbox(&mut exec, managed_mitm_ca_trust_bundle_path.as_ref())?;
+                prepare_native_sandbox(&exec)?;
                 if is_file_system_helper {
                     return Err(SandboxTransformError::SandboxUnavailable);
                 }
@@ -648,8 +657,7 @@ impl SandboxManager {
                 session: &mut session,
             },
         };
-        let (cwd, policy_cwd) =
-            prepare_native_sandbox(&mut exec, managed_mitm_ca_trust_bundle_path.as_ref())?;
+        let (cwd, policy_cwd) = prepare_native_sandbox(&exec)?;
         platform.prepare(&mut exec, &cwd, &policy_cwd)?;
         Ok(wrapped(exec, session))
     }

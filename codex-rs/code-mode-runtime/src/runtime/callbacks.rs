@@ -105,14 +105,25 @@ pub(super) fn text_callback(
     };
     // TELOS(recoverable-output): preserve section groups and emission caps until Core budgets them.
     let max_tokens = options.max_tokens;
-    let mut sections =
+    let can_omit_fallback = matches!(
+        options.metadata,
+        codex_protocol::ExecutionOutputMetadata::Hidden
+    ) && super::mcp_result::can_omit_fallback(scope, value);
+    let (mut sections, terse) =
         match super::native_result::serialize_text_sections(scope, value, options.metadata) {
-            Ok((sections, _)) => sections,
+            Ok(serialized) => serialized,
             Err(error_text) => {
                 throw_type_error(scope, &error_text);
                 return;
             }
         };
+    if can_omit_fallback
+        && !terse
+        && let [text] = sections.as_mut_slice()
+        && let Some(reduced) = super::mcp_result::without_fallback(text)
+    {
+        *text = reduced;
+    }
     if let Some(state) = scope.get_slot::<RuntimeState>()
         && state.exit_requested.is_none()
     {

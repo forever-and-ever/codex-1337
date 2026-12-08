@@ -263,7 +263,7 @@ fn optional_bool_tag(value: Option<bool>) -> &'static str {
     }
 }
 
-fn bool_tag(value: bool) -> &'static str {
+pub(super) fn bool_tag(value: bool) -> &'static str {
     if value { "true" } else { "false" }
 }
 
@@ -287,7 +287,7 @@ fn user_authorization_tag(user_authorization: Option<GuardianUserAuthorization>)
     }
 }
 
-fn outcome_tag(outcome: Option<GuardianAssessmentOutcome>) -> &'static str {
+pub(super) fn outcome_tag(outcome: Option<GuardianAssessmentOutcome>) -> &'static str {
     match outcome {
         Some(GuardianAssessmentOutcome::Allow) => "allow",
         Some(GuardianAssessmentOutcome::Deny) => "deny",

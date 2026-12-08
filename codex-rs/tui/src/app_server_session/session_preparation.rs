@@ -35,6 +35,7 @@ use super::started_thread_from_start_response;
 use super::thread_resume_params_from_config;
 use super::thread_session_state_from_thread_response;
 use super::thread_start_params_from_config;
+use super::typed_requests::SessionRpc;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadTurnsListParams;
 use codex_app_server_protocol::ThreadTurnsListResponse;
@@ -437,7 +438,7 @@ impl ViewPreparation {
                 observations.history = HistoryPaginationUpdate::Summary(thread_id);
                 history_notice = Some("Showing up to 100 recent prompts and final replies. Intermediate messages and tool activity are unavailable.");
             }
-        let session = thread_session_state_from_thread_response(
+        let mut session = thread_session_state_from_thread_response(
             &thread.id,
             super::thread_is_subagent(&thread),
             thread.environments.as_deref(),
@@ -451,6 +452,7 @@ impl ViewPreparation {
             AskForApproval::from(config.permissions.approval_policy.value()),
             config.approvals_reviewer,
             config.permissions.permission_profile().clone(),
+            /*sandbox*/ None,
             config.permissions.active_permission_profile(),
             decode_thread_cwd(
                 &thread.cwd,
@@ -467,6 +469,8 @@ impl ViewPreparation {
         )
         .await
         .map_err(color_eyre::eyre::Report::msg)?;
+        session.read_only_history = true;
+        session.thread_settings_confirmed = false;
         Ok((
             AppServerStartedThread {
                 can_accept_text_input: false,
@@ -497,9 +501,9 @@ pub(crate) struct ResumePreparation {
     mode: ThreadParamsMode,
     history_support: ThreadHistorySupport,
     known_legacy: bool,
-    task_tools_available: bool,
     anchored: bool,
     metadata: Option<ThreadMetadata>,
+    confirm_preset: bool,
 }
 
 pub(crate) enum SubscriptionCustody {
@@ -625,9 +629,9 @@ impl AppServerSession {
                 .history_pagination
                 .get(&thread_id)
                 .is_some_and(|state| state.history_mode == ThreadHistoryMode::Legacy),
-            task_tools_available: self.task_tools_available(thread_id),
             anchored: self.attachment_subscribed.is_some(),
             metadata: None,
+            confirm_preset: permission_overrides.confirm_preset,
         }
     }
     pub(crate) fn accepts_session_observations(&self, observations: &SessionObservations) -> bool {
@@ -679,9 +683,9 @@ impl ResumePreparation {
             mode,
             history_support,
             known_legacy,
-            task_tools_available,
             anchored,
             metadata,
+            confirm_preset,
         } = self;
         let mut observations = SessionObservations {
             backend_id,
@@ -713,6 +717,28 @@ impl ResumePreparation {
             history::preparation::read_thread_with_receipt(policy, &handle, thread_id, false).await.ok()
         };
         if let Some((_, receipt)) = &metadata { observations.receipt = Some((thread_id, receipt.clone())); }
+        if confirm_preset && metadata.as_ref().is_none_or(|(thread, _)| {
+            thread.status != codex_app_server_protocol::ThreadStatus::NotLoaded
+        }) {
+            color_eyre::eyre::ensure!(
+                !config.managed_network_requirements_enabled(),
+                "Cannot verify managed network restrictions for --approve-for-me. Unload the conversation and retry."
+            );
+            // Compare with the app server's canonical reconstruction for
+            // thread/settings/update, not with an old legacy sandbox runtime.
+            // In particular the server preserves symbolic metadata protections
+            // even when the protected directories do not yet exist.
+            let cwd = config.cwd.as_path();
+            let profile = config.permissions.effective_permission_profile();
+            let sandbox = profile.to_legacy_sandbox_policy(cwd)?;
+            let rebuilt = codex_protocol::permissions::FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
+                &sandbox, cwd,
+            );
+            color_eyre::eyre::ensure!(
+                profile.file_system_sandbox_policy().is_semantically_equivalent_to(&rebuilt, cwd),
+                "Cannot verify sandbox restrictions for --approve-for-me."
+            );
+        }
         let known_legacy_history = cached_legacy && (!embedded || (rollout_maintenance_guard.is_some() && metadata.as_ref().is_some_and(|(thread, _)| thread.history_mode == ThreadHistoryMode::Legacy)));
         params.exclude_turns = paginated && !known_legacy_history;
         if params.exclude_turns {
@@ -751,6 +777,38 @@ impl ResumePreparation {
         };
         custody = SubscriptionCustody::Subscribed(thread_id);
         observations.subscribed = true;
+        if confirm_preset {
+            color_eyre::eyre::ensure!(
+                response.thread.id == thread_id.to_string(),
+                "The server returned a different conversation for --approve-for-me."
+            );
+        }
+        if confirm_preset
+            && let Some(settings) = crate::resume_permissions::initial_resume_update(&config, &response)?
+        {
+            color_eyre::eyre::ensure!(
+                handle.thread_settings_update(
+                    RequestId::String(format!("tui-resume-permissions-{}", Uuid::new_v4())),
+                    settings,
+                ).await?,
+                "The server cannot apply --approve-for-me to this conversation."
+            );
+            response = request(policy, &handle, ClientRequest::ThreadResume {
+                request_id: RequestId::String(format!("tui-confirm-permissions-{}", Uuid::new_v4())),
+                params: ThreadResumeParams {
+                    thread_id: thread_id.to_string(),
+                    exclude_turns: paginated
+                        && !known_legacy_history
+                        && observations.history_support == ThreadHistorySupport::Paginated,
+                    ..Default::default()
+                },
+            }).await?;
+            color_eyre::eyre::ensure!(
+                response.thread.id == thread_id.to_string()
+                    && crate::resume_permissions::initial_resume_update(&config, &response)?.is_none(),
+                "The server did not confirm the requested permissions for --approve-for-me."
+            );
+        }
         let (history, update) = history::preparation::prepare_anchored_thread_history(policy, &handle,
                 &mut response.thread,
                 response.turns_backwards_cursor.clone(),
@@ -785,9 +843,7 @@ impl ResumePreparation {
         .await?;
         started.history_notice = history_notice;
         started.session.fork_parent_title = fork_parent_title;
-        if task_tools_available {
-            started.task_tools_available = true;
-        }
+        started.task_tools_available = handle.supports_thread_coordination();
         Ok(started)
         }).await;
         PreparedSession {

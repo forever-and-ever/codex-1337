@@ -15,7 +15,6 @@ use codex_api::AuthProvider;
 use codex_config::types::ApprovalsReviewer;
 use codex_core::CodexThreadSettingsOverrides;
 use codex_core::EnvironmentConfig;
-use codex_core::EnvironmentNetworkPolicy;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -26,6 +25,7 @@ use codex_core::config::Constrained;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_exec_server::CopyOptions;
 use codex_exec_server::CreateDirectoryOptions;
+use codex_exec_server::EnvironmentObservedStatus;
 use codex_exec_server::EnvironmentReadyInfo;
 use codex_exec_server::ExecServerError;
 use codex_exec_server::ExecServerRuntimeOptions;
@@ -51,6 +51,7 @@ use codex_history::RolloutItem;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_network_proxy::NetworkProxyConfig;
+use codex_network_proxy::environment_policy_from_config;
 use codex_protocol::approvals::GuardianAssessmentStatus;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -153,6 +154,7 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::accept_async;
@@ -644,6 +646,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: Vec::new(),
@@ -1595,6 +1598,7 @@ fn tool_names(body: &Value) -> Vec<String> {
 #[derive(Default)]
 struct FailingNoiseConnectProvider {
     calls: AtomicUsize,
+    called: Notify,
 }
 
 impl NoiseRendezvousConnectProvider for FailingNoiseConnectProvider {
@@ -1603,6 +1607,7 @@ impl NoiseRendezvousConnectProvider for FailingNoiseConnectProvider {
         _: NoiseChannelPublicKey,
     ) -> BoxFuture<'_, std::result::Result<NoiseRendezvousConnectBundle, ExecServerError>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        self.called.notify_one();
         Box::pin(async {
             Err(ExecServerError::Protocol(
                 "test Noise connection failed".to_string(),
@@ -1688,6 +1693,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
         for config in [
             EnvironmentConfigState::Pending,
             EnvironmentConfigState::Ready(EnvironmentConfig {
+                plugins: Default::default(),
                 environment_hooks: Default::default(),
                 allow_login_shell: false,
                 workspace_roots: selection.workspace_roots.clone(),
@@ -1740,6 +1746,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: vec![root("startup-root"), root("second-root")],
@@ -1767,6 +1774,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                             use_legacy_landlock: test.config.features.use_legacy_landlock(),
                             exec_policy: None,
+                            plugins: Default::default(),
                             mcp_policy: None,
                             network_policy: None,
                             selected_capability_roots: vec![root("first-root")],
@@ -1820,6 +1828,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                         test.config.cwd.clone(),
                         vec![TurnEnvironmentRequest {
                             config: EnvironmentConfigState::Ready(EnvironmentConfig {
+                                plugins: Default::default(),
                                 environment_hooks: Default::default(),
                                 allow_login_shell: false,
                                 workspace_roots: selection.workspace_roots.clone(),
@@ -1894,8 +1903,9 @@ async fn owner_network_policy_rejects_unsupported_environment_authority() -> Res
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
-        network_policy: Some(EnvironmentNetworkPolicy::from_config(
+        network_policy: Some(environment_policy_from_config(
             &NetworkProxyConfig::default(),
             /*managed_allowed_domains_only*/ true,
         )),
@@ -1988,6 +1998,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
             },
         };
         let owner_config = |id: &str, allow_login_shell: bool| EnvironmentConfig {
+            plugins: Default::default(),
             environment_hooks: Default::default(),
             allow_login_shell,
             workspace_roots: vec![selection.cwd.clone(), owner_workspace_root.clone()],
@@ -2434,6 +2445,7 @@ async fn future_pending_environment_can_finish_without_retargeting_the_active_tu
             ..active.clone()
         };
         let owner_config = |selection: &TurnEnvironmentSelection, id: &str| EnvironmentConfig {
+            plugins: Default::default(),
             environment_hooks: Default::default(),
             allow_login_shell: test.config.permissions.allow_login_shell,
             workspace_roots: selection.workspace_roots.clone(),
@@ -3001,7 +3013,7 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
         let test = expect_startup(builder.build(&server)).await;
         let environment_manager = test.thread_manager.environment_manager();
         let provider = Arc::new(FailingNoiseConnectProvider::default());
-        environment_manager.materialize_pending_noise_environment(
+        let environment = environment_manager.materialize_pending_noise_environment(
             REMOTE_ENVIRONMENT_ID.to_string(),
             provider.clone(),
         )?;
@@ -3027,7 +3039,11 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
             )
             .await?;
         wait_for_response_request_count(&response_mock, /*expected_count*/ 1).await;
-        assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
+        provider.called.notified().await;
+        assert_eq!(
+            environment.status().await,
+            EnvironmentObservedStatus::Pending
+        );
 
         let requests = response_mock.requests();
         assert_eq!(requests.len(), 1);
@@ -3160,6 +3176,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             cwd: PathUri::from_abs_path(&test.config.cwd),
             workspace_roots: vec![PathUri::from_abs_path(&test.config.cwd)],
             config: EnvironmentConfigState::Ready(EnvironmentConfig {
+                plugins: Default::default(),
                 environment_hooks: Default::default(),
                 allow_login_shell: test.config.permissions.allow_login_shell,
                 workspace_roots: vec![PathUri::from_abs_path(&test.config.cwd)],

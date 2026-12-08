@@ -53,7 +53,6 @@ impl ChatWidget {
                 .is_some_and(|message| message.item_id == item_id)
                 || self.transcript.streaming_plan_item.as_deref() == Some(item_id))
         {
-            self.transcript.last_status_copy_targets = None;
             self.transcript.last_agent_markdown = Some(markdown.markdown);
             self.transcript.last_agent_source = Some(markdown.source);
             self.transcript.saw_copy_source_this_turn = true;

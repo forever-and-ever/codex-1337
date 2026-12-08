@@ -3,19 +3,13 @@
 use super::App;
 use super::ClientRequest;
 use super::OperationReceipt;
-use super::PathBuf;
-use super::PendingSubmission;
 use super::Result;
-use super::ServerOperation;
 use super::SubmissionFailure;
-use super::SubmissionRequest;
 use super::ThreadId;
 use super::TypedRequestError;
 use super::Uuid;
-use super::realtime_settings;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol as api;
-use codex_protocol::protocol::RealtimeVoice;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct RealtimeIdentity {
@@ -25,12 +19,6 @@ pub(in crate::app) struct RealtimeIdentity {
 
 #[derive(Clone)]
 pub(in crate::app) enum RealtimeOperation {
-    Prepare {
-        identity: RealtimeIdentity,
-        offer_sdp: String,
-        model: Option<String>,
-        cwd: PathBuf,
-    },
     Start {
         identity: RealtimeIdentity,
         params: Box<api::ThreadRealtimeStartParams>,
@@ -45,19 +33,12 @@ pub(in crate::app) enum RealtimeOperation {
 impl RealtimeOperation {
     pub(super) fn identity(&self) -> RealtimeIdentity {
         match self {
-            Self::Prepare { identity, .. }
-            | Self::Start { identity, .. }
-            | Self::Speech { identity, .. } => *identity,
+            Self::Start { identity, .. } | Self::Speech { identity, .. } => *identity,
         }
-    }
-
-    pub(super) fn is_preparation(&self) -> bool {
-        matches!(self, Self::Prepare { .. })
     }
 
     pub(super) fn label(&self) -> &'static str {
         match self {
-            Self::Prepare { .. } => "Preparing voice mode",
             Self::Start { .. } => "Starting voice mode",
             Self::Speech { .. } => "Delivering voice response",
         }
@@ -72,32 +53,6 @@ pub(super) async fn send(
 ) -> Result<OperationReceipt, TypedRequestError> {
     let request_id = api::RequestId::String(format!("tui-operation-{id}"));
     match operation {
-        RealtimeOperation::Prepare { cwd, .. } => {
-            let result = async {
-                let response: api::ThreadRealtimeListVoicesResponse = handle
-                    .request_typed(ClientRequest::ThreadRealtimeListVoices {
-                        request_id,
-                        params: api::ThreadRealtimeListVoicesParams {},
-                    })
-                    .await?;
-                let config =
-                    crate::config_update::read_effective_config_if_supported(handle, &cwd).await?;
-                config
-                    .as_ref()
-                    .map(|config| {
-                        realtime_settings::configured_voice(
-                            &config.config,
-                            response.voices.default_v1,
-                        )
-                    })
-                    .transpose()
-                    .map(Option::flatten)
-            }
-            .await;
-            Ok(OperationReceipt::RealtimePrepared(result.map_err(
-                |error: color_eyre::eyre::Report| error.to_string(),
-            )))
-        }
         RealtimeOperation::Start { params, .. } => {
             let _: api::ThreadRealtimeStartResponse = handle
                 .request_typed(ClientRequest::ThreadRealtimeStart {
@@ -122,11 +77,10 @@ pub(super) async fn send(
     }
 }
 
-fn start_params(
+pub(in crate::app) fn start_params(
     thread_id: ThreadId,
     offer_sdp: String,
     model: Option<String>,
-    voice: Option<RealtimeVoice>,
 ) -> api::ThreadRealtimeStartParams {
     api::ThreadRealtimeStartParams {
         thread_id: thread_id.to_string(),
@@ -148,7 +102,6 @@ fn start_params(
         realtime_session_id: None,
         transport: Some(api::ThreadRealtimeStartTransport::Webrtc { sdp: offer_sdp }),
         version: Some(codex_protocol::protocol::RealtimeConversationVersion::V3),
-        voice,
         voice_session_id: None,
     }
 }
@@ -164,12 +117,11 @@ impl App {
         };
         let identity = operation.identity();
         match operation {
-            RealtimeOperation::Prepare { .. } | RealtimeOperation::Start { .. } => widget
-                .is_starting_realtime_attempt(
-                    thread_id,
-                    identity.attempt_id,
-                    identity.input_generation,
-                ),
+            RealtimeOperation::Start { .. } => widget.is_starting_realtime_attempt(
+                thread_id,
+                identity.attempt_id,
+                identity.input_generation,
+            ),
             RealtimeOperation::Speech { delivery_id, .. } => {
                 widget.has_pending_realtime_speech(*delivery_id)
                     && widget.is_current_realtime_attempt(
@@ -193,64 +145,12 @@ impl App {
             RealtimeOperation::Speech { delivery_id, .. } => {
                 widget.restore_undelivered_realtime_speech(*delivery_id);
             }
-            RealtimeOperation::Prepare { identity, .. }
-            | RealtimeOperation::Start { identity, .. } => {
+            RealtimeOperation::Start { identity, .. } => {
                 widget.reject_unsent_realtime_start(
                     thread_id,
                     identity.attempt_id,
                     "Voice preparation canceled before signaling was sent.".into(),
                 );
-            }
-        }
-    }
-
-    pub(super) fn continue_realtime_preparation(
-        &mut self,
-        thread_id: ThreadId,
-        active: &mut PendingSubmission,
-        result: Result<Option<RealtimeVoice>, String>,
-    ) -> bool {
-        let SubmissionRequest::Operation(operation) = &mut active.request else {
-            return false;
-        };
-        let ServerOperation::Realtime(realtime) = &mut **operation else {
-            return false;
-        };
-        if !self.realtime_operation_is_current(thread_id, realtime) {
-            self.cancel_unsent_realtime_operation(thread_id, realtime);
-            return false;
-        }
-        let RealtimeOperation::Prepare {
-            identity,
-            offer_sdp,
-            model,
-            ..
-        } = realtime
-        else {
-            return false;
-        };
-        match result {
-            Ok(voice) => {
-                *realtime = RealtimeOperation::Start {
-                    identity: *identity,
-                    params: Box::new(start_params(
-                        thread_id,
-                        offer_sdp.clone(),
-                        model.clone(),
-                        voice,
-                    )),
-                };
-                true
-            }
-            Err(error) => {
-                if let Some(widget) = self.voice_widget_for_thread(thread_id) {
-                    widget.reject_unsent_realtime_start(
-                        thread_id,
-                        identity.attempt_id,
-                        format!("Voice conversation failed: {error}"),
-                    );
-                }
-                false
             }
         }
     }
@@ -276,7 +176,7 @@ impl App {
                 operation.label()
             ),
         };
-        if !operation.is_preparation() && !matches!(failure, SubmissionFailure::Rejected(_)) {
+        if !matches!(failure, SubmissionFailure::Rejected(_)) {
             message.push_str(" Close and reopen this TUI to resynchronize voice status; the earlier request may still complete. A stop acknowledgement cannot settle the earlier unknown signal.");
         }
         match operation {
@@ -294,9 +194,6 @@ impl App {
                 } else {
                     widget.add_error_message(message);
                 }
-            }
-            RealtimeOperation::Prepare { identity, .. } => {
-                widget.reject_unsent_realtime_start(thread_id, identity.attempt_id, message);
             }
             RealtimeOperation::Start { identity, .. }
                 if matches!(failure, SubmissionFailure::Rejected(_)) =>

@@ -217,14 +217,20 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         .await?;
 
     let mut parent_gates = parent_gates.into_iter();
-    let mut classifier_gates = classifier_gates.into_iter();
-    parent_gates.next().unwrap().send(()).unwrap();
+    let mut release_parent = || {
+        parent_gates
+            .next()
+            .expect("next parent gate")
+            .send(())
+            .expect("release parent response");
+    };
+    release_parent();
     timeout(Duration::from_secs(30), async {
         classifier_server.wait_for_request_count(/*count*/ 1).await;
         parent_server.wait_for_request_count(/*count*/ 2).await;
     })
     .await?;
-    parent_gates.next().unwrap().send(()).unwrap();
+    release_parent();
     timeout(Duration::from_secs(30), async {
         classifier_server.wait_for_request_count(/*count*/ 2).await;
         parent_server.wait_for_request_count(/*count*/ 3).await;
@@ -233,12 +239,14 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
 
     // Publishing call 1 after call 2 starts must not claim coverage through call 2.
     // At call 3 it is two calls behind, exceeding the configured lag of one.
-    let first_score = classifier_gates.next().unwrap();
-    let _held_intervening_score = classifier_gates.next().unwrap();
-    let current_score = classifier_gates.next().unwrap();
-    let _held_final_score = classifier_gates.next().unwrap();
+    let [
+        first_score,
+        _held_intervening_score,
+        current_score,
+        _held_final_score,
+    ]: [_; 4] = classifier_gates.try_into().expect("four classifier gates");
     let publish_score = async |call_id: &str, release_score: oneshot::Sender<()>| -> Result<()> {
-        release_score.send(()).unwrap();
+        release_score.send(()).expect("release classifier response");
         // Persisted rollout scores are emitted only after publication. Observe that
         // public result instead of reading or modifying the private score state.
         timeout(Duration::from_secs(30), async {
@@ -256,7 +264,7 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         Ok(())
     };
     publish_score("before-publication", first_score).await?;
-    parent_gates.next().unwrap().send(()).unwrap();
+    release_parent();
     timeout(Duration::from_secs(30), async {
         classifier_server.wait_for_request_count(/*count*/ 3).await;
         parent_server.wait_for_request_count(/*count*/ 4).await;
@@ -265,7 +273,7 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
 
     // Call 3's result is now fresh enough for call 4, whose own score is still held.
     publish_score("stale-publication", current_score).await?;
-    parent_gates.next().unwrap().send(()).unwrap();
+    release_parent();
 
     let mut review_reasons = Vec::new();
     loop {
@@ -280,13 +288,6 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
             _ => {}
         }
     }
-    assert_eq!(
-        review_reasons,
-        vec![
-            Some(GuardianReviewReason::MissingScore),
-            Some(GuardianReviewReason::StaleScore)
-        ],
-    );
     let request = final_response.single_request();
     for (call_id, network) in [
         ("before-publication", None),
@@ -315,6 +316,13 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         );
     }
 
+    assert_eq!(
+        review_reasons,
+        vec![
+            Some(GuardianReviewReason::MissingScore),
+            Some(GuardianReviewReason::StaleScore)
+        ],
+    );
     test.codex.shutdown_and_wait().await?;
     parent_server.shutdown().await;
     classifier_server.shutdown().await;

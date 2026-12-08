@@ -675,7 +675,7 @@ async fn automatic_admission_rechecks_plan_mode_without_committing_sparse_settin
     // rejection and its positive control inspect MCP's dirty state.
     let _mcp_refresh = session
         .mcp_refresh
-        .acquire()
+        .acquire("test")
         .await
         .expect("acquire MCP refresh gate");
     session.mcp_refresh.take_pending();
@@ -796,7 +796,6 @@ async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind
             misalignment: None,
             message: expected_message,
             codex_error_info: Some(CodexErrorInfo::BadRequest),
-            rejected_audio_file_ids: Vec::new(),
         }]
     );
     assert_eq!(session.thread_settings_snapshot().await, desired_settings);
@@ -984,9 +983,7 @@ async fn mailbox_wake_revalidates_reservation_and_captures_current_settings(
         configuration.step_settings.collaboration_mode.mode,
         selected_mode
     );
-    session
-        .clear_reserved_idle_turn(&reservation.turn_state)
-        .await;
+    session.clear_taskless_turn(&reservation.turn_state).await;
     assert!(
         session
             .pending_work_turn_configuration(&reservation.turn_state)
@@ -1009,9 +1006,7 @@ async fn mailbox_wake_revalidates_reservation_and_captures_current_settings(
             .await
             .is_some()
     );
-    session
-        .clear_reserved_idle_turn(&replacement.turn_state)
-        .await;
+    session.clear_taskless_turn(&replacement.turn_state).await;
     assert!(session.active_turn.lock().await.is_none());
     assert_eq!(
         session.input_queue.drain_mailbox_input_items().await.0,

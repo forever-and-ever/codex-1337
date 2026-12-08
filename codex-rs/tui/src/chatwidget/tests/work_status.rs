@@ -105,7 +105,10 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
                 .expect("composer cursor");
             let status_height = super::super::work_status::WorkStatusView {
                 goal,
-                reasoning: chat.reasoning_header.as_deref(),
+                reasoning: chat
+                    .reasoning_header
+                    .as_ref()
+                    .map(|header| header.text.as_str()),
             }
             .desired_height(width);
             assert!(cursor_y < height - status_height);
@@ -181,13 +184,13 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
     if let ServerNotification::ThreadWorkStatusUpdated(update) = &mut cleared {
         update.status.activity.clear();
     }
-    chat.set_status_header("Reconnecting…".into());
+    chat.set_status_header("Reconnecting…".to_string());
     chat.handle_server_notification(cleared, /*replay_kind*/ None);
     assert_eq!(
         chat.bottom_pane.status_widget().unwrap().header(),
         "Reconnecting…",
     );
-    chat.set_status_header("Working".into());
+    chat.set_status_header("Working".to_string());
     assert_eq!(
         chat.bottom_pane.status_widget().unwrap().header(),
         "Working"
@@ -199,18 +202,18 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
     let elapsed = chat.bottom_pane.status_elapsed().unwrap();
     let mut legacy = status;
     legacy.activity = format!("{}👩‍🔬 extra", "x".repeat(48));
-    chat.set_status_header("Reconnecting…".into());
+    chat.set_status_header("Reconnecting…".to_string());
     chat.on_work_status_updated(legacy);
     assert_eq!(
         chat.bottom_pane.status_widget().unwrap().header(),
         "Reconnecting…"
     );
-    chat.set_status_header("Working".into());
+    chat.set_status_header("Working".to_string());
     let expected = format!("{}…", "x".repeat(48));
     assert_eq!(chat.bottom_pane.status_widget().unwrap().header(), expected);
     chat.bottom_pane.hide_status_indicator();
     chat.bottom_pane.ensure_status_indicator();
-    chat.set_status_header("Working".into());
+    chat.set_status_header("Working".to_string());
     assert_eq!(chat.bottom_pane.status_widget().unwrap().header(), expected);
     assert!(chat.bottom_pane.status_elapsed().unwrap() >= elapsed);
     chat.clear_work_status();

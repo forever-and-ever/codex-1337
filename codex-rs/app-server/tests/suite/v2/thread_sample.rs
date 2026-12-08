@@ -33,9 +33,6 @@ use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ReasoningEffort;
-use core_test_support::context_snapshot;
-use core_test_support::context_snapshot::ContextSnapshotOptions;
-use core_test_support::context_snapshot::SnapshotEntry;
 use core_test_support::responses;
 use core_test_support::skip_if_host_windows;
 use core_test_support::skip_if_remote;
@@ -456,16 +453,6 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
     }
     let requests = mock.requests();
     assert_eq!(requests.len(), sample_index + 3);
-    if history_mode == ThreadHistoryMode::Legacy && parent_status == TurnStatus::Completed {
-        insta::assert_snapshot!(
-            "sample_inherits_parent_context",
-            context_snapshot::format_request_history_snapshot(
-                "A parent uses high effort with custom instructions, client tools, permission tools, and priority service. A medium-effort sample, prediction fork, and subsequent parent turn preserve the same request context and high request-effort baseline.",
-                &requests,
-                &ContextSnapshotOptions::default().include_request_settings(),
-            )
-        );
-    }
     if compact_parent {
         assert_eq!(
             requests[sample_index].inputs_of_type("compaction")[0]["encrypted_content"],
@@ -474,6 +461,25 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
     }
     let prediction = &requests[sample_index];
     let sample_input = prediction.input();
+    if history_mode == ThreadHistoryMode::Legacy && parent_status == TurnStatus::Completed {
+        // The cached request baseline stays high while the input applies the local effort update.
+        assert_eq!(requests[0].body_json()["reasoning"]["effort"], "high");
+        assert_eq!(prediction.body_json()["reasoning"]["effort"], "high");
+        assert_eq!(
+            prediction
+                .inputs_of_type("configuration_update")
+                .last()
+                .expect("sample effort update")["reasoning"]["effort"],
+            "medium"
+        );
+        for instruction in [
+            "Retain these base instructions.",
+            "Retain this system policy context.",
+            "Keep the parent's planning instructions.",
+        ] {
+            assert!(prediction.body_contains_text(instruction));
+        }
+    }
     assert_eq!(marker_count(&sample_input, "<thread_snapshot>"), 0);
     assert_eq!(
         marker_count(&sample_input, "<turn_aborted>"),
@@ -538,23 +544,27 @@ fn assert_open_sample_input(input: &[Value]) {
         (1, 0),
         "expected one snapshot note and no interruption marker"
     );
-    let [.., note, prompt] = input else {
-        panic!("expected the snapshot note immediately before the sample prompt");
-    };
-    assert_eq!(note["role"], "developer");
-    let content = note["content"].as_array().expect("developer content");
-    assert_eq!(
-        content.last().expect("snapshot note")["text"],
-        concat!(
-            "<thread_snapshot>\n",
-            "This snapshot is a copy of the source thread’s history taken while its turn was still running. ",
-            "Making the copy did not stop the source turn. ",
-            "A tool call that was pending at capture may appear as \"aborted\" in this copy.\n",
-            "</thread_snapshot>"
-        )
+    let prompt_index = input
+        .iter()
+        .rposition(|item| item["role"] == "user")
+        .expect("sample user prompt");
+    assert_eq!(input[prompt_index]["content"][0]["text"], "Predict");
+    let note = concat!(
+        "<thread_snapshot>\n",
+        "This snapshot is a copy of the source thread’s history taken while its turn was still running. ",
+        "Making the copy did not stop the source turn. ",
+        "A tool call that was pending at capture may appear as \"aborted\" in this copy.\n",
+        "</thread_snapshot>"
     );
-    assert_eq!(prompt["role"], "user");
-    assert_eq!(prompt["content"][0]["text"], "Predict");
+    assert!(
+        input[..prompt_index].iter().any(|item| {
+            item["role"] == "developer"
+                && item["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|part| part["text"] == note))
+        }),
+        "the developer snapshot note must come before the sample user prompt"
+    );
 }
 
 #[test_case(ThreadHistoryMode::Legacy, false; "legacy")]
@@ -677,26 +687,7 @@ async fn sample_in_progress_turn_uses_captured_history(
         .iter()
         .map(|request| serde_json::from_slice::<Value>(request))
         .collect::<serde_json::Result<Vec<_>>>()?;
-    if compact_mid_turn {
-        let [initial, compaction, continuation, sample, follow_up] = requests.as_slice() else {
-            anyhow::bail!("expected five model requests, got {}", requests.len());
-        };
-        let entries = [
-            SnapshotEntry::body(initial).labeled("Parent starts"),
-            SnapshotEntry::body(compaction).labeled("Parent compacts"),
-            SnapshotEntry::body(continuation).labeled("Parent requests a tool"),
-            SnapshotEntry::body(sample).labeled("Child samples the open turn"),
-            SnapshotEntry::body(follow_up).labeled("Parent receives the tool result"),
-        ];
-        insta::assert_snapshot!(
-            "sample_compacted_parent_with_pending_tool_call",
-            context_snapshot::format_context_snapshot(
-                "A child samples a compacted parent while a tool call is pending. The parent then receives the real tool result.",
-                &entries,
-                &ContextSnapshotOptions::default().rewrite_known_segments(),
-            )
-        );
-    }
+    assert_eq!(requests.len(), if compact_mid_turn { 5 } else { 3 });
     let child = &requests[child_request_index];
     let follow_up = &requests[child_request_index + 1];
     let child_input = child["input"].as_array().expect("sample input");

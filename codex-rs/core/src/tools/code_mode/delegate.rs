@@ -7,6 +7,7 @@ use crate::tools::context::ToolCallOrigin;
 use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::NotificationFuture;
 use codex_code_mode::ToolInvocationFuture;
 use codex_history::CodexHarnessMetadata;
@@ -14,8 +15,8 @@ use codex_history::ResponseItemEnvelope;
 use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseItem;
+use codex_tool_call_id::ToolCallId;
 use codex_utils_output_truncation::with_serialization_allowance;
-use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -201,7 +202,7 @@ impl CodeModeDispatchBroker {
                             ExecutedToolCalls::is_enabled(&step_context.turn.config.features);
                         let host = Arc::clone(&host);
                         let child = scope
-                            .member(dispatch_trace.call_id.clone(), &step_context.turn)
+                            .member(dispatch_trace.call_id.to_string(), &step_context.turn)
                             .await;
                         let dispatch_gates = Arc::clone(&dispatch_gates);
                         let span = dispatch_trace.span.clone();
@@ -330,7 +331,7 @@ impl CodeModeSessionDelegate for CodeModeCellDelegate {
     ) -> ToolInvocationFuture<'a> {
         let member = self.fence.member();
         Box::pin(async move {
-            let call_id = format!("{PUBLIC_TOOL_NAME}-{}", uuid::Uuid::new_v4());
+            let call_id = ToolCallId::from(format!("{PUBLIC_TOOL_NAME}-{}", uuid::Uuid::new_v4()));
             call_trace::received(
                 self.broker.thread_id,
                 &invocation.tool_name,
@@ -474,7 +475,7 @@ enum DispatchMessage {
         step_context: Weak<StepContext>,
         dispatch_trace: Box<NestedToolDispatchTrace>,
         cancellation_token: CancellationToken,
-        response_tx: oneshot::Sender<Result<JsonValue, String>>,
+        response_tx: oneshot::Sender<Result<CodeModeToolResult, String>>,
     },
     Notify {
         scope: Arc<super::lifecycle::ExecutionScope>,
@@ -509,9 +510,10 @@ impl CoreTurnHost {
         &self,
         invocation: CodeModeNestedToolCall,
         step_context: Arc<StepContext>,
-        call_id: String,
+        call_id: ToolCallId,
         cancellation_token: CancellationToken,
-    ) -> impl std::future::Future<Output = Result<JsonValue, String>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<CodeModeToolResult, String>> + Send + 'static
+    {
         let invocation = submit_nested_tool(
             Arc::clone(&self.session),
             step_context,

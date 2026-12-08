@@ -99,6 +99,7 @@ async fn issuing_context(
                 Arc::clone(&turn),
                 &settings,
                 &turn.initial_environments,
+                /*reviewed_action_root_turn_id*/ None,
             ),
             session
                 .services
@@ -240,13 +241,14 @@ async fn review_bound_elicitation(
         (None, GuardianScope::for_mcp_server(&request.server_name))
     };
 
-    let require_synchronous_review = matches!(
-        request
-            .elicitation
-            .meta()
-            .and_then(|meta| meta.get(MCP_ELICITATION_SENSITIVE_ACTION_KEY)),
-        Some(Value::Bool(true))
-    );
+    let require_synchronous_review = approval_context.is_none()
+        || matches!(
+            request
+                .elicitation
+                .meta()
+                .and_then(|meta| meta.get(MCP_ELICITATION_SENSITIVE_ACTION_KEY)),
+            Some(Value::Bool(true))
+        );
 
     let strict_auto_review = matches!(
         request

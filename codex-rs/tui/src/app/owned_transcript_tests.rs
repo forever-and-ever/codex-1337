@@ -40,6 +40,7 @@ pub(in crate::app) fn attach_thread(app: &mut App, thread_id: ThreadId) {
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: None,
         is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
@@ -192,6 +193,7 @@ async fn list_spacing_completion_preserves_the_scrolled_reader() -> Result<()> {
             "- First item wraps onto a second row\n- b\n- c".into(),
             &app.config.cwd,
         ),
+        /*emitted_cells*/ 1,
         ConsolidationScrollbackReflow::Required,
         /*deferred_history_cell*/ None,
     )?;
@@ -1778,7 +1780,6 @@ async fn inline_confirmation_preserves_compact_viewport_without_replaying_histor
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     app.render_chat_widget_frame(&mut tui, size)?;
     assert!(tui.terminal.viewport_area.height < size.height);
-    assert!(app.last_rendered_history_tail.is_none());
     assert!(
         buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
             &tui.terminal

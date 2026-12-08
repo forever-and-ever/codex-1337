@@ -1,4 +1,5 @@
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -59,10 +60,7 @@ impl ToolExecutor<ToolInvocation> for WriteStdinHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -92,6 +90,7 @@ impl WriteStdinHandler {
         };
 
         let args = WriteStdinArgs::parse(&payload)?;
+        let started = std::time::Instant::now();
         // A cell owns yielding. Its originating step's latched news must not turn
         // a surviving nested script into a tight loop of immediately yielded polls.
         let poll_interjection = match source {
@@ -104,11 +103,11 @@ impl WriteStdinHandler {
             session.clone(),
             step_context,
             cancellation_token,
-            call_id,
+            call_id.into(),
             tool_name,
         );
         context.poll_interjection = poll_interjection;
-        let response = session
+        let result = session
             .services
             .unified_exec_manager
             .write_stdin(
@@ -130,22 +129,25 @@ impl WriteStdinHandler {
                     }),
                 },
             )
-            .await
-            .map_err(|err| {
-                let message = match err {
-                    UnifiedExecError::StdinApproval(ToolError::Rejected(reason)) => {
-                        format!("write_stdin rejected: {reason}")
-                    }
-                    UnifiedExecError::StdinApproval(ToolError::Codex(err)) => {
-                        format!("write_stdin approval failed: {err}")
-                    }
-                    err => format!("write_stdin failed: {err}"),
-                };
-                FunctionCallError::RespondToModel(message)
-            })?;
-
-        crate::tools::fence::Prerequisite::process_result(&response);
-        Ok(boxed_tool_output(response))
+            .await;
+        let message = match result {
+            Ok(response) => {
+                crate::tools::fence::Prerequisite::process_result(&response);
+                return Ok(boxed_tool_output(response));
+            }
+            Err(UnifiedExecError::Cancelled) => {
+                let secs = started.elapsed().as_secs_f32().max(0.1);
+                return Ok(boxed_tool_output(AbortedToolOutput::user(secs)));
+            }
+            Err(UnifiedExecError::StdinApproval(ToolError::Rejected(reason))) => {
+                format!("write_stdin rejected: {reason}")
+            }
+            Err(UnifiedExecError::StdinApproval(ToolError::Codex(err))) => {
+                format!("write_stdin approval failed: {err}")
+            }
+            Err(err) => format!("write_stdin failed: {err}"),
+        };
+        Err(FunctionCallError::RespondToModel(message))
     }
 }
 

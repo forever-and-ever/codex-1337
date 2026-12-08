@@ -1173,6 +1173,8 @@ async fn startup_draft_handoff_recognizes_late_user_input_as_new_protected_view(
 
     assert!(!app.chat_widget.has_active_view());
     app.handle_thread_event_now(event);
+    assert!(!app.chat_widget.has_active_view());
+    app.chat_widget.finish_prompt_typing_window_for_test();
 
     assert!(app.chat_widget.has_active_view());
     assert_eq!(app.chat_widget.composer_text_with_pending(), "x");
@@ -1608,6 +1610,7 @@ async fn startup_thread_started_discards_another_threads_buffered_events() {
             environment_id: None,
             name: "other".to_string(),
             status: McpServerStartupState::Starting,
+            duration_ms: None,
             error: None,
             failure_reason: None,
         },
@@ -1841,6 +1844,7 @@ async fn send_failed_mcp_startup(
                 environment_id: None,
                 name: "fixture".to_string(),
                 status: McpServerStartupState::Failed,
+                duration_ms: None,
                 error: Some("fixture failed".to_string()),
                 failure_reason: None,
             }),
@@ -2082,6 +2086,7 @@ async fn alternate_history_startup_attachment_retains_unconfirmed_prompt_once() 
             Some(prompt.into()),
             Vec::new(),
             Some(launch_warning.into()),
+            None,
         ),
     );
     assert!(!app.recover_unbound_startup_history_input());
@@ -2321,5 +2326,146 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
         );
     }
     server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_resume_confirms_explicit_preset_on_the_selected_thread_only() -> Result<()> {
+    let (mut app, mut events, _) = Box::pin(make_test_app_with_channels()).await;
+    let home = app.config.codex_home.clone();
+    let workspace = home.join("workspace");
+    std::fs::create_dir(workspace.as_path())?;
+    app.config.cwd = workspace.clone();
+    app.launch_cwd = workspace.to_path_buf();
+    std::fs::write(
+        home.join("config.toml"),
+        "approval_policy = 'never'\nsandbox_mode = 'read-only'\n[tui]\nresume_cwd = 'current'\n",
+    )?;
+    crate::legacy_core::config::set_project_trust_level(
+        home.as_path(),
+        app.config.cwd.as_path(),
+        codex_protocol::config_types::TrustLevel::Trusted,
+    )
+    .map_err(std::io::Error::other)?;
+    let baseline = ConfigBuilder::default()
+        .codex_home(home.to_path_buf())
+        .harness_overrides(ConfigOverrides {
+            cwd: Some(workspace.to_path_buf()),
+            ..Default::default()
+        })
+        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
+        .build()
+        .await?;
+    app.config = baseline.clone();
+    app.local_settings = crate::local_settings::LocalSettings::from(&app.config);
+    assert_eq!(
+        app.config.permissions.approval_policy.value().to_string(),
+        "never"
+    );
+    let (mut server, requests, proxy) = Box::pin(
+        super::session_lifecycle_requests::start_recording_app_server(&baseline, None, None),
+    )
+    .await?;
+    let unrelated = Box::pin(server.start_thread(&baseline)).await?.session;
+    let filename_timestamp = "2025-01-05T12-00-00";
+    let saved_id = app_test_support::create_fake_rollout(
+        home.as_path(),
+        filename_timestamp,
+        "2025-01-05T12:00:00Z",
+        "Previously saved task",
+        Some(baseline.model_provider_id.as_str()),
+        None,
+    )
+    .expect("saved rollout");
+    let roll = app_test_support::rollout_path(home.as_path(), filename_timestamp, &saved_id);
+    let contents = std::fs::read_to_string(&roll)?;
+    let (meta, history) = contents
+        .split_once('\n')
+        .expect("metadata and saved history");
+    let mut meta = serde_json::from_str::<serde_json::Value>(meta)?;
+    meta["payload"]["cwd"] = serde_json::to_value(&workspace)?;
+    std::fs::write(roll, format!("{meta}\n{history}"))?;
+    let thread_id = ThreadId::from_string(&saved_id)?;
+    Box::pin(server.resume_thread(
+        &app.local_settings,
+        baseline.clone(),
+        thread_id,
+        crate::app_server_session::ResumeModelSettings::RestoreFromThread,
+    ))
+    .await?;
+    app.startup_history_input = Some(
+        crate::app::thread_browser::startup_input::StartupHistoryInput::new(
+            None,
+            Vec::new(),
+            None,
+            Some(crate::resume_permissions::DeferredResumePreset {
+                preset: crate::ResumeApprovalPreset {
+                    config: codex_utils_cli::CliConfigOverrides {
+                        raw_overrides: vec![
+                            "approval_policy='on-request'".into(),
+                            "approvals_reviewer='auto_review'".into(),
+                            "sandbox_mode='workspace-write'".into(),
+                        ],
+                    },
+                    overrides_root_permissions: true,
+                },
+                strict_config: false,
+            }),
+        ),
+    );
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.activate_browser_history(
+        &tui,
+        &server,
+        crate::app::agents_overview_backends::AgentsOverviewThread {
+            backend: server.backend_id(),
+            thread_id,
+        },
+        crate::app::thread_browser::HistoryAction::Resume,
+    );
+    app.settle_navigation(&mut tui, &mut server).await?;
+
+    let messages = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::InsertHistoryCell(cell) => {
+                Some(lines_to_single_string(&cell.display_lines(120)))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        app.current_displayed_thread_id(),
+        Some(thread_id),
+        "{messages:#?}"
+    );
+    let confirmed = app
+        .primary_session_configured
+        .as_ref()
+        .and_then(|session| session.confirmed_permissions.as_deref())
+        .expect("the server confirmed resumed permissions");
+    assert_eq!(confirmed.approval_label(), "Approve for me");
+    assert!(app.startup_history_input.is_none());
+    assert!(app.runtime_approval_policy_override.is_none());
+    assert!(app.runtime_approvals_reviewer_override.is_none());
+    assert!(app.runtime_permission_profile_override.is_none());
+    assert_eq!(
+        recorded_params(&requests, "thread/settings/update")
+            .into_iter()
+            .map(|params| params["threadId"].clone())
+            .collect::<Vec<_>>(),
+        vec![serde_json::json!(thread_id)],
+    );
+    assert_ne!(unrelated.thread_id, thread_id);
+    assert_eq!(unrelated.approval_policy, AskForApproval::Never);
+    app.start_fresh_session_and_settle(&mut tui, &mut server, None, None, None)
+        .await;
+    let fresh = app
+        .primary_session_configured
+        .as_ref()
+        .expect("fresh thread");
+    assert_ne!(fresh.thread_id, thread_id);
+    assert_eq!(fresh.approval_policy, AskForApproval::Never);
+    server.shutdown().await?;
+    proxy.abort();
     Ok(())
 }

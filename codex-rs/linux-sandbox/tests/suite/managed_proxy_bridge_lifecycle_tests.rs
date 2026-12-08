@@ -1,6 +1,7 @@
 //! Verify bridge task lifetime and mount cleanup with live proxy connections.
 
 use codex_core::exec_env::create_env;
+use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::PROXY_ATTRIBUTION_TOKEN_ENV_KEY;
 use codex_network_proxy::PROXY_ENV_KEYS;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
@@ -52,7 +53,6 @@ fn managed_command(cwd: &Path, profile: &PermissionProfile) -> Command {
         .arg(cwd)
         .arg("--permission-profile")
         .arg(serde_json::to_string(profile).expect("serialize sandbox profile"))
-        .args(["--managed-network", "{}"])
         .current_dir(cwd)
         .env_clear()
         .envs(env)
@@ -68,7 +68,7 @@ async fn managed_proxy_skip_reason() -> Option<String> {
     let output = timeout(
         OPERATION_TIMEOUT,
         managed_command(cwd.path(), &PermissionProfile::Disabled)
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .args(["--managed-network", "{}"])
             .args(["--", "/bin/true"])
             .output(),
     )
@@ -111,7 +111,16 @@ while :; do
     esac
 done
 "#;
+        let context = ManagedNetworkSandboxContext {
+            loopback_ports: vec![
+                listener.local_addr()?.port(),
+                socks_listener.local_addr()?.port(),
+            ],
+            ..Default::default()
+        };
         let child = command
+            .arg("--managed-network")
+            .arg(serde_json::to_string(&context)?)
             .env("HTTP_PROXY", format!("http://{}", listener.local_addr()?))
             .env(
                 "ALL_PROXY",

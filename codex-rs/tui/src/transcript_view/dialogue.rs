@@ -16,7 +16,6 @@ use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::UserHistoryCell;
-use crate::history_cell::status_output;
 
 pub(crate) fn final_response(turn: &Turn) -> Option<&str> {
     (turn.status == TurnStatus::Completed).then_some(())?;
@@ -129,11 +128,8 @@ impl TranscriptView {
     }
 
     /// Whether the lens hides this entry. `/status` is an inspection the lens keeps.
-    pub(super) fn eclipsed(&self, cells: &[Arc<dyn HistoryCell>], index: usize) -> bool {
+    pub(super) fn eclipsed(&self, index: usize) -> bool {
         self.dialogue_only()
-            && !cells
-                .get(index)
-                .is_some_and(|cell| status_output::matches(cell.as_ref()))
             && !self
                 .feed
                 .in_dialogue(self.feed.response_owner(index).unwrap_or(index))

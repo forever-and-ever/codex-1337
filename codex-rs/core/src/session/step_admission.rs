@@ -84,12 +84,16 @@ impl StepMark {
                     }
                 }
                 RolloutItem::Compacted(_) => tip = None,
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
-                    thread_id: owner,
-                    turn_id,
-                    item,
+                RolloutItem::EventMsg {
+                    event:
+                        EventMsg::ItemCompleted(ItemCompletedEvent {
+                            thread_id: owner,
+                            turn_id,
+                            item,
+                            ..
+                        }),
                     ..
-                })) if *owner == thread_id => match item {
+                } if *owner == thread_id => match item {
                     TurnItem::StepAdmission(item) if item.admission == Admission::Pending => {
                         orphan = Some(Self {
                             item: item.clone(),

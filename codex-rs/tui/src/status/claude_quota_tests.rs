@@ -1,9 +1,9 @@
 use super::claude_quota_data;
 use crate::clock_format::ClockFormat;
-use crate::history_cell::HistoryCell;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::status::StatusAccountDisplay;
-use crate::status::new_status_output_with_rate_limits_handle;
+use crate::status::StatusFieldId;
+use crate::status::StatusReport;
 use crate::test_support::PathBufExt;
 use crate::test_support::test_path_buf;
 use crate::token_usage::TokenUsage;
@@ -16,7 +16,7 @@ use codex_config::LoaderOverrides;
 use tempfile::TempDir;
 
 #[tokio::test]
-async fn status_snapshot_claude_subscription_quota() {
+async fn claude_subscription_refresh_publishes_copyable_quota_windows() {
     let temp_home = TempDir::new().expect("temp home");
     let mut config = ConfigBuilder::default()
         .codex_home(temp_home.path().to_path_buf())
@@ -39,8 +39,10 @@ async fn status_snapshot_claude_subscription_quota() {
         id: Some("claude".to_owned()),
         email: Some("claude@example.com".to_owned()),
     };
-    let handle = new_status_output_with_rate_limits_handle(
+    let report = StatusReport::new(
         &config,
+        "claude-sonnet-5-5".to_owned(),
+        /*confirmed_permissions*/ None,
         /*requires_openai_auth*/ false,
         Some(&config.model_provider_id),
         /*remote_connection*/ None,
@@ -58,8 +60,8 @@ async fn status_snapshot_claude_subscription_quota() {
         /*reasoning_effort_override*/ None,
         "<none>".to_owned(),
         /*refreshing_rate_limits*/ true,
+        /*session_cwd*/ None,
     );
-    let cell = handle.cell();
     let quota = AccountQuota {
         id: "claude".to_owned(),
         email: Some("claude@example.com".to_owned()),
@@ -76,18 +78,37 @@ async fn status_snapshot_claude_subscription_quota() {
         retry_after_sec: 300,
         error: None,
     };
-    assert!(!handle.is_ready());
-    handle.finish_claude_quota_refresh(claude_quota_data(
+    let [overview, ..] = report.tabs(/*width*/ 80);
+    assert!(overview.fields.iter().any(|(_, field)| {
+        field.id == StatusFieldId::Named("Limits") && field.value == "refreshing…"
+    }));
+
+    report.finish_claude_quota_refresh(claude_quota_data(
         Some(&quota),
         now,
         ClockFormat::TwentyFourHour,
     ));
-    assert!(handle.is_ready());
-    let rendered = cell
-        .display_lines(/*width*/ 80)
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    insta::assert_snapshot!("status_snapshot_claude_subscription_quota", rendered);
+    let [overview, _, session] = report.tabs(/*width*/ 80);
+    for (id, value) in [
+        (
+            StatusFieldId::Primary("codex".to_owned(), Some(300)),
+            "75% left (resets 05:04)",
+        ),
+        (
+            StatusFieldId::Secondary("codex".to_owned(), Some(10_080)),
+            "40% left (resets 03:04 on 6 Jan)",
+        ),
+    ] {
+        assert!(
+            overview
+                .fields
+                .iter()
+                .any(|(_, field)| field.id == id && field.value == value)
+        );
+    }
+    assert!(session.fields.iter().any(|(_, field)| {
+        field.id == StatusFieldId::Named("Account")
+            && field.value == "Claude subscription · claude@example.com"
+    }));
+    assert!(report.usage_url().is_none());
 }

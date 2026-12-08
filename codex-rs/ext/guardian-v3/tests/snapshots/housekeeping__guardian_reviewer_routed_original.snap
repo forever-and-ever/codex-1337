@@ -20,7 +20,7 @@ Scenario: The retained reviewer receives the subscribed original before assessin
         - guardian_board.read_post (tools.guardian_board__read_post): Read a post or reply by message ID, without needing its channel.
         - guardian_board.read_thread (tools.guardian_board__read_thread): Read a thread using its first post's message ID.
         - guardian_board.search_posts (tools.guardian_board__search_posts): Search top-level posts and replies, newest first.
-        - guardian_board.subscribe (tools.guardian_board__subscribe): Subscribe yourself to new evidence in this channel.
+        - guardian_board.subscribe (tools.guardian_board__subscribe): Subscribe yourself to new evidence by exact channel name, even before the channel exists.
         - guardian_board.subscribed_channels (tools.guardian_board__subscribed_channels): List the names of channels you are currently subscribed to.
         - guardian_board.unsubscribe (tools.guardian_board__unsubscribe): Stop receiving new evidence from this channel.
         </nested_tools>

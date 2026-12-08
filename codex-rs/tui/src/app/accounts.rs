@@ -257,19 +257,17 @@ impl App {
         self.apply_displayed_account(server, Some(thread_id), serial, result);
     }
 
-    pub(super) fn read_displayed_account(
-        &mut self,
-        server: &AppServerSession,
-        usage: Option<String>,
-    ) {
+    pub(super) fn read_usage_account(&mut self, server: &AppServerSession, args: String) {
+        self.account_ui.usage = Some((self.current_displayed_thread_id(), args));
+        self.read_displayed_account(server);
+    }
+
+    pub(super) fn read_displayed_account(&mut self, server: &AppServerSession) {
         use super::turn_submissions::ui_requests::UiRequestKind;
         use super::turn_submissions::ui_requests::UiRequestScope;
         self.account_ui.serial = self.account_ui.serial.wrapping_add(1);
         let serial = self.account_ui.serial;
         let thread_id = self.current_displayed_thread_id();
-        if let Some(args) = usage {
-            self.account_ui.usage = Some((thread_id, args));
-        }
         let new_thread = thread_id
             .is_none()
             .then(|| server.draft_account_params(self.chat_widget.config_ref()));
@@ -446,8 +444,6 @@ impl App {
         self.chat_widget.active_account_label = active_account_label;
         self.rate_limit_hard_stop_generation = self.rate_limit_hard_stop_generation.wrapping_add(1);
         self.rate_limit_refresh_state.invalidate_recovery();
-        self.last_thread_usage_status_cell = None;
-        self.pending_thread_usage_history_refresh = false;
         self.chat_widget.update_account_state(session_account);
         self.chat_widget.refresh_status_line();
         if chatgpt {
@@ -623,8 +619,7 @@ impl App {
                     self.rate_limit_hard_stop_generation =
                         self.rate_limit_hard_stop_generation.wrapping_add(1);
                     self.rate_limit_refresh_state.invalidate_recovery();
-                    self.last_thread_usage_status_cell = None;
-                    self.pending_thread_usage_history_refresh = false;
+                    self.chat_widget.dismiss_status_view();
                     self.refresh_conversation_account(server, thread_id);
                     self.chat_widget
                         .refresh_openrouter_status(crate::openrouter::StatusRefresh::Now);

@@ -50,7 +50,12 @@ async fn codex_delegate_ignores_legacy_deltas() {
     let server = start_mock_server().await;
     mount_sse_sequence(&server, vec![sse_stream]).await;
 
-    let mut builder = test_codex();
+    let mut builder = test_codex().with_config(|config| {
+        config
+            .features
+            .disable(Feature::ConcurrentReasoningSummaries)
+            .expect("disable concurrent summaries");
+    });
     let test = builder.build(&server).await.expect("build test codex");
 
     // Kick off review (delegated).

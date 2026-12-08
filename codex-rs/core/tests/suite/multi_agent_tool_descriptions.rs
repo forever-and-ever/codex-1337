@@ -49,6 +49,9 @@ const EXPECTED_CATALOG_PARAMETERS: &str = r#"{
     "$defs": {"unused": {"type": "string"}}
 }"#;
 
+const CATALOG_SPAWN_MODEL: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"}},"required":["message"]}"#;
+const CATALOG_SPAWN_TIER: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"},"service_tier":{"type":"string"}},"required":["message","service_tier"]}"#;
+
 #[derive(Clone, Copy)]
 enum Exposure {
     Namespaced,
@@ -104,6 +107,8 @@ fn all_tool_messages(message: Value) -> Value {
     "followup_task": {"parameters": r#"{"type":"object"}"#}
 }}), Exposure::Namespaced, None; "missing_encrypted_parameters_fall_back")]
 #[test_case(json!({"multi_agent": {"send_message": {"parameters": CATALOG_PARAMETERS}}}), Exposure::Namespaced, Some(EXPECTED_CATALOG_PARAMETERS); "sparse_parameters")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_MODEL}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_MODEL); "catalog_spawn_schema_can_omit_tier")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_TIER}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_TIER); "catalog_spawn_schema_can_expose_tier")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
     mut tool_messages: Value,

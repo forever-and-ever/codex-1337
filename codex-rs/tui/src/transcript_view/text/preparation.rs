@@ -14,6 +14,8 @@ impl TextLayout {
         // the UI task. Logical/display/source strings are charged independently.
         size_of::<Self>()
             + self.text.capacity() * 4
+            + self.projection_bytes
+            + self.block_index_bytes()
             + self.logical.capacity() * size_of::<LogicalLine>()
             + self.rows.capacity()
                 * (size_of::<TextRow>() + 4 * size_of::<ratatui::text::Span<'static>>())
@@ -27,8 +29,10 @@ impl TextLayout {
             && self.disclosure == other.disclosure
             && self.rows.len() == other.rows.len()
             && self.rows.iter().zip(&other.rows).all(|(a, b)| {
-                a.line.line == b.line.line
-                    && a.line.hyperlinks == b.line.hyperlinks
+                a.painted_line().line == b.painted_line().line
+                    && a.painted_line().hyperlinks == b.painted_line().hyperlinks
+                    && a.visual.as_ref().map(|row| &row.offsets)
+                        == b.visual.as_ref().map(|row| &row.offsets)
                     && a.source == b.source
                     && a.line_end == b.line_end
                     && a.first_column == b.first_column

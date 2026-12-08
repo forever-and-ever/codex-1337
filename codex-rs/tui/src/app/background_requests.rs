@@ -734,6 +734,7 @@ pub(super) async fn fetch_all_mcp_server_statuses(
             .request_typed(ClientRequest::McpServerStatusList {
                 request_id,
                 params: ListMcpServerStatusParams {
+                    connector_id: None,
                     environment_id: None,
                     cursor: cursor.clone(),
                     limit: Some(100),
@@ -1252,7 +1253,6 @@ mod tests {
     use codex_app_server_protocol::PluginMarketplaceEntry;
     use codex_app_server_protocol::ThreadUsage;
     use codex_config::types::AuthCredentialsStoreMode;
-    use codex_protocol::mcp::Tool;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
 
@@ -1500,72 +1500,6 @@ mod tests {
                 message: "Enable plugin sharing for this Codex session to load shared plugins"
                     .to_string(),
             }
-        );
-    }
-
-    #[test]
-    fn mcp_inventory_maps_prefix_tool_names_by_server() {
-        let statuses = vec![
-            McpServerStatus {
-                environment_id: None,
-                server_capabilities: None,
-                tool_list_meta: None,
-                tools_error: None,
-                name: "docs".to_string(),
-                runtime_status: None,
-                plugin_id: None,
-                http_origin: None,
-                server_info: None,
-                tools: HashMap::from([(
-                    "list".to_string(),
-                    Tool {
-                        description: None,
-                        name: "list".to_string(),
-                        title: None,
-                        input_schema: serde_json::json!({"type": "object"}),
-                        output_schema: None,
-                        annotations: None,
-                        icons: None,
-                        meta: None,
-                    },
-                )]),
-                resources: Vec::new(),
-                resource_templates: Vec::new(),
-                auth_status: codex_app_server_protocol::McpAuthStatus::Unsupported,
-            },
-            McpServerStatus {
-                environment_id: None,
-                server_capabilities: None,
-                tool_list_meta: None,
-                tools_error: None,
-                name: "disabled".to_string(),
-                runtime_status: None,
-                plugin_id: None,
-                http_origin: None,
-                server_info: None,
-                tools: HashMap::new(),
-                resources: Vec::new(),
-                resource_templates: Vec::new(),
-                auth_status: codex_app_server_protocol::McpAuthStatus::Unsupported,
-            },
-        ];
-
-        let (tools, resources, resource_templates, auth_statuses) =
-            mcp_inventory_maps_from_statuses(statuses);
-        let mut resource_names = resources.keys().cloned().collect::<Vec<_>>();
-        resource_names.sort();
-        let mut template_names = resource_templates.keys().cloned().collect::<Vec<_>>();
-        template_names.sort();
-
-        assert_eq!(
-            tools.keys().cloned().collect::<Vec<_>>(),
-            vec!["mcp__docs__list".to_string()]
-        );
-        assert_eq!(resource_names, vec!["disabled", "docs"]);
-        assert_eq!(template_names, vec!["disabled", "docs"]);
-        assert_eq!(
-            auth_statuses.get("disabled"),
-            Some(&McpAuthStatus::Unsupported)
         );
     }
 

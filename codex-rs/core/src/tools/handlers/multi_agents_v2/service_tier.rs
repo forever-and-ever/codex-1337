@@ -1,7 +1,6 @@
 use super::CoreToolRuntime;
 use super::Deserialize;
 use super::FunctionCallError;
-use super::JsonValue;
 use super::ResponseInputItem;
 use super::ToolExecutor;
 use super::ToolInvocation;
@@ -17,6 +16,7 @@ use super::tool_output_json_text;
 use super::tool_output_response_item;
 use crate::agent::control::AgentTierStatus;
 use crate::tools::handlers::multi_agents_spec::create_set_agent_service_tier_tool;
+use codex_code_mode::CodeModeToolResult;
 use codex_tools::ToolSpec;
 
 pub(crate) struct Handler;
@@ -28,10 +28,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
     fn spec(&self) -> ToolSpec {
         create_set_agent_service_tier_tool()
     }
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let args: Args = parse_arguments(&function_arguments(invocation.payload)?)?;
             let target =
@@ -73,7 +70,7 @@ impl ToolOutput for AgentTierStatus {
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
         tool_output_response_item(call_id, payload, self, Some(true), "set_agent_service_tier")
     }
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "set_agent_service_tier")
     }
 }

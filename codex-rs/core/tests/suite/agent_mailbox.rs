@@ -8,8 +8,10 @@ use codex_core::config::Config;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
+use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::AgentStatus;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TurnAbortReason;
 use core_test_support::ThreadIdle;
@@ -426,6 +428,100 @@ async fn idle_mail_wakes_without_user_input(nested: bool, completion: bool) -> R
         .shutdown_all_threads_bounded(Duration::from_secs(5))
         .await;
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v3_send_message_records_the_authoritative_inbox_item() -> Result<()> {
+    const MAIL: &str = "Read this durable V3 message";
+    let server = core_test_support::responses::start_mock_server().await;
+    core_test_support::mock_server::run(&[&server], async {
+        mount_root_collaboration_call(
+            &server,
+            FIRST_PROMPT,
+            "first-call",
+            "spawn_agent",
+            json!({ "message": FIRST_TASK, "task_name": "first", "fork_turns": "none" }),
+        )
+        .await;
+        mount_completed_worker(&server, FIRST_TASK, "first-call").await;
+        let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+        extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+        let test = test_codex()
+            .with_model("gpt-5.6-sol")
+            .with_model_info_override("gpt-5.6-sol", |model| {
+                model.multi_agent_version = Some(MultiAgentVersion::V3);
+            })
+            .with_config(|config| {
+                config
+                    .features
+                    .enable(Feature::MultiAgentV2)
+                    .expect("enable V3 runtime");
+                config
+                    .features
+                    .enable(Feature::Sqlite)
+                    .expect("enable the durable inbox");
+                config.multi_agent_v2.max_concurrent_threads_per_session = 2;
+            })
+            .with_extensions(Arc::new(extensions.build()))
+            .build_with_auto_env(&server)
+            .await?;
+        let mut created = test.thread_manager.subscribe_thread_created();
+        test.submit_turn(FIRST_PROMPT).await?;
+        ThreadIdle::wait(&test.codex).await;
+        let child_id = created.recv().await?;
+        let child = test.thread_manager.get_thread(child_id).await?;
+        core_test_support::wait_for_successful_turn(&child).await;
+        ThreadIdle::wait(&child).await;
+
+        let child_header = child_id.to_string();
+        let received = mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                request
+                    .headers
+                    .get("thread-id")
+                    .and_then(|id| id.to_str().ok())
+                    .is_some_and(|id| id == child_header)
+                    && body_contains(request, MAIL)
+            },
+            sse(vec![ev_completed("v3-mail-received")]),
+        )
+        .await;
+        mount_root_collaboration_call(
+            &server,
+            "send the V3 note",
+            "send-v3-mail",
+            "send_message",
+            json!({ "target": "first", "message": MAIL }),
+        )
+        .await;
+        test.submit_turn("send the V3 note").await?;
+        core_test_support::wait_for_successful_turn(&child).await;
+        let request = received.single_request();
+        let messages = request.inputs_of_type("agent_message");
+        let mut sampled_mail = messages
+            .iter()
+            .filter(|item| item.to_string().contains(MAIL));
+        let mail = sampled_mail
+            .next()
+            .context("expected V3 mail in the sampled turn")?;
+        assert!(
+            sampled_mail.next().is_none(),
+            "duplicated mail: {messages:?}"
+        );
+        let id = ResponseItemId::from_server(
+            mail["id"].as_str().context("canonical mail ID")?.to_owned(),
+        );
+        let db = child.state_db().context("local inbox state database")?;
+        let receipt = db
+            .thread_queue()
+            .agent_mail(child_id, &id)
+            .await?
+            .context("V3 send must have a durable inbox receipt")?;
+        assert_eq!(receipt.state, codex_state::AgentMailState::Admitted);
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

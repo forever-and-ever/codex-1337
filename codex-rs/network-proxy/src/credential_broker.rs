@@ -2,11 +2,12 @@
 mod configured;
 mod destination;
 mod environment;
-mod provider_config;
 mod providers;
 
 use std::collections::HashMap;
 
+pub use codex_network_policy_types::CredentialAuthMethod;
+pub use codex_network_policy_types::CredentialProviderConfig;
 pub use environment::CredentialBrokerContext;
 pub use environment::CredentialBrokerEnvironment;
 #[cfg(test)]
@@ -16,8 +17,13 @@ pub use environment::brokered_credential_marker_env_keys;
 pub use environment::brokered_credential_value_env_keys;
 pub use environment::is_credential_broker_provider_env_key;
 pub(crate) use environment::marked_credential_dummy_env_keys;
-pub use provider_config::CredentialAuthMethod;
-pub use provider_config::CredentialProviderConfig;
+
+pub fn validate_credential_provider(
+    id: &str,
+    config: &CredentialProviderConfig,
+) -> anyhow::Result<()> {
+    configured::validate(id, config)
+}
 
 pub const CREDENTIAL_BROKER_ACTIVE_ENV_KEY: &str = "CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE";
 pub(crate) const BROKERED_CREDENTIALS_ENV_KEY: &str = "CODEX_NETWORK_PROXY_BROKERED_CREDENTIALS";

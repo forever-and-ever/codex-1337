@@ -25,7 +25,18 @@ use crate::tui::TuiEvent;
 impl StartupDraftPump {
     pub(super) fn handle_event(&mut self, tui: &mut Tui, event: TuiEvent) -> io::Result<()> {
         let screen_size = tui.screen_size_for_event(&event)?;
-        if tui.dismiss_shortcut_on_input(&event, &mut self.key_chord_matcher) {
+        if matches!(&event, TuiEvent::Resize(_) | TuiEvent::Resume) {
+            self.blossom.get_mut().invalidate_window_size();
+        }
+        if tui.dismiss_shortcut_on_input(&event, &mut self.key_chord_matcher)
+            || matches!(
+                &event,
+                TuiEvent::Key(KeyEvent {
+                    kind: KeyEventKind::Release,
+                    ..
+                })
+            )
+        {
             return Ok(());
         }
         if let Some((started_at, mut newlines)) = self.pending_paste_newline.take() {
@@ -47,7 +58,14 @@ impl StartupDraftPump {
                     kind: KeyEventKind::Press | KeyEventKind::Repeat,
                     ..
                 }) if modifiers.is_empty() => {
-                    if started_at.elapsed() <= STARTUP_PASTE_NEWLINE_TIMEOUT {
+                    // Text may still follow a deferred newline, but a fresh Enter
+                    // can confirm the visible draft once its paste window closes.
+                    if started_at.elapsed() <= STARTUP_PASTE_NEWLINE_TIMEOUT
+                        && self
+                            .bottom_pane
+                            .composer_paste_deadline()
+                            .is_none_or(|deadline| Instant::now().into_std() <= deadline)
+                    {
                         newlines.push('\n');
                         self.pending_paste_newline = Some((Instant::now(), newlines));
                         return Ok(());
@@ -94,23 +112,18 @@ impl StartupDraftPump {
                     }
                     crate::keymap::KeyChordMatch::Ignored => return Ok(()),
                 };
+                let now = Instant::now();
                 if key.code == KeyCode::Enter
                     && key.modifiers.is_empty()
-                    && self.bottom_pane.is_in_paste_burst()
+                    && self.bottom_pane.composer_has_paste_window(now.into_std())
+                    && (self.bottom_pane.is_startup_composer_action(key)
+                        || !self.bottom_pane.is_safe_startup_editor_key(key))
                 {
-                    let text_len = self.bottom_pane.composer_text().len();
-                    self.bottom_pane.flush_composer_paste_burst();
-                    if self
-                        .bottom_pane
-                        .composer_text()
-                        .len()
-                        .saturating_sub(text_len)
-                        > 1
-                        && (self.bottom_pane.is_startup_composer_action(key)
-                            || !self.bottom_pane.is_safe_startup_editor_key(key))
-                    {
-                        self.pending_paste_newline = Some((Instant::now(), "\n".to_string()));
-                    }
+                    // Drawing may already have flushed the text; the final Enter
+                    // remains ambiguous until the paste window closes.
+                    self.pending_paste_newline = Some((now, "\n".to_string()));
+                    self.draw(tui, screen_size)?;
+                    return Ok(());
                 }
                 if self.initial_screen == StartupDraftInitialScreen::Composer
                     && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
@@ -148,7 +161,8 @@ impl StartupDraftPump {
                         && StartupCancelled::matches(&error))
                 {
                     if StartupCancelled::matches(&error)
-                        && let Err(clear_error) = tui.terminal.clear()
+                        && !tui.terminal.viewport_area.is_empty()
+                        && let Err(clear_error) = tui.draw(/*height*/ 0, |_| {})
                     {
                         tracing::warn!(
                             error = %clear_error,

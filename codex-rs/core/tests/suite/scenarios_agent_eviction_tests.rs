@@ -30,17 +30,26 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
         .with_config(|config| {
             configure_scenario_catalog(config);
             // This scenario uses client_echo; omit platform-specific shell schemas.
-            config.features.disable(Feature::ShellTool).unwrap();
+            config
+                .features
+                .disable(Feature::ShellTool)
+                .expect("disable shell tools");
             config
                 .features
                 .enable(Feature::SubagentThreadEnvironments)
                 .expect("enable configured environment inheritance");
-            config.features.enable(Feature::Collab).unwrap();
-            config.features.enable(Feature::MultiAgentV2).unwrap();
+            config
+                .features
+                .enable(Feature::Collab)
+                .expect("enable collaboration");
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable the worker runtime");
             config
                 .features
                 .enable(Feature::MultiAgentV2DynamicTools)
-                .unwrap();
+                .expect("enable worker access to client_echo");
             config.multi_agent_v2.max_concurrent_threads_per_session = 2;
         })
         .build_with_auto_env(&server)

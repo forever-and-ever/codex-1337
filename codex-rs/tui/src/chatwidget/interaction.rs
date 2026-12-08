@@ -96,6 +96,13 @@ impl ChatWidget {
         contexts
     }
 
+    pub(crate) fn set_key_chord_pending(&mut self, pending: bool) {
+        self.bottom_pane.key_chord_pending = pending;
+        if pending && !self.has_active_modal() {
+            self.bottom_pane.record_composer_activity_at(Instant::now());
+        }
+    }
+
     pub(crate) fn take_key_chord_reset(&mut self) -> bool {
         std::mem::take(&mut self.bottom_pane.key_chord_reset_requested)
     }
@@ -113,8 +120,15 @@ impl ChatWidget {
     /// Held keys belong to the terminal input stream across conversation switches.
     pub(crate) fn inherit_view_transition_key_guard(&mut self, previous: &mut Self) {
         if let Some(guard) = previous.bottom_pane.view_transition_key_guard.take() {
-            self.bottom_pane.view_transition_key_guard = Some(guard);
+            self.set_view_transition_key_guard(guard);
         }
+    }
+
+    pub(crate) fn set_view_transition_key_guard(
+        &mut self,
+        guard: crate::activation_key_guard::ActivationKeyGuard,
+    ) {
+        self.bottom_pane.view_transition_key_guard = Some(guard);
     }
 
     pub(crate) fn consume_view_transition_key_event(&mut self, key_event: KeyEvent) -> bool {
@@ -511,17 +525,6 @@ impl ChatWidget {
         self.show_clipboard_flash(&result);
     }
 
-    pub(crate) fn show_copy_result(&mut self, label: &str, result: CopyResult) {
-        if let Ok(CopyStatus::Pending(id)) = result {
-            self.pending_clipboard = Some(PendingCopy::Message(id, label.into()));
-        }
-        match result {
-            Ok(status) => self.add_info_message(status.message(label), /*hint*/ None),
-            Err(error) => self.add_error_message(format!("Copy failed: {error}")),
-        }
-        self.request_redraw();
-    }
-
     #[cfg(test)]
     pub(crate) fn last_agent_markdown_text(&self) -> Option<&str> {
         self.transcript.last_agent_markdown.as_deref()
@@ -612,6 +615,11 @@ impl ChatWidget {
         self.bottom_pane.is_in_paste_burst()
     }
 
+    #[cfg(test)]
+    pub(crate) fn flush_pending_composer_input(&mut self) {
+        self.bottom_pane.flush_pending_composer_input();
+    }
+
     // Returns true if caller should skip rendering this frame (a future frame is scheduled).
     pub(crate) fn handle_paste_burst_tick(&mut self, frame_requester: FrameRequester) -> bool {
         let flushed = self.bottom_pane.flush_paste_burst_if_due();
@@ -621,12 +629,9 @@ impl ChatWidget {
     fn finish_paste_burst_tick(&mut self, frame_requester: FrameRequester, flushed: bool) -> bool {
         if flushed {
             self.refresh_startup_recovery();
-            // A paste just flushed; request an immediate redraw and skip this frame.
-            self.request_redraw();
-            true
-        } else if self.is_in_paste_burst() {
-            // While capturing a burst, schedule a follow-up tick and skip this frame
-            // to avoid redundant renders between ticks.
+        }
+        // Paint the flushed input on this frame unless an editor is still buffering.
+        if self.is_in_paste_burst() {
             frame_requester.schedule_maintenance_in(
                 crate::bottom_pane::ChatComposer::recommended_paste_flush_delay(),
             );

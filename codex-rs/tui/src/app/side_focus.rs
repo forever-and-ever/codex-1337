@@ -260,13 +260,11 @@ impl App {
                     ChooserAction::Open(index)
                 } else if mouse.row == area.bottom() - 1 && mouse.column > area.x {
                     let column = mouse.column - area.x - 1;
-                    let (hints, actions) =
-                        sidebar_chooser::footer(&self.keymap, area, choice, tabs, new_chat);
+                    let hints = sidebar_chooser::footer(&self.keymap, area, choice, tabs, new_chat);
                     let Some(action) = hints
-                        .items
+                        .targets
                         .into_iter()
-                        .zip(actions)
-                        .find_map(|(range, action)| action.filter(|_| range.contains(&column)))
+                        .find_map(|(range, action)| range.contains(&column).then_some(action))
                     else {
                         return true;
                     };

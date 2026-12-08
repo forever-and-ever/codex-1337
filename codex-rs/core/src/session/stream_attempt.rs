@@ -1,5 +1,6 @@
 use super::*;
 use crate::tools::registry::ToolArgumentDiffConsumer;
+use codex_protocol::ResponseItemId;
 use codex_protocol::StreamItemsDiscardedEvent;
 use std::collections::BTreeMap;
 

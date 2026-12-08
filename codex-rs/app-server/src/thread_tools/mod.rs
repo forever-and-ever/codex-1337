@@ -82,7 +82,7 @@ impl ToolContributor for CoordinationTools {
         &self,
         _session: &ExtensionData,
         thread: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         let Ok(caller) = ThreadId::from_string(thread.level_id()) else {
             return Vec::new();
         };
@@ -99,7 +99,7 @@ impl ToolContributor for CoordinationTools {
                     service: Arc::clone(&self.service),
                     caller,
                     function,
-                }) as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>
+                }) as Arc<dyn ToolExecutor>
             })
             .collect()
     }
@@ -111,7 +111,7 @@ struct CoordinationTool {
     function: DynamicToolFunctionSpec,
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for CoordinationTool {
+impl ToolExecutor for CoordinationTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced(NAMESPACE, &self.function.name)
     }
@@ -150,10 +150,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for CoordinationTool {
             "list_threads" | "list_archived_threads" | "read_thread" | "wait_threads"
         )
     }
-    fn handle<'a>(&'a self, call: ToolCall<'call>) -> ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
             let service = self.service.get().and_then(Weak::upgrade).ok_or_else(|| {
                 FunctionCallError::RespondToModel("coordination service is unavailable".into())

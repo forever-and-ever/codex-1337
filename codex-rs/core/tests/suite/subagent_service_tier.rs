@@ -1,8 +1,9 @@
-//! Verifies that root service-tier changes reach existing child turns and future work.
+//! Verifies service-tier inheritance, overrides, and reloads for child agents.
 
 use super::agent_control::HostRuntime;
 use anyhow::Result;
 use codex_core::AgentRuntimeOwnership;
+use codex_core::ThreadEvictionOutcome;
 use codex_core::TurnInputRequest;
 use codex_core::config::AgentRoleConfig;
 use codex_core::config::Config;
@@ -102,15 +103,15 @@ async fn wait_for_turn_complete(thread: &codex_core::CodexThread) {
     wait_for_event(thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 }
 
-async fn mount_root_collaboration_call(
+async fn mount_spawn_agent_turn(
     server: &wiremock::MockServer,
     prompt: &'static str,
     call_id: &'static str,
     tool: &'static str,
     arguments: serde_json::Value,
-) {
-    let response_id = format!("root-{call_id}");
-    mount_sse_once_match(
+) -> ResponseMock {
+    let response_id = format!("spawn-{call_id}");
+    let spawn_request = mount_sse_once_match(
         server,
         move |request: &wiremock::Request| {
             body_contains(request, prompt) && !body_contains(request, call_id)
@@ -132,7 +133,7 @@ async fn mount_root_collaboration_call(
     )
     .await;
 
-    let completion_id = format!("root-{call_id}-finished");
+    let completion_id = format!("spawn-{call_id}-finished");
     mount_sse_once_match(
         server,
         move |request: &wiremock::Request| {
@@ -145,6 +146,7 @@ async fn mount_root_collaboration_call(
         ]),
     )
     .await;
+    spawn_request
 }
 
 async fn mount_completed_child(
@@ -211,7 +213,7 @@ async fn root_service_tier_change_updates_existing_subagent(
             .success()
     );
 
-    mount_root_collaboration_call(
+    mount_spawn_agent_turn(
         &server,
         ROOT_PROMPT,
         SPAWN_CALL_ID,
@@ -292,7 +294,7 @@ async fn root_service_tier_change_updates_existing_subagent(
     );
 
     if let Some(tier) = live_tier {
-        mount_root_collaboration_call(
+        mount_spawn_agent_turn(
             &server,
             "retier the worker",
             "retier-worker",
@@ -341,7 +343,7 @@ async fn root_service_tier_change_updates_existing_subagent(
     wait_for_turn_complete(&child).await;
     assert_request_service_tier(&future_child_request, child_request_tier);
 
-    mount_root_collaboration_call(
+    mount_spawn_agent_turn(
         &server,
         FRESH_ROOT_PROMPT,
         FRESH_SPAWN_CALL_ID,
@@ -364,15 +366,17 @@ async fn root_service_tier_change_updates_existing_subagent(
     Ok(())
 }
 
-#[test_case(AgentRuntimeOwnership::Controller, None, None; "controller inherited tier")]
-#[test_case(AgentRuntimeOwnership::Controller, Some("priority"), Some("priority"); "controller explicit tier")]
-#[test_case(AgentRuntimeOwnership::Host, None, Some("priority"); "host independent tier")]
-#[test_case(AgentRuntimeOwnership::Host, Some("priority"), Some("priority"); "host explicit tier")]
+#[test_case(AgentRuntimeOwnership::Controller, None, None, false; "controller inherited tier")]
+#[test_case(AgentRuntimeOwnership::Controller, Some("priority"), Some("priority"), false; "controller explicit tier")]
+#[test_case(AgentRuntimeOwnership::Host, None, Some("priority"), false; "host independent tier")]
+#[test_case(AgentRuntimeOwnership::Host, Some("priority"), Some("priority"), false; "host explicit tier")]
+#[test_case(AgentRuntimeOwnership::Controller, None, None, true; "resident capacity during finishing")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn evicted_role_subagent_preserves_service_tier_selection(
     owner: AgentRuntimeOwnership,
     child_tier: Option<&str>,
     expected: Option<&str>,
+    check_capacity_while_finishing: bool,
 ) -> Result<()> {
     struct FinishingPause;
     struct FinishingBarrier {
@@ -424,13 +428,14 @@ async fn evicted_role_subagent_preserves_service_tier_selection(
                 AgentRuntimeOwnership::Controller => "priority".to_string(),
                 AgentRuntimeOwnership::Host => SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string(),
             });
-            config.multi_agent_v2.max_concurrent_threads_per_session = 2;
+            config.multi_agent_v2.max_concurrent_threads_per_session =
+                if check_capacity_while_finishing { 2 } else { 3 };
             configure_priority_role(config);
         });
     let test = builder.build_with_auto_env(&server).await?;
     let mut created_threads = test.thread_manager.subscribe_thread_created();
 
-    mount_root_collaboration_call(
+    mount_spawn_agent_turn(
         &server,
         ROOT_PROMPT,
         SPAWN_CALL_ID,
@@ -467,35 +472,83 @@ async fn evicted_role_subagent_preserves_service_tier_selection(
     )
     .await??;
     assert_request_service_tier(&original_request, Some("priority"));
-    drop(original_thread);
+    if check_capacity_while_finishing {
+        drop(original_thread);
 
-    mount_root_collaboration_call(
-        &server,
-        FRESH_ROOT_PROMPT,
-        FRESH_SPAWN_CALL_ID,
-        "spawn_agent",
-        json!({
-            "message": FRESH_CHILD_PROMPT,
-            "task_name": "replacement",
-            "fork_turns": "none",
-        }),
-    )
-    .await;
-    mount_completed_child(&server, FRESH_CHILD_PROMPT, FRESH_ROOT_PROMPT).await;
-    test.submit_text_turn(FRESH_ROOT_PROMPT).await?;
-    let replacement_thread_id = created_threads.recv().await?;
-    let replacement_thread = test
-        .thread_manager
-        .get_thread(replacement_thread_id)
+        mount_spawn_agent_turn(
+            &server,
+            FRESH_ROOT_PROMPT,
+            FRESH_SPAWN_CALL_ID,
+            "spawn_agent",
+            json!({
+                "message": FRESH_CHILD_PROMPT,
+                "task_name": "replacement",
+                "fork_turns": "none",
+            }),
+        )
+        .await;
+        mount_completed_child(&server, FRESH_CHILD_PROMPT, FRESH_ROOT_PROMPT).await;
+        test.submit_text_turn(FRESH_ROOT_PROMPT).await?;
+        let replacement_thread_id = created_threads.recv().await?;
+        let replacement_thread = test
+            .thread_manager
+            .get_thread(replacement_thread_id)
+            .await?;
+        wait_for_turn_complete(&replacement_thread).await;
+        assert!(
+            test.thread_manager
+                .get_thread(original_thread_id)
+                .await
+                .is_err()
+        );
+
+        // The terminal event is already visible, but this actual task is still in
+        // its idle lifecycle callback. Capacity must fail before that callback can
+        // finish, not queue behind its runtime hold.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            finishing.entered.notified(),
+        )
         .await?;
-    wait_for_turn_complete(&replacement_thread).await;
-    assert!(
-        test.thread_manager
-            .get_thread(original_thread_id)
-            .await
-            .is_err()
-    );
-
+        let blocked = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            test.thread_manager
+                .ensure_multi_agent_v2_child_loaded(original_thread_id),
+        )
+        .await
+        .expect("capacity must return while the finishing barrier is held");
+        assert!(matches!(
+            blocked.unwrap_err().details(),
+            codex_protocol::error::CodexErrorDetails::AgentLimitReached { .. }
+        ));
+        assert!(
+            test.thread_manager
+                .get_thread(replacement_thread_id)
+                .await
+                .is_ok()
+        );
+        finishing.release.notify_one();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            replacement_thread
+                .runtime_holds()
+                .subscribe()
+                .wait_for(|activity| {
+                    matches!(
+                        activity,
+                        codex_core::runtime_holds::RuntimeActivity::Quiet { .. }
+                    )
+                }),
+        )
+        .await??;
+    } else {
+        assert_eq!(
+            test.thread_manager
+                .try_evict_v2_thread(original_thread)
+                .await?,
+            ThreadEvictionOutcome::Evicted,
+        );
+    }
     submit_thread_settings(
         &test.codex,
         ThreadSettingsOverrides {
@@ -504,45 +557,6 @@ async fn evicted_role_subagent_preserves_service_tier_selection(
         },
     )
     .await?;
-    // The terminal event is already visible, but this actual task is still in
-    // its idle lifecycle callback. Capacity must fail before that callback can
-    // finish, not queue behind its runtime hold.
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        finishing.entered.notified(),
-    )
-    .await?;
-    let blocked = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        test.thread_manager
-            .ensure_multi_agent_v2_child_loaded(original_thread_id),
-    )
-    .await
-    .expect("capacity must return while the finishing barrier is held");
-    assert!(matches!(
-        blocked.unwrap_err().details(),
-        codex_protocol::error::CodexErrorDetails::AgentLimitReached { .. }
-    ));
-    assert!(
-        test.thread_manager
-            .get_thread(replacement_thread_id)
-            .await
-            .is_ok()
-    );
-    finishing.release.notify_one();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        replacement_thread
-            .runtime_holds()
-            .subscribe()
-            .wait_for(|activity| {
-                matches!(
-                    activity,
-                    codex_core::runtime_holds::RuntimeActivity::Quiet { .. }
-                )
-            }),
-    )
-    .await??;
     test.thread_manager
         .ensure_multi_agent_v2_child_loaded(original_thread_id)
         .await?;
@@ -561,7 +575,28 @@ async fn evicted_role_subagent_preserves_service_tier_selection(
         "reload preserves the child's selection rather than its parent's or role's"
     );
 
-    let reloaded_request = mount_completed_child(&server, FOLLOWUP_PROMPT, ROOT_PROMPT).await;
+    if check_capacity_while_finishing {
+        reloaded_thread.shutdown_and_wait().await?;
+        test.codex.shutdown_and_wait().await?;
+        return Ok(());
+    }
+
+    let grandchild_prompt = "finish the service-tier grandchild";
+    let reloaded_request = mount_spawn_agent_turn(
+        &server,
+        FOLLOWUP_PROMPT,
+        "spawn-service-tier-grandchild",
+        "spawn_agent",
+        json!({
+            "message": grandchild_prompt,
+            "task_name": "grandchild",
+            "fork_turns": "none",
+        }),
+    )
+    .await;
+    let grandchild_request =
+        mount_completed_child(&server, grandchild_prompt, FOLLOWUP_PROMPT).await;
+    let mut created_threads = test.thread_manager.subscribe_thread_created();
     reloaded_thread
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
             text: FOLLOWUP_PROMPT.to_string(),
@@ -570,6 +605,15 @@ async fn evicted_role_subagent_preserves_service_tier_selection(
         .await?;
     wait_for_turn_complete(&reloaded_thread).await;
     assert_request_service_tier(&reloaded_request, expected);
+    let grandchild_thread_id = created_threads.try_recv()?;
+    let grandchild = test.thread_manager.get_thread(grandchild_thread_id).await?;
+    wait_for_turn_complete(&grandchild).await;
+    let expected_grandchild_tier = match owner {
+        AgentRuntimeOwnership::Host => Some("priority"),
+        AgentRuntimeOwnership::Controller => child_tier,
+    };
+    assert_request_service_tier(&grandchild_request, expected_grandchild_tier);
+    grandchild.shutdown_and_wait().await?;
     reloaded_thread.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;
 

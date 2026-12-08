@@ -10,6 +10,7 @@ use codex_network_proxy::NetworkProxyAuditMetadata;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_network_proxy::NetworkProxyConstraints;
 use codex_network_proxy::NetworkProxyState;
+use codex_network_proxy::environment_policy_from_config;
 use codex_network_proxy::host_and_port_from_network_addr;
 #[cfg(any(target_os = "windows", test))]
 use codex_network_proxy::managed_proxy_ports;
@@ -185,7 +186,7 @@ impl NetworkProxySpec {
 
     /// Returns proxy activation and traffic policy without controller-owned runtime settings.
     pub fn environment_policy(&self) -> EnvironmentNetworkPolicy {
-        EnvironmentNetworkPolicy::from_config(&self.config, self.hard_deny_allowlist_misses)
+        environment_policy_from_config(&self.config, self.hard_deny_allowlist_misses)
     }
 
     pub(crate) fn for_environment(

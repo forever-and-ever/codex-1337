@@ -136,22 +136,27 @@ pub(super) async fn ensure_projected(
         Some(end) => state.next_byte_offset >= end.end_byte_offset,
         None => !state.rebuilding,
     };
-    if let Some(state) = projection_state(store, rollout_id).await?
-        && covers_request(&state)
-    {
-        return touch_locked(store, rollout_id, &state).await;
+    let catch_up_leaf = reads.cutoff(rollout_path).is_none()
+        && store.config.sqlite.prefers_rollback_journal().await;
+    let covered = projection_state(store, rollout_id)
+        .await?
+        .filter(covers_request);
+    if !catch_up_leaf && let Some(state) = &covered {
+        return touch_locked(store, rollout_id, state).await;
     }
     let started = Instant::now();
     let built = materialize_to_sqlite_locked(store, rollout_id, rollout_path, reads).await;
     // The checkpoint covers inherited prefixes even when the suffix could not be projected.
     let state = projection_state(store, rollout_id).await?;
     match (built, state) {
-        (_, Some(state)) if covers_request(&state) => {
-            info!(
-                %rollout_id,
-                elapsed_ms = millis(started.elapsed()),
-                "rebuilt thread history projection"
-            );
+        (result, Some(state)) if covers_request(&state) && (!catch_up_leaf || result.is_ok()) => {
+            if covered.is_none() {
+                info!(
+                    %rollout_id,
+                    elapsed_ms = millis(started.elapsed()),
+                    "rebuilt thread history projection"
+                );
+            }
             touch_locked(store, rollout_id, &state).await
         }
         (Ok(()), None) if !reads.tracks(rollout_path) => Ok(()),

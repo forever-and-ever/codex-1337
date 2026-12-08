@@ -3,7 +3,7 @@ use super::super::rate_limits::RateLimitSnapshotDisplay;
 use super::super::rate_limits::RateLimitWindowDisplay;
 use super::super::rate_limits::StatusRateLimitData;
 use super::super::rate_limits::compose_rate_limit_data;
-use super::StatusHistoryHandle;
+use super::StatusReport;
 use crate::clock_format::ClockFormat;
 use chrono::DateTime;
 use chrono::Local;
@@ -57,6 +57,7 @@ pub(crate) fn claude_quota_snapshot(
     });
     let [primary, secondary] = windows;
     RateLimitSnapshotDisplay {
+        limit_id: "codex".to_string(),
         limit_name: "codex".to_string(),
         normal_model_slug: None,
         captured_at: captured_at.unwrap_or(now),
@@ -67,10 +68,9 @@ pub(crate) fn claude_quota_snapshot(
     }
 }
 
-impl StatusHistoryHandle {
+impl StatusReport {
     pub(crate) fn finish_claude_quota_refresh(&self, data: StatusRateLimitData) {
         let mut state = self
-            .card
             .rate_limit_state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

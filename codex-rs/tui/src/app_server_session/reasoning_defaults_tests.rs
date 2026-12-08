@@ -4,45 +4,35 @@ use super::*;
 use crate::legacy_core::config::ConfigBuilder;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ServerNotification;
+use codex_protocol::config_types::ReasoningSummary;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[tokio::test]
 async fn reasoning_defaults_reach_responses() -> Result<()> {
+    let concurrent = json!({"reasoning_summary_delivery": "sequential_cutoff"});
     for (settings, summary, stream_options, mode) in [
         (
             "",
-            json!("concise"),
-            json!(null),
+            json!("auto"),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
             "[features]\nconcurrent_reasoning_summaries = false",
-            json!("concise"),
+            json!("auto"),
             json!(null),
-            ThreadParamsMode::Embedded,
-        ),
-        (
-            "[features]\nconcurrent_reasoning_summaries = true",
-            json!("concise"),
-            json!({"reasoning_summary_delivery": "sequential_cutoff"}),
             ThreadParamsMode::Embedded,
         ),
         (
             "model_reasoning_summary = 'detailed'",
             json!("detailed"),
-            json!(null),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
-            "model_reasoning_summary = 'detailed'\n[features]\nconcurrent_reasoning_summaries = true",
-            json!("detailed"),
-            json!({"reasoning_summary_delivery": "sequential_cutoff"}),
-            ThreadParamsMode::Embedded,
-        ),
-        (
-            "model_reasoning_summary = 'none'\n[features]\nconcurrent_reasoning_summaries = true",
+            "model_reasoning_summary = 'none'",
             json!(null),
             json!(null),
             ThreadParamsMode::Embedded,
@@ -50,7 +40,7 @@ async fn reasoning_defaults_reach_responses() -> Result<()> {
         (
             "model_reasoning_summary = 'detailed'\nmodel_verbosity = 'high'\nweb_search = 'live'",
             json!("detailed"),
-            json!(null),
+            concurrent,
             ThreadParamsMode::Remote,
         ),
     ] {
@@ -117,7 +107,7 @@ stream_max_retries = 0
                 app_server.thread_params_mode = mode;
                 app_server
                     .resume_thread(
-                        &crate::local_settings::LocalSettings::from(&config),
+                        &crate::test_support::client_settings(&config),
                         config.clone(),
                         started.session.thread_id,
                         ResumeModelSettings::RestoreFromThread,
@@ -148,7 +138,11 @@ stream_max_retries = 0
                     &config.workspace_roots,
                     started.session.model.clone(),
                     /*effort*/ None,
-                    /*summary*/ None,
+                    Some(
+                        server_config
+                            .model_reasoning_summary
+                            .unwrap_or(ReasoningSummary::Auto),
+                    ),
                     /*service_tier*/ None,
                     /*collaboration_mode*/ None,
                     /*output_schema*/ None,

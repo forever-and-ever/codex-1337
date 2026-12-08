@@ -3,7 +3,6 @@
 use super::HistoryCell;
 use super::HistoryRenderMode;
 use std::cell::Cell;
-use std::sync::Arc;
 
 /// Identifies the render state that determines an active cell's viewport height.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,11 +31,6 @@ pub(super) struct ActiveCellLayoutCache {
     pub(super) rendered_height: Option<usize>,
 }
 
-pub(super) struct StatusCopySource {
-    pub(super) handle: crate::status::StatusHistoryHandle,
-    pub(super) fields: Vec<(String, Arc<str>)>,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct CompletedAgentMessage {
     pub(crate) turn_id: String,
@@ -47,6 +41,8 @@ pub(crate) struct CompletedAgentMessage {
 #[derive(Default)]
 pub(super) struct TranscriptState {
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
+    /// Background command rows awaiting an exit, even after turn cleanup or /stop.
+    pub(super) pending_command_rows: std::collections::HashSet<String>,
     /// Shared retained rows for concurrently running dynamic tools, removed on completion.
     pub(super) dynamic_calls:
         std::collections::HashMap<String, crate::history_cell::DynamicToolCallCell>,
@@ -58,8 +54,6 @@ pub(super) struct TranscriptState {
     pub(super) last_agent_markdown: Option<String>,
     /// Original source of that response, before display sanitization, for exact block copying.
     pub(super) last_agent_source: Option<String>,
-    /// Latest `/status` card and fields, retained across copying until a later turn or command.
-    pub(super) last_status_copy_targets: Option<StatusCopySource>,
     pub(super) last_completed_agent_message: Option<CompletedAgentMessage>,
     pub(super) preparations: Vec<crate::streaming::completion::PreparedStream>,
     pub(super) agent_timestamp: Option<crate::history_cell::HistoryTimestamp>,
@@ -109,7 +103,6 @@ impl TranscriptState {
     }
 
     pub(super) fn record_agent_markdown(&mut self, markdown: String, source: String) {
-        self.last_status_copy_targets = None;
         self.last_agent_markdown =
             Some(crate::markdown_render::followup_labels(&markdown).into_owned());
         self.last_agent_source = Some(source);
@@ -117,7 +110,6 @@ impl TranscriptState {
     }
 
     pub(super) fn reset_copy_history(&mut self) {
-        self.last_status_copy_targets = None;
         self.last_agent_markdown = None;
         self.last_agent_source = None;
         self.saw_copy_source_this_turn = false;

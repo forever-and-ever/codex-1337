@@ -536,7 +536,7 @@ async fn farm_authorization_survives_handoff_checkpoint_and_cold_reload() -> Res
         child
             .guardian_root_snapshot()
             .await
-            .context("root authorization")?
+            .context("root authorization")?.context("missing root authorization snapshot")?
             .messages
             .contains(&original)
     );
@@ -598,7 +598,7 @@ async fn farm_authorization_survives_handoff_checkpoint_and_cold_reload() -> Res
         cold_child
             .guardian_root_snapshot()
             .await
-            .context("cold root authorization")?
+            .context("cold root authorization")?.context("missing cold root authorization snapshot")?
             .messages
             .contains(&original)
     );
@@ -1202,7 +1202,13 @@ async fn standalone_fork_retains_inherited_user_instructions(
             )
             .await?
     };
-    assert!(fork.thread.guardian_root_snapshot().await.is_none());
+    assert!(
+        fork.thread
+            .guardian_root_snapshot()
+            .await
+            .expect("read root snapshot")
+            .is_none()
+    );
     let history = fork.thread.conversation_history_snapshot().await;
     let retained = history.retained_context().context("root context")?;
     let answers = codex_guardian_context::render_verified_answers(retained);
@@ -1400,7 +1406,7 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
             Some((0, true)),
             "inherited conversation must not populate child-local authorization",
         );
-        let root_snapshot = child.guardian_root_snapshot().await.context("live root")?;
+        let root_snapshot = child.guardian_root_snapshot().await.context("live root")?.context("missing live root snapshot")?;
         assert!(
             root_snapshot
                 .messages
@@ -1419,7 +1425,7 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
         let snapshot = child
             .guardian_root_snapshot()
             .await
-            .context("root after goal")?;
+            .context("root after goal")?.context("missing root after goal snapshot")?;
         assert!(snapshot.messages.iter().any(|message| {
             matches!(message, codex_core::GuardianRootMessage::User(text) if text.contains(goal))
         }));

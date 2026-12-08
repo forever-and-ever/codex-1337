@@ -292,10 +292,7 @@ impl ToolExecutor<ToolInvocation> for ApplyPatchHandler {
         create_apply_patch_freeform_tool(self.multi_environment)
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -328,7 +325,7 @@ impl ApplyPatchHandler {
             session,
             step_context,
             cancellation_token,
-            call_id,
+            call_id: call_id.into(),
             tool_name,
         };
         let content = execute_prepared_patch(request, Some(&tracker), tool_ctx).await?;
@@ -375,9 +372,9 @@ impl CoreToolRuntime for ApplyPatchHandler {
 
     fn with_updated_hook_input(
         &self,
-        mut invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         let patch = updated_hook_command(&updated_input)?;
         let args = codex_apply_patch::parse_patch(patch).map_err(|err| {
             FunctionCallError::RespondToModel(format!("apply_patch verification failed: {err}"))
@@ -390,13 +387,12 @@ impl CoreToolRuntime for ApplyPatchHandler {
                 "PreToolUse hook cannot change the tool environment".to_string(),
             ));
         }
-        invocation.payload = match invocation.payload {
+        Ok(match &invocation.payload {
             ToolPayload::Custom { .. } => ToolPayload::Custom {
                 input: patch.to_string(),
             },
-            payload => payload,
-        };
-        Ok(invocation)
+            payload => payload.clone(),
+        })
     }
 
     fn post_tool_use_payload(

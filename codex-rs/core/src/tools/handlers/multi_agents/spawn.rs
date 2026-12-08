@@ -46,10 +46,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         )
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move { handle_spawn_agent(invocation).await.map(boxed_tool_output) })
     }
 }
@@ -86,24 +83,6 @@ async fn handle_spawn_agent(
         .into_iter()
         .map(ResolvedUserInput::from_client)
         .collect();
-    session
-        .emit_turn_item_started(
-            turn,
-            &TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
-                wait_completion: None,
-                id: call_id.clone(),
-                tool: CollabAgentTool::SpawnAgent,
-                status: CollabAgentToolCallStatus::InProgress,
-                sender_thread_id: session.thread_id,
-                receiver_thread_ids: Vec::new(),
-                receiver_agents: Vec::new(),
-                prompt: Some(prompt.clone()),
-                model: Some(args.model.clone().unwrap_or_default()),
-                reasoning_effort: Some(args.reasoning_effort.clone().unwrap_or_default()),
-                agents_states: Default::default(),
-            }),
-        )
-        .await;
     let prepared = prepare_agent_spawn_config(
         &session,
         step_context.as_ref(),
@@ -121,6 +100,24 @@ async fn handle_spawn_agent(
     )
     .await
     .map_err(FunctionCallError::RespondToModel)?;
+    session
+        .emit_turn_item_started(
+            turn,
+            &TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
+                wait_completion: None,
+                id: call_id.to_string(),
+                tool: CollabAgentTool::SpawnAgent,
+                status: CollabAgentToolCallStatus::InProgress,
+                sender_thread_id: session.thread_id,
+                receiver_thread_ids: Vec::new(),
+                receiver_agents: Vec::new(),
+                prompt: Some(prompt.clone()),
+                model: Some(args.model.clone().unwrap_or_default()),
+                reasoning_effort: Some(args.reasoning_effort.clone().unwrap_or_default()),
+                agents_states: Default::default(),
+            }),
+        )
+        .await;
     let config = prepared.config;
     let fork_mode = args.fork_context.then_some(SpawnAgentForkMode::FullHistory);
     let result = session
@@ -139,7 +136,7 @@ async fn handle_spawn_agent(
             )?,
             options: SpawnAgentOptions {
                 request_country: step_context.settings.request_country().clone(),
-                fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.clone()),
+                fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.to_string()),
                 user_request: None,
                 fork_mode: fork_mode.clone(),
                 parent_thread_id: Some(session.thread_id),
@@ -207,7 +204,7 @@ async fn handle_spawn_agent(
             turn,
             TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
                 wait_completion: None,
-                id: call_id,
+                id: call_id.into(),
                 tool: CollabAgentTool::SpawnAgent,
                 status: collab_tool_call_status(&status, new_thread_id),
                 sender_thread_id: session.thread_id,
@@ -274,7 +271,7 @@ impl ToolOutput for SpawnAgentResult {
         tool_output_response_item(call_id, payload, self, Some(true), "spawn_agent")
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "spawn_agent")
     }
 }

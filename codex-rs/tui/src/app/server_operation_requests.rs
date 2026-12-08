@@ -127,7 +127,6 @@ pub(in crate::app) enum OperationReceipt {
     Skills(SkillsListResponse),
     ConfigReloaded,
     VoicePreference(voice_preferences::VoicePreferenceReceipt),
-    RealtimePrepared(Result<Option<codex_protocol::protocol::RealtimeVoice>, String>),
     RealtimeStarted,
     RealtimeSpeechAccepted,
     RealtimeDiscarded,
@@ -534,7 +533,6 @@ impl App {
             OperationReceipt::ServerRequestDelivered
             | OperationReceipt::UiRequestApplied
             | OperationReceipt::Removal(_)
-            | OperationReceipt::RealtimePrepared(_)
             | OperationReceipt::RealtimeStarted
             | OperationReceipt::RealtimeDiscarded
             | OperationReceipt::RealtimeStopped

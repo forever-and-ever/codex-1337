@@ -484,7 +484,7 @@ async fn apply_hunks_to_files(
                     write_file_with_missing_parent_retry(
                         fs,
                         &path_uri,
-                        contents.clone().into_bytes(),
+                        contents.as_bytes(),
                         follow_symlinks,
                         sandbox,
                     )
@@ -595,7 +595,7 @@ async fn apply_hunks_to_files(
                         write_file_with_missing_parent_retry(
                             fs,
                             &dest_uri,
-                            new_contents.clone().into_bytes(),
+                            new_contents.as_bytes(),
                             follow_symlinks,
                             sandbox,
                         )
@@ -766,14 +766,14 @@ async fn note_existing_path_delta_support(
 async fn write_file_with_missing_parent_retry(
     fs: &dyn ExecutorFileSystem,
     path: &PathUri,
-    contents: Vec<u8>,
+    contents: &[u8],
     follow_symlinks: bool,
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> anyhow::Result<()> {
     match fs
         .write_file(
             path,
-            contents.clone(),
+            contents.to_vec(),
             WriteFileOptions { follow_symlinks },
             sandbox,
         )
@@ -800,7 +800,7 @@ async fn write_file_with_missing_parent_retry(
             }
             fs.write_file(
                 path,
-                contents,
+                contents.to_vec(),
                 WriteFileOptions { follow_symlinks },
                 sandbox,
             )

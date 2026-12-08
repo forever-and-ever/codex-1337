@@ -15,15 +15,15 @@ pub(crate) mod remote_connection;
 mod thread_usage;
 
 pub(crate) use account::StatusAccountDisplay;
-pub(crate) use card::StatusHistoryCell;
-pub(crate) use card::StatusHistoryHandle;
+pub(crate) use card::StatusReport;
 pub(crate) use card::claude_quota_data;
 pub(crate) use card::claude_quota_snapshot;
 #[cfg(test)]
 pub(crate) use card::new_status_output;
 #[cfg(test)]
 pub(crate) use card::new_status_output_with_rate_limits;
-pub(crate) use card::new_status_output_with_rate_limits_handle;
+pub(crate) use format::StatusFieldId;
+pub(crate) use format::StatusTab;
 pub(crate) use helpers::compose_agents_summary;
 pub(crate) use helpers::format_directory_display;
 pub(crate) use helpers::format_reset_timestamp;

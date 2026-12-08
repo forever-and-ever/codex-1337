@@ -36,7 +36,6 @@ async fn command_sessions_world_state_tracks_retained_processes() -> Result<()> 
                     Feature::CodeMode,
                     Feature::CodeModeOnly,
                     Feature::CodeModeHost,
-                    Feature::CommandSessionsWorldState,
                 ] {
                     config
                         .features
@@ -194,7 +193,15 @@ text(result.output);"#
             _ => None,
         })
         .expect("command session checkpoint");
-    assert_eq!(cleared, &json!({"sessions": {restarted_id: null}}));
+    assert_eq!(cleared["sessions"], json!({}));
+    assert!(
+        rollout.iter().any(|item| {
+            matches!(item, RolloutItem::WorldState(state)
+            if state.state.get("command_sessions").is_some_and(|sessions|
+                sessions["sessions"].get(restarted_id.as_str()).is_some()))
+        }),
+        "the cleared session must have been recorded before restart"
+    );
 
     // Command text is platform-specific; lifecycle assertions run on every native executor.
     if core_test_support::test_target_os() != core_test_support::TestTargetOs::Windows {

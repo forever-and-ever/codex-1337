@@ -48,23 +48,25 @@ async fn failed_realtime_receipt_preserves_sibling_input_before_sampling() {
         },
     };
     let session = Arc::new(session);
-    let error = run_turn(
-        Arc::clone(&session),
-        Arc::new(turn_context),
-        vec![
+    let turn_context = Arc::new(turn_context);
+    let model_info = turn_context.capture_current_model_info();
+    let error = run_hooks_and_record_input_entries(
+        &session,
+        &turn_context,
+        &model_info,
+        Some(&[
             input(handoff.input, handoff.id, Some(handoff.id)),
             input(
                 "typed sibling".to_string(),
                 sibling_id,
                 /*realtime_handoff_id*/ None,
             ),
-        ],
-        &mut McpStartupRequirements::default(),
-        /*prewarmed_client_session*/ None,
-        CancellationToken::new(),
+        ]),
+        /*pending_input*/ &[],
+        PersistContext::TurnStart,
     )
     .await
-    .expect_err("a turn with an unconfirmed handoff must fail before sampling");
+    .expect_err("an unconfirmed handoff must fail before sampling");
     assert!(error.to_string().contains("accept realtime handoff"));
 
     let sibling = ResponseItemId::for_admitted_user_input(sibling_id);

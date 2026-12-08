@@ -3573,6 +3573,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         }
         assert!(app.pending_app_server_requests.note_server_request(&request).is_none());
         app.chat_widget.handle_server_request(request, None);
+        app.chat_widget.finish_prompt_typing_window_for_test();
         app.chat_widget.handle_key_event(KeyEvent::from(KeyCode::Enter));
         let answer = std::iter::from_fn(|| app_event_rx.try_recv().ok()).find_map(|event| {
             if let AppEvent::SubmitThreadOp { thread_id, op: op @ AppCommand::UserInputAnswer { .. } } = event {
@@ -7852,6 +7853,7 @@ async fn side_defers_subagent_approval_overlay_until_side_exits() -> Result<()> 
         ServerRequest::DynamicToolCall {
             request_id: AppServerRequestId::Integer(99),
             params: codex_app_server_protocol::DynamicToolCallParams {
+                supported_result_format: None,
                 thread_id: quiet_thread_id.to_string(),
                 turn_id: "turn-quiet".to_string(),
                 call_id: "call-quiet".to_string(),
@@ -8415,6 +8417,7 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: None,
         is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
@@ -9166,6 +9169,7 @@ async fn side_thread_snapshot_hides_forked_parent_transcript() {
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: None,
         is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
@@ -9242,6 +9246,7 @@ async fn side_thread_snapshot_skips_session_header_preamble() {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -9310,6 +9315,7 @@ async fn primary_thread_ignores_child_mcp_startup_notifications() {
                 environment_id: None,
                 name: "sentry".to_string(),
                 status: McpServerStartupState::Failed,
+                duration_ms: None,
                 error: Some("sentry is not logged in".to_string()),
                 failure_reason: None,
             }),
@@ -9395,6 +9401,7 @@ async fn app_scoped_mcp_startup_notifications_do_not_render_in_active_thread() {
                 environment_id: None,
                 name: "sentry".to_string(),
                 status: McpServerStartupState::Failed,
+                duration_ms: None,
                 error: Some("sentry is not logged in".to_string()),
                 failure_reason: None,
             }),
@@ -9475,6 +9482,7 @@ async fn active_side_thread_renders_live_mcp_startup_notifications() {
             &app_server,
             codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
                 ServerNotification::McpServerStatusUpdated(McpServerStatusUpdatedNotification {
+                    duration_ms: None,
                     thread_id: Some(side_thread_id.to_string()),
                     environment_id: None,
                     name: name.to_string(),
@@ -9852,6 +9860,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -10109,9 +10118,6 @@ async fn make_test_app() -> Box<App> {
         turn_tips: Default::default(),
         transcript_view: Default::default(),
         conversation_frame: Default::default(),
-        last_rendered_history_tail: None,
-        last_thread_usage_status_cell: None,
-        pending_thread_usage_history_refresh: false,
         overlay: None,
         retained_analytics: None,
         deferred_history_lines: Vec::new(),
@@ -10253,9 +10259,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             turn_tips: Default::default(),
             transcript_view: Default::default(),
             conversation_frame: Default::default(),
-            last_rendered_history_tail: None,
-            last_thread_usage_status_cell: None,
-            pending_thread_usage_history_refresh: false,
             overlay: None,
             retained_analytics: None,
             deferred_history_lines: Vec::new(),
@@ -10588,6 +10591,7 @@ pub(super) fn test_thread_session(thread_id: ThreadId, cwd: PathBuf) -> ThreadSe
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: None,
         is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
@@ -10948,7 +10952,6 @@ async fn closing_fullscreen_inline_overlay_restores_history_once() -> Result<()>
     let popup_height = screen_size.height - 1;
     tui.draw(popup_height, |_| {})?;
     app.render_chat_widget_frame(&mut tui, screen_size)?;
-    assert!(app.last_rendered_history_tail.is_none());
 
     tui.enter_alt_screen()?;
     tui.draw(screen_size.height, |_| {})?;
@@ -10957,19 +10960,6 @@ async fn closing_fullscreen_inline_overlay_restores_history_once() -> Result<()>
 
     assert!(tui.terminal.viewport_area.height < screen_size.height);
     assert!(tui.terminal.viewport_area.y > 0);
-    let tail = app
-        .last_rendered_history_tail
-        .as_ref()
-        .expect("fullscreen exit rebuilt history");
-    assert_snapshot!(
-        tail.lines
-            .iter()
-            .map(rendered_line_text)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        @"Previous conversation"
-    );
-
     let deferred = vec![Line::from("Pending history").into()];
     app.deferred_history_lines = deferred.clone();
     app.render_chat_widget_frame(&mut tui, screen_size)?;
@@ -11136,7 +11126,7 @@ async fn required_stream_reflow_during_capped_initial_replay_uses_transcript_tai
     );
 
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    app.finish_required_stream_reflow(&mut tui)?;
+    app.finish_required_stream_reflow(&mut tui);
 
     let buffer = app
         .initial_history_replay_buffer
@@ -11184,6 +11174,7 @@ async fn directive_only_completion_removes_streamed_directive() -> Result<()> {
     app.handle_consolidate_agent_message(
         &mut tui,
         AgentMarkdownCell::new(String::new(), Path::new("/tmp")),
+        /*emitted_cells*/ 1,
         ConsolidationScrollbackReflow::Required,
         /*deferred_history_cell*/ None,
     )?;
@@ -11231,6 +11222,7 @@ async fn required_stream_reflow_during_capped_initial_replay_survives_transcript
                 .into(),
             Path::new("/tmp"),
         ),
+        /*emitted_cells*/ 1,
         ConsolidationScrollbackReflow::Required,
         /*deferred_history_cell*/ None,
     )?;
@@ -11623,6 +11615,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -11701,6 +11694,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -13066,6 +13060,7 @@ async fn new_session_requests_shutdown_for_previous_conversation() {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -13339,7 +13334,7 @@ async fn selecting_cyber_model_defaults_active_thread_to_auto_review() {
                 .find(|model| model.model == "gpt-5.5")
                 .expect("gpt-5.5 model");
             model.model_specialty = Some(MODEL_SPECIALTY_CYBER.to_string());
-            app.model_catalog = Arc::new(ModelCatalog::new(vec![model]));
+            app.model_catalog = Arc::new(ModelCatalog::new(vec![model], /*provider*/ None));
 
             let mut app_server =
                 crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref())
@@ -13499,7 +13494,7 @@ async fn changing_cyber_model_reasoning_preserves_selected_permissions() {
             .find(|model| model.model == model_name)
             .expect("current model");
         model.model_specialty = Some(MODEL_SPECIALTY_CYBER.to_string());
-        app.model_catalog = Arc::new(ModelCatalog::new(vec![model]));
+        app.model_catalog = Arc::new(ModelCatalog::new(vec![model], /*provider*/ None));
 
         assert!(
             app.apply_permission_profile_selection(PermissionProfileSelection {
@@ -13637,7 +13632,7 @@ async fn selecting_cyber_model_falls_back_to_user_when_auto_review_is_unavailabl
         .find(|model| model.model == "gpt-5.5")
         .expect("gpt-5.5 model");
     model.model_specialty = Some(MODEL_SPECIALTY_CYBER.to_string());
-    app.model_catalog = Arc::new(ModelCatalog::new(vec![model]));
+    app.model_catalog = Arc::new(ModelCatalog::new(vec![model], /*provider*/ None));
     let _ = app.config.features.disable(Feature::GuardianApproval);
     app.chat_widget
         .set_feature_enabled(Feature::GuardianApproval, /*enabled*/ false);
@@ -13692,7 +13687,7 @@ async fn selecting_cyber_model_respects_auto_review_requirements() {
             .find(|model| model.model == "gpt-5.5")
             .expect("gpt-5.5 model");
         model.model_specialty = Some(MODEL_SPECIALTY_CYBER.to_string());
-        app.model_catalog = Arc::new(ModelCatalog::new(vec![model]));
+        app.model_catalog = Arc::new(ModelCatalog::new(vec![model], /*provider*/ None));
 
         let mut app_server =
             crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref())
@@ -13897,6 +13892,7 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -13937,6 +13933,7 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
         crate::keymap::RuntimeKeymap::defaults().pager,
         /*copy_on_select*/ false,
         /*mouse_scroll_speed*/ 1.0,
+        /*bidi_layout*/ false,
     ));
     app.deferred_history_lines = vec![Line::from("stale buffered line").into()];
     app.has_emitted_history_lines = true;

@@ -52,6 +52,7 @@ use crate::tools::handlers::multi_agents_v2::RetireAgentHandler;
 use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SetAgentServiceTierHandler;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
+use crate::tools::handlers::multi_agents_v2::StopAgentHandler;
 use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
 use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
@@ -64,6 +65,7 @@ use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
 use crate::tools::tool_namespaces_info::collect_tool_namespaces_info;
+use codex_config::types::ImageGenerationSettings;
 use codex_connectors::apps_config_from_layer_stack;
 use codex_extension_api::ExtensionData;
 use codex_features::Feature;
@@ -87,7 +89,6 @@ use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::IndirectNamespacePrefixes;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::TOOL_SEARCH_TOOL_NAME;
-use codex_tools::ToolCall as ExtensionToolCall;
 use codex_tools::ToolEnvironmentMode;
 use codex_tools::ToolExecutor;
 use codex_tools::ToolExposures;
@@ -105,7 +106,6 @@ use std::collections::btree_map::Entry;
 use std::sync::Arc;
 use tracing::instrument;
 
-const IMAGE_GEN_NAMESPACE: &str = "image_gen";
 const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
 #[derive(Clone, Copy)]
@@ -347,9 +347,7 @@ pub(crate) fn append_source_tools(
     model_info: &ModelInfo,
     registry: &mut ToolRegistry,
     mcp_tools: Vec<RegisteredTool>,
-    extension_tool_executors: impl IntoIterator<
-        Item = Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>,
-    >,
+    extension_tool_executors: impl IntoIterator<Item = Arc<dyn ToolExecutor>>,
     dynamic_tools: &[DynamicToolSpec],
 ) -> Vec<ToolSpec> {
     for tool in mcp_tools {
@@ -373,7 +371,7 @@ pub(crate) fn append_source_tools(
 pub(crate) fn extension_tool_executors<'a>(
     session: &'a Session,
     step_store: &'a ExtensionData,
-) -> impl Iterator<Item = Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>> + 'a {
+) -> impl Iterator<Item = Arc<dyn ToolExecutor>> + 'a {
     session
         .services
         .extensions
@@ -492,7 +490,7 @@ pub(crate) fn finalize_tool_router(
     if registry.entries().any(|tool| {
         let name = tool.runtime.tool_name();
         tool.exposure.is_direct()
-            && (!is_hidden_by_code_mode_only(turn_context, model_info, &name, tool.exposure)
+            && (!is_hidden_by_code_mode_only(tool_mode, &name, tool.exposure)
                 || crate::tools::handlers::script_exec::is_process_continuation(&registry, &name))
     }) {
         registry.add_with_exposure(super::fence::FenceHandler, ToolExposure::DirectModelOnly);
@@ -756,7 +754,7 @@ pub(crate) fn tool_suggest_enabled(turn_context: &TurnContext) -> bool {
 }
 
 fn multi_agent_v2_enabled(turn_context: &TurnContext) -> bool {
-    turn_context.multi_agent_version == MultiAgentVersion::V2
+    turn_context.multi_agent_version.uses_v2_runtime()
 }
 
 fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
@@ -766,10 +764,12 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
             next_thread_spawn_depth(&turn_context.session_source),
             turn_context.config.agent_max_depth,
         ),
-        MultiAgentVersion::V2 => {
+        MultiAgentVersion::V2 | MultiAgentVersion::V3 => {
             !turn_context.config.multi_agent_v2.disable_native_tools
                 && (turn_context.session_source.get_agent_path().is_none()
-                    || model_info.multi_agent_version == Some(MultiAgentVersion::V2))
+                    || model_info
+                        .multi_agent_version
+                        .is_some_and(MultiAgentVersion::uses_v2_runtime))
         }
     }
 }
@@ -787,6 +787,14 @@ fn required_child_management_tool_names(
         MultiAgentVersion::V1 => (
             Some(MULTI_AGENT_V1_NAMESPACE),
             &["send_input", "wait_agent", "resume_agent", "close_agent"],
+        ),
+        MultiAgentVersion::V3 => (
+            turn_context.config.multi_agent_v2.tool_namespace.as_deref(),
+            if turn_context.config.multi_agent_v2.disable_direct_message {
+                &["stop_agent", "list_agents"]
+            } else {
+                &["send_message", "stop_agent", "list_agents"]
+            },
         ),
         MultiAgentVersion::V2 => (
             turn_context.config.multi_agent_v2.tool_namespace.as_deref(),
@@ -879,13 +887,11 @@ fn agent_type_description(
     }
 }
 
-fn is_hidden_by_code_mode_only(
-    turn_context: &TurnContext,
-    model_info: &ModelInfo,
+pub(super) fn is_hidden_by_code_mode_only(
+    tool_mode: ToolMode,
     tool_name: &ToolName,
     exposure: ToolExposure,
 ) -> bool {
-    let tool_mode = effective_tool_mode(turn_context, model_info);
     tool_mode == ToolMode::CodeModeOnly
         && exposure.is_available_in_code_mode()
         && codex_code_mode::is_code_mode_nested_tool(&codex_tools::code_mode_name_for_tool_name(
@@ -901,8 +907,7 @@ fn is_directly_visible(
 ) -> bool {
     tool.exposure.is_direct()
         && (!is_hidden_by_code_mode_only(
-            turn_context,
-            model_info,
+            effective_tool_mode(turn_context, model_info),
             &tool.runtime.tool_name(),
             tool.exposure,
         ) || crate::tools::handlers::script_exec::is_process_continuation(
@@ -991,7 +996,7 @@ fn register_code_mode_executors(
     indirect_prefixes: &IndirectNamespacePrefixes<'_>,
 ) -> (
     BTreeMap<String, ToolName>,
-    Option<Arc<Vec<codex_code_mode::ExecDefinition>>>,
+    Option<Arc<codex_code_mode::ExecDefinitions>>,
     Vec<codex_code_mode::RosterEntry>,
 ) {
     let tool_mode = effective_tool_mode(turn_context, model_info);
@@ -1349,15 +1354,22 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         );
     }
 
-    if !turn_context.root_capabilities_restricted
+    let root_messages = !turn_context.root_capabilities_restricted
         && (features.enabled(Feature::SendMessageToUserAsync)
             || context
                 .model_info
                 .experimental_supported_tools
                 .iter()
-                .any(|tool| tool == "send_message_to_user_async"))
-    {
-        registry.add_with_exposure(SendMessageToUserAsyncHandler, ToolExposure::DirectModelOnly);
+                .any(|tool| tool == "send_message_to_user_async"));
+    let subagent_messages = features.subagent_async_messages_enabled
+        && turn_context.session_source.parent_thread_id().is_some();
+    if root_messages || subagent_messages {
+        let exposure = if features.async_messages_in_code_mode {
+            ToolExposure::Direct
+        } else {
+            ToolExposure::DirectModelOnly
+        };
+        registry.add_with_exposure(SendMessageToUserAsyncHandler, exposure);
     }
 
     if features.enabled(Feature::RequestPermissionsTool) {
@@ -1514,26 +1526,36 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                 native_review,
             );
             if !turn_context.config.multi_agent_v2.disable_direct_message {
+                let v3 = turn_context.multi_agent_version == MultiAgentVersion::V3;
+                let send_message_description = if v3 {
+                    Some(
+                        "Send a message to an agent. An idle worker starts a new turn in its existing conversation. Messages to /root follow its wake policy.",
+                    )
+                } else {
+                    model_messages.multi_agent_tool_description_override("send_message")
+                };
                 registry.register_trusted_with_native_review(
                     multi_agent_v2_handler(
                         SendMessageHandlerV2,
                         tool_namespace,
-                        model_messages.multi_agent_tool_description_override("send_message"),
+                        send_message_description,
                         model_messages.multi_agent_tool_parameters_override("send_message"),
                     ),
                     exposure,
                     native_review,
                 );
-                registry.register_trusted_with_native_review(
-                    multi_agent_v2_handler(
-                        FollowupTaskHandlerV2,
-                        tool_namespace,
-                        model_messages.multi_agent_tool_description_override("followup_task"),
-                        model_messages.multi_agent_tool_parameters_override("followup_task"),
-                    ),
-                    exposure,
-                    native_review,
-                );
+                if !v3 {
+                    registry.register_trusted_with_native_review(
+                        multi_agent_v2_handler(
+                            FollowupTaskHandlerV2,
+                            tool_namespace,
+                            model_messages.multi_agent_tool_description_override("followup_task"),
+                            model_messages.multi_agent_tool_parameters_override("followup_task"),
+                        ),
+                        exposure,
+                        native_review,
+                    );
+                }
             }
             if turn_context.config.multi_agent_v2.wait_agent_enabled {
                 registry.register_trusted_with_exposure(
@@ -1546,12 +1568,17 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     ToolExposure::DirectModelOnly,
                 );
             }
+            let stop = if turn_context.multi_agent_version == MultiAgentVersion::V3 {
+                StopAgentHandler
+            } else {
+                InterruptAgentHandler
+            };
             registry.register_trusted_with_native_review(
                 multi_agent_v2_handler(
-                    InterruptAgentHandler,
+                    stop,
                     tool_namespace,
-                    model_messages.multi_agent_tool_description_override("interrupt_agent"),
-                    model_messages.multi_agent_tool_parameters_override("interrupt_agent"),
+                    model_messages.multi_agent_tool_description_override(stop.name()),
+                    model_messages.multi_agent_tool_parameters_override(stop.name()),
                 ),
                 exposure,
                 native_review,
@@ -1660,7 +1687,7 @@ fn append_tool_search_executor(
 fn append_extension_tool_executors(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
-    executors: impl IntoIterator<Item = Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>>,
+    executors: impl IntoIterator<Item = Arc<dyn ToolExecutor>>,
     registry: &mut ToolRegistry,
 ) -> Option<ToolName> {
     let standalone_web_search_enabled = standalone_web_search_enabled(turn_context, model_info);
@@ -1673,7 +1700,7 @@ fn append_extension_tool_executors(
         if is_standalone_web_search && (!standalone_web_search_enabled || !web_search_mode_on) {
             continue;
         }
-        if tool_name == ToolName::namespaced(IMAGE_GEN_NAMESPACE, IMAGEGEN_TOOL_NAME)
+        if tool_name == ToolName::namespaced(ImageGenerationSettings::NAMESPACE, IMAGEGEN_TOOL_NAME)
             && !image_generation_available(turn_context, model_info)
         {
             continue;

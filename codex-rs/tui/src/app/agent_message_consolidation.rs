@@ -3,20 +3,19 @@
 //! During streaming, the chat widget emits transient `AgentMessageCell`s so it
 //! can animate stable lines into scrollback while keeping the active mutable
 //! tail in the bottom pane. Once the answer finishes, the app replaces that
-//! trailing run with a single source-backed `AgentMarkdownCell`. This makes the
+//! stream with a single source-backed `AgentMarkdownCell`, keeping interleaved
+//! notices after the answer in their original order. This makes the
 //! transcript the canonical owner of the raw markdown source used for future
 //! resize re-renders. The retained view preserves its displayed revision before that
 //! replacement, then repaints without replaying terminal scrollback.
 
 mod continuations;
 
-use std::ops::Range;
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
 
 use super::App;
-use super::resize_reflow::trailing_run_start;
 use super::transcript_splice::TranscriptSplice;
 use crate::app_event::ConsolidationScrollbackReflow;
 use crate::history_cell;
@@ -29,6 +28,7 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         source: history_cell::AgentMarkdownCell,
+        emitted_cells: usize,
         scrollback_reflow: ConsolidationScrollbackReflow,
         deferred_history_cell: Option<Box<dyn HistoryCell>>,
     ) -> Result<()> {
@@ -46,57 +46,130 @@ impl App {
             self.transcript_cells.push(cell);
         }
 
-        // Walk backward to find the contiguous run of streaming AgentMessageCells that
-        // belong to the just-finalized stream.
-        let end = self.transcript_cells.len();
-        tracing::debug!(
-            "ConsolidateAgentMessage: transcript_cells.len()={end}, source_len={}",
-            source.copy_source().map_or(/*default*/ 0, str::len)
-        );
-        let start = trailing_run_start::<history_cell::AgentMessageCell>(&self.transcript_cells);
-        self.replace_agent_message(tui, start..end, source, scrollback_reflow)
-    }
-
-    pub(super) fn replace_agent_message(
-        &mut self,
-        tui: &mut tui::Tui,
-        range: Range<usize>,
-        source: history_cell::AgentMarkdownCell,
-        scrollback_reflow: ConsolidationScrollbackReflow,
-    ) -> Result<()> {
-        let Range { start, end } = range;
-        if start < end {
-            tracing::debug!(
-                "ConsolidateAgentMessage: replacing cells [{start}..{end}] with AgentMarkdownCell"
-            );
-            let mut consolidated = source;
-            consolidated.timestamp = self.transcript_cells[start]
-                .as_any()
-                .downcast_ref::<history_cell::AgentMessageCell>()
-                .and_then(|cell| cell.timestamp);
-            let consolidated: Arc<dyn HistoryCell> = Arc::new(consolidated);
-            let splice = if tui.is_owned_screen() {
-                TranscriptSplice::Members {
-                    range: start..end,
-                    cells: vec![consolidated],
-                    retained: Vec::new(),
+        // A notice may follow the last fragment or separate two fragments. Bound
+        // the walk by what this controller emitted so an empty stream never
+        // claims a previous interrupted answer.
+        let is_fragment =
+            |cell: &Arc<dyn HistoryCell>| cell.as_any().is::<history_cell::AgentMessageCell>();
+        let mut start = self.transcript_cells.len();
+        let mut end = start;
+        let mut fragments = 0;
+        for (index, cell) in self.transcript_cells.iter().enumerate().rev() {
+            if fragments == emitted_cells
+                || cell.as_any().is::<history_cell::AgentMarkdownCell>()
+                || cell.as_any().is::<history_cell::UserHistoryCell>()
+                || cell.as_any().is::<history_cell::FinalMessageSeparator>()
+            {
+                break;
+            }
+            if is_fragment(cell) {
+                if fragments == 0 {
+                    end = index + 1;
                 }
-            } else {
-                TranscriptSplice::Revision {
-                    range: start..end,
-                    cell: consolidated,
+                start = index;
+                fragments += 1;
+                if !cell.is_stream_continuation() {
+                    break;
                 }
-            };
-            self.commit_transcript_splice(tui, splice);
-
-            self.finish_agent_message_consolidation(tui, scrollback_reflow)?;
-        } else {
-            tracing::debug!(
-                "ConsolidateAgentMessage: no cells to consolidate(start={start}, end={end})",
-            );
-            self.maybe_finish_stream_reflow(tui)?;
+            }
         }
 
+        if fragments == 0 {
+            return self.maybe_finish_stream_reflow(tui);
+        }
+
+        let mut consolidated = source;
+        consolidated.timestamp = self.transcript_cells[start]
+            .as_any()
+            .downcast_ref::<history_cell::AgentMessageCell>()
+            .and_then(|cell| cell.timestamp);
+        let consolidated: Arc<dyn HistoryCell> = Arc::new(consolidated);
+        let retained: Vec<_> = self.transcript_cells[start..end]
+            .iter()
+            .filter(|cell| !is_fragment(cell))
+            .cloned()
+            .collect();
+        let cells = std::iter::once(consolidated.clone())
+            .chain(retained.iter().cloned())
+            .collect();
+        let printed_notice = !tui.is_owned_screen()
+            && retained.iter().any(|cell| {
+                !cell
+                    .display_hyperlink_lines_for_mode(
+                        self.chat_widget
+                            .history_wrap_width(tui.terminal.last_known_screen_size.width),
+                        self.chat_widget.history_render_mode(),
+                    )
+                    .is_empty()
+            });
+        self.commit_transcript_splice(
+            tui,
+            TranscriptSplice::Members {
+                range: start..end,
+                cells,
+                retained,
+            },
+        );
+
+        let reflow = if printed_notice && !self.native_history.contains(&consolidated) {
+            ConsolidationScrollbackReflow::Required
+        } else {
+            scrollback_reflow
+        };
+        self.finish_agent_message_consolidation(tui, reflow)
+    }
+
+    pub(super) fn correct_flushed_agent_message(
+        &mut self,
+        tui: &mut tui::Tui,
+        item: &(String, String),
+        mut replacement: history_cell::AgentMarkdownCell,
+        preserve_scrollback: bool,
+    ) -> Result<()> {
+        let belongs = |cell: &Arc<dyn HistoryCell>| {
+            cell.as_any()
+                .downcast_ref::<history_cell::AgentMarkdownCell>()
+                .is_some_and(|cell| cell.interrupted_item.as_ref() == Some(item))
+        };
+        let hidden = replacement.copy_source() == Some("");
+        let Some(start) = self.transcript_cells.iter().position(belongs) else {
+            if !hidden {
+                self.insert_history_cell(tui, Box::new(replacement));
+            }
+            return Ok(());
+        };
+        let end = self
+            .transcript_cells
+            .iter()
+            .rposition(belongs)
+            .unwrap_or(start)
+            + 1;
+        let retained: Vec<_> = self.transcript_cells[start..end]
+            .iter()
+            .filter(|cell| !belongs(cell))
+            .cloned()
+            .collect();
+        replacement.timestamp = self.transcript_cells[start]
+            .as_any()
+            .downcast_ref::<history_cell::AgentMarkdownCell>()
+            .and_then(|cell| cell.timestamp)
+            .or(replacement.timestamp);
+        let cells = (!hidden)
+            .then(|| Arc::new(replacement) as Arc<dyn HistoryCell>)
+            .into_iter()
+            .chain(retained.iter().cloned())
+            .collect();
+        self.commit_transcript_splice(
+            tui,
+            TranscriptSplice::Members {
+                range: start..end,
+                cells,
+                retained,
+            },
+        );
+        if !preserve_scrollback || tui.is_owned_screen() {
+            self.finish_agent_message_consolidation(tui, ConsolidationScrollbackReflow::Required)?;
+        }
         Ok(())
     }
 
@@ -116,7 +189,7 @@ impl App {
                 self.maybe_finish_stream_reflow(tui)?;
             }
             ConsolidationScrollbackReflow::Required => {
-                self.finish_required_stream_reflow(tui)?;
+                self.finish_required_stream_reflow(tui);
             }
         }
 

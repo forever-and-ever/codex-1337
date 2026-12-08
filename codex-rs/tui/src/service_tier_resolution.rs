@@ -1,5 +1,7 @@
-use crate::legacy_core::config::Config;
+//! Resolve session and launch service tiers against client preferences and the server catalog.
+
 use codex_features::Feature;
+use codex_features::Features;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::openai_models::ModelPreset;
@@ -37,32 +39,27 @@ pub(crate) fn constrain_server_service_tiers(
 }
 
 pub(crate) fn configured_service_tier(
-    config: &Config,
-    notices: &codex_config::types::Notice,
+    tier: Option<&str>,
+    fast_default_opt_out: Option<bool>,
 ) -> Option<String> {
-    config.service_tier.clone().or_else(|| {
-        (notices.fast_default_opt_out == Some(true))
-            .then(|| SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string())
+    tier.map(str::to_owned).or_else(|| {
+        (fast_default_opt_out == Some(true)).then(|| SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string())
     })
 }
 
 pub(crate) fn effective_service_tier(
-    config: &Config,
-    notices: &codex_config::types::Notice,
+    tier: Option<&str>,
+    fast_default_opt_out: Option<bool>,
+    features: &Features,
     model: &str,
     models: &[ModelPreset],
 ) -> Option<String> {
-    if config.model_provider.adapter
-        == codex_model_provider_info::ModelProviderAdapter::ClaudeSubscription
-    {
-        return Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string());
-    }
-    let configured = configured_service_tier(config, notices);
+    let configured = configured_service_tier(tier, fast_default_opt_out);
     if configured.as_deref() == Some(ServiceTier::Flex.request_value()) {
         return configured;
     }
     let Some(preset) = models.iter().find(|preset| preset.model == model) else {
-        return configured.filter(|tier| config.features.service_tier_enabled(tier));
+        return configured.filter(|tier| features.service_tier_enabled(tier));
     };
 
     match configured.as_deref() {
@@ -74,23 +71,22 @@ pub(crate) fn effective_service_tier(
             .clone()
             .filter(|service_tier| model_supports_service_tier(preset, service_tier)),
     }
-    .filter(|tier| config.features.service_tier_enabled(tier))
+    .filter(|tier| features.service_tier_enabled(tier))
 }
 
 pub(crate) fn service_tier_update_for_core(
-    config: &Config,
-    notices: &codex_config::types::Notice,
+    tier: Option<&str>,
+    fast_default_opt_out: Option<bool>,
+    features: &Features,
     model: &str,
     models: &[ModelPreset],
 ) -> Option<Option<String>> {
-    let effective = effective_service_tier(config, notices, model, models);
+    let effective = effective_service_tier(tier, fast_default_opt_out, features, model, models);
     if let Some(service_tier) = effective {
         return Some(Some(service_tier));
     }
 
-    if !config.features.enabled(Feature::FastMode)
-        && !config.features.enabled(Feature::UltrafastMode)
-    {
+    if !features.enabled(Feature::FastMode) && !features.enabled(Feature::UltrafastMode) {
         return None;
     }
 

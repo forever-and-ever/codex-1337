@@ -52,6 +52,9 @@ CUT_PREFIXES = (
     "codex-rs/file-system/src/local_logs.rs",
     "codex-rs/thread-store/src/local/compression_writer_tests.rs",
     "codex-rs/cloud-client/",
+    "codex-rs/utils/cli/src/cloud_options.rs",
+    "codex-rs/statsig/",
+    "codex-rs/backend-client/src/client/statsig.rs",
     "codex-rs/app-server-client/src/cloud.rs",
     "codex-rs/app-server-client/src/cloud_backend/",
     "codex-rs/app-server-client/src/cloud_tests.rs",
@@ -172,6 +175,8 @@ def main() -> int:
             failures.append(f"Codex Cloud crate restored to workspace: {member}")
     if re.search(r'^name = "codex-cloud-(?:client|tasks[\w-]*)"$', lock, re.M):
         failures.append("Codex Cloud crate restored to Cargo.lock")
+    if re.search(r'^name = "(?:codex-statsig|oai-statsig-rust-client)"$', lock, re.M):
+        failures.append("Statsig remote gate client restored to Cargo.lock")
     features = (ROOT / "codex-rs/features/src/lib.rs").read_text()
     for feature in (
         "ExternalAgentMemoryImport",

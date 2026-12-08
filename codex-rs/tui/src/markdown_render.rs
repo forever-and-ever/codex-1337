@@ -470,20 +470,15 @@ pub(crate) fn render_markdown_lines_with_list_spacing(
 struct LinkState {
     destination: String,
     source: usize,
-    show_destination: bool,
+    verbatim_destination: bool,
     style_label: bool,
     has_visible_label: bool,
     /// Pre-rendered display text for local file links.
     ///
-    /// When this is present, label spans are buffered until the link closes so path-like labels
-    /// can collapse to this canonical target without losing descriptive labels.
+    /// Label spans are buffered until the link closes. A label identical to the display
+    /// text serves as the target itself, retaining its formatting.
     local_target_display: Option<String>,
-    local_label_spans: Vec<Span<'static>>,
-    local_label_inline: Vec<Vec<crate::markdown_copy::Inline>>,
-}
-
-fn should_render_link_destination(dest_url: &str) -> bool {
-    !is_local_path_like_link(dest_url)
+    local_label: Vec<(Span<'static>, Vec<crate::markdown_copy::Inline>)>,
 }
 
 /// Stateful pulldown-cmark event consumer that builds styled `ratatui` output.
@@ -500,6 +495,7 @@ struct Writer<'a, 'policy> {
     styles: MarkdownStyles,
     inline_styles: Vec<Style>,
     copy_inline: Vec<crate::markdown_copy::Inline>,
+    blocks: crate::markdown_copy::block::Stack,
     copy_line: crate::markdown_copy::CopyLine,
     quote_sources: Vec<std::sync::Arc<str>>,
     code_sources: Vec<crate::markdown_copy::SourceBlock>,
@@ -516,6 +512,7 @@ struct Writer<'a, 'policy> {
     last_task_marker_end: usize,
     in_paragraph: bool,
     in_code_block: bool,
+    fence_start: Option<usize>,
     code_block_lang: Option<String>,
     code_block_buffer: String,
     code_block_content: Range<usize>,
@@ -545,6 +542,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             styles: MarkdownStyles::default(),
             inline_styles: Vec::new(),
             copy_inline: Vec::new(),
+            blocks: Default::default(),
             copy_line: Default::default(),
             quote_sources: Vec::new(),
             code_sources: Vec::new(),
@@ -561,6 +559,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             last_task_marker_end: 0,
             in_paragraph: false,
             in_code_block: false,
+            fence_start: None,
             code_block_lang: None,
             code_block_buffer: String::new(),
             code_block_content: 0..0,
@@ -608,7 +607,8 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             self.transformed_code_source = source;
         }
         self.prepare_for_event(&event);
-        let copy_inline = crate::markdown_copy::Inline::from_event(&event);
+        let copy_inline =
+            crate::markdown_copy::Inline::from_event(&event, self.is_hidden_link_destination);
         if let Some(inline) = &copy_inline {
             self.copy_inline.push(inline.clone());
         }
@@ -620,10 +620,25 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 )
         );
         match event {
-            Event::Start(tag) => self.start_tag(tag, range, iter),
-            Event::End(tag) => self.end_tag(tag, range),
+            Event::Start(tag) => {
+                if let Some(kind) = crate::markdown_copy::block::Stack::kind(&tag) {
+                    let prefix = self.copy_prefix(/*pending_marker_line*/ false).len();
+                    self.blocks.push(kind, prefix);
+                }
+                self.start_tag(tag, range, iter);
+            }
+            Event::End(tag) => {
+                self.end_tag(tag, range);
+                self.blocks.end(tag);
+            }
             Event::Text(text) => {
                 if self.in_code_block {
+                    // A bare table preserved as code has no language and its text starts
+                    // at the block boundary. A real fence without a language starts its
+                    // text after the opener.
+                    if self.fence_start == Some(range.start) && self.code_block_lang.is_none() {
+                        self.fence_start = None;
+                    }
                     self.code_block_content.start = self.code_block_content.start.min(range.start);
                     self.code_block_content.end = range.end;
                 }
@@ -701,7 +716,9 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                     CodeBlockKind::Fenced(lang) => Some(lang.to_string()),
                     CodeBlockKind::Indented => None,
                 };
-                self.start_codeblock(lang, indent)
+                let fence_start = lang.as_ref().map(|_| range.start);
+                self.start_codeblock(lang, indent);
+                self.fence_start = fence_start;
             }
             Tag::List(start) => {
                 if self.pending_marker_line
@@ -751,14 +768,12 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             Tag::Strong => self.push_inline_style(self.styles.strong),
             Tag::Strikethrough => self.push_inline_style(self.styles.strikethrough),
             Tag::Link { dest_url, .. } => self.push_link(dest_url.to_string(), range.start),
+            Tag::Image { .. } => {}
             Tag::Table(alignments) => self.start_table(alignments),
             Tag::TableHead => self.start_table_head(),
             Tag::TableRow => self.start_table_row(range),
             Tag::TableCell => self.start_table_cell(),
-            Tag::HtmlBlock
-            | Tag::FootnoteDefinition(_)
-            | Tag::Image { .. }
-            | Tag::MetadataBlock(_) => {}
+            Tag::HtmlBlock | Tag::FootnoteDefinition(_) | Tag::MetadataBlock(_) => {}
         }
     }
 
@@ -803,14 +818,12 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             }
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => self.pop_inline_style(),
             TagEnd::Link => self.pop_link(),
+            TagEnd::Image => {}
             TagEnd::Table => self.end_table(),
             TagEnd::TableHead => self.end_table_head(),
             TagEnd::TableRow => self.end_table_row(),
             TagEnd::TableCell => self.end_table_cell(),
-            TagEnd::HtmlBlock
-            | TagEnd::FootnoteDefinition
-            | TagEnd::Image
-            | TagEnd::MetadataBlock(_) => {}
+            TagEnd::HtmlBlock | TagEnd::FootnoteDefinition | TagEnd::MetadataBlock(_) => {}
         }
     }
 
@@ -891,7 +904,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     }
 
     fn text(&mut self, text: CowStr<'a>) {
-        if self.collecting_local_link_label() {
+        if self.buffer_link_label(&text) {
             let style = self.inline_styles.last().copied().unwrap_or_default();
             for (index, line) in text.lines().enumerate() {
                 if index > 0 {
@@ -944,15 +957,23 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             if i > 0 {
                 self.push_line(Line::default());
             }
-            let content = line.to_string();
             let style = self.inline_styles.last().copied().unwrap_or_default();
-            self.push_text_spans(&content, style);
+            let annotated = self.annotate_text_span(line, style);
+            self.push_annotated(annotated);
         }
         self.needs_newline = false;
     }
 
+    /// Begin an inline run at the list marker or after the preceding block.
+    fn start_pending_inline_line(&mut self) {
+        if (self.pending_marker_line || self.needs_newline) && !self.in_table_cell() {
+            self.push_line(Line::default());
+            self.needs_newline = false;
+        }
+    }
+
     fn code(&mut self, code: CowStr<'a>) {
-        if self.collecting_local_link_label() {
+        if self.buffer_link_label(&code) {
             self.push_local_link_label_span(Span::from(code.into_string()).style(self.styles.code));
             return;
         }
@@ -962,16 +983,13 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             return;
         }
 
-        if self.pending_marker_line {
-            self.push_line(Line::default());
-            self.pending_marker_line = false;
-        }
+        self.start_pending_inline_line();
         let span = Span::from(code.into_string()).style(self.styles.code);
         self.push_span(span);
     }
 
     fn html(&mut self, html: CowStr<'a>, inline: bool) {
-        if self.collecting_local_link_label() {
+        if self.buffer_link_label(&html) {
             let style = self.inline_styles.last().copied().unwrap_or_default();
             for (index, line) in html.lines().enumerate() {
                 if index > 0 {
@@ -1014,7 +1032,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     }
 
     fn hard_break(&mut self) {
-        if self.collecting_local_link_label() {
+        if self.buffer_link_label("\n") {
             self.push_local_link_label_break();
             return;
         }
@@ -1028,7 +1046,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     }
 
     fn soft_break(&mut self) {
-        if self.collecting_local_link_label() {
+        if self.buffer_link_label("\n") {
             self.push_local_link_label_break();
             return;
         }
@@ -1202,6 +1220,9 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 } else {
                     None
                 };
+                let code_language: Option<std::sync::Arc<str>> = diagram
+                    .is_none()
+                    .then(|| lang.split('`').next().unwrap_or_default().into());
                 let highlighted = match diagram {
                     Some(diagram) => diagram,
                     None => highlight_code_to_lines(&code, &lang),
@@ -1219,6 +1240,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 for hl_line in highlighted {
                     self.push_line(Line::default());
                     self.copy_line.code_source = Some(std::sync::Arc::clone(&source));
+                    self.copy_line.code_language = code_language.clone();
                     for span in hl_line.spans {
                         self.push_span(span);
                     }
@@ -1228,6 +1250,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
 
         self.needs_newline = true;
         self.in_code_block = false;
+        self.fence_start = None;
         self.indent_stack.pop();
     }
 
@@ -2276,14 +2299,17 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     }
 
     fn push_link(&mut self, dest_url: String, source: usize) {
+        self.start_pending_inline_line();
         let style_label = (self.is_hidden_link_destination)(&dest_url);
         if style_label {
             self.push_inline_style(self.styles.link);
         }
-        let show_destination = !style_label && should_render_link_destination(&dest_url);
+        // Buffer bare relative file labels too. Preserve their verbatim path and link
+        // style while comparing the same visible text as for formatted local paths.
+        let verbatim_destination = !style_label && !is_local_path_like_link(&dest_url);
         self.link = Some(LinkState {
             source,
-            show_destination,
+            verbatim_destination,
             style_label,
             has_visible_label: false,
             local_target_display: if is_local_path_like_link(&dest_url) {
@@ -2291,8 +2317,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             } else {
                 None
             },
-            local_label_spans: Vec::new(),
-            local_label_inline: Vec::new(),
+            local_label: Vec::new(),
             destination: dest_url,
         });
     }
@@ -2302,81 +2327,74 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             if link.style_label {
                 self.pop_inline_style();
             }
-            if link.show_destination
-                || (!link.has_visible_label && markdown_destination(&link.destination).is_some())
+            let formatted_path = link.local_target_display.is_some() && !link.verbatim_destination;
+            let has_label = link
+                .local_label
+                .iter()
+                .any(|(span, _)| !span.content.trim().is_empty());
+            let label_is_target = has_label
+                && link.local_target_display.as_ref().is_some_and(|display| {
+                    link.local_label
+                        .iter()
+                        .flat_map(|(span, _)| span.content.bytes())
+                        .eq(display.bytes())
+                });
+            let target_style = if formatted_path {
+                self.styles.code
+            } else {
+                self.styles.link
+            };
+            if has_label || link.verbatim_destination {
+                self.push_link_label(link.local_label, label_is_target.then_some(target_style));
+            }
+            if !label_is_target
+                && (link.verbatim_destination
+                    || (!link.has_visible_label
+                        && markdown_destination(&link.destination).is_some()))
             {
-                // Link destinations are rendered as " (url)" suffixes. When parsing table cells,
-                // append the suffix into the active cell buffer rather than the outer paragraph
-                // line to avoid detached url lines.
                 let span = Span::styled(link.destination.clone(), self.styles.link);
-                if self.in_table_cell() {
-                    self.push_span_to_table_cell(" (".into());
-                    self.push_link_target(span, &link.destination, link.source);
-                    self.push_span_to_table_cell(")".into());
-                } else {
-                    self.push_span(" (".into());
-                    self.push_link_target(span, &link.destination, link.source);
-                    self.push_span(")".into());
+                let enclose_destination = has_label
+                    || link.has_visible_label
+                    || markdown_destination(&link.destination).is_none();
+                if enclose_destination {
+                    self.push_inline_span(" (".into());
                 }
-            } else if let Some(local_target_display) = link.local_target_display {
-                let show_label = link
-                    .local_label_spans
-                    .iter()
-                    .any(|span| !span.content.trim().is_empty());
+                self.push_link_target(span, &link.destination, link.source);
+                if enclose_destination {
+                    self.push_inline_span(")".into());
+                }
+            } else if !label_is_target && let Some(display) = link.local_target_display {
+                if has_label {
+                    self.push_inline_span(" (".into());
+                }
                 let style = self
                     .inline_styles
                     .last()
                     .copied()
                     .unwrap_or_default()
                     .patch(self.styles.code);
-                let span = Span::styled(local_target_display, style);
-                if self.in_table_cell() {
-                    if show_label {
-                        for (label_span, inline) in link
-                            .local_label_spans
-                            .into_iter()
-                            .zip(link.local_label_inline)
-                        {
-                            let previous = std::mem::replace(&mut self.copy_inline, inline);
-                            self.push_span_to_table_cell(label_span);
-                            self.copy_inline = previous;
-                        }
-                        self.push_span_to_table_cell(" (".into());
-                    }
-                    self.copy_inline.push(crate::markdown_copy::Inline::Literal);
-                    self.push_link_target(span, &link.destination, link.source);
-                    self.copy_inline.pop();
-                    if show_label {
-                        self.push_span_to_table_cell(")".into());
-                    }
-                } else {
-                    if self.pending_marker_line {
-                        self.push_line(Line::default());
-                    }
-                    if show_label {
-                        for (label_span, inline) in link
-                            .local_label_spans
-                            .into_iter()
-                            .zip(link.local_label_inline)
-                        {
-                            let previous = std::mem::replace(&mut self.copy_inline, inline);
-                            self.push_span(label_span);
-                            self.copy_inline = previous;
-                        }
-                        self.push_span(" (".into());
-                    }
-                    self.copy_inline.push(crate::markdown_copy::Inline::Literal);
-                    self.push_link_target(span, &link.destination, link.source);
-                    self.copy_inline.pop();
-                    if show_label {
-                        self.push_span(")".into());
-                    }
-                    self.line_ends_with_local_link_target = true;
+                self.copy_inline.push(crate::markdown_copy::Inline::Literal);
+                self.push_link_target(Span::styled(display, style), &link.destination, link.source);
+                self.copy_inline.pop();
+                if has_label {
+                    self.push_inline_span(")".into());
                 }
+            }
+            if formatted_path && !self.in_table_cell() {
+                self.line_ends_with_local_link_target = true;
             }
         }
     }
 
+    fn push_inline_span(&mut self, span: Span<'static>) {
+        if self.in_table_cell() {
+            self.push_span_to_table_cell(span);
+        } else {
+            self.push_span(span);
+        }
+    }
+
+    // Annotate the full target once, even when its label contains multiple styled spans.
     fn push_link_target(&mut self, span: Span<'static>, destination: &str, source: usize) {
         let mut target = HyperlinkLine::default();
         target.push_span(span, Some(destination));
@@ -2394,23 +2412,62 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         }
     }
 
-    fn collecting_local_link_label(&self) -> bool {
-        self.link
-            .as_ref()
-            .and_then(|link| link.local_target_display.as_ref())
-            .is_some()
+    fn push_link_label(
+        &mut self,
+        label: Vec<(Span<'static>, Vec<crate::markdown_copy::Inline>)>,
+        target_style: Option<Style>,
+    ) {
+        // A plain filename copies literally. If the author formatted any part of the
+        // label, keep the copy marks for the entire label, including partial selections.
+        let plain_target = target_style.is_some()
+            && label
+                .iter()
+                .flat_map(|(_, inline)| inline)
+                .all(|mark| matches!(mark, crate::markdown_copy::Inline::Ignored));
+        for (mut span, mut inline) in label {
+            if let Some(style) = target_style {
+                span.style = span.style.patch(style);
+                if plain_target {
+                    inline.push(crate::markdown_copy::Inline::Literal);
+                }
+            }
+            let previous = std::mem::replace(&mut self.copy_inline, inline);
+            self.push_inline_span(span);
+            self.copy_inline = previous;
+        }
+    }
+
+    fn buffer_link_label(&mut self, text: &str) -> bool {
+        let Some(link) = &mut self.link else {
+            return false;
+        };
+        if link.local_target_display.is_none() {
+            return false;
+        }
+        if link.verbatim_destination {
+            // A label with an authored break cannot equal a single-line destination.
+            // Emit its buffered prefix and resume normal layout for the rest of the link.
+            if text.contains('\n') {
+                link.local_target_display = None;
+                let label = std::mem::take(&mut link.local_label);
+                self.push_link_label(label, /*target_style*/ None);
+                return false;
+            }
+            self.line_ends_with_local_link_target = false;
+        }
+        true
     }
 
     fn push_local_link_label_span(&mut self, span: Span<'static>) {
         if let Some(link) = self.link.as_mut() {
-            link.local_label_spans.push(span);
-            link.local_label_inline.push(
+            link.local_label.push((
+                span,
                 self.copy_inline[..self
                     .copy_inline
                     .len()
                     .min(crate::markdown_copy::MAX_COPY_DEPTH)]
                     .to_vec(),
-            );
+            ));
         }
     }
 
@@ -2418,8 +2475,8 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         let needs_space = self
             .link
             .as_ref()
-            .and_then(|link| link.local_label_spans.last())
-            .and_then(|span| span.content.chars().last())
+            .and_then(|link| link.local_label.last())
+            .and_then(|(span, _)| span.content.chars().last())
             .is_some_and(|character| !character.is_whitespace());
         if needs_space {
             self.push_local_link_label_span(" ".into());
@@ -2501,6 +2558,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             .and_then(|source| source.copy.as_deref())
             .cloned()
             .unwrap_or_default();
+        copy.block = self.blocks.current();
         copy.code_source = self.transformed_code_source.clone();
         copy.quote_source = self.quote_sources.first().cloned();
         copy.prefix = self.copy_prefix(pending_marker_line);
@@ -2533,10 +2591,12 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         self.current_subsequent_indent = self.prefix_spans(/*pending_marker_line*/ false);
         self.current_line_style = style;
         self.copy_line = crate::markdown_copy::CopyLine::default();
+        self.copy_line.block = self.blocks.current();
         self.copy_line.prefix = self.copy_prefix(was_pending);
         self.copy_line.continuation = self.copy_prefix(/*pending_marker_line*/ false);
         self.copy_line.item_prefix = self.copy_prefix(/*pending_marker_line*/ true);
         self.copy_line.code = self.in_code_block;
+        self.copy_line.fenced_code = self.fence_start.is_some();
         self.copy_line.code_source = self.transformed_code_source.clone();
         self.copy_line.quote_source = self.quote_sources.first().cloned();
         // Heading markers are already visible; retain them as Markdown syntax.
@@ -2600,11 +2660,6 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             );
             self.display_columns.append_annotated(line, appended);
         }
-    }
-
-    fn push_text_spans(&mut self, text: &str, style: Style) {
-        let annotated = self.annotate_text_span(text, style);
-        self.push_annotated(annotated);
     }
 
     fn annotate_text_span(&mut self, text: &str, style: Style) -> HyperlinkLine {

@@ -527,7 +527,9 @@ impl App {
             } else {
                 worker::send(handle, request, origin).await
             };
-            if let OperationScope::Thread(thread_id) = scope && !urgent {
+            if let OperationScope::Thread(thread_id) = scope
+                && !urgent
+            {
                 let _ = completions
                     .send(LocalThreadCompletion::Submission {
                         thread_id,
@@ -538,7 +540,12 @@ impl App {
                     .await;
             } else {
                 let _ = control_completions.send(ServerCompletion::Request(Box::new(
-                    ControlCompletion { scope, id, epoch, outcome },
+                    ControlCompletion {
+                        scope,
+                        id,
+                        epoch,
+                        outcome,
+                    },
                 )));
             }
         }));
@@ -679,7 +686,10 @@ impl App {
                     })
                     .filter_map(|lane| lane.active.origin.thread_id())
                     .collect::<HashSet<_>>();
-                if lanes.keys().any(|key| !matches!(key, OperationLane::ThreadMetadata(_))) {
+                if lanes
+                    .keys()
+                    .any(|key| !matches!(key, OperationLane::ThreadMetadata(_)))
+                {
                     self.chat_widget.add_error_message("Connection changed while sending. The original may still be delivered; pending messages return as drafts and have not been resent.".into());
                 }
                 for (_, lane) in lanes {
@@ -705,9 +715,7 @@ impl App {
                     }
                     self.cleanup_unsent_operations(lane.waiting.iter(), &protected_starts)
                         .await;
-                    if matches!(lane.state, LaneState::Queued)
-                        || matches!(&lane.active.request, SubmissionRequest::Operation(operation) if matches!(&**operation, ServerOperation::Realtime(realtime) if realtime.is_preparation()))
-                    {
+                    if matches!(lane.state, LaneState::Queued) {
                         self.cleanup_unsent_operations(
                             std::iter::once(&lane.active),
                             &protected_starts,
@@ -914,31 +922,10 @@ impl App {
             self.refresh_submission_preview();
             return Ok(());
         }
-        if let SubmissionOutcome::Operation(Ok(OperationReceipt::RealtimePrepared(result))) =
-            &outcome
-            && let OperationOrigin::Thread { thread_id, store } = &origin
-            && self
-                .thread_event_channels
-                .get(thread_id)
-                .is_some_and(|channel| Arc::ptr_eq(&channel.store, store))
-            && self.continue_realtime_preparation(*thread_id, &mut active, result.clone())
-        {
-            self.server_operations.lanes.insert(
-                key,
-                SubmissionLane {
-                    active,
-                    state: LaneState::Queued,
-                    waiting,
-                },
-            );
-            self.drive_server_operations(server);
-            self.refresh_submission_preview();
-            return Ok(());
-        }
         if let SubmissionOutcome::Operation(Ok(OperationReceipt::VoicePreference(
-            voice_preferences::VoicePreferenceReceipt::Saved(write),
+            voice_preferences::VoicePreferenceReceipt::Saved,
         ))) = &outcome
-            && Self::continue_voice_preference(&mut active, write)
+            && Self::continue_voice_preference(&mut active)
         {
             self.server_operations.lanes.insert(
                 key,
@@ -1014,7 +1001,6 @@ impl App {
                         && !operation
                             .ui_request()
                             .is_some_and(ui_requests::UiRequest::is_read_only)
-                        && !matches!(&**operation, ServerOperation::Realtime(operation) if operation.is_preparation())
                         && !matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Voice(preference)) if preference.is_read_only())
                         && !matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Removal(removal)) if removal.is_read_only())
                         && !matches!(

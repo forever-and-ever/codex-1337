@@ -1,7 +1,6 @@
 use crate::clock_format::ClockFormat;
 use crate::exec_command::relativize_to_home;
 use crate::legacy_core::config::Config;
-use crate::status::StatusAccountDisplay;
 use crate::text_formatting;
 use crate::width::display_width;
 use chrono::DateTime;
@@ -89,12 +88,6 @@ pub(crate) fn compose_agents_summary(config: &Config, paths: &[PathUri]) -> Stri
     } else {
         rels.join(", ")
     }
-}
-
-pub(crate) fn compose_account_display(
-    account_display: Option<&StatusAccountDisplay>,
-) -> Option<StatusAccountDisplay> {
-    account_display.cloned()
 }
 
 pub(crate) fn plan_type_display_name(plan_type: PlanType) -> String {

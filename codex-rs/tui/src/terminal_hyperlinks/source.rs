@@ -27,6 +27,9 @@ pub(crate) struct LogicalLineSource {
     /// never on the client's own.
     pub(crate) bracket: Option<crate::warpaint::Bracket>,
     pub(crate) text: Arc<str>,
+    pub(crate) message: bool,
+    /// Paragraph embedding levels indexed by logical byte, shared across wrapped message rows.
+    pub(crate) bidi: Option<Arc<[unicode_bidi::Level]>>,
     pub(crate) copy: Option<Arc<crate::markdown_copy::CopyLine>>,
     /// Selectable label length and the original body, whose Markdown ranges exclude the label.
     pub(crate) labelled_body: Option<Arc<(usize, LogicalLineSource)>>,
@@ -53,6 +56,8 @@ impl LogicalLineSource {
             output_provenance: Default::default(),
             bracket: None,
             text: text.into(),
+            message: false,
+            bidi: None,
             copy: None,
             labelled_body: None,
             copy_as_prose: false,
@@ -116,6 +121,8 @@ impl LogicalLineSource {
             output_provenance: self.output_provenance,
             bracket: self.bracket,
             text: Arc::clone(&self.text),
+            message: self.message,
+            bidi: self.bidi.clone(),
             copy: self.copy.clone(),
             labelled_body: self.labelled_body.clone(),
             copy_as_prose: self.copy_as_prose,

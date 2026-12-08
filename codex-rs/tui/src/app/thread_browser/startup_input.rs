@@ -38,6 +38,7 @@ pub(in crate::app) struct StartupHistoryInput {
     initial_user_message: Option<UserMessage>,
     launch_warning: Option<String>,
     destination: StartupDestination,
+    pub(in crate::app) resume_preset: Option<crate::resume_permissions::DeferredResumePreset>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -52,11 +53,13 @@ impl StartupHistoryInput {
         prompt: Option<String>,
         images: Vec<PathBuf>,
         launch_warning: Option<String>,
+        resume_preset: Option<crate::resume_permissions::DeferredResumePreset>,
     ) -> Self {
         Self {
             initial_user_message: create_initial_user_message(prompt, images, Vec::new()),
             launch_warning,
             destination: StartupDestination::Saved,
+            resume_preset,
         }
     }
 }
@@ -70,6 +73,18 @@ impl App {
         action: HistoryAction,
     ) {
         if !self.can_select_thread() {
+            return;
+        }
+        if action == HistoryAction::Resume
+            && (key.backend != server.backend_id() || server.uses_remote_workspace())
+            && self
+                .startup_history_input
+                .as_ref()
+                .is_some_and(|input| input.resume_preset.is_some())
+        {
+            self.add_agents_overview_error(
+                "Permission overrides are not supported when resuming a remote task.".into(),
+            );
             return;
         }
         if key.backend == server.backend_id() {
@@ -198,9 +213,12 @@ impl App {
     ) {
         server.install_bootstrap_catalog(bootstrap);
         self.model_catalog = Arc::new(
-            ModelCatalog::new(bootstrap.available_models.clone())
-                .for_backend(server.backend_id(), &mut self.provider_writes)
-                .with_collaboration_modes(bootstrap.collaboration_modes.clone()),
+            ModelCatalog::new(
+                bootstrap.available_models.clone(),
+                bootstrap.catalog_provider.clone(),
+            )
+            .for_backend(server.backend_id(), &mut self.provider_writes)
+            .with_collaboration_modes(bootstrap.collaboration_modes.clone()),
         );
     }
 

@@ -143,7 +143,7 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
     let preambles = items
         .iter()
         .filter_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => match &event.item {
+            RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. } => match &event.item {
                 codex_protocol::items::TurnItem::Preamble(item) => Some(item),
                 _ => None,
             },
@@ -186,7 +186,7 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
         .iter()
         .skip_while(|line| !matches!(line.item, RolloutItem::Compacted(_)))
         .skip(/*n*/ 1)
-        .take_while(|line| !matches!(line.item, RolloutItem::EventMsg(_)))
+        .take_while(|line| !matches!(line.item, RolloutItem::EventMsg { .. }))
         .find_map(|line| match &line.item {
             RolloutItem::TurnContext(context) => Some(context.summary),
             _ => None,

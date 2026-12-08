@@ -86,6 +86,14 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
     } else {
         (RESULT, "png")
     };
+    let expected_metadata = if gif_enabled {
+        json!({})
+    } else {
+        json!({
+            "entries": [{"name": "first", "value": 1.5}],
+            "futureKey": {"nestedKey": [false, 0, null]}
+        })
+    };
     let server = responses::start_mock_server().await;
     mock_server::run(&[&server], async {
         Mock::given(method("POST"))
@@ -97,7 +105,7 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
                         "created": 1,
                         "background": "opaque",
                         "data": [
-                            {"b64_json": result, "generation_id": "gen-image-123"},
+                            {"b64_json": result, "generation_id": "gen-image-123", "image_metadata": expected_metadata},
                             {"b64_json": "ignored", "generation_id": "gen-other"},
                         ],
                     })),
@@ -105,8 +113,8 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
             .expect(1)
             .mount(&server)
             .await;
-        let mut arguments =
-            imagegen_arguments("paint a blue whale", requested_transparent_background);
+        let mut arguments = imagegen_arguments("paint a blue whale", requested_transparent_background);
+
         if gif_enabled {
             arguments["gif"] = json!({"frame_count": 2, "frame_duration_ms": 200});
         }
@@ -189,6 +197,7 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
             transparent_background,
             saved_path: Some(saved_path),
             generation_id,
+            image_metadata,
             ..
         }) = completed.item.payload
         else {
@@ -197,6 +206,7 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
         assert_eq!(status, "completed");
         assert_eq!(revised_prompt.as_deref(), Some("paint a blue whale"));
         assert_eq!(generation_id.as_deref(), Some("gen-image-123"));
+        assert_eq!(Some(&image_metadata), expected_metadata.as_object());
         assert_eq!(
             image,
             GeneratedImageRef::Inline {
@@ -258,6 +268,10 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
 
         let requests = response_mock.requests();
         assert_eq!(requests.len(), 2);
+        assert!(
+            !requests[1].body_json().to_string().contains("futureKey"),
+            "surface metadata must stay out of the model request"
+        );
         let output = requests[1].function_call_output(call_id);
         if !gif_enabled {
             assert_eq!(
@@ -399,6 +413,7 @@ async fn transparent_image_preserves_output_metadata_and_persisted_history(
         image,
         transparent_background,
         input_images,
+        image_metadata,
         ..
     }) = completed.item.payload
     else {
@@ -413,6 +428,10 @@ async fn transparent_image_preserves_output_metadata_and_persisted_history(
     );
     assert_eq!(transparent_background, Some(true));
     assert_eq!(input_images, expected_inputs);
+    assert_eq!(
+        image_metadata.get("futureKey"),
+        Some(&json!({"nestedKey": [0, false, null]}))
+    );
 
     drop(mcp);
     let mut resumed = TestAppServer::builder()
@@ -443,6 +462,7 @@ async fn transparent_image_preserves_output_metadata_and_persisted_history(
         Some("gen-transparent")
     );
     assert_eq!(persisted_image.input_images, expected_inputs);
+    assert_eq!(persisted_image.image_metadata, image_metadata);
 
     let resume_id = resumed
         .send_thread_resume_request(ThreadResumeParams {
@@ -467,6 +487,7 @@ async fn transparent_image_preserves_output_metadata_and_persisted_history(
         Some("gen-transparent")
     );
     assert_eq!(resumed_image.input_images, expected_inputs);
+    assert_eq!(resumed_image.image_metadata, image_metadata);
 
     Ok(())
     })
@@ -705,6 +726,7 @@ async fn standalone_image_generation_failure_emits_terminal_item(
             input_images: Vec::new(),
             imagegen_request_id: None,
             generation_id: None,
+            image_metadata: Default::default(),
         })
     );
 
@@ -1155,7 +1177,7 @@ generatedImage(result);
 
 #[cfg(not(windows))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gif_edit_from_code_mode_preserves_animation_and_api_defaults() -> Result<()> {
+async fn deferred_gif_edit_from_code_mode_preserves_animation_and_api_defaults() -> Result<()> {
     let call_id = "code-mode-gif-edit";
     let server = responses::start_mock_server().await;
     Mock::given(method("POST"))
@@ -1216,11 +1238,12 @@ generatedImage(result);
     start_turn(
         &mut mcp,
         ThreadStartParams {
+            model: Some("gpt-5.5".into()),
             config: Some(
-                [(
-                    "features.image_generation_animation".to_string(),
-                    json!(true),
-                )]
+                [
+                    ("features.image_generation_animation".into(), json!(true)),
+                    ("features.defer_image_generation".into(), json!(true)),
+                ]
                 .into(),
             ),
             ..Default::default()
@@ -1265,6 +1288,7 @@ generatedImage(result);
             input_images: Vec::new(),
             imagegen_request_id: None,
             generation_id: None,
+            image_metadata: Default::default(),
         }
     );
     assert_eq!(
@@ -1301,6 +1325,7 @@ generatedImage(result);
     assert_eq!(requests.len(), 2);
     assert!(requests[0].body_contains_text("image_gen__imagegen"));
     let output = requests[1].custom_tool_call_output(call_id);
+    assert_eq!(output["output"][0]["text"], "Script completed\nOutput:\n");
     let contract = output["output"][1]["text"]
         .as_str()
         .context("imagegen input contract should be available through discovery")?;
@@ -1550,7 +1575,11 @@ async fn mount_image_response_with_background(server: &MockServer, background: &
                 .set_body_json(json!({
                     "created": 1,
                     "background": background,
-                    "data": [{"b64_json": RESULT, "generation_id": "gen-transparent"}],
+                    "data": [{
+                        "b64_json": RESULT,
+                        "generation_id": "gen-transparent",
+                        "image_metadata": {"futureKey": {"nestedKey": [0, false, null]}}
+                    }],
                 })),
         )
         .expect(1)
@@ -1564,7 +1593,11 @@ async fn mount_image_edit_response(server: &MockServer) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "created": 1,
             "background": "transparent",
-            "data": [{"b64_json": RESULT, "generation_id": "gen-transparent"}],
+            "data": [{
+                "b64_json": RESULT,
+                "generation_id": "gen-transparent",
+                "image_metadata": {"futureKey": {"nestedKey": [0, false, null]}}
+            }],
         })))
         .expect(1)
         .mount(server)

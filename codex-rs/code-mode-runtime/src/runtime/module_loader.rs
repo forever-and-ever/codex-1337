@@ -1,4 +1,4 @@
-use serde_json::Value as JsonValue;
+use codex_code_mode_protocol::CodeModeToolResult;
 
 use super::CompletionState;
 use super::RuntimeState;
@@ -50,7 +50,7 @@ pub(super) fn evaluate_main_module(
 pub(super) fn resolve_tool_response(
     scope: &mut v8::PinScope<'_, '_>,
     id: &str,
-    response: Result<JsonValue, String>,
+    response: Result<CodeModeToolResult, String>,
 ) -> Result<(), String> {
     let pending = {
         let state = scope
@@ -67,9 +67,14 @@ pub(super) fn resolve_tool_response(
     let resolver = v8::Local::new(&tc, &pending.resolver);
     match response {
         Ok(result) => {
+            let is_mcp = matches!(result, CodeModeToolResult::McpCallToolResult(_));
+            let result = result.into_json();
             let value = json_to_v8(&mut tc, &result)
                 .ok_or_else(|| "failed to serialize tool response".to_string())?;
             super::native_result::brand(&mut tc, value, pending.native_execution, &result)?;
+            if is_mcp {
+                super::mcp_result::mark(&mut tc, value);
+            }
             resolver.resolve(&tc, value);
         }
         Err(error_text) => {

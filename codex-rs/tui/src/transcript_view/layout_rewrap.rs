@@ -36,12 +36,11 @@ impl LayoutCache {
         let index = index.unwrap_or_else(|| {
             let source = Arc::clone(source);
             let render = move || {
-                let layout = source.rewrap(width);
-                Arc::new(if separated {
-                    layout.with_leading_separator()
-                } else {
-                    layout
-                })
+                let mut layout = source.rewrap(width);
+                if separated {
+                    layout = layout.with_leading_separator();
+                }
+                Arc::new(layout.with_block_index())
             };
             let state = match &self.frames {
                 Some(frames) => State::Preparing(super::super::preparation::Pending::new(

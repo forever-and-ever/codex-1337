@@ -90,7 +90,7 @@ impl App {
         } else {
             let outcome = crate::session_resume::resolve_cwd_for_resume_or_fork(
                 tui,
-                &self.config,
+                &self.local_settings,
                 if matches!(basis.mode, Some(ResumeCwdMode::Current)) {
                     None
                 } else {

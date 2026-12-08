@@ -246,6 +246,7 @@ impl App {
         initial_prompt: Option<String>,
         initial_images: Vec<PathBuf>,
         session_selection: SessionSelection,
+        initial_resume_preset: Option<crate::resume_permissions::InitialResumePreset>,
         history_browser: Option<super::thread_browser::BrowserEntry>,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
@@ -262,6 +263,13 @@ impl App {
         use crate::ui_latency::Stage;
         use crate::ui_latency::enter;
         let startup_stage = enter(Stage::Startup);
+        use crate::resume_permissions::InitialResumePreset;
+        let (initial_resume_config, browser_resume_preset) = match initial_resume_preset {
+            Some(InitialResumePreset::Direct(config)) => (Some(config), None),
+            Some(InitialResumePreset::Browser(preset)) => (None, Some(preset)),
+            None => (None, None),
+        };
+        let confirm_resume_preset = initial_resume_config.is_some();
 
         async fn shutdown_startup_sessions(sessions: impl IntoIterator<Item = AppServerSession>) {
             let shutdowns = sessions.into_iter().map(AppServerSession::shutdown);
@@ -397,6 +405,7 @@ impl App {
                 account: crate::app_server_session::BootstrapAccount::AwaitingResume,
                 default_model: None,
                 available_models: Vec::new(),
+                catalog_provider: None,
                 collaboration_modes: Vec::new(),
                 allowed_approval_policies: None,
             },
@@ -496,7 +505,7 @@ impl App {
         }
         let mut provider_writes = HashMap::new();
         let model_catalog = Arc::new(
-            ModelCatalog::new(available_models.clone())
+            ModelCatalog::new(available_models.clone(), bootstrap.catalog_provider)
                 .for_backend(app_server.backend_id(), &mut provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );
@@ -569,6 +578,7 @@ impl App {
                         initial_prompt,
                         initial_images,
                         daemon_startup_warning.take(),
+                        browser_resume_preset,
                     ),
                 ),
                 None,
@@ -681,26 +691,36 @@ impl App {
                         &harness_overrides,
                     )
                 };
+                let permission_overrides = if confirm_resume_preset {
+                    crate::resume_permissions::ResumePermissions::PRESET
+                } else {
+                    crate::resume_permissions::ResumePermissions::from_overrides(
+                        &config,
+                        &harness_overrides,
+                    )
+                };
+                let scoped = initial_resume_config
+                    .map(|preset| crate::resume_permissions::scope_permissions(&config, *preset));
+                let resume_config = scoped.as_ref().unwrap_or(&config);
                 let resumed = match startup_draft
                     .run_until(
                         tui,
                         app_server.resume_thread_with_permission_overrides(
                             &local_settings,
-                            config.clone(),
+                            resume_config.clone(),
                             target_session.thread_id,
                             model_settings,
-                            crate::resume_permissions::ResumePermissions::from_overrides(
-                                &config,
-                                &harness_overrides,
-                            ),
+                            permission_overrides,
                         ),
                     )
                     .await
                 {
                     Ok(Ok(resumed)) => Ok(resumed),
                     Ok(Err(err))
-                        if crate::app_server_session::is_active_writer_error(&err)
-                            || crate::app_server_session::model_provider_error(&err).is_some() =>
+                        if !confirm_resume_preset
+                            && (crate::app_server_session::is_active_writer_error(&err)
+                                || crate::app_server_session::model_provider_error(&err)
+                                    .is_some()) =>
                     {
                         provider_error = crate::app_server_session::model_provider_error(&err);
                         read_only_thread = true;
@@ -737,21 +757,15 @@ impl App {
                         }
                     }
                 } else {
-                    let action = SessionStartAction::Resume(
-                        model_settings,
-                        crate::resume_permissions::ResumePermissions::from_overrides(
-                            &config,
-                            &harness_overrides,
-                        ),
-                    );
+                    let action = SessionStartAction::Resume(model_settings, permission_overrides);
                     let resumed = complete_session_start(
                         &mut app_server,
                         SessionStartConfig {
-                            config: &config,
+                            config: resume_config,
                             local_settings: &local_settings,
                         },
                         &target_session,
-                        action,
+                        action.clone(),
                         resumed,
                         async || {
                             startup_draft.flush_pending_events(tui).await?;
@@ -866,7 +880,7 @@ impl App {
                         local_settings: &local_settings,
                     },
                     &target_session,
-                    action,
+                    action.clone(),
                     forked,
                     async || {
                         startup_draft.flush_pending_events(tui).await?;
@@ -1047,11 +1061,12 @@ See the Codex keymap documentation for supported actions and examples."
             live_work: Default::default(),
             native_history: Default::default(),
             turn_tips: Default::default(),
-            transcript_view: Default::default(),
+            transcript_view: {
+                let mut view = crate::transcript_view::TranscriptView::default();
+                view.bidi_layout = tui.terminal.bidi_layout;
+                view
+            },
             conversation_frame: Default::default(),
-            last_rendered_history_tail: None,
-            last_thread_usage_status_cell: None,
-            pending_thread_usage_history_refresh: false,
             overlay: None,
             retained_analytics: None,
             deferred_history_lines: Vec::new(),
@@ -1157,7 +1172,9 @@ See the Codex keymap documentation for supported actions and examples."
             // Prewarm WSL interop off the UI thread, without accessing clipboard contents.
             let _ = tui.clipboard.warm_text_reader(tui.frame_requester());
         }
-        app.remember_launch_permissions();
+        if !confirm_resume_preset {
+            app.remember_launch_permissions();
+        }
         if !tui.is_terminal_focused() {
             app.recap.note_focus_lost(Instant::now());
         }
@@ -1408,7 +1425,7 @@ See the Codex keymap documentation for supported actions and examples."
         };
         // Let the pending terminal poll unwind while the app server shuts down.
         tui.pause_events();
-        app.chat_widget.mention_usage_mut().flush().await;
+        app.chat_widget.picker_usage_mut().flush().await;
         if let Err(err) = backends.shutdown().await {
             tracing::warn!(error = %err, "failed to shut down embedded app server");
         }

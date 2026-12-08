@@ -1,5 +1,6 @@
 //! Model-family presentation at constrained sizes and with configured list bindings.
 
+use super::app_server::configured_thread_session;
 use super::*;
 use pretty_assertions::assert_eq;
 
@@ -41,11 +42,12 @@ async fn model_picker_opens_after_discovery_populates_an_empty_catalog() {
         .map(|lines| lines_to_single_string(lines))
         .collect::<String>();
     assert!(refusal.contains(chat.account_ready_reason().expect("pending payer reason")));
+    let presets = chat.model_catalog.models().to_vec();
     chat.update_account_state(account);
     assert!(chat.account_ready_reason().is_none());
     assert!(chat.has_codex_backend_auth());
     chat.thread_id = Some(ThreadId::new());
-    let presets = std::mem::take(&mut Arc::make_mut(&mut chat.model_catalog).models);
+    assert!(chat.model_catalog.models().is_empty());
     chat.open_model_popup();
     let loading = render_bottom_popup(&chat, /*width*/ 80);
     let loading_title = loading.lines().find(|line| line.contains("Loading models"));
@@ -71,4 +73,81 @@ async fn model_picker_opens_after_discovery_populates_an_empty_catalog() {
     ));
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("model_selection_after_discovery", popup);
+}
+
+#[tokio::test]
+async fn model_picker_restores_provider_models_and_ignores_late_replies() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut session = configured_thread_session(ThreadId::new());
+    session.model_provider_id = "openai".into();
+    let defaults = chat.model_catalog.models().to_vec();
+    let mut alternate = defaults[0].clone();
+    alternate.model = "alternate-only".into();
+    let alternate = vec![alternate];
+
+    chat.handle_thread_session(session.clone());
+    chat.open_model_popup();
+    let stale = chat.model_popup_request.as_ref().unwrap().id();
+    let mut other = session.clone();
+    other.thread_id = ThreadId::new();
+    other.model_provider_id = "alternate".into();
+    chat.handle_thread_session(other.clone());
+    assert!(chat.model_popup_request.is_some());
+    chat.open_model_popup();
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Loading models"));
+    assert_eq!(chat.model_catalog.provider(), Some("alternate"));
+    let current = chat.model_popup_request.as_ref().unwrap().id();
+    assert!(chat.on_models_loaded(
+        current,
+        Ok(crate::model_catalog::ModelListing {
+            models: alternate.clone(),
+            providers: Vec::new()
+        })
+    ));
+    assert!(!chat.model_catalog.is_default_provider());
+    assert_eq!(chat.model_catalog.default_models(), defaults);
+
+    while events.try_recv().is_ok() {}
+    chat.handle_thread_session(session.clone());
+    assert!(chat.model_popup_request.is_none());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::SyncModelCatalog))
+    );
+    assert!(!chat.on_models_loaded(
+        stale,
+        Ok(crate::model_catalog::ModelListing {
+            models: alternate.clone(),
+            providers: Vec::new()
+        })
+    ));
+    assert_eq!(chat.model_catalog.models(), defaults);
+    chat.handle_thread_session(other);
+    assert_eq!(chat.model_catalog.models(), alternate);
+    assert!(chat.model_popup_request.is_none());
+    chat.open_model_popup();
+    assert!(chat.model_popup_request.is_some());
+
+    chat.clear_account_models();
+    assert!(chat.model_catalog.models().is_empty());
+    chat.handle_thread_session(session);
+    assert!(chat.model_catalog.models().is_empty());
+}
+
+#[tokio::test]
+async fn legacy_remote_picker_keeps_the_server_catalog_unscoped() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let preset = get_available_model(&chat, "gpt-5.5");
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        /*provider*/ None,
+    ));
+    let mut session = configured_thread_session(ThreadId::new());
+    session.model_provider_id = "alternate".into();
+    chat.handle_thread_session(session);
+    chat.open_model_popup();
+    assert_eq!(chat.model_catalog.provider(), None);
+    assert_eq!(chat.model_catalog.models(), &[preset]);
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    assert_chatwidget_snapshot!("unscoped_remote_model_picker", popup);
 }

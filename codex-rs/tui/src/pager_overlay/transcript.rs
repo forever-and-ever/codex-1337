@@ -26,6 +26,7 @@ pub(crate) struct TranscriptOverlay {
     content_area: Rect,
     cursor: Option<(u16, u16)>,
     notice: Option<String>,
+    pending_notice_id: Option<u64>,
     pub(crate) pending_thread_link: Option<codex_protocol::ThreadId>,
     pub(crate) thread_link_source: Option<crate::app::thread_link_handoff::ThreadLinkSource>,
     pub(crate) browsing_footer: Option<Line<'static>>,
@@ -39,6 +40,7 @@ pub(crate) struct TranscriptOverlay {
 impl TranscriptOverlay {
     pub(crate) fn set_notice(&mut self, notice: String) {
         self.notice = Some(notice);
+        self.pending_notice_id = None;
     }
 
     pub(crate) fn thread_link_hover_area(&self, mouse: MouseEvent) -> Option<Rect> {
@@ -85,6 +87,7 @@ impl TranscriptOverlay {
             content_area: Rect::default(),
             cursor: None,
             notice: None,
+            pending_notice_id: None,
             pending_thread_link: None,
             thread_link_source: None,
             browsing_footer: None,
@@ -572,6 +575,7 @@ impl TranscriptOverlay {
 
     fn apply_action(&mut self, tui: &mut tui::Tui, action: ViewAction) {
         self.notice = None;
+        self.pending_notice_id = None;
         let resume_following = matches!(action, ViewAction::CopyAndFollow(_));
         let close_overlay = self.view.is_select_mode() || self.browsing_footer.is_some();
         if matches!(action, ViewAction::ExitSelectMode) {
@@ -598,10 +602,7 @@ impl TranscriptOverlay {
                     | Err(_) => {}
                 }
             }
-            self.notice = Some(match result {
-                Ok(status) => status.message("selection"),
-                Err(error) => error,
-            });
+            self.show_copy_notice(result);
         } else {
             match action {
                 ViewAction::OpenThreadLink(thread_id) => self.pending_thread_link = Some(thread_id),
@@ -613,6 +614,17 @@ impl TranscriptOverlay {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn show_copy_notice(&mut self, result: crate::clipboard_copy::worker::CopyResult) {
+        self.pending_notice_id = match &result {
+            Ok(crate::clipboard_copy::CopyStatus::Pending(id)) => Some(*id),
+            _ => None,
+        };
+        self.notice = Some(match result {
+            Ok(status) => status.message("selection"),
+            Err(error) => error,
+        });
     }
 
     pub(super) fn finish_pending_copy(
@@ -630,17 +642,20 @@ impl TranscriptOverlay {
             }
             _ => None,
         };
-        if let Some(follow) = self
+        let follow = self
             .view
-            .finish_copy(&self.cells, completion, /*current*/ true)
-        {
-            self.notice = Some(match &completion.1 {
+            .finish_copy(&self.cells, completion, /*current*/ true);
+        if self.pending_notice_id == Some(completion.0) || follow.is_some() {
+            self.set_notice(match &completion.1 {
                 Ok(status) => status.message("selection"),
                 Err(error) => format!("Copy failed: {error}"),
             });
-            if follow {
-                self.finish_select_follow(close_overlay.unwrap_or(false));
-            }
+        } else if self.pending_notice_id.is_some_and(|id| id < completion.0) {
+            self.pending_notice_id = None;
+            self.notice = None;
+        }
+        if follow == Some(true) {
+            self.finish_select_follow(close_overlay.unwrap_or(false));
         }
     }
 

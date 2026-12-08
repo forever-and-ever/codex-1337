@@ -253,16 +253,17 @@ fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, 
             || cell.as_any().is::<PlainHistoryCell>()
                 && lines.first().is_some_and(|line| {
                     let text = line.to_string();
-                    [
-                        "• Saved conversation to ",
-                        "• Copied conversation to clipboard",
-                        "• Copy unconfirmed; /export saves chat",
-                        "• Export canceled.",
-                        "■ Export failed: ",
-                        "■ Copy failed: ",
-                    ]
-                    .iter()
-                    .any(|prefix| text.starts_with(prefix))
+                    text.strip_prefix("• ") == Some(crate::clipboard_copy::UNCONFIRMED_COPY_MESSAGE)
+                        || [
+                            "• Saved conversation to ",
+                            "• Copied conversation to clipboard",
+                            "• Copy unconfirmed; /export saves chat",
+                            "• Export canceled.",
+                            "■ Export failed: ",
+                            "■ Copy failed: ",
+                        ]
+                        .iter()
+                        .any(|prefix| text.starts_with(prefix))
                 })
         {
             continue;

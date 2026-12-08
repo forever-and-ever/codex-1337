@@ -139,11 +139,7 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.loading = false;
-            state.connection_notice = Some(if self.reconnect.failed {
-                "Reconnect failed — agent list is stale; relaunch to retry"
-            } else {
-                "Reconnecting — agent list is stale"
-            });
+            state.connection_notice = Some(self.offline_overview_notice());
         } else if live {
             self.refresh_agents_overview_threads(app_server);
         }
@@ -501,7 +497,11 @@ impl App {
                 .map(|(rank, id)| (id, rank))
                 .collect()
         });
-        view.history_density = self.local_settings.tui.session_picker_view.unwrap_or_default();
+        view.history_density = self
+            .local_settings
+            .tui
+            .session_picker_view
+            .unwrap_or_default();
         view.can_return_to_chat =
             self.pending_startup_thread_start || self.current_displayed_thread_id().is_some();
         view.pin_action_pending = self.agents_overview.pending_pin_change.is_some();
@@ -964,10 +964,10 @@ impl App {
             // against the server catalog when config/read cleared the model.
             config.model = self
                 .model_catalog
-                .models
+                .models()
                 .iter()
                 .find(|model| model.is_default)
-                .or_else(|| self.model_catalog.models.first())
+                .or_else(|| self.model_catalog.models().first())
                 .map(|model| model.model.clone());
         }
         Some((config, remote_cwd))

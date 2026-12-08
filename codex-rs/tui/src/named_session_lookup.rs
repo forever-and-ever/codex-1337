@@ -19,6 +19,11 @@ pub(super) enum SessionCollection {
     Archived,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LabelVerification {
+    ReadThread,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AmbiguousSessionName {
     #[error(
@@ -51,6 +56,8 @@ pub(super) async fn lookup(
     name: &str,
     collections: &[SessionCollection],
     source_kind_filters: &[Vec<ThreadSourceKind>],
+    model_providers: Option<Vec<String>>,
+    verification: LabelVerification,
 ) -> Result<Option<Thread>> {
     if name.trim().is_empty() {
         return Ok(None);
@@ -74,7 +81,7 @@ pub(super) async fn lookup(
                         // Activity must not move an unread thread ahead of the cursor.
                         sort_key: Some(ThreadSortKey::CreatedAt),
                         sort_direction: None,
-                        model_providers: Some(Vec::new()),
+                        model_providers: Some(model_providers.clone().unwrap_or_default()),
                         source_kinds: Some(source_kinds.clone()),
                         archived: Some(matches!(collection, SessionCollection::Archived)),
                         section_id: None,
@@ -111,10 +118,14 @@ pub(super) async fn lookup(
                     let thread_id = ThreadId::from_string(&thread.id).wrap_err_with(|| {
                         format!("app server returned invalid session id `{}`", thread.id)
                     })?;
-                    let current = match app_server
-                        .thread_read(thread_id, /*include_turns*/ false)
-                        .await
-                    {
+                    let verified = match verification {
+                        LabelVerification::ReadThread => {
+                            app_server
+                                .thread_read(thread_id, /*include_turns*/ false)
+                                .await
+                        }
+                    };
+                    let current = match verified {
                         Ok(current) => current,
                         Err(err) => {
                             let Some(TypedRequestError::Server { source, .. }) =

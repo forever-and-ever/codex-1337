@@ -91,6 +91,7 @@ use codex_features::Feature;
 use codex_goal_extension::GoalService;
 use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::AuthManager;
+use codex_mcp::ParentMcpBindings;
 use codex_models_manager::manager::ModelCatalogSettings;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::ThreadId;
@@ -444,7 +445,14 @@ impl MessageProcessor {
                     thread_state_manager.clone(),
                 )),
                 None,
-            );
+            )
+            .with_guardian_policy_loader(Arc::new(config_manager.clone()));
+            let manager = match rpc_transport {
+                AppServerRpcTransport::Stdio => {
+                    manager.with_parent_mcp_bindings(ParentMcpBindings::from_launcher())
+                }
+                AppServerRpcTransport::Websocket | AppServerRpcTransport::InProcess => manager,
+            };
             let manager = codex_core::PromptCacheManager::with_prompt_cache_observer(
                 manager,
                 prompt_cache.observer(),
@@ -2294,6 +2302,12 @@ impl MessageProcessor {
                     .await?
                     .get_account_token_usage(params)
                     .await
+            }
+            ClientRequest::AccountVoiceSettingsRead { .. } => {
+                self.account_processor.read_voice_settings().await
+            }
+            ClientRequest::AccountVoiceSettingsWrite { params, .. } => {
+                self.account_processor.write_voice_settings(params).await
             }
             ClientRequest::GetWorkspaceMessages { params, .. } => {
                 self.account_processor

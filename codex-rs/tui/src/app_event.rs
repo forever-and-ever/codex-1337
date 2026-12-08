@@ -683,6 +683,7 @@ pub(crate) enum AppEvent {
 
     /// Copy text through the session clipboard worker.
     CopySelection {
+        feedback: Option<crate::chatwidget::StatusCopyFeedback>,
         text: Arc<str>,
         label: String,
         format: crate::clipboard_copy::CopyFormat,
@@ -819,6 +820,9 @@ pub(crate) enum AppEvent {
 
     /// Archive the current active main thread and return to the command center.
     ArchiveCurrentThread,
+
+    /// Request confirmation before archiving the displayed side chat.
+    RequestSideArchive(ThreadId),
     /// Permanently delete the current active main thread and return to the command center.
     DeleteCurrentThread,
 
@@ -1445,9 +1449,7 @@ pub(crate) enum AppEvent {
     EndInitialHistoryReplayBuffer,
 
     DiscardStreamItems(Vec<String>),
-    /// Replace the contiguous run of streaming `AgentMessageCell`s at the end of
-    /// the transcript with a single `AgentMarkdownCell` that stores the raw
-    /// markdown source and re-renders from it on resize.
+    /// Replace an answer's streaming fragments with source-backed markdown.
     ///
     /// Emitted by `ChatWidget::flush_answer_stream_with_separator` after stream
     /// finalization. The `App` handler walks backward through `transcript_cells`
@@ -1458,6 +1460,7 @@ pub(crate) enum AppEvent {
     /// `deferred_history_cell` lets callers add the final stream tail to the
     /// transcript without first writing its provisional render to scrollback.
     ConsolidateAgentMessage {
+        emitted_cells: usize,
         interrupted_item: Option<(String, String)>,
         source: String,
         item_id: Option<String>,
@@ -1470,6 +1473,7 @@ pub(crate) enum AppEvent {
 
     /// Update a message already committed before a tool started with its completed text.
     CorrectFlushedAgentMessage {
+        preserve_scrollback: bool,
         item: (String, String),
         cell: crate::history_cell::AgentMarkdownCell,
     },
@@ -1601,7 +1605,7 @@ pub(crate) enum AppEvent {
 
     /// Save the voice for subsequent conversations through the app server.
     PersistRealtimeVoiceSelection {
-        voice: codex_protocol::protocol::RealtimeVoice,
+        voice: codex_app_server_protocol::AccountVoiceOption,
     },
 
     /// Synchronize the conversation's service tier without saving a default.
@@ -1935,6 +1939,14 @@ pub(crate) enum AppEvent {
 
     /// Requests saving a local `/config` preference and refreshing its effective value.
     SaveConfigPreference(crate::config_panel::ConfigPreference),
+
+    SaveReasoningSummary {
+        backend: crate::backend_id::BackendId,
+        summary: codex_protocol::config_types::ReasoningSummary,
+    },
+    RefreshConfigReasoningSummary,
+
+    SyncModelCatalog,
 
     /// Save the transcript renderer preference for the next launch only.
 

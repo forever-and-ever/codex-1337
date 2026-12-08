@@ -40,7 +40,6 @@ pub(super) async fn collect<const MAX_BYTES: usize>(
         output_buffer,
         output_notify,
         output_closed,
-        output_closed_notify,
         cancellation_token,
         ..
     } = output;
@@ -57,6 +56,9 @@ pub(super) async fn collect<const MAX_BYTES: usize>(
                 &mut post_exit_deadline,
             ) => {}
         }
+        // Register closure before the drain; closure may publish a final chunk.
+        let closed = output_closed.closed();
+        let was_closed = output_closed.load(Ordering::Acquire);
         let drained_output: HeadTailBuffer<MAX_BYTES>;
         let has_drained_output: bool;
         let mut wait_for_output = None;
@@ -78,7 +80,7 @@ pub(super) async fn collect<const MAX_BYTES: usize>(
         }
         if !has_drained_output {
             exit_signal_received |= cancellation_token.is_cancelled();
-            if exit_signal_received && output_closed.load(Ordering::Acquire) {
+            if exit_signal_received && was_closed {
                 break StopReason::OutputClosed;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -95,7 +97,6 @@ pub(super) async fn collect<const MAX_BYTES: usize>(
                     break StopReason::PostExitDeadline;
                 }
                 let notified = wait_for_output.unwrap_or_else(|| output_notify.notified());
-                let closed = output_closed_notify.notified();
                 tokio::pin!(notified);
                 tokio::pin!(closed);
                 tokio::select! {

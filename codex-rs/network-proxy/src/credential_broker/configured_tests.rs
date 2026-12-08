@@ -1,4 +1,5 @@
 use super::CredentialProviderConfig;
+use super::validate_credential_provider;
 
 #[test]
 fn configured_provider_rejects_unsafe_destinations_and_unusable_dummy_patterns() {
@@ -8,7 +9,7 @@ fn configured_provider_rejects_unsafe_destinations_and_unusable_dummy_patterns()
         url_prefixes: vec!["api.example".to_string()],
         ..CredentialProviderConfig::default()
     };
-    assert!(impossible_assertion.validate("custom").is_err());
+    assert!(validate_credential_provider("custom", &impossible_assertion).is_err());
 
     for (pattern, url_prefixes) in [
         (r"\b|token_[a-z]{24}", vec!["api.example"]),
@@ -20,6 +21,6 @@ fn configured_provider_rejects_unsafe_destinations_and_unusable_dummy_patterns()
             url_prefixes: url_prefixes.into_iter().map(str::to_string).collect(),
             ..CredentialProviderConfig::default()
         };
-        assert!(provider.validate("custom").is_err());
+        assert!(validate_credential_provider("custom", &provider).is_err());
     }
 }

@@ -120,16 +120,11 @@ impl App {
             return;
         };
         let store = Arc::clone(&channel.store);
-        let (start_item, loaded_tail, latest_turn_id) = {
+        let (loaded, latest_turn_id) = {
             let mut store = store.lock().await;
             store.input_state = self.chat_widget.capture_thread_input_state();
             (
-                store.turns.iter().find_map(|turn| {
-                    turn.items
-                        .first()
-                        .map(|item| (turn.id.clone(), item.id().to_string()))
-                }),
-                store.turns.last().map(|turn| turn.id.clone()),
+                crate::app_backtrack::loaded_prompt_boundaries(&store.turns),
                 store.latest_turn_id.clone(),
             )
         };
@@ -147,29 +142,18 @@ impl App {
         let handle = self.request_server(server, UiRequestScope::Thread(thread_id), UiRequestKind::ReadOnly, "load prompt edit history",
             move |handle| async move {
                 let mut prompt = prompt;
-                let through = start_item.as_ref().map(|(turn, _)| turn).or(loaded_tail.as_ref());
-                let prepared = crate::app_server_session::history_job::load(&handle, thread_id, through.map(String::as_str), None, &|| {}, image_origin).await;
+                let through = loaded.iter().find(|(_, item)| item.is_some()).or(loaded.last()).map(|(turn, _)| turn.as_str());
+                let prepared = crate::app_server_session::history_job::load(&handle, thread_id, through, None, &|| {}, image_origin).await;
                 let selection = prepared.result.map_err(|error| error.to_string()).and_then(|mut thread| {
                     if thread.turns.last().map(|turn| &turn.id) != latest.as_ref() {
                         return Err("thread history changed; reload the session before editing this prompt".into());
                     }
-                    let start_item = start_item.or_else(|| loaded_tail.as_ref().and_then(|tail| {
-                        thread.turns.iter().position(|turn| &turn.id == tail).and_then(|index| {
-                            thread.turns[index + 1..].iter().find_map(|turn| turn.items.first().map(|item| (turn.id.clone(), item.id().to_string())))
-                        })
-                    }));
-                    let before = crate::app_backtrack::backtrack_revert_before_turn_id(&thread.turns, start_item.as_ref(), nth_user_message, &mut prompt).map_err(|error| error.to_string())?;
-                    let cut = thread.turns.iter().position(|turn| turn.id == before).ok_or("selected turn disappeared")?;
-                    thread.turns.truncate(cut);
-                    if let Some((turn_id, item_id)) = &start_item {
-                        for turn in &mut thread.turns {
-                            if &turn.id == turn_id {
-                                if let Some(index) = turn.items.iter().position(|item| item.id() == item_id) { turn.items.drain(..index); }
-                                break;
-                            }
-                            turn.items.clear();
-                        }
-                    }
+                    let before = crate::app_backtrack::backtrack_revert_before_turn_id(
+                        &mut thread.turns,
+                        &loaded,
+                        nth_user_message,
+                        &mut prompt,
+                    ).map_err(|error| error.to_string())?;
                     Ok((before, thread.turns))
                 });
                 Ok(RevertSelection { prompt, selection, observation: prepared.observation })

@@ -74,6 +74,8 @@ Settings:
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
 03:message/developer:
+    <multi_agent_role>There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.</multi_agent_role>
+04:message/developer:
     <multi_agent_mode>
     Proactive multi-agent delegation is active. This mode remains active until a later multi-agent mode deve...message changes it. User requests override this hint. [hash=1b7466f005b60221]
 
@@ -81,7 +83,7 @@ Settings:
 
     Before calling any multi-agent tool, read the full multi-agent skill using its listed package locator. S...context. If the read fails, make note of the blocker. [hash=104096cdd6a881da]
     </multi_agent_mode>
-04:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -89,9 +91,9 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-05:message/user:
+06:message/user:
     Check which agents are working under /root before delegating more work.
-06:configuration_update:reasoning={"effort":"xhigh"}
+07:configuration_update:reasoning={"effort":"xhigh"}
 -- request 2 (turn) --
-07:function_call/wrangler_agents.list_agents:{"path_prefix":"/root"}
-08:function_call_output:unsupported call: wrangler_agents.list_agents
+08:function_call/wrangler_agents.list_agents:{"path_prefix":"/root"}
+09:function_call_output:unsupported call: wrangler_agents.list_agents

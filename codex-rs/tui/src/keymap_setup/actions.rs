@@ -130,7 +130,7 @@ define_keymap_actions! {
         move_divider_left [Workspace] => "Move the divider left when the side pane has focus.",
         move_divider_right [Workspace] => "Move the divider right when the side pane has focus.",
         toggle_pane_zoom [Workspace] => "Zoom or restore the focused pane.",
-        open_agents => "Open the agent command center.",
+        open_agents => "Open and focus Command Center. A matching Agents binding takes priority there.",
         open_transcript => "Open the transcript overlay.",
         find_transcript => "Find text in the full transcript.",
         // Keep the new warnings action out of shared-config writes until older strict readers
@@ -280,7 +280,7 @@ define_keymap_actions! {
         close => "Close the pager overlay.",
         close_transcript => "Close the transcript overlay.",
         find => "Find text in a transcript pager.",
-        mark_markdown => "Mark table cells in transcript selection mode.",
+        mark_markdown => "Mark Markdown blocks in transcript selection mode.",
     }
     list "List" {
         move_up => "Move list selection up.",

@@ -20,11 +20,13 @@ use crate::session::session::Session;
 use crate::session::thread_settings;
 use crate::session::turn_input;
 
+use crate::agent::agent_status_from_event;
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
 use crate::context::GuardianApprovedAction;
 use crate::review_prompts::resolve_review_request;
 use crate::session::spawn_review_thread;
+use crate::state::PendingApproval;
 use crate::tasks::CompactTask;
 use crate::tasks::UserShellCommandMode;
 use crate::tasks::UserShellCommandTask;
@@ -53,15 +55,114 @@ use codex_protocol::turn_input::TurnInputSubmission;
 use codex_thread_store::PersistContext;
 
 use crate::context_manager::is_instruction_turn_boundary;
-use codex_protocol::dynamic_tools::DynamicToolResponse;
+use codex_protocol::dynamic_tools::DynamicToolCallResult;
 use codex_protocol::mcp::RequestId as ProtocolRequestId;
+use codex_protocol::protocol::AgentStatus;
 use codex_rmcp_client::ElicitationAction;
 use codex_rmcp_client::ElicitationResponse;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::Peekable;
 use serde_json::Value;
+use std::collections::VecDeque;
+use std::pin::Pin;
 use std::sync::Arc;
 use tracing::debug;
 use tracing::info;
 use tracing::warn;
+
+type SubmissionQueue<'a> = Pin<&'a mut Peekable<Receiver<Box<Submission>>>>;
+
+/// Only the front write is polled. It stays here if another decline or Stop
+/// arrives while we are waiting for it to reach history.
+#[derive(Default)]
+struct PendingDeclines {
+    writes: VecDeque<BoxFuture<'static, ()>>,
+}
+
+impl PendingDeclines {
+    fn push(
+        &mut self,
+        mut pending: PendingApproval,
+        decision: ReviewDecision,
+        span: tracing::Span,
+    ) {
+        let publish = async move {
+            pending.resolve_command(&decision).await;
+            pending.reply(decision);
+        };
+        self.writes.push_back(Box::pin(publish.instrument(span)));
+    }
+
+    async fn publish(&mut self) {
+        while let Some(write) = self.writes.front_mut() {
+            write.await;
+            self.writes.pop_front();
+        }
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "claim consecutive declines only while the same turn owns the approval registry"
+    )]
+    async fn publish_with_interrupt(
+        mut self,
+        session: &Arc<Session>,
+        active_turn_id: &str,
+        mut submissions: SubmissionQueue<'_>,
+    ) {
+        loop {
+            // Desktop declines every open prompt before sending Stop. Only claim
+            // consecutive declines for this serving turn. Leave other work queued.
+            let next = tokio::select! {
+                biased;
+                () = self.publish() => return,
+                () = session.services.local_agent_runtime.shutdown.cancelled() => break,
+                sub = submissions.as_mut().peek() => sub,
+            };
+            let Some(sub) = next else { break };
+            match sub.op.as_protocol() {
+                Some(Op::ExecApproval {
+                    id,
+                    turn_id,
+                    decision: decision @ ReviewDecision::Denied { .. },
+                }) => {
+                    let active = session.active_turn.lock().await;
+                    let Some(turn) = active.as_ref().filter(|turn| {
+                        turn.task
+                            .as_ref()
+                            .is_some_and(|task| task.turn_context.sub_id == active_turn_id)
+                    }) else {
+                        break;
+                    };
+                    if let Some(pending) = turn.take_pending_approval(id, turn_id.as_deref()).await
+                    {
+                        self.push(pending, decision.clone(), submission_dispatch_span(sub));
+                    }
+                    drop(active);
+                    submissions.next().await;
+                }
+                Some(Op::Interrupt) => {
+                    if session
+                        .abort_turn_if_active_with_publication(
+                            active_turn_id,
+                            TurnAbortReason::Interrupted,
+                            /*error*/ None,
+                            self.publish(),
+                        )
+                        .instrument(submission_dispatch_span(sub))
+                        .await
+                    {
+                        submissions.next().await;
+                    }
+                    return;
+                }
+                _ => break,
+            }
+        }
+        self.publish().await
+    }
+}
 
 pub async fn interrupt(sess: &Arc<Session>) {
     sess.interrupt_task(sess.active_turn.lock().await).await;
@@ -199,29 +300,45 @@ impl Session {
         approval_id: String,
         turn_id: Option<String>,
         decision: ReviewDecision,
+        submissions: Option<SubmissionQueue<'_>>,
     ) {
-        let Some((pending, active_turn_id)) = self
+        let Some((mut pending, active_turn_id)) = self
             .take_pending_approval(&approval_id, turn_id.as_deref())
             .await
         else {
             return;
         };
         let decision = pending.validate(decision);
+        if matches!(decision, ReviewDecision::Denied { .. })
+            && let Some(active_turn_id) = active_turn_id.as_ref()
+            && let Some(submissions) = submissions
+        {
+            let mut declines = PendingDeclines::default();
+            declines.push(pending, decision, tracing::Span::current());
+            return declines
+                .publish_with_interrupt(self, active_turn_id, submissions)
+                .await;
+        }
         if decision == ReviewDecision::Abort {
             let turn_id = if pending.kind == ExecApprovalKind::HumanCommand {
-                Some(&pending.turn_id)
+                Some(pending.turn_id.clone())
             } else {
-                active_turn_id.as_ref()
+                active_turn_id
             };
             if let Some(turn_id) = turn_id {
-                self.abort_turn_if_active(
-                    turn_id,
+                self.abort_turn_if_active_with_publication(
+                    &turn_id,
                     TurnAbortReason::Interrupted,
                     /*error*/ None,
+                    pending.resolve_command(&decision),
                 )
                 .await;
+                pending.reply(decision);
+                return;
             }
-        } else if let ReviewDecision::ApprovedExecpolicyAmendment {
+        }
+        pending.resolve_command(&decision).await;
+        if let ReviewDecision::ApprovedExecpolicyAmendment {
             proposed_execpolicy_amendment,
         } = &decision
             && let Err(err) = self
@@ -236,7 +353,7 @@ impl Session {
             })
             .await;
         }
-        let _ = pending.sender.send(decision);
+        pending.reply(decision);
     }
 }
 
@@ -250,7 +367,7 @@ async fn cancel_patch_approval(sess: &Arc<Session>, id: &str, expected_turn_id: 
         /*error*/ None,
     )
     .await;
-    let _ = pending.sender.send(ReviewDecision::Abort);
+    pending.reply(ReviewDecision::Abort);
 }
 
 pub async fn request_user_input_response(
@@ -270,7 +387,11 @@ pub async fn request_permissions_response(
         .await;
 }
 
-pub async fn dynamic_tool_response(sess: &Arc<Session>, id: String, response: DynamicToolResponse) {
+pub async fn dynamic_tool_response(
+    sess: &Arc<Session>,
+    id: String,
+    response: DynamicToolCallResult,
+) {
     sess.notify_dynamic_tool_response(&id, response).await;
 }
 
@@ -285,6 +406,14 @@ pub async fn reload_user_config(sess: &Arc<Session>) {
 
 pub async fn compact(sess: &Arc<Session>, sub_id: String) -> CodexResult<()> {
     sess.check_agent_mail_task_start().await?;
+    let local_reset = sess.enabled(Feature::TokenBudget);
+    if !local_reset {
+        let state = sess.state.lock().await;
+        let configuration = &state.session_configuration;
+        configuration
+            .validate(&configuration.environments)
+            .map_err(|error| CodexErr::InvalidRequest(format!("Cannot start /compact. {error}")))?;
+    }
     // Stop the old turn before the compact task picks up the next turn's environments.
     sess.abort_all_tasks(TurnAbortReason::Replaced).await;
     let _extension_admission = sess
@@ -292,7 +421,7 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) -> CodexResult<()> {
         .acquire()
         .await
         .unwrap_or_else(|_| unreachable!("extension admission semaphore is never closed"));
-    let turn_context = if sess.enabled(Feature::TokenBudget) {
+    let turn_context = if local_reset {
         sess.new_turn_with_default_settings(sub_id, Default::default())
             .await
     } else {
@@ -343,7 +472,6 @@ pub async fn set_thread_memory_mode(sess: &Arc<Session>, sub_id: String, mode: T
                 misalignment: None,
                 message: err.to_string(),
                 codex_error_info: Some(CodexErrorInfo::Other),
-                rejected_audio_file_ids: Vec::new(),
             }),
         };
         sess.send_event_raw(event).await;
@@ -351,6 +479,7 @@ pub async fn set_thread_memory_mode(sess: &Arc<Session>, sub_id: String, mode: T
 }
 
 pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+    sess.command_approval_publications.close();
     if let Some(reporting) = &sess.outcome_reporting {
         reporting.handoffs.close();
     }
@@ -376,6 +505,13 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     if let Some(reporting) = &sess.outcome_reporting {
         reporting.handoffs.wait().await;
     }
+    // Injections deferred behind a follow-up still belong to the conversation.
+    let injected = sess.input_queue.take_injected_mail().await;
+    if !injected.is_empty() {
+        let context = sess.new_inject_items_context().await;
+        sess.record_annotated_conversation_items(&context, context.model_info(), injected)
+            .await;
+    }
     super::async_compaction::shutdown(sess).await;
     let shell_snapshot_prewarm = sess.state.lock().await.shell_snapshot_prewarm.take();
     if let Some(shell_snapshot_prewarm) = shell_snapshot_prewarm {
@@ -388,13 +524,19 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     super::runtime_shutdown::drain(sess).await;
     sess.stop_mcp_prewarm_worker().await;
     {
-        let _refresh = sess.mcp_refresh.acquire().await;
+        let _refresh = sess.mcp_refresh.acquire("shutdown").await;
         sess.mcp_refresh.close();
     }
     sess.wait_for_apps_tool_refresh().await;
     sess.services.mcp_runtime.shutdown().await;
 
     sess.drain_code_mode_messages().await;
+    // Cancelled prompts can still be appending their terminal items.
+    sess.command_approval_publications.wait().await;
+
+    let writes = &sess.services.unified_exec_manager.startup_publications;
+    writes.close();
+    writes.wait().await;
 
     crate::hook_runtime::run_session_end_hooks(sess).await;
     emit_thread_stop_lifecycle(sess).await;
@@ -447,7 +589,6 @@ pub async fn shutdown(sess: &Arc<Session>, sub_id: String) -> bool {
                 misalignment: None,
                 message: "Failed to shutdown thread persistence".to_string(),
                 codex_error_info: Some(CodexErrorInfo::Other),
-                rejected_audio_file_ids: Vec::new(),
             }),
         };
         sess.send_event_raw(event).await;
@@ -502,7 +643,6 @@ pub async fn review(
                     misalignment: None,
                     message: err.to_string(),
                     codex_error_info: Some(CodexErrorInfo::Other),
-                    rejected_audio_file_ids: Vec::new(),
                 }),
             };
             sess.send_event(&turn_context, event.msg).await;
@@ -518,6 +658,8 @@ pub(super) async fn submission_loop(
     if let Err(error) = sess.recover_accepted_agent_mail().await {
         tracing::error!(%error, "accepted agent-mail recovery is blocked; durable inbox retained");
     }
+    let submissions = rx_sub.clone().peekable();
+    tokio::pin!(submissions);
     let mut shutdown_received = false;
     let mut admission_updates = sess.services.extensions.turn_start_admission_updates();
     let mut catalog_updates = sess.services.models_manager.model_catalog_updates();
@@ -554,9 +696,9 @@ pub(super) async fn submission_loop(
                 }
                 continue;
             }
-            sub = rx_sub.recv() => match sub {
-                Ok(sub) => *sub,
-                Err(_) => break,
+            sub = submissions.next() => match sub {
+                Some(sub) => *sub,
+                None => break,
             },
             _ = sess.input_queue.pending_work_wake.notified() => {
                 sess.maybe_start_turn_for_pending_work().await;
@@ -625,6 +767,10 @@ pub(super) async fn submission_loop(
                     let _ = reply.send(result);
                     return false;
                 }
+                SubmissionOp::StopWorker(reply) => {
+                    SamplingInterrupt::request(&sess, Some(reply)).await;
+                    return false;
+                }
                 SubmissionOp::Protocol(op) => *op,
             };
             match op {
@@ -633,7 +779,7 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::InterruptAgent => {
-                    SamplingInterrupt::request(&sess).await;
+                    SamplingInterrupt::request(&sess, /*slot_reply*/ None).await;
                     false
                 }
                 Op::InterruptIfNoPendingInput { turn_id, reply } => {
@@ -655,7 +801,6 @@ pub(super) async fn submission_loop(
                                 misalignment: None,
                                 message: err.to_string(),
                                 codex_error_info: Some(CodexErrorInfo::Other),
-                                rejected_audio_file_ids: Vec::new(),
                             }),
                         })
                         .await;
@@ -796,7 +941,6 @@ pub(super) async fn submission_loop(
                                         misalignment: None,
                                         message,
                                         codex_error_info: Some(CodexErrorInfo::BadRequest),
-                                        rejected_audio_file_ids: Vec::new(),
                                     }),
                                 })
                                 .await;
@@ -833,7 +977,7 @@ pub(super) async fn submission_loop(
                     turn_id,
                     decision,
                 } => {
-                    sess.resolve_exec_approval(approval_id, turn_id, decision)
+                    sess.resolve_exec_approval(approval_id, turn_id, decision, Some(submissions.as_mut()))
                         .await;
                     false
                 }
@@ -861,6 +1005,10 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::DynamicToolResponse { id, response } => {
+                    dynamic_tool_response(&sess, id, DynamicToolCallResult::ContentItems(response)).await;
+                    false
+                }
+                Op::DynamicToolResult { id, response } => {
                     dynamic_tool_response(&sess, id, response).await;
                     false
                 }
@@ -874,11 +1022,25 @@ pub(super) async fn submission_loop(
                 }
                 Op::Compact => {
                     if let Err(error) = compact(&sess, sub.id.clone()).await {
-                        sess.send_event_raw(Event {
-                            id: sub.id.clone(),
-                            msg: EventMsg::Error(error.to_error_event(/*message_prefix*/ None)),
-                        })
-                        .await;
+                        let active = sess.active_turn.lock().await;
+                        let turn_in_progress = active.as_ref().is_some_and(|turn| turn.task.is_some())
+                            || matches!(*sess.agent_status.borrow(), AgentStatus::Running);
+                        let msg = if turn_in_progress {
+                            EventMsg::Warning(WarningEvent { message: error.to_string() })
+                        } else {
+                            EventMsg::Error(error.to_error_event(/*message_prefix*/ None))
+                        };
+                        // Keep the idle error's status and notification ordered with turn registration.
+                        // An active turn's warning must not change its status or block on delivery.
+                        let status = agent_status_from_event(&msg);
+                        match sess.tx_event.try_send(Event { id: sub.id.clone(), msg }) {
+                            Ok(()) => {
+                                if let Some(status) = status {
+                                    sess.agent_status.send_replace(status);
+                                }
+                            }
+                            Err(error) => debug!(%error, "could not publish compaction rejection"),
+                        }
                     }
                     false
                 }

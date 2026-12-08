@@ -50,7 +50,7 @@ impl MailPublications {
         &self,
         sender: ThreadId,
         id: &ResponseItemId,
-        source_tool_call_id: Option<String>,
+        source_tool_call_id: Option<codex_tool_call_id::ToolCallId>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
     ) -> Option<MessageDelivery> {
         if let Some(delivery) = self.get(id) {
@@ -701,7 +701,7 @@ impl Session {
                 communication
                     .delivery
                     .as_ref()
-                    .and_then(|delivery| delivery.source_tool_call_id.as_deref()),
+                    .and_then(|delivery| delivery.source_tool_call_id.as_ref()),
             );
         drop(state);
         drop(settings);

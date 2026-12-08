@@ -772,8 +772,8 @@ impl App {
         }
         if let Some(choice) = &ready.context.input.provider {
             let catalog = Arc::make_mut(&mut self.model_catalog);
-            catalog.models = vec![choice.model.clone()];
-            server.set_available_models(catalog.models.clone());
+            catalog.set_models(vec![choice.model.clone()]);
+            server.set_available_models(catalog.models().to_vec());
         }
         self.local_settings = ready.context.settings;
         self.config = ready.context.config;

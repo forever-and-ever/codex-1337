@@ -147,7 +147,10 @@ async fn work_status_replaces_activity_without_entering_history() -> Result<()> 
             .await?;
     assert!(!rollout.iter().any(|item| matches!(
         item,
-        codex_rollout::RolloutItem::EventMsg(EventMsg::WorkStatusUpdated(_))
+        codex_rollout::RolloutItem::EventMsg {
+            event: EventMsg::WorkStatusUpdated(_),
+            ..
+        }
     )));
     Ok(())
 }

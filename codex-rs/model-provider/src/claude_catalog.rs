@@ -52,8 +52,8 @@ pub(crate) fn normalize_model_info(
         .multi_agent
         .get_or_insert_default()
         .role = Some(MultiAgentRoleMessages {
-        root: Some(ROOT_AGENT_ROLE.to_string()),
-        subagent: Some(SUBAGENT_ROLE.to_string()),
+        root: Some(ROOT_AGENT_ROLE.into()),
+        subagent: Some(SUBAGENT_ROLE.into()),
     });
     if origin == codex_models_manager::ModelOrigin::Synthetic {
         // Missing metadata cannot establish a larger model's context entitlement.

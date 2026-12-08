@@ -185,7 +185,7 @@ async fn collect(
                 if let CodexErrorDetails::ResponseIncomplete(incomplete) = error.details() {
                     sess.record_incomplete_response_usage(
                         turn_context,
-                        settings,
+                        Some(settings),
                         incomplete,
                         hook_output,
                     )
@@ -206,6 +206,7 @@ async fn collect(
             } => {
                 sess.record_observed_response_completed(
                     turn_context,
+                    Some(settings),
                     &response_id,
                     token_usage.as_ref(),
                     usage_metadata.as_ref(),

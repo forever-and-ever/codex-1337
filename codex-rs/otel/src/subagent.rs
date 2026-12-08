@@ -30,6 +30,7 @@ pub enum SubagentTurnStatus<'a> {
 pub enum SubagentStopAction {
     Close,
     Interrupt,
+    Stop,
 }
 
 impl SessionTelemetry {

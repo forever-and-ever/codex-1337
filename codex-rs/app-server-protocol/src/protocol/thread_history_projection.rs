@@ -20,7 +20,11 @@ use crate::protocol::v2::TurnStatus;
 /// Callers that replay a JSONL suffix should invoke it once per line, in ordinal order, so storage
 /// can preserve the first and latest timestamps for repeated item snapshots independently.
 pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
-    if let RolloutItem::EventMsg(EventMsg::CodeModeOwned(owned)) = &line.item {
+    if let RolloutItem::EventMsg {
+        event: EventMsg::CodeModeOwned(owned),
+        ..
+    } = &line.item
+    {
         let mut native = line.clone();
         native.item = RolloutItem::EventMsg(owned.payload().as_ref().clone());
         let mut changes = project_rollout_line(&native);
@@ -33,7 +37,10 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
         return changes;
     }
     match &line.item {
-        RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => ThreadHistoryChangeSet {
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnStarted(event),
+            ..
+        } => ThreadHistoryChangeSet {
             changed_turns: vec![ThreadHistoryTurnMetadata {
                 turn_id: event.turn_id.clone(),
                 root_turn_id: event.root_turn_id.clone(),
@@ -45,7 +52,10 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             }],
             ..Default::default()
         },
-        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => ThreadHistoryChangeSet {
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnComplete(event),
+            ..
+        } => ThreadHistoryChangeSet {
             changed_turns: vec![ThreadHistoryTurnMetadata {
                 turn_id: event.turn_id.clone(),
                 root_turn_id: event.root_turn_id.clone(),
@@ -61,7 +71,10 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             }],
             ..Default::default()
         },
-        RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnAborted(event),
+            ..
+        } => {
             let Some(turn_id) = event.turn_id.as_ref() else {
                 return ThreadHistoryChangeSet::default();
             };
@@ -78,14 +91,20 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
                 ..Default::default()
             }
         }
-        RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => ThreadHistoryChangeSet {
+        RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } => ThreadHistoryChangeSet {
             changed_items: vec![ThreadHistoryItemChange {
                 turn_id: event.turn_id.clone(),
                 item: ThreadItem::from(event),
             }],
             ..Default::default()
         },
-        RolloutItem::EventMsg(EventMsg::RawResponseCompleted(event)) => ThreadHistoryChangeSet {
+        RolloutItem::EventMsg {
+            event: EventMsg::RawResponseCompleted(event),
+            ..
+        } => ThreadHistoryChangeSet {
             changed_items: ThreadItem::from_response_completed(event)
                 .into_iter()
                 .map(|projection| ThreadHistoryItemChange {
@@ -108,7 +127,7 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
         | RolloutItem::RealtimeItem(_)
         | RolloutItem::RetainedContext(_)
         | RolloutItem::SecurityRiskScore(_)
-        | RolloutItem::EventMsg(_) => ThreadHistoryChangeSet::default(),
+        | RolloutItem::EventMsg { .. } => ThreadHistoryChangeSet::default(),
     }
 }
 

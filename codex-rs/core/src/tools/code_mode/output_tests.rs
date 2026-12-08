@@ -73,7 +73,7 @@ fn completed_timing_preserves_content_and_distinguishes_zero_from_unavailable() 
             // Recording and replay used to prefix-truncate an already-budgeted cell,
             // losing its later sections, media and recovery notice.
             let mut envelope = crate::tools::registry::AnyToolResult {
-                call_id: "call".to_string(),
+                call_id: "call".into(),
                 payload: ToolPayload::Custom {
                     input: String::new(),
                 },

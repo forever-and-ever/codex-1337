@@ -100,7 +100,7 @@ impl WriteChange {
                 .emit_turn_item_completed(
                     &invocation.turn,
                     TurnItem::FileChange(FileChangeItem {
-                        id: invocation.call_id.clone(),
+                        id: invocation.call_id.to_string(),
                         changes: HashMap::from([(change.path.to_path_buf(), protocol_change)]),
                         status: Some(PatchApplyStatus::Completed),
                         auto_approved: None,

@@ -18,7 +18,6 @@ use codex_config::types::History;
 use codex_config::types::Notice;
 use codex_config::types::Tui;
 use codex_terminal_detection::TerminalInfo;
-use codex_terminal_detection::TerminalName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +64,7 @@ impl LocalSettings {
             tui: Tui {
                 ssh_backends: Vec::new(),
                 default_hosts: Default::default(),
+                default_cloud_environments: Default::default(),
                 notification_settings: config.tui_notifications.clone(),
                 animations: config.animations,
                 screen_reader_detection_done: None,
@@ -160,6 +160,21 @@ impl LocalSettings {
         Ok(settings)
     }
 
+    /// Build client preferences from configuration layers already in memory.
+    pub(crate) fn from_layers(
+        codex_home: &AbsolutePathBuf,
+        layers: &ConfigLayerStack,
+    ) -> std::io::Result<Self> {
+        let bootstrap = ConfigTomlLoadResult {
+            config_toml: crate::legacy_core::config::deserialize_config_toml_with_base(
+                layers.effective_config(),
+                codex_home.as_path(),
+            )?,
+            config_layer_stack: layers.clone(),
+        };
+        Self::from_bootstrap(&bootstrap, codex_home.clone()).map_err(std::io::Error::other)
+    }
+
     fn apply_host_preferences(
         &mut self,
         layers: &ConfigLayerStack,
@@ -245,40 +260,7 @@ impl LocalSettings {
             CopyOnSelect::Always => true,
             CopyOnSelect::Never => false,
             CopyOnSelect::Auto => {
-                terminal.multiplexer.is_some()
-                    || match terminal.name {
-                        // Since 1.2, both Ghostty's Cmd-C and Ctrl-Shift-C bindings are
-                        // "performable": they forward the key if Ghostty has no selection.
-                        TerminalName::Ghostty => !terminal
-                            .version
-                            .as_deref()
-                            .and_then(|version| semver::Version::parse(version).ok())
-                            .is_some_and(|version| {
-                                version
-                                    >= semver::Version::new(
-                                        /*major*/ 1, /*minor*/ 2, /*patch*/ 0,
-                                    )
-                            }),
-                        // Kitty's Cmd-C uses copy_or_noop. Its Ctrl-Shift-C consumes the key.
-                        TerminalName::Kitty => !cfg!(target_os = "macos"),
-                        // Windows Terminal's Copy action forwards its key when unselected,
-                        // including when the CLI runs in WSL.
-                        TerminalName::WindowsTerminal => false,
-                        // VS Code gates Copy on native selection. Only Windows' default
-                        // (plain Ctrl-C) is also forwarded by the legacy xterm.js encoder.
-                        TerminalName::VsCode => !cfg!(target_os = "windows"),
-                        TerminalName::AppleTerminal
-                        | TerminalName::Iterm2
-                        | TerminalName::WarpTerminal
-                        | TerminalName::WezTerm
-                        | TerminalName::Rex
-                        | TerminalName::Alacritty
-                        | TerminalName::Konsole
-                        | TerminalName::GnomeTerminal
-                        | TerminalName::Vte
-                        | TerminalName::Dumb
-                        | TerminalName::Unknown => true,
-                    }
+                !crate::terminal_capabilities::forwards_copy_shortcut_for(terminal)
             }
         }
     }

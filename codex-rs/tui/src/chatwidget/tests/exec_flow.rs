@@ -598,11 +598,11 @@ async fn exec_history_shows_unified_exec_startup_commands() {
 #[tokio::test]
 async fn unified_exec_unknown_end_with_active_exploring_cell_snapshot() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let orphan =
+        begin_unified_exec_startup(&mut chat, "call-orphan", "proc-1", "echo repro-marker");
     chat.on_task_started();
 
     begin_exec(&mut chat, "call-exploring", "cat /dev/null");
-    let orphan =
-        begin_unified_exec_startup(&mut chat, "call-orphan", "proc-1", "echo repro-marker");
     end_exec(
         &mut chat,
         orphan,
@@ -621,31 +621,6 @@ async fn unified_exec_unknown_end_with_active_exploring_cell_snapshot() {
     assert_chatwidget_snapshot!(
         "unified_exec_unknown_end_with_active_exploring_cell",
         snapshot
-    );
-}
-
-#[tokio::test]
-async fn unified_exec_end_after_task_complete_is_suppressed() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.on_task_started();
-
-    let begin = begin_exec_with_source(
-        &mut chat,
-        "call-startup",
-        "echo unified exec startup",
-        ExecCommandSource::UnifiedExecStartup,
-    );
-    drain_insert_history(&mut rx);
-
-    chat.on_task_complete(
-        /*last_agent_message*/ None, /*completion*/ None, /*from_replay*/ false,
-    );
-    end_exec(&mut chat, begin, "", "", /*exit_code*/ 0);
-
-    let cells = drain_insert_history(&mut rx);
-    assert!(
-        cells.is_empty(),
-        "expected unified exec end after task complete to be suppressed"
     );
 }
 
@@ -764,6 +739,7 @@ async fn unified_exec_wait_status_header_updates_on_late_command_display() {
         call_id: "call-1".to_string(),
         command_display: "sleep 5".to_string(),
         recent_chunks: Vec::new(),
+        pending: Default::default(),
     });
 
     terminal_interaction(&mut chat, "call-1", "proc-1", "");
@@ -1040,6 +1016,7 @@ async fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -1088,6 +1065,11 @@ async fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
 async fn user_message_during_user_shell_command_is_queued_not_steered() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
+    chat.on_task_started();
+    begin_unified_exec_startup(&mut chat, "background", "1", "sleep 20");
+    chat.on_task_complete(
+        /*last_agent_message*/ None, /*completion*/ None, /*from_replay*/ false,
+    );
     handle_turn_started(&mut chat, "turn-1");
     let begin = begin_exec_with_source(
         &mut chat,

@@ -217,27 +217,28 @@ impl<'a> InlineDirectives<'a> {
                     continue;
                 }
                 let path = directive.attributes["path"].as_ref();
-                if let Some(url) = web_destination(path) {
-                    events.push((Event::Text(url.into()), span.clone()));
-                    continue;
-                }
-                let destination = if is_local_path_like_link(path) {
-                    path.to_string()
+                let destination = if let Some(destination) = web_destination(path) {
+                    destination
                 } else {
-                    cwd.map_or_else(
-                        || format!("./{path}"),
-                        |cwd| cwd.join(path).to_string_lossy().into_owned(),
-                    )
+                    let destination = if is_local_path_like_link(path) {
+                        path.to_string()
+                    } else {
+                        cwd.map_or_else(
+                            || format!("./{path}"),
+                            |cwd| cwd.join(path).to_string_lossy().into_owned(),
+                        )
+                    };
+                    // Local citation paths are literal; the link renderer decodes destinations.
+                    let mut destination = destination
+                        .replace('%', "%25")
+                        .replace('#', "%23")
+                        .replace('?', "%3F");
+                    if let Some(suffix) = extract_colon_location_suffix(&destination) {
+                        let suffix_start = destination.len() - suffix.len();
+                        destination.replace_range(suffix_start.., &suffix.replace(':', "%3A"));
+                    }
+                    destination
                 };
-                // Citation paths are literal; the existing link renderer decodes destinations.
-                let mut destination = destination
-                    .replace('%', "%25")
-                    .replace('#', "%23")
-                    .replace('?', "%3F");
-                if let Some(suffix) = extract_colon_location_suffix(&destination) {
-                    let suffix_start = destination.len() - suffix.len();
-                    destination.replace_range(suffix_start.., &suffix.replace(':', "%3A"));
-                }
                 // Citations have no author-provided label; render the formatted destination alone.
                 events.extend([
                     (

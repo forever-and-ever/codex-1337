@@ -751,6 +751,320 @@ async fn plugin_detail_popup_snapshot_labels_personal_marketplace_as_local() {
 }
 
 #[tokio::test]
+async fn plugins_popup_stays_disabled_when_feature_is_disabled() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_feature_enabled(Feature::Plugins, /*enabled*/ false);
+    chat.add_plugins_output();
+    assert!(!chat.has_active_view());
+    let rendered = drain_insert_history(&mut rx)
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("Plugins are disabled."), "{rendered}");
+}
+
+#[tokio::test]
+async fn plugin_detail_popup_collapses_blank_lines_and_preserves_wrapping() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
+    let summary = plugins_test_summary(
+        "plugin-paragraphs",
+        "paragraphs",
+        Some("Paragraphs"),
+        Some("Description rendering."),
+        /*installed*/ true,
+        /*enabled*/ true,
+        PluginInstallPolicy::InstalledByDefault,
+    );
+    let cwd = chat.config.cwd.to_path_buf();
+    chat.on_plugins_loaded(
+        cwd.clone(),
+        Ok(plugins_test_response(vec![
+            plugins_test_curated_marketplace(vec![summary.clone()]),
+        ])),
+    );
+    chat.add_plugins_output();
+    let mut plugin = plugins_test_detail(
+        summary,
+        Some(
+            "Work from your conversation.\n\nFind and summarize Jira issues with full context.\n\nSupporting both read and write actions.",
+        ),
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let mut expected_heights = None;
+    for separator in [
+        "\n".to_string(),
+        "\n\n".to_string(),
+        "\r\n\r\n\r\n".to_string(),
+        "\n\r\n\n\r\n".to_string(),
+        "\n \t\r\n  \n\r\n".to_string(),
+        "\r\n".repeat(/*n*/ 1000),
+    ] {
+        plugin.description = Some(format!(
+            "Work from your conversation.{separator}Find and summarize Jira issues with full context.{separator}Supporting both read and write actions."
+        ));
+        chat.on_plugin_detail_loaded(
+            cwd.clone(),
+            Ok(PluginReadResponse {
+                plugin: plugin.clone(),
+            }),
+        );
+        let mut heights = Vec::new();
+        for width in [100, 40] {
+            let popup = render_bottom_popup(&chat, width);
+            let description = popup
+                .lines()
+                .skip_while(|line| !line.contains("Work from your conversation."))
+                .take_while(|line| !line.contains("Back to plugins"))
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let description = description.trim();
+            assert!(description.lines().all(|line| !line.is_empty()), "{popup}");
+            assert_eq!(
+                description.lines().collect::<Vec<_>>().join(" "),
+                "Work from your conversation. Find and summarize Jira issues with full context. Supporting both read and write actions.",
+                "width {width}:\n{popup}"
+            );
+            if width == 100 {
+                assert_eq!(description.lines().count(), 3, "{popup}");
+            } else {
+                assert!(description.contains("Find and summarize Jira issues with\nfull context."));
+            }
+            heights.push(chat.desired_height(width));
+            if separator != "\n" {
+                assert_chatwidget_snapshot!(
+                    format!("plugin_detail_popup_description_line_breaks_{width}"),
+                    strip_osc8_for_snapshot(&popup)
+                );
+            }
+        }
+        if let Some(expected) = &expected_heights {
+            assert_eq!(
+                &heights, expected,
+                "blank lines must not increase popup height"
+            );
+        } else {
+            expected_heights = Some(heights);
+        }
+    }
+
+    let single_paragraph = "Work from your conversation. Find and summarize Jira issues with full context. Supporting both read and write actions.";
+    plugin.description = Some(single_paragraph.to_string());
+    chat.on_plugin_detail_loaded(cwd, Ok(PluginReadResponse { plugin }));
+    for width in [40, 100] {
+        let popup = render_bottom_popup(&chat, width);
+        let mut lines = popup
+            .lines()
+            .skip_while(|line| !line.contains("Work from your conversation."))
+            .take_while(|line| !line.contains("Back to plugins"))
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        while lines.last() == Some(&"") {
+            lines.pop();
+        }
+        assert!(lines.iter().all(|line| !line.is_empty()), "{popup}");
+        assert_eq!(lines.join(" "), single_paragraph, "{popup}");
+    }
+}
+
+#[tokio::test]
+async fn plugin_detail_popup_preserves_plain_text_and_dim_style() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
+    let summary = plugins_test_summary(
+        "plugin-text",
+        "text",
+        Some("Text"),
+        /*description*/ None,
+        /*installed*/ false,
+        /*enabled*/ true,
+        PluginInstallPolicy::Available,
+    );
+    let cwd = chat.config.cwd.to_path_buf();
+    chat.on_plugins_loaded(
+        cwd.clone(),
+        Ok(plugins_test_response(vec![
+            plugins_test_curated_marketplace(vec![summary.clone()]),
+        ])),
+    );
+    chat.add_plugins_output();
+    for newline in ["\n", "\r\n"] {
+        let description = format!(
+            "Literal **bold**  *italic* `code`.{newline}café 日本語.{newline}{newline}[link](https://example.com)."
+        );
+        let plugin = plugins_test_detail(summary.clone(), Some(&description), &[], &[], &[], &[]);
+        chat.on_plugin_detail_loaded(cwd.clone(), Ok(PluginReadResponse { plugin }));
+        for width in [40, 100] {
+            let popup = render_bottom_popup(&chat, width);
+            assert!(
+                popup.contains("Literal **bold**  *italic* `code`."),
+                "{popup}"
+            );
+            assert!(popup.contains("[link](https://example.com)."), "{popup}");
+            let area = Rect::new(
+                /*x*/ 0,
+                /*y*/ 0,
+                width,
+                chat.desired_height(width),
+            );
+            let mut buf = Buffer::empty(area);
+            chat.render(area, &mut buf);
+            let text_row = (0..area.height)
+                .find(|y| {
+                    (0..width)
+                        .map(|x| buf[(x, *y)].symbol())
+                        .collect::<String>()
+                        .contains("Literal")
+                })
+                .expect("plain text row");
+            let next_row = (0..width)
+                .map(|x| buf[(x, text_row + 1)].symbol())
+                .collect::<String>();
+            assert_eq!(
+                next_row.split_whitespace().collect::<String>(),
+                "café日本語."
+            );
+            let link_row = (0..width)
+                .map(|x| buf[(x, text_row + 2)].symbol())
+                .collect::<String>();
+            assert!(link_row.contains("[link](https://example.com)."), "{popup}");
+            for y in [text_row, text_row + 1, text_row + 2] {
+                for x in 0..width {
+                    let cell = &buf[(x, y)];
+                    if !cell.symbol().trim().is_empty() {
+                        assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
+                        assert!(!cell.modifier.intersects(
+                            ratatui::style::Modifier::BOLD | ratatui::style::Modifier::ITALIC
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn plugin_detail_popup_preserves_description_fallbacks() {
+    for (detail, long, short, expected) in [
+        (
+            Some("  Detail text.  "),
+            Some("Long fallback."),
+            Some("Short fallback."),
+            Some("Detail text."),
+        ),
+        (
+            None,
+            Some("Long fallback."),
+            Some("Short fallback."),
+            Some("Long fallback."),
+        ),
+        (None, None, Some("Short fallback."), Some("Short fallback.")),
+        (None, None, None, None),
+        (
+            Some(" \r\n "),
+            Some("Long fallback."),
+            Some("Short fallback."),
+            None,
+        ),
+        (None, Some(""), Some("Short fallback."), None),
+    ] {
+        for installed in [false, true] {
+            let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+            chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
+            let mut summary = plugins_test_summary(
+                "plugin-fallback",
+                "fallback",
+                Some("Fallback"),
+                short,
+                installed,
+                /*enabled*/ true,
+                PluginInstallPolicy::Available,
+            );
+            summary
+                .interface
+                .as_mut()
+                .expect("interface")
+                .long_description = long.map(str::to_string);
+            let cwd = chat.config.cwd.to_path_buf();
+            chat.on_plugins_loaded(
+                cwd.clone(),
+                Ok(plugins_test_response(vec![
+                    plugins_test_curated_marketplace(vec![summary.clone()]),
+                ])),
+            );
+            chat.add_plugins_output();
+            let plugin = plugins_test_detail(summary, detail, &[], &[], &[], &[]);
+            chat.on_plugin_detail_loaded(cwd, Ok(PluginReadResponse { plugin }));
+            for width in [40, 100] {
+                let popup = render_bottom_popup(&chat, width);
+                for candidate in ["Detail text.", "Long fallback.", "Short fallback."] {
+                    assert_eq!(
+                        popup.contains(candidate),
+                        expected == Some(candidate),
+                        "{popup}"
+                    );
+                }
+                assert!(popup.contains("Back to plugins"), "{popup}");
+                assert_eq!(popup.contains("Data shared"), !installed, "{popup}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn plugin_detail_popup_long_description_keeps_actions_in_short_viewport() {
+    for width in [40, 100] {
+        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
+        let summary = plugins_test_summary(
+            "plugin-long",
+            "long",
+            Some("Long"),
+            /*description*/ None,
+            /*installed*/ false,
+            /*enabled*/ true,
+            PluginInstallPolicy::Available,
+        );
+        let cwd = chat.config.cwd.to_path_buf();
+        chat.on_plugins_loaded(
+            cwd.clone(),
+            Ok(plugins_test_response(vec![
+                plugins_test_curated_marketplace(vec![summary.clone()]),
+            ])),
+        );
+        chat.add_plugins_output();
+        let description = "Long description with ordinary wrapping and multiple paragraphs.\n\n"
+            .repeat(/*n*/ 30);
+        let plugin = plugins_test_detail(summary, Some(&description), &[], &[], &[], &[]);
+        chat.on_plugin_detail_loaded(cwd, Ok(PluginReadResponse { plugin }));
+        let area = Rect::new(/*x*/ 0, /*y*/ 0, width, /*height*/ 12);
+        let mut buf = Buffer::empty(area);
+        chat.render(area, &mut buf);
+        let popup = (0..area.height)
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(popup.contains("Back to plugins"), "{popup}");
+        while rx.try_recv().is_ok() {}
+        chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+        chat.render(area, &mut buf);
+        let popup = (0..area.height)
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(popup.contains("Install plugin"), "{popup}");
+        chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        assert_matches!(rx.try_recv(), Ok(AppEvent::OpenPluginInstallLoading { .. }));
+        assert_matches!(rx.try_recv(), Ok(AppEvent::FetchPluginInstall { .. }));
+    }
+}
+
+#[tokio::test]
 async fn plugin_detail_popup_snapshot_shows_npm_source() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
@@ -3500,7 +3814,12 @@ async fn model_picker_refresh_rejects_obsolete_and_unusable_replies() {
             providers: Vec::new()
         })
     ));
-    assert_eq!(chat.model_catalog.try_list_models().unwrap(), initial);
+    pretty_assertions::assert_eq!(
+        chat.model_catalog.try_list_models().unwrap(),
+        Vec::<ModelPreset>::new()
+    );
+    // Only a reply for the new payer repopulates its catalog.
+    apply_model_list_response(&mut chat, initial.clone());
 
     for result in [
         Err("unavailable".to_string()),
@@ -3569,7 +3888,7 @@ async fn model_picker_refreshes_startup_catalog() {
         auto.description = "Auto model".to_string();
         refreshed.push(auto);
         startup[0].show_in_picker = !hidden_startup;
-        chat.model_catalog = Arc::new(ModelCatalog::new(startup.clone()));
+        set_test_model_catalog(&mut chat, startup.clone());
         chat.open_model_popup();
         assert!(
             std::iter::from_fn(|| rx.try_recv().ok())
@@ -3609,7 +3928,7 @@ async fn model_picker_queued_all_models_uses_refreshed_catalog() {
     let mut auto = preset.clone();
     auto.model = "codex-auto-test".to_string();
     auto.id = auto.model.clone();
-    chat.model_catalog = Arc::new(ModelCatalog::new(vec![auto, preset]));
+    set_test_model_catalog(&mut chat, vec![auto, preset]);
     chat.open_model_popup();
     assert_matches!(rx.try_recv(), Ok(AppEvent::FetchModels { .. }));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -3641,7 +3960,7 @@ async fn model_picker_refresh_preserves_highlight() {
         for preset in &mut presets {
             preset.display_name = "Shared display name".to_string();
         }
-        chat.model_catalog = Arc::new(ModelCatalog::new(presets.clone()));
+        set_test_model_catalog(&mut chat, presets.clone());
         chat.open_model_popup();
         chat.handle_key_event(KeyEvent::from(KeyCode::Down));
         if reasoning_submenu {
@@ -3711,7 +4030,7 @@ async fn model_picker_refresh_preserves_dismissal_and_reasoning_submenu() {
         chat.thread_id = Some(ThreadId::new());
         let preset = get_available_model(&chat, "gpt-5.5");
         let refreshed = chat.model_catalog.try_list_models().unwrap();
-        chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset.clone()]));
+        set_test_model_catalog(&mut chat, vec![preset.clone()]);
         chat.open_model_popup();
         assert_matches!(rx.try_recv(), Ok(AppEvent::FetchModels { .. }));
         if explicit_all_models {
@@ -3947,7 +4266,7 @@ async fn model_reasoning_selection_popup_applies_custom_effort() {
             description: "Maximum available reasoning".to_string(),
         });
     // Resumed threads may not have their provider's current model in the startup catalog.
-    Arc::make_mut(&mut chat.model_catalog).models.clear();
+    Arc::make_mut(&mut chat.model_catalog).clear_models();
     chat.dispatch_command(SlashCommand::Effort);
     apply_model_list_response(&mut chat, vec![preset]);
     while rx.try_recv().is_ok() {}
@@ -4187,7 +4506,7 @@ async fn reasoning_up_shortcuts_reach_max_in_default_and_plan_modes() {
                     .expect("expected plan collaboration mode");
                 chat.set_collaboration_mask(plan_mask);
             }
-            chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![preset]));
+            set_test_model_catalog(&mut chat, vec![preset]);
             if plan_mode {
                 chat.set_plan_mode_reasoning_effort(Some(ReasoningEffortConfig::XHigh));
             } else {
@@ -4264,7 +4583,7 @@ async fn reasoning_up_shortcut_does_not_silently_enter_ultra() {
                 description: "Ultra reasoning".to_string(),
             },
         ]);
-        chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![preset]));
+        set_test_model_catalog(&mut chat, vec![preset]);
         chat.set_model(model);
 
         chat.set_reasoning_effort(Some(ReasoningEffortConfig::Max));
@@ -4308,7 +4627,7 @@ async fn reasoning_down_shortcut_can_leave_advanced_effort() {
             description: "Maximum reasoning".to_string(),
         },
     ]);
-    chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![preset]));
+    set_test_model_catalog(&mut chat, vec![preset]);
 
     for (current, expected) in [
         (ReasoningEffortConfig::Ultra, ReasoningEffortConfig::Max),

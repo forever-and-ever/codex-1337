@@ -85,8 +85,8 @@ fn best_color_for_color_level(target: (u8, u8, u8), color_level: StdoutColorLeve
 
 #[derive(Clone, Copy)]
 pub struct DefaultColors {
-    fg: (u8, u8, u8),
-    bg: (u8, u8, u8),
+    pub(crate) fg: (u8, u8, u8),
+    pub(crate) bg: (u8, u8, u8),
 }
 
 #[cfg(test)]

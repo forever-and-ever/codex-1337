@@ -232,6 +232,7 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Copy
+                | SlashCommand::Archive
                 | SlashCommand::Agents
                 | SlashCommand::Export
                 | SlashCommand::Raw
@@ -259,6 +260,14 @@ impl SlashCommand {
                 | SlashCommand::Review
                 | SlashCommand::Farm
                 | SlashCommand::FarmFresh
+        )
+    }
+
+    /// Commands the TUI can handle locally while disconnected from its app server.
+    pub(crate) fn available_when_disconnected(self) -> bool {
+        matches!(
+            self,
+            Self::Warnings | Self::Config | Self::Quit | Self::Exit
         )
     }
 

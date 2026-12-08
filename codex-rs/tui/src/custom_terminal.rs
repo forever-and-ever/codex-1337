@@ -158,6 +158,7 @@ where
     pub viewport_area: Rect,
     /// Last known size of the terminal. Used to detect if the internal buffers have to be resized.
     pub last_known_screen_size: Size,
+    pub(crate) bidi_layout: bool,
     /// Last known position of the cursor. Used to find the new area when the viewport is inlined
     /// and the terminal resized.
     pub last_known_cursor_pos: Position,
@@ -241,6 +242,7 @@ where
                 /*width*/ 0,
                 /*height*/ 0,
             ),
+            bidi_layout: false,
             last_known_screen_size: screen_size,
             last_known_cursor_pos: cursor_pos,
             visible_history_rows: 0,

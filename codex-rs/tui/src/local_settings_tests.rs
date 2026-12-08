@@ -5,6 +5,7 @@ use codex_config::LoaderOverrides;
 use codex_config::types::RightClickPaste;
 use codex_config::types::SessionPickerViewMode;
 use codex_terminal_detection::Multiplexer;
+use codex_terminal_detection::TerminalName;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]

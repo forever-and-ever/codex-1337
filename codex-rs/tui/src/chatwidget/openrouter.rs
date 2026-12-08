@@ -6,7 +6,6 @@ use super::Duration;
 use super::Instant;
 use super::KeyCode;
 use super::ModelPreset;
-use super::PlainHistoryCell;
 use super::SelectionItem;
 use super::SelectionViewParams;
 use super::ThreadId;
@@ -121,7 +120,7 @@ impl ChatWidget {
             .dismiss_view_by_id(crate::openrouter::ENDPOINTS_VIEW);
         if matches!(menu, ModelMenu::Current) && error.is_none() {
             let catalog = Arc::make_mut(&mut self.model_catalog);
-            catalog.models.clone_from(&listing.models);
+            catalog.set_models(listing.models.clone());
             catalog.providers.clone_from(&listing.providers);
             self.refresh_effective_service_tier();
             self.refresh_model_dependent_surfaces();
@@ -489,7 +488,8 @@ impl ChatWidget {
         self.openrouter_ui.status_request = Some(id);
         self.openrouter_ui.last_refresh = Some(Instant::now());
         if mode == StatusRefresh::Show {
-            self.add_status_output(false, None);
+            self.show_status(None);
+            self.update_openrouter_status_report(Err("Refreshing OpenRouter key…"));
         }
         self.app_event_tx
             .send(AppEvent::OpenRouter(Event::RefreshStatus {
@@ -515,17 +515,9 @@ impl ChatWidget {
         if let Some(status) = &self.openrouter_ui.status {
             self.active_account_label = Some(format!("OpenRouter · {}", status.key.name));
         }
-        if mode == StatusRefresh::Show {
-            let spend = self
-                .token_info
-                .as_ref()
-                .and_then(|info| info.total_token_usage.cost);
-            let status = result.as_ref().map_err(ToString::to_string);
-            self.add_to_history(PlainHistoryCell::new(views::status_lines(
-                status.as_ref().copied().map_err(String::as_str),
-                spend,
-            )));
-        } else {
+        let status = result.as_ref().map_err(ToString::to_string);
+        self.update_openrouter_status_report(status.as_ref().copied().map_err(String::as_str));
+        if mode != StatusRefresh::Show {
             match &result {
                 Err(error @ StatusFailure::Removed(_)) => {
                     self.add_info_message(error.to_string(), None);
@@ -545,6 +537,24 @@ impl ChatWidget {
         }
         self.refresh_status_line();
         self.request_redraw();
+    }
+
+    pub(super) fn refresh_openrouter_status_report(&self) {
+        if self.on_openrouter()
+            && self.openrouter_ui.status_request.is_none()
+            && let Some(status) = self.openrouter_ui.status.as_ref()
+        {
+            self.update_openrouter_status_report(Ok(status));
+        }
+    }
+
+    fn update_openrouter_status_report(&self, status: Result<&OpenRouterKeyStatus, &str>) {
+        if let Some(report) = self.active_status.upgrade() {
+            report.set_openrouter_status(views::status_fields(
+                status,
+                self.status_line_total_usage().cost,
+            ));
+        }
     }
 
     pub(crate) fn show_openrouter_account_selection(&mut self, name: &str) {

@@ -322,9 +322,14 @@ impl App {
                     match &params.request {
                         codex_app_server_protocol::McpServerElicitationRequest::Form {
                             message,
+                            requested_schema,
                             ..
                         } => Some(ThreadInteractiveRequest::Approval(
                             ApprovalRequest::McpElicitation(McpElicitationApprovalRequest {
+                                has_required_fields: requested_schema
+                                    .required
+                                    .as_ref()
+                                    .is_some_and(|fields| !fields.is_empty()),
                                 thread_id,
                                 thread_label,
                                 server_name: params.server_name.clone(),
@@ -751,7 +756,7 @@ impl App {
                     && !self.side_threads.contains_key(&thread_id);
                 let eligible_account = self.chat_widget.daybreak_account_eligible();
                 let cyber_access_program = match crate::daybreak::program_for_turn(
-                    &self.chat_widget.model_catalog().models,
+                    self.chat_widget.model_catalog().models(),
                     model,
                     eligible_account,
                     enabled,
@@ -921,21 +926,20 @@ impl App {
                     .config_ref()
                     .experimental_realtime_ws_model
                     .clone();
-                let cwd = self.chat_widget.config_ref().cwd.to_path_buf();
                 self.enqueue_server_operation(
                     app_server,
                     thread_id,
-                    ServerOperation::Realtime(
-                        super::turn_submissions::RealtimeOperation::Prepare {
-                            identity: super::turn_submissions::RealtimeIdentity {
-                                attempt_id,
-                                input_generation: *input_generation,
-                            },
-                            offer_sdp: String::from(offer_sdp.clone()),
-                            model,
-                            cwd,
+                    ServerOperation::Realtime(super::turn_submissions::RealtimeOperation::Start {
+                        identity: super::turn_submissions::RealtimeIdentity {
+                            attempt_id,
+                            input_generation: *input_generation,
                         },
-                    ),
+                        params: Box::new(super::turn_submissions::realtime_start_params(
+                            thread_id,
+                            String::from(offer_sdp.clone()),
+                            model,
+                        )),
+                    }),
                 );
                 Ok(true)
             }
@@ -1280,6 +1284,11 @@ impl App {
             {
                 guard.session = Some(session);
             }
+            if let ServerNotification::ThreadNameUpdated(update) = &notification
+                && let Some(session) = &mut guard.session
+            {
+                session.thread_name.clone_from(&update.thread_name);
+            }
             let previous_pending_status = guard.side_parent_pending_status();
             let turn_stopped = match &notification {
                 ServerNotification::TurnCompleted(notification) => {
@@ -1455,6 +1464,7 @@ impl App {
         let mut session = self.primary_session_configured.clone()?;
         session.read_only_history = false;
         session.thread_settings_confirmed = false;
+        session.confirmed_permissions = None;
         session.primary_environment_cwd = crate::session_state::primary_environment_cwd(
             notification
                 .thread

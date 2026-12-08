@@ -86,6 +86,7 @@ impl App {
                 // `thread/read` does not include all thread settings, so do not carry
                 // thread-scoped state from the currently active session.
                 session.thread_settings_confirmed = false;
+                session.confirmed_permissions = None;
                 session.primary_environment_cwd = None;
                 session.collaboration_mode = None;
                 session.daybreak_enabled = false;
@@ -96,6 +97,7 @@ impl App {
                 openrouter_transport: Default::default(),
                 read_only_history: true,
                 thread_settings_confirmed: false,
+                confirmed_permissions: None,
                 is_subagent,
                 primary_environment_cwd: None,
                 daybreak_enabled: false,
@@ -201,6 +203,7 @@ mod tests {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -506,6 +509,7 @@ mod tests {
             .permissions
             .permission_profile()
             .clone();
+        assert_eq!(session.confirmed_permissions, None);
         assert_eq!(session.permission_profile, expected_permission_profile);
         assert_ne!(
             session.permission_profile,
@@ -530,6 +534,7 @@ mod tests {
             .lock()
             .await;
         let started = store.session.as_ref().expect("inferred session");
+        assert_eq!(started.confirmed_permissions, None);
         assert_eq!(
             (started.forked_from_id, &started.fork_parent_title),
             (None, &None)

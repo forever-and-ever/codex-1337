@@ -87,31 +87,14 @@ enum ItemEventKind {
 }
 
 #[tokio::test]
-async fn remote_voice_start_routes_v3_offer_and_effective_preference() -> Result<()> {
-    use super::session_lifecycle_requests::HistoryCapabilities;
-    for (capabilities, expected_voice) in [
-        (HistoryCapabilities::Current, Some("juniper")),
-        (HistoryCapabilities::ConfigReadUnsupported(-32601), None),
-        (HistoryCapabilities::Current, Some("cove")),
-        (HistoryCapabilities::VoiceCatalogCustom, Some("maple")),
-        (HistoryCapabilities::ConfigReadUnknownVoice, None),
-    ] {
-        check_remote_voice_start(capabilities, expected_voice).await?;
-    }
-    Ok(())
-}
-
-async fn check_remote_voice_start(
-    capabilities: super::session_lifecycle_requests::HistoryCapabilities,
-    expected_voice: Option<&str>,
-) -> Result<()> {
+async fn remote_voice_start_leaves_voice_choice_with_the_server() -> Result<()> {
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
-    let (mut app_server, requests, proxy) =
+    let (mut server, requests, proxy) =
         super::session_lifecycle_requests::start_recording_app_server_with_realtime_speech(
             &app.config,
-            capabilities,
-            /*blocked_thread_list*/ None,
-            /*failed_thread_name*/ None,
+            super::session_lifecycle_requests::HistoryCapabilities::ConfigReadFails,
+            None,
+            None,
             crate::app_server_session::ThreadParamsMode::Remote,
             RealtimeRequestBehavior::AcceptStart,
             codex_config::LoaderOverrides::default(),
@@ -121,47 +104,12 @@ async fn check_remote_voice_start(
     app.active_thread_id = Some(thread_id);
     app.chat_widget
         .handle_thread_session_quiet(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+    let (attempt_id, input_generation) =
+        crate::chatwidget::prepare_voice_for_thread(&mut app.chat_widget, thread_id);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     Box::pin(app.handle_event(
         &mut tui,
-        &mut app_server,
-        AppEvent::PersistRealtimeVoiceSelection {
-            voice: codex_protocol::protocol::RealtimeVoice::Juniper,
-        },
-    ))
-    .await?;
-    app.settle_turn_submissions(&mut app_server).await?;
-    if capabilities == super::session_lifecycle_requests::HistoryCapabilities::Current {
-        assert_eq!(
-            (
-                app.config.realtime.voice,
-                app.chat_widget.config_ref().realtime.voice
-            ),
-            (
-                Some(codex_protocol::protocol::RealtimeVoice::Juniper),
-                Some(codex_protocol::protocol::RealtimeVoice::Juniper)
-            )
-        );
-    }
-    assert_eq!(
-        recorded_params(&requests, "config/batchWrite")[0]["edits"],
-        serde_json::json!([{"keyPath": "realtime.voice", "value": "juniper", "mergeStrategy": "replace"}]),
-    );
-    if expected_voice != Some("juniper") {
-        std::fs::write(
-            app.config.codex_home.join("config.toml"),
-            "[realtime]\ntype = \"conversational\"\n",
-        )?;
-    }
-    // A reconnected TUI can retain a different local preference from its server.
-    app.config.realtime.voice = Some(codex_protocol::protocol::RealtimeVoice::Maple);
-    app.chat_widget
-        .on_realtime_voice_saved(codex_protocol::protocol::RealtimeVoice::Maple);
-    let (attempt_id, input_generation) =
-        crate::chatwidget::prepare_voice_for_thread(&mut app.chat_widget, thread_id);
-    Box::pin(app.handle_event(
-        &mut tui,
-        &mut app_server,
+        &mut server,
         AppEvent::CodexOp(Op::RealtimeConversationStart {
             thread_id,
             attempt_id,
@@ -170,32 +118,21 @@ async fn check_remote_voice_start(
         }),
     ))
     .await?;
-
-    app.settle_turn_submissions(&mut app_server).await?;
+    app.settle_turn_submissions(&mut server).await?;
     let starts = recorded_params(&requests, "thread/realtime/start");
-    assert_eq!(starts.len(), 1);
-    let start = &starts[0];
+    let [start] = starts.as_slice() else {
+        panic!("expected one voice attempt")
+    };
+    assert_eq!(start["threadId"], thread_id.to_string());
     assert_eq!(
-        serde_json::json!({
-            "threadId": start["threadId"],
-            "clientManagedHandoffs": start["clientManagedHandoffs"],
-            "includeStartupContext": start["includeStartupContext"],
-            "outputModality": start["outputModality"],
-            "version": start["version"],
-            "voice": start["voice"],
-            "transport": start["transport"],
-        }),
-        serde_json::json!({
-            "threadId": thread_id.to_string(),
-            "clientManagedHandoffs": true,
-            "includeStartupContext": false,
-            "outputModality": "audio",
-            "version": "v3",
-            "voice": expected_voice,
-            "transport": {"type": "webrtc", "sdp": "v=0\r\n"},
-        })
+        start["transport"],
+        serde_json::json!({"type": "webrtc", "sdp": "v=0\r\n"})
     );
-    app_server.shutdown().await?;
+    assert_eq!(start["version"], "v3");
+    assert!(start.get("voice").is_none());
+    assert!(recorded_params(&requests, "config/read").is_empty());
+    assert!(recorded_params(&requests, "account/voiceSettings/write").is_empty());
+    server.shutdown().await?;
     proxy.await??;
     Ok(())
 }
@@ -1778,375 +1715,50 @@ async fn delegated_final_speech_reaches_app_server_once_and_stale_speech_is_reje
 }
 
 #[tokio::test]
-async fn rejected_voice_setting_preserves_current_selection() -> Result<()> {
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    let (mut app_server, _requests, proxy) = start_recording_remote_app_server(&app.config).await?;
-    let previous = (
-        app.config.realtime.voice,
-        app.chat_widget.config_ref().realtime.voice,
-    );
-    std::fs::write(app.config.codex_home.join("config.toml"), "realtime = [")?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    Box::pin(app.handle_event(
-        &mut tui,
-        &mut app_server,
-        AppEvent::PersistRealtimeVoiceSelection {
-            voice: codex_protocol::protocol::RealtimeVoice::Juniper,
-        },
-    ))
-    .await?;
-    app.settle_turn_submissions(&mut app_server).await?;
-    assert_eq!(
-        (
-            app.config.realtime.voice,
-            app.chat_widget.config_ref().realtime.voice
-        ),
-        previous,
-    );
-    let messages = std::iter::from_fn(|| events.try_recv().ok())
-        .filter_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell) => Some(
-                cell.display_lines(/*width*/ 80)
-                    .into_iter()
-                    .map(|line| line.to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(messages.contains("Saving voice preference failed"));
-    app_server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn remote_voice_config_read_failure_does_not_start_with_local_voice() -> Result<()> {
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    let (mut app_server, requests, proxy) = start_recording_remote_app_server(&app.config).await?;
-    std::fs::write(app.config.codex_home.join("config.toml"), "realtime = [")?;
-    let thread_id = ThreadId::new();
-    let (attempt_id, input_generation) =
-        crate::chatwidget::prepare_voice_for_thread(&mut app.chat_widget, thread_id);
-    app.try_submit_active_thread_op_via_app_server(
-        &mut app_server,
-        thread_id,
-        &AppCommand::RealtimeConversationStart {
-            thread_id,
-            attempt_id,
-            input_generation,
-            offer_sdp: String::from("v=0\r\n").into(),
-        },
-    )
-    .await?;
-    app.settle_turn_submissions(&mut app_server).await?;
-    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
-        matches!(event, AppEvent::InsertHistoryCell(cell) if cell.display_lines(80).iter().any(|line| line.to_string().contains("config/read")))
-    }));
-    assert!(recorded_params(&requests, "thread/realtime/start").is_empty());
-    app_server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn embedded_voice_settings_follow_project_after_thread_switch() -> Result<()> {
-    use codex_protocol::protocol::RealtimeVoice;
-    let (mut app, _events, _ops) = make_test_app_with_channels().await;
-    let projects = tempfile::tempdir()?;
-    for voice in [RealtimeVoice::Maple, RealtimeVoice::Sol] {
-        let cwd = projects.path().join(voice.wire_name());
-        std::fs::create_dir_all(cwd.join(".codex"))?;
-        std::fs::write(
-            cwd.join(".codex/config.toml"),
-            format!("[realtime]\nvoice = \"{}\"\n", voice.wire_name()),
-        )?;
-        crate::legacy_core::config::set_project_trust_level(
-            &app.config.codex_home,
-            &cwd,
-            codex_protocol::config_types::TrustLevel::Trusted,
-        )
-        .map_err(|error| color_eyre::eyre::eyre!(error.to_string()))?;
-    }
-    app.config.realtime.voice = Some(RealtimeVoice::Maple);
-    let (mut server, requests, proxy) = start_recording_realtime_speech_app_server(
-        &app.config,
-        RealtimeRequestBehavior::AcceptStart,
-    )
-    .await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    for voice in [
-        RealtimeVoice::Maple,
-        RealtimeVoice::Sol,
-        RealtimeVoice::Maple,
-    ] {
-        let thread_id = ThreadId::new();
-        let cwd = projects.path().join(voice.wire_name());
-        app.thread_event_channels.insert(
-            thread_id,
-            ThreadEventChannel::new_with_session(
-                THREAD_EVENT_CHANNEL_CAPACITY,
-                test_thread_session(thread_id, cwd),
-                Vec::new(),
-            ),
-        );
-        Box::pin(app.select_agent_thread_and_settle(&mut tui, &mut server, thread_id)).await?;
-        app.open_realtime_voices(&server);
-        app.settle_turn_submissions(&mut server).await?;
-        let popup = crate::chatwidget::tests::helpers::render_bottom_popup(
-            &app.chat_widget,
-            /*width*/ 80,
-        );
-        assert!(
-            popup.contains(&format!("{} (current)", voice.wire_name())),
-            "{popup}"
-        );
-        let (attempt_id, input_generation) =
-            crate::chatwidget::prepare_voice_for_thread(&mut app.chat_widget, thread_id);
-        app.try_submit_active_thread_op_via_app_server(
-            &mut server,
-            thread_id,
-            &AppCommand::RealtimeConversationStart {
-                thread_id,
-                attempt_id,
-                input_generation,
-                offer_sdp: String::from("v=0\r\n").into(),
-            },
-        )
-        .await?;
-        app.settle_turn_submissions(&mut server).await?;
-        assert_eq!(
-            recorded_params(&requests, "thread/realtime/start")
-                .last()
-                .unwrap()["voice"],
-            serde_json::json!(voice),
-        );
-    }
-    server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn remote_voice_picker_reads_server_preference() -> Result<()> {
-    let (mut app, _events, _ops) = make_test_app_with_channels().await;
-    std::fs::write(
-        app.config.codex_home.join("config.toml"),
-        "[realtime]\nvoice = \"sol\"\n",
-    )?;
-    app.chat_widget
-        .set_realtime_voice(Some(codex_protocol::protocol::RealtimeVoice::Maple));
-    let (mut server, requests, proxy) = start_recording_remote_app_server(&app.config).await?;
-    app.open_realtime_voices(&server);
-    app.settle_turn_submissions(&mut server).await?;
-    assert_eq!(
-        recorded_params(&requests, "thread/realtime/listVoices").len(),
-        1
-    );
-    insta::assert_snapshot!(
-        "remote_voice_picker",
-        crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, /*width*/ 80)
-    );
-    server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn remote_voice_catalog_success_and_failure() -> Result<()> {
+async fn explicit_voice_selection_uses_account_api_and_confirms_after_ack() -> Result<()> {
     use super::session_lifecycle_requests::HistoryCapabilities;
-    for (capabilities, expected_catalog) in [
-        (HistoryCapabilities::VoiceCatalogCustom, true),
-        (HistoryCapabilities::VoiceCatalogUnavailable, false),
-    ] {
-        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    for accept in [false, true] {
+        let (mut app, mut events, _) = make_test_app_with_channels().await;
         let (mut server, requests, proxy) =
             super::session_lifecycle_requests::start_recording_app_server_with_realtime_speech(
                 &app.config,
-                capabilities,
-                /*blocked_thread_list*/ None,
-                /*failed_thread_name*/ None,
+                HistoryCapabilities::AccountVoice { accept },
+                None,
+                None,
                 crate::app_server_session::ThreadParamsMode::Remote,
                 RealtimeRequestBehavior::Forward,
                 codex_config::LoaderOverrides::default(),
             )
             .await?;
-        while events.try_recv().is_ok() {}
-        app.open_realtime_voices(&server);
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        Box::pin(app.handle_event(
+            &mut tui,
+            &mut server,
+            AppEvent::PersistRealtimeVoiceSelection {
+                voice: codex_app_server_protocol::AccountVoiceOption {
+                    voice: "juniper".into(),
+                    name: "Juniper".into(),
+                },
+            },
+        ))
+        .await?;
         app.settle_turn_submissions(&mut server).await?;
-        let popup = crate::chatwidget::tests::helpers::render_bottom_popup(
-            &app.chat_widget,
-            /*width*/ 80,
-        );
-        assert_eq!(popup.contains("1. maple (current)"), expected_catalog);
-        assert!(!popup.contains("  3. spruce"));
-        if expected_catalog {
-            insta::assert_snapshot!("remote_voice_picker_server_default", popup);
-        }
         assert_eq!(
-            recorded_params(&requests, "thread/realtime/listVoices").len(),
-            1
+            recorded_params(&requests, "account/voiceSettings/write"),
+            vec![serde_json::json!({"voice": "juniper"})],
         );
-        if !expected_catalog {
-            assert!(!app.chat_widget.has_active_view());
-            for phase in ["picker", "save", "start"] {
-                match phase {
-                    "save" => {
-                        let previous = (
-                            app.config.realtime.voice,
-                            app.chat_widget.config_ref().realtime.voice,
-                        );
-                        app.persist_realtime_voice(
-                            &server,
-                            codex_protocol::protocol::RealtimeVoice::Juniper,
-                        );
-                        app.settle_turn_submissions(&mut server).await?;
-                        assert_eq!(
-                            (
-                                app.config.realtime.voice,
-                                app.chat_widget.config_ref().realtime.voice,
-                            ),
-                            previous,
-                        );
-                        let saved: toml::Value = toml::from_str(&std::fs::read_to_string(
-                            app.config.codex_home.join("config.toml"),
-                        )?)?;
-                        assert_eq!(saved["realtime"]["voice"].as_str(), Some("juniper"));
-                    }
-                    "start" => {
-                        let thread_id = ThreadId::new();
-                        app.chat_widget
-                            .handle_thread_session_quiet(test_thread_session(
-                                thread_id,
-                                app.config.cwd.to_path_buf(),
-                            ));
-                        app.active_thread_id = Some(thread_id);
-                        let (attempt_id, input_generation) =
-                            crate::chatwidget::prepare_voice_for_thread(
-                                &mut app.chat_widget,
-                                thread_id,
-                            );
-                        assert!(app.chat_widget.may_receive_realtime_transcripts());
-                        let mut tui = crate::tui::test_support::make_test_tui()?;
-                        Box::pin(app.handle_event(
-                            &mut tui,
-                            &mut server,
-                            AppEvent::CodexOp(Op::RealtimeConversationStart {
-                                thread_id,
-                                attempt_id,
-                                input_generation,
-                                offer_sdp: String::from("v=0\r\n").into(),
-                            }),
-                        ))
-                        .await?;
-                        app.settle_turn_submissions(&mut server).await?;
-                        assert!(!app.chat_widget.may_receive_realtime_transcripts());
-                        assert!(recorded_params(&requests, "thread/realtime/start").is_empty());
-                    }
-                    _ => {}
-                }
-                let messages = std::iter::from_fn(|| events.try_recv().ok())
-                    .filter_map(|event| match event {
-                        AppEvent::InsertHistoryCell(cell) => Some(
-                            cell.display_lines(/*width*/ 80)
-                                .into_iter()
-                                .map(|line| line.to_string())
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        ),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                insta::assert_snapshot!(format!("voice_catalog_failure_{phase}"), messages);
-            }
-        }
+        assert_eq!(
+            recorded_params(&requests, "account/voiceSettings/read").len(),
+            usize::from(accept),
+        );
+        assert!(recorded_params(&requests, "config/batchWrite").is_empty());
+        let confirmed = std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+            matches!(event, AppEvent::InsertHistoryCell(cell)
+                if cell.display_lines(80).iter().any(|line| line.to_string().contains("Voice set to Juniper.")))
+        });
+        assert_eq!(confirmed, accept);
         server.shutdown().await?;
         proxy.await??;
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn overridden_voice_save_keeps_effective_voice() -> Result<()> {
-    for project_override in [false, true] {
-        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-        let project = tempfile::tempdir()?;
-        let overrides = if project_override {
-            std::fs::create_dir_all(project.path().join(".codex"))?;
-            std::fs::write(
-                project.path().join(".codex/config.toml"),
-                "[realtime]\nvoice = \"maple\"\n",
-            )?;
-            crate::legacy_core::config::set_project_trust_level(
-                &app.config.codex_home,
-                project.path(),
-                codex_protocol::config_types::TrustLevel::Trusted,
-            )
-            .map_err(|error| color_eyre::eyre::eyre!(error.to_string()))?;
-            app.config.cwd = AbsolutePathBuf::from_absolute_path(project.path())?;
-            app.chat_widget
-                .handle_thread_session_quiet(test_thread_session(
-                    ThreadId::new(),
-                    project.path().to_path_buf(),
-                ));
-            Vec::new()
-        } else {
-            vec![(
-                "realtime.voice".to_string(),
-                toml::Value::String("maple".to_string()),
-            )]
-        };
-        let client = crate::start_embedded_app_server(
-            codex_arg0::Arg0DispatchPaths::default(),
-            app.config.clone(),
-            overrides,
-            codex_config::LoaderOverrides::without_managed_config_for_tests(),
-            /*strict_config*/ false,
-            codex_config::CloudConfigBundleLoader::default(),
-            /*state_db*/ None,
-            Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
-            Default::default(),
-        )
-        .await?;
-        let mut server = AppServerSession::new(
-            crate::backend_id::BackendId::new(),
-            codex_app_server_client::AppServerClient::InProcess(client),
-            crate::app_server_session::ThreadParamsMode::Embedded,
-        );
-        while events.try_recv().is_ok() {}
-        app.persist_realtime_voice(&server, codex_protocol::protocol::RealtimeVoice::Juniper);
-        app.settle_turn_submissions(&mut server).await?;
-        assert_eq!(
-            (
-                app.config.realtime.voice,
-                app.chat_widget.config_ref().realtime.voice
-            ),
-            (
-                Some(codex_protocol::protocol::RealtimeVoice::Maple),
-                Some(codex_protocol::protocol::RealtimeVoice::Maple)
-            ),
-        );
-        let message = std::iter::from_fn(|| events.try_recv().ok())
-            .filter_map(|event| match event {
-                AppEvent::InsertHistoryCell(cell) => Some(
-                    cell.display_lines(/*width*/ 80)
-                        .into_iter()
-                        .map(|line| line.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(message.contains("saved but not applied"));
-        if !project_override {
-            insta::assert_snapshot!("overridden_voice_save", message);
-        }
-        server.shutdown().await?;
     }
     Ok(())
 }

@@ -169,7 +169,7 @@ pub(super) async fn ask(
         .collect::<Vec<_>>();
     let item = TurnItem::AgentMessage(AgentMessageItem {
         moderation: None,
-        id: invocation.call_id,
+        id: invocation.call_id.into(),
         content: vec![AgentMessageContent::Text {
             text: messages.join("\n\n"),
         }],

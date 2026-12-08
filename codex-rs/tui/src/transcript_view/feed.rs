@@ -117,9 +117,6 @@ pub(super) fn feed_entry(cell: &dyn HistoryCell) -> Option<&dyn FeedEntry> {
     if let Some(alarm) = any.downcast_ref::<crate::history_cell::AlarmSoundingCell>() {
         return Some(alarm);
     }
-    if let Some(status) = any.downcast_ref::<Arc<crate::status::StatusHistoryCell>>() {
-        return Some(status.as_ref());
-    }
     any.downcast_ref::<crate::history_cell::CompactionCell>()
         .map(|compaction| compaction as &dyn FeedEntry)
 }
@@ -224,7 +221,6 @@ pub(crate) enum EntryKind {
     Alarm,
     Compaction,
     Farm,
-    Status,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,7 +265,6 @@ impl Kind {
                 EntryKind::Alarm => FoldGroup::Alarm,
                 EntryKind::Compaction => FoldGroup::Compaction,
                 EntryKind::Farm => FoldGroup::Farm,
-                EntryKind::Status => FoldGroup::Status,
             },
         }
     }
@@ -1953,7 +1948,7 @@ impl TranscriptView {
             self.area.width.max(1),
             &self.disclosure.expanded,
             self.lens,
-            &|index| self.elides_cell(cells, index) || self.eclipsed(cells, index),
+            &|index| self.elides_cell(cells, index) || self.eclipsed(index),
         );
         if let Some(Header {
             item,

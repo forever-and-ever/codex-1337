@@ -3,7 +3,6 @@ use codex_protocol::items::parse_hook_prompt_fragment;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 
-use super::AdditionalContextUserFragment;
 use super::AgentMessageBoardNotification;
 use super::ContextualUserFragment;
 use super::GuardianRetainedInstructions;
@@ -19,6 +18,7 @@ use super::UserDelegationReceipt;
 use super::UserGoalUpdate;
 use super::UserInstructions;
 use super::UserShellCommand;
+use super::world_state::AdditionalContextState;
 use super::world_state::EnvironmentsState;
 use crate::image_preparation::ImagePreparationError;
 
@@ -27,7 +27,7 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     super::world_state::is_instruction_diff,
     UserDelegationReceipt::matches_text,
     EnvironmentsState::matches_text,
-    AdditionalContextUserFragment::matches_text,
+    AdditionalContextState::matches_user_text,
     AgentMessageBoardNotification::matches_text,
     codex_skills_extension::is_skill_prompt_fragment,
     UserShellCommand::matches_text,

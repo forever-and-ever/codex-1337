@@ -98,7 +98,7 @@ impl PendingInputPreview {
         ));
     }
 
-    fn as_renderable(&self, width: u16, questions: QuestionPresence) -> Box<dyn Renderable> {
+    fn layout(&self, width: u16, questions: QuestionPresence) -> HyperlinkRows {
         let has_questions = matches!(questions, QuestionPresence::Present);
         if (self.pending_steer.is_none()
             && self.rejected_steers.is_empty()
@@ -106,7 +106,7 @@ impl PendingInputPreview {
             && !has_questions)
             || width < 4
         {
-            return Box::new(());
+            return HyperlinkRows::from(Vec::new());
         }
 
         let mut lines = vec![];
@@ -210,7 +210,11 @@ impl PendingInputPreview {
             lines.push(HyperlinkLine::new(hint));
         }
 
-        Box::new(HyperlinkRows::from(lines))
+        HyperlinkRows::from(lines)
+    }
+
+    fn render_preview(&self, area: Rect, buf: &mut Buffer, questions: QuestionPresence) {
+        self.layout(area.width, questions).render(area, buf);
     }
 }
 
@@ -254,12 +258,11 @@ impl Renderable for PendingInputPreview {
             return;
         }
 
-        self.as_renderable(area.width, QuestionPresence::Absent)
-            .render(area, buf);
+        self.render_preview(area, buf, QuestionPresence::Absent);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
-        self.as_renderable(width, QuestionPresence::Absent)
+        self.layout(width, QuestionPresence::Absent)
             .desired_height(width)
     }
 }
@@ -269,14 +272,12 @@ pub(super) struct PendingInputPreviewContent<'a>(pub(super) &'a PendingInputPrev
 
 impl Renderable for PendingInputPreviewContent<'_> {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.0
-            .as_renderable(area.width, QuestionPresence::Present)
-            .render(area, buf);
+        self.0.render_preview(area, buf, QuestionPresence::Present);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
         self.0
-            .as_renderable(width, QuestionPresence::Present)
+            .layout(width, QuestionPresence::Present)
             .desired_height(width)
     }
 }

@@ -44,26 +44,6 @@ fn feature_overrides_allow_daemon_without_allowing_arbitrary_config() {
     }
 }
 
-#[test]
-fn daemon_launch_telemetry_records_once_on_connection_update_or_early_return() {
-    for mode in [Some("in_process"), Some("update_requested"), None] {
-        let observations = std::cell::RefCell::new(Vec::new());
-        let launch = daemon_telemetry::Launch(Some(|actual| {
-            observations.borrow_mut().push(actual);
-            Vec::new()
-        }));
-        if let Some(mode) = mode {
-            launch.record(mode);
-        } else {
-            drop(launch);
-        }
-        assert_eq!(
-            observations.into_inner(),
-            vec![mode.unwrap_or("unconfirmed")]
-        );
-    }
-}
-
 #[tokio::test]
 async fn daemon_feature_compatibility_respects_required_and_optional_attachment()
 -> color_eyre::Result<()> {

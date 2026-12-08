@@ -64,14 +64,12 @@ use super::active_turn_interrupt_race;
 use super::agent_status_feed;
 use super::agents_overview;
 use super::apply_managed_new_thread_defaults;
-use super::config_persistence;
 use super::event_dispatch;
 use super::find_loaded_subagent_threads_for_primary;
 use super::history_cell;
 use super::misalignment_policy;
 use super::mpsc;
 use super::navigation_config;
-use super::realtime_settings;
 use super::recap;
 use super::session_lifecycle;
 use super::thread_delivery::LocalThreadCompletion;
@@ -115,6 +113,7 @@ pub(in crate::app) use removal::OverviewRemoval;
 pub(in crate::app) use realtime::RealtimeIdentity;
 
 pub(in crate::app) use realtime::RealtimeOperation;
+pub(in crate::app) use realtime::start_params as realtime_start_params;
 use requests::OperationReceipt;
 pub(in crate::app) use requests::ServerOperation;
 

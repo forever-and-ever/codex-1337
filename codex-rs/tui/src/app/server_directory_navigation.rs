@@ -890,6 +890,11 @@ impl App {
             {
                 match result {
                     Ok(Some(defaults)) => {
+                        crate::app::new_session::overlay_reasoning_summary(
+                            &mut context.config,
+                            &defaults.config,
+                            &self.cli_kv_overrides,
+                        );
                         crate::projectless::apply_defaults(
                             &mut context.config,
                             &self.harness_overrides,

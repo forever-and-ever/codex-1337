@@ -94,9 +94,20 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
         if command == "/usage" {
             // A concurrent identity refresh may supersede the read, not the user's command.
-            app.read_displayed_account(&server, None);
+            app.read_displayed_account(&server);
+        } else {
+            assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+            app.chat_widget.insert_str("typed during the account read");
         }
         app.settle_server_ui_requests(&mut tui, &mut server).await?;
+        if command == "/usage daily" {
+            assert_eq!(
+                app.chat_widget.composer_text_with_pending(),
+                "typed during the account read"
+            );
+            app.chat_widget
+                .handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        }
         assert!(
             app.chat_widget.has_codex_backend_auth(),
             "draft account: {:?}",
@@ -171,7 +182,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
     app.chat_widget.restore_session_draft();
     let original_model = app
         .model_catalog
-        .models
+        .models()
         .iter()
         .find(|model| model.model == app.chat_widget.current_model())
         .expect("current model")

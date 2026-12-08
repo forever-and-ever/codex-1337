@@ -7,7 +7,7 @@ use codex_protocol::models::local_image_label_text;
 
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
-use crate::bottom_pane::MentionUsage;
+use crate::bottom_pane::PickerUsage;
 use crate::bottom_pane::ShellPrefixHandling;
 
 use super::user_messages::remap_colliding_paste_placeholders;
@@ -55,8 +55,8 @@ impl ThreadInputState {
 }
 
 impl ChatWidget {
-    pub(crate) fn mention_usage_mut(&mut self) -> &mut MentionUsage {
-        self.bottom_pane.mention_usage_mut()
+    pub(crate) fn picker_usage_mut(&mut self) -> &mut PickerUsage {
+        self.bottom_pane.picker_usage_mut()
     }
 
     pub(crate) fn take_kill_buffer_snapshot(&mut self) -> KillBufferSnapshot {
@@ -69,7 +69,7 @@ impl ChatWidget {
 
     #[cfg(test)]
     pub(crate) fn composer_draft_snapshot(&mut self) -> ComposerDraftSnapshot {
-        self.bottom_pane.flush_pending_composer_input();
+        self.flush_pending_composer_input();
         let mut draft = self.bottom_pane.composer_draft_snapshot();
         // This snapshot comes from an active host, where disabled shell commands
         // also mean a leading bang was entered literally.
@@ -168,9 +168,9 @@ impl ChatWidget {
         crate::startup_recovery::handed_off(|| self.bottom_pane.composer_recovery_snapshot());
     }
 
-    /// Includes protected prompts deferred by streaming or the approval idle timer.
+    /// Includes protected prompts deferred by streaming or the typing idle timer.
     pub(crate) fn has_pending_protected_request(&self) -> bool {
-        self.bottom_pane.has_pending_approval() || self.interrupts.has_pending_prompt()
+        self.bottom_pane.has_delayed_prompt() || self.interrupts.has_pending_prompt()
     }
 
     /// Transfer startup input only after protected views and required sandbox setup finish.
@@ -452,6 +452,7 @@ impl ChatWidget {
         let current = ThreadComposerState {
             text: composer.text,
             shell_mode: Some(composer.shell_mode.unwrap_or(false)),
+            disconnected_command: None,
             text_elements: composer.text_elements,
             local_images: composer.local_images,
             remote_image_urls: composer.remote_image_urls,
@@ -468,6 +469,7 @@ impl ChatWidget {
         let composer = ThreadComposerState {
             text: draft.text,
             shell_mode: Some(draft.shell_mode.unwrap_or(false)),
+            disconnected_command: None,
             text_elements: draft.text_elements,
             local_images: draft.local_images,
             remote_image_urls: draft.remote_image_urls,
@@ -490,6 +492,7 @@ impl ChatWidget {
         let ThreadComposerState {
             text,
             shell_mode: _,
+            disconnected_command,
             local_images,
             remote_image_urls,
             text_elements,
@@ -510,6 +513,9 @@ impl ChatWidget {
             },
         );
         self.bottom_pane.set_composer_pending_pastes(pending_pastes);
+        if let Some(command) = disconnected_command {
+            self.bottom_pane.restore_disconnected_command(command);
+        }
     }
 
     pub(super) fn composer_state_from_user_message(
@@ -526,6 +532,7 @@ impl ChatWidget {
         ThreadComposerState {
             text,
             shell_mode: Some(false),
+            disconnected_command: None,
             local_images,
             remote_image_urls,
             text_elements,
@@ -540,6 +547,7 @@ impl ChatWidget {
         let draft = self.bottom_pane.composer_draft_snapshot();
         let composer = ThreadComposerState {
             text: draft.text,
+            disconnected_command: self.bottom_pane.disconnected_command_state(),
             // A disabled shell composer also treats a leading bang literally.
             shell_mode: Some(draft.shell_mode.unwrap_or(false)),
             text_elements: draft.text_elements,

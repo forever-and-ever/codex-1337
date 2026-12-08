@@ -34,7 +34,7 @@ async fn session_model_selection_preserves_defaults_and_updates_active_thread() 
             .find(|preset| preset.model == "gpt-5.6-terra")
             .expect("terra model")
             .model_specialty = Some(MODEL_SPECIALTY_CYBER.into());
-        app.model_catalog = Arc::new(ModelCatalog::new(models));
+        app.model_catalog = Arc::new(ModelCatalog::new(models, /*provider*/ None));
         let mut tui = crate::tui::test_support::make_test_tui()?;
         for effort in [
             ReasoningEffortConfig::High,

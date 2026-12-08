@@ -282,6 +282,9 @@ impl StepContext {
             active_collaboration_mode: settings.active_collaboration_mode(/*previous*/ None),
             sampled_through_sequence: None,
             serving_assessment: None,
+            guardian_probe: None,
+            hook_rewrote_input: false,
+            worker_self_stop: None,
             turn_cancellation: tokio_util::sync::CancellationToken::new(),
             preempt: turn
                 .config
@@ -1167,6 +1170,50 @@ async fn reload_user_config_layer_updates_base_and_selected_profile_layers() {
             .and_then(toml::Value::as_str),
         Some("never")
     );
+}
+
+#[test_case("startup", true; "sync and async hooks match")]
+#[test_case("resume", false; "only async hook matches")]
+#[tokio::test]
+async fn cancelled_turn_defers_only_blocking_session_start_hooks(
+    sync_matcher: &str,
+    deferred: bool,
+) -> anyhow::Result<()> {
+    let session = make_session_with_config(|config| {
+        config.bypass_hook_trust = true;
+        config.features.enable(Feature::CodexHooks).unwrap();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_user_config(
+                &config.codex_home.join(CONFIG_TOML_FILE),
+                toml::from_str(&format!(
+                    r#"[[hooks.SessionStart]]
+selector = {{ type = "event_value", pattern = "startup" }}
+hooks = [{{ type = "command", command = "echo async", async = true }}]
+
+[[hooks.SessionStart]]
+selector = {{ type = "event_value", pattern = "{sync_matcher}" }}
+hooks = [{{ type = "command", command = "echo startup" }}]
+"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+    })
+    .await?;
+    let turn = session.new_default_turn().await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    assert_eq!(
+        crate::hook_runtime::run_pending_session_start_hooks(&session, &turn, &cancellation).await,
+        deferred
+    );
+    assert_eq!(
+        session.pending_session_start_source().await.is_some(),
+        deferred
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -3445,6 +3492,7 @@ fn latest_token_usage_record_stops_at_compaction_checkpoint() {
         session_id: SessionId::from(thread_id),
         root_turn_id: "turn-1".to_string(),
         response_id: "response-1".to_string(),
+        model: None,
         usage: TokenUsage::default(),
         turn_token_usage: TokenUsage::default(),
         thread_token_usage: TokenUsage::default(),
@@ -4131,6 +4179,7 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
         session_id: SessionId::from(thread_id),
         root_turn_id: "turn-1".to_string(),
         response_id: "response-1".to_string(),
+        model: None,
         usage: TokenUsage::default(),
         turn_token_usage: TokenUsage::default(),
         thread_token_usage: TokenUsage::default(),
@@ -4219,7 +4268,7 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::QueuedInputRejected(_)
         | RolloutItem::RealtimeItem(_)
-        | RolloutItem::EventMsg(_) => None,
+        | RolloutItem::EventMsg { .. } => None,
     });
     let mut expected_history = live_history.annotated_items().to_vec();
     // Compaction's parallel metadata vector represents absent entries as default metadata.
@@ -4325,7 +4374,7 @@ async fn record_initial_history_assigns_and_persists_id_for_forked_response_item
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::QueuedInputRejected(_)
         | RolloutItem::RealtimeItem(_)
-        | RolloutItem::EventMsg(_) => None,
+        | RolloutItem::EventMsg { .. } => None,
     });
     let persisted_item = persisted_item.expect("forked response item should be persisted");
     assert_eq!(
@@ -4950,7 +4999,7 @@ pub(crate) async fn open_thread_persistence(session: &mut Session) -> PathBuf {
         .expect("thread should have rollout path")
 }
 
-async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
+pub(super) async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
     let rollout_path = open_thread_persistence(session).await;
     session
         .ensure_rollout_materialized(PersistContext::Standard)
@@ -5220,6 +5269,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -5979,9 +6029,10 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
     let snapshots = items
         .into_iter()
         .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some((event.thread_id, event.thread_settings))
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some((event.thread_id, event.thread_settings)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -6207,7 +6258,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
         RolloutItem::Compacted(compacted),
         RolloutItem::WorldState(saved_world_state),
         RolloutItem::TurnContext(saved_turn_context),
-        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(saved_settings)),
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(saved_settings),
+            ..
+        },
     ] = compaction_items.as_slice()
     else {
         panic!("unexpected compaction records: {compaction_items:#?}");
@@ -6693,6 +6747,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -6905,6 +6960,8 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,
+        command_approval_publications: tokio_util::task::TaskTracker::new(),
+        preserve_review_writes: false,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
         parent_observer_event_tx: OnceLock::new(),
@@ -6912,7 +6969,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         runtime_holds: state.runtime_holds.clone(),
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
-        thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        thread_settings_persistence: Arc::new(Semaphore::new(/*permits*/ 1)),
         initial_account_binding: tokio::sync::OnceCell::new(),
         account_work: Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
         account_refresh_pending: std::sync::atomic::AtomicBool::new(/*v*/ false),
@@ -6952,7 +7009,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         next_fork_recording_id: AtomicU64::new(0),
         agent_mail: Default::default(),
     };
-    let per_turn_config = session.build_per_turn_config(
+    let per_turn_config = Session::build_per_turn_config(
         &session_configuration,
         resolved_turn_environments.local_selection(),
     );
@@ -7066,6 +7123,7 @@ async fn make_session_with_config_and_rx(
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -7155,6 +7213,7 @@ async fn make_session_with_config_and_rx(
             codex_thread_store::LocalThreadStoreConfig::from_config(config.as_ref()),
             /*state_db*/ None,
         )),
+        /*create_preparation*/ None,
         /*resume_preparation*/ None,
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
@@ -7210,6 +7269,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -7307,6 +7367,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
                 .expect("state db should initialize"),
             ),
         )),
+        /*create_preparation*/ None,
         /*resume_preparation*/ None,
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
@@ -7784,7 +7845,7 @@ async fn request_permissions_tool_resolves_legacy_paths_against_selected_environ
                 turn: turn_context,
                 cancellation_token: CancellationToken::new(),
                 tracker,
-                call_id,
+                call_id: call_id.into(),
                 tool_name: codex_tools::ToolName::plain("request_permissions"),
                 source: ToolCallSource::Direct,
                 native_call: None,
@@ -7870,7 +7931,7 @@ async fn request_permissions_tool_rejects_invalid_requests(
         turn: turn_context,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         tool_name: codex_tools::ToolName::plain("request_permissions"),
         source: ToolCallSource::Direct,
         native_call: None,
@@ -8833,6 +8894,7 @@ where
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -9044,6 +9106,8 @@ where
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,
+        command_approval_publications: tokio_util::task::TaskTracker::new(),
+        preserve_review_writes: false,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
         parent_observer_event_tx: OnceLock::new(),
@@ -9051,7 +9115,7 @@ where
         runtime_holds: state.runtime_holds.clone(),
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
-        thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        thread_settings_persistence: Arc::new(Semaphore::new(/*permits*/ 1)),
         initial_account_binding: tokio::sync::OnceCell::new(),
         account_work: Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
         account_refresh_pending: std::sync::atomic::AtomicBool::new(/*v*/ false),
@@ -9091,7 +9155,7 @@ where
         next_fork_recording_id: AtomicU64::new(0),
         agent_mail: Default::default(),
     });
-    let per_turn_config = session.build_per_turn_config(
+    let per_turn_config = Session::build_per_turn_config(
         &session_configuration,
         resolved_turn_environments.local_selection(),
     );
@@ -11341,7 +11405,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
         model_info.context_window = None;
         model_info.max_context_window = None;
         let messages = model_info.model_messages.as_mut().unwrap();
-        messages.instructions_template = Some("A instructions".to_string());
+        messages.instructions_template = Some("A instructions".into());
     });
     session.state.lock().await.base_instructions_provenance =
         Some(codex_protocol::models::BaseInstructionsProvenance::Model {
@@ -11390,7 +11454,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
         .model_messages
         .as_mut()
         .unwrap()
-        .instructions_template = Some("B instructions".to_string());
+        .instructions_template = Some("B instructions".into());
     turn_context
         .next_step_settings
         .store(Arc::new(ResolvedStepSettings::new(
@@ -13326,7 +13390,7 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
             step_context,
             cancellation_token: CancellationToken::new(),
             tracker: Arc::clone(&tracker),
-            call_id: "exec-call".to_string(),
+            call_id: "exec-call".into(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,
             native_call: None,

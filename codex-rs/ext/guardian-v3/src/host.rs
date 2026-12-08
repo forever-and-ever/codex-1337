@@ -1,23 +1,32 @@
-//! A single worker owns a root's cursor and routes durable originals in order.
+//! A single worker routes durable originals from the live tree's last published position.
 //! User-message and turn-end wakes coalesce. Root shutdown joins the worker before history closes.
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::OnceLock;
+use std::sync::PoisonError;
 use std::sync::Weak;
 
 use anyhow::Context;
+use codex_core::CodexThread;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
+use codex_core::guardian_review::PreserveReviewWrites;
+use codex_core::guardian_review::ReviewPreparationError;
 use codex_core::guardian_review::ReviewRetrieval;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadReadyInput;
+use codex_extension_api::ThreadStartInput;
 use codex_extension_api::ThreadStopInput;
 use codex_extension_api::TurnAbortInput;
 use codex_extension_api::TurnLifecycleContributor;
 use codex_extension_api::TurnStopInput;
-use codex_features::GuardianV3HousekeeperConfigToml;
+use codex_features::GuardianV3ConfigToml;
 use codex_guardian_reviewer::ReviewerTasks;
+use codex_guardian_reviewer::routes_approval_policy_to_guardian;
 use codex_history::HistoryInitialization;
 use codex_message_board::AgentMessageBoard;
 use codex_message_board::LocalAgentMessageBoard;
@@ -27,13 +36,19 @@ use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
 use codex_state::SqliteConfig;
 use tokio::sync::mpsc;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::ActorReviewer;
 use crate::EvidenceCursor;
 use crate::Housekeeper;
-use crate::cutoff::RootEvidence;
+use crate::LiveDelivery;
 use crate::local_board;
 use crate::local_board_options;
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;
 
 pub fn install(
     registry: &mut ExtensionRegistryBuilder<Config>,
@@ -41,28 +56,11 @@ pub fn install(
     config: &Config,
     board_host: impl Fn(ThreadId) -> Arc<dyn MessageBoardHost> + Send + Sync + 'static,
 ) {
-    let settings = config.guardian_v3.as_deref();
     let host = Arc::new(Host {
+        settings: BoardSettings::new(config),
+        deliveries: Mutex::default(),
         manager,
-        storage: if settings
-            .and_then(|settings| settings.message_board_in_memory)
-            .unwrap_or(false)
-        {
-            BoardStorage::Memory
-        } else {
-            BoardStorage::File(config.sqlite_config().clone())
-        },
-        housekeeper: Arc::new(
-            settings
-                .and_then(|settings| settings.housekeeper.clone())
-                .unwrap_or_default(),
-        ),
-        retrieval: crate::board_retrieval(
-            settings
-                .and_then(|settings| settings.reviewer.as_ref())
-                .and_then(|reviewer| reviewer.retrieval_instructions.as_deref()),
-        ),
-        board_host: Box::new(board_host),
+        board_host: Arc::new(board_host),
     });
     registry.thread_lifecycle_contributor(host.clone());
     registry.turn_lifecycle_contributor(host);
@@ -73,51 +71,122 @@ enum BoardStorage {
     Memory,
 }
 
-struct Host {
-    manager: Weak<ThreadManager>,
+struct BoardSettings {
     storage: BoardStorage,
-    housekeeper: Arc<GuardianV3HousekeeperConfigToml>,
+    config: Arc<GuardianV3ConfigToml>,
     retrieval: ReviewRetrieval,
-    board_host: Box<dyn Fn(ThreadId) -> Arc<dyn MessageBoardHost> + Send + Sync>,
+}
+
+impl BoardSettings {
+    fn new(config: &Config) -> Self {
+        let storage = if config
+            .guardian_v3
+            .as_ref()
+            .and_then(|settings| settings.message_board_in_memory)
+            .unwrap_or_default()
+        {
+            BoardStorage::Memory
+        } else {
+            BoardStorage::File(config.sqlite_config().clone())
+        };
+        let config = config.guardian_v3.clone().unwrap_or_default();
+        let retrieval = crate::board_retrieval(
+            config
+                .reviewer
+                .as_ref()
+                .and_then(|reviewer| reviewer.retrieval_instructions.as_deref()),
+        );
+        Self {
+            storage,
+            config,
+            retrieval,
+        }
+    }
+}
+
+// Shared by loaded actors, even before their first review.
+// Only the root can initialize the cursor, using its own history.
+#[derive(Default)]
+pub(super) struct TreeDelivery {
+    pub(super) board: OnceLock<Arc<LiveDelivery>>,
+    stop: CancellationToken,
+    actors: Mutex<Vec<Weak<ActorReviewer>>>,
+}
+
+struct Host {
+    settings: BoardSettings,
+    deliveries: Mutex<HashMap<ThreadId, Weak<TreeDelivery>>>,
+    manager: Weak<ThreadManager>,
+    board_host: Arc<dyn Fn(ThreadId) -> Arc<dyn MessageBoardHost> + Send + Sync>,
 }
 
 pub(super) struct RootWorker {
     pub(super) reader: Arc<dyn AgentMessageBoard>,
-    wake: mpsc::Sender<()>,
-    lifetime: Arc<ReviewerTasks>,
+    // Live wakes coalesce. Callers that need to wait supply a reply sender.
+    wake: mpsc::Sender<Option<oneshot::Sender<()>>>,
+    lifetime: ReviewerTasks,
+}
+
+/// Wake the root worker and wait for it to route pending history to the board.
+pub async fn route_pending_history(root: Arc<CodexThread>) -> Result<(), ReviewPreparationError> {
+    use ReviewPreparationError::EvidenceUnavailable;
+    let worker = root
+        .thread_extension_data()
+        .get::<RootWorker>()
+        .ok_or(EvidenceUnavailable)?;
+    let (done, routed) = oneshot::channel();
+    worker
+        .wake
+        .send(Some(done))
+        .await
+        .map_err(|_| EvidenceUnavailable)?;
+    routed.await.map_err(|_| EvidenceUnavailable)
 }
 
 impl Host {
+    fn tree_delivery(
+        deliveries: &Mutex<HashMap<ThreadId, Weak<TreeDelivery>>>,
+        root: ThreadId,
+    ) -> Arc<TreeDelivery> {
+        let mut deliveries = deliveries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tree) = deliveries.get(&root).and_then(Weak::upgrade)
+            && !tree.stop.is_cancelled()
+        {
+            return tree;
+        }
+        deliveries.retain(|_, tree| tree.strong_count() > 0);
+        let tree = Arc::new(TreeDelivery::default());
+        deliveries.insert(root, Arc::downgrade(&tree));
+        tree
+    }
+
     async fn activate(
         &self,
         root: ThreadId,
-        input: &ThreadReadyInput<'_, Config>,
+        tree: &Arc<TreeDelivery>,
+        thread: &ExtensionData,
+        mode: codex_protocol::protocol::ThreadHistoryMode,
+        initialization: HistoryInitialization,
     ) -> anyhow::Result<()> {
-        // On resume the intake cursor starts at the tail. A new in-memory board
-        // cannot serve earlier evidence, so leave its attached reviewer unavailable.
-        if matches!(self.storage, BoardStorage::Memory) {
-            anyhow::ensure!(
-                matches!(
-                    input.history_initialization,
-                    HistoryInitialization::New | HistoryInitialization::Cleared
-                ),
-                "in-memory Guardian evidence requires a fresh root"
-            );
-        }
         let history = self
             .manager
             .upgrade()
             .context("Guardian host stopped")?
             .thread_store();
-        let cursor = EvidenceCursor::at_thread_ready(
-            history.as_ref(),
-            root,
-            input.history_mode,
-            input.history_initialization,
-        )
-        .await?;
+        let settings = &self.settings;
+        if matches!(settings.storage, BoardStorage::Memory) {
+            anyhow::ensure!(
+                matches!(
+                    initialization,
+                    HistoryInitialization::New | HistoryInitialization::Cleared
+                ),
+                "in-memory Guardian evidence requires a fresh root"
+            );
+        }
+        let cursor =
+            EvidenceCursor::at_thread_ready(history.as_ref(), root, mode, initialization).await?;
         let board_host = (self.board_host)(root);
-        let board = match &self.storage {
+        let board = match &settings.storage {
             BoardStorage::File(sqlite) => {
                 local_board(sqlite.clone(), root.into())
                     .read_write()
@@ -133,79 +202,139 @@ impl Host {
                 .await?
             }
         };
+        // No awaits after this check. A concurrent stop must either cancel
+        // startup or find the published worker to drain.
+        let _publication = tree.actors.lock().unwrap_or_else(PoisonError::into_inner);
+        if tree.stop.is_cancelled() {
+            return Ok(());
+        }
         let reader: Arc<dyn AgentMessageBoard> = Arc::new(board.read_only_handle());
-        let lifetime = Arc::new(ReviewerTasks::default());
-        let (wake, wakes) = mpsc::channel(1);
-        let (queue, mut captures) = RootEvidence::new(lifetime.clone(), history, cursor.clone());
-        lifetime
-            .tasks
-            .spawn(queue.clone().capture_on_activity(wakes));
-        let worker = RootWorker {
-            wake,
-            lifetime: Arc::clone(&lifetime),
-            reader,
+        let lifetime = ReviewerTasks {
+            cancellation: tree.stop.child_token(),
+            ..Default::default()
         };
-        let delivery = Arc::clone(&queue.delivery);
-        let scope = lifetime.clone();
+        let (wake, mut wakes) = mpsc::channel::<Option<oneshot::Sender<()>>>(1);
+        let initial_position = cursor.position();
+        let delivery = Arc::clone(
+            tree.board
+                .get_or_init(|| Arc::new(LiveDelivery::from_cursor(cursor))),
+        );
+        let saved = delivery.cursor();
+        // A surviving child can keep a cursor behind the resumed root's history tail.
+        if saved.position().thread_id == initial_position.thread_id
+            && saved.position().end_ordinal_exclusive < initial_position.end_ordinal_exclusive
+        {
+            let _ = wake.try_send(None);
+        }
         let manager = self.manager.clone();
-        let settings = Arc::clone(&self.housekeeper);
+        let config = Arc::clone(&settings.config);
+        let cancellation = lifetime.cancellation.clone();
         lifetime.tasks.spawn(async move {
-            let cancellation = &scope.cancellation;
             let work = async {
-                let Some(mut capture) = cancellation
-                    .run_until_cancelled(captures.recv())
-                    .await
-                    .flatten()
-                else {
-                    return Ok(());
-                };
-                let startup = async {
-                    let manager = manager.upgrade().context("Guardian host stopped")?;
-                    let parent = manager.get_thread(root).await?;
-                    Housekeeper::new(
-                        Arc::new(board),
-                        cursor,
-                        delivery,
-                        &parent,
-                        &manager,
-                        &settings,
-                    )
-                    .await
-                };
-                let Some(housekeeper) = cancellation.run_until_cancelled(startup).await else {
-                    return Ok(());
-                };
-                let mut housekeeper = housekeeper?;
-                loop {
-                    while housekeeper
-                        .route_next(&capture.snapshot, cancellation)
-                        .await?
-                        != 0
-                    {}
-                    capture.finish();
-                    let Some(next) = cancellation
-                        .run_until_cancelled(captures.recv())
-                        .await
-                        .flatten()
-                    else {
+                let board = Arc::new(board);
+                let mut housekeeper = None;
+                while let Some(Some(done)) = cancellation.run_until_cancelled(wakes.recv()).await {
+                    // On failure, dropping the sender wakes the caller with an error.
+                    let finish = || {
+                        if let Some(done) = done {
+                            let _ = done.send(());
+                        }
+                    };
+                    let cursor = delivery.cursor();
+                    let read = async {
+                        history.flush_thread(root).await?;
+                        cursor.read_history(history.as_ref()).await
+                    };
+                    let Some(records) = cancellation.run_until_cancelled(read).await else {
                         break;
                     };
-                    capture = next;
+                    let Ok(records) = records else {
+                        tracing::warn!(%root, "Guardian history unavailable until the next wake");
+                        continue;
+                    };
+                    let snapshot = cursor.snapshot(records).inspect_err(|error| {
+                        tracing::warn!(root_thread_id = %root, %error, "Guardian intake rejected stored evidence");
+                    })?;
+                    if !snapshot.source_advanced() {
+                        finish();
+                        continue;
+                    }
+                    for &source_ordinal in &snapshot.skipped_incomplete_deliveries {
+                        tracing::warn!(
+                            name: "guardian_v3.evidence_skipped",
+                            root_thread_id = %root,
+                            source_ordinal,
+                            reason = "incomplete_delivered_message",
+                            "Skipped incomplete Guardian evidence"
+                        );
+                    }
+                    if snapshot.records().is_empty() {
+                        delivery.acknowledge(&snapshot, /*count*/ 0)?;
+                        finish();
+                        continue;
+                    }
+                    let housekeeper = match &mut housekeeper {
+                        Some(worker) => worker,
+                        None => {
+                            let startup = async {
+                                let manager = manager.upgrade().context("Guardian host stopped")?;
+                                let parent = manager.get_thread(root).await?;
+                                Housekeeper::new(
+                                    board.clone(),
+                                    Arc::clone(&delivery),
+                                    &parent,
+                                    &manager,
+                                    config.housekeeper.as_ref().unwrap_or(&Default::default()),
+                                ).await
+                            };
+                            let Some(worker) = cancellation.run_until_cancelled(startup).await else {
+                                break;
+                            };
+                            housekeeper.insert(worker?)
+                        }
+                    };
+                    // route_next drains accepted appends before honoring cancellation.
+                    while housekeeper.route_next(&snapshot, &cancellation).await? != 0 {}
+                    finish();
+                    tracing::debug!(
+                        name: "guardian_v3.housekeeping_routed",
+                        root_thread_id = %root,
+                        end_ordinal_exclusive = snapshot.cutoff().end_ordinal_exclusive,
+                        "Guardian housekeeper routed evidence"
+                    );
                 }
                 anyhow::Ok(())
             };
-            if work.await.is_err() && !cancellation.is_cancelled() {
+            let result = work.await;
+            if result.is_err() && !cancellation.is_cancelled() {
                 // Provider error messages can quote the evidence being routed.
                 tracing::warn!(%root, "Guardian housekeeping stopped");
             }
         });
-        input.thread_store.insert_arc(queue);
-        input.thread_store.insert(worker);
+        thread.insert(RootWorker {
+            wake,
+            lifetime,
+            reader,
+        });
         Ok(())
     }
 }
 
 impl ThreadLifecycleContributor<Config> for Host {
+    fn on_thread_start<'a>(
+        &'a self,
+        input: ThreadStartInput<'a, Config>,
+    ) -> ExtensionFuture<'a, ()> {
+        if !input.config.ephemeral
+            && !input.session_source.is_internal()
+            && input.thread_store.level_id() == input.session_store.level_id()
+        {
+            // Only authoritative GV3 needs evidence writes to survive interruption.
+            input.thread_store.insert(PreserveReviewWrites);
+        }
+        Box::pin(std::future::ready(()))
+    }
+
     fn on_thread_ready<'a>(
         &'a self,
         input: ThreadReadyInput<'a, Config>,
@@ -228,21 +357,41 @@ impl ThreadLifecycleContributor<Config> for Host {
             else {
                 return;
             };
-            let actor_reviewer = Arc::new(ActorReviewer::new(
+            let tree = Self::tree_delivery(&self.deliveries, root);
+            // The authoritative reviewer must stay attached even if intake fails.
+            let reviewer = Arc::new(ActorReviewer::new(
                 self.manager.clone(),
                 root,
                 actor,
                 path,
-                self.retrieval.clone(),
+                self.settings.retrieval.clone(),
+                Arc::clone(&tree),
+                tree.stop.child_token(),
             ));
-            input.thread_store.insert_arc(Arc::clone(&actor_reviewer));
-            let attached: Arc<dyn codex_core::guardian_review::AttachedReviewer> = actor_reviewer;
+            let attached: Arc<dyn codex_core::guardian_review::AttachedReviewer> = reviewer.clone();
+            input.thread_store.insert_arc(Arc::clone(&reviewer));
             input.thread_store.insert(attached);
             if actor != root {
                 return;
             }
-            if let Err(error) = self.activate(root, &input).await {
+            if let Err(error) = self
+                .activate(
+                    root,
+                    &tree,
+                    input.thread_store,
+                    input.history_mode,
+                    input.history_initialization,
+                )
+                .await
+            {
                 tracing::warn!(%root, error = %error, "Guardian intake unavailable");
+                return;
+            }
+            if routes_approval_policy_to_guardian(
+                input.config.permissions.approval_policy.value(),
+                input.config.approvals_reviewer,
+            ) {
+                reviewer.schedule_root_prewarm();
             }
         })
     }
@@ -252,7 +401,6 @@ impl ThreadLifecycleContributor<Config> for Host {
                 actor.shutdown().await;
             }
             if let Some(worker) = input.thread_store.remove::<RootWorker>() {
-                input.thread_store.remove::<RootEvidence>();
                 worker.lifetime.cancellation.cancel();
                 worker.lifetime.tasks.close();
                 worker.lifetime.tasks.wait().await;
@@ -287,6 +435,6 @@ impl TurnLifecycleContributor for Host {
 
 fn wake_worker(thread: &ExtensionData) {
     if let Some(worker) = thread.get::<RootWorker>() {
-        let _ = worker.wake.try_send(());
+        let _ = worker.wake.try_send(None);
     }
 }

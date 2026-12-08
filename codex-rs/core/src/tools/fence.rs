@@ -59,7 +59,7 @@ impl ResponseBatch {
         Admission {
             requirements,
             completion,
-            call_id: call.call_id.clone(),
+            call_id: call.call_id.to_string(),
         }
     }
 
@@ -312,10 +312,7 @@ impl ToolExecutor<ToolInvocation> for FenceHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Empty {}

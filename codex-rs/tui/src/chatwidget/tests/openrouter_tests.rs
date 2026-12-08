@@ -16,7 +16,7 @@ async fn openrouter_model_menu_snapshot() {
     use codex_app_server_protocol::ModelProviderOption;
 
     let (mut chat, mut rx, _op_rx) = Box::pin(make_chatwidget_manual(None)).await;
-    let mut model = chat.model_catalog.models[0].clone();
+    let mut model = chat.model_catalog.models()[0].clone();
     model.model = "moonshotai/kimi-k3".into();
     model.display_name = "Kimi K3".into();
     model.description = "$0.30 in · $11.94 out per M · 1M context".into();
@@ -161,13 +161,23 @@ async fn openrouter_status_snapshot() {
             .as_deref(),
         Some("$0.42 today")
     );
-    let history = drain_insert_history(&mut rx);
-    let block = history
-        .last()
-        .unwrap()
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_chatwidget_snapshot!("openrouter_status", block);
+    assert_eq!(
+        drain_insert_history(&mut rx),
+        Vec::<Vec<Line<'static>>>::new()
+    );
+    let report = chat
+        .active_status
+        .upgrade()
+        .expect("open /status modal")
+        .copy_text();
+    for expected in [
+        "main",
+        "$24.62",
+        "$20.00 remaining",
+        "$0.42 today",
+        "$1.76 this week",
+        "$3.88 this month",
+    ] {
+        assert!(report.contains(expected), "missing {expected}: {report}");
+    }
 }

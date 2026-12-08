@@ -97,6 +97,7 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_rmcp_client::ElicitationAction;
 use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
+use codex_tool_call_id::ToolCallId;
 use codex_tools::ToolName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -165,7 +166,7 @@ pub(crate) async fn handle_mcp_tool_call(
     sess: Arc<Session>,
     step_context: &Arc<StepContext>,
     cancellation_token: &CancellationToken,
-    call_id: String,
+    call_id: &ToolCallId,
     originating_call: Option<ToolCallOrigin>,
     advertised_tool: &ToolInfo,
     prepared_call: anyhow::Result<PreparedMcpCall>,
@@ -228,7 +229,7 @@ pub(crate) async fn handle_mcp_tool_call(
             let result = notify_mcp_tool_call_skip(
                 sess.as_ref(),
                 turn_context.as_ref(),
-                &call_id,
+                call_id,
                 invocation,
                 item_metadata,
                 format!("{error:#}"),
@@ -248,7 +249,7 @@ pub(crate) async fn handle_mcp_tool_call(
         let result = notify_mcp_tool_call_skip(
             sess.as_ref(),
             turn_context.as_ref(),
-            &call_id,
+            call_id,
             invocation,
             item_metadata.clone(),
             "MCP tool call blocked by app configuration".to_string(),
@@ -273,7 +274,7 @@ pub(crate) async fn handle_mcp_tool_call(
         });
     };
     let approval_context = sess.register_mcp_tool_approval_metadata(
-        &call_id,
+        call_id,
         prepared_call.server_key(),
         &invocation,
         metadata,
@@ -285,7 +286,7 @@ pub(crate) async fn handle_mcp_tool_call(
     notify_mcp_tool_call_started(
         sess.as_ref(),
         turn_context.as_ref(),
-        &call_id,
+        call_id,
         invocation.clone(),
         item_metadata.clone(),
     )
@@ -295,7 +296,7 @@ pub(crate) async fn handle_mcp_tool_call(
         &sess,
         step_context,
         cancellation_token,
-        &call_id,
+        call_id,
         &invocation,
         &invocation_tool_name,
         metadata,
@@ -318,7 +319,7 @@ pub(crate) async fn handle_mcp_tool_call(
                 return handle_approved_mcp_tool_call(
                     &sess,
                     step_context.as_ref(),
-                    &call_id,
+                    call_id,
                     originating_call.as_ref(),
                     invocation,
                     prepared_call,
@@ -336,7 +337,7 @@ pub(crate) async fn handle_mcp_tool_call(
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),
-                    &call_id,
+                    call_id,
                     invocation,
                     item_metadata.clone(),
                     rejection,
@@ -348,7 +349,7 @@ pub(crate) async fn handle_mcp_tool_call(
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),
-                    &call_id,
+                    call_id,
                     invocation,
                     item_metadata.clone(),
                     ResolvedModelMessages::from_model(turn_context.model_info())
@@ -377,7 +378,7 @@ pub(crate) async fn handle_mcp_tool_call(
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),
-                    &call_id,
+                    call_id,
                     invocation,
                     item_metadata.clone(),
                     message,
@@ -410,7 +411,7 @@ pub(crate) async fn handle_mcp_tool_call(
     handle_approved_mcp_tool_call(
         &sess,
         step_context.as_ref(),
-        &call_id,
+        call_id,
         originating_call.as_ref(),
         invocation,
         prepared_call,
@@ -481,7 +482,7 @@ impl McpToolCallItemMetadata {
 async fn handle_approved_mcp_tool_call(
     sess: &Arc<Session>,
     step_context: &StepContext,
-    call_id: &str,
+    call_id: &ToolCallId,
     originating_call: Option<&ToolCallOrigin>,
     invocation: McpInvocation,
     prepared_call: PreparedMcpCall,
@@ -1465,56 +1466,6 @@ const MCP_TOOL_THREAD_ID_META_KEY: &str = "threadId";
 const MCP_TOOL_CONNECTED_ACCOUNT_EMAIL_META_KEY: &str = "connected_account_email";
 const MCP_TOOL_RESOURCE_URI_META_KEY: &str = "resource_uri";
 
-#[cfg(test)]
-async fn custom_mcp_tool_approval_mode(
-    sess: &Session,
-    turn_context: &TurnContext,
-    server: &str,
-    tool_name: &str,
-) -> AppToolApproval {
-    let user_configured_mode = turn_context
-        .config
-        .config_layer_stack
-        .effective_config()
-        .as_table()
-        .and_then(|table| table.get("mcp_servers"))
-        .cloned()
-        .and_then(|value| {
-            HashMap::<String, codex_config::types::McpServerConfig>::deserialize(value).ok()
-        })
-        .and_then(|servers| {
-            let server_config = servers.get(server)?;
-            Some(
-                server_config
-                    .tools
-                    .get(tool_name)
-                    .and_then(|tool| tool.approval_mode)
-                    .or(server_config.default_tools_approval_mode)
-                    .unwrap_or_default(),
-            )
-        });
-    if let Some(user_configured_mode) = user_configured_mode {
-        return user_configured_mode;
-    }
-
-    sess.services
-        .plugins_manager
-        .plugins_for_config(&turn_context.config.plugins_config_input())
-        .await
-        .plugins()
-        .iter()
-        .filter(|plugin| plugin.is_active())
-        .find_map(|plugin| {
-            let server_config = plugin.mcp_servers.get(server)?;
-            server_config
-                .tools
-                .get(tool_name)
-                .and_then(|tool| tool.approval_mode)
-                .or(server_config.default_tools_approval_mode)
-        })
-        .unwrap_or_default()
-}
-
 fn is_reserved_request_meta_key(key: &str) -> bool {
     key.starts_with("codex_bridge_")
         || matches!(
@@ -1641,7 +1592,10 @@ fn build_confirmation_policies_request_meta(
             ("computer_use", confirmation_policies.computer_use.as_ref()),
         ] {
             if let Some(policy) = policy {
-                policies.insert(name.to_string(), serde_json::Value::String(policy.clone()));
+                policies.insert(
+                    name.to_string(),
+                    serde_json::Value::String(policy.to_string()),
+                );
             }
         }
     }
@@ -1886,7 +1840,9 @@ async fn maybe_request_mcp_tool_approval(
         retry_reason: None,
         network_approval_context: None,
     };
-    let approval = sess.request_approval(action, approval_context).await;
+    let approval = sess
+        .request_approval(action, approval_context, /*command_approval*/ None)
+        .await;
     Some(McpToolApproval {
         decision: match approval.result {
             Ok(decision) => decision,
@@ -2055,7 +2011,7 @@ pub(crate) async fn request_mcp_tool_user_approval(
             .await;
         let cancellation_reason = response
             .as_ref()
-            .and_then(|accepted| accepted.response.answers.get(&question_id))
+            .and_then(|response| response.answers.get(&question_id))
             .filter(|answer| {
                 answer
                     .answers
@@ -2069,10 +2025,7 @@ pub(crate) async fn request_mcp_tool_user_approval(
                     .then_some(McpApprovalCancellationReason::Interrupted)
             });
         (
-            parse_mcp_tool_approval_response(
-                response.map(|accepted| accepted.response),
-                &question_id,
-            ),
+            parse_mcp_tool_approval_response(response, &question_id),
             cancellation_reason,
         )
     };
@@ -2930,7 +2883,7 @@ fn requires_mcp_tool_approval_for_mode(
 async fn notify_mcp_tool_call_skip(
     sess: &Session,
     turn_context: &TurnContext,
-    call_id: &str,
+    call_id: &ToolCallId,
     invocation: McpInvocation,
     item_metadata: McpToolCallItemMetadata,
     message: String,

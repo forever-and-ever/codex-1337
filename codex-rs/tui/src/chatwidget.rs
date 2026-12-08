@@ -47,6 +47,7 @@ use crate::app_event::HistoryLookupResponse;
 use crate::app_server_approval_conversions::file_update_changes_to_display;
 use crate::approval_events::ApplyPatchApprovalRequestEvent;
 use crate::approval_events::ExecApprovalRequestEvent;
+use crate::backend_id::BackendId;
 use crate::bottom_pane::StatusLineItem;
 use crate::bottom_pane::StatusLineSetupView;
 use crate::bottom_pane::StatusSurfacePreviewData;
@@ -65,7 +66,7 @@ use crate::session_state::SessionNetworkProxyRuntime;
 use crate::session_state::ThreadSessionState;
 use crate::status::RateLimitWindowDisplay;
 use crate::status::StatusAccountDisplay;
-use crate::status::StatusHistoryHandle;
+use crate::status::StatusReport;
 use crate::status::format_directory_display;
 use crate::status::format_tokens_compact;
 use crate::status::rate_limit_snapshot_display_for_limit;
@@ -106,7 +107,6 @@ use codex_app_server_protocol::ThreadGoal as AppThreadGoal;
 use codex_app_server_protocol::ThreadGoalStatus as AppThreadGoalStatus;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
-use codex_app_server_protocol::ThreadSettings;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ToolRequestUserInputParams;
 use codex_app_server_protocol::Turn;
@@ -137,6 +137,7 @@ use codex_protocol::approvals::GuardianAssessmentStatus;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ModeKind;
+use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::Settings;
 #[cfg(target_os = "windows")]
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -223,7 +224,6 @@ use crate::exec_cell::ExecCell;
 use crate::exec_cell::new_active_exec_command;
 use crate::exec_command::split_command_string;
 use crate::exec_command::strip_bash_lc_and_escape;
-use crate::get_git_diff::get_git_diff;
 use crate::history_cell;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
@@ -247,6 +247,7 @@ use crate::status::RateLimitSnapshotDisplay;
 use crate::status::remote_connection::RemoteConnectionStatus;
 use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
 use crate::status_indicator_widget::StatusDetailsCapitalization;
+use crate::status_indicator_widget::StatusHeader;
 use crate::text_formatting::truncate_text;
 use crate::tui::FrameRequester;
 mod activity_groups;
@@ -317,6 +318,7 @@ mod session_header;
 use self::session_header::SessionHeader;
 mod clipboard;
 pub(crate) use clipboard::ClipboardPasteContext;
+pub(crate) use clipboard::StatusCopyFeedback;
 mod copy_picker;
 mod hook_lifecycle;
 mod hooks;
@@ -427,6 +429,7 @@ use self::status_state::TerminalTitleStatusKind;
 mod status_controls;
 mod status_surface_commands;
 mod status_surfaces;
+mod status_view;
 mod stream_preparation;
 use self::status_surface_commands::StatusSurfaceOverrides;
 mod streaming;
@@ -560,6 +563,7 @@ enum ThreadDisplayName {
 /// (which view gets Ctrl+C), while `ChatWidget` owns process-level decisions such as interrupting
 /// active work, arming the double-press quit shortcut, and requesting shutdown-first exit.
 pub(crate) struct ChatWidget {
+    pub(crate) bidi_layout: bool,
     pub(crate) empty_state_animation:
         std::cell::RefCell<crate::empty_state_animation::EmptyStateAnimation>,
     pub(crate) daybreak_enabled: bool,
@@ -570,6 +574,7 @@ pub(crate) struct ChatWidget {
     config: Config,
     pub(crate) local_settings: crate::local_settings::LocalSettings,
     pub(crate) config_panel_tui: codex_config::types::Tui,
+    pub(crate) config_panel_reasoning_summary: Option<(BackendId, Option<ReasoningSummary>)>,
     raw_output_mode: bool,
     /// Runtime value resolved by core. `config.service_tier` remains the explicit user choice.
     effective_service_tier: Option<String>,
@@ -606,10 +611,9 @@ pub(crate) struct ChatWidget {
     // Status and polling use account usage reads; response streams may identify meters differently.
     rate_limit_snapshots_by_limit_id: BTreeMap<String, RateLimitSnapshotDisplay>,
     inherited_quota_provider: Option<String>,
-    refreshing_status_outputs: Vec<(u64, StatusHistoryHandle)>,
-    // Ordinary terminal scrollback cannot be reliably patched after insertion.
-    // Publish each card only once its requested remote data has arrived.
-    pending_status_outputs: Vec<StatusHistoryHandle>,
+    // Only StatusView owns a report. Finishing a read after dismissal can still update the cache.
+    active_status: std::sync::Weak<StatusReport>,
+    pending_status_quota: HashMap<u64, std::sync::Weak<StatusReport>>,
     claude_quota: claude_quota::ClaudeQuota,
     pending_rate_limit_reset_request_id: Option<u64>,
     pending_rate_limit_reset_idempotency_key: Option<String>,
@@ -685,8 +689,8 @@ pub(crate) struct ChatWidget {
     interrupts: InterruptManager,
     // Accumulates the current reasoning block text to extract a header
     reasoning_buffer: String,
-    // Caches the first completed bold header so later deltas do not rescan the whole block.
-    reasoning_header: Option<String>,
+    // Keep the last usable heading through tools and empty reasoning items.
+    reasoning_header: Option<StatusHeader>,
     // Preserves reasoning-summary part boundaries for transcript-only recording.
     reasoning_summary_parts: Vec<String>,
     status_state: StatusState,
@@ -703,6 +707,7 @@ pub(crate) struct ChatWidget {
     read_only_history: bool,
     thread_settings_confirmed: bool,
     is_subagent: bool,
+    confirmed_permissions: Option<Arc<crate::session_state::ConfirmedPermissions>>,
     provider_error: Option<codex_app_server_protocol::ModelProviderError>,
     /// Covers both queued and executing forks so repeated shortcuts cannot queue another one.
     pub(crate) fork_in_progress: bool,
@@ -1093,8 +1098,8 @@ impl ChatWidget {
     }
 
     fn sync_context_window_visibility(&mut self) {
-        self.bottom_pane
-            .set_context_window_hidden(self.read_only_history || self.token_usage_pending);
+        let hidden = self.read_only_history || self.token_usage_pending;
+        self.bottom_pane.set_context_window_hidden(hidden);
     }
 
     pub(crate) fn set_token_info(&mut self, info: Option<TokenUsageInfo>) {
@@ -1106,6 +1111,7 @@ impl ChatWidget {
                 self.bottom_pane
                     .set_context_window(/*percent*/ None, /*used_tokens*/ None);
                 self.token_info = None;
+                self.refresh_status_token_usage();
             }
         }
     }
@@ -1117,6 +1123,7 @@ impl ChatWidget {
         let used_tokens = self.context_used_tokens(&info, percent.is_some());
         self.bottom_pane.set_context_window(percent, used_tokens);
         self.token_info = Some(info);
+        self.refresh_status_token_usage();
     }
 
     fn context_remaining_percent(&self, info: &TokenUsageInfo) -> Option<i64> {
@@ -1134,7 +1141,8 @@ impl ChatWidget {
         Some(info.total_token_usage.tokens_in_context_window())
     }
 
-    fn restore_pre_review_token_info(&mut self) {
+    fn reset_review_mode(&mut self) {
+        self.review.is_review_mode = false;
         if let Some(saved) = self.review.pre_review_token_info.take() {
             match saved {
                 Some(info) => self.apply_token_info(info),
@@ -1156,6 +1164,11 @@ impl ChatWidget {
             .status_line_content()
             .and_then(crate::bottom_pane::StatusLine::as_native)
             .map(|content| content.line.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_prompt_typing_window_for_test(&mut self) {
+        self.bottom_pane.finish_prompt_typing_window_for_test();
     }
 
     pub(crate) fn pre_draw_tick(&mut self) {
@@ -1189,7 +1202,7 @@ impl ChatWidget {
         let status = self.desired_program_status();
         if let Err(err) = crate::terminal_program_status::set_terminal_program_status(
             status,
-            self.iterm_session_detail(status),
+            self.session_status_detail(status),
         ) {
             tracing::debug!(error = %err, "failed to set terminal program status");
         }
@@ -1291,8 +1304,7 @@ impl ChatWidget {
         self.flush_answer_stream_with_separator();
         self.flush_interrupt_queue();
         self.flush_active_cell();
-        self.review.is_review_mode = false;
-        self.restore_pre_review_token_info();
+        self.reset_review_mode();
         self.add_to_history(history_cell::new_review_status_line(
             "<< Code review finished >>".to_string(),
         ));
@@ -1468,14 +1480,6 @@ impl ChatWidget {
         self.interrupted_turn_notice_mode = mode;
     }
 
-    pub(crate) fn add_diff_in_progress(&mut self) {
-        self.request_redraw();
-    }
-
-    pub(crate) fn on_diff_complete(&mut self) {
-        self.request_redraw();
-    }
-
     pub(crate) fn add_debug_config_output(&mut self) {
         self.add_to_history(crate::debug_config::new_debug_config_output(
             &self.config,
@@ -1621,7 +1625,9 @@ impl ChatWidget {
 
     /// Forward file-search results to the bottom pane.
     pub(crate) fn apply_file_search_result(&mut self, query: String, matches: Vec<FileMatch>) {
-        self.bottom_pane.on_file_search_result(query, matches);
+        let local_paths = self.session_paths_are_local();
+        self.bottom_pane
+            .on_file_search_result(query, matches, local_paths);
     }
 
     /// Return the markdown body width available to an active stream.
@@ -1840,7 +1846,6 @@ impl ChatWidget {
                 | AppCommand::Review { .. }
                 | AppCommand::RunUserShellCommand { .. }
         ) {
-            self.transcript.last_status_copy_targets = None;
             self.input_queue.turn =
                 input_queue::UserTurnInput::AwaitingStart(input_queue::PendingTurnStart::Operation);
         }
@@ -2033,7 +2038,6 @@ impl Drop for ChatWidget {
             self.app_event_tx
                 .send(AppEvent::StopRealtimeConversation { thread_id });
         }
-        self.stop_rate_limit_poller();
     }
 }
 

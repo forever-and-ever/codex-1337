@@ -75,14 +75,14 @@ fn exec_override_preserves_runtime_sections() {
                         description: Some(description_override.into()),
                         ..Default::default()
                     }),
-                    deferred_nested_tools_guidance: Some(String::new()),
+                    deferred_nested_tools_guidance: Some("".into()),
                     mcp_typescript_preamble: Some("Caller-provided MCP guidance.".into()),
                     ..Default::default()
                 }),
             );
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].key, "Tool: tools.sample__echo");
-            assert!(description.contains(&entries[0].description));
+            assert_eq!(entries.entries.len(), 1);
+            assert_eq!(entries.entries[0].key, "Tool: tools.sample__echo");
+            assert!(description.contains(&entries.entries[0].description));
             assert_eq!(
                 description.contains("sample.echo"),
                 dialect == ToolDialect::Responses

@@ -24,6 +24,45 @@ const FOCUS_PROBE_INPUT: &str = "focus-palette-24527";
 
 #[path = "external_editor_tests.rs"]
 mod external_editor;
+#[path = "job_control_tests.rs"]
+mod job_control;
+
+#[test]
+fn startup_finishes_when_launcher_restores_blocking_input() -> Result<()> {
+    let repo_root = codex_utils_cargo_bin::repo_root()?;
+    let codex_home = tempfile::tempdir()?;
+    write_test_config_with_bundled_models(codex_home.path(), &repo_root)?;
+    let mut terminal = PtyCodex::start(&repo_root, codex_home, &[])?;
+
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !contains_bytes(&terminal.output, b"\x1b[6n") {
+        terminal.ensure_running()?;
+        ensure!(Instant::now() < deadline, "missing startup cursor query");
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+
+    // The launcher shares stdin's file status flags. Answer only the cursor query
+    // so the probe must time out after reading the reply without another keystroke.
+    let fd = terminal.slave.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    terminal.write_input(b"\x1b[1;1R")?;
+    while !terminal.screen_contains("OpenAI Codex") {
+        terminal.ensure_running()?;
+        ensure!(
+            Instant::now() < deadline,
+            "startup hung on blocking input; screen:\n{}",
+            terminal.screen_contents()
+        );
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+    assert!(terminal.parser.screen().alternate_screen());
+    let final_flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    assert_eq!(final_flags, flags & !libc::O_NONBLOCK);
+    Ok(())
+}
 
 #[test]
 fn focus_gained_with_unanswered_palette_queries_preserves_immediate_input() -> Result<()> {
@@ -47,6 +86,67 @@ fn focus_gained_with_unanswered_palette_queries_preserves_immediate_input() -> R
     terminal.wait_for_focus_input(&delayed_input, delayed_focus_started, startup_output_len)?;
 
     Ok(())
+}
+
+/// The settled fullscreen composer can repaint its focus state once, then must stay quiet.
+#[test]
+fn idle_focus_loss_does_not_keep_repainting_the_terminal() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let quiet_period = Duration::from_secs(/*secs*/ 1);
+    let codex_home = tempfile::tempdir()?;
+    write_test_config(codex_home.path(), workspace.path())?;
+    let args = [
+        "--no-daemon",
+        "-c",
+        "tui.animations=false",
+        "-c",
+        "check_for_update_on_startup=false",
+        "-c",
+        r#"openai_base_url="http://127.0.0.1:9/v1""#,
+    ];
+    let mut terminal = PtyCodex::start(workspace.path(), codex_home, &args)?;
+    terminal.wait_for_startup()?;
+    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    assert!(terminal.parser.screen().alternate_screen());
+
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let before_focus_loss = loop {
+        let output_len = terminal.output.len();
+        terminal.read_output(quiet_period)?;
+        terminal.ensure_running()?;
+        if terminal.output.len() == output_len {
+            break output_len;
+        }
+        ensure!(Instant::now() < deadline, "startup output did not settle");
+    };
+
+    terminal.write_input(b"\x1b[O")?;
+    let deadline = Instant::now() + quiet_period;
+    while Instant::now() < deadline {
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+        terminal.ensure_running()?;
+    }
+    let after_focus_loss = &terminal.output[before_focus_loss..];
+    let begin_sync = b"\x1b[?2026h";
+    let end_sync = b"\x1b[?2026l";
+    let starts = after_focus_loss
+        .windows(begin_sync.len())
+        .filter(|bytes| *bytes == begin_sync)
+        .count();
+    let ends = after_focus_loss
+        .windows(end_sync.len())
+        .filter(|bytes| *bytes == end_sync)
+        .count();
+    ensure!(
+        starts <= 1 && starts == ends,
+        "focus loss did not settle after one frame"
+    );
+    assert!(terminal.parser.screen().alternate_screen());
+    assert!(terminal.screen_contains("GPT-5.6-Terra"));
+
+    let focus_started = Instant::now();
+    terminal.write_input(format!("\x1b[I{FOCUS_PROBE_INPUT}").as_bytes())?;
+    terminal.wait_for_focus_input(FOCUS_PROBE_INPUT, focus_started, before_focus_loss)
 }
 
 #[cfg(target_os = "macos")]
@@ -157,7 +257,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
 }
 
 #[test]
-fn default_owned_screen_entry_paints_before_sync_ends_and_exit_clears_inline_draft() -> Result<()> {
+fn owned_screen_entry_paints_before_sync_ends_and_exit_restores_the_shell() -> Result<()> {
     let repo_root = codex_utils_cargo_bin::repo_root()?;
     let codex_home = tempfile::tempdir()?;
     write_test_config(codex_home.path(), &repo_root)?;
@@ -251,6 +351,12 @@ fn default_owned_screen_entry_paints_before_sync_ends_and_exit_clears_inline_dra
             terminal.screen_contents()
         );
     }
+    terminal.read_output(Duration::ZERO)?;
+    ensure!(
+        contains_bytes(&terminal.output[exit_start..], b"\x1b[0 q"),
+        "owned-screen exit did not restore the user cursor shape"
+    );
+    assert!(!terminal.parser.screen().hide_cursor());
     terminal.write_input(b"shell\n")?;
     let mut shell_input = [0; 6];
     terminal.slave.read_exact(&mut shell_input)?;
@@ -263,7 +369,7 @@ fn default_owned_screen_entry_paints_before_sync_ends_and_exit_clears_inline_dra
         !terminal
             .screen_contents()
             .contains("Ask Codex to do anything"),
-        "owned-screen exit left the inline composer visible"
+        "owned-screen exit left the composer visible in the shell buffer"
     );
     Ok(())
 }
@@ -287,6 +393,9 @@ fn fullscreen_transcript_defaults_to_the_owned_screen() -> Result<()> {
             .any(|bytes| bytes == b"\x1b[?1049h"),
         "default launch did not enter the alternate screen"
     );
+    assert!(terminal.parser.screen().alternate_screen());
+    terminal.exit_with_input(b"\x1b[99;5u")?;
+    assert!(!terminal.parser.screen().hide_cursor());
     Ok(())
 }
 
@@ -295,7 +404,7 @@ pub(super) struct PtyCodex {
     slave: File,
     child: Child,
     parser: vt100::Parser,
-    output: Vec<u8>,
+    pub(super) output: Vec<u8>,
     cursor_answered: bool,
     palette_answered: bool,
     keyboard_answered: bool,
@@ -378,6 +487,7 @@ impl PtyCodex {
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("STY")
+            .env_remove("VTE_VERSION")
             .env("TERM_PROGRAM", "kitty")
             .env_remove("TERM_PROGRAM_VERSION")
             // Exercise the fixture's login state even on hosts configured with workload identity.
@@ -598,6 +708,24 @@ pub(super) fn socket_home() -> Result<TempDir> {
         .prefix("pty-")
         .tempdir_in(codex_uds::prepare_shared_daemon_socket_directory()?)?)
 }
+pub(super) fn write_test_config_with_bundled_models(
+    codex_home: &Path,
+    repo_root: &Path,
+) -> Result<()> {
+    write_test_config(codex_home, repo_root)?;
+    // Model fetches must not delay startup screens this PTY is waiting for.
+    let catalog = codex_home.join("models.json");
+    std::fs::write(
+        &catalog,
+        serde_json::to_vec(&codex_models_manager::bundled_models_response()?)?,
+    )?;
+    let catalog = serde_json::to_string(&catalog)?;
+    let path = codex_home.join("config.toml");
+    let config = std::fs::read_to_string(&path)?;
+    std::fs::write(path, format!("model_catalog_json = {catalog}\n{config}"))?;
+    Ok(())
+}
+
 pub(super) fn write_test_config(codex_home: &Path, repo_root: &Path) -> Result<()> {
     let repo_root = repo_root.display();
     let config = format!(
@@ -614,6 +742,36 @@ pub(super) fn write_test_config(codex_home: &Path, repo_root: &Path) -> Result<(
         r#"{"OPENAI_API_KEY":"focus-palette-test","tokens":null,"last_refresh":null}"#,
     )
     .context("write focus-test API-key authentication")
+}
+
+#[test]
+fn ctrl_c_returns_from_startup_directory_trust_without_granting_access() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    std::fs::create_dir(workspace.path().join(".git"))?;
+    std::fs::write(workspace.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    let home = tempfile::tempdir()?;
+    write_test_config(home.path(), home.path())?;
+    let config = home.path().join("config.toml");
+    let mut terminal = PtyCodex::start(workspace.path(), home, &[])?;
+    terminal.wait_for_screen("Trust and continue")?;
+    let before = std::fs::read_to_string(&config)?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    // Wait for the protected prompt to accept fresh input before sending a single Ctrl+C.
+    while !terminal.screen_contains("› 2.") {
+        ensure!(
+            Instant::now() < deadline,
+            "trust prompt did not accept fresh input"
+        );
+        terminal.ensure_running()?;
+        terminal.write_input(b"\x1b[B")?;
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+    terminal.write_input(b"\x1b[99;5u")?;
+    terminal.wait_for_screen("Agent command center")?;
+    assert!(!terminal.screen_contains("Trust and continue"));
+    assert!(terminal.parser.screen().alternate_screen());
+    assert_eq!(std::fs::read_to_string(config)?, before);
+    Ok(())
 }
 
 #[test]
@@ -662,6 +820,55 @@ fn no_daemon_skips_startup_and_discovery() -> Result<()> {
                 .contains("Running without the shared background server")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn resume_restores_terminal_when_connection_fails() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let home = socket_home()?;
+    write_test_config(home.path(), workspace.path())?;
+    let socket = home.path().join("server.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+    let endpoint = format!("unix://{}", socket.display());
+    let mut terminal =
+        PtyCodex::start_cli(workspace.path(), home, &["resume", "--remote", &endpoint])?;
+    // Stall the broker's WebSocket upgrade, then close the real connection before
+    // the browser can attach. An unaccepted socket would only exercise a timeout.
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let connection = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => (),
+            Err(err) => return Err(err.into()),
+        }
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+        terminal.answer_startup_queries()?;
+        terminal.ensure_running()?;
+        ensure!(
+            Instant::now() < deadline,
+            "resume never connected to the broker"
+        );
+    };
+    assert!(!terminal.screen_contains("Agent command center"));
+    drop(listener);
+    drop(connection);
+    terminal.wait_for_screen("Error:")?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    loop {
+        if let Some(status) = terminal.child.try_wait()? {
+            ensure!(!status.success(), "failed connection exited successfully");
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "resuming after connection failure did not exit"
+        );
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+    assert!(!terminal.parser.screen().alternate_screen());
+    assert!(terminal.screen_contents().starts_with("Error:"));
     Ok(())
 }
 

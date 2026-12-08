@@ -4,6 +4,7 @@ pub(crate) use instruction_base::BaseInstructionsState;
 mod instruction_diff;
 pub(crate) use instruction_diff::is_instruction_diff;
 
+mod additional_context;
 mod agents_md;
 mod apps_instructions;
 mod collaboration_mode;
@@ -48,6 +49,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+pub(crate) use additional_context::AdditionalContextState;
 pub(crate) use agents_md::AgentsMdState;
 pub(crate) use apps_instructions::AppsInstructionsState;
 pub(crate) use collaboration_mode::CollaborationModeState;
@@ -138,6 +140,13 @@ impl WorldStateUpdate {
     pub(crate) fn standalone(mut self) -> Self {
         self.placement = Placement::Standalone;
         self
+    }
+
+    pub(crate) fn item(item: ResponseItem) -> Self {
+        Self {
+            placement: Placement::Standalone,
+            content: WorldStateUpdateContent::Item(Box::new(item)),
+        }
     }
 
     pub(crate) fn prefix_item(item: ResponseItem) -> Self {
@@ -604,6 +613,7 @@ impl fmt::Debug for WorldState {
 enum RenderScope {
     FullContext,
     HistoryDiff,
+    SectionDiff,
 }
 
 impl WorldState {
@@ -688,6 +698,21 @@ impl WorldState {
         (snapshot, updates)
     }
 
+    /// Render a single input-driven section without dropping unrelated step state.
+    pub(crate) fn render_section<'a, S: WorldStateSection>(
+        section: S,
+        previous: Option<&WorldStateSnapshot>,
+        items: impl IntoIterator<Item = &'a ResponseItem, IntoIter: DoubleEndedIterator> + Clone,
+    ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
+        let mut state = Self::default();
+        state.add_section(section);
+        let (current, updates) = state.render_history(RenderScope::SectionDiff, previous, items);
+        let mut snapshot = previous.cloned().unwrap_or_default();
+        snapshot.remove_section(S::ID);
+        snapshot.sections.extend(current.sections);
+        (snapshot, updates)
+    }
+
     pub(crate) fn render_full(&self) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
         self.render_with(
             RenderScope::FullContext,
@@ -703,60 +728,64 @@ impl WorldState {
         previous: Option<&WorldStateSnapshot>,
         items: impl IntoIterator<Item = &'a ResponseItem, IntoIter: DoubleEndedIterator> + Clone,
     ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
+        self.render_history(RenderScope::HistoryDiff, previous, items)
+    }
+
+    fn render_history<'a>(
+        &self,
+        scope: RenderScope,
+        previous: Option<&WorldStateSnapshot>,
+        items: impl IntoIterator<Item = &'a ResponseItem, IntoIter: DoubleEndedIterator> + Clone,
+    ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
         // TELOS(retained-goal-rules): only retained revisions prove instruction presence.
         let retained = instruction_diff::retained(items.clone());
-        self.render_with(
-            RenderScope::HistoryDiff,
-            previous,
-            &retained,
-            |id, section| {
-                let latest = || {
-                    if !section.needs_latest_fragment() {
-                        return None;
-                    }
-                    items
-                        .clone()
-                        .into_iter()
-                        .rev()
-                        .find_map(|item| latest_fragment(item, section))
-                };
-                if previous.is_some_and(|snapshot| snapshot.invalidated_sections.contains(id)) {
-                    return (PreviousSectionState::Absent, None);
+        self.render_with(scope, previous, &retained, |id, section| {
+            let latest = || {
+                if !section.needs_latest_fragment() {
+                    return None;
                 }
-                if let Some(snapshot) = previous
-                    && let Some(present) = instruction_diff::has_revision(snapshot, id, &retained)
-                {
-                    return if present {
-                        (
-                            snapshot
-                                .section(id)
-                                .map_or(PreviousSectionState::Absent, PreviousSectionState::Known),
-                            latest(),
-                        )
-                    } else {
-                        (PreviousSectionState::Absent, None)
-                    };
-                }
-                if let Some(previous) =
-                    previous.and_then(|previous| model_identity::previous_snapshot(previous, id))
-                {
-                    if section.has_retained_fragment_matcher()
-                        && !has_retained_fragment(items.clone(), section)
-                    {
-                        (PreviousSectionState::Absent, None)
-                    } else {
-                        (PreviousSectionState::Known(previous), latest())
-                    }
-                } else if (section.has_retained_fragment_matcher()
-                    && has_retained_fragment(items.clone(), section))
-                    || has_legacy_fragment(items.clone(), section)
-                {
-                    (PreviousSectionState::Unknown, latest())
+                items
+                    .clone()
+                    .into_iter()
+                    .rev()
+                    .find_map(|item| latest_fragment(item, section))
+            };
+            if previous.is_some_and(|snapshot| snapshot.invalidated_sections.contains(id)) {
+                return (PreviousSectionState::Absent, None);
+            }
+            if let Some(snapshot) = previous
+                && let Some(present) = instruction_diff::has_revision(snapshot, id, &retained)
+            {
+                return if present {
+                    (
+                        snapshot
+                            .section(id)
+                            .map_or(PreviousSectionState::Absent, PreviousSectionState::Known),
+                        latest(),
+                    )
                 } else {
                     (PreviousSectionState::Absent, None)
+                };
+            }
+            if let Some(previous) =
+                previous.and_then(|previous| model_identity::previous_snapshot(previous, id))
+            {
+                if section.has_retained_fragment_matcher()
+                    && !has_retained_fragment(items.clone(), section)
+                {
+                    (PreviousSectionState::Absent, None)
+                } else {
+                    (PreviousSectionState::Known(previous), latest())
                 }
-            },
-        )
+            } else if (section.has_retained_fragment_matcher()
+                && has_retained_fragment(items.clone(), section))
+                || has_legacy_fragment(items.clone(), section)
+            {
+                (PreviousSectionState::Unknown, latest())
+            } else {
+                (PreviousSectionState::Absent, None)
+            }
+        })
     }
 
     fn render_with<'a>(
@@ -790,11 +819,14 @@ impl WorldState {
             }
             updates.extend(section_updates);
         }
-        updates.extend(instruction_diff::retire_missing(
-            stored,
-            &mut snapshot,
-            retained,
-        ));
+        // Only a complete step's state can retire an omitted instruction.
+        if matches!(scope, RenderScope::HistoryDiff) {
+            updates.extend(instruction_diff::retire_missing(
+                stored,
+                &mut snapshot,
+                retained,
+            ));
+        }
         (snapshot, updates)
     }
 }

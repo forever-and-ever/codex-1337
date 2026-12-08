@@ -1,8 +1,7 @@
-//! Holds one action's prepared reviewer and its pre-capture authorization revision.
+//! Holds the attached reviewer through the verdict. New evidence can wait for the next review.
 //! Native retries take a new reservation under the original verdict deadline.
 use super::super::*;
 use super::PreparedApproval;
-use super::ReviewAuthorization;
 use crate::guardian::input_budget::PendingReviewContext;
 use crate::guardian::review::guardian_review_session_config_for_route;
 use crate::guardian::review_session::PreparedVerdictTurn;
@@ -11,7 +10,6 @@ use crate::guardian::review_session::prepare_verdict_session;
 use crate::guardian::review_session::review_turn;
 use crate::guardian::reviewer_route::ReviewerRoute;
 use crate::guardian_review::AttachedReviewer;
-use crate::guardian_review::BoundReviewer;
 use crate::guardian_review::PreparedAssessment;
 use crate::guardian_review::ReviewPreparationError;
 use crate::guardian_review::ReviewRetrieval;
@@ -19,12 +17,33 @@ use codex_analytics::GuardianReviewSessionKind;
 use codex_guardian_context::ComposedContext;
 use codex_guardian_reviewer::GuardianReviewSessionOutcome;
 use codex_guardian_reviewer::SessionDisposition;
-use codex_protocol::protocol::GuardianAssessmentOutcome;
 use codex_protocol::user_input::UserInput;
 use tokio::sync::Mutex;
 
+pub(super) async fn root_history_version(
+    parent: &Session,
+    reviewer: &dyn AttachedReviewer,
+) -> codex_protocol::error::Result<Option<super::RootHistory>> {
+    // A hosted worker's authoritative runtime and reset version come from its host.
+    if parent.host_guardian_context().is_some() {
+        return Ok(parent
+            .guardian_root_snapshot()
+            .await?
+            .as_ref()
+            .map(super::root_history_key));
+    }
+    let Some(root) = reviewer.root_thread().await else {
+        return Ok(None);
+    };
+    Ok(root
+        .session
+        .guardian_root_history_version()
+        .await
+        .map(|(id, version)| (id, None, version)))
+}
+
 pub(super) struct AttachedApproval {
-    provider: BoundReviewer,
+    provider: Arc<dyn AttachedReviewer>,
     first: Mutex<Option<Reservation>>,
 }
 
@@ -74,17 +93,17 @@ impl AttachedApproval {
             let credentials = route
                 .credentials(context.turn())
                 .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
-            let provider = attachment.bind();
+            let provider = attachment;
             let config = guardian_review_session_config_for_route(
                 parent,
                 context,
                 route,
-                provider.retrieval.clone(),
+                provider.retrieval(),
             )
             .await
             .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
             let reservation = Self::reserve(
-                &provider,
+                provider.as_ref(),
                 authorization,
                 parent,
                 context,
@@ -109,7 +128,7 @@ impl AttachedApproval {
     }
 
     async fn reserve(
-        provider: &BoundReviewer,
+        provider: &dyn AttachedReviewer,
         authorization: ReviewAuthorization,
         parent: &Arc<Session>,
         context: &GuardianReviewContext,
@@ -126,10 +145,11 @@ impl AttachedApproval {
             &parent.clone_history().await,
             &config.node_repl_policy,
             credentials,
+            /*uses_root_evidence*/ false,
         )
         .await
         .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
-        let model = provider.preparation.prepare(&setup, cancel).await?;
+        let model = provider.prepare(&setup, cancel).await?;
         Ok(Reservation {
             authorization,
             config,
@@ -147,10 +167,21 @@ impl AttachedApproval {
         deadline: ReviewDeadline,
         cancel: &CancellationToken,
     ) -> (GuardianReviewOutcome, GuardianReviewAnalyticsResult) {
+        let root_error = |error: codex_protocol::error::CodexErr| match error.details() {
+            super::CodexErrorDetails::Timeout => GuardianReviewSessionOutcome::TimedOut,
+            _ => GuardianReviewSessionOutcome::Aborted,
+        };
         let mut reservation = None;
         let mut analytics = GuardianReviewAnalyticsResult::without_session();
         let mut usage_at_start = None;
         let prepare = async {
+            if approval.root_history
+                != root_history_version(parent, self.provider.as_ref())
+                    .await
+                    .map_err(root_error)?
+            {
+                return Err(GuardianReviewSessionOutcome::Aborted);
+            }
             let first = self.first.lock().await.take();
             let Reservation {
                 authorization,
@@ -163,12 +194,12 @@ impl AttachedApproval {
                         parent,
                         &approval.context,
                         route,
-                        self.provider.retrieval.clone(),
+                        self.provider.retrieval(),
                     )
                     .await
                     .map_err(|err| GuardianReviewSessionOutcome::PromptBuildFailed(err.into()))?;
                     Self::reserve(
-                        &self.provider,
+                        self.provider.as_ref(),
                         authorization,
                         parent,
                         &approval.context,
@@ -196,10 +227,6 @@ impl AttachedApproval {
                 kind,
                 matches!(kind, GuardianReviewSessionKind::TrunkReused),
             );
-            if let Some(stale) = authorization.invalidation(parent, Some(cancel)).await {
-                analytics.context_changed = stale.context_changed;
-                return Err(stale.outcome);
-            }
             let action = codex_guardian_reviewer::build_guardian_planned_action(
                 &approval.request,
                 reasons.retry.clone().or_else(|| reasons.approval.clone()),
@@ -215,6 +242,7 @@ impl AttachedApproval {
                 action,
                 permissions.as_ref(),
                 config.spawn_config.guardian_context_budgeting(),
+                approval.context.native_agent_history_enabled(),
             )
             .map_err(|err| GuardianReviewSessionOutcome::PromptBuildFailed(err.into()))?;
             let request = review_turn(
@@ -256,31 +284,33 @@ impl AttachedApproval {
             let (runtime, authorization, turn) = prepared??;
             // Let the runner interrupt and drain the turn before it finalizes a provisional denial.
             let (turn, _) = runtime
-                .run_sync_verdict(&approval.context, turn, deadline, Some(cancel), &mut analytics)
+                .run_sync_verdict(
+                    &approval.context,
+                    turn,
+                    deadline,
+                    Some(cancel),
+                    &mut analytics,
+                )
                 .await?;
-            let stale = tokio::select! {
+            let invalidation = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(GuardianReviewSessionOutcome::Aborted),
                 _ = deadline.wait() => {
-                    // An interrupted second sample may still carry the first denial.
-                    let recovered_denial = match &turn.outcome {
-                        GuardianReviewSessionOutcome::Completed(Ok(Some(response))) if !turn.turn_completed => {
-                            response.assessment().is_ok_and(|assessment| {
-                                assessment.outcome == GuardianAssessmentOutcome::Deny
-                            })
-                        }
-                        _ => false,
-                    };
-                    if !recovered_denial {
+                    if !turn.outcome.is_recovered_denial() {
                         return Err(GuardianReviewSessionOutcome::TimedOut);
                     }
                     None
                 }
-                stale = authorization.invalidation(parent, Some(cancel)) => stale,
+                invalidation = authorization.invalidation(parent, Some(cancel)) => invalidation,
             };
-            if let Some(stale) = stale {
-                analytics.context_changed |= stale.context_changed;
-                return Err(stale.outcome);
+            if let Some(invalidation) = invalidation {
+                analytics.context_changed |= invalidation.context_changed;
+                return Err(invalidation.outcome);
+            }
+            if let GuardianReviewSessionOutcome::Completed(Ok(Some(response))) = &turn.outcome
+                && response.assessment().is_ok()
+            {
+                analytics.verdict_validated_at = Some(std::time::Instant::now());
             }
             Ok((turn.outcome, turn.disposition))
         }

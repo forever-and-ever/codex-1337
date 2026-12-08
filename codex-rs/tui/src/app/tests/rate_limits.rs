@@ -83,18 +83,11 @@ fn render_status_output(
     app_event_rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
 ) -> String {
     while app_event_rx.try_recv().is_ok() {}
-    app.chat_widget.add_status_output(
-        /*refreshing_rate_limits*/ false, /*request_id*/ None,
-    );
-    match app_event_rx.try_recv() {
-        Ok(AppEvent::InsertHistoryCell(cell)) => cell
-            .display_lines(/*width*/ 120)
-            .into_iter()
-            .map(|line| line.to_string())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        other => panic!("expected status output, got {other:?}"),
-    }
+    app.chat_widget.show_status(/*quota_request*/ None);
+    let popup = render_bottom_popup(&app.chat_widget, /*width*/ 120);
+    app.chat_widget
+        .handle_key_event(KeyEvent::from(KeyCode::Esc));
+    popup
 }
 
 fn deliver_usage_limit_error(app: &mut App) {
@@ -183,8 +176,7 @@ async fn accepted_rate_limit_read_updates_billing_after_its_status_card_is_gone(
             requires_openai_auth: true,
         });
     let card_id = 1;
-    app.chat_widget
-        .add_status_output(/*refreshing_rate_limits*/ true, Some(card_id));
+    app.chat_widget.show_status(Some(card_id));
     let origin = RateLimitRefreshOrigin::StatusCommand {
         request_id: card_id,
     };
@@ -200,11 +192,10 @@ async fn accepted_rate_limit_read_updates_billing_after_its_status_card_is_gone(
     replacement.local_settings.tui.status_line = Some(vec!["estimated-thread-cost".into()]);
     app.replace_chat_widget(ChatWidget::new_with_app_event(replacement));
     let thread = ThreadId::new();
-    app.enqueue_primary_thread_session(
-        test_thread_session(thread, app.config.cwd.to_path_buf()),
-        Vec::new(),
-    )
-    .await?;
+    let mut session = test_thread_session(thread, app.config.cwd.to_path_buf());
+    session.model_provider_id = "openai".into();
+    app.enqueue_primary_thread_session(session, Vec::new())
+        .await?;
     app.drain_active_thread_events(&mut tui).await?;
     while events.try_recv().is_ok() {}
 
@@ -317,9 +308,10 @@ async fn stale_rate_limit_reads_preserve_newer_workspace_hard_stop_for_every_ori
                 reset_hint_request_id: app.chat_widget.start_rate_limit_reset_startup_check(),
             },
             "status" => {
-                let request_id = 7;
+                let request_id = 1;
+                app.chat_widget.show_status(Some(request_id));
                 app.chat_widget
-                    .add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
+                    .handle_key_event(KeyEvent::from(KeyCode::Esc));
                 RateLimitRefreshOrigin::StatusCommand { request_id }
             }
             "usage" => {
@@ -426,9 +418,10 @@ async fn stale_rate_limit_read_does_not_dismiss_visible_workspace_advisory() -> 
         app.chat_widget.config_ref(),
     ))
     .await?;
-    let request_id = 7;
+    let request_id = 1;
+    app.chat_widget.show_status(Some(request_id));
     app.chat_widget
-        .add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
+        .handle_key_event(KeyEvent::from(KeyCode::Esc));
     let read_generation = app.rate_limit_hard_stop_generation;
 
     deliver_rolling_rate_limit_snapshot(
@@ -492,9 +485,10 @@ async fn post_hard_stop_rate_limit_read_clears_recovered_workspace_limit() -> Re
     )
     .await;
     let read_generation = app.rate_limit_hard_stop_generation;
-    let request_id = 7;
+    let request_id = 1;
+    app.chat_widget.show_status(Some(request_id));
     app.chat_widget
-        .add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
+        .handle_key_event(KeyEvent::from(KeyCode::Esc));
 
     let control = Box::pin(app.handle_event(
         &mut tui,
@@ -551,9 +545,10 @@ async fn failed_rate_limit_read_preserves_visible_backend_banner() -> Result<()>
     app.chat_widget.update_backend_banner(&response);
     let before = render_bottom_popup(&app.chat_widget, /*width*/ 90);
     assert!(before.contains("Workspace needs credits"));
-    let request_id = 7;
+    let request_id = 1;
+    app.chat_widget.show_status(Some(request_id));
     app.chat_widget
-        .add_status_output(/*refreshing_rate_limits*/ true, Some(request_id));
+        .handle_key_event(KeyEvent::from(KeyCode::Esc));
     let generation = app.rate_limit_hard_stop_generation;
     app.handle_event(
         &mut tui,

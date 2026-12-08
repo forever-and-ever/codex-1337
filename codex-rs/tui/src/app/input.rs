@@ -195,12 +195,17 @@ impl App {
             self.cancel_pending_key_chord();
             return Some(key_event);
         }
-        match self.key_chord_matcher.advance_filtered(
+        let matched = self.key_chord_matcher.advance_filtered(
             key_event,
             &self.keymap.chords,
             contexts,
             |action, prefix| agents_mode.is_none_or(|mode| mode.allows_chord(action, prefix)),
-        ) {
+        );
+        let pending = self.key_chord_matcher.is_pending();
+        if pending != was_pending {
+            self.chat_widget.set_key_chord_pending(pending);
+        }
+        match matched {
             crate::keymap::KeyChordMatch::PassThrough => {
                 if was_pending {
                     self.chat_widget.request_redraw();
@@ -234,6 +239,7 @@ impl App {
         }
         let contexts = self.key_chord_contexts(tui);
         if self.key_chord_matcher.expire(contexts) {
+            self.chat_widget.set_key_chord_pending(false);
             self.chat_widget.request_redraw();
         }
     }
@@ -241,6 +247,7 @@ impl App {
     pub(super) fn cancel_pending_key_chord(&mut self) {
         self.chat_widget.cancel_quick_dial_menu();
         if self.key_chord_matcher.cancel() {
+            self.chat_widget.set_key_chord_pending(false);
             self.chat_widget.request_redraw();
         }
     }
@@ -770,7 +777,7 @@ impl App {
                 let action = self
                     .chat_widget
                     .handle_key_event_with_activation_key(key_event, activation_key);
-                self.handle_clipboard_key_action(tui, action);
+                self.handle_widget_key_action(tui, action);
             }
             return;
         }
@@ -807,7 +814,7 @@ impl App {
                 let action = self
                     .chat_widget
                     .handle_key_event_with_activation_key(key_event, activation_key);
-                self.handle_clipboard_key_action(tui, action);
+                self.handle_widget_key_action(tui, action);
             }
             _ => {
                 self.chat_widget

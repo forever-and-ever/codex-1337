@@ -27,6 +27,7 @@ pub(crate) struct OwnedLiveTail {
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
     width: u16,
+    bidi_layout: bool,
     source: ActiveCellTranscriptKey,
     detailed: bool,
     mode: HistoryRenderMode,
@@ -132,13 +133,14 @@ impl OwnedLiveTail {
         };
         if key.detailed {
             let lines = self.lines(content_width, true, key.mode, true);
-            return TextLayout::new(
+            return TextLayout::for_terminal(
                 if key.mode == HistoryRenderMode::Rich {
                     crate::transcript_geometry::gutter_lines(lines, columns)
                 } else {
                     lines
                 },
                 width,
+                key.bidi_layout,
             );
         }
         let active = self.active.as_deref();
@@ -226,11 +228,11 @@ impl OwnedLiveTail {
             controls,
         };
         if key.mode == HistoryRenderMode::Rich {
-            layout::activity_layout(lines, columns, width, expanded)
+            layout::activity_layout(lines, columns, width, expanded, key.bidi_layout)
         } else {
             let mut lines = lines;
             lines.activity.extend(lines.auxiliary);
-            TextLayout::new(lines.activity, width)
+            TextLayout::for_terminal(lines.activity, width, key.bidi_layout)
         }
     }
 }
@@ -259,6 +261,7 @@ impl TranscriptView {
         };
         let key = Key {
             width,
+            bidi_layout: self.bidi_layout,
             source,
             detailed: self.detailed,
             mode: self.mode,
@@ -270,7 +273,10 @@ impl TranscriptView {
             search: self.search.is_active(),
         };
         if let Some((pending, task)) = &mut self.live_preparation.pending {
-            if pending.width != width || pending.render != key.render {
+            if pending.width != width
+                || pending.bidi_layout != key.bidi_layout
+                || pending.render != key.render
+            {
                 self.live_preparation.pending = None;
             } else if let Some(layouts) = task.poll() {
                 let (completed, _) = self
@@ -339,16 +345,25 @@ impl TranscriptView {
         let mut task = Pending::new(frames, move || {
             let invocations = invocations.restore();
             let plain = tail.render(&key, expanded, &invocations, &tokens, false);
-            let separated = Arc::new(plain.rewrap(width).with_leading_separator());
-            let search =
-                search.then(|| Arc::new(tail.render(&key, true, &invocations, &tokens, true)));
+            let separated = Arc::new(
+                plain
+                    .rewrap(width)
+                    .with_leading_separator()
+                    .with_block_index(),
+            );
+            let search = search.then(|| {
+                Arc::new(
+                    tail.render(&key, true, &invocations, &tokens, true)
+                        .with_block_index(),
+                )
+            });
             Layouts {
                 activity_ids: tail
                     .active
                     .as_ref()
                     .map_or_else(Vec::new, |cell| cell.activity_ids())
                     .into(),
-                plain: Arc::new(plain),
+                plain: Arc::new(plain.with_block_index()),
                 separated,
                 search,
             }

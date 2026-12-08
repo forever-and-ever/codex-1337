@@ -37,3 +37,28 @@ fn retains_oversized_hints_and_an_empty_row() {
         vec![Vec::<String>::new()]
     );
 }
+
+#[test]
+fn truncated_footer_hints_do_not_leave_click_targets() {
+    use super::Hint;
+    use super::render_row;
+
+    let row = render_row(
+        [
+            Hint::Button {
+                key: None,
+                label: "返回",
+                action: 1,
+            },
+            Hint::Key("↓".into(), "move".into()),
+            Hint::Button {
+                key: Some("enter".into()),
+                label: "open",
+                action: 2,
+            },
+        ],
+        /*width*/ 15,
+    );
+    assert_eq!(row.line.to_string(), "返回 · ↓ move …");
+    assert_eq!(row.targets, vec![(0..4, 1)]);
+}

@@ -1,8 +1,8 @@
 use super::*;
-use codex_network_proxy::NetworkDecisionSource;
-use codex_network_proxy::NetworkPolicyDecision;
 use codex_protocol::approvals::NetworkPolicyAmendment;
 use codex_protocol::approvals::NetworkPolicyRuleAction;
+use codex_protocol::network_policy::NetworkDecisionSource;
+use codex_protocol::network_policy::NetworkPolicyDecision;
 use pretty_assertions::assert_eq;
 
 #[test]

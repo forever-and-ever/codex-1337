@@ -130,18 +130,16 @@ impl RolloutDeletionIndex {
             })
     }
 
-    /// Finds an attached child of any candidate parent.
-    pub fn attached_child(&self, parents: &[ThreadId]) -> Option<ThreadId> {
-        let parents: HashSet<_> = parents.iter().copied().collect();
+    /// Finds a surviving attached child of any deletion candidate.
+    pub fn external_attached_child(&self, thread_ids: &[ThreadId]) -> Option<ThreadId> {
+        let deleting: HashSet<_> = thread_ids.iter().copied().collect();
         self.rollouts.values().find_map(|rollout| {
-            rollout
-                .copies
-                .iter()
-                .any(|copy| {
+            (!deleting.contains(&rollout.owner)
+                && rollout.copies.iter().any(|copy| {
                     copy.attached_parent
-                        .is_some_and(|parent| parents.contains(&parent))
-                })
-                .then_some(rollout.owner)
+                        .is_some_and(|parent| deleting.contains(&parent))
+                }))
+            .then_some(rollout.owner)
         })
     }
 

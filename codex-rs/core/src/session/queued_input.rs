@@ -203,6 +203,7 @@ impl Session {
             .await;
         self.record_prepared_items(turn, model, items, images, None)
             .await
+            .map(|_| ())
     }
 
     pub(super) async fn recoverable_queued_turn(&self, turn: &TurnContext) -> bool {

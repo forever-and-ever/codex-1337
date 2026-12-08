@@ -14,6 +14,7 @@ fn small_entries_are_retained_beyond_the_old_count_limit() {
             &history,
             /*width*/ 20,
             CellPresentation {
+                bidi_layout: false,
                 separated: false,
                 turn_tip_space: false,
                 expanded: false,
@@ -39,6 +40,7 @@ fn small_entries_are_retained_beyond_the_old_count_limit() {
             &history,
             /*width*/ 20,
             CellPresentation {
+                bidi_layout: false,
                 separated: false,
                 turn_tip_space: false,
                 expanded: false,

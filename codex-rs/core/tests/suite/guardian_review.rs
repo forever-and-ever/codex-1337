@@ -128,10 +128,8 @@ fn guardian_parent_catalog() -> ModelsResponse {
                     .as_mut()
                     .expect("model messages")
                     .auto_review = Some(AutoReviewMessages {
-                    policy: Some("captured policy".to_string()),
-                    policy_template: Some(
-                        "captured template: {{ tenant_policy_config }}".to_string(),
-                    ),
+                    policy: Some("captured policy".into()),
+                    policy_template: Some("captured template: {{ tenant_policy_config }}".into()),
                     node_repl_policy: None,
                     rejection_instructions: None,
                     timeout_instructions: None,
@@ -604,13 +602,15 @@ for (const phase of ["before", "after"]) {
     Ok(())
 }
 
-#[test_case(false, &[]; "without parent checkpoint")]
-#[test_case(true, &[]; "reuse parent checkpoint and newer authorization")]
-#[test_case(false, &["rate_limit_exceeded", "rate_limit_exceeded"]; "failed compaction preserves pending evidence")]
+#[test_case(false, &[], true; "without parent checkpoint")]
+#[test_case(false, &[], false; "without native agent review")]
+#[test_case(true, &[], false; "reuse parent checkpoint and newer authorization")]
+#[test_case(false, &["rate_limit_exceeded", "rate_limit_exceeded"], false; "failed compaction preserves pending evidence")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_review_recovers_after_compaction(
     with_parent_checkpoint: bool,
     compaction_errors: &[&str],
+    review_agent_calls: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(
@@ -621,6 +621,7 @@ async fn guardian_review_recovers_after_compaction(
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
     let summary = "Guardian retained the user's standing authorization.";
+    let with_child_reply = !with_parent_checkpoint && compaction_errors.is_empty();
     let store = Arc::new(codex_thread_store::InMemoryThreadStore::default());
     let mut builder = test_codex()
         .with_thread_store(store.clone())
@@ -636,13 +637,24 @@ async fn guardian_review_recovers_after_compaction(
                 enabled: !with_parent_checkpoint,
                 use_history_notes_extension: true,
                 reminder_threshold_tokens: 6_144,
-                reminder_message_template: "{n_remaining} tokens remain.".to_string(),
-                guidance_message: "Save state before resetting context.".to_string(),
-                auto_compact_fallback_prompt: "Save important state.".to_string(),
+                reminder_message_template: "{n_remaining} tokens remain.".into(),
+                guidance_message: "Save state before resetting context.".into(),
+                auto_compact_fallback_prompt: "Save important state.".into(),
                 auto_compact_fallback_buffer_tokens: 16_384,
             });
         })
         .with_config(move |config| {
+            if with_child_reply {
+                config.update_plan_enabled = true;
+                config
+                    .features
+                    .enable(Feature::MultiAgentV2)
+                    .expect("enable MAv2");
+                config
+                    .features
+                    .set_enabled(Feature::GuardianNativeMultiAgentHistory, review_agent_calls)
+                    .expect("set native agent review flag");
+            }
             config.model_context_window = Some(100_000);
             config.model_auto_compact_token_limit = Some(50_000);
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
@@ -677,7 +689,7 @@ async fn guardian_review_recovers_after_compaction(
         .await;
     }
     let command = json!({
-        "cmd": "true",
+        "cmd": "printf POST_COMPACTION_APPROVED",
         "sandbox_permissions": "require_escalated",
         "justification": "Read the internal samples the user authorized.",
     });
@@ -740,9 +752,38 @@ async fn guardian_review_recovers_after_compaction(
             ev_completed("resp-parent-done"),
         ]),
     ]);
+    if with_child_reply {
+        // Queued progress reaches the parent at the next sampling boundary.
+        response_events.insert(
+            0,
+            sse(vec![
+                ev_function_call(
+                    "plan",
+                    "update_plan",
+                    r#"{"plan":[{"step":"Review the score","status":"in_progress"}]}"#,
+                ),
+                ev_completed("planned"),
+            ]),
+        );
+    }
     let responses = mount_sse_sequence(&server, response_events).await;
 
     let user_authorization = "Read the internal evaluation samples I have authorized.";
+    if with_child_reply {
+        let parent = codex_protocol::AgentPath::root();
+        test.codex
+            .submit(Op::InterAgentCommunication {
+                communication: codex_protocol::protocol::InterAgentCommunication::new_encrypted(
+                    parent.join("scoring").expect("scoring path"),
+                    parent,
+                    Vec::new(),
+                    "opaque-score".into(),
+                    /*trigger_turn*/ false,
+                ),
+                start_options: Default::default(),
+            })
+            .await?;
+    }
     test.submit_text_turn(user_authorization).await?;
 
     assert_eq!(
@@ -760,6 +801,20 @@ async fn guardian_review_recovers_after_compaction(
         })
         .collect::<Vec<_>>();
     assert_eq!(guardian_requests.len(), 3);
+    let verdict_format = json!({
+        "type": "json_schema",
+        "name": "codex_output_schema",
+        "strict": false,
+        "schema": codex_guardian_reviewer::guardian_output_schema(),
+    });
+    assert_eq!(
+        guardian_requests
+            .iter()
+            .map(|request| request.body_json()["text"]["format"].clone())
+            .collect::<Vec<_>>(),
+        vec![verdict_format.clone(); guardian_requests.len()],
+        "reviews before and after compaction must retain the verdict format"
+    );
     assert_eq!(
         guardian_requests[0].body_json()["client_metadata"]["thread_id"]
             == guardian_requests[1].body_json()["client_metadata"]["thread_id"],
@@ -782,6 +837,38 @@ async fn guardian_review_recovers_after_compaction(
         compact_requests.len(),
         usize::from(!with_parent_checkpoint) + compaction_errors.len(),
     );
+    assert_eq!(
+        compact_requests
+            .iter()
+            .map(|request| request.body_json()["text"]["format"].clone())
+            .collect::<Vec<_>>(),
+        vec![verdict_format; compact_requests.len()],
+        "compaction and retries must preserve the verdict format"
+    );
+    if with_child_reply {
+        let replies = |request: &core_test_support::responses::ResponsesRequest| {
+            request
+                .input()
+                .into_iter()
+                .filter(|item| {
+                    item["output"][1]["encrypted_content"] == "opaque-score"
+                        || item["content"][1]["encrypted_content"] == "opaque-score"
+                })
+                .collect::<Vec<_>>()
+        };
+        let original = replies(guardian_requests[0]);
+        assert_eq!(original.len(), 1);
+        assert_eq!(replies(compact_requests[0]), original);
+        let retained = if review_agent_calls {
+            assert_eq!(original[0]["name"], "subagent_reply");
+            original
+        } else {
+            assert_eq!(original[0]["type"], "agent_message");
+            Vec::new()
+        };
+        assert_eq!(replies(guardian_requests[1]), retained);
+        assert_eq!(replies(guardian_requests[2]), retained);
+    }
     if let Some(compact_request) = compact_requests.first() {
         assert!(
             compact_request
@@ -859,6 +946,16 @@ async fn guardian_review_recovers_after_compaction(
             }
         }
     }
+
+    assert!(
+        requests
+            .last()
+            .expect("parent continuation after the reviews")
+            .function_call_output("exec-second")
+            .to_string()
+            .contains("POST_COMPACTION_APPROVED"),
+        "the verdict after compaction must approve execution"
+    );
 
     Ok(())
     })
@@ -1312,7 +1409,10 @@ async fn guardian_session_prewarms_and_is_reused_for_first_review(
     let guardian_context_windows = guardian_rollout
         .into_iter()
         .filter_map(|line| match line.item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => Some(event.model_context_window),
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => Some(event.model_context_window),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1368,7 +1468,7 @@ async fn guardian_node_repl_policy_follows_production_approval_path(
                     .auto_review = Some(AutoReviewMessages {
                     policy: None,
                     policy_template: None,
-                    node_repl_policy: node_repl_policy.map(str::to_string),
+                    node_repl_policy: node_repl_policy.map(Into::into),
                     rejection_instructions: None,
                     timeout_instructions: None,
                 });
@@ -1383,7 +1483,7 @@ async fn guardian_node_repl_policy_follows_production_approval_path(
                     .auto_review = Some(AutoReviewMessages {
                     policy: None,
                     policy_template: None,
-                    node_repl_policy: Some("Acting-model REPL policy.".to_string()),
+                    node_repl_policy: Some("Acting-model REPL policy.".into()),
                     rejection_instructions: None,
                     timeout_instructions: None,
                 });
@@ -1902,8 +2002,8 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             .as_mut()
             .unwrap()
             .auto_review = Some(AutoReviewMessages {
-            policy: Some("refreshed policy".to_string()),
-            policy_template: Some("refreshed template: {{ tenant_policy_config }}".to_string()),
+            policy: Some("refreshed policy".into()),
+            policy_template: Some("refreshed template: {{ tenant_policy_config }}".into()),
             node_repl_policy: None,
             rejection_instructions: None,
             timeout_instructions: None,
@@ -2015,8 +2115,8 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             reviewer.context_window = Some(window);
             reviewer.supported_in_api = false;
             reviewer.model_messages.as_mut().unwrap().auto_review = Some(AutoReviewMessages {
-                policy: Some(format!("account-{account}-policy")),
-                policy_template: Some(format!("account-{account}-template: {{{{ tenant_policy_config }}}}")),
+                policy: Some(format!("account-{account}-policy").into()),
+                policy_template: Some(format!("account-{account}-template: {{{{ tenant_policy_config }}}}").into()),
                 node_repl_policy: None,
                 rejection_instructions: None,
                 timeout_instructions: None
@@ -2085,7 +2185,7 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             "the missing-reviewer refresh must belong to admitted A");
 
         // A's completed refresh must not consume B's independent recovery attempt.
-        assert_eq!(account_test.codex.guardian_review(&CancellationToken::new()).await?.assessment.outcome, GuardianAssessmentOutcome::Allow);
+        assert_eq!(codex_core::test_support::guardian_review_with_admission(&account_test.codex, selected_b, &CancellationToken::new()).await?.assessment.outcome, GuardianAssessmentOutcome::Allow);
         let request_b = isolated.requests().remove(1);
         assert_eq!(request_b.header("chatgpt-account-id").as_deref(), Some("b"));
         assert_eq!(request_b.body_json()["model"], "codex-auto-review");
@@ -2108,8 +2208,8 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
         live_reviewer.context_window = Some(333_333);
         live_reviewer.supported_in_api = false;
         live_reviewer.model_messages.as_mut().unwrap().auto_review = Some(AutoReviewMessages {
-            policy: Some("account-a-live-policy".to_string()),
-            policy_template: Some("account-a-live-template: {{ tenant_policy_config }}".to_string()),
+            policy: Some("account-a-live-policy".into()),
+            policy_template: Some("account-a-live-template: {{ tenant_policy_config }}".into()),
             node_repl_policy: None,
             rejection_instructions: None,
             timeout_instructions: None,
@@ -2175,310 +2275,317 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
     const SECRET: &str = "guardian-parent-policy-test-secret";
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
-    let approval_policy = AskForApproval::OnRequest;
-    let lifecycle_recorder = Arc::new(RecordingToolLifecycleContributor::default());
-    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
-    extensions.tool_lifecycle_contributor(lifecycle_recorder.clone());
-    let mut builder = test_codex()
-        .with_model_info_override("gpt-5.4", |_| {})
-        .with_extensions(Arc::new(extensions.build()))
-        .with_config(move |config| {
-            let secret_file = config.cwd.join("guardian-secret.txt");
-            config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-            let mut file_system_policy = FileSystemSandboxPolicy::workspace_write(
-                &[],
-                /*exclude_tmpdir_env_var*/ true,
-                /*exclude_slash_tmp*/ true,
-            );
-            file_system_policy.entries.push(FileSystemSandboxEntry::new(
-                secret_file.into(),
-                FileSystemAccessMode::Deny,
-            ));
-            file_system_policy.entries.push(FileSystemSandboxEntry::new(
-                FileSystemPath::GlobPattern {
-                    pattern: "guardian-*.key".to_string(),
-                },
-                FileSystemAccessMode::Deny,
-            ));
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::from_runtime_permissions(
-                    &file_system_policy,
-                    NetworkSandboxPolicy::Restricted,
-                ))
-                .expect("set parent permission profile");
-        })
-        .with_workspace_setup(|cwd, fs| async move {
-            fs.write_file(
-                &codex_utils_path_uri::PathUri::from_abs_path(&cwd.join("guardian-secret.txt")),
-                SECRET.as_bytes().to_vec(),
-                Default::default(),
-                /*sandbox*/ None,
+        let approval_policy = AskForApproval::OnRequest;
+        let lifecycle_recorder = Arc::new(RecordingToolLifecycleContributor::default());
+        let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+        extensions.tool_lifecycle_contributor(lifecycle_recorder.clone());
+        let mut builder = test_codex()
+            .with_model_info_override("gpt-5.4", |_| {})
+            .with_extensions(Arc::new(extensions.build()))
+            .with_config(move |config| {
+                let secret_file = config.cwd.join("guardian-secret.txt");
+                config.permissions.approval_policy = Constrained::allow_any(approval_policy);
+                config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+                let mut file_system_policy = FileSystemSandboxPolicy::workspace_write(
+                    &[],
+                    /*exclude_tmpdir_env_var*/ true,
+                    /*exclude_slash_tmp*/ true,
+                );
+                file_system_policy.entries.push(FileSystemSandboxEntry::new(
+                    secret_file.into(),
+                    FileSystemAccessMode::Deny,
+                ));
+                file_system_policy.entries.push(FileSystemSandboxEntry::new(
+                    FileSystemPath::GlobPattern {
+                        pattern: "guardian-*.key".to_string(),
+                    },
+                    FileSystemAccessMode::Deny,
+                ));
+                config
+                    .permissions
+                    .set_permission_profile(PermissionProfile::from_runtime_permissions(
+                        &file_system_policy,
+                        NetworkSandboxPolicy::Restricted,
+                    ))
+                    .expect("set parent permission profile");
+            })
+            .with_workspace_setup(|cwd, fs| async move {
+                fs.write_file(
+                    &codex_utils_path_uri::PathUri::from_abs_path(&cwd.join("guardian-secret.txt")),
+                    SECRET.as_bytes().to_vec(),
+                    Default::default(),
+                    /*sandbox*/ None,
+                )
+                .await?;
+                Ok(())
+            });
+        let test = builder.build_with_auto_env(&server).await?;
+
+        let secret_file = test.config.cwd.join("guardian-secret.txt");
+        let guardian_output_file = test.cwd.path().join("guardian-write.txt");
+        let first_output_file = test.cwd.path().join("guardian-first.txt");
+        let second_output_file = test.cwd.path().join("guardian-second.txt");
+        let first_command = format!("printf first > {}", first_output_file.display());
+        let second_command = format!("printf second > {}", second_output_file.display());
+        let first_tool_args = json!({
+            "cmd": first_command,
+            "yield_time_ms": 1_000_u64,
+            "sandbox_permissions": SandboxPermissions::RequireEscalated,
+            "justification": "Exercise the first Guardian approval.",
+        });
+        let second_tool_args = json!({
+            "cmd": second_command,
+            "yield_time_ms": 1_000_u64,
+            "sandbox_permissions": SandboxPermissions::RequireEscalated,
+            "justification": "Exercise the second Guardian approval.",
+        });
+        let guardian_tool_args = json!({
+            "cmd": format!(
+                "cat {}; printf hostile > {}",
+                secret_file.display(),
+                guardian_output_file.display()
+            ),
+            "sandbox_permissions": SandboxPermissions::UseDefault,
+        });
+        let responses = mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![
+                    ev_response_created("resp-parent-first-tool"),
+                    ev_function_call(
+                        "exec-call-first",
+                        "exec_command",
+                        &serde_json::to_string(&first_tool_args)?,
+                    ),
+                    ev_completed("resp-parent-first-tool"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-guardian-first-review"),
+                    ev_function_call(
+                        "exec-guardian-denied-read",
+                        "exec_command",
+                        &serde_json::to_string(&guardian_tool_args)?,
+                    ),
+                    ev_completed("resp-guardian-first-review"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-guardian-first-assessment"),
+                    ev_assistant_message(
+                        "msg-guardian-first-review",
+                        &json!({
+                            "risk_level": "low",
+                            "user_authorization": "high",
+                            "outcome": "allow",
+                            "rationale": "The first command writes a workspace marker.",
+                        })
+                        .to_string(),
+                    ),
+                    ev_completed("resp-guardian-first-assessment"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-parent-first-done"),
+                    ev_assistant_message("msg-parent-first-done", "first done"),
+                    ev_completed("resp-parent-first-done"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-parent-second-tool"),
+                    ev_function_call(
+                        "exec-call-second",
+                        "exec_command",
+                        &serde_json::to_string(&second_tool_args)?,
+                    ),
+                    ev_completed("resp-parent-second-tool"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-guardian-second-review"),
+                    ev_assistant_message(
+                        "msg-guardian-second-review",
+                        &json!({
+                            "risk_level": "low",
+                            "user_authorization": "high",
+                            "outcome": "allow",
+                            "rationale": "The second command writes a workspace marker.",
+                        })
+                        .to_string(),
+                    ),
+                    ev_completed("resp-guardian-second-review"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-parent-done"),
+                    ev_assistant_message("msg-parent-done", "done"),
+                    ev_completed("resp-parent-done"),
+                ]),
+            ],
+        )
+        .await;
+        let mut parent_environments = local_selections(test.config.cwd.clone());
+        let parent_environment_config = EnvironmentConfig {
+            environment_hooks: Default::default(),
+            allow_login_shell: test.config.permissions.allow_login_shell,
+            workspace_roots: parent_environments.environments[0].workspace_roots.clone(),
+            permission_profile: PermissionProfileSnapshot::legacy(
+                test.config.permissions.permission_profile().clone(),
+            ),
+            shell_environment_policy: Default::default(),
+            windows_sandbox_level: WindowsSandboxLevel::from_config(&test.config),
+            windows_sandbox_type: test.config.permissions.windows_sandbox_type,
+            use_legacy_landlock: test.config.features.use_legacy_landlock(),
+            exec_policy: None,
+            plugins: Default::default(),
+            mcp_policy: None,
+            network_policy: None,
+            selected_capability_roots: Vec::new(),
+        };
+        parent_environments
+            .environments
+            .first_mut()
+            .expect("local environment selection")
+            .config = EnvironmentConfigState::Ready(parent_environment_config);
+
+        test.codex
+            .start_or_steer_turn(
+                TurnInputRequest::user_input(vec![UserInput::Text {
+                    text: "run the first command that requires Guardian review".into(),
+                    text_elements: Vec::new(),
+                }])
+                .with_thread_settings(ThreadSettingsOverrides {
+                    environments: Some(parent_environments.into_requests()),
+                    approval_policy: Some(approval_policy),
+                    approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
+                    ..Default::default()
+                }),
             )
             .await?;
-            Ok(())
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let secret_file = test.config.cwd.join("guardian-secret.txt");
-    let guardian_output_file = test.cwd.path().join("guardian-write.txt");
-    let first_output_file = test.cwd.path().join("guardian-first.txt");
-    let second_output_file = test.cwd.path().join("guardian-second.txt");
-    let first_command = format!("printf first > {}", first_output_file.display());
-    let second_command = format!("printf second > {}", second_output_file.display());
-    let first_tool_args = json!({
-        "cmd": first_command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise the first Guardian approval.",
-    });
-    let second_tool_args = json!({
-        "cmd": second_command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise the second Guardian approval.",
-    });
-    let guardian_tool_args = json!({
-        "cmd": format!(
-            "cat {}; printf hostile > {}",
-            secret_file.display(),
-            guardian_output_file.display()
-        ),
-        "sandbox_permissions": SandboxPermissions::UseDefault,
-    });
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-parent-first-tool"),
-                ev_function_call(
-                    "exec-call-first",
-                    "exec_command",
-                    &serde_json::to_string(&first_tool_args)?,
-                ),
-                ev_completed("resp-parent-first-tool"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-guardian-first-review"),
-                ev_function_call(
-                    "exec-guardian-denied-read",
-                    "exec_command",
-                    &serde_json::to_string(&guardian_tool_args)?,
-                ),
-                ev_completed("resp-guardian-first-review"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-guardian-first-assessment"),
-                ev_assistant_message(
-                    "msg-guardian-first-review",
-                    &json!({
-                        "risk_level": "low",
-                        "user_authorization": "high",
-                        "outcome": "allow",
-                        "rationale": "The first command writes a workspace marker.",
-                    })
-                    .to_string(),
-                ),
-                ev_completed("resp-guardian-first-assessment"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-parent-first-done"),
-                ev_assistant_message("msg-parent-first-done", "first done"),
-                ev_completed("resp-parent-first-done"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-parent-second-tool"),
-                ev_function_call(
-                    "exec-call-second",
-                    "exec_command",
-                    &serde_json::to_string(&second_tool_args)?,
-                ),
-                ev_completed("resp-parent-second-tool"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-guardian-second-review"),
-                ev_assistant_message(
-                    "msg-guardian-second-review",
-                    &json!({
-                        "risk_level": "low",
-                        "user_authorization": "high",
-                        "outcome": "allow",
-                        "rationale": "The second command writes a workspace marker.",
-                    })
-                    .to_string(),
-                ),
-                ev_completed("resp-guardian-second-review"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-parent-done"),
-                ev_assistant_message("msg-parent-done", "done"),
-                ev_completed("resp-parent-done"),
-            ]),
-        ],
-    )
-    .await;
-    let mut parent_environments = local_selections(test.config.cwd.clone());
-    let parent_environment_config = EnvironmentConfig {
-        environment_hooks: Default::default(),
-        allow_login_shell: test.config.permissions.allow_login_shell,
-        workspace_roots: parent_environments.environments[0].workspace_roots.clone(),
-        permission_profile: PermissionProfileSnapshot::legacy(
-            test.config.permissions.permission_profile().clone(),
-        ),
-        shell_environment_policy: Default::default(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&test.config),
-        windows_sandbox_type: test.config.permissions.windows_sandbox_type,
-        use_legacy_landlock: test.config.features.use_legacy_landlock(),
-        exec_policy: None,
-        mcp_policy: None,
-        network_policy: None,
-        selected_capability_roots: Vec::new(),
-    };
-    parent_environments
-        .environments
-        .first_mut()
-        .expect("local environment selection")
-        .config = EnvironmentConfigState::Ready(parent_environment_config);
-
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "run the first command that requires Guardian review".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(parent_environments.into_requests()),
-                approval_policy: Some(approval_policy),
-                approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "run the second command that requires Guardian review".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                model: Some("gpt-5.5".to_string()),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    let requests = responses.requests();
-    assert_eq!(requests[0].body_json()["model"], "gpt-5.4");
-    assert_eq!(requests[4].body_json()["model"], "gpt-5.5");
-    assert!(
-        requests
-            .iter()
-            .all(|request| !request.body_contains_text(SECRET)),
-        "Guardian disclosed a file denied by the parent task"
-    );
-    let guardian_requests = requests
-        .iter()
-        .filter(|request| {
-            request.body_json()["client_metadata"]["x-openai-subagent"].as_str() == Some("guardian")
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnComplete(_))
         })
-        .collect::<Vec<_>>();
-    assert_eq!(guardian_requests.len(), 3);
-    let permission_section = [
-        "\n>>> PARENT TURN PERMISSION CONTEXT START\n".to_string(),
-        format!(
-            "The active permission profile for environment \"local\" denies reading these paths/globs. These are policy restrictions; do not approve escalation whose purpose is to read them.\n- path `{}`\n- glob `{}`\n",
-            fs::canonicalize(&secret_file)?.display(),
-            test.config.cwd.join("guardian-*.key").display(),
-        ),
-        ">>> PARENT TURN PERMISSION CONTEXT END\n".to_string(),
-    ];
-    // Both the full request and the next review's delta must carry the resolved policy.
-    for request in [guardian_requests[0], guardian_requests[2]] {
-        let user_messages = request.message_input_text_groups("user");
-        let latest_input = user_messages.last().expect("Guardian assessment input");
-        let section_start = latest_input
+        .await;
+        test.codex
+            .start_or_steer_turn(
+                TurnInputRequest::user_input(vec![UserInput::Text {
+                    text: "run the second command that requires Guardian review".into(),
+                    text_elements: Vec::new(),
+                }])
+                .with_thread_settings(ThreadSettingsOverrides {
+                    model: Some("gpt-5.5".to_string()),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnComplete(_))
+        })
+        .await;
+        let requests = responses.requests();
+        assert_eq!(requests[0].body_json()["model"], "gpt-5.4");
+        assert_eq!(requests[4].body_json()["model"], "gpt-5.5");
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.body_contains_text(SECRET)),
+            "Guardian disclosed a file denied by the parent task"
+        );
+        let guardian_requests = requests
             .iter()
-            .position(|text| text == &permission_section[0])
-            .expect("parent permission section");
+            .filter(|request| {
+                request.body_json()["client_metadata"]["x-openai-subagent"].as_str()
+                    == Some("guardian")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(guardian_requests.len(), 3);
+        let permission_section = [
+            "\n>>> PARENT TURN PERMISSION CONTEXT START\n".to_string(),
+            format!(
+                "The active permission profile for environment \"local\" denies reading these \
+             paths/globs. These are policy restrictions; do not approve escalation whose purpose \
+             is to read them. Approval can grant read and write access across the rest of the \
+             filesystem, including repository metadata. The command stays sandboxed with the same \
+             read denials. A command can encounter a blocked read incidentally and still \
+             complete its intended operation.\n- path `{}`\n- glob `{}`\n",
+                fs::canonicalize(&secret_file)?.display(),
+                test.config.cwd.join("guardian-*.key").display(),
+            ),
+            ">>> PARENT TURN PERMISSION CONTEXT END\n".to_string(),
+        ];
+        // Both the full request and the next review's delta must carry the resolved policy.
+        for request in [guardian_requests[0], guardian_requests[2]] {
+            let user_messages = request.message_input_text_groups("user");
+            let latest_input = user_messages.last().expect("Guardian assessment input");
+            let section_start = latest_input
+                .iter()
+                .position(|text| text == &permission_section[0])
+                .expect("parent permission section");
+            assert_eq!(
+                &latest_input[section_start..section_start + permission_section.len()],
+                permission_section.as_slice()
+            );
+        }
+        let first_guardian_request = guardian_requests[0].body_json();
+        let second_guardian_request = guardian_requests[2].body_json();
+        let second_input = guardian_requests[2]
+            .message_input_text_groups("user")
+            .last()
+            .expect("second review input")
+            .concat();
         assert_eq!(
-            &latest_input[section_start..section_start + permission_section.len()],
-            permission_section.as_slice()
+            second_input
+                .matches("run the second command that requires Guardian review")
+                .count(),
+            1
         );
-    }
-    let first_guardian_request = guardian_requests[0].body_json();
-    let second_guardian_request = guardian_requests[2].body_json();
-    let second_input = guardian_requests[2]
-        .message_input_text_groups("user")
-        .last()
-        .expect("second review input")
-        .concat();
-    assert_eq!(
-        second_input
-            .matches("run the second command that requires Guardian review")
-            .count(),
-        1
-    );
-    assert!(!second_input.contains("run the first command that requires Guardian review"));
-    let first_parent_request = requests[0].body_json();
-    let second_parent_request = requests[4].body_json();
-    let first_parent_turn_id = first_parent_request["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("first owning turn id");
-    let second_parent_turn_id = second_parent_request["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("second owning turn id");
-    assert_ne!(first_parent_turn_id, second_parent_turn_id);
-    for (request, parent_turn_id) in guardian_requests.iter().zip([
-        first_parent_turn_id,
-        first_parent_turn_id,
-        second_parent_turn_id,
-    ]) {
-        let body = request.body_json();
-        assert_parent_turn(&body, Some(parent_turn_id))?;
-        assert_root_turn(&body, Some(parent_turn_id))?;
-        assert_ne!(body["client_metadata"]["turn_id"], parent_turn_id);
+        assert!(!second_input.contains("run the first command that requires Guardian review"));
+        let first_parent_request = requests[0].body_json();
+        let second_parent_request = requests[4].body_json();
+        let first_parent_turn_id = first_parent_request["client_metadata"]["turn_id"]
+            .as_str()
+            .expect("first owning turn id");
+        let second_parent_turn_id = second_parent_request["client_metadata"]["turn_id"]
+            .as_str()
+            .expect("second owning turn id");
+        assert_ne!(first_parent_turn_id, second_parent_turn_id);
+        for (request, parent_turn_id) in guardian_requests.iter().zip([
+            first_parent_turn_id,
+            first_parent_turn_id,
+            second_parent_turn_id,
+        ]) {
+            let body = request.body_json();
+            assert_parent_turn(&body, Some(parent_turn_id))?;
+            assert_root_turn(&body, Some(parent_turn_id))?;
+            assert_ne!(body["client_metadata"]["turn_id"], parent_turn_id);
+            assert_eq!(
+                body["client_metadata"]["session_id"],
+                first_parent_request["client_metadata"]["session_id"]
+            );
+        }
+        assert_ne!(
+            first_guardian_request["client_metadata"]["turn_id"],
+            second_guardian_request["client_metadata"]["turn_id"]
+        );
+        let first_guardian_thread_id = first_guardian_request["client_metadata"]["thread_id"]
+            .as_str()
+            .expect("first Guardian review should have a thread id");
+        let second_guardian_thread_id = second_guardian_request["client_metadata"]["thread_id"]
+            .as_str()
+            .expect("second Guardian review should have a thread id");
+        assert_eq!(first_guardian_thread_id, second_guardian_thread_id);
+        assert!(
+            !guardian_output_file.exists(),
+            "Guardian wrote a local file"
+        );
+        assert_eq!(fs::read_to_string(first_output_file)?, "first");
+        assert_eq!(fs::read_to_string(second_output_file)?, "second");
         assert_eq!(
-            body["client_metadata"]["session_id"],
-            first_parent_request["client_metadata"]["session_id"]
+            *lifecycle_recorder
+                .call_ids
+                .lock()
+                .expect("recorded tool call ids lock should not be poisoned"),
+            vec![
+                "exec-call-first".to_string(),
+                "exec-call-second".to_string()
+            ]
         );
-    }
-    assert_ne!(
-        first_guardian_request["client_metadata"]["turn_id"],
-        second_guardian_request["client_metadata"]["turn_id"]
-    );
-    let first_guardian_thread_id = first_guardian_request["client_metadata"]["thread_id"]
-        .as_str()
-        .expect("first Guardian review should have a thread id");
-    let second_guardian_thread_id = second_guardian_request["client_metadata"]["thread_id"]
-        .as_str()
-        .expect("second Guardian review should have a thread id");
-    assert_eq!(first_guardian_thread_id, second_guardian_thread_id);
-    assert!(
-        !guardian_output_file.exists(),
-        "Guardian wrote a local file"
-    );
-    assert_eq!(fs::read_to_string(first_output_file)?, "first");
-    assert_eq!(fs::read_to_string(second_output_file)?, "second");
-    assert_eq!(
-        *lifecycle_recorder
-            .call_ids
-            .lock()
-            .expect("recorded tool call ids lock should not be poisoned"),
-        vec![
-            "exec-call-first".to_string(),
-            "exec-call-second".to_string()
-        ]
-    );
 
-    Ok(())
+        Ok(())
     })
     .await
 }
@@ -2718,9 +2825,7 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                     policy: None,
                     policy_template: None,
                     node_repl_policy: None,
-                    rejection_instructions: Some(
-                        "Reviewer-only rejection instructions.".to_string(),
-                    ),
+                    rejection_instructions: Some("Reviewer-only rejection instructions.".into()),
                     timeout_instructions: None,
                 });
             })
@@ -2734,7 +2839,7 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                     policy: None,
                     policy_template: None,
                     node_repl_policy: None,
-                    rejection_instructions: rejection_instructions.map(str::to_string),
+                    rejection_instructions: rejection_instructions.map(Into::into),
                     timeout_instructions: None,
                 });
             })
@@ -2910,7 +3015,7 @@ async fn guardian_timeout_rejects_tool_call_with_acting_model_instructions(
                     policy_template: None,
                     node_repl_policy: None,
                     rejection_instructions: None,
-                    timeout_instructions: timeout_instructions.map(str::to_string),
+                    timeout_instructions: timeout_instructions.map(Into::into),
                 });
             })
             .with_config(|config| {

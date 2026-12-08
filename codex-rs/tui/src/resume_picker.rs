@@ -708,6 +708,7 @@ async fn run_session_picker_event_loop(
     state.copy_on_select = options.copy_on_select;
     state.copy_on_select_clear_selection = options.copy_on_select_clear_selection;
     state.mouse_scroll_speed = options.mouse_scroll_speed;
+    state.bidi_layout = alt.tui.terminal.bidi_layout;
     state.density = options.initial_density;
     state.view_persistence = options.view_persistence;
     state.keymap = options.keymap;
@@ -1061,6 +1062,7 @@ struct PickerState {
     copy_on_select: bool,
     copy_on_select_clear_selection: bool,
     mouse_scroll_speed: f64,
+    bidi_layout: bool,
     // Resolve local filesystem membership once per cwd for each page-loading cycle.
     local_cwd_matches: HashMap<PathBuf, bool>,
     requester: FrameRequester,
@@ -1273,6 +1275,7 @@ impl PickerState {
             copy_on_select: false,
             copy_on_select_clear_selection: false,
             mouse_scroll_speed: 1.0,
+            bidi_layout: false,
             requester,
             relative_time_reference: None,
             pagination: PaginationState::new(),
@@ -1417,6 +1420,7 @@ impl PickerState {
             self.keymap.pager.clone(),
             self.copy_on_select,
             self.mouse_scroll_speed,
+            self.bidi_layout,
         )
         .with_copy_on_select_clear_selection(self.copy_on_select_clear_selection);
         if let Overlay::Transcript(view) = &mut overlay {
@@ -3982,6 +3986,14 @@ fn format_timestamp(ts: DateTime<Utc>, clock_format: ClockFormat) -> String {
     .to_string()
 }
 
+pub(crate) fn loading_sessions_line() -> Line<'static> {
+    Line::from(
+        "Loading sessions…"
+            .set_style(secondary_text_style())
+            .italic(),
+    )
+}
+
 fn render_empty_state_line(state: &PickerState) -> Line<'static> {
     if !state.query.is_empty() {
         if state.search_state.is_active()
@@ -4006,12 +4018,7 @@ fn render_empty_state_line(state: &PickerState) -> Line<'static> {
 
     if state.pagination.is_loading() {
         if state.all_rows.is_empty() && state.pagination.num_scanned_files == 0 {
-            return vec![
-                "Loading sessions…"
-                    .set_style(secondary_text_style())
-                    .italic(),
-            ]
-            .into();
+            return loading_sessions_line();
         }
         return vec![
             "Loading older sessions…"
@@ -5560,8 +5567,6 @@ mod tests {
 
     #[tokio::test]
     async fn loaded_transcript_waits_for_loading_frame_before_opening_overlay() {
-        use crate::history_cell::PlainHistoryCell;
-
         let thread_id = ThreadId::new();
         let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
         let mut state = PickerState::new(
@@ -5583,8 +5588,13 @@ mod tests {
         let owner = BackendId::new();
         let key = (owner, thread_id);
         state.pending_transcript_open = Some(key);
-        let cells: TranscriptCells =
-            vec![Arc::new(PlainHistoryCell::new(vec!["transcript".into()]))];
+        state.bidi_layout = true;
+        let cells: TranscriptCells = vec![Arc::new(crate::history_cell::new_user_prompt(
+            "transcript שלום".into(),
+            vec![],
+            vec![],
+            vec![],
+        ))];
 
         state
             .transcript_cells
@@ -5687,6 +5697,7 @@ mod tests {
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect::<String>();
+        assert!(text.contains("transcript םולש"), "{text}");
         assert!(text.contains("BAtail"), "Find query: {text}");
 
         state.overlay = None;

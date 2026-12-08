@@ -83,7 +83,7 @@ async fn backend_banner_fallback_updates_task_settings_and_keeps_notice() -> Res
             &mut server,
             AppEvent::RateLimitsLoaded {
                 request_id: 1,
-                origin: RateLimitRefreshOrigin::StatusCommand { request_id: 0 },
+                origin: RateLimitRefreshOrigin::StatusCommand { request_id: 1 },
                 hard_stop_generation: generation,
                 result: Ok(response.clone()),
             },
@@ -205,7 +205,7 @@ async fn backend_banner_fallback_uses_current_task_and_accepted_generation() -> 
             &mut server,
             AppEvent::RateLimitsLoaded {
                 request_id: 1,
-                origin: RateLimitRefreshOrigin::StatusCommand { request_id: 0 },
+                origin: RateLimitRefreshOrigin::StatusCommand { request_id: 1 },
                 hard_stop_generation: generation,
                 result: Ok(fallback_response()),
             },
@@ -492,7 +492,10 @@ async fn backend_banner_fallback_preserves_permissions_for_first_eligible_cyber_
     cyber_model.model = "cyber-test-model".into();
     cyber_model.model_specialty = Some(MODEL_SPECIALTY_CYBER.into());
     models.push(cyber_model.clone());
-    app.model_catalog = Arc::new(ModelCatalog::new(models));
+    app.model_catalog = Arc::new(ModelCatalog::new(
+        models,
+        Some(app.config.model_provider_id.clone()),
+    ));
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut init = app.chatwidget_init_for_forked_or_resumed_thread(
         &mut tui,

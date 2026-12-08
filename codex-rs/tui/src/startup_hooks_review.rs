@@ -149,6 +149,8 @@ pub(crate) async fn choose_startup_hooks_review(
     tui.discard_pending_input_before_interactive_screen()?;
     let tui_events = tui.event_stream();
     tokio::pin!(tui_events);
+    let mut dialog_status = crate::terminal_program_status::DialogStatus::default();
+    dialog_status.set(Some(crate::terminal_program_status::StartupDialog::Hooks));
 
     loop {
         let Some(event) = tui_events.next().await else {

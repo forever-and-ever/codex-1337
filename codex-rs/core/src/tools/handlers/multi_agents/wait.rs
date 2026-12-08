@@ -44,10 +44,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         )
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -107,7 +104,7 @@ impl Handler {
                 &turn,
                 &TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
                     wait_completion: None,
-                    id: call_id.clone(),
+                    id: call_id.to_string(),
                     tool: CollabAgentTool::Wait,
                     status: CollabAgentToolCallStatus::InProgress,
                     sender_thread_id: session.thread_id,
@@ -153,7 +150,7 @@ impl Handler {
                             &turn,
                             TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
                                 wait_completion: None,
-                                id: call_id.clone(),
+                                id: call_id.to_string(),
                                 tool: CollabAgentTool::Wait,
                                 status: wait_tool_call_status(&statuses),
                                 sender_thread_id: session.thread_id,
@@ -225,7 +222,7 @@ impl Handler {
                 &turn,
                 TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
                     wait_completion: None,
-                    id: call_id,
+                    id: call_id.into(),
                     tool: CollabAgentTool::Wait,
                     status: wait_tool_call_status(&statuses_by_id),
                     sender_thread_id: session.thread_id,
@@ -319,7 +316,7 @@ impl ToolOutput for WaitAgentResult {
         tool_output_response_item(call_id, payload, self, /*success*/ None, "wait_agent")
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "wait_agent")
     }
 }

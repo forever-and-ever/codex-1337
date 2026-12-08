@@ -327,7 +327,7 @@ async fn run_command_under_sandbox(
                     .map(PathUri::to_abs_path)
                     .collect::<std::io::Result<Vec<_>>>()
                     .context("invalid Windows sandbox workspace roots")?;
-                run_command_under_windows_session(
+                let exit_code = run_command_under_windows_session(
                     &config,
                     &session_profile,
                     command,
@@ -336,6 +336,7 @@ async fn run_command_under_sandbox(
                     env,
                 )
                 .await;
+                std::process::exit(exit_code);
             }
             #[cfg(not(windows))]
             SandboxType::Windows => anyhow::bail!("Windows sandbox is only available on Windows"),
@@ -463,7 +464,7 @@ async fn run_command_under_windows_session(
     cwd: AbsolutePathBuf,
     workspace_roots: Vec<AbsolutePathBuf>,
     env: std::collections::HashMap<String, String>,
-) -> ! {
+) -> i32 {
     use codex_core::windows_sandbox::WindowsSandboxLevelExt;
     use codex_protocol::config_types::WindowsSandboxLevel;
     use codex_windows_sandbox::WindowsSandboxProxySettingsMode;
@@ -480,7 +481,7 @@ async fn run_command_under_windows_session(
         Ok(paths) => paths,
         Err(err) => {
             eprintln!("windows sandbox failed: {err}");
-            std::process::exit(1);
+            return 1;
         }
     };
 
@@ -511,12 +512,11 @@ async fn run_command_under_windows_session(
         Ok(spawned) => spawned,
         Err(err) => {
             eprintln!("windows sandbox failed: {err}");
-            std::process::exit(1);
+            return 1;
         }
     };
 
-    let exit_code = codex_windows_sandbox::forward_sandbox_session_stdio(spawned).await;
-    std::process::exit(exit_code);
+    codex_windows_sandbox::forward_sandbox_session_stdio(spawned).await
 }
 
 async fn spawn_debug_sandbox_child(

@@ -11,6 +11,7 @@ use super::deadline::Transition;
 use super::retained::PROTOCOL;
 use super::terminal::RESET_TERMINAL;
 use super::terminal::RealTerminal;
+use super::terminal::SuspendOutcome;
 use super::worker_process;
 use super::worker_process::Launch;
 use super::worker_process::Worker;
@@ -110,7 +111,7 @@ async fn supervise(
     broker_tx: mpsc::Sender<broker::Connect>,
 ) -> io::Result<i32> {
     let (launched, mut launches) = mpsc::channel(/*buffer*/ 2);
-    let terminal = RealTerminal::new()?;
+    let mut terminal = RealTerminal::new()?;
     let mut resize = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
     let mut exits = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -273,8 +274,13 @@ async fn supervise(
                     control::Request::Suspend if host.reload.idle() => {
                         host.output.clear();
                         host.input.clear();
-                        terminal.suspend()?;
-                        control::Response::Ok
+                        match terminal.suspend()? {
+                            SuspendOutcome::Resumed => control::Response::Ok,
+                            SuspendOutcome::Detached => break 1,
+                            SuspendOutcome::NotForeground => control::Response::Error(
+                                "The UI host does not own the foreground terminal".into(),
+                            ),
+                        }
                     }
                     control::Request::Suspend => control::Response::Error("UI reload in progress".into()),
                 };

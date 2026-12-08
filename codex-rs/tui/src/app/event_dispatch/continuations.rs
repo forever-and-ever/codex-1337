@@ -59,9 +59,6 @@ impl App {
             self.transcript_view.jump_to_latest();
             self.scrollback_has_older_history = app_server.has_older_history(thread_id);
             self.deferred_history_lines.clear();
-            self.last_rendered_history_tail = None;
-            self.last_thread_usage_status_cell = None;
-            self.pending_thread_usage_history_refresh = false;
             self.backtrack_render_pending = !tui.is_owned_screen();
             self.chat_widget
                 .set_queue_autosend_suppressed(/*suppressed*/ false);

@@ -6,15 +6,11 @@ use super::ForkHistory;
 use super::ForkPersistence;
 use super::InheritedHistoryVisibility;
 use super::InitialHistory;
-use super::InterruptedTurnHistoryMarker;
 use super::NewThread;
 use super::PreparedFork;
 use super::ResumedHistory;
 use super::StartThreadOptions;
 use super::ThreadManager;
-use super::append_interrupted_boundary;
-use super::snapshot_turn_state;
-use super::truncate_before_nth_user_message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForkSnapshot {
@@ -35,43 +31,6 @@ pub enum ForkSnapshot {
     /// Close only the copied turn for bookkeeping; the source keeps running.
     /// The caller supplies the side boundary as one appended user message.
     Side,
-}
-
-pub(crate) fn fork_history_from_snapshot(
-    snapshot: ForkSnapshot,
-    history: InitialHistory,
-    interrupted_marker: InterruptedTurnHistoryMarker,
-) -> InitialHistory {
-    let snapshot_state = snapshot_turn_state(&history);
-    match snapshot {
-        ForkSnapshot::TruncateBeforeNthUserMessage(nth_user_message) => {
-            truncate_before_nth_user_message(history, nth_user_message, &snapshot_state)
-        }
-        ForkSnapshot::Interrupted | ForkSnapshot::Side => {
-            let history = match history {
-                InitialHistory::New => InitialHistory::New,
-                InitialHistory::Cleared => InitialHistory::Cleared,
-                InitialHistory::Forked(history) => InitialHistory::Forked(history),
-                InitialHistory::Resumed(resumed) => {
-                    InitialHistory::Forked(Arc::unwrap_or_clone(resumed.history))
-                }
-            };
-            if snapshot_state.ends_mid_turn {
-                append_interrupted_boundary(
-                    history,
-                    snapshot_state.active_turn_id,
-                    snapshot_state.active_turn_root_id,
-                    snapshot_state.active_turn_started_at,
-                    match snapshot {
-                        ForkSnapshot::Side => InterruptedTurnHistoryMarker::Disabled,
-                        _ => interrupted_marker,
-                    },
-                )
-            } else {
-                history
-            }
-        }
-    }
 }
 
 impl ThreadManager {

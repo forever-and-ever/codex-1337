@@ -27,6 +27,7 @@ use crate::tools::router::tool_log_payload;
 use crate::tools::tool_dispatch_trace::ToolDispatchTrace;
 use crate::util::error_or_panic;
 use codex_analytics::ControlToolCallStatus;
+use codex_code_mode::CodeModeToolResult;
 use codex_extension_api::ToolCallOutcome;
 use codex_extension_api::ToolPolicy;
 use codex_history::CodexHarnessMetadata;
@@ -35,11 +36,13 @@ use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::ToolResultMetadata;
+use codex_protocol::openai_models::ToolDescriptionPrefixes;
 use codex_protocol::parse_command::ParsedCommand;
 use codex_protocol::protocol::EventMsg;
 use codex_rollout::state_db;
 use codex_rollout_trace::ExecutionStatus;
 use codex_shell_command::parse_command::parse_shell_script;
+use codex_tool_call_id::ToolCallId;
 use codex_tools::FunctionsNamespaceFunctionPrefixes;
 use codex_tools::ToolName;
 use codex_tools::ToolSearchInfo;
@@ -140,31 +143,7 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
         invocation: &ToolInvocation,
         result: &dyn ToolOutput,
     ) -> Option<PostToolUsePayload> {
-        let ToolPayload::Function { arguments } = &invocation.payload else {
-            return None;
-        };
-        let tool_input = function_hook_tool_input(arguments);
-        result
-            .post_tool_use_payload(
-                &invocation.tool_name,
-                &invocation.call_id,
-                tool_input.clone(),
-            )
-            .or_else(|| {
-                let ResponseInputItem::FunctionCallOutput {
-                    output: FunctionCallOutputPayload { body, .. },
-                    ..
-                } = result.to_response_item(&invocation.call_id, &invocation.payload)
-                else {
-                    return None;
-                };
-                Some(PostToolUsePayload::new(
-                    &invocation.tool_name,
-                    &invocation.call_id,
-                    tool_input,
-                    serde_json::to_value(body).ok()?,
-                ))
-            })
+        function_post_tool_use_payload(invocation, result)
     }
 
     fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload> {
@@ -188,15 +167,15 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
         Ok(None)
     }
 
-    /// Rebuilds a tool invocation from hook-facing `tool_input`.
+    /// Rebuilds a tool payload from hook-facing `tool_input`.
     ///
     /// Tools that opt into input-rewriting hooks should invert the same stable
     /// hook contract they expose from `pre_tool_use_payload`.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         with_updated_function_input(invocation, updated_input)
     }
 
@@ -207,9 +186,9 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
 }
 
 pub(super) fn with_updated_function_input(
-    invocation: ToolInvocation,
+    invocation: &ToolInvocation,
     mut updated_input: Value,
-) -> Result<ToolInvocation, FunctionCallError> {
+) -> Result<ToolPayload, FunctionCallError> {
     let ToolPayload::Function { arguments } = &invocation.payload else {
         return Err(FunctionCallError::RespondToModel(
             "hook input rewrite received unsupported function tool payload".to_string(),
@@ -273,10 +252,7 @@ pub(super) fn with_updated_function_input(
             invocation.tool_name
         ))
     })?;
-    Ok(ToolInvocation {
-        payload: ToolPayload::Function { arguments },
-        ..invocation
-    })
+    Ok(ToolPayload::Function { arguments })
 }
 
 /// A rewrite may omit the selector or repeat its original value.
@@ -317,7 +293,7 @@ pub(crate) trait ToolArgumentDiffConsumer: Send {
 }
 
 pub(crate) struct AnyToolResult {
-    pub(crate) call_id: String,
+    pub(crate) call_id: ToolCallId,
     pub(crate) payload: ToolPayload,
     pub(crate) result: Box<dyn ToolOutput>,
     pub(crate) post_tool_use_payload: Option<PostToolUsePayload>,
@@ -348,11 +324,11 @@ impl AnyToolResult {
         }
     }
 
-    pub(crate) fn code_mode_result(self) -> serde_json::Value {
+    pub(crate) fn code_mode_result(self) -> CodeModeToolResult {
         let Self {
             payload, result, ..
         } = self;
-        result.code_mode_result(&payload)
+        result.into_code_mode_result(&payload)
     }
 }
 
@@ -384,8 +360,12 @@ impl ToolOutput for PostToolUseFeedbackOutput {
         self.model_visible.to_response_item(call_id, payload)
     }
 
-    fn code_mode_result(&self, payload: &ToolPayload) -> Value {
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         self.original.code_mode_result(payload)
+    }
+
+    fn into_code_mode_result(self: Box<Self>, payload: &ToolPayload) -> CodeModeToolResult {
+        self.original.into_code_mode_result(payload)
     }
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {
@@ -467,7 +447,7 @@ impl ToolRegistry {
     /// Prepare registered functions and the exec/wait wrappers added later in the plan.
     pub(crate) fn apply_functions_namespace_function_prefixes(
         &mut self,
-        prefixes: Option<&BTreeMap<String, String>>,
+        prefixes: Option<&ToolDescriptionPrefixes>,
     ) {
         let registered = self
             .tools
@@ -1210,7 +1190,7 @@ pub(crate) async fn apply_pre_tool_use(
     let outcome = run_pre_tool_use_hooks(
         &invocation.session,
         &invocation.step_context,
-        invocation.call_id.clone(),
+        invocation.call_id.to_string(),
         &payload.tool_name,
         &payload.tool_input,
         cwd,
@@ -1228,16 +1208,50 @@ pub(crate) async fn apply_pre_tool_use(
         PreToolUseHookResult::Continue {
             updated_input: Some(input),
         } => {
-            let mut updated = tool
-                .with_updated_hook_input(invocation.clone(), input)
+            let updated = tool
+                .with_updated_hook_input(invocation, input)
                 .map_err(PreToolUseError::Failed)?;
-            if updated.payload != invocation.payload {
-                Arc::make_mut(&mut updated.step_context).serving_assessment = None;
+            if updated == invocation.payload {
+                return Ok(());
             }
-            *invocation = updated;
+            invocation.payload = updated;
+            let step = Arc::make_mut(&mut invocation.step_context);
+            step.serving_assessment = None;
+            step.mark_hook_input_rewritten();
             Ok(())
         }
     }
+}
+
+pub(super) fn function_post_tool_use_payload(
+    invocation: &ToolInvocation,
+    result: &dyn ToolOutput,
+) -> Option<PostToolUsePayload> {
+    let ToolPayload::Function { arguments } = &invocation.payload else {
+        return None;
+    };
+    let tool_input = function_hook_tool_input(arguments);
+    result
+        .post_tool_use_payload(
+            &invocation.tool_name,
+            &invocation.call_id,
+            tool_input.clone(),
+        )
+        .or_else(|| {
+            let ResponseInputItem::FunctionCallOutput {
+                output: FunctionCallOutputPayload { body, .. },
+                ..
+            } = result.to_response_item(&invocation.call_id, &invocation.payload)
+            else {
+                return None;
+            };
+            Some(PostToolUsePayload::new(
+                &invocation.tool_name,
+                &invocation.call_id,
+                tool_input,
+                serde_json::to_value(body).ok()?,
+            ))
+        })
 }
 
 fn function_hook_tool_input(arguments: &str) -> Value {

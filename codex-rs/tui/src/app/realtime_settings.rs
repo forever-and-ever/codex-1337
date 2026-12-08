@@ -3,27 +3,7 @@
 use super::*;
 use crate::legacy_core::config::edit::ConfigEdit;
 use codex_config::config_toml::MicrophoneChannels;
-use codex_protocol::protocol::RealtimeVoice;
 use codex_realtime_webrtc::AudioDeviceKind;
-
-/// Unknown voices belong to newer servers; omit the override instead of blocking audio.
-/// An unset preference explicitly selects the V1/V3 server default, not a stale thread preference.
-pub(super) fn configured_voice(
-    config: &codex_app_server_protocol::Config,
-    default_voice: RealtimeVoice,
-) -> Result<Option<RealtimeVoice>> {
-    let value = config
-        .additional
-        .get("realtime")
-        .and_then(|realtime| realtime.get("voice"));
-    match value {
-        None | Some(serde_json::Value::Null) => Ok(Some(default_voice)),
-        Some(value @ serde_json::Value::String(_)) => {
-            Ok(serde_json::from_value(value.clone()).ok())
-        }
-        Some(value) => Ok(Some(serde_json::from_value(value.clone())?)),
-    }
-}
 
 impl App {
     pub(super) async fn persist_realtime_input_channel(
@@ -179,7 +159,7 @@ impl App {
             super::turn_submissions::ServerOperation::Connection(
                 super::turn_submissions::ConnectionMutation::Voice(
                     super::turn_submissions::voice_preferences::VoicePreferenceOperation::Open {
-                        cwd: self.chat_widget.config_ref().cwd.to_path_buf(),
+                        origin: self.current_displayed_thread_id(),
                     },
                 ),
             ),
@@ -189,14 +169,13 @@ impl App {
     pub(super) fn persist_realtime_voice(
         &mut self,
         app_server: &AppServerSession,
-        voice: RealtimeVoice,
+        voice: codex_app_server_protocol::AccountVoiceOption,
     ) {
         self.enqueue_connection_operation(
             app_server,
             super::turn_submissions::ServerOperation::Connection(
                 super::turn_submissions::ConnectionMutation::Voice(
                     super::turn_submissions::voice_preferences::VoicePreferenceOperation::Save {
-                        cwd: self.chat_widget.config_ref().cwd.to_path_buf(),
                         voice,
                     },
                 ),

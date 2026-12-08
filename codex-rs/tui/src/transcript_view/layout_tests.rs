@@ -52,6 +52,7 @@ fn tool_output_disclosure_shows_fixed_token_column() {
         crate::transcript_geometry::GUTTER_COLUMNS,
         /*width*/ 80,
         /*expanded*/ false,
+        /*bidi_layout*/ false,
     );
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 2,
@@ -123,6 +124,7 @@ fn tool_heading_decorations_preserve_source_and_hit_targets() {
             crate::transcript_geometry::GUTTER_COLUMNS,
             width,
             expanded,
+            /*bidi_layout*/ false,
         );
         let area = Rect::new(/*x*/ 0, /*y*/ 0, width, /*height*/ 8);
         let mut buffer = Buffer::empty(area);
@@ -173,6 +175,7 @@ fn tool_heading_decorations_preserve_source_and_hit_targets() {
         crate::transcript_geometry::GUTTER_COLUMNS,
         /*width*/ 80,
         /*expanded*/ false,
+        /*bidi_layout*/ false,
     );
     for (offset, _) in layout.text().grapheme_indices(/*is_extended*/ true) {
         let column = layout.column_for_offset(offset);
@@ -197,6 +200,7 @@ fn layouts_refresh_for_width_animation_and_mutable_frames() {
                 &history,
                 width,
                 CellPresentation {
+                    bidi_layout: false,
                     separated: false,
                     turn_tip_space: false,
                     expanded: false,

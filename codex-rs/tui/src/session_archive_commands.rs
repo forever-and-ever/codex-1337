@@ -19,6 +19,7 @@ use crate::legacy_core::config::ConfigOverrides;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
 use crate::legacy_core::config::resolve_oss_provider;
 use crate::legacy_core::config::resolve_profile_v2_config_path;
+use crate::named_session_lookup::LabelVerification;
 use crate::named_session_lookup::SessionCollection;
 use crate::named_session_lookup::display_label;
 use crate::named_session_lookup::lookup;
@@ -173,6 +174,8 @@ async fn resolve_session_target(
         &[super::resume_source_kinds(
             /*include_non_interactive*/ false,
         )],
+        /*model_providers*/ None,
+        LabelVerification::ReadThread,
     )
     .await?
     {
@@ -341,6 +344,7 @@ pub(super) async fn start_app_server_for_session_command(
         &bootstrap_config,
         codex_home.as_path(),
         &embedded_network_policy,
+        /*resolution*/ None,
     )
     .await?;
 

@@ -1,21 +1,61 @@
-//! Board tools share MAv2 namespace metadata through the production installation path.
+//! Board tools share namespace metadata; SQLite and in-memory MCP servers deliver native agent mail.
 
+use super::connection_handling_websocket as websocket;
 use anyhow::Context;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
+use codex_app_server_protocol::MESSAGE_BOARD_CLIENT_NAME;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput;
 use codex_features::Feature;
+use codex_message_board_mcp::AppServerNotifications;
+use codex_message_board_mcp::launch_in_memory_with_app_server;
+use codex_protocol::AgentPath;
+use codex_protocol::ThreadId;
+use codex_rmcp_client::RmcpClient;
 use core_test_support::mock_server;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::sync::Arc;
 use tempfile::TempDir;
+use tokio::io::AsyncBufReadExt;
 use tokio::time::Duration;
 use tokio::time::timeout;
+use wiremock::matchers::header;
+
+#[path = "../../../../message-board/tests/common/mod.rs"]
+mod board_host;
+
+fn assert_board_notice(
+    request: &responses::ResponsesRequest,
+    author: &str,
+    recipient: &str,
+    text: &str,
+    post: &Value,
+) -> anyhow::Result<()> {
+    let notice = format!(
+        "Message Type: CHANNEL_POST\nSender: {author}\nChannel: delivery\nMessage ID: {}\nThread ID: {}\nPayload:\n{text}",
+        post["message_id"].as_str().context("message id")?,
+        post["thread_id"].as_str().context("thread id")?,
+    );
+    let expected = json!({
+        "type": "agent_message", "author": author, "recipient": recipient,
+        "content": [{"type": "input_text", "text": notice}],
+    });
+    let notices = request
+        .inputs_of_type("agent_message")
+        .into_iter()
+        .map(responses::strip_metadata_from_json)
+        .map(responses::strip_response_item_ids_from_json)
+        .filter(|item| item["content"] == expected["content"])
+        .collect::<Vec<_>>();
+    assert_eq!(notices, vec![expected]);
+    Ok(())
+}
 
 #[test_case::test_case(None, "wrangler_agents"; "default_namespace")]
 #[test_case::test_case(Some("agents"), "agents"; "configured_namespace")]
@@ -53,9 +93,10 @@ async fn board_tools_share_multi_agent_namespace(
             .enable_feature(Feature::AgentMessageBoard)
             .disable_feature(Feature::CodeMode)
             .disable_feature(Feature::CodeModeOnly)
+            .disable_feature(Feature::WakeOnAgentMessages)
             .with_extra_config(&format!(
                 "[features.multi_agent_v2]\nenabled = true\n{namespace_config}\n\
-             [features.tool_registry]\nerror_on_tool_collisions = true"
+                 [features.tool_registry]\nerror_on_tool_collisions = true"
             ))
             .write(codex_home.path())?;
         let mut app = TestAppServer::builder()
@@ -96,6 +137,286 @@ async fn board_tools_share_multi_agent_namespace(
             result,
             json!({"results": [], "n_returned": 0, "has_more": false, "next_cursor": null})
         );
+        // Exercise MCP delivery once, independently of the native tool namespace.
+        if configured_namespace.is_some() {
+            return Ok(());
+        }
+
+        // Reuse the real WebSocket server to exercise the detached executable's callback.
+        // Its second agent is a native child, so ordinary direct-input injection is forbidden.
+        let (mut app_process, address) = websocket::spawn_websocket_server(codex_home.path()).await?;
+        let mut ws = websocket::connect_websocket(address).await?;
+        websocket::send_initialize_request(&mut ws, /*id*/ 1, "board-notifications").await?;
+        websocket::read_response_for_id(&mut ws, /*id*/ 1).await?;
+        let program = codex_utils_cargo_bin::cargo_bin("codex-message-board-mcp")?;
+        let mut board_process =
+            tokio::process::Command::from(codex_utils_process::background_command(program))
+                .arg("--sqlite-home")
+                .arg(codex_home.path())
+                .args([
+                    "--listen",
+                    "127.0.0.1:0",
+                    "--app-server",
+                    &format!("ws://{address}"),
+                ])
+                .env(
+                    "CODEX_MESSAGE_BOARD_TOKEN",
+                    "sqlite-notifications-test-token",
+                )
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()?;
+        let ready = timeout(
+            websocket::DEFAULT_READ_TIMEOUT,
+            tokio::io::BufReader::new(board_process.stdout.take().context("board stdout")?)
+                .lines()
+                .next_line(),
+        )
+        .await??
+        .context("board server readiness")?;
+        let ready: Value = serde_json::from_str(&ready)?;
+        let in_memory = launch_in_memory_with_app_server(Arc::new(
+            AppServerNotifications::connect(format!("ws://{address}").parse()?).await?,
+        ))
+        .await?;
+        // The board must reconnect before sending its first notice after a known disconnect.
+        app_process.kill().await?;
+        let (restarted, _) = websocket::spawn_websocket_server_with_args(
+            codex_home.path(),
+            &format!("ws://{address}"),
+            &["-c".into(), "features.agent_message_board_mcp=true".into()],
+        )
+        .await?;
+        app_process = restarted;
+        ws = websocket::connect_websocket(address).await?;
+        websocket::send_initialize_request(&mut ws, /*id*/ 1, "board-notifications").await?;
+        websocket::read_response_for_id(&mut ws, /*id*/ 1).await?;
+        let root = websocket::start_thread(&mut ws, /*id*/ 2).await?;
+        // Parent and child requests can arrive in either order. Give both terminal answers
+        // so late child results stay queued instead of extending the parent's turn.
+        responses::mount_sse_sequence(
+            &server,
+            vec![
+                responses::sse(vec![
+                    responses::ev_function_call_with_namespace(
+                        "spawn-notification-recipient",
+                        namespace,
+                        "spawn_agent",
+                        r#"{"task_name":"worker","message":"Say ready.","fork_turns":"none"}"#,
+                    ),
+                    responses::ev_completed("spawn-recipient"),
+                ]),
+                responses::sse(vec![
+                    responses::ev_assistant_message("recipient-ready-message", "Ready."),
+                    responses::ev_completed("recipient-ready"),
+                ]),
+                responses::sse(vec![
+                    responses::ev_assistant_message("parent-ready-message", "Ready."),
+                    responses::ev_completed("parent-ready"),
+                ]),
+            ],
+        )
+        .await;
+        websocket::send_request(
+            &mut ws,
+            "turn/start",
+            /*id*/ 3,
+            Some(json!({"threadId":root,"input":[{"type":"text","text":"Spawn a worker."}]})),
+        )
+        .await?;
+        let mut child_id = None;
+        for _ in 0..2 {
+            let completion = websocket::read_notification_for_method(&mut ws, "turn/completed").await?;
+            let params = completion.params.context("completion params")?;
+            assert_eq!(params["turn"]["status"], "completed");
+            let thread_id = params["threadId"].as_str().context("completed thread")?;
+            if thread_id != root {
+                child_id = Some(ThreadId::from_string(thread_id)?);
+            }
+        }
+
+        let root_id = ThreadId::from_string(&root)?;
+        let child_id = child_id.context("native child")?;
+        let host = Arc::new(board_host::Host {
+            members: [
+                (root_id, AgentPath::root()),
+                (
+                    child_id,
+                    AgentPath::root()
+                        .join("worker")
+                        .map_err(anyhow::Error::msg)?,
+                ),
+            ]
+            .into(),
+            clock: Default::default(),
+            fail_clock: true.into(),
+            agent_path_calls: Default::default(),
+            active: true.into(),
+            fail_notifications: false.into(),
+            notifications: Default::default(),
+        });
+        in_memory
+            .bind_agent(root_id.into(), root_id, host.clone())
+            .await?;
+        in_memory
+            .bind_agent(root_id.into(), child_id, host.clone())
+            .await?;
+
+        // A native board notification wakes the idle worker immediately.
+        let child_sample = responses::mount_sse_once_match(
+            &server,
+            header("thread-id", child_id.to_string()),
+            responses::sse_completed("native-notice"),
+        )
+        .await;
+        let text = "A notice from the automatic in-memory board.";
+        websocket::send_request(
+            &mut ws,
+            "mcpServer/tool/call",
+            /*id*/ 4,
+            Some(json!({
+                "threadId": root,
+                "server": "codex_message_board",
+                "tool": "post",
+                "arguments": {"new_channel_name": "delivery", "text": text, "agents_to_notify": ["/root/worker"]},
+                "_meta": {"sessionId": root}
+            })),
+        )
+        .await?;
+        let posted = websocket::read_response_for_id(&mut ws, /*id*/ 4)
+            .await?
+            .result;
+        assert_ne!(posted["isError"], true, "{posted:?}");
+        loop {
+            let complete = websocket::read_notification_for_method(&mut ws, "turn/completed").await?;
+            let params = complete.params.context("completion params")?;
+            if params["threadId"] == child_id.to_string() {
+                assert_eq!(params["turn"]["status"], "completed", "{params:#}");
+                break;
+            }
+        }
+        assert_board_notice(
+            &child_sample.single_request(),
+            "/root",
+            "/root/worker",
+            text,
+            &posted["structuredContent"],
+        )?;
+
+        // A detached connection cannot obtain a native child's ingress authority
+        // merely by declaring the board client name and formatting an agent message.
+        let mut detached = websocket::connect_websocket(address).await?;
+        websocket::send_initialize_request(&mut detached, /*id*/ 1, MESSAGE_BOARD_CLIENT_NAME).await?;
+        websocket::read_response_for_id(&mut detached, /*id*/ 1).await?;
+        websocket::send_request(
+            &mut detached,
+            "thread/inject_items",
+            /*id*/ 2,
+            Some(json!({
+                "threadId": child_id,
+                "items": [{"type": "agent_message", "author": "/root", "recipient": "/root/worker",
+                           "content": [{"type": "input_text", "text": "fabricated notice"}]}],
+            })),
+        )
+        .await?;
+        let refusal = websocket::read_error_for_id(&mut detached, /*id*/ 2).await?;
+        assert_eq!(refusal.error.code, -32600);
+        assert!(refusal.error.message.contains("direct app-server input is not allowed"));
+
+        // Detached stores still deliver real callbacks to a root that accepts direct injection.
+        let mut posts = Vec::new();
+        for (backend, url, token) in [
+            (
+                "SQLite",
+                ready["url"].as_str().context("board URL")?,
+                "sqlite-notifications-test-token",
+            ),
+            (
+                "in-memory",
+                in_memory.url(),
+                in_memory
+                    .authorization()
+                    .to_str()?
+                    .strip_prefix("Bearer ")
+                    .context("in-memory bearer token")?,
+            ),
+        ] {
+            let client = RmcpClient::new_streamable_http_client(
+                "board-notifications",
+                url,
+                Some(token.into()),
+                /*http_headers*/ None,
+                /*env_http_headers*/ None,
+                codex_config::types::OAuthCredentialsStoreMode::File,
+                Default::default(),
+                codex_exec_server::Environment::default_for_tests().get_http_client(),
+                /*auth_provider*/ None,
+            )
+            .await?;
+            client
+                .initialize(
+                    rmcp::model::InitializeRequestParams::default(),
+                    /*timeout*/ None,
+                    Box::new(|_, _| Box::pin(async { anyhow::bail!("unexpected elicitation") })),
+                )
+                .await?;
+            let text = format!("A notice from the detached {backend} board.");
+            let posted = client
+                .call_tool(
+                    "post".into(),
+                    Some(json!({
+                        "new_channel_name":"delivery",
+                        "text":text,
+                        "agents_to_notify":["/root"]
+                    })),
+                    |_| Ok(Some(json!({"threadId":child_id,"sessionId":root}))),
+                    /*timeout*/ None,
+                )
+                .await?;
+            assert_ne!(posted.is_error, Some(true), "{posted:?}");
+            let post = posted.structured_content.context("posted metadata")?;
+            posts.push((text, post));
+            client.shutdown().await;
+        }
+
+        let read_notices = "Read the detached board notifications.";
+        let delivered = responses::mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                responses::ResponsesRequest::from(request.clone()).body_contains_text(read_notices)
+            },
+            responses::sse_completed("read-detached-notices"),
+        )
+        .await;
+        websocket::send_request(
+            &mut ws,
+            "turn/start",
+            /*id*/ 5,
+            Some(json!({"threadId":root,"input":[{"type":"text","text":read_notices}]})),
+        )
+        .await?;
+        let started = websocket::read_response_for_id(&mut ws, /*id*/ 5).await?.result;
+        loop {
+            let completion = websocket::read_notification_for_method(&mut ws, "turn/completed").await?;
+            let params = completion.params.context("completion params")?;
+            if params["turn"]["id"] == started["turn"]["id"] {
+                assert_eq!(params["turn"]["status"], "completed", "{params:#}");
+                break;
+            }
+        }
+        let request = delivered.single_request();
+        assert_eq!(request.header("thread-id"), Some(root));
+        for (text, post) in posts {
+            assert_board_notice(&request, "/root/worker", "/root", &text, &post)?;
+        }
+        in_memory.shutdown().await?;
+        assert_eq!(
+            *host.notifications.lock().expect("host notifications"),
+            Vec::new(),
+            "app-server delivery must bypass the host callback"
+        );
+        board_process.kill().await?;
+        app_process.kill().await?;
         Ok(())
     })
     .await

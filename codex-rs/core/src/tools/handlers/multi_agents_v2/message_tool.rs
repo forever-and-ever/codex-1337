@@ -1,7 +1,4 @@
-//! Shared argument parsing and dispatch for the v2 agent messaging tools.
-//!
-//! `send_message` and `followup_task` share the same submission path and differ only in whether the
-//! resulting `InterAgentCommunication` should wake the target immediately.
+//! Shared argument parsing and dispatch for native V2 and V3 agent messages.
 
 use super::analytics::ToolCallAnalytics;
 use super::*;
@@ -68,8 +65,7 @@ pub(super) async fn handle_agent_message_tool(
                     .then(|| call_id.clone()),
             },
             start_options: TurnStartOptions {
-                parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn)
-                    .then(|| turn.sub_id.clone()),
+                parent_turn_id: Some(turn.sub_id.clone()),
                 root_turn_id: turn.turn_metadata_state.root_turn_id(),
                 turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
                 cyber_access_program: turn.cyber_access_program,
@@ -87,7 +83,7 @@ pub(super) async fn handle_agent_message_tool(
         SubAgentActivityItem {
             model: None,
             reasoning_effort: None,
-            id: call_id,
+            id: call_id.into(),
             agent_thread_id: receiver_thread_id,
             agent_path: receiver_agent_path,
             kind: SubAgentActivityKind::Interacted,

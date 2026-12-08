@@ -27,6 +27,13 @@ pub(super) struct Background {
 }
 
 impl Core {
+    pub(super) fn has_text(&self) -> bool {
+        match self {
+            Self::Inline(core) => core.state.has_text,
+            Self::Background(core) => !core.source.trim().is_empty(),
+        }
+    }
+
     pub(super) fn source_snapshot(&self) -> String {
         match self {
             Self::Inline(core) => format!(
@@ -214,8 +221,8 @@ impl super::StreamController {
             return None;
         }
         let mut cell =
-            history_cell::AgentMessageCell::new_hyperlink_lines(lines, !self.header_emitted);
-        self.header_emitted = true;
+            history_cell::AgentMessageCell::new_hyperlink_lines(lines, self.emitted_cells == 0);
+        self.emitted_cells += 1;
         cell.timestamp = self.timestamp;
         cell.item_id.clone_from(&self.item_id);
         Some(Box::new(cell))

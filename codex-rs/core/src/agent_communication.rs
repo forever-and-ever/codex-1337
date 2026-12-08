@@ -6,6 +6,7 @@ use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::InterAgentCommunication;
+use codex_tool_call_id::ToolCallId;
 use serde::Deserialize;
 use serde::Serialize;
 use std::borrow::Cow;
@@ -46,7 +47,7 @@ pub(crate) struct AgentCommunicationContext {
     pub(crate) kind: AgentCommunicationKind,
     pub(crate) sender_thread_id: ThreadId,
     pub(crate) origin: Option<String>,
-    pub(crate) source_tool_call_id: Option<String>,
+    pub(crate) source_tool_call_id: Option<ToolCallId>,
 }
 
 impl AgentCommunicationContext {
@@ -64,7 +65,7 @@ impl AgentCommunicationContext {
         self
     }
 
-    pub(crate) fn with_source_tool_call_id(mut self, id: Option<String>) -> Self {
+    pub(crate) fn with_source_tool_call_id(mut self, id: Option<ToolCallId>) -> Self {
         self.source_tool_call_id = id;
         self
     }
@@ -171,20 +172,19 @@ struct MessagePublication {
 /// Clones follow one logical delivery through queues and share its consumption state.
 #[derive(Clone)]
 pub(crate) struct MessageDelivery {
-    pub(crate) source_tool_call_id: Option<String>,
+    pub(crate) source_tool_call_id: Option<ToolCallId>,
     publication: Option<Arc<Mutex<Option<MessagePublication>>>>,
 }
 
 impl MessageDelivery {
     pub(crate) fn publish(
-        sender: ThreadId,
-        source_tool_call_id: Option<String>,
+        context: &AgentCommunicationContext,
         observers: &[Arc<dyn MessageLifecycleContributor>],
     ) -> Option<Self> {
         Self::publish_durable(
-            sender,
+            context.sender_thread_id,
             codex_protocol::ResponseItemId::with_suffix("msg", uuid::Uuid::now_v7()),
-            source_tool_call_id,
+            context.source_tool_call_id.clone(),
             observers,
         )
     }
@@ -192,7 +192,7 @@ impl MessageDelivery {
     pub(crate) fn publish_durable(
         sender: ThreadId,
         id: codex_protocol::ResponseItemId,
-        source_tool_call_id: Option<String>,
+        source_tool_call_id: Option<ToolCallId>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
     ) -> Option<Self> {
         if observers.is_empty() {

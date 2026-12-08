@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::exec_cell::CommandOutput;
+use crate::exec_cell::plain_output_text;
 
 impl ChatWidget {
     pub(super) fn flush_unified_exec_wait_streak(&mut self) {
@@ -34,7 +35,6 @@ impl ChatWidget {
         else {
             return;
         };
-        let (_command, parsed_cmd) = command_execution_command_and_parsed(command, command_actions);
         self.flush_answer_stream_with_separator();
         if is_unified_exec_source(*source) {
             if *source == ExecCommandSource::UnifiedExecStartup && !render_source.is_replay() {
@@ -43,10 +43,13 @@ impl ChatWidget {
             if !self.bottom_pane.is_task_running() {
                 return;
             }
-            // Unified exec may be parsed as Unknown; keep the working indicator visible regardless.
             self.bottom_pane.ensure_status_indicator();
-            if !is_standard_tool_call(&parsed_cmd) {
+            let (_, parsed) = command_execution_command_and_parsed(command, command_actions);
+            if !is_standard_tool_call(&parsed) {
                 return;
+            }
+            if *source == ExecCommandSource::UnifiedExecStartup {
+                self.transcript.pending_command_rows.insert(id.clone());
             }
         }
         self.defer_or_handle(
@@ -57,7 +60,7 @@ impl ChatWidget {
     }
 
     pub(super) fn on_exec_command_output_delta(&mut self, call_id: &str, delta: &str) {
-        self.track_unified_exec_output_chunk(call_id, delta.as_bytes());
+        self.track_unified_exec_output_chunk(call_id, delta);
         if !self.bottom_pane.is_task_running() {
             return;
         }
@@ -191,12 +194,14 @@ impl ChatWidget {
             existing.call_id = call_id.to_string();
             existing.command_display = command_display;
             existing.recent_chunks.clear();
+            existing.pending = Default::default();
         } else {
             self.unified_exec_processes.push(UnifiedExecProcessSummary {
                 key,
                 call_id: call_id.to_string(),
                 command_display,
                 recent_chunks: Vec::new(),
+                pending: Default::default(),
             });
         }
         self.sync_unified_exec_footer();
@@ -237,6 +242,7 @@ impl ChatWidget {
                     call_id: terminal.item_id,
                     command_display: terminal.command,
                     recent_chunks: Vec::new(),
+                    pending: Default::default(),
                 });
             }
         }
@@ -270,7 +276,7 @@ impl ChatWidget {
     }
 
     /// Record recent stdout/stderr lines for the unified exec footer.
-    pub(super) fn track_unified_exec_output_chunk(&mut self, call_id: &str, chunk: &[u8]) {
+    pub(super) fn track_unified_exec_output_chunk(&mut self, call_id: &str, chunk: &str) {
         let Some(process) = self
             .unified_exec_processes
             .iter_mut()
@@ -279,20 +285,20 @@ impl ChatWidget {
             return;
         };
 
-        let text = String::from_utf8_lossy(chunk);
-        for line in text
-            .lines()
-            .map(str::trim_end)
+        let limit = UnifiedExecProcessSummary::MAX_RECENT_CHUNKS;
+        let insert_at = process.recent_chunks.len();
+        for line in process
+            .pending
+            .push_lines(chunk)
+            .rev()
+            .map(plain_output_text)
             .filter(|line| !line.is_empty())
+            .take(limit)
         {
-            process.recent_chunks.push(line.to_string());
+            process.recent_chunks.insert(insert_at, line);
         }
-
-        const MAX_RECENT_CHUNKS: usize = 3;
-        if process.recent_chunks.len() > MAX_RECENT_CHUNKS {
-            let drop_count = process.recent_chunks.len() - MAX_RECENT_CHUNKS;
-            process.recent_chunks.drain(0..drop_count);
-        }
+        let excess = process.recent_chunks.len().saturating_sub(limit);
+        process.recent_chunks.drain(..excess);
     }
 
     pub(crate) fn handle_command_execution_started_now(&mut self, item: ThreadItemPayload) {
@@ -308,6 +314,10 @@ impl ChatWidget {
         };
         let (command, parsed_cmd) =
             command_execution_command_and_parsed(&command, &command_actions);
+        let is_wait_interaction = matches!(source, ExecCommandSource::UnifiedExecInteraction);
+        if is_wait_interaction && !is_standard_tool_call(&parsed_cmd) {
+            return;
+        }
         // Ensure the status indicator is visible while the command runs.
         self.bottom_pane.ensure_status_indicator();
         let parsed_cmd = self.annotate_skill_reads_in_parsed_cmd(parsed_cmd);
@@ -319,7 +329,6 @@ impl ChatWidget {
                 source,
             },
         );
-        let is_wait_interaction = matches!(source, ExecCommandSource::UnifiedExecInteraction);
         let command_display = command.join(" ");
         let should_suppress_unified_wait = is_wait_interaction
             && self
@@ -395,6 +404,7 @@ impl ChatWidget {
         if self.suppressed_exec_calls.remove(&id) {
             return;
         }
+        self.transcript.pending_command_rows.remove(&id);
         let (command, parsed, source) = match running {
             Some(rc) => (rc.command, rc.parsed_cmd, rc.source),
             None => (event_command, event_parsed, source),

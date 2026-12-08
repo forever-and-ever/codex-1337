@@ -71,7 +71,7 @@ pub(crate) async fn capture_input(invocation: &crate::tools::context::ToolInvoca
                 turn_id: turn.sub_id.clone(),
                 item: TurnItem::ToolInput(ToolInput {
                     id: format!("input:{}", invocation.call_id),
-                    call_id: invocation.call_id.clone(),
+                    call_id: invocation.call_id.to_string(),
                     name: invocation.tool_name.clone(),
                     payload,
                 }),

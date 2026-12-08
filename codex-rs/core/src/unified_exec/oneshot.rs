@@ -22,7 +22,15 @@ pub(super) struct Completion<'a> {
     pub process_ready: &'a tokio::sync::Notify,
     pub timeout: Duration,
     pub timed_out: bool,
-    pub process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+    process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+}
+
+impl Completion<'_> {
+    pub(super) fn publish_process(&self, process: &Arc<UnifiedExecProcess>) {
+        let _ = self.process.set(Arc::clone(process));
+        process.mark_managed();
+        self.process_ready.notify_one();
+    }
 }
 
 impl UnifiedExecProcessManager {
@@ -132,3 +140,7 @@ impl UnifiedExecProcessManager {
             .await
     }
 }
+
+#[cfg(test)]
+#[path = "oneshot_tests.rs"]
+mod tests;

@@ -170,6 +170,7 @@ pub(super) fn tool(name: &str) -> proto::ToolDefinition {
         }),
         description: String::new(),
         kind: proto::ToolKind::Function as i32,
+
         input_schema_json: None,
         output_schema_json: None,
     }
@@ -415,6 +416,7 @@ async fn filtered_subscriptions_match_default_namespace_aliases() {
             outcome: Some(proto::complete_tool_call_request::Outcome::Succeeded(
                 proto::ToolCallSucceeded {
                     output_json: br#""done""#.to_vec(),
+                    ..Default::default()
                 },
             )),
         }))
@@ -488,6 +490,7 @@ async fn filtered_subscriptions_receive_ordered_calls_and_unary_completions() {
             outcome: Some(proto::complete_tool_call_request::Outcome::Succeeded(
                 proto::ToolCallSucceeded {
                     output_json: format!(r#""result-{sequence}""#).into_bytes(),
+                    ..Default::default()
                 },
             )),
         }))

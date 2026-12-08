@@ -959,7 +959,8 @@ pub(super) async fn drive(
                             app.recover_failed_startup_reconnect();
                         }
                         app.reconnect.failed = true;
-                        app.chat_widget.reconnect_failed();
+                        let can_retry = app.can_retry_reconnect();
+                        app.chat_widget.reconnect_failed(can_retry);
                         app.hint_offline_agents_overview();
                         let message = if app.offline_agents_overview_key().is_some()
                             && super::backend_handoff::ssh_action_required(&error)
@@ -969,8 +970,9 @@ pub(super) async fn drive(
                             error.to_string()
                         };
                         app.chat_widget.add_error_message(message);
+                        let notice = app.offline_overview_notice();
                         if let Ok(mut state) = app.agents_overview.view_state.lock() {
-                            state.connection_notice = Some("Reconnect failed — agent list is stale; relaunch to retry");
+                            state.connection_notice = Some(notice);
                         }
                     }
                 }

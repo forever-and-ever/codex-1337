@@ -32,7 +32,7 @@ impl ChatWidget {
             session_telemetry,
         } = common;
         // Keep asynchronous widget callbacks scoped separately from the app and other widgets.
-        let app_event_tx = AppEventSender::new(app_event_tx.app_event_tx);
+        let app_event_tx = app_event_tx.new_scope(app_event_tx.app_event_tx.clone());
         let model = model.filter(|m| !m.trim().is_empty());
         let mut config = config;
         config.model = model.clone();
@@ -73,8 +73,9 @@ impl ChatWidget {
             .map(PathUri::from_abs_path)
             .collect();
         let effective_service_tier = crate::service_tier_resolution::effective_service_tier(
-            &config,
-            &local_settings.notices,
+            super::service_tiers::requested_service_tier(&config),
+            local_settings.notices.fast_default_opt_out,
+            config.features.get(),
             &header_model,
             &model_catalog.try_list_models().unwrap_or_default(),
         );
@@ -110,11 +111,13 @@ impl ChatWidget {
                 effects: local_settings.tui.effects,
                 skills: None,
             }),
+            bidi_layout: false,
             transcript: TranscriptState::new(active_cell),
             raw_output_mode: local_settings.tui.raw_output_mode,
             config,
             local_settings,
             config_panel_tui,
+            config_panel_reasoning_summary: None,
             effective_service_tier,
             skills_all: Vec::new(),
             skills_initial_state: None,
@@ -145,8 +148,8 @@ impl ChatWidget {
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
             inherited_quota_provider: None,
-            refreshing_status_outputs: Vec::new(),
-            pending_status_outputs: Vec::new(),
+            active_status: std::sync::Weak::new(),
+            pending_status_quota: HashMap::new(),
             claude_quota: Default::default(),
             pending_rate_limit_reset_request_id: None,
             pending_rate_limit_reset_idempotency_key: None,
@@ -224,6 +227,7 @@ impl ChatWidget {
             read_only_history: false,
             thread_settings_confirmed: false,
             is_subagent: false,
+            confirmed_permissions: None,
             provider_error: None,
             fork_in_progress: false,
             misalignment_policy_violation: None,
@@ -292,11 +296,10 @@ impl ChatWidget {
         widget
             .bottom_pane
             .set_image_paste_home(widget.local_settings.codex_home.to_path_buf());
-        widget.bottom_pane.set_mention_usage_home(
+        widget.bottom_pane.set_picker_usage_home(
             widget.local_settings.codex_home.as_path(),
             widget.local_settings.history.persistence,
         );
-        widget.prefetch_rate_limits();
         if let Some(keymap) = runtime_keymap {
             widget.bottom_pane.set_keymap_bindings(&keymap);
         }

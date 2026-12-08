@@ -5,7 +5,7 @@ use ratatui::layout::Position;
 use ratatui::layout::Rect;
 
 /// An unmodified wheel tick moves three rows within the painted region.
-pub(super) fn wheel_rows_in(event: MouseEvent, area: Rect) -> Option<i16> {
+pub(crate) fn wheel_rows_in(event: MouseEvent, area: Rect) -> Option<i16> {
     if !event.modifiers.is_empty() || !area.contains(Position::new(event.column, event.row)) {
         return None;
     }

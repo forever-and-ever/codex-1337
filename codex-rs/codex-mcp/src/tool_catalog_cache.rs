@@ -374,6 +374,7 @@ impl ToolCatalogTransportIdentity {
             http_headers,
             env_http_headers,
             http_headers_helper,
+            ..
         } = &config.transport
         {
             // Helper output is a dynamic credential identity that cannot be represented by config.

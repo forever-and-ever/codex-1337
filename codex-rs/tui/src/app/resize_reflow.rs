@@ -85,7 +85,6 @@ impl App {
     pub(super) fn reset_history_emission_state(&mut self) {
         self.has_emitted_history_lines = false;
         self.deferred_history_lines.clear();
-        self.last_rendered_history_tail = None;
     }
 
     fn display_lines_for_history_insert(
@@ -191,11 +190,6 @@ impl App {
             retained_lines,
             self.history_line_wrap_policy(),
         );
-        if self.pending_thread_usage_history_refresh
-            && let Err(err) = self.refresh_thread_usage_history_tail(tui)
-        {
-            tracing::warn!(error = %err, "failed to refresh thread usage after initial replay");
-        }
         self.request_scrollback_history_top_up(retained_rows);
     }
 
@@ -223,7 +217,7 @@ impl App {
             return;
         }
 
-        let max_rows = crate::resize_reflow_cap::resize_reflow_max_rows(
+        let max_rows = crate::terminal_capabilities::resize_reflow_max_rows(
             self.local_settings.terminal_resize_reflow(),
         );
         if let Some(buffer) = &mut self.initial_history_replay_buffer {
@@ -270,7 +264,7 @@ impl App {
     }
 
     fn resize_reflow_max_rows(&self) -> Option<usize> {
-        crate::resize_reflow_cap::resize_reflow_max_rows(
+        crate::terminal_capabilities::resize_reflow_max_rows(
             self.local_settings.terminal_resize_reflow(),
         )
     }
@@ -343,11 +337,11 @@ impl App {
     /// Proposed plan consolidation uses this stricter path because a completed plan is inserted or
     /// replaced as one styled source-backed cell. If this reflow is skipped after a stream-time
     /// resize, the visible scrollback can keep the pre-consolidation wrapping.
-    pub(super) fn finish_required_stream_reflow(&mut self, tui: &mut tui::Tui) -> Result<()> {
+    pub(super) fn finish_required_stream_reflow(&mut self, tui: &mut tui::Tui) {
         if tui.is_owned_screen() {
             self.discard_scrollback_render_work(tui);
             tui.frame_requester().schedule_frame();
-            return Ok(());
+            return;
         }
         // Capped initial replay normally buffers per-cell display rows. A live stream tail is
         // consolidated directly into `transcript_cells`, so any retained rows no longer describe
@@ -359,16 +353,12 @@ impl App {
             buffer.retained_lines.clear();
             buffer.render_from_transcript_tail = true;
             self.transcript_reflow.clear_stream_flags();
-            return Ok(());
+            return;
         }
 
+        // Rebuild in the actual paint rather than clearing the displayed
+        // response during event delivery, which can run before output is admitted.
         self.schedule_immediate_resize_reflow(tui);
-        let screen_size = tui.terminal.last_known_screen_size;
-        self.maybe_run_resize_reflow(tui, screen_size)?;
-        if !self.transcript_reflow.has_pending_reflow() {
-            self.transcript_reflow.clear_stream_flags();
-        }
-        Ok(())
     }
 
     /// Record terminal size changes and schedule any resize-sensitive transcript work.
@@ -558,30 +548,6 @@ impl App {
                 reflowed_lines,
                 self.history_line_wrap_policy(),
             );
-        }
-        self.last_rendered_history_tail = self
-            .native_history
-            .replayable_cells(&self.transcript_cells)
-            .iter()
-            .rev()
-            .find_map(|cell| {
-                let lines = cell.display_hyperlink_lines_for_mode(
-                    width,
-                    self.chat_widget.history_render_mode(),
-                );
-                (!lines.is_empty()).then(|| super::history_ui::RenderedHistoryTail {
-                    cell: Arc::downgrade(cell),
-                    lines,
-                })
-            });
-        if let Some(status_history) = self.last_thread_usage_status_cell.as_mut()
-            && let Some(cell) = status_history.cell.upgrade()
-        {
-            status_history.lines = cell
-                .display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode());
-        }
-        if self.pending_thread_usage_history_refresh {
-            self.refresh_thread_usage_history_tail(tui)?;
         }
         self.request_scrollback_history_top_up(reflowed_rows);
 

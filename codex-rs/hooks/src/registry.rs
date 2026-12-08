@@ -263,6 +263,15 @@ impl Hooks {
         self.engine.max_permission_request_timeout()
     }
 
+    /// Check whether any typed PostToolUse selector matches before preparing its response.
+    pub fn has_post_tool_use_match(&self, name: &codex_protocol::ToolName) -> bool {
+        self.engine.handlers.iter().any(|handler| {
+            handler
+                .selection
+                .matches_tool(HookEventName::PostToolUse, Some(name))
+        })
+    }
+
     pub fn preview_post_tool_use(
         &self,
         request: &PostToolUseRequest,

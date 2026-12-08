@@ -19,12 +19,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[4]:
-    [01] <command_sessions>
-        Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]
-        None.
-        </command_sessions>
-    [02] <nested_tools>
+02:message/developer[3]:
+    [01] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
         - clock.curr_time (tools.clock__curr_time): Return the current time in UTC.
         - clock.sleep (tools.clock__sleep): Pause execution for a specified duration.
@@ -40,8 +36,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
         - wrangler_agents.send_message (tools.wrangler_agents__send_message): Send a message to an existing agent.
         - wrangler_agents.spawn_agent (tools.wrangler_agents__spawn_agent): Spawns an agent to work on the specified task.
         </nested_tools>
-    [03] <PERMISSIONS_INSTRUCTIONS>
-    [04] <COLLABORATION_MODE>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <COLLABORATION_MODE>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -82,12 +78,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[4]:
-    [01] <command_sessions>
-        Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]
-        None.
-        </command_sessions>
-    [02] <nested_tools>
+02:message/developer[3]:
+    [01] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
         - clock.curr_time (tools.clock__curr_time): Return the current time in UTC.
         - clock.sleep (tools.clock__sleep): Pause execution for a specified duration.
@@ -103,8 +95,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
         - wrangler_agents.send_message (tools.wrangler_agents__send_message): Send a message to an existing agent.
         - wrangler_agents.spawn_agent (tools.wrangler_agents__spawn_agent): Spawns an agent to work on the specified task.
         </nested_tools>
-    [03] <PERMISSIONS_INSTRUCTIONS>
-    [04] <COLLABORATION_MODE>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <COLLABORATION_MODE>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -273,13 +265,13 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     1001: running
     </command_sessions>
 -- request 12 (turn) --
-27:message/developer:
+27:message/user:
+    <ENVIRONMENT_CONTEXT>
+28:message/user:
+    Check command sessions after restarting.
+29:message/developer:
     <command_sessions>
     Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]
     None.
     </command_sessions>
-28:message/user:
-    <ENVIRONMENT_CONTEXT>
-29:message/user:
-    Check command sessions after restarting.
 30:configuration_update:reasoning={"effort":"low"}

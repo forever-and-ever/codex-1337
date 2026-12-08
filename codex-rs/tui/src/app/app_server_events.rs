@@ -404,14 +404,7 @@ impl App {
                 if let Some(view) = &mut self.retained_analytics {
                     view.cancel_loads();
                 }
-                // Deferred terminal writes must never carry the previous account's billing into
-                // the newly authenticated identity, even when both accounts share one thread.
-                self.last_thread_usage_status_cell = None;
-                self.pending_thread_usage_history_refresh = false;
-                self.read_displayed_account(
-                    app_server_client,
-                    self.current_displayed_thread_id().map(|id| id.to_string()),
-                );
+                self.read_displayed_account(app_server_client);
                 return;
             }
             ServerNotification::AppListUpdated(notification) => {

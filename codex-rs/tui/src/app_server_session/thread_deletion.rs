@@ -63,6 +63,7 @@ impl ThreadDeletion {
                     request_id: RequestId::String(format!("tui-delete-child-{}", Uuid::new_v4())),
                     params: ThreadDeleteParams {
                         thread_id: child.to_string(),
+                        saved_side_chat_ids: None,
                     },
                 })
                 .await
@@ -73,6 +74,7 @@ impl ThreadDeletion {
                 request_id,
                 params: ThreadDeleteParams {
                     thread_id: self.parent.to_string(),
+                    saved_side_chat_ids: None,
                 },
             })
             .await

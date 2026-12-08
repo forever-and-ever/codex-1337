@@ -524,9 +524,6 @@ impl App {
         self.transcript_view.jump_to_latest();
         self.transcript_view.cancel_search();
         self.deferred_history_lines.clear();
-        self.last_rendered_history_tail = None;
-        self.last_thread_usage_status_cell = None;
-        self.pending_thread_usage_history_refresh = false;
         self.scrollback_has_older_history = server.has_older_history(thread_id);
         self.recap.reset_for_new_thread(std::time::Instant::now());
         self.recap

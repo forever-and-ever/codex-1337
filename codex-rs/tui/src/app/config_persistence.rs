@@ -1153,7 +1153,7 @@ mod tests {
             effort: ReasoningEffortConfig::Ultra,
             description: "Ultra reasoning".to_string(),
         }];
-        app.model_catalog = Arc::new(ModelCatalog::new(vec![preset]));
+        app.model_catalog = Arc::new(ModelCatalog::new(vec![preset], /*provider*/ None));
 
         let default_effort =
             app.on_apply_advanced_reasoning("ultra-only", ReasoningEffortConfig::Ultra);
@@ -1546,6 +1546,7 @@ enabled = false
                 openrouter_transport: Default::default(),
                 read_only_history: false,
                 thread_settings_confirmed: true,
+                confirmed_permissions: None,
                 is_subagent: false,
                 primary_environment_cwd: None,
                 daybreak_enabled: false,

@@ -1,4 +1,5 @@
 //! Display elements for the terminal UI and their JSON representation.
+//! See `ui_tree/AGENTS.md` for the object deserialization rule.
 
 mod decode;
 mod render;
@@ -15,7 +16,7 @@ mod tests;
 use serde::Deserialize;
 use serde::Serialize;
 
-const MAX_GAP: u64 = (1 << 53) - 1;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
 /// A nullable root. JSON is limited to 64 KiB, 256 non-null nodes, depth 16 (root at 0),
@@ -24,7 +25,12 @@ const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) struct UiTree(pub(crate) Option<UiNode>);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(
+    remote = "Self",
+    tag = "type",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 pub(crate) enum UiNode {
     Text {
         #[serde(default, skip_serializing_if = "is_default")]
@@ -39,6 +45,35 @@ pub(crate) enum UiNode {
         props: RowProps,
         children: Vec<Option<UiNode>>,
     },
+    /// Each direct child is one item. Use list-item to compose an item from siblings.
+    List {
+        #[serde(default, skip_serializing_if = "is_default")]
+        props: ListProps,
+        children: Vec<UiNode>,
+    },
+    ListItem {
+        children: Vec<Option<UiNode>>,
+    },
+    /// Empty flex item sharing spare space on its parent's main axis.
+    Spacer {
+        #[serde(default, skip_serializing_if = "is_default")]
+        children: [(); 0],
+    },
+    Icon(IconNode),
+    /// A compact, single-line state label.
+    Badge {
+        #[serde(default, skip_serializing_if = "is_default")]
+        props: BadgeProps,
+        children: BadgeChildren,
+    },
+    Box {
+        props: BoxProps,
+        children: Vec<Option<UiNode>>,
+    },
+    Col {
+        props: ColProps,
+        children: Vec<Option<UiNode>>,
+    },
     Bold {
         children: Vec<Option<UiNode>>,
     },
@@ -48,12 +83,153 @@ pub(crate) enum UiNode {
     Underline {
         children: Vec<Option<UiNode>>,
     },
+    /// An inline span with preserved whitespace and its own theme colors.
+    Code {
+        children: Vec<Option<UiNode>>,
+    },
     #[serde(untagged)]
     String(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub(crate) struct IconNode {
+    props: IconProps,
+    #[serde(default, skip_serializing_if = "is_default")]
+    children: [(); 0],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub(crate) struct IconProps {
+    #[serde(deserialize_with = "decode::token")]
+    name: IconName,
+    /// Terminal icons always align with surrounding text.
+    #[serde(default, skip_serializing_if = "is_default")]
+    inline: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum IconName {
+    Check,
+    X,
+    Error,
+    Warning,
+    Info,
+    Clock,
+    Circle,
+    EmptyCircle,
+    CircleDashed,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Timer,
+    Branch,
+    Code,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub(crate) enum BadgeIcon {
+    Icon(IconNode),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum BadgeChildren {
+    Label([String; 1]),
+    Icon([BadgeIcon; 1]),
+    Leading(BadgeIcon, String),
+    Trailing(String, BadgeIcon),
+}
+
+impl BadgeChildren {
+    fn count(&self) -> usize {
+        match self {
+            Self::Label(_) | Self::Icon(_) => 1,
+            Self::Leading(..) | Self::Trailing(..) => 2,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::Label([label]) | Self::Leading(_, label) | Self::Trailing(label, _) => label,
+            Self::Icon(_) => "",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub(crate) struct ListProps {
+    #[serde(
+        default,
+        deserialize_with = "decode::token",
+        skip_serializing_if = "is_default"
+    )]
+    marker: ListMarker,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ListMarker {
+    #[default]
+    Bullet,
+    Number,
+    None,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub(crate) struct BadgeProps {
+    #[serde(
+        default,
+        deserialize_with = "decode::token",
+        skip_serializing_if = "is_default"
+    )]
+    color: BadgeColor,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BadgeColor {
+    #[default]
+    Secondary,
+    Info,
+    Success,
+    Warning,
+    Danger,
+}
+
+/// A box defaults to a column when direction is omitted.
+/// Horizontal boxes group adjacent strings even without justify. Use separate elements for a gap.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum BoxProps {
+    Directed(DirectedBox),
+    DefaultColumn(ColProps),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "direction", rename_all = "lowercase")]
+pub(crate) enum DirectedBox {
+    Row(RowProps),
+    Col(ColProps),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub(crate) struct ColProps {
+    /// Blank terminal rows between flex items, as a non-negative JavaScript-safe integer.
+    /// Adjacent strings form one item. Separate elements each take a slot, even when empty.
+    #[serde(deserialize_with = "decode::gap")]
+    gap: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub(crate) struct TextProps {
     #[serde(
         deserialize_with = "decode::optional_token",
@@ -69,10 +245,21 @@ pub(crate) struct TextProps {
     italic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     underline: Option<bool>,
+    /// Preserve spaces and tabs across styled children.
+    #[serde(rename = "preserveWhitespace", skip_serializing_if = "is_default")]
+    preserve_whitespace: bool,
+    /// Clamp this text block after wrapping. Must be a positive safe integer.
+    /// If support is unknown for app.cli_version, return a literal string for the entire tree.
+    #[serde(
+        rename = "maxLines",
+        deserialize_with = "decode::max_lines",
+        skip_serializing_if = "Option::is_none"
+    )]
+    max_lines: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub(crate) struct LinkProps {
     pub(crate) href: LinkHref,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,8 +290,12 @@ impl TryFrom<&str> for LinkHref {
     }
 }
 
+/// A root row receives the available footer width. A row inside another row takes up to its content width.
+/// An explicit `justify` groups adjacent bare strings into one item. Use separate `text` or `row`
+/// elements to position fields independently. Rows with a direct spacer also group adjacent strings. Other rows with omitted
+/// `justify` keep gaps between authored children.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub(crate) struct RowProps {
     /// Horizontal spacing in terminal columns, expressed as a non-negative JavaScript-safe integer.
     #[serde(deserialize_with = "decode::gap")]
@@ -121,6 +312,14 @@ pub(crate) struct RowProps {
         skip_serializing_if = "is_default"
     )]
     wrap: RowWrap,
+    /// Position each line's items at the `start`, `center`, or `end`.
+    /// `between` distributes spare columns across the gaps between children.
+    #[serde(
+        default,
+        deserialize_with = "decode::present_token",
+        skip_serializing_if = "Option::is_none"
+    )]
+    justify: Option<RowJustify>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -129,6 +328,16 @@ enum RowWrap {
     #[default]
     Nowrap,
     Wrap,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RowJustify {
+    #[default]
+    Start,
+    Center,
+    End,
+    Between,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {

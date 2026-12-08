@@ -3,8 +3,10 @@
 use super::focus_palette::PtyCodex;
 use super::focus_palette::socket_home;
 use super::focus_palette::write_test_config;
+use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_app_server_protocol::InitializeResponse;
 use codex_app_server_protocol::JSONRPCMessage;
 use futures::SinkExt;
 use futures::StreamExt;
@@ -31,6 +33,13 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
         config_path,
         format!("{config}\n[tui]\nstatus_line = [\"thread-id\"]\n"),
     )?;
+    let initialize = serde_json::to_value(InitializeResponse {
+        user_agent: format!("reconnect-pty/{}", env!("CARGO_PKG_VERSION")),
+        codex_home: codex_home.path().try_into()?,
+        platform_family: std::env::consts::FAMILY.into(),
+        platform_os: std::env::consts::OS.into(),
+        thread_coordination: None,
+    })?;
     let socket = codex_app_server_client::app_server_control_socket_path(codex_home.path())?;
     std::fs::create_dir_all(socket.parent().unwrap())?;
     let listener = UnixListener::bind(socket.as_path())?;
@@ -51,9 +60,9 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
             "status": {"type": "active", "activeFlags": []}, "cwd": server_cwd,
             "cliVersion": "0.0.0", "source": "cli", "turns": [{"id": "running", "items": [], "status": "inProgress", "error": null}]
         });
-        // Startup reuses its compatibility-check connection for the live session.
+        const FAILING_RESUMES: usize = 5;
         let mut recovery_resumes = 0;
-        for connection in 0..2 {
+        for connection in 0..FAILING_RESUMES + 2 {
             let mut socket = loop {
                 let (stream, _) = listener.accept().await?;
                 // Startup probes the default daemon socket before opening its WebSocket.
@@ -61,9 +70,10 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                     break socket;
                 }
             };
+            let mut recovered = false;
             loop {
                 let frame = tokio::select! {
-                    _ = &mut complete_rx, if connection == 1 && !recovered_completed => {
+                    _ = &mut complete_rx, if recovered && !recovered_completed => {
                         recovered_completed = true;
                         socket.send(Message::Text(json!({
                             "method": "turn/completed", "params": {
@@ -86,14 +96,18 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                     continue;
                 };
                 methods.push(request.method.clone());
-                if connection == 1 && request.method == "initialize" {
-                    restore_rx.take().unwrap().await?;
+                if connection > 0
+                    && request.method == "initialize"
+                    && let Some(restore_rx) = restore_rx.take()
+                {
+                    restore_rx.await?;
                 }
-                // Keep failing past the original five-attempt limit.
-                if connection == 1 && request.method == "thread/resume" {
+                // Each retry opens a new transport. Fail through the original five-attempt limit.
+                let resuming = connection > 0 && request.method == "thread/resume";
+                if resuming {
                     recovery_resumes += 1;
                 }
-                if connection == 1 && recovery_resumes <= 5 && request.method == "thread/resume" {
+                if resuming && recovery_resumes <= FAILING_RESUMES {
                     socket
                         .send(Message::Text(
                             json!({"id": request.id, "error": {
@@ -105,10 +119,10 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                             .into(),
                         ))
                         .await?;
-                    continue;
+                    break;
                 }
                 let result = match request.method.as_str() {
-                    "initialize" => json!({"userAgent": "reconnect-pty"}),
+                    "initialize" => initialize.clone(),
                     // An older daemon can omit the client's default-disabled features.
                     "experimentalFeature/list" => {
                         json!({"data": (["api_key_model_discovery", "code_mode_host", "auth_elicitation"].map(|name| json!({
@@ -172,7 +186,8 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                             ]),
                             json!(["on-request", {"type": "readOnly", "networkAccess": false}, null])
                         );
-                        json!({"turn": {"id": "fresh", "items": [], "status": "inProgress", "error": null}})
+                        let turn_id = if connection == 0 { "running" } else { "fresh" };
+                        json!({"turn": {"id": turn_id, "items": [], "status": "inProgress", "error": null}})
                     }
                     "thread/read" => json!({"thread": thread}),
                     "thread/goal/get" => json!({"goal": null}),
@@ -197,7 +212,7 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                             .into(),
                     ))
                     .await?;
-                if request.method == "turn/start" && connection == 1 {
+                if request.method == "turn/start" && recovered {
                     submitted_tx.take().unwrap().send(()).unwrap();
                 }
                 if connection == 0 && request.method == "turn/start" {
@@ -205,7 +220,7 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                         .send(Message::Text(
                             json!({
                                 "method": "item/agentMessage/delta", "params": {
-                                    "threadId": id, "turnId": "fresh", "itemId": "initial-item",
+                                    "threadId": id, "turnId": "running", "itemId": "initial-item",
                                     "delta": "initial-notification-before-reconnect\n"
                                 }
                             })
@@ -217,7 +232,7 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                         .send(Message::Text(
                             json!({
                                 "method": "item/completed", "params": {
-                                    "threadId": id, "turnId": "fresh", "completedAtMs": 0,
+                                    "threadId": id, "turnId": "running", "completedAtMs": 0,
                                     "item": {"type": "agentMessage", "id": "initial-item",
                                         "text": "initial-notification-before-reconnect\n"}
                                 }
@@ -227,7 +242,8 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                         ))
                         .await?;
                 }
-                if connection == 1 && request.method == "thread/resume" {
+                if resuming {
+                    recovered = true;
                     // Keep the recovered turn running: its output must appear without waiting
                     // for turn/completed or rebuilding the transcript.
                     socket
@@ -264,12 +280,17 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
     let mut terminal = PtyCodex::start(
         &workspace_path,
         codex_home,
-        &["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+        &[
+            "--sandbox",
+            "read-only",
+            "--ask-for-approval",
+            "on-request",
+            "--prompt",
+            "begin",
+        ],
     )?;
+    // Bare startup opens the command center; the explicit prompt creates the initial task.
     terminal.wait_for_startup()?;
-    terminal.write_input(b"begin")?;
-    terminal.wait_for_screen("begin")?;
-    terminal.write_input(b"\r")?;
     let mut disconnect_tx = Some(disconnect_tx);
     let mut restore_tx = Some(restore_tx);
     for expected in [
@@ -279,15 +300,9 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
         "preserved-draft!",
         "fresh-notification-after-reconnect",
     ] {
-        let deadline = Instant::now() + Duration::from_secs(/*secs*/ 60);
-        while !terminal.screen_contains(expected) && Instant::now() < deadline {
-            terminal.read_output(Duration::from_millis(/*millis*/ 20))?;
-        }
-        ensure!(
-            terminal.screen_contains(expected),
-            "missing {expected}; screen:\n{}",
-            terminal.screen_contents()
-        );
+        terminal
+            .wait_for_screen(expected)
+            .with_context(|| format!("waiting for reconnect step {expected}"))?;
         match expected {
             "initial-notification-before-reconnect" => terminal.write_input(b"preserved-draft")?,
             "preserved-draft" => {
@@ -336,7 +351,7 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
             .iter()
             .filter(|method| *method == "thread/resume")
             .count(),
-        6 // Five failed resumes, then recovery on the same connection.
+        6 // Five failed resumes on discarded transports, then recovery.
     );
     assert_eq!(
         methods

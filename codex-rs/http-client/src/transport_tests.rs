@@ -126,3 +126,31 @@ impl Write for TestLogWriter {
         Ok(())
     }
 }
+
+#[test]
+fn omitted_body_stays_out_of_logs_after_compression() -> Result<(), Box<dyn std::error::Error>> {
+    let mut body = crate::EncodedJsonBody::encode(&json!({"secret": "body-marker"}))?;
+    body.omit_from_logs();
+    for compression in [
+        crate::RequestCompression::None,
+        crate::RequestCompression::Zstd,
+    ] {
+        let mut req =
+            Request::new(Method::POST, "https://example.com".into()).with_compression(compression);
+        req.body = Some(RequestBody::EncodedJson(body.clone()));
+        let prepared = req.clone().into_prepared()?;
+        for req in [&req, &prepared] {
+            pretty_assertions::assert_eq!(request_body_for_trace(req), "<redacted>");
+            assert!(!format!("{req:?}").contains("body-marker"));
+        }
+        let wire = prepared.prepare_body_for_send()?;
+        assert!(!format!("{wire:?}").contains("body-marker"));
+        let bytes = wire.body.as_deref().expect("wire body");
+        let json = match compression {
+            crate::RequestCompression::None => bytes.to_vec(),
+            crate::RequestCompression::Zstd => zstd::stream::decode_all(bytes)?,
+        };
+        pretty_assertions::assert_eq!(json.as_slice(), body.as_bytes());
+    }
+    Ok(())
+}

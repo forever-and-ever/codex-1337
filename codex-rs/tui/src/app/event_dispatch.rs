@@ -472,9 +472,9 @@ impl App {
                 }
                 tui.frame_requester().schedule_frame();
             }
-            AppEvent::CopySelection { text, label, format } => {
+            AppEvent::CopySelection { text, label, format, feedback } => {
                 let result = tui.clipboard.copy(text, format, tui.frame_requester());
-                self.chat_widget.show_copy_result(&label, result);
+                self.chat_widget.report_copy_result(&label, &result, feedback);
             }
             AppEvent::ClearUi { name } => {
                 if self.reject_pending_permission_root_switch() {
@@ -573,6 +573,13 @@ impl App {
                         history_mode: None,
                     };
                     return self.resume_target_session(tui, app_server, target).await;
+                }
+            }
+            AppEvent::RequestSideArchive(target) => {
+                if self.current_displayed_thread_id() == Some(target) {
+                    super::sidebar_close::request(
+                        self, tui, app_server, target, super::sidebar_close::Action::Archive,
+                    ).await?;
                 }
             }
             AppEvent::ArchiveCurrentThread => {
@@ -770,6 +777,7 @@ impl App {
             }
             AppEvent::PreparedStream(prepared) => self.handle_prepared_stream(tui, &prepared)?,
             AppEvent::ConsolidateAgentMessage {
+                emitted_cells,
                 interrupted_item,
                 source,
                 item_id,
@@ -785,30 +793,15 @@ impl App {
                 self.handle_consolidate_agent_message(
                     tui,
                     cell,
+                    emitted_cells,
                     scrollback_reflow,
                     deferred_history_cell,
                 )?;
                 self.chat_widget.note_stream_consolidation_completed();
                 self.insert_pending_usage_output_after_stream_shutdown(tui);
             }
-            AppEvent::CorrectFlushedAgentMessage { item, cell } => {
-                let belongs_to_item = |cell: &Arc<dyn HistoryCell>| {
-                    cell.as_any().downcast_ref::<history_cell::AgentMarkdownCell>().is_some_and(|cell| cell.interrupted_item.as_ref() == Some(&item))
-                };
-                if let Some(index) = self.transcript_cells.iter().position(belongs_to_item) {
-                    // Keep the reply where it first appeared, with intervening tools in order.
-                    if self.transcript_cells.extract_if(index + 1.., |cell| belongs_to_item(cell)).count() > 0 {
-                        self.native_history.retain(&self.transcript_cells);
-                        self.transcript_view.restart_search();
-                        self.transcript_view.history_loaded(&self.transcript_cells, 0..0);
-                        if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
-                            overlay.replace_cells(self.transcript_cells.clone());
-                        }
-                    }
-                    self.replace_agent_message(tui, index..index + 1, cell, crate::app_event::ConsolidationScrollbackReflow::Required)?;
-                } else {
-                    self.insert_history_cell(tui, Box::new(cell));
-                }
+            AppEvent::CorrectFlushedAgentMessage { item, cell, preserve_scrollback } => {
+                self.correct_flushed_agent_message(tui, &item, cell, preserve_scrollback)?;
             }
             AppEvent::ConsolidateProposedPlan(source) => {
                 let end = self.transcript_cells.len();
@@ -834,7 +827,7 @@ impl App {
                         tui.frame_requester().schedule_frame();
                     }
 
-                    self.finish_required_stream_reflow(tui)?;
+                    self.finish_required_stream_reflow(tui);
                 } else {
                     let deferred = tui.is_owned_screen() || self.native_history.insert(&consolidated);
                     self.transcript_cells.push(consolidated.clone());
@@ -1161,8 +1154,6 @@ impl App {
                 if &cwd != self.chat_widget.session_cwd() {
                     return Ok(AppRunControl::Continue);
                 }
-                // Clear the in-progress state in the bottom pane
-                self.chat_widget.on_diff_complete();
                 // Enter alternate screen using TUI helper and build pager lines
                 let _ = tui.enter_alt_screen();
                 let pager_lines: Vec<ratatui::text::Line<'static>> = if text.trim().is_empty() {
@@ -1661,7 +1652,7 @@ impl App {
             AppEvent::ClaudeLoginCancelFailed { error } => self.chat_widget.add_error_message(error),
             AppEvent::AccountPickerLoaded { thread_id, serial, result } => self.apply_account_picker(thread_id, serial, result),
             AppEvent::AccountSelectionFinished { thread_id, result } => self.finish_account_selection(app_server, thread_id, result),
-            AppEvent::Usage { args } => self.read_displayed_account(app_server, Some(args)),
+            AppEvent::Usage { args } => self.read_usage_account(app_server, args),
             AppEvent::RefreshConversationAccount { thread_id } => self.refresh_conversation_account(app_server, thread_id),
             AppEvent::ConversationAccountLoaded { thread_id, serial, result } => self.apply_conversation_account(app_server, thread_id, serial, result),
             AppEvent::ApplyBackendBannerFallback { thread_id } => {
@@ -1987,7 +1978,7 @@ impl App {
                 request_id,
                 result,
             } => {
-                self.finish_thread_usage_refresh(tui, thread_id, request_id, result)?;
+                self.chat_widget.finish_thread_usage_refresh(thread_id, request_id, result);
             }
             AppEvent::AgentsOverviewUsageLoaded { thread_id, request_id, result } => {
                 self.finish_agents_overview_usage(thread_id, request_id, result);
@@ -2201,6 +2192,9 @@ impl App {
             AppEvent::CancelModelRequest { request_id } => {
                 self.chat_widget.cancel_model_request(request_id);
             }
+            AppEvent::SyncModelCatalog => {
+                self.model_catalog = self.chat_widget.model_catalog();
+            }
             AppEvent::FetchModels { request_id } => {
                 // Resume refreshes the catalog after it loads the conversation's account.
                 if self.chat_widget.account_ready_reason().is_none()
@@ -2236,7 +2230,11 @@ impl App {
                 let catalog = self.chat_widget.model_catalog();
                 if !Arc::ptr_eq(&self.model_catalog, &catalog) {
                     self.model_catalog = catalog;
-                    app_server.set_available_models(self.model_catalog.try_list_models()?);
+                    // A resumed chat's provider owns its picker, not the defaults
+                    // used to launch threads under the backend's configured provider.
+                    if self.model_catalog.is_default_provider() {
+                        app_server.set_available_models(self.model_catalog.try_list_models()?);
+                    }
                     self.sync_active_thread_service_tier_to_cached_session().await;
                 }
             }
@@ -3341,6 +3339,14 @@ impl App {
             }
             AppEvent::SaveConfigPreference(preference) => {
                 self.save_config_preference(tui, preference).await;
+            }
+            AppEvent::SaveReasoningSummary { backend, summary } => {
+                if backend == app_server.backend_id() {
+                    self.update_reasoning_summary(app_server, Some(summary));
+                }
+            }
+            AppEvent::RefreshConfigReasoningSummary => {
+                self.update_reasoning_summary(app_server, /*requested*/ None);
             }
             AppEvent::PersistAgentsOverviewGrouping(grouping) => {
                 self.persist_agents_overview_grouping(grouping).await;

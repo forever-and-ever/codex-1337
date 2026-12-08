@@ -365,6 +365,7 @@ pub(crate) struct AppServerBootstrap {
     /// Saved threads can defer model discovery until their pinned provider is loaded.
     pub(crate) default_model: Option<String>,
     pub(crate) available_models: Vec<ModelPreset>,
+    pub(crate) catalog_provider: Option<String>,
     pub(crate) collaboration_modes: Vec<codex_protocol::config_types::CollaborationModeMask>,
     pub(crate) allowed_approval_policies: Option<Vec<AskForApproval>>,
 }
@@ -404,7 +405,7 @@ pub(crate) struct AppServerSession {
     pub(crate) thread_settings_update_supported: bool,
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
-    prefetched_model_list: Option<RemoteHandle<Result<Vec<ModelPreset>>>>,
+    prefetched_model_list: Option<RemoteHandle<Result<models::StartupModelList>>>,
     daybreak_api_key_compat: Arc<tokio::sync::Semaphore>,
     managed_new_thread_defaults: Option<NewThreadModelDefaults>,
 }
@@ -701,12 +702,12 @@ impl AppServerSession {
         model_provider: Option<String>,
         thread_id: Option<ThreadId>,
         discover: bool,
-    ) -> impl Future<Output = Result<Vec<ModelPreset>>> + use<> {
+    ) -> impl Future<Output = Result<models::StartupModelList>> + use<> {
         let handle = self.request_handle();
         let request_id = self.next_request_id();
         async move {
             if !discover {
-                return Ok(Vec::new());
+                return Ok(models::StartupModelList::default());
             }
             models::list(handle, request_id, model_provider, thread_id)
                 .await
@@ -810,7 +811,14 @@ impl AppServerSession {
             )),
         };
         let requirements_request_id = self.next_request_id();
-        let (mut available_models, requirements, collaboration_modes) = tokio::try_join!(
+        let (
+            models::StartupModelList {
+                models: mut available_models,
+                provider: catalog_provider,
+            },
+            requirements,
+            collaboration_modes,
+        ) = tokio::try_join!(
             models,
             async {
                 match self
@@ -892,6 +900,7 @@ impl AppServerSession {
             account,
             default_model,
             available_models,
+            catalog_provider,
             collaboration_modes,
             allowed_approval_policies,
         })
@@ -1041,8 +1050,9 @@ impl AppServerSession {
         let local_settings = LocalSettings::from(config);
         let mut session_config = config.clone();
         match service_tier_resolution::service_tier_update_for_core(
-            config,
-            &local_settings.notices,
+            config.service_tier.as_deref(),
+            local_settings.notices.fast_default_opt_out,
+            &config.features,
             model,
             &self.available_models,
         ) {
@@ -1356,6 +1366,18 @@ pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
     }
 }
 
+pub(crate) fn reasoning_summary_from_config(
+    config: &Config,
+) -> Option<codex_protocol::config_types::ReasoningSummary> {
+    config.model_reasoning_summary.or_else(|| {
+        config
+            .model_providers
+            .get(&config.model_provider_id)
+            .is_some_and(codex_model_provider_info::ModelProviderInfo::is_openai)
+            .then_some(codex_protocol::config_types::ReasoningSummary::Auto)
+    })
+}
+
 fn approvals_reviewer_override_from_config(
     config: &Config,
 ) -> Option<codex_app_server_protocol::ApprovalsReviewer> {
@@ -1412,7 +1434,7 @@ fn config_request_overrides_from_config(
     let origins = config.config_layer_stack.origins();
     let effective = config.config_layer_stack.effective_config();
     web_search::apply_launch_override(
-        config,
+        &config.features,
         thread_params_mode,
         &effective,
         &origins,
@@ -1899,6 +1921,7 @@ async fn thread_session_state_from_thread_start_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -1940,6 +1963,7 @@ async fn thread_session_state_from_thread_resume_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -1980,6 +2004,7 @@ async fn thread_session_state_from_thread_fork_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -2047,6 +2072,7 @@ async fn thread_session_state_from_thread_response(
     approval_policy: AskForApproval,
     approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer,
     permission_profile: PermissionProfile,
+    sandbox: Option<&codex_app_server_protocol::SandboxPolicy>,
     active_permission_profile: Option<ActivePermissionProfile>,
     cwd: PathUri,
     runtime_workspace_roots: Vec<LegacyAppPathString>,
@@ -2067,7 +2093,26 @@ async fn thread_session_state_from_thread_response(
         &local_settings.history,
     );
     let (log_id, entry_count) = codex_message_history::history_metadata(&history_config).await;
+    let runtime_workspace_roots = runtime_workspace_roots
+        .iter()
+        .map(|root| decode_thread_cwd(root, cwd_convention))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    // Use the server's enforcement projection even if embedded local config is more specific.
+    let confirmed_permissions = sandbox
+        .and_then(|sandbox| sandbox.permission_profile_for_cwd(&cwd).ok())
+        .map(|profile| {
+            Arc::new(crate::session_state::ConfirmedPermissions {
+                profile,
+                active: active_permission_profile.clone(),
+                policy: approval_policy,
+                reviewer: approvals_reviewer,
+                cwd: cwd.clone(),
+                roots: runtime_workspace_roots.clone(),
+            })
+        });
     Ok(ThreadSessionState {
+        confirmed_permissions,
         openrouter_transport,
         read_only_history: false,
         thread_settings_confirmed: true,
@@ -2089,11 +2134,7 @@ async fn thread_session_state_from_thread_response(
         permission_profile,
         active_permission_profile,
         cwd,
-        runtime_workspace_roots: runtime_workspace_roots
-            .iter()
-            .map(|root| decode_thread_cwd(root, cwd_convention))
-            .collect::<Result<_, _>>()
-            .map_err(|err| err.to_string())?,
+        runtime_workspace_roots,
         instruction_source_paths,
         reasoning_effort,
         collaboration_mode: None,
@@ -4087,6 +4128,7 @@ mod tests {
             AskForApproval::Never,
             codex_protocol::config_types::ApprovalsReviewer::User,
             PermissionProfile::read_only(),
+            /*sandbox*/ None,
             /*active_permission_profile*/ None,
             test_path_buf("/tmp/project").abs().into(),
             Vec::new(),
@@ -4125,6 +4167,7 @@ mod tests {
             AskForApproval::Never,
             codex_protocol::config_types::ApprovalsReviewer::User,
             PermissionProfile::read_only(),
+            /*sandbox*/ None,
             /*active_permission_profile*/ None,
             test_path_buf("/tmp/project").abs().into(),
             Vec::new(),

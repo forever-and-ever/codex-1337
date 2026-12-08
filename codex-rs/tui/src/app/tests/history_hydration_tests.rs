@@ -93,7 +93,6 @@ async fn history_fixture(
                 message: "oldest zero-item failure".to_string(),
                 codex_error_info: None,
                 misalignment: None,
-                rejected_audio_file_ids: Vec::new(),
             }),
             started_at: None,
             completed_at: (failed_turn == Some(index)).then_some(1_767_312_000),
@@ -398,7 +397,7 @@ async fn history_hydration_archived_retry_uses_first_attempt_runtime_settings() 
                 /*failed_thread_name*/ None,
             )
             .await?;
-            let initial = match action {
+            let initial = match action.clone() {
                 SessionStartAction::Resume(settings, _) => {
                     server
                         .resume_thread(
@@ -429,7 +428,7 @@ async fn history_hydration_archived_retry_uses_first_attempt_runtime_settings() 
                     local_settings: &app.local_settings,
                 },
                 &target,
-                action,
+                action.clone(),
                 initial,
                 async || Ok(crate::unarchive_prompt::UnarchiveChoice::Unarchive),
             )

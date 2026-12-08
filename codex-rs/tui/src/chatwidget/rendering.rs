@@ -196,7 +196,14 @@ impl BlockedThreadNotice<'_> {
 
 impl ChatWidget {
     pub(crate) fn as_renderable(&self) -> RenderableItem<'_> {
-        let backdrop = self.as_backdrop_renderable();
+        self.as_renderable_with_options(crate::bottom_pane::ComposerRenderOptions::default())
+    }
+
+    pub(crate) fn as_renderable_with_options<'a>(
+        &'a self,
+        options: crate::bottom_pane::ComposerRenderOptions<'a>,
+    ) -> RenderableItem<'a> {
+        let backdrop = self.as_backdrop_renderable(options);
         match self.centered_dialog() {
             Some(dialog) => RenderableItem::Owned(Box::new(crate::bottom_pane::DialogOverlay {
                 backdrop,
@@ -210,7 +217,10 @@ impl ChatWidget {
         self.bottom_pane.centered_dialog()
     }
 
-    fn as_backdrop_renderable(&self) -> RenderableItem<'_> {
+    fn as_backdrop_renderable<'a>(
+        &'a self,
+        options: crate::bottom_pane::ComposerRenderOptions<'a>,
+    ) -> RenderableItem<'a> {
         if self
             .bottom_pane
             .selected_index_for_active_view(crate::app::AGENTS_OVERVIEW_VIEW_ID)
@@ -221,12 +231,12 @@ impl ChatWidget {
                     .selected_index_for_present_view(crate::app::AGENTS_OVERVIEW_VIEW_ID)
                     .is_some())
         {
-            return self
-                .bottom_pane_renderable(crate::bottom_pane::ComposerRenderOptions::default());
+            return self.bottom_pane_renderable(options);
         }
 
         let active_cell_renderable = match &self.transcript.active_cell {
             Some(cell) => RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
+                bidi_layout: self.bidi_layout,
                 child: cell.as_ref(),
                 // The initial header becomes the first history cell, which has no leading separator.
                 top: if cell.as_any().is::<history_cell::SessionHeaderHistoryCell>() {
@@ -260,6 +270,7 @@ impl ChatWidget {
             flex.push(
                 /*flex*/ 1,
                 RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
+                    bidi_layout: self.bidi_layout,
                     child: cell.as_ref(),
                     top: 1,
                     persistent_layout: None,
@@ -271,6 +282,7 @@ impl ChatWidget {
             flex.push(
                 /*flex*/ 1,
                 RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
+                    bidi_layout: self.bidi_layout,
                     child: cell,
                     top: 1,
                     persistent_layout: None,
@@ -279,10 +291,9 @@ impl ChatWidget {
         }
         flex.push(
             /*flex*/ 0,
-            self.bottom_pane_renderable(crate::bottom_pane::ComposerRenderOptions::default())
-                .inset(Insets::tlbr(
-                    /*top*/ 1, /*left*/ 0, /*bottom*/ 0, /*right*/ 0,
-                )),
+            self.bottom_pane_renderable(options).inset(Insets::tlbr(
+                /*top*/ 1, /*left*/ 0, /*bottom*/ 0, /*right*/ 0,
+            )),
         );
         RenderableItem::Owned(Box::new(flex))
     }
@@ -309,6 +320,14 @@ impl ChatWidget {
         } else {
             options.rendered_selection = Some(&self.rendered_selection);
             options.warning_count = self.warning_display_state.count;
+            if self.turn_lifecycle.agent_turn_running
+                && !self.input_queue_frontend.suppress_queue_autosend
+                && self.bottom_pane.status_widget().is_none()
+                && self.input_queue.pending_steer.is_none()
+                && (self.stream_controller.is_some() || self.plan_stream_controller.is_some())
+            {
+                options.stream_interrupt_key = self.bottom_pane.interrupt_key_hint();
+            }
             options.separate_status_line = options.command_popup_placement
                 != crate::bottom_pane::CommandPopupPlacement::AboveComposer;
             options.prompt_cache = self.prompt_cache;
@@ -323,7 +342,10 @@ impl ChatWidget {
                                 .current_goal_status
                                 .as_ref()
                                 .map(|status| status.goal.objective.as_str()),
-                            reasoning: self.reasoning_header.as_deref(),
+                            reasoning: self
+                                .reasoning_header
+                                .as_ref()
+                                .map(|header| header.text.as_str()),
                         })),
                         RenderableItem::Owned(Box::new(crate::subagent_roster::RosterView {
                             roster: self.subagent_roster.clone(),
@@ -362,6 +384,15 @@ impl ChatWidget {
                 footer,
                 ..Default::default()
             })
+    }
+
+    /// Body width for history cells without the surrounding transcript gutter.
+    pub(crate) fn history_wrap_width(&self, width: u16) -> u16 {
+        if self.local_settings.transcript_mode.is_owned() {
+            crate::transcript_geometry::content_width(width, self.history_render_mode())
+        } else {
+            width.max(1)
+        }
     }
 
     /// Returns compact live-history lines using the current rich or raw presentation.
@@ -423,6 +454,7 @@ impl ChatWidget {
 }
 
 struct TranscriptAreaRenderable<'a> {
+    bidi_layout: bool,
     child: &'a dyn HistoryCell,
     top: u16,
     persistent_layout: Option<PersistentActiveCellLayout<'a>>,
@@ -438,7 +470,10 @@ struct PersistentActiveCellLayout<'a> {
 impl Renderable for TranscriptAreaRenderable<'_> {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let area = self.child_area(area);
-        let lines = self.child.display_hyperlink_lines(area.width);
+        let mut lines = self.child.display_hyperlink_lines(area.width);
+        if self.bidi_layout {
+            crate::terminal_hyperlinks::bidi::paint_rows(&mut lines, usize::from(area.width));
+        }
         let paragraph = HyperlinkParagraph::new(&lines, Style::default());
         let y = if area.height == 0 {
             0

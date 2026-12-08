@@ -30,17 +30,19 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
     [02] <PERMISSIONS_INSTRUCTIONS>
     [03] <COLLABORATION_MODE>
 03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
     <MULTI_AGENT_MODE>
-04:message/user:
-    <ENVIRONMENT_CONTEXT>
 05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
     Remember PRIOR_CONTEXT_5241.
-06:configuration_update:reasoning={"effort":"low"}
+07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-07:message/user:
+08:message/user:
     Remember TRANSFERRED_CONTEXT_7391 and ask the host to start a worker.
 
-## Window 2 (after request 2: input diverged at item 04)
+## Window 2 (after request 2: input diverged at item 05)
 -- request 3 (turn) --
 00:additional_tools/developer (1; hash=5febdd8a8693c9a2):
         - namespace/functions; hash=30057b5b4f6bf3d8
@@ -66,10 +68,12 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
     [02] <PERMISSIONS_INSTRUCTIONS>
     [03] <COLLABORATION_MODE>
 03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
     <MULTI_AGENT_MODE>
-04:message/user[2]:
+05:message/user[2]:
     [01] <AGENTS_MD>
     [02] <ENVIRONMENT_CONTEXT>
-05:message/user:
+06:message/user:
     Report TRANSFERRED_TASK_8812 and the remembered context.
-06:configuration_update:reasoning={"effort":"low"}
+07:configuration_update:reasoning={"effort":"low"}

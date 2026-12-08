@@ -5,6 +5,7 @@ use super::focus_palette::socket_home;
 use super::focus_palette::write_test_config;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_app_server_protocol::InitializeResponse;
 use codex_app_server_protocol::JSONRPCMessage;
 use futures::SinkExt;
 use futures::StreamExt;
@@ -13,6 +14,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+use std::time::Instant;
 use tokio::net::UnixListener;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -39,6 +41,13 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             config_path,
             format!("{config}\n[tui]\nresume_cwd = \"current\"\n"),
         )?;
+        let initialize = serde_json::to_value(InitializeResponse {
+            user_agent: format!("trust-pty/{}", env!("CARGO_PKG_VERSION")),
+            codex_home: codex_home.path().try_into()?,
+            platform_family: std::env::consts::FAMILY.into(),
+            platform_os: std::env::consts::OS.into(),
+            thread_coordination: None,
+        })?;
         let socket = codex_app_server_client::app_server_control_socket_path(codex_home.path())?;
         std::fs::create_dir_all(socket.parent().unwrap())?;
         let listener = UnixListener::bind(socket.as_path())?;
@@ -57,6 +66,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                 let cwd = cwd.clone();
                 let methods = Arc::clone(&requests);
                 let phase = Arc::clone(&server_phase);
+                let initialize = initialize.clone();
                 clients.spawn(async move {
                     let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
                         return Ok::<_, anyhow::Error>(());
@@ -83,7 +93,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                         };
                         methods.lock().unwrap().push(request.method.clone());
                         let result = match request.method.as_str() {
-                            "initialize" => json!({"userAgent": "trust-pty"}),
+                            "initialize" => initialize.clone(),
                             "fs/getMetadata" => json!({
                                 "isDirectory": true, "isFile": false, "isSymlink": false,
                                 "createdAtMs": 0, "modifiedAtMs": 0
@@ -183,6 +193,11 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         } else {
             "Trust and continue"
         };
+        let trust_pair = [
+            "state=blocked:app=codex:kind=permission:id=startup/trust",
+            "state=clear:id=startup/trust",
+        ];
+        let mut consent_count = 0;
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
             ("Launch-folder task", b"\x0e"),
@@ -236,7 +251,16 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                 );
             }
             if is_consent {
+                consent_count += 1;
                 terminal.wait_for_screen("Back to Agent Command Center")?;
+            }
+            if is_consent && consent_count == 1 {
+                // The host must see the first pending decision before we answer it.
+                let deadline = Instant::now() + Duration::from_secs(/*secs*/ 5);
+                while !String::from_utf8_lossy(&terminal.output).contains(trust_pair[0]) {
+                    anyhow::ensure!(Instant::now() < deadline, "missing trust status");
+                    terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+                }
             }
             // Confirmations must be fresh input after the protected-screen transition.
             tokio::time::sleep(Duration::from_millis(/*millis*/ 200)).await;
@@ -263,6 +287,27 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             terminal.write_input(b"3")?;
         }
         terminal.wait_for_screen("Consent accepted")?;
+        let output = String::from_utf8_lossy(&terminal.output);
+        let records: Vec<_> = output
+            .split("\x1b]7501;")
+            .skip(1)
+            .filter_map(|s| s.split_once("\x1b\\"))
+            .map(|(record, _)| record)
+            .filter(|record| record.contains(":id=startup/"))
+            .collect();
+        // Each consent step contributes one blocked/clear pair, followed by optional hook review.
+        let (trust, hooks) = records
+            .split_at_checked(2 * consent_count)
+            .expect("missing folder consent reports");
+        assert_eq!(trust, trust_pair.repeat(consent_count));
+        if trust_level.is_none() {
+            insta::assert_snapshot!(hooks.join("\n"), @r"
+            state=blocked:app=codex:kind=permission:id=startup/hooks
+            state=clear:id=startup/hooks
+            ");
+        } else {
+            assert!(hooks.is_empty());
+        }
         drop(terminal);
         server.abort();
         let methods = methods.lock().unwrap();

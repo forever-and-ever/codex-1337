@@ -145,7 +145,7 @@ async fn next_turn_started(
     }
 }
 
-pub(super) async fn wait_for_turn_completed(
+pub(in crate::app) async fn wait_for_turn_completed(
     app: &mut App,
     app_server: &mut AppServerSession,
     thread_id: ThreadId,
@@ -917,6 +917,8 @@ goals = true
                 .cloned()
                 .map(Into::into)
                 .collect(),
+            // This scenario switches the thread to OpenAI before retrying.
+            Some("openai".to_string()),
         ));
     }
     app.config.model_catalog = Some(model_catalog);

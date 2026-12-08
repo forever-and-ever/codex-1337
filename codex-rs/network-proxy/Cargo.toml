@@ -15,6 +15,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+codex-network-policy-types = { workspace = true }
 anyhow = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-home-dir = { workspace = true }

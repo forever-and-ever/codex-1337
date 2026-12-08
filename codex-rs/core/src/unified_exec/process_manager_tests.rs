@@ -353,7 +353,7 @@ fn initial_exec_yield_time_has_no_platform_floor() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn output_collection_stays_bounded_across_repeated_drains() {
     enum End {
         Exit,
@@ -485,7 +485,7 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
 
 #[tokio::test]
 async fn network_denial_fallback_message_names_sandbox_network_proxy() {
-    let message = network_denial_message_for_session(/*session*/ None, /*deferred*/ None).await;
+    let message = network_denial_message(/*deferred*/ None);
 
     assert_eq!(
         message,
@@ -641,26 +641,22 @@ fn pruning_protects_recent_processes_even_if_exited() {
 #[tokio::test]
 async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
     let (_, turn) = crate::session::tests::make_session_and_context().await;
-    let exited_process = Arc::new(
-        crate::unified_exec::process_tests::remote_process(
-            codex_exec_server::WriteStatus::Accepted,
-            /*terminate_error*/ None,
-            codex_sandboxing::SandboxType::None,
-        )
-        .await,
-    );
+    let exited_process = crate::unified_exec::process_tests::remote_process(
+        codex_exec_server::WriteStatus::Accepted,
+        /*terminate_error*/ None,
+        codex_sandboxing::SandboxType::None,
+    )
+    .await;
     exited_process
         .terminate_confirmed()
         .await
         .expect("exited process should terminate");
-    let live_process = Arc::new(
-        crate::unified_exec::process_tests::remote_process(
-            codex_exec_server::WriteStatus::Accepted,
-            /*terminate_error*/ None,
-            codex_sandboxing::SandboxType::None,
-        )
-        .await,
-    );
+    let live_process = crate::unified_exec::process_tests::remote_process(
+        codex_exec_server::WriteStatus::Accepted,
+        /*terminate_error*/ None,
+        codex_sandboxing::SandboxType::None,
+    )
+    .await;
     let _interaction_guard = exited_process.interaction_lock().lock_owned().await;
     let now = Instant::now();
     let cwd = PathUri::parse("file:///tmp").expect("test cwd should be valid");
@@ -724,14 +720,12 @@ async fn armed_terminal_watch_exempts_its_session_from_pruning() {
     let (_, turn) = crate::session::tests::make_session_and_context().await;
     let cwd = PathUri::parse("file:///tmp").expect("test cwd should be valid");
     let process = || async {
-        Arc::new(
-            crate::unified_exec::process_tests::remote_process(
-                codex_exec_server::WriteStatus::Accepted,
-                /*terminate_error*/ None,
-                codex_sandboxing::SandboxType::None,
-            )
-            .await,
+        crate::unified_exec::process_tests::remote_process(
+            codex_exec_server::WriteStatus::Accepted,
+            /*terminate_error*/ None,
+            codex_sandboxing::SandboxType::None,
         )
+        .await
     };
     let entry = |process_id: i32,
                  process: &Arc<crate::unified_exec::process::UnifiedExecProcess>,

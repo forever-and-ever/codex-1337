@@ -52,10 +52,7 @@ impl ToolExecutor<ToolInvocation> for CodeModeWaitHandler {
         self.spec.clone()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 
@@ -130,12 +127,12 @@ impl CodeModeWaitHandler {
                     .code_mode_service
                     .transcript_scope(&cell_id);
                 if let Some(scope) = &scope {
-                    scope.capture_alias(call_id.clone(), &exec.turn);
+                    scope.capture_alias(call_id.to_string(), &exec.turn);
                     scope
                         .record(
                             &exec.turn,
                             codex_protocol::code_mode::CodeModeEvent::WaitStarted {
-                                call_id: call_id.clone(),
+                                call_id: call_id.to_string(),
                                 target: None,
                             },
                         )
@@ -169,7 +166,7 @@ impl CodeModeWaitHandler {
                         .record(
                             &exec.turn,
                             codex_protocol::code_mode::CodeModeEvent::WaitCompleted {
-                                call_id: call_id.clone(),
+                                call_id: call_id.to_string(),
                                 target: None,
                             },
                         )

@@ -339,14 +339,15 @@ async fn terminated_cell_persists_failure_and_excludes_late_reply_from_context()
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .filter_map(|line| match line.item {
-            RolloutItem::EventMsg(event)
-                if matches!(event.native_event(), EventMsg::ItemCompleted(item) if item.item.id() == original) =>
-            {
-                let EventMsg::ItemCompleted(item) = event.native_event() else {
-                    unreachable!("completion selected above")
-                };
-                Some(item.clone())
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::CodeModeOwned(owned),
+                ..
+            } => match owned.payload().native_event() {
+                EventMsg::ItemCompleted(event) if event.item.id() == original => {
+                    Some(event.clone())
+                }
+                _ => None,
+            },
             _ => None,
         })
         .collect();

@@ -71,7 +71,7 @@ impl ChatWidget {
             ServerNotification::ItemStarted(event) => (&event.item.payload, true),
             ServerNotification::ItemCompleted(event) => (&event.item.payload, false),
             ServerNotification::CommandExecutionOutputDelta(delta) => {
-                self.track_unified_exec_output_chunk(&delta.item_id, delta.delta.as_bytes());
+                self.track_unified_exec_output_chunk(&delta.item_id, &delta.delta);
                 return;
             }
             ServerNotification::TerminalInteraction(interaction)
@@ -89,7 +89,7 @@ impl ChatWidget {
                     self.status_state.terminal_title_status_kind =
                         TerminalTitleStatusKind::WaitingForBackgroundTerminal;
                     self.set_status(
-                        "Waiting for background terminal".into(),
+                        "Waiting for background terminal".to_string(),
                         command,
                         StatusDetailsCapitalization::Preserve,
                         /*details_max_lines*/ 1,

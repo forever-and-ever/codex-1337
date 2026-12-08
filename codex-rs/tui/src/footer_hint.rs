@@ -1,9 +1,11 @@
 //! Packs footer hints into rows without separating a shortcut from its label.
-//! Shared tips style keyboard tokens separately from their labels; callers own clipping.
+//! Resolve focus before measuring. Only visible buttons get mouse targets.
 
 use crate::style::secondary_text_style;
 use ratatui::style::Styled;
+use ratatui::style::Stylize;
 use ratatui::text::Line;
+use std::borrow::Cow;
 
 /// Show the configured scroll keys for directions with rows beyond the viewport.
 pub(crate) fn scroll_keys(
@@ -28,37 +30,68 @@ pub(crate) fn shortcut(keys: &str, label: &str) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The same measured spans determine which hints fit and where each one can be clicked.
-pub(crate) struct HintLine {
-    pub(crate) line: Line<'static>,
-    pub(crate) items: Vec<std::ops::Range<u16>>,
+/// Omit unavailable actions entirely. An available button still works without a binding.
+pub(crate) enum Hint<A = ()> {
+    Key(String, Cow<'static, str>),
+    Button {
+        key: Option<String>,
+        label: &'static str,
+        action: A,
+    },
 }
 
-impl HintLine {
-    pub(crate) fn new(hints: impl IntoIterator<Item = Line<'static>>, width: u16) -> Self {
+impl Hint {
+    pub(crate) fn key(keys: impl Into<String>, label: impl Into<Cow<'static, str>>) -> Self {
+        Self::Key(keys.into(), label.into())
+    }
+}
+
+/// Paint only complete hints and expose click targets for the resulting visible buttons.
+pub(crate) fn render_row<A>(hints: impl IntoIterator<Item = Hint<A>>, width: u16) -> HintLine<A> {
+    HintLine::new(
+        hints.into_iter().map(|hint| match hint {
+            Hint::Key(keys, label) => (shortcut(&keys, &label), None),
+            Hint::Button { key, label, action } => {
+                let line = key.map_or_else(|| label.bold().into(), |key| shortcut(&key, label));
+                (line, Some(action))
+            }
+        }),
+        width,
+    )
+}
+
+pub(crate) struct HintLine<A> {
+    pub(crate) line: Line<'static>,
+    pub(crate) targets: Vec<(std::ops::Range<u16>, A)>,
+}
+
+impl<A> HintLine<A> {
+    fn new(hints: impl IntoIterator<Item = (Line<'static>, Option<A>)>, width: u16) -> Self {
         let mut hints = hints.into_iter().peekable();
         let mut line = Line::default();
-        let mut items = Vec::new();
+        let mut targets = Vec::new();
         let mut end = 0;
-        while let Some(hint) = hints.next() {
-            let start = end + if items.is_empty() { 0 } else { 3 };
+        while let Some((hint, action)) = hints.next() {
+            let start = end + if line.spans.is_empty() { 0 } else { 3 };
             let next = start + hint.width();
             let overflow_space = if hints.peek().is_some() { 2 } else { 0 };
             if next + overflow_space > usize::from(width) {
                 if width > 0 {
-                    let marker = if items.is_empty() { "…" } else { " …" };
+                    let marker = if line.spans.is_empty() { "…" } else { " …" };
                     line.push_span(marker.set_style(secondary_text_style()));
                 }
                 break;
             }
-            if !items.is_empty() {
+            if !line.spans.is_empty() {
                 line.push_span(" · ".set_style(secondary_text_style()));
             }
             line.extend(hint.spans);
-            items.push(start as u16..next as u16);
+            if let Some(action) = action {
+                targets.push((start as u16..next as u16, action));
+            }
             end = next;
         }
-        Self { line, items }
+        Self { line, targets }
     }
 }
 

@@ -113,7 +113,7 @@ async fn exec_command_with_tty(
             &request,
             /*tool_ctx*/ None,
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-            /*network_policy_decider*/ None,
+            codex_exec_server::ExecStartOptions::default(),
             tty,
             turn.initial_environments
                 .primary()
@@ -955,7 +955,7 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
                 &request,
                 /*tool_ctx*/ None,
                 codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-                /*network_policy_decider*/ None,
+                codex_exec_server::ExecStartOptions::default(),
                 tty,
                 &environment,
             )
@@ -1021,7 +1021,7 @@ async fn unified_exec_uses_remote_exec_server_when_configured() -> anyhow::Resul
             &request,
             /*tool_ctx*/ None,
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-            /*network_policy_decider*/ None,
+            codex_exec_server::ExecStartOptions::default(),
             /*tty*/ true,
             remote_test_env.environment(),
         )

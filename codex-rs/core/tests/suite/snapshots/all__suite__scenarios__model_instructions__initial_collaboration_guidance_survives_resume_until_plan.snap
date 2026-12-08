@@ -1,0 +1,45 @@
+---
+source: core/tests/suite/scenarios_model_instructions.rs
+expression: "context_snapshot::format_request_history_snapshot(\"A catalog supplies initial guidance. After a restart, the client selects Default, enters Plan, and returns to Default.\",\n&mock.requests(), &ContextSnapshotOptions::default(),)"
+---
+Scenario: A catalog supplies initial guidance. After a restart, the client selects Default, enters Plan, and returns to Default.
+
+## Window 1
+-- request 1 (turn) --
+00:message/developer:
+    Help with the migration.
+01:message/developer:
+    <collaboration_mode>Work directly on the user's request.</collaboration_mode>
+02:message/user:
+    Inspect the migration.
+-- request 2 (turn) --
+03:message/user:
+    Check the rollback path too.
+-- request 3 (turn) --
+04:message/developer:
+    <instruction_diff>
+    Apply this update to the previously supplied collaboration_mode instructions; unchanged instructions remain in force.
+    --- collaboration_mode/cc3ddf84e28af700938244f1cc1fdadd61d73c55
+    +++ collaboration_mode/f01aecbb40cb9d647c7e252db4e3927ec1dc42da
+    @@ -1 +1 @@
+    -<collaboration_mode>Work directly on the user's request.</collaboration_mode>
+    \\ No newline at end of file
+    +<collaboration_mode>Prepare a plan before editing.</collaboration_mode>
+    \\ No newline at end of file
+    </instruction_diff>
+05:message/user:
+    Plan the migration.
+-- request 4 (turn) --
+06:message/developer:
+    <instruction_diff>
+    Apply this update to the previously supplied collaboration_mode instructions; unchanged instructions remain in force.
+    --- collaboration_mode/f01aecbb40cb9d647c7e252db4e3927ec1dc42da
+    +++ collaboration_mode/6e0ed65d4591fd9487288f9253f5c9825035f194
+    @@ -1 +1 @@
+    -<collaboration_mode>Prepare a plan before editing.</collaboration_mode>
+    \\ No newline at end of file
+    +<collaboration_mode>Resume implementation.</collaboration_mode>
+    \\ No newline at end of file
+    </instruction_diff>
+07:message/user:
+    Implement the plan.

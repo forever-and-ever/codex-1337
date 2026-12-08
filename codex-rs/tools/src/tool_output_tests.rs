@@ -18,9 +18,11 @@ fn code_mode_mcp_result_keeps_fault_but_not_private_receipt() {
         meta: Some(serde_json::json!({"codex/fileChanges":{"private":"source bytes"}})),
     };
     assert_eq!(
-        result.code_mode_result(&crate::ToolPayload::Function {
-            arguments: "{}".into()
-        }),
+        result
+            .code_mode_result(&crate::ToolPayload::Function {
+                arguments: "{}".into()
+            })
+            .into_json(),
         serde_json::json!({"content":[{"type":"text","text":"partial publication; do not retry"}],"isError":true})
     );
 }

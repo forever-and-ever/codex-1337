@@ -76,6 +76,15 @@ impl Default for OutputTermination {
 }
 
 impl OutputTermination {
+    /// Wait until the producer has stopped appending, regardless of the terminal cause.
+    pub(super) async fn closed(&self) {
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|state| *state != OutputTerminal::Open)
+            .await;
+    }
+
     pub(crate) fn load(&self, _ordering: std::sync::atomic::Ordering) -> bool {
         *self.0.borrow() != OutputTerminal::Open
     }

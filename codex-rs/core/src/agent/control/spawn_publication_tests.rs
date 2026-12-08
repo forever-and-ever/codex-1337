@@ -12,6 +12,12 @@ use codex_agent_graph_store::ThreadSpawnEdgeStatus;
 use pretty_assertions::assert_eq;
 
 #[derive(Clone, Copy)]
+enum PublicationHistory {
+    Local,
+    InMemory,
+}
+
+#[derive(Clone, Copy)]
 enum SpawnEdgeFailure {
     CancelledBeforeCommit,
     CancelledBeforeAck,
@@ -41,6 +47,7 @@ impl FaultingGraphStore {
 }
 
 impl AgentGraphStore for FaultingGraphStore {
+    #[tracing::instrument(name = "test_agent_graph_store_upsert", skip_all)]
     fn upsert_thread_spawn_edge(
         &self,
         parent: ThreadId,
@@ -99,6 +106,7 @@ impl AgentGraphStore for FaultingGraphStore {
 
 async fn publication_harness(
     failure: SpawnEdgeFailure,
+    history: PublicationHistory,
     generate_thread_id: impl Fn() -> ThreadId + Send + Sync + 'static,
 ) -> (AgentControlHarness, Arc<FaultingGraphStore>) {
     let mut harness = AgentControlHarness::new().await;
@@ -126,7 +134,13 @@ async fn publication_harness(
         Arc::new(crate::test_support::EmptyUserInstructionsProvider),
         /*analytics_events_client*/ None,
         harness.manager.image_store(),
-        crate::ThreadStoreBuilder::from_config(&harness.config, harness.state_db.clone()).build(),
+        match history {
+            PublicationHistory::Local => {
+                crate::ThreadStoreBuilder::from_config(&harness.config, harness.state_db.clone())
+                    .build()
+            }
+            PublicationHistory::InMemory => Arc::new(InMemoryThreadStore::default()),
+        },
         Some(graph.clone()),
         /*attestation_provider*/ None,
         /*external_time_provider*/ None,
@@ -139,12 +153,13 @@ async fn publication_harness(
 async fn spawn_publication_child(
     harness: &AgentControlHarness,
     parent: ThreadId,
+    options: SpawnAgentOptions,
 ) -> CodexResult<ThreadId> {
     harness
         .control
-        .spawn_agent(
+        .spawn_agent_internal(
             harness.config.clone(),
-            text_input("child task"),
+            spawn::SpawnInitialInput::UserInput(text_input("child task")),
             Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: parent,
                 depth: 1,
@@ -152,8 +167,10 @@ async fn spawn_publication_child(
                 agent_nickname: None,
                 agent_role: None,
             })),
+            options,
         )
         .await
+        .map(|(agent, _)| agent.thread_id)
 }
 
 async fn assert_publication_closed(
@@ -202,9 +219,14 @@ async fn cancelled_spawn_edge_publication_cleanup(
     failure: SpawnEdgeFailure,
     committed_children: usize,
 ) {
-    let (harness, graph) = publication_harness(failure, ThreadId::new).await;
+    let (harness, graph) =
+        publication_harness(failure, PublicationHistory::Local, ThreadId::new).await;
     let parent = ThreadId::new();
-    let mut spawn = Box::pin(spawn_publication_child(&harness, parent));
+    let mut spawn = Box::pin(spawn_publication_child(
+        &harness,
+        parent,
+        SpawnAgentOptions::default(),
+    ));
     tokio::select! {
         biased;
         () = graph.held.cancelled() => {},
@@ -235,14 +257,38 @@ async fn cancelled_spawn_edge_publication_cleanup(
     assert_publication_closed(&harness, &graph, parent).await;
 }
 
-#[tokio::test]
-async fn failed_spawn_edge_publication_cleanup() {
+#[test_case::test_case(PublicationHistory::Local; "paginated_history")]
+#[test_case::test_case(PublicationHistory::InMemory; "in_memory_history")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn failed_spawn_edge_publication_cleanup(history: PublicationHistory) {
     let (harness, graph) =
-        publication_harness(SpawnEdgeFailure::ErrorAfterCommit, ThreadId::new).await;
-    let parent = ThreadId::new();
-    let error = spawn_publication_child(&harness, parent)
-        .await
-        .expect_err("lost commit acknowledgement rejects spawn");
+        publication_harness(SpawnEdgeFailure::ErrorAfterCommit, history, ThreadId::new).await;
+    let (parent, thread) = match history {
+        PublicationHistory::Local => harness.start_paginated_thread().await,
+        PublicationHistory::InMemory => harness.start_thread().await,
+    };
+    let call_id = "fork-publication";
+    let turn = thread.session.new_default_turn().await;
+    thread
+        .session
+        .record_conversation_items(
+            turn.as_ref(),
+            turn.model_info(),
+            &[spawn_agent_call(call_id)],
+        )
+        .await;
+
+    let error = spawn_publication_child(
+        &harness,
+        parent,
+        SpawnAgentOptions {
+            fork_mode: Some(SpawnAgentForkMode::FullHistory),
+            fork_parent_spawn_call_id: Some(call_id.to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("lost commit acknowledgement rejects spawn");
     assert_eq!(
         error.to_string(),
         "Fatal error: failed to persist spawned agent relationship"
@@ -254,8 +300,12 @@ async fn failed_spawn_edge_publication_cleanup() {
 #[test_case::test_case(SkippedPublication::NoParent; "no_parent")]
 #[tokio::test]
 async fn failed_spawn_without_publication_does_not_close_graph(skipped: SkippedPublication) {
-    let (mut harness, graph) =
-        publication_harness(SpawnEdgeFailure::ErrorAfterCommit, ThreadId::new).await;
+    let (mut harness, graph) = publication_harness(
+        SpawnEdgeFailure::ErrorAfterCommit,
+        PublicationHistory::Local,
+        ThreadId::new,
+    )
+    .await;
     let parent = ThreadId::new();
     let source = match skipped {
         SkippedPublication::Ephemeral => {
@@ -311,15 +361,19 @@ async fn failed_spawn_without_publication_does_not_close_graph(skipped: SkippedP
 #[tokio::test]
 async fn repeated_child_id_preserves_existing_thread_and_graph() {
     let repeated_id = ThreadId::new();
-    let (harness, graph) =
-        publication_harness(SpawnEdgeFailure::ErrorAfterCommit, move || repeated_id).await;
+    let (harness, graph) = publication_harness(
+        SpawnEdgeFailure::ErrorAfterCommit,
+        PublicationHistory::Local,
+        move || repeated_id,
+    )
+    .await;
     let (parent, existing_thread) = harness.start_thread().await;
     assert_eq!(parent, repeated_id);
     let children_before = graph
         .list_thread_spawn_children(parent, /*status_filter*/ None)
         .await
         .expect("initial graph");
-    let error = spawn_publication_child(&harness, parent)
+    let error = spawn_publication_child(&harness, parent, SpawnAgentOptions::default())
         .await
         .expect_err("loaded IDs are rejected");
     assert_eq!(

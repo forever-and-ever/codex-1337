@@ -490,7 +490,7 @@ impl TranscriptView {
         };
         self.end_selection(cells);
         self.refresh_feed(cells, index);
-        if self.eclipsed(cells, index) {
+        if self.eclipsed(index) {
             self.set_lens(cells, super::dialogue::Lens::Work);
         }
         self.jump_to_entry(cells, index);

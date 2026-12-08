@@ -98,7 +98,6 @@ use tracing::warn;
 use tracing_appender::non_blocking;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
-use uuid::Uuid;
 
 pub(crate) use codex_app_server_client::legacy_core;
 
@@ -212,7 +211,6 @@ mod plan_review;
 mod projectless;
 mod prompt_order;
 mod render;
-mod resize_reflow_cap;
 mod resume_permissions;
 // TELOS(one-thread-browser): shared target and preview contracts stay upstream; its modal has no interactive entry point.
 #[allow(
@@ -235,6 +233,7 @@ mod sidebar_chooser;
 mod sidebar_tab_strip;
 mod skills_helpers;
 mod slash_command;
+mod slash_command_settings;
 mod startup_draft;
 mod startup_error;
 mod startup_hooks_review;
@@ -251,9 +250,12 @@ mod subscription;
 mod system_motion;
 mod task_mentions;
 mod temporary_structured_request;
+pub(crate) mod terminal_capabilities;
 mod terminal_hyperlinks;
+pub use terminal_capabilities::interactive_terminal_warning;
+pub use terminal_capabilities::stdout_supports_color;
 mod terminal_palette;
-mod terminal_probe;
+use terminal_capabilities::terminal_probe;
 mod terminal_size_telemetry;
 mod terminal_title;
 mod terminal_visualization_instructions;
@@ -305,6 +307,7 @@ use crate::startup_hooks_review::load_startup_hooks_review_entry;
 use crate::startup_hooks_review::maybe_run_startup_hooks_review;
 use crate::tui::Tui;
 pub use cli::Cli;
+pub use cli::ResumeApprovalPreset;
 use codex_arg0::Arg0DispatchPaths;
 pub use markdown_render::render_markdown_text;
 // (tests access modules directly within the crate)
@@ -680,35 +683,35 @@ async fn lookup_session_target_with_app_server(
     config: &Config,
     id_or_name: &str,
 ) -> color_eyre::Result<Option<resume_picker::SessionTarget>> {
-    if Uuid::parse_str(id_or_name).is_ok() {
-        let thread_id = match ThreadId::from_string(id_or_name) {
-            Ok(thread_id) => thread_id,
-            Err(err) => {
-                warn!(
-                    session = id_or_name,
-                    %err,
-                    "Failed to parse session id during TUI lookup"
-                );
-                return Ok(None);
-            }
-        };
-        return match app_server
+    if let Ok(thread_id) = ThreadId::from_string(id_or_name) {
+        let thread = match app_server
             .thread_read(thread_id, /*include_turns*/ false)
             .await
         {
-            Ok(thread) => Ok(session_target_from_app_server_thread(
-                app_server.backend_id(),
-                thread,
-            )),
-            Err(err) => {
-                warn!(
-                    session = id_or_name,
-                    %err,
-                    "thread/read failed during TUI session lookup"
-                );
-                Ok(None)
+            Ok(thread) => thread,
+            Err(error) => {
+                let mut error = error.downcast::<codex_app_server_client::TypedRequestError>()?;
+                if let codex_app_server_client::TypedRequestError::Server { source, .. } =
+                    &mut error
+                {
+                    if source.code == app_server_session::JSONRPC_INVALID_REQUEST
+                        && source.message == format!("thread not loaded: {thread_id}")
+                    {
+                        return Ok(None);
+                    }
+                    source.data = None;
+                }
+                return Err(error.into());
             }
         };
+        let target = session_target_from_app_server_thread(app_server.backend_id(), thread)
+            .filter(|target| target.thread_id == thread_id)
+            .ok_or_else(|| {
+                color_eyre::eyre::eyre!(
+                    "thread/read returned an unexpected session ID for {thread_id}"
+                )
+            })?;
+        return Ok(Some(target));
     }
 
     Ok(named_session_lookup::lookup(
@@ -717,6 +720,8 @@ async fn lookup_session_target_with_app_server(
         id_or_name,
         &[named_session_lookup::SessionCollection::Active],
         &[resume_source_kinds(/*include_non_interactive*/ false)],
+        Some(Vec::new()),
+        named_session_lookup::LabelVerification::ReadThread,
     )
     .await?
     .and_then(|thread| session_target_from_app_server_thread(app_server.backend_id(), thread)))
@@ -884,7 +889,7 @@ async fn resolve_startup_resume_or_fork_cwd(
     };
     resolve_cwd_for_resume_or_fork(
         tui,
-        config,
+        &local_settings,
         history_cwd,
         action,
         ResumeCwdContext {
@@ -965,6 +970,7 @@ async fn cloud_config_bundle_for_app_server_target(
     bootstrap_config: &ConfigTomlLoadResult,
     codex_home: &Path,
     embedded_network_policy: &codex_app_server_client::EmbeddedNetworkPolicy,
+    resolution: Option<&codex_config::ConfigServerResolution>,
 ) -> std::io::Result<CloudConfigBundleLoader> {
     managed_config_bundle_loader_for_storage(
         embedded_network_policy
@@ -973,6 +979,7 @@ async fn cloud_config_bundle_for_app_server_target(
             )),
         bootstrap_config.config_layer_stack.requirements_toml(),
         /*enable_codex_api_key_env*/ false,
+        resolution,
     )
     .await
 }
@@ -1282,6 +1289,10 @@ async fn run_ratatui_app(
                     .as_ref()
                     .map(AppServerSession::request_handle),
                 config: initial_config.clone(),
+                local_settings: crate::local_settings::LocalSettings::for_tui(
+                    &initial_config,
+                    &tui,
+                ),
             },
             if show_login_screen {
                 app_server.as_mut()
@@ -1374,6 +1385,9 @@ async fn run_ratatui_app(
                         embedded_network_policy.bind_bootstrap_auth(initial_config.auth_config()),
                         initial_config.config_layer_stack.requirements_toml(),
                         /*enable_codex_api_key_env*/ false,
+                        cloud_config_bundle
+                            .config_server_resolution()
+                            .filter(|resolution| resolution.resolved.oauth.is_some()),
                     )
                     .await?;
                 }
@@ -1884,6 +1898,76 @@ async fn run_ratatui_app(
     #[cfg(not(target_os = "windows"))]
     let should_prompt_windows_sandbox_nux_at_startup = false;
 
+    let initial_resume_preset = if let Some(preset) = &cli.resume_approval_preset
+        && matches!(
+            history_browser.and_then(app::thread_browser::BrowserEntry::history_action),
+            Some(app::thread_browser::HistoryAction::Resume)
+        ) {
+        Some(resume_permissions::InitialResumePreset::Browser(
+            resume_permissions::DeferredResumePreset {
+                preset: preset.clone(),
+                strict_config,
+            },
+        ))
+    } else if let Some(preset) = &cli.resume_approval_preset {
+        let load = async {
+            color_eyre::eyre::ensure!(
+                matches!(
+                    session_selection,
+                    resume_picker::SessionSelection::Resume(_)
+                ),
+                "--approve-for-me requires an initial saved conversation; select it by ID, name, or --last."
+            );
+            color_eyre::eyre::ensure!(
+                !app_server.uses_remote_workspace(),
+                "Permission overrides are not supported when resuming a remote task."
+            );
+            let mut scoped_overrides = overrides.clone();
+            if preset.overrides_root_permissions {
+                scoped_overrides.sandbox_mode = None;
+                scoped_overrides.approval_policy = None;
+            }
+            let mut scoped = ConfigBuilder::default()
+                .cli_overrides(
+                    preset
+                        .config
+                        .parse_overrides()
+                        .map_err(color_eyre::Report::msg)?,
+                )
+                .harness_overrides(scoped_overrides)
+                .loader_overrides(loader_overrides.clone())
+                .cloud_config_bundle(cloud_config_bundle.clone())
+                .strict_config(strict_config)
+                .fallback_cwd(Some(config.cwd.to_path_buf()))
+                .build()
+                .await?;
+            if uses_embedded_network_policy {
+                embedded_network_policy.bind_config(&mut scoped);
+            }
+            if let Some(warning) = add_dir_warning_message(
+                &cli.add_dir,
+                &scoped.permissions.effective_permission_profile(),
+                scoped.cwd.as_path(),
+            ) {
+                color_eyre::eyre::bail!("Error adding directories: {warning}");
+            }
+            Ok::<_, color_eyre::Report>(Box::new(scoped))
+        };
+        match startup_draft.run_until(&mut tui, load).await {
+            Ok(Ok(scoped)) => Some(resume_permissions::InitialResumePreset::Direct(scoped)),
+            Ok(Err(error)) => {
+                shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+                return Err(error);
+            }
+            Err(error) => {
+                shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+                return Err(error.into());
+            }
+        }
+    } else {
+        None
+    };
+
     let Cli { prompt, shared, .. } = cli;
     let images = shared.into_inner().images;
 
@@ -2020,6 +2104,7 @@ async fn run_ratatui_app(
         prompt,
         images,
         session_selection,
+        initial_resume_preset,
         history_browser,
         is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,

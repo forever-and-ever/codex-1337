@@ -89,12 +89,18 @@ impl AppServerSession {
     }
 }
 
+#[derive(Default)]
+pub(super) struct StartupModelList {
+    pub(super) models: Vec<ModelPreset>,
+    pub(super) provider: Option<String>,
+}
+
 pub(super) async fn list(
     request_handle: AppServerRequestHandle,
     request_id: RequestId,
     model_provider: Option<String>,
     thread_id: Option<codex_protocol::ThreadId>,
-) -> Result<Vec<ModelPreset>, TypedRequestError> {
+) -> Result<StartupModelList, TypedRequestError> {
     let selected_provider = model_provider.clone();
     let response: ModelListResponse = match request_handle
         .request_typed(ClientRequest::ModelList {
@@ -123,9 +129,12 @@ pub(super) async fn list(
             ),
         });
     }
-    Ok(response
-        .data
-        .into_iter()
-        .map(model_preset_from_api_model)
-        .collect())
+    Ok(StartupModelList {
+        models: response
+            .data
+            .into_iter()
+            .map(model_preset_from_api_model)
+            .collect(),
+        provider: response.model_provider,
+    })
 }

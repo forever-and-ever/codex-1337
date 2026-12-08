@@ -14,6 +14,57 @@ use pretty_assertions::assert_eq;
 use std::collections::VecDeque;
 
 #[tokio::test]
+async fn disconnected_tab_keeps_exact_exit_out_of_the_queue() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.on_task_started();
+    chat.queue_user_message("already queued".to_string().into());
+    chat.pause_for_disconnect();
+    assert!(chat.bottom_pane.is_task_running());
+    chat.apply_external_edit("/exit".into());
+    chat.handle_restricted_key(KeyCode::Tab.into(), RestrictedInputMode::Disconnected);
+    assert_eq!(chat.queued_user_message_texts(), ["already queued"]);
+    assert_eq!(chat.composer_text_with_pending(), "/exit");
+}
+
+#[tokio::test]
+async fn reconnect_keeps_a_split_command_unselected_in_the_new_widget() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.apply_external_edit("/exit".into());
+    for key in [KeyCode::End, KeyCode::Left, KeyCode::Left, KeyCode::Down] {
+        chat.handle_key_event(key.into());
+    }
+    chat.handle_restricted_key(KeyCode::Null.into(), RestrictedInputMode::Disconnected);
+    let mut input = chat.capture_thread_input_state().expect("offline draft");
+    input.reconnect_pending = true;
+
+    let (mut restored, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    restored.restore_reconnected_input(Some(input), &[], ThreadInputSettingsAuthority::Retained);
+    restored.handle_key_event(KeyCode::Enter.into());
+    assert_eq!(
+        (
+            restored.composer_text_with_pending(),
+            restored.bottom_pane.composer_cursor()
+        ),
+        ("/exit".to_owned(), "/ex".len())
+    );
+}
+
+#[tokio::test]
+async fn reconnect_keeps_a_dismissed_command_popup_closed() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.apply_external_edit("/config".into());
+    chat.handle_restricted_key(KeyCode::Esc.into(), RestrictedInputMode::Disconnected);
+    let mut input = chat.capture_thread_input_state().expect("offline draft");
+    input.reconnect_pending = true;
+
+    let (mut restored, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    restored.restore_reconnected_input(Some(input), &[], ThreadInputSettingsAuthority::Retained);
+    assert!(restored.bottom_pane.no_modal_or_popup_active());
+    restored.handle_key_event(KeyCode::Enter.into());
+    assert!(restored.has_active_view());
+}
+
+#[tokio::test]
 async fn reconnect_queues_enter_and_resumes_ordinary_next_turn_submission() {
     let (mut chat, mut events, _operations) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
@@ -236,7 +287,7 @@ async fn hidden_shell_paste_restored_after_image_rejection_submits_literal_promp
         .expect("current model")
         .input_modalities
         .retain(|modality| *modality != InputModality::Image);
-    chat.model_catalog = Arc::new(ModelCatalog::new(models));
+    set_test_model_catalog(&mut chat, models);
     chat.set_remote_image_urls(vec!["https://example.com/image.png".to_string()]);
     let payload = paste_hidden_shell_payload(&mut chat);
 
@@ -480,9 +531,14 @@ async fn handoff_image_survives_model_rejection_and_submission_failure() {
             .input_modalities
             .retain(|modality| *modality != InputModality::Image);
     }
-    source.model_catalog = Arc::new(ModelCatalog::new(models));
+    set_test_model_catalog(&mut source, models);
     source.sync_image_paste_enabled();
     let path = PathBuf::from("image.png");
+    source.attach_image(
+        path.clone(),
+        crate::chatwidget::ClipboardPasteContext::Composer,
+    );
+    assert!(source.composer_draft_snapshot().local_images.is_empty());
     let action = source.handle_restricted_key(
         KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT),
         RestrictedInputMode::DraftHandoff,
@@ -530,7 +586,7 @@ async fn handoff_image_survives_model_rejection_and_submission_failure() {
             .input_modalities
             .retain(|modality| *modality != InputModality::Image);
     }
-    destination.model_catalog = Arc::new(ModelCatalog::new(unsupported_models));
+    set_test_model_catalog(&mut destination, unsupported_models);
     destination.handle_key_event(KeyCode::Enter.into());
     assert_no_submit_op(&mut destination_ops);
     assert_eq!(
@@ -542,7 +598,7 @@ async fn handoff_image_survives_model_rejection_and_submission_failure() {
     );
 
     // A capable destination admits the image; a subsequent submission failure restores it.
-    destination.model_catalog = Arc::new(ModelCatalog::new(supported_models));
+    set_test_model_catalog(&mut destination, supported_models);
     destination.handle_key_event(KeyCode::Enter.into());
     assert_matches!(next_submit_op(&mut destination_ops), Op::UserTurn { .. });
     let client_id = destination
@@ -577,8 +633,14 @@ async fn local_clipboard_image_does_not_turn_a_held_bang_into_a_shell_command() 
     let KeyEventAction::PasteImage { context, .. } = paste else {
         panic!("expected a clipboard image request");
     };
-    let image_path = PathBuf::from("image.png");
+    let clipboard_home = tempfile::tempdir().unwrap();
+    let image_path =
+        crate::clipboard_paste::persist_clipboard_png(clipboard_home.path(), b"image").unwrap();
     chat.attach_image(image_path.clone(), context);
+    assert_eq!(
+        chat.bottom_pane.composer_local_image_paths(),
+        vec![image_path.clone()]
+    );
     chat.handle_key_event(KeyCode::Enter.into());
 
     let draft = chat.bottom_pane.composer_recovery_snapshot();
@@ -598,6 +660,7 @@ async fn local_clipboard_image_does_not_turn_a_held_bang_into_a_shell_command() 
     let Op::UserTurn { items, .. } = next_submit_op(&mut operations) else {
         panic!("expected submitted user turn");
     };
+    assert_eq!(std::fs::read(&image_path).unwrap(), b"image");
     let placeholder = "[Image #1]";
     assert_eq!(
         items,
@@ -628,6 +691,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -667,7 +731,10 @@ async fn submission_preserves_text_elements_and_local_images() {
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let items = match next_submit_op(&mut op_rx) {
-        Op::UserTurn { items, .. } => items,
+        Op::UserTurn { items, summary, .. } => {
+            assert_eq!(summary, None);
+            items
+        }
         other => panic!("expected Op::UserTurn, got {other:?}"),
     };
     assert_eq!(items.len(), 2);
@@ -743,6 +810,7 @@ async fn submission_includes_configured_active_permission_profile() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -804,6 +872,7 @@ async fn submission_omits_active_permission_profile_for_legacy_snapshot() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -855,6 +924,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -961,6 +1031,7 @@ async fn enter_with_only_remote_images_submits_user_turn() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -969,7 +1040,7 @@ async fn enter_with_only_remote_images_submits_user_turn() {
         fork_parent_title: None,
         thread_name: None,
         model: "test-model".to_string(),
-        model_provider_id: "test-provider".to_string(),
+        model_provider_id: "openai".to_string(),
         service_tier: None,
         approval_policy: AskForApproval::Never,
         approvals_reviewer: ApprovalsReviewer::User,
@@ -1006,7 +1077,10 @@ async fn enter_with_only_remote_images_submits_user_turn() {
             detail: None,
         }]
     );
-    assert_eq!(summary, None);
+    assert_eq!(
+        summary,
+        Some(codex_protocol::config_types::ReasoningSummary::Auto)
+    );
     assert!(chat.remote_image_urls().is_empty());
 
     let mut user_cell = None;
@@ -1036,6 +1110,7 @@ async fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -1083,6 +1158,7 @@ async fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -1130,6 +1206,7 @@ async fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -1180,6 +1257,7 @@ async fn submission_prefers_selected_duplicate_skill_path() {
         read_only_history: false,
         thread_settings_confirmed: true,
         is_subagent: false,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -3361,7 +3439,7 @@ fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
                             .input_modalities
                             .retain(|modality| *modality != InputModality::Image);
                     }
-                    chat.model_catalog = Arc::new(ModelCatalog::new(models));
+                    set_test_model_catalog(&mut chat, models);
                     chat.on_images_prepared(id);
                     assert_eq!(chat.bottom_pane.composer_text(), "describe\nnew draft");
                 } else if scenario == "ctrl_c" {
@@ -3397,8 +3475,13 @@ fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
                     assert_eq!(chat.bottom_pane.composer_text(), "earlier\ndescribe\nx");
                     chat.on_images_prepared(id);
                 } else if scenario == "disconnect" {
+                    chat.bottom_pane
+                        .reset_status_timer(std::time::Duration::from_secs(/*secs*/ 3600));
                     chat.pause_for_disconnect();
-                    chat.reconnect_failed();
+                    let reconnecting = render_bottom_popup(&chat, /*width*/ 80);
+                    assert!(reconnecting.contains("Reconnecting to server…"));
+                    assert!(!reconnecting.contains("1h"));
+                    chat.reconnect_failed(/*can_retry*/ true);
                     assert_eq!(chat.bottom_pane.composer_text(), "describe");
                     assert_eq!(
                         chat.bottom_pane.composer_draft_snapshot().local_images,

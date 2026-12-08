@@ -1,6 +1,7 @@
 #![allow(clippy::module_inception)]
 
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
@@ -100,10 +101,18 @@ enum ProcessHandle {
     ExecServer(Arc<dyn ExecProcess>),
 }
 
+/// Before handoff, dropping the caller must abandon a live process, including
+/// during the early-exit grace period.
+enum StartupHandoff {
+    Managed,
+    Abandoned,
+}
+
 /// Unified wrapper over directly spawned PTY sessions and exec-server-backed
 /// processes.
 pub(crate) struct UnifiedExecProcess {
     process_handle: ProcessHandle,
+    startup_handoff: OnceLock<StartupHandoff>,
     output_tx: broadcast::Sender<Vec<u8>>,
     output: OutputHandles,
     output_drained: Arc<super::runtime_hold::OutputDrain>,
@@ -151,6 +160,7 @@ impl UnifiedExecProcess {
 
         Self {
             process_handle,
+            startup_handoff: OnceLock::new(),
             output_tx,
             output,
             output_drained,
@@ -242,6 +252,15 @@ impl UnifiedExecProcess {
         }
     }
 
+    pub(super) fn exit_reported(&self) -> bool {
+        match &self.process_handle {
+            ProcessHandle::Local(handle) => handle.has_exited(),
+            ProcessHandle::ExecServer(handle) => {
+                self.state_rx.borrow().exit_code.is_some() || handle.exit_reported()
+            }
+        }
+    }
+
     pub(super) fn mark_timed_out(&self) {
         self.timed_out.store(true, Ordering::Release);
     }
@@ -259,6 +278,21 @@ impl UnifiedExecProcess {
 
     pub(super) fn terminate(&self) {
         termination::terminate(self);
+    }
+
+    pub(super) fn mark_managed(&self) {
+        self.startup_handoff.get_or_init(|| StartupHandoff::Managed);
+    }
+
+    pub(super) fn abandon_start(&self) {
+        if self.startup_handoff.set(StartupHandoff::Abandoned).is_err() {
+            return;
+        }
+        match &self.process_handle {
+            ProcessHandle::Local(handle) => handle.terminate(),
+            ProcessHandle::ExecServer(handle) => Arc::clone(handle).abandon_start(),
+        }
+        self.finish_termination();
     }
 
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
@@ -302,20 +336,11 @@ impl UnifiedExecProcess {
     }
 
     pub(super) async fn check_for_sandbox_denial(&self) -> Result<(), UnifiedExecError> {
-        // A closed output stream cannot provide any more denial context.
         if !self.output.output_closed.load(Ordering::Acquire) {
-            let closed = self.output.output_closed_notify.notified();
-            tokio::pin!(closed);
-            closed.as_mut().enable();
-            // Recheck after registering so closure cannot be lost before we wait.
-            if !self.output.output_closed.load(Ordering::Acquire) {
-                let _ = tokio::time::timeout(Duration::from_millis(20), async {
-                    tokio::select! {
-                        _ = self.output.output_notify.notified() => {}
-                        _ = &mut closed => {}
-                    }
-                })
-                .await;
+            tokio::select! {
+                _ = self.output.output_closed.closed() => {}
+                _ = self.output.output_notify.notified() => {}
+                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
             }
         }
 
@@ -663,8 +688,6 @@ impl UnifiedExecProcess {
                             continue;
                         }
                         output_closed.store(true, Ordering::Release);
-                        output_closed_notify.notify_waiters();
-                        cancellation_token.cancel();
                         break;
                     }
                     ExecProcessEvent::Failed(message) => {
@@ -676,10 +699,11 @@ impl UnifiedExecProcess {
                     }
                 }
             }
+            drop(_output_task_guard);
+            cancellation_token.cancel();
             if final_drain {
                 termination::request_backend(&termination, &ProcessHandle::ExecServer(process));
             }
-            cancellation_token.cancel();
         })
     }
 
@@ -739,7 +763,11 @@ impl UnifiedExecProcess {
 
 impl Drop for UnifiedExecProcess {
     fn drop(&mut self) {
-        self.terminate();
+        match self.startup_handoff.get() {
+            Some(StartupHandoff::Abandoned) => {}
+            None if !self.exit_reported() => self.abandon_start(),
+            None | Some(StartupHandoff::Managed) => self.terminate(),
+        }
     }
 }
 

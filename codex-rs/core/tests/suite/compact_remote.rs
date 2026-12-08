@@ -8,6 +8,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_core::RequestCountry;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
+use codex_core::TurnStartOptions;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
 use codex_history::CodexHarnessMetadata;
@@ -124,7 +125,6 @@ async fn start_realtime_conversation(codex: &codex_core::CodexThread) -> Result<
             voice_session_id: None,
             transport: None,
             version: None,
-            voice: None,
         }))
         .await?;
 
@@ -651,6 +651,150 @@ async fn remote_compact_v2_records_usage_before_output_validation() -> Result<()
         Ok(())
     })
     .await
+}
+
+#[test_case("gpt-6.2-sol", true, true; "current model preserves compaction schema")]
+#[test_case("codex-auto-review", true, true; "guardian alias preserves compaction schema")]
+#[test_case("gpt-5", true, false; "original legacy model omits compaction schema")]
+#[test_case("gpt-5-mini", true, false; "original legacy variant omits compaction schema")]
+#[test_case("gpt-5.1", true, false; "previous legacy model omits compaction schema")]
+#[test_case("gpt-5.1-2025-11-13", true, false; "previous legacy snapshot omits compaction schema")]
+#[test_case("gpt-5.2", true, false; "legacy model omits compaction schema")]
+#[test_case("gpt-5.2-2025-12-11", true, false; "legacy snapshot omits compaction schema")]
+#[test_case("gpt-5.2-pro", true, false; "legacy pro omits compaction schema")]
+#[test_case("gpt-5.2-codex", true, true; "codex variant preserves compaction schema")]
+#[test_case("gpt-5.4-nano", true, false; "legacy nano omits compaction schema")]
+#[test_case("gpt-5.4-nano-2026-03-17", true, false; "legacy nano snapshot omits compaction schema")]
+#[test_case("gpt-5.20-sol", true, true; "future version preserves compaction schema")]
+#[test_case("unknown-model", true, true; "unknown model preserves compaction schema")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn automatic_compaction_preserves_output_schema_for_current_models(
+    expected_model: &str,
+    with_output_schema: bool,
+    preserve_compaction_schema: bool,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let builder = test_codex().with_config(|config| {
+        config
+            .features
+            .enable(Feature::RemoteCompactionV2)
+            .expect("enable remote compaction");
+    });
+    let expected_path = "/v1/responses";
+    let expected_auth = "Bearer dummy";
+    let test = builder
+        .with_model(expected_model)
+        .with_config(|config| {
+            config.model_auto_compact_token_limit = Some(200);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let response_mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                responses::ev_assistant_message(
+                    "message-1",
+                    r#"{"result":"before automatic compaction"}"#,
+                ),
+                responses::ev_completed_with_tokens("response-1", /*total_tokens*/ 500),
+            ]),
+            sse(vec![
+                json!({
+                    "type": "response.output_item.done",
+                    "item": {
+                        "type": "compaction",
+                        "encrypted_content": "PROVIDER_AUTOMATIC_REMOTE_COMPACTED_SUMMARY",
+                    }
+                }),
+                responses::ev_completed("response-compact"),
+            ]),
+            sse(vec![
+                responses::ev_assistant_message(
+                    "message-2",
+                    r#"{"result":"after automatic compaction"}"#,
+                ),
+                responses::ev_completed("response-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let output_schema = with_output_schema.then(|| {
+        json!({
+            "type": "object",
+            "properties": {"result": {"type": "string"}},
+            "required": ["result"],
+            "additionalProperties": false,
+        })
+    });
+    for text in ["before automatic compact", "after automatic compact"] {
+        test.codex
+            .start_or_steer_turn(
+                TurnInputRequest::user_input(vec![UserInput::Text {
+                    text: text.to_string(),
+                    text_elements: Vec::new(),
+                }])
+                .on_start(TurnStartOptions {
+                    final_output_json_schema: output_schema.clone(),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        wait_for_turn_complete(&test.codex).await;
+    }
+
+    let response_requests = response_mock.requests();
+    assert_eq!(response_requests.len(), 3);
+    let expected_format = output_schema.map_or(Value::Null, |schema| {
+        json!({
+            "type": "json_schema",
+            "name": "codex_output_schema",
+            "strict": true,
+            "schema": schema,
+        })
+    });
+    assert_eq!(
+        response_requests
+            .iter()
+            .map(|request| request.body_json()["text"]["format"].clone())
+            .collect::<Vec<_>>(),
+        vec![
+            expected_format.clone(),
+            if preserve_compaction_schema {
+                expected_format.clone()
+            } else {
+                Value::Null
+            },
+            expected_format,
+        ],
+        "only known legacy compaction models must omit the final-answer format"
+    );
+    let cache_key = response_requests[0].body_json()["prompt_cache_key"]
+        .as_str()
+        .expect("session cache key")
+        .to_string();
+    assert_eq!(
+        response_requests
+            .iter()
+            .map(|request| request.body_json()["prompt_cache_key"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(cache_key); 3],
+        "compaction must preserve the session cache key"
+    );
+    assert!(
+        response_requests
+            .iter()
+            .all(|request| request.path() == expected_path)
+    );
+    let compact_request = &response_requests[1];
+    assert_eq!(
+        compact_request.header("authorization").as_deref(),
+        Some(expected_auth)
+    );
+    Ok(())
 }
 
 #[test_case(None, "image_url"; "default_trims_images")]

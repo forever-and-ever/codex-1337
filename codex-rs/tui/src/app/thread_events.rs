@@ -201,8 +201,17 @@ impl ThreadEventStore {
             .map(|prefix| self.buffer.split_off(prefix.min(self.buffer.len())));
         self.buffer.retain_mut(Self::event_survives_session_refresh);
         self.buffered_agent_message_delta_bytes = 0;
-        for event in tail.into_iter().flatten() {
-            self.push_buffered_event(event);
+        if let Some(tail) = tail {
+            let is_status = |event: &ThreadBufferedEvent| {
+                matches!(event, ThreadBufferedEvent::Notification(notification)
+                    if matches!(notification.as_ref(), ServerNotification::ThreadStatusChanged(_)))
+            };
+            let newest = tail.iter().rposition(is_status);
+            for (index, event) in tail.into_iter().enumerate() {
+                if Some(index) == newest || !is_status(&event) {
+                    self.push_buffered_event(event);
+                }
+            }
         }
     }
 
@@ -795,6 +804,7 @@ mod tests {
             openrouter_transport: Default::default(),
             read_only_history: false,
             thread_settings_confirmed: true,
+            confirmed_permissions: None,
             is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
@@ -1159,6 +1169,7 @@ mod tests {
                 thread_id: Some(thread_id.to_string()),
                 name: "sentry".to_string(),
                 status: codex_app_server_protocol::McpServerStartupState::Failed,
+                duration_ms: None,
                 error: Some("sentry is not logged in".to_string()),
                 failure_reason: None,
             },

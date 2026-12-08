@@ -330,8 +330,8 @@ Scenario: A catalogue change amends the nested-tool roster in one developer mess
 
 ## Window 4 (after request 13: input diverged at item 00)
 -- request 14 (turn) --
-00:additional_tools/developer (1; hash=650e11ebaceb60a5):
-        - namespace/functions; hash=376d03f0be386e3b
+00:additional_tools/developer (1; hash=4f8e72b1e7134b97):
+        - namespace/functions; hash=6e6ec8c999f193d5
           - custom/exec
           - function/wait
           - custom/python

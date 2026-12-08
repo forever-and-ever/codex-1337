@@ -1,24 +1,20 @@
-//! Dispatch clipboard key actions in order and apply completions to their selection owner.
+//! Dispatch widget key actions in order and apply clipboard completions to their selection owner.
 
 use super::*;
 use crate::chatwidget::KeyEventAction;
 use crate::clipboard_copy::CopyFormat;
 use crate::clipboard_copy::SelectionTarget;
-use crate::clipboard_paste::PasteImageError;
 
 impl App {
-    pub(super) fn handle_clipboard_key_action(
-        &mut self,
-        tui: &mut tui::Tui,
-        action: KeyEventAction,
-    ) {
+    pub(super) fn handle_widget_key_action(&mut self, tui: &mut tui::Tui, action: KeyEventAction) {
         match action {
             KeyEventAction::None => {}
             KeyEventAction::CopyLastResponse(text) => {
                 let result = tui
                     .clipboard
                     .copy(text, CopyFormat::Markdown, tui.frame_requester());
-                self.chat_widget.show_copy_result("last message", result);
+                self.chat_widget
+                    .report_copy_result("last message", &result, None);
             }
             KeyEventAction::PasteImage {
                 text_fallback,
@@ -38,7 +34,7 @@ impl App {
                 } else {
                     match self.chat_widget.paste_image(context, text_fallback) {
                         Ok(()) => {}
-                        Err(PasteImageError::NoImage(_)) if text_fallback.is_some() => {
+                        Err(err) if text_fallback.is_some() && err.allows_text_fallback() => {
                             self.start_clipboard_text_paste(
                                 tui,
                                 SelectionTarget::Clipboard,
@@ -109,7 +105,7 @@ impl App {
                 if self.backtrack.overlay_preview_active {
                     self.close_transcript_overlay(tui);
                 }
-                self.transcript_view.jump_to_latest();
+                self.transcript_view.finish_select_copy();
                 self.backtrack.select_exit_key = pending_exit_key;
             }
         }

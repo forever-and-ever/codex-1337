@@ -29,6 +29,12 @@ impl std::fmt::Display for PasteImageError {
 }
 impl std::error::Error for PasteImageError {}
 
+impl PasteImageError {
+    pub(crate) fn allows_text_fallback(&self) -> bool {
+        matches!(self, Self::NoImage(_))
+    }
+}
+
 pub(crate) enum PastedImage {
     File(snapshot::Source),
     Png(Vec<u8>),
@@ -124,61 +130,27 @@ fn try_wsl_clipboard_fallback(error: &PasteImageError) -> Result<PastedImage, Pa
         return Err(error.clone());
     }
 
-    tracing::debug!("attempting Windows PowerShell clipboard fallback");
-    let Some(win_path) = try_dump_windows_clipboard_image() else {
-        return Err(error.clone());
-    };
-
-    let Some(mapped_path) = convert_windows_path_to_wsl(&win_path) else {
-        return Err(error.clone());
-    };
-
-    let result = if image::image_dimensions(&mapped_path).is_ok() {
-        std::fs::read(&mapped_path)
-            .map(PastedImage::Png)
-            .map_err(|e| PasteImageError::IoError(e.to_string()))
-    } else {
-        Err(error.clone())
-    };
-    // This file was created by our clipboard-export command, not supplied by the user.
-    let _ = std::fs::remove_file(mapped_path);
-    result
-}
-
-/// Try to call a Windows PowerShell command (several common names) to save the
-/// clipboard image to a temporary PNG and return the Windows path to that file.
-/// Returns None if no command succeeded or no image was present.
-#[cfg(target_os = "linux")]
-fn try_dump_windows_clipboard_image() -> Option<String> {
-    // Powershell script: save image from clipboard to a temp png and print the path.
-    // Force UTF-8 output to avoid encoding issues between powershell.exe (UTF-16LE default)
-    // and pwsh (UTF-8 default).
-    let script = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $img = Get-Clipboard -Format Image; if ($img -ne $null) { $p=[System.IO.Path]::GetTempFileName(); $p = [System.IO.Path]::ChangeExtension($p,'png'); $img.Save($p,[System.Drawing.Imaging.ImageFormat]::Png); Write-Output $p } else { exit 1 }"#;
-
+    // Return bytes so no Windows temp files are needed, even for a rejected paste.
+    let script = r#"$img = Get-Clipboard -Format Image; if ($null -eq $img) { exit 1 }; $png = New-Object System.IO.MemoryStream; $img.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); if ($png.Length -gt 1GB) { exit 1 }; $png.WriteTo([Console]::OpenStandardOutput())"#;
     for cmd in ["powershell.exe", "pwsh", "powershell"] {
-        match std::process::Command::new(cmd)
+        let Ok(output) = std::process::Command::new(cmd)
             .args(["-NoProfile", "-Command", script])
             .output()
-        {
-            // Executing PowerShell command
-            Ok(output) => {
-                if output.status.success() {
-                    // Decode as UTF-8 (forced by the script above).
-                    let win_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    if !win_path.is_empty() {
-                        tracing::debug!("{} exported a clipboard image", cmd);
-                        return Some(win_path);
-                    }
-                } else {
-                    tracing::debug!("{} returned non-zero status", cmd);
-                }
-            }
-            Err(err) => {
-                tracing::debug!("{} not executable: {}", cmd, err);
-            }
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let reader = image::ImageReader::with_format(
+            std::io::Cursor::new(&output.stdout),
+            image::ImageFormat::Png,
+        );
+        if reader.into_dimensions().is_ok() {
+            return Ok(PastedImage::Png(output.stdout));
         }
     }
-    None
+    Err(error.clone())
 }
 
 /// Android/Termux does not support arboard.

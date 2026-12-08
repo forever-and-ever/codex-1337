@@ -3,6 +3,7 @@
 use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
 use codex_protocol::parse_command::ParsedCommand;
 
+use crate::exec_cell::PendingLine;
 use crate::exec_command::split_command_string;
 
 pub(super) struct RunningCommand {
@@ -16,6 +17,11 @@ pub(super) struct UnifiedExecProcessSummary {
     pub(super) call_id: String,
     pub(super) command_display: String,
     pub(super) recent_chunks: Vec<String>,
+    pub(super) pending: PendingLine,
+}
+
+impl UnifiedExecProcessSummary {
+    pub(super) const MAX_RECENT_CHUNKS: usize = 3;
 }
 
 pub(super) struct UnifiedExecWaitState {

@@ -4,8 +4,6 @@
 //! configuration and app-server initialization remain responsive to safe local editing.
 
 use super::*;
-use codex_terminal_detection::Multiplexer;
-use codex_terminal_detection::TerminalName;
 
 pub(super) async fn run_main_inner(
     mut cli: Cli,
@@ -175,6 +173,7 @@ pub(super) async fn run_main_inner(
                 &validation_bootstrap,
                 &codex_home,
                 &embedded_network_policy,
+                /*resolution*/ None,
             )
             .await?
         } else {
@@ -303,7 +302,7 @@ pub(super) async fn run_main_inner(
             err
         }
     })?;
-    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+    let resolution = if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         codex_cloud_config::ensure_config_server_login(
             embedded_network_policy.bind_bootstrap_auth(bootstrap_auth_config(
                 &codex_home,
@@ -315,8 +314,10 @@ pub(super) async fn run_main_inner(
                 .requirements_toml(),
             codex_cloud_config::ConfigServerLoginMethod::Browser,
         )
-        .await?;
-    }
+        .await?
+    } else {
+        None
+    };
     // Keep normal terminal signals available until local configuration is ready. Once raw
     // mode begins, StartupDraft immediately takes ownership of input.
     let (initialized_terminal, terminal_restore_guard) = tokio::task::spawn_blocking(|| {
@@ -404,6 +405,7 @@ pub(super) async fn run_main_inner(
             &bootstrap_config,
             &codex_home,
             &embedded_network_policy,
+            resolution.as_ref(),
         ))
         .await??;
     let bootstrap_config_toml = &bootstrap_config.config_toml;
@@ -526,10 +528,11 @@ pub(super) async fn run_main_inner(
     if app_server_target.uses_embedded_network_policy() {
         embedded_network_policy.activate(&mut config);
     }
-    startup_draft.apply_settings(
-        &crate::local_settings::LocalSettings::from(&config),
-        config.cwd.as_path(),
-    );
+    let local_settings = crate::local_settings::LocalSettings::from_layers(
+        &config.codex_home,
+        &config.config_layer_stack,
+    )?;
+    startup_draft.apply_settings(&local_settings, config.cwd.as_path());
 
     let cloud_config_bundle = if workload_identity_selected {
         cloud_config_bundle
@@ -541,6 +544,7 @@ pub(super) async fn run_main_inner(
                 ),
                 config.config_layer_stack.requirements_toml(),
                 /*enable_codex_api_key_env*/ false,
+                cloud_config_bundle.config_server_resolution(),
             ))
             .await??
     };
@@ -743,29 +747,7 @@ pub(super) async fn run_main_inner(
             return Vec::new();
         };
         // Use a fixed category, not the versioned or user-provided terminal identifier.
-        let terminal_info = codex_terminal_detection::terminal_info();
-        let terminal_name = match terminal_info.name {
-            TerminalName::AppleTerminal => "apple_terminal",
-            TerminalName::Ghostty => "ghostty",
-            TerminalName::Rex => "rex",
-            TerminalName::Iterm2 => "iterm2",
-            TerminalName::WarpTerminal => "warp",
-            TerminalName::VsCode => "vscode",
-            TerminalName::WezTerm => "wezterm",
-            TerminalName::Kitty => "kitty",
-            TerminalName::Alacritty => "alacritty",
-            TerminalName::Konsole => "konsole",
-            TerminalName::GnomeTerminal => "gnome_terminal",
-            TerminalName::Vte => "vte",
-            TerminalName::WindowsTerminal => "windows_terminal",
-            TerminalName::Dumb => "dumb",
-            TerminalName::Unknown => "unknown",
-        };
-        let multiplexer = match terminal_info.multiplexer {
-            Some(Multiplexer::Tmux { .. }) => "tmux",
-            Some(Multiplexer::Zellij { .. }) => "zellij",
-            None => "none",
-        };
+        let (terminal_name, multiplexer) = crate::terminal_capabilities::telemetry_labels();
         launch_tags.extend([
             ("app_server_mode", app_server_mode),
             ("terminal_name", terminal_name),

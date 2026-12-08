@@ -320,7 +320,7 @@ impl HistoryCell for ExecCell {
             // User-shell previews already retain wrapped commands and up to fifty output rows.
             // Reuse its actual truncation decision instead of comparing differently styled text.
             return self
-                .command_display_lines_with_hidden_details(width)
+                .command_display(width, "Running")
                 .hidden_details
                 .then_some(ActivityDisclosure::Generic);
         }
@@ -370,7 +370,7 @@ impl HistoryCell for ExecCell {
         {
             parts.lines
         } else {
-            self.command_display_lines(width)
+            self.command_display(width, "Running").lines
         }
     }
 
@@ -466,11 +466,7 @@ impl ExecCell {
         Line::from(vec![Self::output_ellipsis_text(omitted).dim()])
     }
 
-    fn command_display_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.command_display_lines_with_hidden_details(width).lines
-    }
-
-    fn command_display_lines_with_hidden_details(&self, width: u16) -> CommandDisplay {
+    fn command_display(&self, width: u16, running_title: &'static str) -> CommandDisplay {
         let [call] = &self.group.calls.as_slice() else {
             panic!("Expected exactly one call in a command display cell");
         };
@@ -487,7 +483,7 @@ impl ExecCell {
         let title = if is_interaction {
             ""
         } else if self.is_active() {
-            "Running"
+            running_title
         } else if call
             .output
             .as_ref()

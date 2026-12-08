@@ -352,6 +352,7 @@ async fn agents_navigation_spawn_admission_separates_family_from_mcp_transport()
             environment_id: None,
             name: "eager".into(),
             status: McpServerStartupState::Ready,
+            duration_ms: None,
             error: None,
             failure_reason: None,
         })
@@ -1669,7 +1670,7 @@ async fn shared_overview_shows_only_root_sessions() {
     threads.push(side);
     let default_model = app
         .model_catalog
-        .models
+        .models()
         .first()
         .expect("test model catalog");
     threads[0].model = Some(default_model.model.clone());
@@ -1782,7 +1783,6 @@ async fn shared_overview_shows_only_root_sessions() {
     app.render_chat_widget_frame(&mut tui, screen_size)
         .expect("restore conversation after closing dashboard");
     assert!(tui.terminal.viewport_area.height < screen_size.height);
-    assert!(app.last_rendered_history_tail.is_some());
 }
 
 #[tokio::test]
@@ -2067,6 +2067,7 @@ async fn root_switch_preserves_idle_root_with_running_subagent() -> Result<()> {
         AppServerEvent::ServerRequest(Box::new(ServerRequest::DynamicToolCall {
             request_id: RequestId::Integer(99),
             params: codex_app_server_protocol::DynamicToolCallParams {
+                supported_result_format: None,
                 thread_id: idle_child_id.to_string(),
                 turn_id: "turn".into(),
                 call_id: "legacy-client-tool".into(),
@@ -2501,7 +2502,10 @@ async fn cancelling_resume_picker_preserves_command_center_state() -> Result<()>
         let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
         app.handle_event(&mut tui, &mut server, AppEvent::OpenResumePicker)
             .await?;
-        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 96).contains("Resume a previous session"));
+        assert!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 96)
+                .contains("Resume a previous session")
+        );
         app.chat_widget.handle_key_event(KeyCode::Esc.into());
         while let Ok(event) = event_rx.try_recv() {
             Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;

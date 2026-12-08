@@ -8,6 +8,7 @@ use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -77,6 +78,10 @@ pub struct LinuxSandboxCommand {
     #[arg(long = "command-cwd", hide = true)]
     pub command_cwd: Option<PathBuf>,
 
+    /// Device and inode of the cwd used to bind a relative TMPDIR.
+    #[arg(long, hide = true, requires = "command_cwd")]
+    pub expected_cwd_identity: Option<String>,
+
     /// Canonical runtime permissions for the command.
     #[arg(
         long = "permission-profile",
@@ -141,6 +146,7 @@ pub fn run_main() -> ! {
     let LinuxSandboxCommand {
         sandbox_policy_cwd,
         command_cwd,
+        expected_cwd_identity,
         permission_profile,
         use_legacy_landlock,
         apply_seccomp_then_exec,
@@ -151,6 +157,21 @@ pub fn run_main() -> ! {
         inherit_pid_namespace,
         command,
     } = LinuxSandboxCommand::parse();
+    // Check the directory we actually entered, both on helper startup and
+    // after bubblewrap switches mounts. A rename can keep the inode but
+    // change where ".." leads, while a replacement can keep the same name.
+    if let Some(expected) = &expected_cwd_identity {
+        let actual =
+            fs::metadata(".").unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()));
+        let path =
+            std::env::current_dir().unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()));
+        if Some(path.as_path()) != command_cwd.as_deref()
+            || *expected != format!("{}:{}", actual.dev(), actual.ino())
+        {
+            eprintln!("working directory changed after resolving relative TMPDIR");
+            std::process::exit(1);
+        }
+    }
     let allow_network_for_proxy = managed_network.is_some();
     if command.is_empty() {
         panic!("No command specified to execute.");
@@ -183,8 +204,11 @@ pub fn run_main() -> ! {
             let spec = proxy_route_spec
                 .as_deref()
                 .unwrap_or_else(|| panic!("managed proxy mode requires --proxy-route-spec"));
-            activate_proxy_routes_in_netns(spec)
-                .unwrap_or_else(|err| panic!("error activating Linux proxy routing bridge: {err}"));
+            activate_proxy_routes_in_netns(
+                spec,
+                managed_network.as_ref().expect("managed network"),
+            )
+            .unwrap_or_else(|err| panic!("error activating Linux proxy routing bridge: {err}"));
         }
         if let Err(e) = apply_sandbox_policies_to_current_thread(
             &file_system_sandbox_policy,
@@ -192,7 +216,11 @@ pub fn run_main() -> ! {
             &sandbox_policy_cwd,
             /*apply_landlock_fs*/ false,
             managed_network.as_ref(),
-            /*proxy_routed_network*/ allow_network_for_proxy,
+            managed_network.as_ref().is_some_and(|context| {
+                context.allow_local_binding
+                    || !context.loopback_ports.is_empty()
+                    || context.dangerously_allow_all_unix_sockets
+            }),
         ) {
             panic!("error applying Linux sandbox restrictions: {e:?}");
         }
@@ -242,16 +270,14 @@ pub fn run_main() -> ! {
         // sandboxed environment to apply seccomp. This path never falls back
         // to legacy Landlock on failure.
         let (proxy_route_spec, proxy_bridges) = if let Some(context) = managed_network.as_ref() {
-            // Older explicit-proxy callers may omit ports.
-            let ports =
-                (!context.loopback_ports.is_empty()).then_some(context.loopback_ports.as_slice());
-            let (proxy_route_spec, bridges) = prepare_host_proxy_route_spec(ports)
+            let (proxy_route_spec, bridges) = prepare_host_proxy_route_spec(context)
                 .unwrap_or_else(|err| panic!("failed to prepare host proxy routing bridge: {err}"));
             (Some(proxy_route_spec), bridges)
         } else {
             (None, Vec::new())
         };
         let options = BwrapOptions {
+            require_command_cwd: expected_cwd_identity.is_some(),
             mount_proc: !no_proc && !inherit_pid_namespace,
             inherit_pid_namespace,
             network_mode: bwrap_network_mode(network_sandbox_policy, allow_network_for_proxy),
@@ -277,7 +303,7 @@ pub fn run_main() -> ! {
             crate::wslg::ensure_supported_path(&executable)
                 .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
         }
-        let inner = build_inner_seccomp_command(InnerSeccompCommandArgs {
+        let mut inner = build_inner_seccomp_command(InnerSeccompCommandArgs {
             sandbox_policy_cwd: &sandbox_policy_cwd,
             command_cwd: command_cwd.as_deref(),
             permission_profile: &permission_profile,
@@ -285,6 +311,9 @@ pub fn run_main() -> ! {
             proxy_route_spec,
             command,
         });
+        if let Some(expected) = expected_cwd_identity {
+            inner.insert(1, format!("--expected-cwd-identity={expected}"));
+        }
         run_bwrap_with_proc_fallback(
             caller_pid,
             &sandbox_policy_cwd,
@@ -407,9 +436,11 @@ fn run_bwrap_with_proc_fallback(
         options,
     )
     .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
-    if !proxy_bridges.is_empty() && bwrap_args.synthetic_mount_targets.is_empty() {
-        // This launcher would otherwise exec bubblewrap directly. Preserve
-        // --die-with-parent now that it stays alive to serve the proxy.
+    if matches!(options.network_mode, BwrapNetworkMode::ProxyOnly)
+        && bwrap_args.synthetic_mount_targets.is_empty()
+    {
+        // The caller can exit during the procfs probe, even when no ports were
+        // granted and there are no bridges to supervise.
         kill_on_parent_death(caller_pid);
     }
     let mut bwrap_args = start_bwrap_supervisors(bwrap_args, proxy_bridges);
@@ -522,6 +553,7 @@ fn build_preflight_bwrap_argv(options: BwrapOptions) -> CodexResult<crate::bwrap
         Path::new("/"),
         BwrapOptions {
             mount_proc: true,
+            require_command_cwd: false,
             // The alias check must see the same WSL masks as the main sandbox.
             ..options
         },

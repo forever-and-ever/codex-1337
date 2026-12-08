@@ -1,13 +1,15 @@
 use super::ChatWidget;
 use super::status_controls::next_status_request_id;
 use crate::app_event::AppEvent;
-use crate::status::{
-    RateLimitSnapshotDisplay, StatusAccountDisplay, claude_quota_data, claude_quota_snapshot,
-};
+use crate::status::RateLimitSnapshotDisplay;
+use crate::status::StatusAccountDisplay;
+use crate::status::claude_quota_data;
+use crate::status::claude_quota_snapshot;
 use chrono::Local;
 use codex_app_server_protocol::AccountQuota;
 use codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct ClaudeQuota {
@@ -76,7 +78,7 @@ impl ChatWidget {
             return false;
         }
         let id = self.request_claude_quota();
-        self.add_status_output(id.is_some(), id);
+        self.show_status(id);
         true
     }
 
@@ -104,16 +106,12 @@ impl ChatWidget {
         self.claude_quota.snapshot = quota
             .filter(|q| q.error.is_none() && q.captured_at.is_some())
             .map(|q| claude_quota_snapshot(q, now, self.clock_format));
-        let mut data = None;
-        for (_, handle) in self
-            .refreshing_status_outputs
-            .extract_if(.., |(id, _)| *id == request_id)
+        if let Some(report) = self
+            .pending_status_quota
+            .remove(&request_id)
+            .and_then(|report| report.upgrade())
         {
-            let data = data.get_or_insert_with(|| claude_quota_data(quota, now, self.clock_format));
-            handle.finish_claude_quota_refresh(data.clone());
-        }
-        if data.is_some() {
-            self.flush_status_outputs();
+            report.finish_claude_quota_refresh(claude_quota_data(quota, now, self.clock_format));
         }
         self.refresh_status_surfaces();
         self.request_redraw();

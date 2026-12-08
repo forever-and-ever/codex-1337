@@ -656,7 +656,7 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
         .expect("reconnect should time out");
     assert_eq!(start.elapsed().as_secs(), 120);
     app.begin_reconnect();
-    app.chat_widget.reconnect_failed();
+    app.chat_widget.reconnect_failed(/*can_retry*/ false);
     assert_snapshot!(
         "reconnect_failed",
         format!(

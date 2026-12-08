@@ -45,11 +45,21 @@ pub(super) async fn side_context_checkpoint(path: Option<&Path>) -> io::Result<O
                     _ => {}
                 }
             }
-            RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(_)) => break,
+            RolloutItem::EventMsg {
+                event: codex_protocol::protocol::EventMsg::TurnStarted(_),
+                ..
+            } => break,
             _ => {}
         }
     }
     Ok(None)
+}
+
+fn name_written_before_boundary(written: &str, checkpoint: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(written)
+        .ok()
+        .zip(chrono::DateTime::parse_from_rfc3339(checkpoint).ok())
+        .is_some_and(|(written, opened)| written <= opened)
 }
 
 #[derive(Debug)]
@@ -204,14 +214,10 @@ impl AppServerSession {
             // Older servers write the inherited name during fork, before the TUI installs the
             // side-chat boundary. A later name write is an explicit rename, even to the same text.
             let name = thread.name.filter(|name| {
-                if let Some(entry) = indexed_names.get(&id)
-                    && entry.thread_name == *name
-                    && let Ok(written) = chrono::DateTime::parse_from_rfc3339(&entry.updated_at)
-                    && let Ok(opened) = chrono::DateTime::parse_from_rfc3339(&checkpoint)
-                {
-                    return written > opened;
-                }
-                true
+                !indexed_names.get(&id).is_some_and(|entry| {
+                    entry.thread_name == *name
+                        && name_written_before_boundary(&entry.updated_at, &checkpoint)
+                })
             });
             let preview = if name.is_none() {
                 self.side_chat_prompt(id, SortDirection::Asc)

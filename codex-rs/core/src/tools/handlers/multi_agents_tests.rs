@@ -108,7 +108,7 @@ fn invocation(
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         tool_name: codex_tools::ToolName::plain(tool_name),
         source: if matches!(tool_name, "spawn_agent" | "send_message" | "followup_task") {
             crate::tools::context::ToolCallSource::DirectAgentMessage(
@@ -577,10 +577,13 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
                 Arc::new(session),
                 Arc::new(turn),
                 "spawn_agent",
-                function_payload(json!({"message": "inspect this repo"})),
+                function_payload(json!({
+                    "message": "inspect this repo",
+                    "service_tier": "default"
+                })),
             ))
             .await
-            .expect("spawn_agent should inherit a supported parent service tier");
+            .expect("spawn_agent should accept an explicit standard tier");
         let (content, _) = expect_text_output(output);
         let result: SpawnAgentResult =
             serde_json::from_str(&content).expect("spawn_agent result should be json");
@@ -591,7 +594,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
             .config_snapshot()
             .await;
 
-        assert_eq!(snapshot.service_tier, None);
+        assert_eq!(snapshot.service_tier.as_deref(), Some("default"));
     }
 
     {

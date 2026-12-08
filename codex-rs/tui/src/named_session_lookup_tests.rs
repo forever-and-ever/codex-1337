@@ -19,6 +19,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::LabelVerification;
 use super::SessionCollection;
 use super::lookup;
 use crate::app_server_session::AppServerSession;
@@ -68,6 +69,8 @@ async fn lookup_name(
         name,
         collections,
         &[resume_source_kinds(/*include_non_interactive*/ false)],
+        /*model_providers*/ None,
+        LabelVerification::ReadThread,
     )
     .await?;
     app_server.shutdown().await?;
@@ -313,6 +316,8 @@ async fn rejects_duplicate_labels_across_server_pages() -> color_eyre::Result<()
         "same-label",
         &[SessionCollection::Active],
         &[resume_source_kinds(/*include_non_interactive*/ false)],
+        Some(vec![config.model_provider_id.clone()]),
+        LabelVerification::ReadThread,
     )
     .await
     .expect_err("duplicate labels should require an ID");
@@ -322,6 +327,8 @@ async fn rejects_duplicate_labels_across_server_pages() -> color_eyre::Result<()
         "other-1",
         &[SessionCollection::Active],
         &[resume_source_kinds(/*include_non_interactive*/ false)],
+        Some(vec![config.model_provider_id.clone()]),
+        LabelVerification::ReadThread,
     )
     .await?;
     app_server.shutdown().await?;
@@ -541,6 +548,8 @@ async fn verifies_name_uniqueness_across_server_pages() -> color_eyre::Result<()
             "saved-session",
             &[SessionCollection::Active],
             &[resume_source_kinds(/*include_non_interactive*/ false)],
+            /*model_providers*/ None,
+            LabelVerification::ReadThread,
         )
         .await;
         if unverified_pagination {

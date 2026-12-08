@@ -19,8 +19,8 @@ async fn account_routes_do_not_leak_into_catalog_or_admit_openai_fallbacks() {
             .multi_agent
             .get_or_insert_default()
             .role = Some(MultiAgentRoleMessages {
-            root: Some(ROOT_AGENT_ROLE.to_string()),
-            subagent: Some(SUBAGENT_ROLE.to_string()),
+            root: Some(ROOT_AGENT_ROLE.into()),
+            subagent: Some(SUBAGENT_ROLE.into()),
         });
     };
     let unrelated = codex_models_manager::bundled_models_response()

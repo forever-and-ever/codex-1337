@@ -199,7 +199,7 @@ async fn root_turn_suspension_preserves_unfinished_turn_history(fail_child_write
         codex_rollout::parse_rollout_line(line)
             .expect("parse child rollout")
             .item,
-        RolloutItem::EventMsg(EventMsg::TurnAborted(_))
+        RolloutItem::EventMsg { event: EventMsg::TurnAborted(_), .. }
     )));
     let rollout_path = codex.rollout_path().expect("rollout path");
     let rollout = codex_rollout::read_rollout_text(&rollout_path).expect("read durable rollout");
@@ -213,7 +213,10 @@ async fn root_turn_suspension_preserves_unfinished_turn_history(fail_child_write
         .collect::<Vec<_>>();
     assert!(items.iter().all(|item| !matches!(
         item,
-        RolloutItem::EventMsg(EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_))
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_),
+            ..
+        }
     )));
     test.thread_manager
         .remove_thread(&test.session_configured.thread_id)

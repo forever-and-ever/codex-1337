@@ -45,14 +45,6 @@ impl ChatWidget {
         self.app_event_tx.send(AppEvent::Usage { args });
     }
 
-    pub(crate) fn dispatch_usage(&mut self, args: String) {
-        if args.is_empty() {
-            self.dispatch_command(SlashCommand::Usage);
-        } else {
-            self.dispatch_command_with_args(SlashCommand::Usage, args, Vec::new());
-        }
-    }
-
     pub(crate) fn request_draft_session(&mut self) {
         if self.session_draft == Some(SessionDraft::Editing) {
             self.session_draft = Some(SessionDraft::Starting);
@@ -97,7 +89,10 @@ impl ChatWidget {
         self.account = crate::app_server_session::BootstrapAccount::AwaitingResume;
         self.active_account_label = None;
         self.rate_limit_snapshots_by_limit_id.clear();
-        Arc::make_mut(&mut self.model_catalog).models = vec![choice.model.clone()];
+        let catalog = Arc::make_mut(&mut self.model_catalog);
+        catalog.clear_models();
+        catalog.select_provider(choice.provider.id.clone());
+        catalog.set_models(vec![choice.model.clone()]);
         self.set_model(&choice.model.model);
         self.set_reasoning_effort(Some(choice.effort.clone()));
         // Invalidate any request for the previous provider before refreshing this catalog.

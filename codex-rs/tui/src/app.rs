@@ -623,9 +623,6 @@ pub(crate) struct App {
     turn_tips: turn_tips::TurnTips,
     pub(crate) transcript_view: crate::transcript_view::TranscriptView,
     conversation_frame: owned_transcript::ConversationFrame,
-    last_rendered_history_tail: Option<history_ui::RenderedHistoryTail>,
-    last_thread_usage_status_cell: Option<history_ui::ThreadUsageStatusHistory>,
-    pub(crate) pending_thread_usage_history_refresh: bool,
 
     // Alternate-screen overlays: transcript, diff, and analytics.
     pub(crate) overlay: Option<Overlay>,
@@ -1275,6 +1272,19 @@ impl App {
             }
             return Ok(AppRunControl::Continue);
         }
+        if let TuiEvent::Key(key) = &event
+            && crate::key_hint::ctrl(KeyCode::Char('r')).is_press(*key)
+            && self.overlay.is_none()
+            && self.can_retry_reconnect()
+            && !self.key_chord_matcher.is_pending()
+            && self.chat_widget.accepts_reconnect_shortcut()
+            && !self
+                .chat_widget
+                .active_view_is(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
+        {
+            self.retry_reconnect();
+            return Ok(AppRunControl::Continue);
+        }
         if self.reconnect.offline
             && !self.chat_widget.keymap_contexts().is_warnings()
             && self
@@ -1518,6 +1528,8 @@ impl App {
 
     fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
         self.refresh_submission_preview();
+        self.transcript_view.bidi_layout = tui.terminal.bidi_layout;
+        self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
         self.chat_widget
             .set_sparkle_terminal_focus(tui.is_terminal_focused());
         if tui.is_owned_screen() {

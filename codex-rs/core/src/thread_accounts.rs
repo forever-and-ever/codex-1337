@@ -122,10 +122,12 @@ impl ThreadManagerState {
             .iter()
             .rev()
             .find_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
-                    if owner.is_some()
-                        && event.thread_id == owner
-                        && event.thread_settings.model_provider_id == config.model_provider_id =>
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(event),
+                    ..
+                } if owner.is_some()
+                    && event.thread_id == owner
+                    && event.thread_settings.model_provider_id == config.model_provider_id =>
                 {
                     event.thread_settings.account_id.clone()
                 }

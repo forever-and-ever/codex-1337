@@ -9,6 +9,25 @@ use codex_features::Feature;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::openai_models::SPEED_TIER_FAST;
 
+pub(super) fn subscription_uses_standard_tier(config: &crate::legacy_core::config::Config) -> bool {
+    config.model_provider_id == codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID
+        || config
+            .model_providers
+            .get(&config.model_provider_id)
+            .is_some_and(|provider| {
+                provider.adapter
+                    == codex_model_provider_info::ModelProviderAdapter::ClaudeSubscription
+            })
+}
+
+pub(super) fn requested_service_tier(config: &crate::legacy_core::config::Config) -> Option<&str> {
+    if subscription_uses_standard_tier(config) {
+        Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+    } else {
+        config.service_tier.as_deref()
+    }
+}
+
 impl ChatWidget {
     pub(crate) fn set_service_tier(&mut self, service_tier: Option<String>) {
         self.config.service_tier = service_tier;
@@ -26,8 +45,9 @@ impl ChatWidget {
 
     pub(crate) fn service_tier_update_for_core(&self) -> Option<Option<String>> {
         service_tier_resolution::service_tier_update_for_core(
-            &self.config,
-            &self.local_settings.notices,
+            requested_service_tier(&self.config),
+            self.local_settings.notices.fast_default_opt_out,
+            self.config.features.get(),
             self.current_model(),
             &self.model_catalog.try_list_models().unwrap_or_default(),
         )
@@ -68,6 +88,9 @@ impl ChatWidget {
     }
 
     pub(crate) fn current_model_service_tier_commands(&self) -> Vec<ServiceTierCommand> {
+        if subscription_uses_standard_tier(&self.config) {
+            return Vec::new();
+        }
         let model = self.selected_model();
         self.model_catalog
             .try_list_models()
@@ -123,8 +146,9 @@ impl ChatWidget {
 
     pub(super) fn refresh_effective_service_tier(&mut self) {
         self.effective_service_tier = service_tier_resolution::effective_service_tier(
-            &self.config,
-            &self.local_settings.notices,
+            requested_service_tier(&self.config),
+            self.local_settings.notices.fast_default_opt_out,
+            self.config.features.get(),
             self.selected_model(),
             &self.model_catalog.try_list_models().unwrap_or_default(),
         );

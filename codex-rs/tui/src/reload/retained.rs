@@ -65,6 +65,8 @@ pub(crate) struct TerminalHints {
     pub(crate) enhanced_keys: Option<bool>,
     pub(crate) terminal_app_over_ssh: Option<bool>,
     pub(crate) bracketed_paste: Option<bool>,
+    #[serde(default)]
+    pub(crate) implicit_bidi: Option<bool>,
     pub(crate) alternate_scroll_enabled: Option<bool>,
 }
 

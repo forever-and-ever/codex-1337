@@ -260,6 +260,14 @@ pub fn build_exec_tool_description_for(
     .0
 }
 
+/// Separates inline declarations from the rest of the exec description.
+#[derive(Debug, Default)]
+pub struct ExecDefinitions {
+    pub entries: Vec<ExecDefinition>,
+    /// A change to a documented helper requires refreshing the exec declaration.
+    pub helper_signatures: String,
+}
+
 pub fn build_exec_tool_description_and_definitions(
     enabled_tools: &[ToolDefinition],
     undeclared_tools: &[UndeclaredTool],
@@ -270,7 +278,7 @@ pub fn build_exec_tool_description_and_definitions(
     deferred_tool_discovery: DeferredToolDiscovery,
     incremental_exec_enabled: bool,
     messages: Option<&CodeModeToolMessages>,
-) -> (String, Vec<ExecDefinition>) {
+) -> (String, ExecDefinitions) {
     build_exec_tool_description_and_definitions_for(
         crate::presentation::ToolDialect::default(),
         enabled_tools,
@@ -296,8 +304,13 @@ pub fn build_exec_tool_description_and_definitions_for(
     deferred_tool_discovery: DeferredToolDiscovery,
     incremental_exec_enabled: bool,
     messages: Option<&CodeModeToolMessages>,
-) -> (String, Vec<ExecDefinition>) {
+) -> (String, ExecDefinitions) {
     let mut sections = Vec::new();
+    let sh_helper = crate::sh::helper(
+        enabled_tools
+            .iter()
+            .chain(undeclared_tools.iter().map(UndeclaredTool::definition)),
+    );
     let description = messages
         .and_then(|messages| messages.exec.as_ref())
         .and_then(|exec| exec.description.as_deref())
@@ -307,16 +320,19 @@ pub fn build_exec_tool_description_and_definitions_for(
             MAX_OUTPUT_TOKENS_PLACEHOLDER,
             &crate::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL.to_string(),
         )
-        .replace(
-            "{{ sh_helper }}\n",
-            crate::sh::helper(
-                enabled_tools
-                    .iter()
-                    .chain(undeclared_tools.iter().map(UndeclaredTool::definition)),
-            ),
-        )
+        .replace("{{ sh_helper }}\n", sh_helper)
         .replace("{{ media_helpers }}", &media_helpers.render())
         .replace("{{ image_helper }}", media_helpers.image_helper());
+    // Media helper contracts can change independently of the tool catalog. Availability of
+    // sh and fs follows the roster instead and does not refresh the standing description.
+    let helpers = [
+        media_helpers.image_helper(),
+        AUDIO_HELPER_DESCRIPTION,
+        GENERATED_IMAGE_HELPER_DESCRIPTION,
+    ]
+    .into_iter()
+    .filter(|helper| !helper.is_empty() && description.contains(helper))
+    .collect::<Vec<_>>();
     if !description.is_empty() {
         sections.push(description);
     }
@@ -346,7 +362,7 @@ pub fn build_exec_tool_description_and_definitions_for(
     }
     sections.push(TOOL_DISCOVERY_GUIDANCE.to_string());
     if !code_mode_only {
-        return (sections.join("\n\n"), Vec::new());
+        return (sections.join("\n\n"), ExecDefinitions::default());
     }
 
     // Preserve explicit caller guidance without injecting the old shared TypeScript manual.
@@ -357,6 +373,7 @@ pub fn build_exec_tool_description_and_definitions_for(
         sections.push(preamble.to_owned());
     }
 
+    let helper_signatures = helpers.join("\n");
     let mut entries = Vec::new();
     if !enabled_tools.is_empty() {
         let mut current_namespace: Option<&str> = None;
@@ -419,7 +436,13 @@ pub fn build_exec_tool_description_and_definitions_for(
         sections.push(nested_tool_sections.join("\n\n"));
     }
 
-    (sections.join("\n\n"), entries)
+    (
+        sections.join("\n\n"),
+        ExecDefinitions {
+            entries,
+            helper_signatures,
+        },
+    )
 }
 
 pub fn build_wait_tool_description(max_yield_time_ms: u64) -> String {
@@ -760,7 +783,7 @@ mod tests {
             /*incremental_exec_enabled*/ false,
             /*messages*/ None,
         );
-        assert!(entries.is_empty());
+        assert!(entries.entries.is_empty());
         assert!(description.contains(
             "### `foo`\nCall: await tools.foo(args).\nReturns: no declared shape.\n\nbar"
         ));
@@ -861,6 +884,7 @@ mod tests {
 
         assert_eq!(
             entries
+                .entries
                 .iter()
                 .map(|entry| entry.key.as_str())
                 .collect::<Vec<_>>(),
@@ -873,6 +897,7 @@ mod tests {
         let catalog_start = description.find("## mcp__sample\n").unwrap();
         assert_eq!(
             entries
+                .entries
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()
@@ -902,10 +927,11 @@ mod tests {
         assert_eq!(description.matches("## mcp__sample").count(), 2);
         assert_eq!(
             interleaved_entries
+                .entries
                 .iter()
                 .filter(|entry| entry.key.starts_with("Namespace instructions:"))
                 .collect::<Vec<_>>(),
-            vec![&entries[0]],
+            vec![&entries.entries[0]],
         );
     }
 

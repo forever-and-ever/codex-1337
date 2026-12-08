@@ -1509,11 +1509,14 @@ async fn guardian_v2_routes_scoped_tool_approvals(
                     2
                 );
             }
-            if node_repl_review_required {
-                assert!(reviews[0].contains(&format!("mcp_elicitation:{server_name}:")));
-            } else {
-                assert!(reviews[0].contains("guardian-action-0"));
-            }
+            let correlation = reviews[0]
+                .lines()
+                .find_map(|line| line.strip_prefix("Correlation: "))
+                .expect("sync review should identify its action");
+            assert_eq!(
+                serde_json::from_str::<Value>(correlation)?["target_item_id"],
+                json!("guardian-action-0")
+            );
             assert!(reviews[0].contains("guardian-0"));
             assert!(!reviews[0].contains("guardian-action-1"));
             assert!(reviews[0].contains(match review_outcome {
@@ -1975,15 +1978,16 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             } else {
                 ROOT_RESTRICTION
             };
+            let texts = post_authorization_change_sample["input"]
+                .as_array()
+                .expect("Luna request should contain input messages")
+                .iter()
+                .filter_map(|item| item["content"].as_array())
+                .flatten()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>();
             assert!(
-                post_authorization_change_sample["input"]
-                    .as_array()
-                    .expect("Luna request should contain input messages")
-                    .iter()
-                    .filter_map(|item| item["content"].as_array())
-                    .flatten()
-                    .filter_map(|part| part["text"].as_str())
-                    .any(|text| text.contains(restriction)),
+                texts.iter().any(|text| text.contains(restriction)),
                 "the worker classifier must see the new root-user restriction"
             );
         }

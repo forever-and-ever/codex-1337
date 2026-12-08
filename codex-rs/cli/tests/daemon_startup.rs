@@ -293,7 +293,9 @@ async fn daemon_startup(command: &str) -> Result<()> {
             // popup in a complete connected frame before submitting the retained draft.
             steps.push_back(("·daemon-restart-test", b"/status"));
             steps.push_back(("/statusshowcurrentsessionconfigurationandtokenusage", b"\r"));
-            "Server:Localbackgroundserver"
+            // The status report confirms the backend; dismiss it to check the live thread footer.
+            steps.push_back(("Server:Localbackgroundserver", b"\x1b"));
+            "·daemon-restart-test"
         } else if elevated_launch || command == "restrictive-job" && elevated {
             if let Some(action) = command.strip_prefix("elevated-") {
                 args.push(action.into());
@@ -551,7 +553,6 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     } else if command == "discovered" {
                         let previous_pid = existing_daemon.as_ref().context("missing original daemon PID")?;
                         ensure!(fs::read(&pid_file)? != *previous_pid);
-                        ensure!(text.contains("Server:Localbackgroundserver"));
                         let thread_id = restarted_thread.context("missing pre-restart thread")?;
                         ensure!(text.contains(&thread_id.to_string()));
                         ensure!(text.contains("·daemon-restart-test"));

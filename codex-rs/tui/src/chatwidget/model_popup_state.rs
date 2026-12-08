@@ -81,6 +81,39 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn set_model_provider(&mut self, provider: &str) {
+        if self.config.model_provider_id != provider {
+            self.config.model_provider_id = provider.to_owned();
+            if let Some(info) = self.config.model_providers.get(provider) {
+                self.config.model_provider = info.clone();
+            }
+        }
+        if self
+            .model_catalog
+            .provider()
+            .is_some_and(|current| current != provider)
+        {
+            self.dismiss_stale_model_picker();
+            Arc::make_mut(&mut self.model_catalog).select_provider(provider.to_owned());
+            if self.model_catalog.models().is_empty()
+                || self.status_account_display() == Some(&StatusAccountDisplay::ApiKey)
+            {
+                self.refresh_account_scoped_models();
+            } else {
+                self.app_event_tx.send(AppEvent::SyncModelCatalog);
+            }
+        }
+        self.realtime_conversation_available_for_thread = self.realtime_supported_by_provider()
+            && self.config.features.enabled(Feature::RealtimeConversation)
+            && codex_realtime_webrtc::RealtimeWebrtcSession::is_supported();
+        self.bottom_pane
+            .set_voice_command_enabled(self.realtime_conversation_available_for_thread);
+    }
+
+    pub(crate) fn clear_account_models(&mut self) {
+        Arc::make_mut(&mut self.model_catalog).clear_models();
+    }
+
     pub(super) fn refresh_account_scoped_models(&mut self) {
         if self.loaded_account().is_none() {
             return;
@@ -89,7 +122,7 @@ impl ChatWidget {
             return;
         }
         // Identity, not account kind, determines whether cached access programs are authoritative.
-        for model in &mut Arc::make_mut(&mut self.model_catalog).models {
+        for model in Arc::make_mut(&mut self.model_catalog).models_mut() {
             model.available_access_programs = None;
         }
         let request_id = uuid::Uuid::new_v4();
@@ -166,12 +199,13 @@ impl ChatWidget {
                 .find(|preset| &preset.model == model)
                 .cloned()
         });
-        let changed = !((listing.models.is_empty() || self.model_catalog.models == listing.models)
+        let changed = !((listing.models.is_empty()
+            || self.model_catalog.models() == listing.models)
             && self.model_catalog.providers == listing.providers);
         if changed {
             let catalog = Arc::make_mut(&mut self.model_catalog);
             if !listing.models.is_empty() {
-                catalog.models = listing.models;
+                catalog.set_models(listing.models);
             }
             catalog.providers = listing.providers;
             self.set_daybreak_enabled(self.daybreak_enabled);
@@ -186,7 +220,7 @@ impl ChatWidget {
             }
         }
         if loading {
-            self.open_model_popup_with_presets(self.model_catalog.models.clone());
+            self.open_model_popup_with_presets(self.model_catalog.models().to_vec());
             if self.no_modal_or_popup_active() {
                 self.on_modal_or_popup_closed();
             }

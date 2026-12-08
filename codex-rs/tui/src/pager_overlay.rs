@@ -79,13 +79,11 @@ impl Overlay {
         keymap: PagerKeymap,
         copy_on_select: bool,
         mouse_scroll_speed: f64,
+        bidi_layout: bool,
     ) -> Self {
-        Self::Transcript(Self::transcript(
-            cells,
-            keymap,
-            copy_on_select,
-            mouse_scroll_speed,
-        ))
+        let mut transcript = Self::transcript(cells, keymap, copy_on_select, mouse_scroll_speed);
+        transcript.view.bidi_layout = bidi_layout;
+        Self::Transcript(transcript)
     }
 
     pub(crate) fn with_copy_on_select_clear_selection(mut self, enabled: bool) -> Self {

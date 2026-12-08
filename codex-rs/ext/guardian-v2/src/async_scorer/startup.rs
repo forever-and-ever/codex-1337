@@ -142,6 +142,9 @@ pub(super) async fn sampler_config(input: &ThreadStartInput<'_, Config>) -> Luna
     );
     let luna_compaction_hash = luna_model.and_then(|model| model.comp_hash.clone());
     LunaSamplerConfig {
+        quote_guardian_replies: input
+            .config
+            .guardian_quotes_subagent_replies(&input.config.model_provider_id),
         api_key_cyber_access_programs: ApiKeyCyberAccessPrograms::from_config(input.config),
         inherit_parent_cyber_access_program,
         workspace_routing: input

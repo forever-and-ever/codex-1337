@@ -57,7 +57,8 @@ fn discarded_tool_response_is_collectible_before_cell_ends() {
         v8::Global::new(scope, promise)
     };
     let response = json!({"wall_time_seconds": 0.001, "exit_code": 0, "output": "tool result"});
-    resolve_tool_response(scope, "tool", Ok(response.clone())).expect("resolve tool promise");
+    resolve_tool_response(scope, "tool", Ok(response.clone().into()))
+        .expect("resolve tool promise");
     scope.perform_microtask_checkpoint();
     scope.low_memory_notification();
 
@@ -185,16 +186,16 @@ remote.content = []; remote.isError = false; remote.structuredContent = {rows:2}
     let completed = json!({"chunk_id":"abcd12", "wall_time_seconds":0.003421, "exit_code":0, "original_token_count":214, "output":"literal\n"});
     let empty_one = json!({"wall_time_seconds":0.5,"exit_code":0,"output":""});
     let empty_two = json!({"wall_time_seconds":0.75,"exit_code":0,"output":""});
-    resolve_tool_response(scope, "tool-5", Ok(empty_two.clone())).unwrap();
-    resolve_tool_response(scope, "tool-4", Ok(empty_one.clone())).unwrap();
+    resolve_tool_response(scope, "tool-5", Ok(empty_two.clone().into())).unwrap();
+    resolve_tool_response(scope, "tool-4", Ok(empty_one.clone().into())).unwrap();
     resolve_tool_response(
         scope,
         "tool-3",
-        Ok(json!({"wall_time_seconds":0.2, "session_id":42, "output":"partial"})),
+        Ok(json!({"wall_time_seconds":0.2, "session_id":42, "output":"partial"}).into()),
     )
     .unwrap();
-    resolve_tool_response(scope, "tool-2", Ok(completed.clone())).unwrap();
-    resolve_tool_response(scope, "tool-1", Ok(completed.clone())).unwrap();
+    resolve_tool_response(scope, "tool-2", Ok(completed.clone().into())).unwrap();
+    resolve_tool_response(scope, "tool-1", Ok(completed.clone().into())).unwrap();
     scope.perform_microtask_checkpoint();
     let shell_sections = ["first", "middle", "last"]
         .into_iter()
@@ -212,14 +213,14 @@ remote.content = []; remote.isError = false; remote.structuredContent = {rows:2}
         resolve_tool_response(
             scope,
             &format!("tool-{}", index + 6),
-            Ok(json!({"wall_time_seconds":0.0,"exit_code":0,"output":output})),
+            Ok(json!({"wall_time_seconds":0.0,"exit_code":0,"output":output}).into()),
         )
         .unwrap();
     }
     scope.perform_microtask_checkpoint();
     // An MCP result is recognised by its shape at delivery, whatever its tool is named.
     let remote = json!({"content":[{"type":"text","text":"porcelain"}],"isError":false});
-    resolve_tool_response(scope, "tool-9", Ok(remote.clone())).unwrap();
+    resolve_tool_response(scope, "tool-9", Ok(remote.clone().into())).unwrap();
     scope.perform_microtask_checkpoint();
     assert!(matches!(
         super::completion_state(scope, promise.as_ref()),

@@ -79,7 +79,7 @@ action = ['redact']
             .unwrap()
             .unwrap();
         assert_eq!(projected, network);
-        let policy = EnvironmentNetworkPolicy::from_config(
+        let policy = codex_network_proxy::environment_policy_from_config(
             &projected.to_network_proxy_config(),
             /*managed_allowed_domains_only*/ false,
         );

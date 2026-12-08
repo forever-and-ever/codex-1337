@@ -4,6 +4,7 @@ use super::*;
 use crate::app::owned_transcript::tests::attach_thread;
 use crate::app::owned_transcript::tests::buffer_text;
 use crate::app::owned_transcript::tests::user_cell;
+use crate::clipboard_copy::worker::PasteSource;
 use codex_config::types::CopyOnSelect;
 use crossterm::event::MouseButton::Left;
 use crossterm::event::MouseEvent;
@@ -11,6 +12,12 @@ use crossterm::event::MouseEventKind::Down;
 use crossterm::event::MouseEventKind::Drag;
 use crossterm::event::MouseEventKind::Up;
 use pretty_assertions::assert_eq;
+
+const COPY_ON_SELECT_TARGET: PasteSource = if cfg!(target_os = "linux") {
+    PasteSource::Primary
+} else {
+    PasteSource::Clipboard
+};
 
 fn notification(method: &str, thread: ThreadId, turn: usize, status: &str) -> ServerNotification {
     serde_json::from_value(serde_json::json!({
@@ -327,6 +334,7 @@ async fn turn_tip_placements_and_completion_barrier() -> Result<()> {
                     )?);
                     app.render_owned_transcript(&mut tui, size)?;
                 }
+                assert_eq!(tui.clipboard.copied_text(COPY_ON_SELECT_TARGET), "/help");
                 let mut selection = app.chat_widget.rendered_selection.borrow_mut();
                 let crate::rendered_selection::RenderedSelection { view, cells, .. } =
                     &mut *selection;
@@ -542,6 +550,11 @@ async fn working_tip_stays_put_through_mouse_selection() -> Result<()> {
         let crate::rendered_selection::RenderedSelection { view, cells, .. } = &mut *selection;
         assert_eq!(view.selected_text(cells), Some("/help".into()));
     }
+    // The previous transcript selection still owned the worker when the tip
+    // selection was released. Idle draw completion admits the deferred PRIMARY.
+    let _ = tui.clipboard.poll();
+    tui.clipboard.advance(tui.frame_requester());
+    assert_eq!(tui.clipboard.copied_text(COPY_ON_SELECT_TARGET), "/help");
     insta::assert_snapshot!(
         "working_tip_selected",
         crate::chatwidget::tests::helpers::normalize_working_snapshot(buffer_text(

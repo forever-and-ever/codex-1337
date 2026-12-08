@@ -298,7 +298,11 @@ async fn child_turn_start_preserves_root_attribution() -> Result<()> {
             })
             .await?;
         for item in history.items {
-            if let codex_history::RolloutItem::EventMsg(EventMsg::TurnStarted(event)) = item {
+            if let codex_history::RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } = item
+            {
                 // Idle completion mail may start another root turn (643f434477); this case
                 // checks attribution of the original root request and its delegated child.
                 if thread_id != root_id || event.turn_id == root_turn {
@@ -519,6 +523,7 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
+            plugins: Default::default(),
             mcp_policy: None,
             network_policy: None,
             selected_capability_roots: Vec::new(),

@@ -186,7 +186,8 @@ impl App {
                     &markdown,
                     crate::clipboard_copy::CopyFormat::PlainText,
                 );
-                self.chat_widget.show_copy_result("conversation", result);
+                self.chat_widget
+                    .report_copy_result("conversation", &result, None);
                 Ok(())
             }
             PreparedExport::File { file, path } => {

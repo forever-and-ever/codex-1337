@@ -462,7 +462,7 @@ fn intercepted_exec_records_patch_without_a_terminal() -> anyhow::Result<()> {
     let dispatch = trace.start_tool_dispatch_trace(|| Some(ToolDispatchInvocation {
         thread_id: thread_id.to_string(),
         codex_turn_id: "turn-1".to_string(),
-        tool_call_id: "patch-call".to_string(),
+        tool_call_id: "patch-call".into(),
         tool_name: "exec_command".to_string(),
         tool_namespace: None,
         requester: ToolDispatchRequester::Model {
@@ -536,8 +536,9 @@ fn mcp_trace_excludes_human_receipt_but_preserves_fault() -> anyhow::Result<()> 
         temp.path(),
         minimal_metadata(ThreadId::new()),
     )?;
+    let call_id = crate::ToolCallId::from("edit");
     let event = codex_protocol::protocol::McpToolCallEndEvent {
-        call_id: "edit".into(),
+        call_id: call_id.to_string(),
         turn_id: "turn".into(),
         invocation: codex_protocol::protocol::McpInvocation {
             server: "semedit".into(),
@@ -563,7 +564,7 @@ fn mcp_trace_excludes_human_receipt_but_preserves_fault() -> anyhow::Result<()> 
             ),
         }),
     };
-    thread_trace.record_mcp_tool_result("turn", "edit", &event.result);
+    thread_trace.record_mcp_tool_result("turn", &call_id, &event.result);
     let event = EventMsg::McpToolCallEnd(event);
     assert!(crate::protocol_event::tool_runtime_trace_event(&event).is_none());
     thread_trace.record_tool_call_event("turn", &event);

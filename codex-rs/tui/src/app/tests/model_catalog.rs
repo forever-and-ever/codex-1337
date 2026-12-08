@@ -240,7 +240,7 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
             app.model_catalog.try_list_models().unwrap(),
             app.chat_widget.model_catalog().try_list_models().unwrap(),
         ),
-        (expected.clone(), expected)
+        (expected.clone(), expected.clone())
     );
     app.chat_widget
         .update_backend_authority(crate::app_server_session::BackendAuthority::Reported(None));
@@ -257,7 +257,10 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
         })
         .last()
         .expect("account-scoped model refresh");
-    let stripped = app.chat_widget.model_catalog().try_list_models()?;
+    let mut stripped = expected;
+    for model in &mut stripped {
+        model.available_access_programs = None;
+    }
     Box::pin(app.handle_event(
         &mut tui,
         &mut app_server,
@@ -271,6 +274,34 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
     ))
     .await?;
     assert_eq!(app.model_catalog.try_list_models()?, stripped);
+
+    // Refreshing a resumed provider changes the picker, but not the defaults used below.
+    let mut other = test_thread_session(ThreadId::new(), test_path_buf("/tmp/other"));
+    other.model_provider_id = "alternate".into();
+    app.chat_widget.handle_thread_session(other);
+    let request_id = std::iter::from_fn(|| rx.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::FetchModels { request_id } => Some(request_id),
+            _ => None,
+        })
+        .expect("provider-scoped model refresh");
+    let mut alternate = stripped[0].clone();
+    alternate.model = "alternate-only".into();
+    alternate.default_service_tier = None;
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut app_server,
+        AppEvent::ApiKeyCompatModelsLoaded {
+            request_id,
+            result: Ok(crate::model_catalog::ModelListing {
+                models: vec![alternate.clone()],
+                providers: Vec::new(),
+            }),
+        },
+    ))
+    .await?;
+    assert_eq!(app.model_catalog.models(), vec![alternate]);
+
     let mut config = app.config.clone();
     config.service_tier = None;
     config.features.enable(Feature::FastMode)?;
@@ -279,9 +310,11 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
         let started = app_server.start_thread(&config).await?;
         assert_eq!(started.session.service_tier.as_deref(), expected_tier);
     }
-    // A resumed model can be absent from the previous provider's cached catalog.
+    // Reattach the actual configured provider before exercising a real model/list.
+    // The alternate provider above is a synthetic picker response only.
     app.chat_widget
         .handle_key_event(KeyEvent::from(KeyCode::Esc));
+    app.chat_widget.handle_thread_session(session);
     let current_model = app.chat_widget.current_model().to_string();
     app.chat_widget.open_model_popup();
     let request_id = std::iter::from_fn(|| rx.try_recv().ok())
@@ -322,7 +355,7 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
     assert!(
         !app.chat_widget
             .model_catalog()
-            .models
+            .models()
             .iter()
             .any(|preset| preset.model == current_model)
     );
@@ -614,7 +647,7 @@ async fn prepare_startup_tooltip_override_persists_model_availability_nux_count(
         message: "gpt-5.6-terra is available".to_string(),
     });
 
-    let mut local_settings = crate::local_settings::LocalSettings::from(&config);
+    let mut local_settings = crate::test_support::client_settings(&config);
     let tooltip = prepare_startup_tooltip_override(
         &mut local_settings,
         &presets,

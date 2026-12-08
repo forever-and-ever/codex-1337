@@ -57,6 +57,9 @@ use crate::config_update::read_remote_project_trust_with_policy;
 use crate::local_settings::LocalSettings;
 use crate::onboarding::onboarding_screen::DirectoryTrustDecision;
 use crate::onboarding::onboarding_screen::DirectoryTrustPreparation;
+use crate::resume_permissions::DeferredResumePreset;
+use crate::resume_permissions::ResumePermissions;
+use crate::resume_permissions::scope_permissions;
 use crate::resume_picker::SessionSelection;
 use crate::startup_hooks_review::HooksReviewDecision;
 use crate::startup_hooks_review::choose_startup_hooks_review;
@@ -77,6 +80,13 @@ pub(super) struct ResumeContext {
     settings: LocalSettings,
     purpose: ResumePurpose,
     startup_bootstrap: Option<Arc<AppServerBootstrap>>,
+    preset: Option<ResumePreset>,
+}
+
+#[derive(Clone)]
+enum ResumePreset {
+    Pending(DeferredResumePreset),
+    Resolved(Box<Config>),
 }
 
 #[derive(Clone)]
@@ -222,6 +232,7 @@ pub(super) enum ResumeStage {
     },
     Hooks(Box<ResumeContext>),
     StartupBootstrap(Box<ResumeContext>),
+    PresetConfig(Box<ResumeContext>),
     Acquiring(Box<ResumeContext>),
     RestoringBlank(Box<ResumeContext>),
     Viewing {
@@ -261,6 +272,7 @@ impl ResumeStage {
             | Self::Trust { context, .. }
             | Self::Hooks(context)
             | Self::StartupBootstrap(context)
+            | Self::PresetConfig(context)
             | Self::Acquiring(context)
             | Self::RestoringBlank(context)
             | Self::Viewing { context, .. } => context.target.thread_id,
@@ -311,6 +323,7 @@ enum ResumeOutcome {
     Rechecked(Result<api::Thread>),
     Hooks(Result<HooksListEntry, String>),
     StartupBootstrap(Result<AppServerBootstrap>),
+    PresetConfig(Result<Box<Config>>),
     Acquired(PreparedSession),
     Cached(AppServerStartedThread),
     Viewed(PreparedView),
@@ -331,6 +344,7 @@ enum ResumeEffect {
     Recheck(ThreadId),
     Hooks(PathBuf),
     StartupBootstrap(Box<StartupBootstrapInput>),
+    PresetConfig(Box<navigation_config::ScopedResumeConfig>),
     Acquire(Box<ResumePreparation>),
     Fork(Box<ForkPreparation>),
     Cached(Box<AppServerStartedThread>),
@@ -460,6 +474,9 @@ impl App {
                                 })
                                 .and_then(|result| result),
                             )
+                        }
+                        ResumeEffect::PresetConfig(plan) => {
+                            ResumeOutcome::PresetConfig(Box::pin(plan.run()).await)
                         }
                         ResumeEffect::Acquire(plan) => {
                             ResumeOutcome::Acquired(Box::pin(plan.run()).await)
@@ -738,6 +755,24 @@ impl App {
             );
             return;
         }
+        if let Some(ResumePreset::Pending(preset)) = &context.preset {
+            let plan = match self.capture_resume_preset(preset, context.config.cwd.to_path_buf()) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    self.add_agents_overview_error(format!(
+                        "Cannot prepare --approve-for-me: {error:#}"
+                    ));
+                    return;
+                }
+            };
+            operation.intent = NavigationIntent::Resume(ResumeStage::PresetConfig(context));
+            self.spawn_resume_effect(
+                operation,
+                server.request_handle(),
+                ResumeEffect::PresetConfig(plan),
+            );
+            return;
+        }
         let loaded_overview = matches!(&context.purpose, ResumePurpose::Overview { thread, .. } if !matches!(thread.status, api::ThreadStatus::NotLoaded));
         if let ResumePurpose::Overview { baseline, .. } = &mut context.purpose {
             **baseline = OverviewBaseline::capture(&context.config);
@@ -848,13 +883,24 @@ impl App {
                 } else {
                     self.resume_model_settings()
                 };
+                let (config, permissions) = match &context.preset {
+                    Some(ResumePreset::Resolved(preset)) => (
+                        scope_permissions(&context.config, (**preset).clone()),
+                        ResumePermissions::PRESET,
+                    ),
+                    Some(ResumePreset::Pending(_)) => unreachable!("preset not resolved"),
+                    None => (
+                        context.config.clone(),
+                        self.resume_permission_overrides(&context.config),
+                    ),
+                };
                 ResumeEffect::Acquire(Box::new(server.prepare_resume_thread(
                     RequestPolicy::Interactive,
                     &context.settings,
-                    context.config.clone(),
+                    config,
                     context.target.thread_id,
                     model,
-                    self.resume_permission_overrides(&context.config),
+                    permissions,
                 )))
             }
         };
@@ -1224,6 +1270,21 @@ impl App {
                     "Unable to bootstrap saved session: {error:#}"
                 )),
             },
+            (ResumeStage::PresetConfig(mut context), ResumeOutcome::PresetConfig(result))
+                if matching =>
+            {
+                match result {
+                    Ok(config) => {
+                        context.preset = Some(ResumePreset::Resolved(config));
+                        self.acquire_resumed_thread(server, operation, context);
+                    }
+                    Err(error) => {
+                        self.add_agents_overview_error(format!(
+                            "Cannot prepare --approve-for-me: {error:#}"
+                        ));
+                    }
+                }
+            }
             (ResumeStage::Hooks(context), ResumeOutcome::Hooks(result)) if matching => {
                 match result {
                     Ok(hooks) => {
@@ -1277,7 +1338,8 @@ impl App {
                     }
                     result => {
                         if matching
-                            && !(matches!(custody, SubscriptionCustody::None)
+                            && !(context.preset.is_none()
+                                && matches!(custody, SubscriptionCustody::None)
                                 && result
                                     .as_ref()
                                     .is_err_and(crate::app_server_session::is_active_writer_error))
@@ -1314,6 +1376,7 @@ impl App {
                             SubscriptionCustody::None
                                 if matching
                                     && !forked
+                                    && context.preset.is_none()
                                     && result.as_ref().is_err_and(|error| {
                                         crate::app_server_session::is_active_writer_error(error)
                                             || crate::app_server_session::model_provider_error(
@@ -1603,6 +1666,14 @@ impl App {
         {
             return AppRunControl::Continue;
         }
+        let preset = if matches!(&source, ResumeSource::History(HistoryAction::Resume)) {
+            self.startup_history_input
+                .as_ref()
+                .and_then(|input| input.resume_preset.clone())
+                .map(ResumePreset::Pending)
+        } else {
+            None
+        };
         let purpose = ResumePurpose::from_source(source, &config);
         let context = Box::new(ResumeContext {
             target,
@@ -1610,6 +1681,7 @@ impl App {
             settings,
             purpose,
             startup_bootstrap: None,
+            preset,
         });
         if matches!(context.purpose, ResumePurpose::History(HistoryAction::Fork)) {
             return self.begin_resume_trust(server, operation, context, None);
@@ -1705,6 +1777,13 @@ impl App {
                 );
             }
             return Ok(());
+        }
+        if ready.context.preset.is_some() {
+            // The scoped launch preset won for this attach. Do not immediately overwrite
+            // the confirmed authority with a generic runtime launch override on its first turn.
+            self.runtime_approval_policy_override = None;
+            self.runtime_approvals_reviewer_override = None;
+            self.runtime_permission_profile_override = None;
         }
         if !read_only
             && self

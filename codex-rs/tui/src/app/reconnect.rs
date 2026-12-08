@@ -296,10 +296,42 @@ impl App {
             self.begin_reconnect();
             self.recover_failed_startup_reconnect();
             self.reconnect.failed = true;
-            self.chat_widget.reconnect_failed();
+            self.chat_widget.reconnect_failed(/*can_retry*/ false);
             return true;
         }
         self.begin_reconnect_inner(/*preserve_startup_input*/ true)
+    }
+
+    pub(super) fn offline_overview_notice(&self) -> &'static str {
+        if self.can_retry_reconnect() {
+            "Reconnect failed — return to the conversation and press Ctrl+R to retry"
+        } else if self.reconnect.failed {
+            "Reconnect failed — agent list is stale; relaunch to retry"
+        } else {
+            "Reconnecting — agent list is stale"
+        }
+    }
+
+    pub(super) fn can_retry_reconnect(&self) -> bool {
+        self.reconnect.offline
+            && self.reconnect.failed
+            && !matches!(self.app_server_target, AppServerTarget::Embedded)
+            && !matches!(
+                self.reconnect.presentation,
+                ReconnectPresentation::Startup(_)
+            )
+            && self.current_displayed_thread_id().is_some()
+    }
+
+    // Let the event loop start a fresh bounded attempt without pausing input again.
+    pub(super) fn retry_reconnect(&mut self) {
+        self.reconnect.presentation = ReconnectPresentation::Conversation;
+        self.reconnect.failed = false;
+        self.chat_widget.show_reconnecting();
+        let notice = self.offline_overview_notice();
+        if let Ok(mut state) = self.agents_overview.view_state.lock() {
+            state.connection_notice = Some(notice);
+        }
     }
 
     fn begin_reconnect_inner(&mut self, preserve_startup_input: bool) -> bool {
@@ -527,7 +559,7 @@ impl App {
             connection.is_managed_daemon = connection.is_local_daemon && managed_daemon;
         }
         self.model_catalog = Arc::new(
-            ModelCatalog::new(bootstrap.available_models)
+            ModelCatalog::new(bootstrap.available_models, bootstrap.catalog_provider)
                 .for_backend(app_server.backend_id(), &mut self.provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );

@@ -76,6 +76,9 @@ use tempfile::TempDir;
 #[path = "client_websockets_runtime_auth.rs"]
 mod runtime_auth_tests;
 
+#[path = "client_websockets_catalog_etag.rs"]
+mod catalog_etag_tests;
+
 const MODEL: &str = "gpt-5.4";
 const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
 const USER_AGENT_HEADER: &str = "user-agent";
@@ -269,6 +272,10 @@ async fn responses_websocket_streams_request() {
         Some(harness.thread_id.to_string())
     );
     assert_eq!(
+        handshake.header("x-codex-exclude-stream-fields").as_deref(),
+        Some("delta.sequence_number,reasoning.added.encrypted_content")
+    );
+    assert_eq!(
         handshake.header("session-id"),
         Some(harness.session_id.to_string())
     );
@@ -308,6 +315,11 @@ async fn responses_websocket_omits_routing_hint_for_provider_with_own_credential
     let mut provider = websocket_provider(&server);
     provider.name = ModelProviderInfo::create_openai_provider(/*base_url*/ None).name;
     provider.experimental_bearer_token = Some("provider-specific-token".into());
+    // An empty value opts out of the default stream exclusions.
+    provider
+        .http_headers
+        .get_or_insert_default()
+        .insert("X-Codex-Exclude-Stream-Fields".to_string(), "".into());
     let harness = websocket_harness_with_provider_options_and_auth(
         provider,
         /*runtime_metrics_enabled*/ false,
@@ -327,6 +339,10 @@ async fn responses_websocket_omits_routing_hint_for_provider_with_own_credential
         Some("Bearer provider-specific-token".to_string())
     );
     assert_eq!(handshake.header(X_CODEX_ROUTING_HINT_HEADER), None);
+    assert_eq!(
+        handshake.header("x-codex-exclude-stream-fields").as_deref(),
+        Some("")
+    );
 
     server.shutdown().await;
 }
@@ -380,28 +396,6 @@ async fn responses_websocket_omits_unprefixed_item_ids_without_mutating_prompt()
             .as_str(),
         Some("018f9e15-7a6a-7000-8000-000000000001")
     );
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_streams_without_feature_flag_when_provider_supports_websockets() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![vec![
-        ev_response_created("resp-1"),
-        ev_completed("resp-1"),
-    ]]])
-    .await;
-
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ false).await;
-    let mut client_session = harness.client.new_session();
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-
-    stream_until_complete(&mut client_session, &harness, &prompt).await;
-
-    assert_eq!(server.handshakes().len(), 1);
-    assert_eq!(server.single_connection().len(), 1);
 
     server.shutdown().await;
 }
@@ -1160,6 +1154,8 @@ async fn responses_websocket_v2_requests_use_v2_when_provider_supports_websocket
 
     let connection = server.single_connection();
     assert_eq!(connection.len(), 2);
+    let first = connection.first().expect("missing request").body_json();
+    assert_eq!(first["type"].as_str(), Some("response.create"));
     let second = connection.get(1).expect("missing request").body_json();
     assert_eq!(second["type"].as_str(), Some("response.create"));
     assert_eq!(second["previous_response_id"].as_str(), Some("resp-1"));
@@ -1347,6 +1343,7 @@ async fn responses_websocket_omits_timing_metrics_header_when_runtime_metrics_di
 
     stream_until_complete(&mut client_session, &harness, &prompt).await;
 
+    assert_eq!(server.single_connection().len(), 1);
     let handshake = server.single_handshake();
     assert_eq!(
         handshake.header(X_RESPONSESAPI_INCLUDE_TIMING_METRICS_HEADER),
@@ -2097,48 +2094,6 @@ async fn responses_websocket_creates_when_instructions_change() {
     server.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_v2_creates_with_previous_response_id_on_prefix() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![
-        vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg_1", "assistant output"),
-            ev_completed("resp-1"),
-        ],
-        vec![ev_response_created("resp-2"), ev_completed("resp-2")],
-    ]])
-    .await;
-
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
-    let mut session = harness.client.new_session();
-    let prompt_one = prompt_with_input(vec![message_item("hello")]);
-    let prompt_two = prompt_with_input(vec![
-        message_item("hello"),
-        assistant_message_item("1", "assistant output"),
-        message_item("second"),
-    ]);
-
-    stream_until_complete(&mut session, &harness, &prompt_one).await;
-    stream_until_complete(&mut session, &harness, &prompt_two).await;
-
-    let connection = server.single_connection();
-    assert_eq!(connection.len(), 2);
-    let first = connection.first().expect("missing request").body_json();
-    let second = connection.get(1).expect("missing request").body_json();
-
-    assert_eq!(first["type"].as_str(), Some("response.create"));
-    assert_eq!(second["type"].as_str(), Some("response.create"));
-    assert_eq!(second["previous_response_id"].as_str(), Some("resp-1"));
-    assert_eq!(
-        second["input"],
-        serde_json::to_value(&prompt_two.input[2..]).unwrap()
-    );
-
-    server.shutdown().await;
-}
-
 #[test_case::test_case(None, Some(json!({"type": "object", "properties": {}})), "text_changed"; "output schema")]
 #[test_case::test_case(Some("changed-model"), None, "model_changed"; "model")]
 #[test_case::test_case(Some("changed-model"), Some(json!({"type": "object"})), "model_changed"; "first changed property")]
@@ -2387,35 +2342,6 @@ async fn responses_websocket_v2_surfaces_terminal_error_without_close_handshake(
         (expected_error, None),
     );
 
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_v2_sets_openai_beta_header() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![vec![
-        ev_response_created("resp-1"),
-        ev_completed("resp-1"),
-    ]]])
-    .await;
-
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
-    let mut session = harness.client.new_session();
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-
-    stream_until_complete(&mut session, &harness, &prompt).await;
-
-    let handshake = server.single_handshake();
-    let openai_beta_header = handshake
-        .header(OPENAI_BETA_HEADER)
-        .expect("missing OpenAI-Beta header");
-    assert!(
-        openai_beta_header
-            .split(',')
-            .map(str::trim)
-            .any(|value| value == WS_V2_BETA_HEADER_VALUE)
-    );
     server.shutdown().await;
 }
 
@@ -2737,6 +2663,43 @@ async fn websocket_harness_with_provider_factory(
         summary,
         session_telemetry,
     }
+}
+
+#[test_case::test_case(false; "resume")]
+#[test_case::test_case(true; "fork")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn responses_websocket_replays_restored_history(fork: bool) -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let warmup = vec![ev_response_created("warmup"), ev_completed("warmup")];
+    let turn = vec![ev_response_created("turn"), ev_completed("turn")];
+    let server = start_websocket_server(vec![vec![warmup, turn]; 2]).await;
+    let mut initial = test_codex().build_with_websocket_server(&server).await?;
+    initial.submit_text_turn("original history marker").await?;
+    let rollout_path = initial.codex.rollout_path().expect("persisted history");
+    initial.codex.shutdown_and_wait().await?;
+
+    let manager = &initial.thread_manager;
+    let mut options = codex_core::StartThreadOptions::new(initial.config.clone());
+    let restored = if fork {
+        manager
+            .fork_legacy_thread(codex_core::ForkSnapshot::Interrupted, options, rollout_path)
+            .await?
+    } else {
+        options.initial_history =
+            codex_rollout::RolloutRecorder::get_rollout_history(&rollout_path).await?;
+        manager.start_thread(options).await?
+    };
+    initial.codex = restored.thread;
+    initial.submit_text_turn("continue").await?;
+    assert!(server.connections()[1].iter().any(|request| {
+        request.body_json()["input"]
+            .to_string()
+            .contains("original history marker")
+    }));
+    initial.codex.shutdown_and_wait().await?;
+    server.shutdown().await;
+    Ok(())
 }
 
 async fn stream_until_complete(

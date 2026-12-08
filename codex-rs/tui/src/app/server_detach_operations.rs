@@ -133,7 +133,7 @@ pub(super) async fn send(
             if matches!(target.kind, DetachKind::FailedSide) {
                 let _: api::ThreadDeleteResponse = handle.request_typed(ClientRequest::ThreadDelete {
                     request_id: api::RequestId::String(format!("tui-operation-{id}-{thread_id}-rollback")),
-                    params: api::ThreadDeleteParams { thread_id: thread_id.to_string() },
+                    params: api::ThreadDeleteParams { thread_id: thread_id.to_string(), saved_side_chat_ids: None },
                 }).await?;
                 Ok(())
             } else { unsubscribe(handle, id, thread_id).await }

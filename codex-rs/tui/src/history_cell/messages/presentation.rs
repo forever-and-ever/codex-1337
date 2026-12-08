@@ -122,6 +122,7 @@ pub(super) fn user_lines(
             source.copy_as_prose |= copy_as_prose;
         }
     }
+    crate::terminal_hyperlinks::bidi::prepare_message(&mut lines);
     spoken(lines, Bracket::Prompt)
 }
 
@@ -199,10 +200,9 @@ pub(super) fn markdown_lines(
                 markdown,
             )
         };
-        spoken(
-            normalize_whitespace_only_hyperlink_lines(lines),
-            Bracket::Response,
-        )
+        let mut lines = normalize_whitespace_only_hyperlink_lines(lines);
+        crate::terminal_hyperlinks::bidi::prepare_message(&mut lines);
+        spoken(lines, Bracket::Response)
     };
     // The surfaces use different list-spacing keys as well as different markers.
     if let Some(rendered_lines) = &cell.rendered_lines {

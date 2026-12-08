@@ -198,6 +198,7 @@ impl TextLayout {
         // Headers are already laid out; frozen headers clip on resize rather than rewrapping chrome.
         let mut header = TextLayout::new(rows.lines.clone(), u16::MAX);
         let mut layout = self;
+        layout.blocks = std::sync::OnceLock::new();
         let prefix = header.text.len() + usize::from(!layout.logical.is_empty());
         for line in &mut header.logical {
             line.input_rows = usize::MAX..usize::MAX;

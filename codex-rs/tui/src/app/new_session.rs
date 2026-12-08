@@ -41,6 +41,7 @@ pub(super) fn overlay_new_session_defaults(
     if !has_launch_setting(config, cli_kv_overrides, "model_reasoning_effort") {
         config.model_reasoning_effort = defaults.model_reasoning_effort.clone();
     }
+    overlay_reasoning_summary(config, defaults, cli_kv_overrides);
     if harness_overrides.service_tier.is_none()
         && !has_launch_setting(config, cli_kv_overrides, "service_tier")
     {
@@ -56,6 +57,16 @@ pub(super) fn overlay_new_session_defaults(
             .get("daybreak")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
+    }
+}
+
+pub(super) fn overlay_reasoning_summary(
+    config: &mut Config,
+    defaults: &codex_app_server_protocol::Config,
+    cli_kv_overrides: &[(String, TomlValue)],
+) {
+    if !has_launch_setting(config, cli_kv_overrides, "model_reasoning_summary") {
+        config.model_reasoning_summary = defaults.model_reasoning_summary;
     }
 }
 

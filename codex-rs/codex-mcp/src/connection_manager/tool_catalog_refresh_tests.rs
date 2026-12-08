@@ -96,6 +96,7 @@ impl MutableCatalog {
                 tool_catalog_cache_context: None,
                 startup_complete: Arc::new(AtomicBool::new(true)),
                 startup_reconnect: None,
+                startup_warning_emitted: None,
                 connection_slot: None,
                 cancel_token: CancellationToken::new(),
             },

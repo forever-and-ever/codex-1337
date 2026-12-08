@@ -75,7 +75,7 @@ pub(crate) fn footer(
     choice: usize,
     tabs: ChatTabs<'_>,
     new_chat: NewChatState,
-) -> (footer_hint::HintLine, Vec<Option<ChooserAction>>) {
+) -> footer_hint::HintLine<ChooserAction> {
     let hint = |action| list_hint(keymap, action);
     let movement = [ListAction::MoveUp, ListAction::MoveDown]
         .into_iter()
@@ -86,7 +86,7 @@ pub(crate) fn footer(
     let hide = keymap
         .primary_hint(KeymapContext::Global, "hide_pane")
         .map(super::key_hint::ShortcutHint::display_label);
-    let (hints, actions): (Vec<_>, Vec<_>) = [
+    let hints = [
         (
             hint(ListAction::Accept).filter(|_| new_chat == NewChatState::Available),
             if tabs.retry_row(choice)
@@ -117,12 +117,18 @@ pub(crate) fn footer(
         (hide, "hide pane", Some(ChooserAction::Hide)),
     ]
     .into_iter()
-    .filter_map(|(keys, label, action)| Some((footer_hint::shortcut(&keys?, label), action)))
-    .unzip();
-    (
-        footer_hint::HintLine::new(hints, body_row(area, area.y).width),
-        actions,
-    )
+    .filter_map(|(key, label, action)| {
+        let key = key?;
+        Some(match action {
+            Some(action) => footer_hint::Hint::Button {
+                key: Some(key),
+                label,
+                action,
+            },
+            None => footer_hint::Hint::Key(key, label.into()),
+        })
+    });
+    footer_hint::render_row(hints, body_row(area, area.y).width)
 }
 
 const CHAT_TAB: &str = " Side chat ";

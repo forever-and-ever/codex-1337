@@ -121,6 +121,7 @@ impl ChatWidget {
                 | SlashCommand::Memories
                 | SlashCommand::Config
                 | SlashCommand::Title
+                | SlashCommand::Status
                 | SlashCommand::Statusline
                 | SlashCommand::Theme,
             ) => false,

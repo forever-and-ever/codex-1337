@@ -30,7 +30,6 @@ impl ChatWidget {
         identity: UserPromptIdentity,
         timestamp: Option<history_cell::HistoryTimestamp>,
     ) {
-        self.transcript.last_status_copy_targets = None;
         self.last_rendered_user_message_display = Some(display.clone());
         self.last_rendered_user_prompt = identity.clone();
         if !display.message.trim().is_empty()

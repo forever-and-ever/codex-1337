@@ -144,75 +144,25 @@ pub(crate) async fn capture_binding_with_mode(
     .unwrap_or("unknown");
     let optional_mcp_startup_grace = config.optional_mcp_startup_grace;
     let exposure = config.mcp_server_catalog.exposure();
-    let server_snapshots = join_all(connections.servers.iter().map(|(server_name, view)| async move {
-        if !view
-            .connection
-            .client
-            .startup_complete
-            .load(Ordering::Acquire)
-        {
-            if mode == CatalogReadMode::Current {
-                return (server_name, view, view.cached_startup_tools(/*fallback*/ None));
-            }
-            let required = connections.required_servers.binary_search(server_name).is_ok();
-            // Keep the catalog that lets us skip startup even if it expires during the wait.
-            let cached_tools = view.cached_startup_tools(/*fallback*/ None);
-            let has_cached_tools = cached_tools.is_some();
-            let must_wait_for_startup = (required
-                && (!view.allows_cached_startup() || !has_cached_tools))
-                || required_servers
-                    .iter()
-                    .any(|required| required == server_name)
-                || (connections.is_selected_plugin_server(server_name)
-                    && connections
-                        .plugin_id_for_server(server_name)
-                        .is_some_and(|plugin_id| required_plugins.contains(plugin_id)))
-                || (view.connection.client.is_codex_apps_mcp_server && !has_cached_tools);
-            if !must_wait_for_startup && has_cached_tools {
-                trace!(server_name = %server_name, "using cached MCP catalog without waiting for startup");
-                return (server_name, view, cached_tools);
-            }
-            if !must_wait_for_startup && optional_mcp_startup_grace.is_zero() {
-                if let Some(cache) = view.connection.client.tool_catalog_cache_context.as_ref()
-                {
-                    cache.optional_startup_deadline(
-                        tokio::time::Instant::now(),
-                        optional_mcp_startup_grace,
-                    );
-                }
-                let _ = view.connection.client().await;
-            } else if !must_wait_for_startup {
-                let optional_startup_deadline = if view.connection.startup_is_dormant() {
-                    tokio::time::Instant::now() + optional_mcp_startup_grace
-                } else {
-                    *connections.optional_startup_deadline.get_or_init(|| {
-                        tokio::time::Instant::now() + optional_mcp_startup_grace
-                    })
-                };
-                let startup_deadline = view
-                    .connection
-                    .client
-                    .tool_catalog_cache_context
-                    .as_ref()
-                    .map_or(optional_startup_deadline, |cache| {
-                        cache.optional_startup_deadline(
-                            optional_startup_deadline,
+    let server_snapshots = join_all(connections.servers.iter().map(
+        |(server_name, view)| async move {
+            let cached_tools = match mode {
+                CatalogReadMode::Current => view.cached_startup_tools(/*fallback*/ None),
+                CatalogReadMode::Boundary => {
+                    connections
+                        .wait_for_binding_startup(
+                            server_name,
+                            view,
+                            required_servers,
+                            required_plugins,
                             optional_mcp_startup_grace,
                         )
-                    });
-                if tokio::time::timeout_at(startup_deadline, view.connection.client())
-                    .await
-                    .is_err()
-                {
-                    trace!(server_name = %server_name, "omitting pending optional MCP server");
+                        .await
                 }
-                return (server_name, view, cached_tools);
-            }
-            let _ = view.connection.client().await;
-            return (server_name, view, cached_tools);
-        }
-        (server_name, view, None)
-    }))
+            };
+            (server_name, view, cached_tools)
+        },
+    ))
     .instrument(tracing::info_span!("mcp.binding.startup_wait"))
     .await;
     let server_results = join_all(server_snapshots.into_iter().map(|(server_name, view, cached_tools)| async move {
@@ -245,6 +195,17 @@ pub(crate) async fn capture_binding_with_mode(
                 && !(accepts_cached_catalog
                     && connections.required_servers.binary_search(server_name).is_ok())
             {
+                if mode == CatalogReadMode::Boundary
+                    && let Some(warning_emitted) = &view.connection.client.startup_warning_emitted
+                    && !warning_emitted.swap(true, Ordering::Relaxed)
+                {
+                    tracing::warn!(
+                        target: "codex_mcp_startup",
+                        server_name = ?server_name.name(),
+                        reason = "startup still pending; omitted from this turn",
+                        "MCP server unavailable"
+                    );
+                }
                 return None;
             }
             let client = match mode {

@@ -52,13 +52,15 @@ async fn reasoning_status_accepts_bold_text_with_a_plain_suffix() {
     );
     let before_close = chat
         .reasoning_header
-        .as_deref()
+        .as_ref()
+        .map(|header| header.text.as_str())
         .unwrap_or("Working")
         .to_string();
     delta(&mut chat, "reasoning", "**: running suite");
     let after_close = chat
         .reasoning_header
-        .as_deref()
+        .as_ref()
+        .map(|header| header.text.as_str())
         .unwrap_or("Working")
         .to_string();
 
@@ -78,7 +80,8 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     let capture = |chat: &ChatWidget, headers: &mut Vec<String>| {
         headers.push(
             chat.reasoning_header
-                .as_deref()
+                .as_ref()
+                .map(|header| header.text.as_str())
                 .unwrap_or("Working")
                 .to_string(),
         );
@@ -122,7 +125,10 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     for width in [80, 40] {
         let view = super::super::work_status::WorkStatusView {
             goal: None,
-            reasoning: chat.reasoning_header.as_deref(),
+            reasoning: chat
+                .reasoning_header
+                .as_ref()
+                .map(|header| header.text.as_str()),
         };
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
             width,
@@ -146,7 +152,10 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     assert!(!chat.bottom_pane.status_indicator_visible());
     chat.on_task_started();
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Working"
     );
 }
@@ -167,13 +176,19 @@ async fn voice_handoff_preserves_typed_reasoning_and_ignores_private_items() {
         Some("typed")
     );
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Checking repository"
     );
 
     delta(&mut chat, "typed", "\n**Verifying changes**");
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Verifying changes"
     );
     complete(&mut chat, "typed");
@@ -200,7 +215,10 @@ async fn reasoning_status_preserves_an_explicit_wait_and_restores_the_heading() 
         .finish("review-1");
     chat.restore_reasoning_status_header();
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Choosing the missing-data fix"
     );
 }
@@ -232,7 +250,10 @@ async fn reasoning_status_replay_retains_last_usable_heading() {
             ThreadItemRenderSource::Replay(ReplayKind::ThreadSnapshot),
         );
         assert_eq!(
-            chat.reasoning_header.as_deref().unwrap_or("Working"),
+            chat.reasoning_header
+                .as_ref()
+                .map(|header| header.text.as_str())
+                .unwrap_or("Working"),
             expected
         );
     }
@@ -249,19 +270,28 @@ async fn reasoning_status_accepts_plain_lines_and_ignores_empty_sections() {
         "# Checking files\n<!-- progress -->\nPreparing response",
     );
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Preparing response"
     );
     complete(&mut chat, "first");
     handle_agent_reasoning_started(&mut chat, "second");
     delta(&mut chat, "second", "<!-- no public update -->");
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Preparing response"
     );
     delta(&mut chat, "second", "\n**Verifying results**");
     assert_eq!(
-        chat.reasoning_header.as_deref().unwrap_or("Working"),
+        chat.reasoning_header
+            .as_ref()
+            .map(|header| header.text.as_str())
+            .unwrap_or("Working"),
         "Verifying results"
     );
 }
@@ -321,7 +351,10 @@ async fn completed_reasoning_stays_in_expanded_transcript_for_live_and_replay() 
         let rendered = format!(
             "Compact history:\n{}\nLive status:\n{}\nExpanded transcript:\n{}",
             ratatui::text::Text::from(compact),
-            chat.reasoning_header.as_deref().unwrap_or("Working"),
+            chat.reasoning_header
+                .as_ref()
+                .map(|header| header.text.as_str())
+                .unwrap_or("Working"),
             ratatui::text::Text::from(expanded),
         );
         renders.push(rendered);

@@ -44,6 +44,7 @@ impl App {
                             app.local_settings
                                 .copy_on_select(&codex_terminal_detection::terminal_info()),
                             app.local_settings.tui.mouse_scroll_speed.unwrap_or(1.0),
+                            app.transcript_view.bidi_layout,
                         ));
                         frame.schedule_frame();
                     }

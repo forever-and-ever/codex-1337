@@ -19,8 +19,8 @@ use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
-use codex_model_provider_info::OPENAI_PROVIDER_NAME;
 use codex_model_provider_info::built_in_model_providers;
+use codex_model_provider_info::uses_builtin_auth;
 use std::collections::BTreeSet;
 
 fn string_field(config: Option<&TomlValue>, key: &str) -> Option<String> {
@@ -207,10 +207,6 @@ pub(super) fn summarize_provider(
         base_url,
         settings,
     }
-}
-
-pub(super) fn uses_builtin_auth(name: &str) -> bool {
-    name == OPENAI_PROVIDER_NAME
 }
 
 pub(super) fn writable_user_layer<'a>(

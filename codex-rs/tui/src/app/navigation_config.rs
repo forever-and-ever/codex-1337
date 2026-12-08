@@ -8,6 +8,7 @@ use super::PathBuf;
 use super::Result;
 use super::config_persistence;
 use crate::local_settings::LocalSettings;
+use crate::resume_permissions::DeferredResumePreset;
 
 pub(super) struct ConfigRebuild {
     builder: ConfigBuilder,
@@ -46,7 +47,63 @@ impl ConfigRebuild {
     }
 }
 
+pub(super) struct ScopedResumeConfig {
+    builder: ConfigBuilder,
+    network: codex_http_client::NetworkPolicy,
+    additional_dirs: Vec<PathBuf>,
+}
+
+impl ScopedResumeConfig {
+    pub(super) async fn run(self: Box<Self>) -> Result<Box<Config>> {
+        let scoped = config_persistence::build_config_on_runtime_worker(
+            self.builder,
+            self.network,
+            "Failed to resolve --approve-for-me for the selected conversation".into(),
+        )
+        .await?;
+        if let Some(warning) = crate::add_dir_warning_message(
+            &self.additional_dirs,
+            &scoped.permissions.effective_permission_profile(),
+            scoped.cwd.as_path(),
+        ) {
+            color_eyre::eyre::bail!("Error adding directories: {warning}");
+        }
+        Ok(Box::new(scoped))
+    }
+}
+
 impl App {
+    pub(super) fn capture_resume_preset(
+        &self,
+        deferred: &DeferredResumePreset,
+        cwd: PathBuf,
+    ) -> Result<Box<ScopedResumeConfig>> {
+        let mut overrides = self.harness_overrides.clone();
+        overrides.cwd = Some(cwd);
+        if deferred.preset.overrides_root_permissions {
+            overrides.sandbox_mode = None;
+            overrides.approval_policy = None;
+        }
+        let additional_dirs = overrides.additional_writable_roots.clone();
+        let parsed = deferred
+            .preset
+            .config
+            .parse_overrides()
+            .map_err(color_eyre::Report::msg)?;
+        let builder = ConfigBuilder::default()
+            .codex_home(self.config.codex_home.to_path_buf())
+            .cli_overrides(parsed)
+            .harness_overrides(overrides)
+            .loader_overrides(self.loader_overrides.clone())
+            .cloud_config_bundle(self.cloud_config_bundle.clone())
+            .strict_config(deferred.strict_config);
+        Ok(Box::new(ScopedResumeConfig {
+            builder,
+            network: self.config.application_network_policy.clone(),
+            additional_dirs,
+        }))
+    }
+
     pub(super) fn capture_config_rebuild(
         &self,
         cwd: PathBuf,

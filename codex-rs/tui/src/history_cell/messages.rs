@@ -443,7 +443,8 @@ impl AgentMessageCell {
         }
     }
 
-    pub(crate) fn new_hyperlink_lines(lines: Vec<HyperlinkLine>, is_first_line: bool) -> Self {
+    pub(crate) fn new_hyperlink_lines(mut lines: Vec<HyperlinkLine>, is_first_line: bool) -> Self {
+        crate::terminal_hyperlinks::bidi::prepare_message(&mut lines);
         Self {
             lines,
             is_first_line,
@@ -675,7 +676,8 @@ impl PartialEq for StreamingAgentTailCell {
 }
 
 impl StreamingAgentTailCell {
-    pub(crate) fn new(lines: Vec<HyperlinkLine>, is_first_line: bool) -> Self {
+    pub(crate) fn new(mut lines: Vec<HyperlinkLine>, is_first_line: bool) -> Self {
+        crate::terminal_hyperlinks::bidi::prepare_message(&mut lines);
         Self {
             lines,
             is_first_line,

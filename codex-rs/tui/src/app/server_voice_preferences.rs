@@ -1,40 +1,23 @@
-//! Connection-owned voice preference reads and acknowledged-write confirmation.
-
+//! Connection-owned account voice settings and acknowledgement read-back.
 use super::App;
 use super::AppServerRequestHandle;
 use super::ClientRequest;
-use super::ConfigBatchWriteParams;
-use super::ConfigWriteResponse;
 use super::ConnectionMutation;
 use super::OperationReceipt;
-use super::PathBuf;
 use super::PendingSubmission;
 use super::Result;
 use super::ServerOperation;
 use super::SubmissionRequest;
+use super::ThreadId;
 use super::TypedRequestError;
 use super::Uuid;
-use super::WriteStatus;
-use super::config_persistence;
-use super::realtime_settings;
 use codex_app_server_protocol as api;
-use codex_protocol::protocol::RealtimeVoice;
-use codex_protocol::protocol::RealtimeVoicesList;
 
 #[derive(Clone)]
 pub(in crate::app) enum VoicePreferenceOperation {
-    Open {
-        cwd: PathBuf,
-    },
-    Save {
-        cwd: PathBuf,
-        voice: RealtimeVoice,
-    },
-    Confirm {
-        cwd: PathBuf,
-        voice: RealtimeVoice,
-        write: Box<ConfigWriteResponse>,
-    },
+    Open { origin: Option<ThreadId> },
+    Save { voice: api::AccountVoiceOption },
+    Confirm { voice: api::AccountVoiceOption },
 }
 
 impl VoicePreferenceOperation {
@@ -45,25 +28,9 @@ impl VoicePreferenceOperation {
 
 #[derive(Debug)]
 pub(in crate::app) enum VoicePreferenceReceipt {
-    Choices(Result<(RealtimeVoicesList, Option<RealtimeVoice>), String>),
-    Saved(ConfigWriteResponse),
-    Confirmed(Result<Option<RealtimeVoice>, String>),
-}
-
-async fn list_voices(
-    handle: &AppServerRequestHandle,
-    id: Uuid,
-) -> Result<RealtimeVoicesList, String> {
-    handle
-        .request_typed::<api::ThreadRealtimeListVoicesResponse>(
-            ClientRequest::ThreadRealtimeListVoices {
-                request_id: api::RequestId::String(format!("tui-voice-list-{id}")),
-                params: api::ThreadRealtimeListVoicesParams {},
-            },
-        )
-        .await
-        .map(|response| response.voices)
-        .map_err(|error| error.to_string())
+    Choices(api::AccountVoiceSettingsReadResponse),
+    Saved,
+    Confirmed(api::AccountVoiceSettingsReadResponse),
 }
 
 pub(super) async fn send(
@@ -71,66 +38,39 @@ pub(super) async fn send(
     id: Uuid,
     operation: VoicePreferenceOperation,
 ) -> Result<OperationReceipt, TypedRequestError> {
+    let request_id = api::RequestId::String(format!("tui-voice-settings-{id}"));
     let receipt = match operation {
-        VoicePreferenceOperation::Open { cwd } => {
-            let result = async {
-                let voices = list_voices(&handle, id)
-                    .await
-                    .map_err(|error| format!("Failed to list voices: {error}"))?;
-                let config = crate::config_update::read_effective_config_if_supported(handle, &cwd)
-                    .await
-                    .map_err(|error| format!("Failed to read voice settings: {error}"))?;
-                let selected = config
-                    .as_ref()
-                    .map(|config| {
-                        realtime_settings::configured_voice(&config.config, voices.default_v1)
-                    })
-                    .transpose()
-                    .map(Option::flatten)
-                    .map_err(|error| format!("Failed to read voice settings: {error}"))?;
-                Ok((voices, selected))
-            }
-            .await;
-            VoicePreferenceReceipt::Choices(result)
-        }
+        VoicePreferenceOperation::Open { .. } => VoicePreferenceReceipt::Choices(
+            handle
+                .request_typed(ClientRequest::AccountVoiceSettingsRead {
+                    request_id,
+                    params: None,
+                })
+                .await?,
+        ),
         VoicePreferenceOperation::Save { voice, .. } => {
-            let response = handle
-                .request_typed::<ConfigWriteResponse>(ClientRequest::ConfigBatchWrite {
-                    request_id: api::RequestId::String(format!("tui-voice-save-{id}")),
-                    params: ConfigBatchWriteParams {
-                        edits: vec![crate::config_update::replace_config_value(
-                            "realtime.voice",
-                            serde_json::json!(voice),
-                        )],
-                        file_path: None,
-                        expected_version: None,
-                        reload_user_config: true,
-                    },
+            let _: api::AccountVoiceSettingsWriteResponse = handle
+                .request_typed(ClientRequest::AccountVoiceSettingsWrite {
+                    request_id,
+                    params: api::AccountVoiceSettingsWriteParams { voice: voice.voice },
                 })
                 .await?;
-            VoicePreferenceReceipt::Saved(response)
+            VoicePreferenceReceipt::Saved
         }
-        VoicePreferenceOperation::Confirm { cwd, voice, write } => {
-            let result = async {
-                let voices = list_voices(&handle, id).await.map_err(|error| format!("Voice preference was saved, but the effective voice could not be confirmed: {error}"))?;
-                let config = crate::config_update::read_effective_config_if_supported(handle, &cwd).await.map_err(|error| format!("Voice preference was saved, but effective settings could not be read: {error}"))?;
-                match config {
-                    Some(config) => realtime_settings::configured_voice(&config.config, voices.default_v1).map_err(|error| format!("Voice preference was saved, but effective settings could not be read: {error}")),
-                    None if write.status == WriteStatus::OkOverridden => Err("Voice preference was saved, but effective settings could not be read: the saved voice is overridden, but this server cannot read effective settings".into()),
-                    None => Ok(Some(voice)),
-                }
-            }.await;
-            VoicePreferenceReceipt::Confirmed(result)
-        }
+        VoicePreferenceOperation::Confirm { .. } => VoicePreferenceReceipt::Confirmed(
+            handle
+                .request_typed(ClientRequest::AccountVoiceSettingsRead {
+                    request_id,
+                    params: None,
+                })
+                .await?,
+        ),
     };
     Ok(OperationReceipt::VoicePreference(receipt))
 }
 
 impl App {
-    pub(super) fn continue_voice_preference(
-        active: &mut PendingSubmission,
-        write: &ConfigWriteResponse,
-    ) -> bool {
+    pub(super) fn continue_voice_preference(active: &mut PendingSubmission) -> bool {
         let SubmissionRequest::Operation(operation) = &mut active.request else {
             return false;
         };
@@ -138,13 +78,11 @@ impl App {
         else {
             return false;
         };
-        let VoicePreferenceOperation::Save { cwd, voice } = preference else {
+        let VoicePreferenceOperation::Save { voice } = preference else {
             return false;
         };
         *preference = VoicePreferenceOperation::Confirm {
-            cwd: cwd.clone(),
-            voice: *voice,
-            write: Box::new(write.clone()),
+            voice: voice.clone(),
         };
         true
     }
@@ -155,55 +93,24 @@ impl App {
         receipt: VoicePreferenceReceipt,
     ) {
         match (operation, receipt) {
-            (VoicePreferenceOperation::Open { cwd }, VoicePreferenceReceipt::Choices(result))
-                if self.chat_widget.config_ref().cwd.as_path() == cwd =>
-            {
-                match result {
-                    Ok((voices, selected)) => {
-                        self.chat_widget.open_realtime_voices(selected, voices);
-                    }
-                    Err(error) => self.chat_widget.add_error_message(error),
-                }
+            (
+                VoicePreferenceOperation::Open { origin },
+                VoicePreferenceReceipt::Choices(settings),
+            ) if *origin == self.current_displayed_thread_id() => {
+                self.chat_widget.open_realtime_voices(settings);
             }
             (
-                VoicePreferenceOperation::Confirm { cwd, voice, write },
-                VoicePreferenceReceipt::Confirmed(result),
-            ) if self.chat_widget.config_ref().cwd.as_path() == cwd => match result {
-                Ok(effective) => {
-                    self.config.realtime.voice = effective;
-                    self.chat_widget.set_realtime_voice(effective);
-                    if effective == Some(*voice) {
-                        self.chat_widget.on_realtime_voice_saved(*voice);
-                    } else {
-                        self.chat_widget.add_error_message(format!(
-                            "Voice preference was saved but not applied: {}",
-                            config_persistence::overridden_write_message(write)
-                        ));
-                    }
+                VoicePreferenceOperation::Confirm { voice, .. },
+                VoicePreferenceReceipt::Confirmed(settings),
+            ) => {
+                if settings.selected == voice.voice {
+                    self.chat_widget
+                        .add_info_message(format!("Voice set to {}.", voice.name), None);
+                } else {
+                    self.chat_widget.add_error_message("Voice preference was saved but the server did not confirm the selected voice.".into());
                 }
-                Err(error) => self.chat_widget.add_error_message(error),
-            },
-            (
-                VoicePreferenceOperation::Confirm { cwd, voice, write },
-                VoicePreferenceReceipt::Confirmed(result),
-            ) => match result {
-                Ok(effective) if effective == Some(*voice) => self.chat_widget.add_info_message(
-                    format!(
-                        "Voice preference saved and confirmed for {}.",
-                        cwd.display()
-                    ),
-                    None,
-                ),
-                Ok(_) => self.chat_widget.add_error_message(format!(
-                    "Voice preference was saved but not applied for {}: {}",
-                    cwd.display(),
-                    config_persistence::overridden_write_message(write)
-                )),
-                Err(error) => self
-                    .chat_widget
-                    .add_error_message(format!("Voice settings for {}: {error}", cwd.display())),
-            },
-            (_, VoicePreferenceReceipt::Saved(_)) => {
+            }
+            (_, VoicePreferenceReceipt::Saved) => {
                 unreachable!("acknowledged preference write must advance to confirmation")
             }
             _ => {}

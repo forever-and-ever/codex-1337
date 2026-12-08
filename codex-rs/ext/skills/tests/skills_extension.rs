@@ -338,8 +338,7 @@ async fn installed_extension_uses_host_service_snapshot() -> TestResult {
             .ok_or("skill path should have a parent")?,
     )?;
     std::fs::write(&skill_path, DEMO_SKILL_CONTENTS)?;
-    let mut config = default_config();
-    config.shadow_selection_enabled = true;
+    let config = default_config();
 
     let mut builder = ExtensionRegistryBuilder::new();
     install(&mut builder, skills_extension_config);
@@ -983,7 +982,8 @@ async fn host_world_state_uses_provider_catalog_with_core_compatible_rendering()
 }
 
 #[tokio::test]
-async fn selected_executor_catalog_follows_step_availability_and_reuses_its_cache() -> TestResult {
+async fn selected_executor_catalog_caches_root_selections_per_turn_and_reuses_discovery_snapshots()
+-> TestResult {
     let step_store = ExtensionData::new("step-1");
     let read_requests = Arc::new(Mutex::new(Vec::new()));
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -2413,18 +2413,33 @@ async fn cloud_discovery_is_gated_and_reports_failures() -> TestResult {
         refresh_registered_catalogs_for_step(&registry, &session_store, &thread_store, "turn-3")
             .await;
         assert_eq!(list_calls.load(Ordering::Relaxed), 2);
-        for contributor in registry.turn_lifecycle_contributors() {
-            contributor
-                .refresh_cloud_catalog(codex_extension_api::CloudCatalogRefreshInput {
-                    session_store: &session_store,
-                    thread_store: &thread_store,
-                })
-                .await
-                .map_err(|error| format!("partial catalogs should be accepted: {error}"))?;
+        let input = codex_extension_api::CloudCatalogRefreshInput {
+            session_store: &session_store,
+            thread_store: &thread_store,
+        };
+        let contributors = registry.turn_lifecycle_contributors();
+        for contributor in contributors {
+            assert_eq!(
+                contributor.refresh_cloud_catalog(input).await,
+                codex_extension_api::CloudCatalogRefreshOutcome::UNCHANGED
+            );
         }
         refresh_registered_catalogs_for_step(&registry, &session_store, &thread_store, "turn-4")
             .await;
         assert_eq!(list_calls.load(Ordering::Relaxed), 3);
+
+        // Re-arm the provider's first-call failure for an explicit refresh.
+        list_calls.store(0, Ordering::Relaxed);
+        let mut errors = Vec::new();
+        for contributor in contributors {
+            let outcome = contributor.refresh_cloud_catalog(input).await;
+            assert!(!outcome.needs_mcp_refresh);
+            errors.extend(outcome.result.err());
+        }
+        assert_eq!(
+            errors,
+            ["cloud skills unavailable: temporary cloud failure"]
+        );
     }
     Ok(())
 }
@@ -3417,7 +3432,6 @@ struct TestConfig {
     omit_descriptions: bool,
     bundled_skills_enabled: bool,
     cloud_skill_enabled: bool,
-    shadow_selection_enabled: bool,
 }
 
 fn default_config() -> TestConfig {
@@ -3427,7 +3441,6 @@ fn default_config() -> TestConfig {
         omit_descriptions: false,
         bundled_skills_enabled: true,
         cloud_skill_enabled: true,
-        shadow_selection_enabled: false,
     }
 }
 
@@ -3439,7 +3452,6 @@ fn skills_extension_config(config: &TestConfig) -> SkillsExtensionConfig {
         max_context_tokens: None,
         bundled_skills_enabled: config.bundled_skills_enabled,
         cloud_skill_enabled: config.cloud_skill_enabled,
-        shadow_selection_enabled: config.shadow_selection_enabled,
     }
 }
 

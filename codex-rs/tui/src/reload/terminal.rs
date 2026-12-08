@@ -1,9 +1,12 @@
 //! The host, not a renderer's destructors, owns the real terminal's mode lease.
 
-use super::worker_process;
+use std::fs::OpenOptions;
 use std::io;
+use std::io::IsTerminal;
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt;
 use tokio::io::unix::AsyncFd;
 
 // A worker may die inside synchronized output or while owning either screen's
@@ -13,8 +16,13 @@ pub(super) const RESET_TERMINAL: &[u8] = b"\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b
 pub(super) struct RealTerminal {
     input: AsyncFd<OwnedFd>,
     output: AsyncFd<OwnedFd>,
-    input_flags: rustix::fs::OFlags,
-    output_flags: rustix::fs::OFlags,
+    owns_modes: bool,
+}
+
+pub(super) enum SuspendOutcome {
+    Resumed,
+    Detached,
+    NotForeground,
 }
 
 impl RealTerminal {
@@ -26,45 +34,60 @@ impl RealTerminal {
         &self.output
     }
 
-    pub(super) fn suspend(&self) -> io::Result<()> {
+    pub(super) fn suspend(&mut self) -> io::Result<SuspendOutcome> {
+        let input = self.input.get_ref();
+        if rustix::termios::tcgetpgrp(input) != Ok(rustix::process::getpgrp()) {
+            return Ok(SuspendOutcome::NotForeground);
+        }
         crossterm::terminal::disable_raw_mode()?;
         io::stdout().write_all(RESET_TERMINAL)?;
         io::stdout().flush()?;
-        rustix::fs::fcntl_setfl(self.input.get_ref(), self.input_flags)?;
-        rustix::fs::fcntl_setfl(self.output.get_ref(), self.output_flags)?;
-        rustix::process::kill_current_process_group(rustix::process::Signal::TSTP)?;
-        worker_process::set_nonblocking(self.input.get_ref())?;
-        worker_process::set_nonblocking(self.output.get_ref())?;
-        crossterm::terminal::enable_raw_mode()
+        self.owns_modes = false;
+        if !crate::tui::stop_job_and_wait_for_foreground(input.as_raw_fd())? {
+            return Ok(SuspendOutcome::Detached);
+        }
+        crossterm::terminal::enable_raw_mode()?;
+        self.owns_modes = true;
+        Ok(SuspendOutcome::Resumed)
     }
 
     pub(super) fn new() -> io::Result<Self> {
-        let input = rustix::io::fcntl_dupfd_cloexec(io::stdin(), 3)?;
-        let output = rustix::io::fcntl_dupfd_cloexec(io::stdout(), 3)?;
-        // SAFETY: The registrations own distinct duplicates and are only shared by reference.
-        let (input, output) = unsafe { (AsyncFd::register(input)?, AsyncFd::register(output)?) };
-        // stdin/stdout may share one open-file description; capture both before either changes.
-        let input_flags = rustix::fs::fcntl_getfl(input.get_ref())?;
-        let output_flags = rustix::fs::fcntl_getfl(output.get_ref())?;
-        let terminal = Self {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("UI host needs terminal input and output"));
+        }
+        // Reopen each terminal independently. A duplicate would share file status
+        // flags with the launcher, which could block the reactor by clearing O_NONBLOCK.
+        // These paths also preserve stdin and stdout when they are different terminals.
+        let input = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open("/proc/self/fd/0")?;
+        let output = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open("/proc/self/fd/1")?;
+        // SAFETY: both registrations take ownership of independently opened descriptors.
+        let (input, output) = unsafe {
+            (
+                AsyncFd::register(input.into())?,
+                AsyncFd::register(output.into())?,
+            )
+        };
+        crossterm::terminal::enable_raw_mode()?;
+        Ok(Self {
             input,
             output,
-            input_flags,
-            output_flags,
-        };
-        worker_process::set_nonblocking(terminal.input.get_ref())?;
-        worker_process::set_nonblocking(terminal.output.get_ref())?;
-        crossterm::terminal::enable_raw_mode()?;
-        Ok(terminal)
+            owns_modes: true,
+        })
     }
 }
 
 impl Drop for RealTerminal {
     fn drop(&mut self) {
-        let _ = rustix::fs::fcntl_setfl(self.input.get_ref(), self.input_flags);
-        let _ = rustix::fs::fcntl_setfl(self.output.get_ref(), self.output_flags);
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = io::stdout().write_all(RESET_TERMINAL);
-        let _ = io::stdout().flush();
+        if self.owns_modes {
+            let _ = crossterm::terminal::disable_raw_mode();
+            let _ = io::stdout().write_all(RESET_TERMINAL);
+            let _ = io::stdout().flush();
+        }
     }
 }

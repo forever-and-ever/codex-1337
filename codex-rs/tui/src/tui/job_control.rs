@@ -18,8 +18,9 @@ use ratatui::layout::Rect;
 use ratatui::layout::Size;
 
 use crate::key_hint;
+use crate::terminal_program_status::DialogStatus;
 
-use super::Terminal;
+use super::Tui;
 
 pub const SUSPEND_KEY: key_hint::KeyBinding = key_hint::ctrl(KeyCode::Char('z'));
 
@@ -60,7 +61,16 @@ impl SuspendContext {
     ///   otherwise record `RealignInline`.
     /// - Update the cached inline cursor row so suspend can place the cursor meaningfully.
     /// - Trigger SIGTSTP so the process can be resumed and continue drawing with the saved state.
-    pub(crate) fn suspend(&self, alt_screen_active: &Arc<AtomicBool>) -> Result<()> {
+    pub(crate) fn suspend(
+        &self,
+        alt_screen_active: &Arc<AtomicBool>,
+        dialog_status: &mut DialogStatus,
+    ) -> Result<()> {
+        // A launcher can supply a PTY without making it our controlling terminal.
+        // Leave the TUI intact if we couldn't verify ownership on resume.
+        if unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
         if alt_screen_active.load(Ordering::Relaxed) {
             // Leave alt-screen so the terminal returns to the normal buffer while suspended; also turn off alt-scroll.
             let _ = super::ALTERNATE_SCREEN.leave(&mut stdout());
@@ -70,6 +80,8 @@ impl SuspendContext {
         }
         let y = self.suspend_cursor_y.load(Ordering::Relaxed);
         let _ = execute!(stdout(), MoveTo(0, y), Show);
+        // The dialog loop reports again when it resumes waiting for input.
+        dialog_status.clear();
         if let Err(err) = crate::terminal_program_status::clear_terminal_program_status() {
             tracing::debug!(error = %err, "failed to clear terminal program status before suspend");
         }
@@ -183,20 +195,21 @@ pub(crate) enum PreparedResumeAction {
 }
 
 impl PreparedResumeAction {
-    pub(crate) fn apply(
-        self,
-        terminal: &mut Terminal,
-        screen_size: Size,
-        owned: bool,
-        capture_mouse: bool,
-    ) -> Result<()> {
+    pub(crate) fn apply(self, tui: &mut Tui, screen_size: Size) -> Result<()> {
+        tui.terminal.invalidate_cursor_state();
         match self {
             PreparedResumeAction::RealignViewport(area) => {
-                terminal.set_viewport_area(area);
+                // A deferred clear resets the origin itself. Realigning to an empty
+                // viewport first would make the terminal skip the scrollback purge.
+                if !tui.has_deferred_thread_switch_clear() {
+                    tui.terminal.set_viewport_area(area);
+                }
             }
             PreparedResumeAction::RestoreAltScreen => {
+                let capture_mouse = tui.mouse_capture.captures_mouse(tui.owned_screen);
+                let terminal = &mut tui.terminal;
                 super::ALTERNATE_SCREEN.enter(terminal.backend_mut(), capture_mouse)?;
-                if owned {
+                if tui.owned_screen {
                     terminal.hide_cursor()?;
                 }
                 terminal.set_viewport_area(Rect::from(screen_size));
@@ -207,12 +220,8 @@ impl PreparedResumeAction {
     }
 }
 
-/// Deliver SIGTSTP after restoring terminal state, then re-applies terminal modes once resumed.
+/// Release the terminal and suspend the job until it resumes in the foreground.
 fn suspend_process() -> Result<()> {
-    static JOB_RESUMED: AtomicBool = AtomicBool::new(false);
-    extern "C" fn record_job_resumed(_signal: libc::c_int) {
-        JOB_RESUMED.store(true, Ordering::Release);
-    }
     super::restore()?;
     super::terminal_stderr::pause()?;
     #[cfg(target_os = "linux")]
@@ -220,6 +229,24 @@ fn suspend_process() -> Result<()> {
         return crate::reload::worker::suspend_host()
             .and(super::terminal_stderr::resume())
             .and(super::set_modes());
+    }
+    let suspended = stop_job_and_wait_for_foreground(libc::STDIN_FILENO);
+    if matches!(suspended, Ok(false)) {
+        // We lost the terminal. Do not restart input or redraw.
+        std::process::exit(1);
+    }
+    suspended
+        .map(drop)
+        .and(super::terminal_stderr::resume())
+        .and(super::set_modes().map(drop))
+}
+
+/// Wait for the shell's SIGCONT before checking whether it returned the terminal.
+/// Returns false if the job's controlling terminal was detached instead.
+pub(crate) fn stop_job_and_wait_for_foreground(terminal: std::os::fd::RawFd) -> Result<bool> {
+    static JOB_RESUMED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn record_job_resumed(_signal: libc::c_int) {
+        JOB_RESUMED.store(true, Ordering::Release);
     }
     // SAFETY: both actions are initialized before they are passed to libc.
     let (mut action, mut previous_action): (libc::sigaction, libc::sigaction) =
@@ -284,9 +311,34 @@ fn suspend_process() -> Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     };
+    if !wait_for_foreground(terminal)? {
+        return Ok(false);
+    }
     suspend_result
         .and(restore_mask_result)
-        .and(restore_result)
-        .and(super::terminal_stderr::resume())
-        .and(super::set_modes().map(drop))
+        .and(restore_result)?;
+    Ok(true)
+}
+
+/// Observe a foreground handoff without touching shell modes or stopping again.
+/// Returns false once there is no controlling terminal to reclaim.
+fn wait_for_foreground(terminal: std::os::fd::RawFd) -> Result<bool> {
+    // A shell can send SIGCONT while keeping the terminal for itself, then
+    // transfer foreground ownership later without sending another signal.
+    let job = unsafe { libc::getpgrp() };
+    loop {
+        let foreground = unsafe { libc::tcgetpgrp(terminal) };
+        if foreground == job {
+            return Ok(true);
+        }
+        if foreground == -1 {
+            let error = std::io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(libc::ENOTTY | libc::EBADF | libc::EIO | libc::ENXIO) => return Ok(false),
+                Some(libc::EINTR) => continue,
+                _ => return Err(error),
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

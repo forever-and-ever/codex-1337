@@ -1,13 +1,120 @@
 //! Persists config-panel preferences, applies live-safe values, and handles notification previews.
 
+use super::turn_submissions::ui_requests::UiRequestKind;
+use super::turn_submissions::ui_requests::UiRequestScope;
 use super::*;
 use crate::config_panel::ConfigPreference;
 use crate::config_panel::ConfigToggle;
 use crate::config_update::format_config_error;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
 use crate::local_settings::LocalSettings;
+use codex_app_server_protocol::RequestId;
+use codex_protocol::config_types::ReasoningSummary;
+
+const SUMMARY_SETTING: &str = "model_reasoning_summary";
 
 impl App {
+    pub(super) fn update_reasoning_summary(
+        &mut self,
+        server: &AppServerSession,
+        requested: Option<ReasoningSummary>,
+    ) {
+        let backend = server.backend_id();
+        self.request_server_prepared(
+            server,
+            UiRequestScope::Connection,
+            if requested.is_some() {
+                UiRequestKind::Mutation
+            } else {
+                UiRequestKind::ReadOnly
+            },
+            if requested.is_some() {
+                "Save reasoning summary default"
+            } else {
+                "Read reasoning summary default"
+            },
+            move |app, server| {
+                let connected = !matches!(app.app_server_target, AppServerTarget::Embedded);
+                let config = app.chat_widget.config_ref();
+                let override_summary = (connected
+                    && super::new_session::has_launch_setting(
+                        &app.config,
+                        &app.cli_kv_overrides,
+                        SUMMARY_SETTING,
+                    ))
+                .then_some(app.config.model_reasoning_summary);
+                let cwd = if server.uses_remote_workspace() {
+                    app.chat_widget
+                        .thread_id()
+                        .map(|_| app.chat_widget.session_cwd().inferred_native_path_string())
+                        .or_else(|| {
+                            server
+                                .remote_cwd_override()
+                                .map(|path| path.display().to_string())
+                        })
+                        .unwrap_or_else(|| ".".into())
+                } else {
+                    config.cwd.display().to_string()
+                };
+                move |handle| async move {
+                    if let Some(summary) = requested {
+                        handle
+                            .request_typed::<ConfigWriteResponse>(ClientRequest::ConfigBatchWrite {
+                                request_id: RequestId::String(format!(
+                                    "tui-reasoning-summary-{}",
+                                    Uuid::new_v4()
+                                )),
+                                params: ConfigBatchWriteParams {
+                                    edits: vec![crate::config_update::replace_config_value(
+                                        SUMMARY_SETTING,
+                                        serde_json::json!(summary),
+                                    )],
+                                    file_path: None,
+                                    expected_version: None,
+                                    reload_user_config: false,
+                                },
+                            })
+                            .await?;
+                    }
+                    let response =
+                        crate::config_update::read_effective_config_typed(handle, cwd).await?;
+                    Ok(override_summary.unwrap_or(response.config.model_reasoning_summary))
+                }
+            },
+            move |app, server, result| {
+                if server.backend_id() != backend {
+                    return Ok(());
+                }
+                match result {
+                    Ok(summary) => {
+                        app.chat_widget.config_panel_reasoning_summary = Some((backend, summary));
+                        let notice = requested.map(|requested| {
+                            if summary == Some(requested) {
+                                "Saved · applies to new chats".into()
+                            } else {
+                                "Saved · overridden by config or launch setting".into()
+                            }
+                        });
+                        app.chat_widget.refresh_config_panel(notice);
+                    }
+                    Err(error) => {
+                        let message =
+                            format!("Could not confirm reasoning summary setting: {error}");
+                        app.chat_widget.config_panel_reasoning_summary = None;
+                        let updated = app
+                            .chat_widget
+                            .refresh_config_panel(requested.map(|_| message.clone()));
+                        if requested.is_some() && !updated {
+                            app.chat_widget.add_error_message(message);
+                        }
+                    }
+                }
+                app.chat_widget.request_redraw();
+                Ok(())
+            },
+        );
+    }
+
     pub(super) async fn save_config_preference(
         &mut self,
         tui: &mut tui::Tui,
@@ -165,11 +272,11 @@ impl App {
         self.config_notification_test_pending = None;
         let notice = if !tui.notify_test("Codex notification test") {
             "Could not send test · check terminal connection"
-        } else if codex_terminal_detection::terminal_info().name
-            == codex_terminal_detection::TerminalName::Ghostty
-            && tui.is_terminal_focused()
+        } else if tui.is_terminal_focused()
+            && let Some(notice) =
+                crate::terminal_capabilities::NotificationCapabilities::detect().focused_notice
         {
-            "Test sent · Ghostty hides banners while focused"
+            notice
         } else {
             "Test sent · check terminal/system settings"
         };

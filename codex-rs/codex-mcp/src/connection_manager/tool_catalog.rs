@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -40,6 +41,7 @@ use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::rmcp_client::CODEX_APPS_REFRESH_DURATION_METRIC;
 use crate::rmcp_client::MCP_TOOLS_LIST_DURATION_METRIC;
 use crate::rmcp_client::ManagedClient;
+use crate::rmcp_client::StartupOutcomeError;
 use crate::rmcp_client::list_tools_for_client_uncached;
 use crate::runtime::emit_duration;
 use crate::tools::ToolInfo;
@@ -120,6 +122,18 @@ impl McpServerView {
 enum PendingCallToolInfo {
     BindingCatalog(usize),
     Owned(PreparedToolInfo),
+}
+
+// Record exactly once, including when the caller drops the binding capture mid-wait.
+struct StartupWaitOutcome {
+    span: tracing::Span,
+    value: &'static str,
+}
+
+impl Drop for StartupWaitOutcome {
+    fn drop(&mut self) {
+        self.span.record("outcome", self.value);
+    }
 }
 
 impl McpConnectionSet {
@@ -267,6 +281,100 @@ impl McpConnectionSet {
         (tools, errors, metadata)
     }
 
+    #[instrument(
+        name = "mcp.binding.server_startup_wait",
+        skip_all,
+        fields(mcp.server.name = server_name.name(), outcome),
+    )]
+    pub(super) async fn wait_for_binding_startup(
+        &self,
+        server_name: &McpServerKey,
+        view: &McpServerView,
+        required_servers: &[McpServerKey],
+        required_plugins: &HashSet<String>,
+        optional_mcp_startup_grace: Duration,
+    ) -> Option<Vec<ToolInfo>> {
+        let mut outcome = StartupWaitOutcome {
+            span: tracing::Span::current(),
+            value: "interrupted",
+        };
+        if view
+            .connection
+            .client
+            .startup_complete
+            .load(Ordering::Acquire)
+        {
+            outcome.value = "already_complete";
+            return None;
+        }
+
+        let required = self.required_servers.binary_search(server_name).is_ok();
+        // Keep the catalog that lets us skip startup even if it expires during the wait.
+        let cached_tools = view.cached_startup_tools(/*fallback*/ None);
+        let has_cached_tools = cached_tools.is_some();
+        let must_wait_for_startup = (required
+            && (!view.allows_cached_startup() || !has_cached_tools))
+            || required_servers
+                .iter()
+                .any(|required| required == server_name)
+            || (self.is_selected_plugin_server(server_name)
+                && self
+                    .plugin_id_for_server(server_name)
+                    .is_some_and(|plugin_id| required_plugins.contains(plugin_id)))
+            || (view.connection.client.is_codex_apps_mcp_server && !has_cached_tools);
+        if !must_wait_for_startup && has_cached_tools {
+            trace!(server_name = %server_name, "using cached MCP catalog without waiting for startup");
+            outcome.value = "cached";
+            return cached_tools;
+        }
+
+        let result = if !must_wait_for_startup && !optional_mcp_startup_grace.is_zero() {
+            let optional_startup_deadline = if view.connection.startup_is_dormant() {
+                tokio::time::Instant::now() + optional_mcp_startup_grace
+            } else {
+                *self
+                    .optional_startup_deadline
+                    .get_or_init(|| tokio::time::Instant::now() + optional_mcp_startup_grace)
+            };
+            let startup_deadline = view
+                .connection
+                .client
+                .tool_catalog_cache_context
+                .as_ref()
+                .map(|cache| {
+                    cache.optional_startup_deadline(
+                        optional_startup_deadline,
+                        optional_mcp_startup_grace,
+                    )
+                })
+                .unwrap_or(optional_startup_deadline);
+            match tokio::time::timeout_at(startup_deadline, view.connection.client()).await {
+                Ok(result) => result,
+                Err(_) => {
+                    trace!(server_name = %server_name, "omitting pending optional MCP server");
+                    outcome.value = "timeout";
+                    return cached_tools;
+                }
+            }
+        } else {
+            if !must_wait_for_startup {
+                if let Some(cache) = view.connection.client.tool_catalog_cache_context.as_ref() {
+                    cache.optional_startup_deadline(
+                        tokio::time::Instant::now(),
+                        optional_mcp_startup_grace,
+                    );
+                }
+            }
+            view.connection.client().await
+        };
+        outcome.value = match result {
+            Ok(_) => "ready",
+            Err(StartupOutcomeError::Failed { .. }) => "error",
+            Err(StartupOutcomeError::Cancelled) => "cancelled",
+        };
+        cached_tools
+    }
+
     #[instrument(level = "trace", skip_all)]
     pub(crate) async fn prepare_call_for_tool(
         self: &Arc<Self>,
@@ -287,6 +395,9 @@ impl McpConnectionSet {
             .connection
             .client()
             .await
+            .inspect_err(
+                |_| tracing::error!(server = ?server_name, "MCP tool call failed during startup"),
+            )
             .with_context(|| format!("Could not start MCP server `{server_name}`"))?;
         client.tool_timeout = view.tool_timeout;
         if view

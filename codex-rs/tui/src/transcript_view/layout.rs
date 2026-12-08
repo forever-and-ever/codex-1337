@@ -46,6 +46,7 @@ pub(super) fn activity_layout(
     columns: u16,
     width: u16,
     expanded: bool,
+    bidi_layout: bool,
 ) -> TextLayout {
     // A truncated header can create the control even when there is no output. Once open,
     // its untruncated invocation must still have a control to close it.
@@ -112,9 +113,10 @@ pub(super) fn activity_layout(
     let has_details = !lines.activity.is_empty() && (expanded || lines.disclosure.is_some());
     let mut rows = lines.activity;
     rows.extend(lines.auxiliary);
-    let mut layout = TextLayout::new(
+    let mut layout = TextLayout::for_terminal(
         crate::transcript_geometry::gutter_lines(rows, columns),
         width,
+        bidi_layout,
     )
     .with_header_tokens(lines.header_tokens, TokenSeat::Trailing);
     if has_details {
@@ -181,6 +183,7 @@ impl RenderState {
 
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
 pub(super) struct CellPresentation {
+    bidi_layout: bool,
     separated: bool,
     turn_tip_space: bool,
     expanded: bool,
@@ -199,7 +202,7 @@ impl CellPresentation {
         if self.turn_tip_space {
             layout = layout.with_leading_spacer();
         }
-        layout
+        layout.with_block_index()
     }
 }
 
@@ -302,7 +305,7 @@ impl TranscriptView {
                     .as_any()
                     .downcast_ref::<ReasoningSummaryCell>()
                     .is_some_and(ReasoningSummaryCell::is_transcript_only);
-            if self.eclipsed(cells, previous)
+            if self.eclipsed(previous)
                 || transcript_only
                 || !self.feed_seat(cells, previous).is_visible()
             {

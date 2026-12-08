@@ -288,6 +288,7 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
             } => approved.push((thread_id, server_name, request_id)),
             AppEvent::InsertHistoryCell(cell) => app.insert_history_cell(&mut tui, cell),
             AppEvent::ConsolidateAgentMessage {
+                emitted_cells,
                 source,
                 item_id,
                 copy_source,
@@ -311,6 +312,7 @@ async fn inactive_thread_user_verification_preserves_foreground_stream() -> Resu
                         cell.item_id = item_id;
                         cell
                     },
+                    emitted_cells,
                     scrollback_reflow,
                     deferred_history_cell,
                 )?;

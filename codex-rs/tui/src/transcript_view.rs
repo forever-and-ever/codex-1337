@@ -112,6 +112,7 @@ struct VisibleRow {
 
 /// Shared scrolling and interaction state for compact and detailed transcript presentations.
 pub(crate) struct TranscriptView {
+    pub(crate) bidi_layout: bool,
     pub(crate) mouse_scroll_speed: f64,
     wheel: wheel::WheelScroll,
     pub(crate) copy_on_select: bool,
@@ -169,6 +170,7 @@ pub(crate) struct TranscriptView {
 impl Default for TranscriptView {
     fn default() -> Self {
         Self {
+            bidi_layout: false,
             mouse_scroll_speed: 1.0,
             wheel: wheel::WheelScroll::default(),
             copy_on_select: false,
@@ -424,7 +426,7 @@ impl TranscriptView {
         lines: impl FnOnce(u16) -> Option<Vec<HyperlinkLine>>,
     ) -> bool {
         let mode = self.mode;
-        self.sync_live_layout(width, key, |width, _| {
+        self.sync_live_layout(width, key, |width, view| {
             lines(crate::transcript_geometry::content_width(width, mode)).map(|lines| {
                 let lines = if mode == HistoryRenderMode::Rich {
                     crate::transcript_geometry::rich_lines(lines)
@@ -433,8 +435,9 @@ impl TranscriptView {
                 };
                 (
                     Arc::new(
-                        TextLayout::new(lines, width)
-                            .with_brackets(mode == HistoryRenderMode::Rich),
+                        TextLayout::for_terminal(lines, width, view.bidi_layout)
+                            .with_brackets(mode == HistoryRenderMode::Rich)
+                            .with_block_index(),
                     ),
                     key.is_some_and(|key| key.is_tool_entry),
                 )
@@ -469,13 +472,18 @@ impl TranscriptView {
                         crate::transcript_geometry::GUTTER_COLUMNS,
                         width,
                         expanded,
+                        view.bidi_layout,
                     )
                 } else {
                     lines.activity.extend(lines.auxiliary);
-                    TextLayout::new(lines.activity, width)
+                    TextLayout::for_terminal(lines.activity, width, view.bidi_layout)
                 };
                 (
-                    Arc::new(layout.with_brackets(mode == HistoryRenderMode::Rich)),
+                    Arc::new(
+                        layout
+                            .with_brackets(mode == HistoryRenderMode::Rich)
+                            .with_block_index(),
+                    ),
                     is_tool_entry,
                 )
             })

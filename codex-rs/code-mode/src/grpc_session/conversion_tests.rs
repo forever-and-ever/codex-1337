@@ -53,6 +53,7 @@ fn execute_request_preserves_tool_schemas_namespaces_and_limits() {
                 }),
                 description: "search the workspace".to_string(),
                 kind: grpc::ToolKind::Freeform as i32,
+
                 input_schema_json: Some(br#"{"type":"object"}"#.to_vec()),
                 output_schema_json: Some(br#"{"type":"string"}"#.to_vec()),
             }],

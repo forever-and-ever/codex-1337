@@ -4,7 +4,6 @@
 use super::InputQueue;
 use super::PendingMailboxCommunication;
 use crate::agent::control::FamilyExecution;
-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
 use crate::session::session::Session;
 use codex_protocol::turn_input::TurnStartOptions;
 use std::collections::VecDeque;
@@ -115,11 +114,7 @@ impl InputQueue {
         };
         let mut batch = self.mailbox_pending_mails.lock().await;
         batch.batch.push(
-            PendingMailboxCommunication {
-                communication,
-                start_options,
-                _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
-            },
+            PendingMailboxCommunication::new(communication, start_options),
             window,
             execution.release_generation,
         );

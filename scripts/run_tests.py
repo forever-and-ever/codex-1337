@@ -50,7 +50,6 @@ FIXTURE_BINARIES = (
         "bwrap",
         (
             "app_test_support",
-            "codex-agent-extension",
             "codex-app-server",
             "codex-cli",
             "codex-core",
@@ -86,7 +85,6 @@ FIXTURE_BINARIES = (
         "codex-code-mode-host",
         (
             "app_test_support",
-            "codex-agent-extension",
             "codex-app-server",
             "codex-cli",
             "codex-code-mode-host",
@@ -107,7 +105,6 @@ FIXTURE_BINARIES = (
         "codex-exec",
         (
             "app_test_support",
-            "codex-agent-extension",
             "codex-app-server",
             "codex-cli",
             "codex-core",
@@ -128,7 +125,6 @@ FIXTURE_BINARIES = (
         "codex-linux-sandbox",
         (
             "app_test_support",
-            "codex-agent-extension",
             "codex-app-server",
             "codex-cli",
             "codex-core",
@@ -156,7 +152,6 @@ FIXTURE_BINARIES = (
         "test_stdio_server",
         (
             "app_test_support",
-            "codex-agent-extension",
             "codex-app-server",
             "codex-cli",
             "codex-core",

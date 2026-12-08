@@ -84,10 +84,7 @@ impl ToolExecutor<ToolInvocation> for ScriptExecHandler {
         true
     }
 
-    fn handle<'a>(&'a self, mut invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, mut invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolPayload::Custom { input } = &invocation.payload else {
                 return Err(FunctionCallError::RespondToModel(
@@ -199,16 +196,16 @@ impl CoreToolRuntime for ScriptExecHandler {
 
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         let original = self
-            .pre_tool_use_payload(&invocation)
+            .pre_tool_use_payload(invocation)
             .map(|payload| payload.tool_input);
         if original.as_ref() != Some(&updated_input) {
             return Err(FunctionCallError::RespondToModel("Raw script hook input is immutable; interpreter and source must match the reviewed request.".to_string()));
         }
-        Ok(invocation)
+        Ok(invocation.payload.clone())
     }
 
     fn post_tool_use_payload(

@@ -49,6 +49,8 @@ use crate::custom_terminal::Terminal as CustomTerminal;
 use crate::insert_history::HistoryLineWrapPolicy;
 use crate::notifications::DesktopNotificationBackend;
 use crate::notifications::detect_backend;
+use crate::terminal_capabilities::ScrollbackStrategy;
+use crate::terminal_capabilities::keyboard_modes;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::plain_hyperlink_lines;
 use crate::tui::alternate_screen::ALTERNATE_SCREEN;
@@ -57,7 +59,6 @@ use crate::tui::event_stream::TuiEventStream;
 #[cfg(unix)]
 use crate::tui::job_control::SuspendContext;
 use crate::tui::screen_size::ScreenSizePolicy;
-use crate::tui::scrollback::ScrollbackStrategy;
 use codex_config::types::NotificationCondition;
 use codex_config::types::NotificationMethod;
 use codex_config::types::TuiNotificationSettings;
@@ -72,11 +73,11 @@ mod frame_rate_limiter;
 mod frame_requester;
 pub(crate) use frame_requester::PresentationMode;
 pub(crate) mod glint;
-mod history_tail;
 mod input_boundary;
 #[cfg(unix)]
 mod job_control;
-mod keyboard_modes;
+#[cfg(target_os = "linux")]
+pub(crate) use job_control::stop_job_and_wait_for_foreground;
 mod link_pointer;
 pub(crate) use link_pointer::PointerShape;
 mod notification_preview;
@@ -100,7 +101,6 @@ mod startup_tests;
 mod terminal_stderr;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod tmux;
 #[cfg(any(windows, test))]
 mod windows_console;
 #[cfg(any(windows, test))]
@@ -124,12 +124,13 @@ pub(crate) struct InitializedTerminal {
 pub(crate) use keyboard_modes::VscodeDetection;
 pub(crate) use keyboard_modes::detect_vscode_terminal;
 
-pub(crate) fn running_in_vscode_terminal() -> bool {
-    keyboard_modes::running_in_vscode_terminal()
-}
-
 pub(crate) fn reports_key_releases() -> bool {
     keyboard_modes::reports_key_releases()
+}
+
+pub(crate) fn mouse_capture_disabled() -> bool {
+    ALTERNATE_SCREEN.is_active()
+        && ALTERNATE_SCREEN.mouse_policy() == crate::terminal_capabilities::MouseCapture::Disabled
 }
 
 fn should_emit_notification(condition: NotificationCondition, terminal_focused: bool) -> bool {
@@ -595,7 +596,12 @@ pub(crate) fn init() -> Result<InitializedTerminal> {
         crossterm::terminal::size()?.into(),
         cursor_pos,
     )?);
-    let tui = CustomTerminal::with_options_and_cursor_position(backend, cursor_pos)?;
+    let mut tui = CustomTerminal::with_options_and_cursor_position(backend, cursor_pos)?;
+    #[cfg(unix)]
+    let implicit_bidi = startup_probe.implicit_bidi;
+    #[cfg(not(unix))]
+    let implicit_bidi = None;
+    tui.bidi_layout = crate::terminal_capabilities::needs_bidi_layout(implicit_bidi);
     let stderr_guard = terminal_stderr::TerminalStderrGuard::install()?;
     let initialized_terminal = InitializedTerminal {
         terminal: tui,
@@ -794,11 +800,10 @@ impl Tui {
         // Cache this to avoid contention with the event reader.
         supports_color::on_cached(supports_color::Stream::Stdout);
         let _ = crate::terminal_palette::default_colors();
-        let terminal_info = codex_terminal_detection::terminal_info();
-        let scrollback = ScrollbackStrategy::detect(&terminal_info);
+        let (scrollback, poll_session) = crate::terminal_capabilities::screen_capabilities();
         let mut event_broker = EventBroker::new();
         event_broker.size_monitor = size_monitor::SizeMonitor::start(
-            &terminal_info,
+            poll_session,
             terminal.last_known_screen_size,
             draw_tx.clone(),
         );
@@ -915,6 +920,27 @@ impl Tui {
             self.mouse_capture = mouse_capture;
             Ok(())
         }
+    }
+
+    /// Nested screens retain their capture request when tmux changes its mouse policy.
+    fn refresh_mouse_policy(&mut self) -> Result<()> {
+        if ALTERNATE_SCREEN.is_active()
+            && let Some(mouse) = self
+                .event_broker
+                .size_monitor
+                .as_ref()
+                .and_then(size_monitor::SizeMonitor::mouse)
+        {
+            if mouse == crate::terminal_capabilities::MouseCapture::Disabled
+                && mouse != ALTERNATE_SCREEN.mouse_policy()
+            {
+                // Let selection end even if tmux stops delivering releases mid-drag.
+                self.frame_requester.schedule_frame();
+            }
+            ALTERNATE_SCREEN.set_mouse_policy(mouse);
+            self.set_mouse_capture(self.mouse_capture)?;
+        }
+        Ok(())
     }
 
     pub fn set_notification_settings(&mut self, settings: &TuiNotificationSettings) {
@@ -1174,6 +1200,9 @@ impl Tui {
             self.terminal.backend_mut(),
             self.mouse_capture.captures_mouse(self.owned_screen),
         );
+        if let Some(monitor) = &self.event_broker.size_monitor {
+            monitor.reset_mouse();
+        }
         self.alt_screen_active
             .store(ALTERNATE_SCREEN.is_active(), Ordering::Relaxed);
         if !self.is_alt_screen_active() {
@@ -1429,6 +1458,7 @@ impl Tui {
         if self.presentation_mode() == PresentationMode::Frozen {
             return Ok(());
         }
+        self.refresh_mouse_policy()?;
         self.begin_full_frame();
         let screen_size = self.take_event_screen_size()?;
         // If we are resuming from ^Z, we need to prepare the resume action now so we can apply it
@@ -1447,13 +1477,7 @@ impl Tui {
         stdout().sync_update(|_| {
             #[cfg(unix)]
             if let Some(prepared) = prepared_resume.take() {
-                self.terminal.invalidate_cursor_state();
-                prepared.apply(
-                    &mut self.terminal,
-                    screen_size,
-                    self.owned_screen,
-                    self.mouse_capture.captures_mouse(self.owned_screen),
-                )?;
+                prepared.apply(self, screen_size)?;
             }
 
             if self.clear_thread_switch_on_draw {
@@ -1535,6 +1559,7 @@ impl Tui {
         if self.presentation_mode() == PresentationMode::Frozen {
             return Ok(());
         }
+        self.refresh_mouse_policy()?;
         self.begin_full_frame();
         // This draw uses the caller's resolved geometry directly, so its reservation is consumed.
         self.screen_size.pending_draw_size = None;
@@ -1550,13 +1575,7 @@ impl Tui {
         stdout().sync_update(|_| {
             #[cfg(unix)]
             if let Some(prepared) = prepared_resume.take() {
-                self.terminal.invalidate_cursor_state();
-                prepared.apply(
-                    &mut self.terminal,
-                    screen_size,
-                    self.owned_screen,
-                    self.mouse_capture.captures_mouse(self.owned_screen),
-                )?;
+                prepared.apply(self, screen_size)?;
             }
 
             if self.clear_thread_switch_on_draw {

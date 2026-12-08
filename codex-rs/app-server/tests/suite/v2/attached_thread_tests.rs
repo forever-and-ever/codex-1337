@@ -16,6 +16,7 @@ use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadSearchResponse;
+use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput;
@@ -69,6 +70,9 @@ async fn saved_attached_thread_upgrade_restart_and_delete(recovery: Recovery) ->
             .send_thread_fork_request(ThreadForkParams {
                 thread_id: parent.clone(),
                 attach_to_source: true,
+                thread_source: Some(ThreadSource::Feature(
+                    codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT.into(),
+                )),
                 exclude_turns: true,
                 ..Default::default()
             })
@@ -206,6 +210,7 @@ async fn saved_attached_thread_upgrade_restart_and_delete(recovery: Recovery) ->
     let id = mcp
         .send_thread_delete_request(ThreadDeleteParams {
             thread_id: independent.thread.id,
+            saved_side_chat_ids: None,
         })
         .await?;
     let _: ThreadDeleteResponse = mcp.read_response(id).await?;
@@ -286,20 +291,23 @@ async fn saved_attached_thread_upgrade_restart_and_delete(recovery: Recovery) ->
         .send_raw_request("thread/resume", Some(json!({"threadId": parent})))
         .await?;
     let _: ThreadResumeResponse = mcp.read_response(id).await?;
-    let id = mcp
-        .send_thread_delete_request(ThreadDeleteParams {
-            thread_id: parent.clone(),
-        })
-        .await?;
-    let error = mcp
-        .read_stream_until_error_message(RequestId::Integer(id))
-        .await?;
-    assert!(
-        error
-            .error
-            .message
-            .contains("delete the attached thread first")
-    );
+    for saved_side_chat_ids in [None, Some(vec![children[0].clone()])] {
+        let id = mcp
+            .send_thread_delete_request(ThreadDeleteParams {
+                thread_id: parent.clone(),
+                saved_side_chat_ids,
+            })
+            .await?;
+        let error = mcp
+            .read_stream_until_error_message(RequestId::Integer(id))
+            .await?;
+        assert!(
+            error
+                .error
+                .message
+                .contains("delete the attached thread first")
+        );
+    }
     let id = mcp
         .send_thread_loaded_list_request(ThreadLoadedListParams::default())
         .await?;
@@ -308,16 +316,24 @@ async fn saved_attached_thread_upgrade_restart_and_delete(recovery: Recovery) ->
         loaded.data.contains(&parent),
         "rejection must leave the parent loaded"
     );
-    for child in children {
-        let id = mcp
-            .send_thread_delete_request(ThreadDeleteParams { thread_id: child })
-            .await?;
-        let _: ThreadDeleteResponse = mcp.read_response(id).await?;
-    }
+    // Both requests above must leave the supplied child intact, or this complete plan would fail.
     let id = mcp
-        .send_thread_delete_request(ThreadDeleteParams { thread_id: parent })
+        .send_thread_delete_request(ThreadDeleteParams {
+            thread_id: parent,
+            saved_side_chat_ids: Some(children),
+        })
         .await?;
     let _: ThreadDeleteResponse = mcp.read_response(id).await?;
+    let id = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "searchTerm": "chartreuse calculation", "includeAttachedThreads": true
+            })),
+        )
+        .await?;
+    let matches: ThreadListResponse = mcp.read_response(id).await?;
+    assert!(matches.data.is_empty());
     let id = mcp.send_raw_request("thread/list", Some(json!({}))).await?;
     let ordinary: ThreadListResponse = mcp.read_response(id).await?;
     assert_eq!(

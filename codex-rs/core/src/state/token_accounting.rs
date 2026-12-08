@@ -22,6 +22,7 @@ pub(super) fn record(
     session_id: SessionId,
     root_turn_id: String,
     response_id: String,
+    sampling_model: &str,
     usage: &TokenUsage,
 ) -> TokenUsageRecord {
     #[expect(
@@ -57,6 +58,7 @@ pub(super) fn record(
         session_id,
         root_turn_id,
         response_id,
+        model: Some(sampling_model.to_owned()),
         usage: usage.clone(),
         turn_token_usage: turn_token_usage.clone(),
         thread_token_usage,

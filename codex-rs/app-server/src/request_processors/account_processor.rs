@@ -25,6 +25,7 @@ pub(crate) mod account_session_unsupported;
 mod quota_cache;
 mod rate_limit_resets;
 mod security_setup;
+mod voice_settings;
 mod workspace_routing;
 
 pub(super) use enterprise_login::EnterpriseLoginCompletion;

@@ -1,4 +1,4 @@
-//! Exercises read overlap, ordered identities, and revision-aware history on cold V2 resumes.
+//! Exercises read overlap, ordered identities, and revision-aware history on cold agent resumes.
 
 use super::ROLE_MODEL;
 use super::ROLE_NAME;
@@ -9,12 +9,18 @@ use super::request_has_input_type;
 use super::request_has_model;
 use anyhow::Context;
 use anyhow::Result;
+use codex_core::TurnInput;
+use codex_core::TurnInputRequest;
+use codex_core::TurnInputSubmission;
 use codex_features::Feature;
 use codex_history::RolloutItem;
+use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::InterAgentCommunication;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::AppendThreadItemsParams;
 use codex_thread_store::ArchiveThreadParams;
@@ -33,6 +39,7 @@ use codex_thread_store::ThreadPage;
 use codex_thread_store::ThreadStore;
 use codex_thread_store::ThreadStoreError;
 use codex_thread_store::ThreadStoreFuture;
+use codex_thread_store::ThreadStoreResult;
 use codex_thread_store::UpdateThreadMetadataParams;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::mount_sse_once_match;
@@ -71,6 +78,10 @@ macro_rules! delegate_store_methods {
 }
 
 impl ThreadStore for GatedChildMetadataStore {
+    fn model_ids(&self) -> ThreadStoreResult<Arc<dyn codex_state::SessionModelIdStore>> {
+        self.inner.model_ids()
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -85,14 +96,46 @@ impl ThreadStore for GatedChildMetadataStore {
         fn flush_thread(thread_id: ThreadId) -> ();
         fn shutdown_thread(thread_id: ThreadId) -> ();
         fn discard_thread(thread_id: ThreadId) -> ();
-        fn load_history(params: LoadThreadHistoryParams) -> StoredThreadHistory;
-        fn load_latest_model_context(params: LoadThreadHistoryParams) -> StoredModelContext;
         fn read_thread_by_rollout_path(params: ReadThreadByRolloutPathParams) -> StoredThread;
         fn list_threads(params: ListThreadsParams) -> ThreadPage;
         fn update_thread_metadata(params: UpdateThreadMetadataParams) -> Option<StoredThread>;
         fn archive_thread(params: ArchiveThreadParams) -> ();
         fn unarchive_thread(params: ArchiveThreadParams) -> StoredThread;
         fn delete_thread(params: DeleteThreadParams) -> ();
+    }
+
+    fn load_history(
+        &self,
+        params: LoadThreadHistoryParams,
+    ) -> ThreadStoreFuture<'_, StoredThreadHistory> {
+        Box::pin(async move {
+            if params.thread_id != self.failed_child {
+                return self.inner.load_history(params).await;
+            }
+            // Emulate a store that exposes this saved child's header through load_history.
+            let context = self.inner.load_latest_model_context(params).await?;
+            Ok(StoredThreadHistory {
+                thread_id: context.thread_id,
+                items: context.items,
+                revision: context.revision,
+            })
+        })
+    }
+
+    fn load_latest_model_context(
+        &self,
+        params: LoadThreadHistoryParams,
+    ) -> ThreadStoreFuture<'_, StoredModelContext> {
+        Box::pin(async move {
+            let omit_header = params.thread_id == self.failed_child;
+            let mut context = self.inner.load_latest_model_context(params).await?;
+            if omit_header {
+                context
+                    .items
+                    .retain(|item| !matches!(item, RolloutItem::SessionMeta(_)));
+            }
+            Ok(context)
+        })
     }
 
     fn resume_thread(
@@ -172,12 +215,18 @@ impl ThreadStore for GatedChildMetadataStore {
     }
 }
 
+#[test_case::test_case(MultiAgentVersion::V2; "v2")]
+#[test_case::test_case(MultiAgentVersion::V3; "v3")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_order() -> Result<()>
-{
+async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_order(
+    version: MultiAgentVersion,
+) -> Result<()> {
     let server = start_mock_server().await;
     let initial_url = format!("{}/v1", server.uri());
     let initial = test_codex()
+        .with_model_info_override("gpt-5.5", move |model| {
+            model.multi_agent_version = Some(version)
+        })
         .with_config(move |config| {
             configure_multi_agent_v2_with_role(config, &initial_url);
             config
@@ -257,6 +306,12 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         started: started_tx,
         completed: completed_tx,
     });
+    let params = LoadThreadHistoryParams {
+        thread_id: failed,
+        include_archived: false,
+    };
+    let meta = store.read_session_meta(params).await?;
+    assert_eq!((meta.id, meta.session_id), (failed, root.into()));
     let resume_url = format!("{}/v1", server.uri());
     let mut resume_builder = test_codex()
         .with_thread_store(store)
@@ -291,6 +346,7 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         .context("child metadata reads should overlap")?
     })?;
 
+    assert_eq!(resumed.codex.multi_agent_version(), Some(version));
     assert_eq!(resumed.thread_manager.list_thread_ids().await, vec![root]);
     for child_id in [last, failed] {
         assert!(matches!(
@@ -303,29 +359,60 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         .ensure_multi_agent_v2_child_loaded(first)
         .await?;
     let first_child = resumed.thread_manager.get_thread(first).await?;
+    assert_eq!(first_child.multi_agent_version(), Some(version));
     assert!(resumed.thread_manager.get_thread(last).await.is_err());
     assert!(resumed.thread_manager.get_thread(failed).await.is_err());
 
-    mount_root_collaboration_call(
-        &server,
-        "continue restored child",
-        "resume-child",
-        "followup_task",
-        &json!({ "target": first.to_string(), "message": "continue after resume" }).to_string(),
-    )
-    .await;
     let followup = mount_sse_once_match(
         &server,
-        |request: &wiremock::Request| request_has_model(request, ROLE_MODEL),
+        |request: &wiremock::Request| {
+            request_has_model(request, ROLE_MODEL)
+                && body_contains(request, "continue after resume")
+        },
         sse(vec![ev_completed("restored-child-followup")]),
     )
     .await;
-    resumed.submit_turn("continue restored child").await?;
-    let child = first_child;
-    wait_for_event(child.as_ref(), |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    if version == MultiAgentVersion::V3 {
+        // The gated decorator deliberately has no authoritative inbox. Admit actual
+        // typed work to prove the restored worker samples the revision it acquired.
+        let worker = first_child
+            .config_snapshot()
+            .await
+            .session_source
+            .get_agent_path()
+            .expect("restored worker path");
+        let work = InterAgentCommunication::new(
+            AgentPath::root(),
+            worker,
+            Vec::new(),
+            "continue after resume".into(),
+            /*trigger_turn*/ true,
+        );
+        assert_eq!(
+            first_child
+                .start_or_steer_turn(TurnInputRequest::new(TurnInput::InterAgentCommunication(
+                    work,
+                )))
+                .await?,
+            TurnInputSubmission::Accepted,
+        );
+    } else {
+        let root_tool = mount_root_collaboration_call(
+            &server,
+            "continue restored child",
+            "resume-child",
+            "followup_task",
+            &json!({ "target": first.to_string(), "message": "continue after resume" }).to_string(),
+        )
+        .await;
+        resumed.submit_turn("continue restored child").await?;
+        let output = root_tool
+            .single_request()
+            .function_call_output_content_and_success("resume-child")
+            .context("root must observe the delivery result")?;
+        assert_ne!(output.1, Some(false), "agent delivery failed: {output:?}");
+    }
+    core_test_support::wait_for_successful_turn(&first_child).await;
     assert!(followup.single_request().body_contains_text(LATE_EDIT));
     Ok(())
 }

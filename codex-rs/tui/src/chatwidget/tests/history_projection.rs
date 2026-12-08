@@ -115,6 +115,7 @@ async fn older_tool_projection_matches_initial_replay() {
                 saved_path: None,
                 imagegen_request_id: None,
                 generation_id: None,
+                image_metadata: Default::default(),
             },
         ));
     }

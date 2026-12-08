@@ -82,6 +82,7 @@ derive_more = { workspace = true, features = ["debug", "is_variant"] }
 diffy = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
+icu_properties = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png", "gif", "webp"] }
 itertools = { workspace = true }
 jiff = { workspace = true }
@@ -160,6 +161,8 @@ zbus = "4.4.0"
 x11rb = { version = "0.13.2", default-features = false, features = ["sync"] }
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4.3"
+image = { workspace = true, features = ["bmp"] }
 which = { workspace = true }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
@@ -187,7 +190,6 @@ arboard = { workspace = true }
 codex-app-server = { workspace = true }
 ctor = { workspace = true }
 app_test_support = { workspace = true }
-codex-mcp = { workspace = true }
 codex-protocol-test-support = { workspace = true }
 core_test_support = { workspace = true }
 codex-utils-cargo-bin = { workspace = true }

@@ -604,6 +604,7 @@ async fn write_and_project(
     }
     .map_err(thread_store_io_error)?;
     if history_mode == ThreadHistoryMode::Paginated
+        && !store.config.sqlite.prefers_rollback_journal().await
         && let Err(err) = super::thread_history_materialization::materialize_durable_suffix(
             store,
             rollout_id,

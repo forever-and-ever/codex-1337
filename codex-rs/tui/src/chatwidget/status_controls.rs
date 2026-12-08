@@ -2,7 +2,7 @@
 //!
 //! Rendering details live in `status_surfaces`; this module owns the mutable
 //! widget entrypoints that apply status state, open setup views, and update the
-//! history-facing `/status` surface.
+//! open `/status` report.
 
 use super::*;
 use crate::bottom_pane::StatusLine;
@@ -24,23 +24,23 @@ impl ChatWidget {
     /// requested a redraw.
     pub(super) fn set_status(
         &mut self,
-        header: String,
+        header: impl Into<StatusHeader>,
         details: Option<String>,
         details_capitalization: StatusDetailsCapitalization,
         details_max_lines: usize,
     ) -> bool {
         // Follow-up input and background activity must not obscure compaction.
         // Retry errors still get their own status until the next notification.
-        let (header, details, details_max_lines) = if self.status_state.compaction.is_some()
+        let (mut header, details, details_max_lines) = if self.status_state.compaction.is_some()
             && self.status_state.retry_status_header.is_none()
         {
             (
-                compaction::COMPACTION_HEADER.to_string(),
+                compaction::COMPACTION_HEADER.to_string().into(),
                 None,
                 STATUS_DETAILS_DEFAULT_MAX_LINES,
             )
         } else {
-            (header, details, details_max_lines)
+            (header.into(), details, details_max_lines)
         };
         let details = details
             .filter(|details| !details.is_empty())
@@ -54,11 +54,13 @@ impl ChatWidget {
                 }
             });
         self.status_state.set_status(StatusIndicatorState {
-            header: header.clone(),
+            header: header.text.clone(),
             details: details.clone(),
             details_max_lines,
         });
-        let header = self.work_status_header(&header);
+        if header.text == "Working" {
+            header.text = self.work_status_header(&header.text);
+        }
         let status_indicator_updated = self.bottom_pane.update_status(
             header,
             details,
@@ -84,7 +86,7 @@ impl ChatWidget {
     /// Convenience wrapper around [`Self::set_status`];
     /// updates the status indicator header and clears any existing details, returning whether the
     /// visible status indicator requested a redraw.
-    pub(super) fn set_status_header(&mut self, header: String) -> bool {
+    pub(super) fn set_status_header(&mut self, header: impl Into<StatusHeader>) -> bool {
         self.set_status(
             header,
             /*details*/ None,
@@ -223,11 +225,7 @@ impl ChatWidget {
         self.refresh_status_surfaces();
     }
 
-    pub(crate) fn add_status_output(
-        &mut self,
-        refreshing_rate_limits: bool,
-        request_id: Option<u64>,
-    ) {
+    pub(crate) fn show_status(&mut self, quota_request: Option<u64>) {
         let default_usage = TokenUsage::default();
         let token_info = self.token_info.as_ref();
         let total_usage = token_info
@@ -235,16 +233,12 @@ impl ChatWidget {
             .unwrap_or(&default_usage);
         let collaboration_mode = self.collaboration_mode_label();
         let model = self.selected_model().to_string();
-        let model_default_reasoning_effort =
-            self.model_catalog
-                .try_list_models()
-                .ok()
-                .and_then(|models| {
-                    models
-                        .into_iter()
-                        .find(|preset| preset.model == model)
-                        .map(|preset| preset.default_reasoning_effort)
-                });
+        let model_default_reasoning_effort = self
+            .model_catalog
+            .models()
+            .iter()
+            .find(|preset| preset.model == model)
+            .map(|preset| preset.default_reasoning_effort.clone());
         let configured_reasoning_effort = self.config.model_reasoning_effort.clone();
         let reasoning_effort_override = Some(
             self.status_reasoning_effort()
@@ -254,12 +248,15 @@ impl ChatWidget {
         let rate_limit_snapshots: Vec<RateLimitSnapshotDisplay> = self
             .rate_limit_snapshots_by_limit_id
             .values()
+            .filter(|_| self.uses_account_quota())
             .cloned()
             .collect();
         let agents_summary =
             crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
-        let handle = crate::status::new_status_output_with_rate_limits_handle(
+        let report = Arc::new(StatusReport::new(
             &self.config,
+            model,
+            self.confirmed_permissions.as_deref(),
             self.requires_openai_auth(),
             self.thread_id
                 .map(|_| self.config.model_provider_id.as_str()),
@@ -277,45 +274,40 @@ impl ChatWidget {
             collaboration_mode,
             reasoning_effort_override,
             agents_summary,
-            refreshing_rate_limits,
+            quota_request.is_some(),
+            (!self.task_paths_are_local())
+                .then(|| self.session_cwd().inferred_native_path_string())
+                .as_deref(),
+        ));
+        self.dismiss_status_view();
+        self.active_status = Arc::downgrade(&report);
+        if let Some(request_id) = quota_request {
+            self.pending_status_quota
+                .insert(request_id, self.active_status.clone());
+        }
+        self.request_thread_usage_for_status(&report);
+        let view = super::status_view::StatusView::new(
+            report,
+            self.app_event_tx.clone(),
+            self.bottom_pane.list_keymap(),
         );
-        if let Some(request_id) = request_id {
-            self.refreshing_status_outputs
-                .push((request_id, handle.clone()));
-        }
-        if self.thread_usage_is_available() {
-            handle.reserve_thread_usage_label_width();
-            self.request_thread_usage_for_status(handle.clone());
-        }
-        self.pending_status_outputs.push(handle.clone());
-        self.flush_status_outputs();
-        // Capture the displayed status inputs before later configuration or thread changes.
-        let mut copy_targets = vec![
-            ("Model".to_string(), Arc::<str>::from(model)),
-            (
-                "Directory".to_string(),
-                Arc::from(self.config.cwd.display().to_string()),
-            ),
-        ];
-        if let Some(name) = self.thread_display_name().filter(|name| !name.is_empty()) {
-            copy_targets.push(("Thread name".to_string(), Arc::from(name)));
-        }
-        if let Some(thread_id) = self.thread_id {
-            copy_targets.push(("Session ID".to_string(), Arc::from(thread_id.to_string())));
-        }
-        self.transcript.last_status_copy_targets = Some(super::transcript::StatusCopySource {
-            handle,
-            fields: copy_targets,
-        });
+        self.bottom_pane.show_view(Box::new(view));
     }
 
-    pub(super) fn flush_status_outputs(&mut self) {
-        let (ready, pending) = std::mem::take(&mut self.pending_status_outputs)
-            .into_iter()
-            .partition::<Vec<_>, _>(crate::status::StatusHistoryHandle::is_ready);
-        self.pending_status_outputs = pending;
-        for handle in ready {
-            self.add_to_history(handle.cell());
+    pub(crate) fn dismiss_status_view(&mut self) {
+        self.bottom_pane
+            .dismiss_view_by_id(crate::bottom_pane::STATUS_VIEW_ID);
+        self.active_status = std::sync::Weak::new();
+        if !self.thread_usage_is_selected() {
+            self.cancel_thread_usage_polling();
+        }
+    }
+
+    pub(super) fn refresh_status_token_usage(&self) {
+        if let Some(report) = self.active_status.upgrade() {
+            let total = self.status_line_total_usage();
+            report.set_token_usage(self.token_info.as_ref(), &total);
+            self.refresh_openrouter_status_report();
         }
     }
 
@@ -324,29 +316,27 @@ impl ChatWidget {
         request_id: u64,
         snapshots: Vec<RateLimitSnapshot>,
     ) {
-        let Some(index) = self
-            .refreshing_status_outputs
-            .iter()
-            .position(|(pending_request_id, _)| *pending_request_id == request_id)
-        else {
+        let Some(target) = self.pending_status_quota.remove(&request_id) else {
             return;
         };
         let fresh = !snapshots.is_empty();
         for snapshot in snapshots {
             self.on_rate_limit_snapshot(Some(snapshot));
         }
-        let (_, handle) = self.refreshing_status_outputs.swap_remove(index);
+        let Some(report) = target.upgrade() else {
+            return;
+        };
 
         let rate_limit_snapshots: Vec<RateLimitSnapshotDisplay> = self
             .rate_limit_snapshots_by_limit_id
             .values()
             .cloned()
             .collect();
-        handle.finish_rate_limit_refresh(
+        report.finish_rate_limit_refresh(
             if fresh { &rate_limit_snapshots } else { &[] },
+            self.current_plan_type(),
             Local::now(),
         );
-        self.flush_status_outputs();
         self.request_redraw();
     }
 

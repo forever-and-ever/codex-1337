@@ -310,6 +310,7 @@ pub(super) async fn check_checkout(
             request_id,
             params: codex_app_server_protocol::ThreadDeleteParams {
                 thread_id: thread_id.into(),
+                saved_side_chat_ids: None,
             },
         })
         .await?;

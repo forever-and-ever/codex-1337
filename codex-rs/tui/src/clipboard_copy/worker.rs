@@ -10,6 +10,8 @@ use super::ClipboardLease;
 use super::CopyFormat;
 use super::CopyStatus;
 use super::SelectionTarget;
+#[cfg(test)]
+pub(crate) use super::SelectionTarget as PasteSource;
 use crate::tui::FrameRequester;
 use std::cell::Cell;
 use std::cell::LazyCell;
@@ -113,8 +115,33 @@ struct Response {
 }
 
 #[derive(Default)]
+enum Backend {
+    #[default]
+    NotStarted,
+    Thread(mpsc::Sender<Request>),
+    #[cfg(test)]
+    InMemory(test_support::MemoryClipboard),
+}
+
+impl Backend {
+    fn send(&mut self, request: Request) -> Result<(), String> {
+        match self {
+            Self::NotStarted => Err("clipboard worker stopped".into()),
+            Self::Thread(requests) => requests
+                .send(request)
+                .map_err(|_| "clipboard worker stopped".to_string()),
+            #[cfg(test)]
+            Self::InMemory(clipboard) => {
+                clipboard.handle(request);
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct ClipboardWorker {
-    requests: Option<mpsc::Sender<Request>>,
+    backend: Backend,
     responses: Option<mpsc::Receiver<Response>>,
     pending: Option<(u64, Arc<CopySetup>)>,
     next_id: u64,
@@ -192,16 +219,12 @@ impl ClipboardWorker {
             frames: frames.clone(),
             owner,
         });
-        self.requests
-            .as_ref()
-            .ok_or("clipboard worker stopped")?
-            .send(Request::Copy {
-                text,
-                format,
-                destination,
-                setup: Arc::clone(&setup),
-            })
-            .map_err(|_| "clipboard worker stopped".to_string())?;
+        self.backend.send(Request::Copy {
+            text,
+            format,
+            destination,
+            setup: Arc::clone(&setup),
+        })?;
         self.pending = Some((id, setup));
         // Retain the last completion while a newer request runs so a temporarily hidden
         // view can still finish its feedback. Consumers already match request IDs.
@@ -211,27 +234,22 @@ impl ClipboardWorker {
 
     pub(crate) fn warm_text_reader(&mut self, frames: FrameRequester) -> Result<(), String> {
         self.ensure_started(frames)?;
-        self.requests
-            .as_ref()
-            .ok_or("clipboard worker stopped")?
-            .send(Request::WarmTextReader)
-            .map_err(|_| "clipboard worker stopped".to_string())
+        self.backend.send(Request::WarmTextReader)
     }
 
     fn ensure_started(&mut self, frames: FrameRequester) -> Result<(), String> {
-        if self.requests.is_none() {
+        #[cfg(test)]
+        if let Backend::InMemory(clipboard) = &mut self.backend {
+            clipboard.frames = frames;
+            return Ok(());
+        }
+        if matches!(self.backend, Backend::NotStarted) {
             self.start(
                 frames,
                 |text, format, destination, setup| {
                     let terminal_sequence = Cell::new(/*value*/ None);
                     let forward = |target| {
-                        let transport = if super::is_tmux_session() {
-                            super::Osc52Target::Tmux
-                        } else if std::env::var_os("STY").is_some() {
-                            super::Osc52Target::Screen
-                        } else {
-                            super::Osc52Target::Direct
-                        };
+                        let transport = super::Osc52Target::detect();
                         terminal_sequence
                             .set(Some(super::osc52_sequence(text, target, transport)?));
                         Ok(())
@@ -250,12 +268,12 @@ impl ClipboardWorker {
                                         setup.begin_delivery()?;
                                         tracing::debug!(%error, "native PRIMARY failed; forwarding to terminal");
                                         forward(SelectionTarget::Primary)?;
-                                        Ok(super::CopyOutcome::Requested)
+                                        Ok(super::CopyOutcome::Unconfirmed(None))
                                     })
                             } else {
                                 setup.begin_delivery().and_then(|()| {
                                     forward(SelectionTarget::Primary)?;
-                                    Ok(super::CopyOutcome::Requested)
+                                    Ok(super::CopyOutcome::Unconfirmed(None))
                                 })
                             }
                         }
@@ -304,15 +322,11 @@ impl ClipboardWorker {
             .as_mut()
             .ok_or("no clipboard read pending")?;
         let (response, receiver) = mpsc::channel();
-        self.requests
-            .as_ref()
-            .ok_or("clipboard worker stopped")?
-            .send(Request::Read {
-                source: read.source,
-                deadline: read.deadline,
-                response,
-            })
-            .map_err(|_| "clipboard worker stopped".to_string())?;
+        self.backend.send(Request::Read {
+            source: read.source,
+            deadline: read.deadline,
+            response,
+        })?;
         read.response = Some(receiver);
         Ok(())
     }
@@ -438,7 +452,7 @@ impl ClipboardWorker {
                 drop(outgoing);
             })
             .map_err(|error| format!("could not start clipboard worker: {error}"))?;
-        self.requests = Some(requests);
+        self.backend = Backend::Thread(requests);
         self.responses = Some(responses);
         Ok(())
     }
@@ -524,7 +538,7 @@ impl ClipboardWorker {
 
 impl Drop for ClipboardWorker {
     fn drop(&mut self) {
-        self.requests.take();
+        self.backend = Backend::NotStarted;
         // A confirmed Linux copy needs time to hand ownership to the clipboard manager.
         // Keep this bounded: even dropping a native clipboard can stall on an X11 server.
         if let Some(responses) = &self.responses {
@@ -538,6 +552,10 @@ impl Drop for ClipboardWorker {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_test_support.rs"]
+mod test_support;
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]

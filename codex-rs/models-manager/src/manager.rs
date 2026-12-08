@@ -963,8 +963,10 @@ impl OpenAiModelsManager {
                 // A failed fetch is not an authoritative empty catalog. Keep the last
                 // successful snapshot (and its original freshness) unless access was
                 // explicitly rejected. Provider/auth identity checks still govern reuse.
-                let is_provider_catalog =
-                    matches!(&self.catalog_source, CatalogSource::ExplicitProvider);
+                let implicit_gateway = matches!(self.catalog_source, CatalogSource::Default)
+                    && self.endpoint_client.supports_gateway_catalog();
+                let is_provider_catalog = implicit_gateway
+                    || matches!(self.catalog_source, CatalogSource::ExplicitProvider);
                 let access_denied = matches!(error.http_status_code_value(), Some(401 | 403));
                 let credentials_rejected = matches!(
                     error.details(),
@@ -991,6 +993,11 @@ impl OpenAiModelsManager {
                         current.models.clear();
                         provider_model_ids.clear();
                         current.etag = None;
+                        // An optional gateway endpoint can deny catalog access without
+                        // denying inference. Keep the rejected identity to fence stale caches.
+                        if implicit_gateway && !credentials_rejected {
+                            current.models = self.endpoint_client.fallback_models();
+                        }
                         current.identity.clone_from(&request_identity);
                         *initialized = true;
                         self.catalog_updates.send_replace(None);
@@ -1015,6 +1022,11 @@ impl OpenAiModelsManager {
                             error!("failed to invalidate models cache: {err}");
                         }
                     }
+                }
+                if implicit_gateway && !credentials_rejected {
+                    // Automatic discovery is optional. Let the picker use the available catalog.
+                    tracing::debug!(%error, "gateway model catalog unavailable");
+                    return Ok(());
                 }
                 return Err(error);
             }
@@ -1125,6 +1137,7 @@ impl OpenAiModelsManager {
                         .is_some_and(AuthMode::has_chatgpt_account)
                 }));
         if !remote_only
+            && !self.endpoint_client.supports_gateway_catalog()
             && let Some(mut models) = self
                 .catalog_source
                 .fallback_models(self.endpoint_client.as_ref())

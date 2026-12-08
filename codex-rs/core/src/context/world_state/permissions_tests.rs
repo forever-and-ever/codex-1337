@@ -148,7 +148,7 @@ fn permissions_state(
     approval_policy: AskForApproval,
 ) -> PermissionsState {
     let approval_messages = ApprovalMessages {
-        on_request: Some("Ask for approval.".to_string()),
+        on_request: Some("Ask for approval.".into()),
         on_request_auto_review: None,
         never: None,
         unless_trusted: None,
@@ -156,9 +156,9 @@ fn permissions_state(
         ..Default::default()
     };
     let permission_messages = PermissionMessages {
-        danger_full_access: Some("Full access.".to_string()),
-        workspace_write: Some("Workspace write.".to_string()),
-        read_only: Some("Read only.".to_string()),
+        danger_full_access: Some("Full access.".into()),
+        workspace_write: Some("Workspace write.".into()),
+        read_only: Some("Read only.".into()),
         approved_prefixes: None,
         ..PermissionMessages::default()
     };

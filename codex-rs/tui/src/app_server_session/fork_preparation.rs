@@ -417,7 +417,7 @@ impl ForkPreparation {
                     if presentation == ForkPresentation::SideConversation(SideChatStorage::Attached) {
                         let rollback: Result<codex_app_server_protocol::ThreadDeleteResponse, TypedRequestError> = session_preparation::request(policy, &handle, ClientRequest::ThreadDelete {
                             request_id: RequestId::String(format!("tui-side-rollback-{}", Uuid::new_v4())),
-                            params: codex_app_server_protocol::ThreadDeleteParams { thread_id: child.to_string() },
+                            params: codex_app_server_protocol::ThreadDeleteParams { thread_id: child.to_string(), saved_side_chat_ids: None },
                         }).await;
                         if rollback.is_ok() { custody = SubscriptionCustody::None; }
                         else { tracing::warn!(%child, ?rollback, "failed to roll back incomplete attached side conversation"); }
@@ -434,7 +434,7 @@ impl ForkPreparation {
                 if !matches!(checkpoint, Ok(Some(_))) {
                     let rollback = handle.request_typed::<codex_app_server_protocol::ThreadDeleteResponse>(ClientRequest::ThreadDelete {
                         request_id: RequestId::String(format!("tui-side-rollback-{}", Uuid::new_v4())),
-                        params: codex_app_server_protocol::ThreadDeleteParams { thread_id: child.to_string() },
+                        params: codex_app_server_protocol::ThreadDeleteParams { thread_id: child.to_string(), saved_side_chat_ids: None },
                     }).await;
                     if rollback.is_ok() { custody = SubscriptionCustody::None; }
                     color_eyre::eyre::bail!("Saved side conversation context was not confirmed; checkpoint={checkpoint:?}, rollback={rollback:?}");

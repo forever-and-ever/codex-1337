@@ -30,8 +30,6 @@ use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Stylize;
-use ratatui::text::Line;
 use std::collections::BTreeSet;
 
 pub(super) struct ModelView {
@@ -409,25 +407,23 @@ fn endpoint_params(
     }
 }
 
-pub(super) fn status_lines(
+pub(super) fn status_fields(
     status: Result<&OpenRouterKeyStatus, &str>,
     conversation_spend: Option<Usd>,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from("OpenRouter".bold())];
+) -> Vec<(&'static str, String)> {
+    let mut fields = Vec::new();
     match status {
-        Err(error) => lines.push(Line::from(format!("  Unavailable: {error}"))),
+        Err(error) => fields.push(("OpenRouter", error.to_owned())),
         Ok(status) => {
-            lines.push(Line::from(format!("  Key: {}", status.key.name)));
+            fields.push(("OpenRouter key", status.key.name.to_string()));
             if status.outstanding_batches != 0 {
-                lines.push(Line::from(format!(
-                    "  Unsettled batches: {} · final cost unknown",
-                    status.outstanding_batches
-                )));
+                fields.push((
+                    "Unsettled batches",
+                    format!("{} · final cost unknown", status.outstanding_batches),
+                ));
             }
             match &status.state {
-                OpenRouterKeyState::Failed { error } => {
-                    lines.push(Line::from(format!("  Unavailable: {error}")));
-                }
+                OpenRouterKeyState::Failed { error } => fields.push(("OpenRouter", error.clone())),
                 OpenRouterKeyState::Read {
                     label,
                     balance,
@@ -435,34 +431,36 @@ pub(super) fn status_lines(
                     spend,
                     ..
                 } => {
-                    lines.push(Line::from(format!("  Label: {label}")));
-                    lines.push(Line::from(format!(
-                        "  Balance: {}",
-                        balance.map_or_else(|| "Unavailable".into(), |amount| amount.to_string())
-                    )));
+                    fields.push(("Key label", label.clone()));
+                    fields.push((
+                        "Balance",
+                        balance.map_or_else(|| "Unavailable".into(), |amount| amount.to_string()),
+                    ));
                     if let Some(limit) = limit {
-                        lines.push(Line::from(format!(
-                            "  Key limit: {} · {} remaining{}",
-                            limit.limit,
-                            limit.remaining,
-                            limit
-                                .reset
-                                .as_ref()
-                                .map(|reset| format!(" · resets {reset}"))
-                                .unwrap_or_default()
-                        )));
+                        let reset = limit
+                            .reset
+                            .as_deref()
+                            .map(|reset| format!(" · resets {reset}"))
+                            .unwrap_or_default();
+                        fields.push((
+                            "Key limit",
+                            format!("{} · {} remaining{reset}", limit.limit, limit.remaining),
+                        ));
                     }
-                    lines.push(Line::from(format!(
-                        "  Spend: {} today · {} this week · {} this month",
-                        spend.daily, spend.weekly, spend.monthly
-                    )));
+                    fields.push((
+                        "Spend",
+                        format!(
+                            "{} today · {} this week · {} this month",
+                            spend.daily, spend.weekly, spend.monthly
+                        ),
+                    ));
                 }
             }
         }
     }
-    lines.push(Line::from(format!(
-        "  This conversation: {}",
-        conversation_spend.map_or_else(|| "Unknown".into(), |amount| amount.to_string())
-    )));
-    lines
+    fields.push((
+        "This conversation",
+        conversation_spend.map_or_else(|| "Unknown".into(), |amount| amount.to_string()),
+    ));
+    fields
 }

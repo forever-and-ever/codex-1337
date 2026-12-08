@@ -376,6 +376,7 @@ impl App {
             match &self.conversation_frame.sidebar {
                 Some(sidebar::SidebarLayout::Chat(panes)) => {
                     if let Some(companion) = self.side_companions.get_mut(&panes.passive_thread) {
+                        companion.view.bidi_layout = self.transcript_view.bidi_layout;
                         panes.paint_companion(companion, frame, &frames);
                     }
                 }
@@ -431,7 +432,6 @@ impl App {
                                 pane.chat_tabs(),
                                 self.chat_widget.side_chat_creation_state(),
                             )
-                            .0
                             .line
                         };
                         crate::sidebar_chooser::paint(

@@ -132,13 +132,25 @@ impl PublishedMcpRuntime {
     async fn status_snapshot(
         &self,
         config: &McpConfig,
-        servers: HashMap<McpServerKey, EffectiveMcpServer>,
+        mut servers: HashMap<McpServerKey, EffectiveMcpServer>,
         detail: McpSnapshotDetail,
         runtime_context: &McpRuntimeContext,
     ) -> McpServerStatusSnapshot {
         if servers.is_empty() {
             return McpServerStatusSnapshot::default();
         }
+        // Status cannot republish thread connections. Do not read a catalog issued
+        // under another owner; the next admission will reconcile that connection.
+        let mut owner_errors = HashMap::new();
+        servers.retain(
+            |key, _| match self.connections.request_auth_status_error(key) {
+                Some(error) => {
+                    owner_errors.insert(key.clone(), error);
+                    false
+                }
+                None => true,
+            },
+        );
         let runtime_context = runtime_context.clone().with_selected_environments(
             Arc::clone(&self.environment_selections),
             self.ready_environments.clone(),
@@ -153,12 +165,29 @@ impl PublishedMcpRuntime {
             &runtime_context,
         )
         .await;
-        collect_mcp_server_status_snapshot_from_manager(
+        let mut snapshot = collect_mcp_server_status_snapshot_from_manager(
             &self.connections,
             auth_statuses,
             servers.into_keys().collect(),
             detail,
         )
-        .await
+        .await;
+        for key in &snapshot.server_keys {
+            if let Some(error) = self.connections.request_auth_status_error(key) {
+                owner_errors.insert(key.clone(), error);
+            }
+        }
+        for (key, error) in owner_errors {
+            snapshot.server_infos.remove(&key);
+            snapshot.server_capabilities.remove(&key);
+            snapshot.tool_list_meta.remove(&key);
+            snapshot.tools_by_server.remove(&key);
+            snapshot.resources.remove(&key);
+            snapshot.resource_templates.remove(&key);
+            snapshot.auth_statuses.remove(&key);
+            snapshot.tools_errors.insert(key.clone(), error);
+            snapshot.server_keys.insert(key);
+        }
+        snapshot
     }
 }

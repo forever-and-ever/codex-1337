@@ -299,7 +299,7 @@ impl TranscriptView {
             return None;
         }
         self.refresh_feed(cells, index);
-        if !full_content && self.eclipsed(cells, index) {
+        if !full_content && self.eclipsed(index) {
             return Some(Arc::new(TextLayout::new(
                 Vec::new(),
                 self.area.width.max(1),
@@ -307,7 +307,7 @@ impl TranscriptView {
         }
         // Search reads retained entry content independently of its manual folds.
         let seat = if full_content
-            && (self.eclipsed(cells, index)
+            && (self.eclipsed(index)
                 || cells
                     .get(index)
                     .is_some_and(|cell| feed::feed_entry(cell.as_ref()).is_some()))
@@ -335,7 +335,11 @@ impl TranscriptView {
                 return Some(Arc::clone(live));
             }
             return Some(Arc::clone(self.live_separated.get_or_insert_with(|| {
-                Arc::new(live.rewrap(width).with_leading_separator())
+                Arc::new(
+                    live.rewrap(width)
+                        .with_leading_separator()
+                        .with_block_index(),
+                )
             })));
         };
         // Session information belongs before all history, including pages not loaded yet.
@@ -405,6 +409,7 @@ impl TranscriptView {
                 None => false,
             };
         let presentation = CellPresentation {
+            bidi_layout: self.bidi_layout,
             separated,
             turn_tip_space: self.turn_tip_key == Some(EntryKey::cell(cell)),
             expanded,
@@ -422,6 +427,9 @@ impl TranscriptView {
         let input_open = self.feed.input_open(cells, index);
         let background = self.cache.frames.is_some();
         self.cache.get(cell, width, presentation, || {
+            let terminal_layout = move |lines, width| {
+                TextLayout::for_terminal(lines, width, presentation.bidi_layout)
+            };
             let cell = Arc::clone(cell);
             let edits = feed.edit_sources(cells, index);
             let header = seat
@@ -452,7 +460,7 @@ impl TranscriptView {
                     .as_any()
                     .is::<crate::rendered_selection::RenderedSurface>()
                 {
-                    return TextLayout::new(cell.display_hyperlink_lines(width), width);
+                    return terminal_layout(cell.display_hyperlink_lines(width), width);
                 }
                 let mut header = header;
                 let content = if header.as_mut().is_some_and(|header| {
@@ -552,8 +560,8 @@ impl TranscriptView {
                     layout
                 } else {
                     match content {
-                        Content::Hidden => TextLayout::new(Vec::new(), width),
-                        Content::Thought => TextLayout::new(
+                        Content::Hidden => terminal_layout(Vec::new(), width),
+                        Content::Thought => terminal_layout(
                             crate::transcript_geometry::rich_lines(
                                 cell.expanded_hyperlink_lines(content_width),
                             ),
@@ -567,7 +575,7 @@ impl TranscriptView {
                                 output_mode,
                             )
                             .expect("feed body requires a feed entry");
-                            let mut layout = TextLayout::new(
+                            let mut layout = terminal_layout(
                                 crate::transcript_geometry::rich_lines(parts.lines),
                                 width,
                             );
@@ -624,7 +632,7 @@ impl TranscriptView {
                                 if content == Content::Beheaded {
                                     feed::behead(&mut lines);
                                 }
-                                TextLayout::new(
+                                terminal_layout(
                                     crate::transcript_geometry::gutter_lines(
                                         crate::transcript_geometry::clock_lines(lines, timestamp),
                                         columns,
@@ -640,7 +648,7 @@ impl TranscriptView {
                                     },
                                 )
                             } else {
-                                TextLayout::new(lines, width)
+                                terminal_layout(lines, width)
                             }
                         }
                         Content::Beheaded => {
@@ -665,6 +673,7 @@ impl TranscriptView {
                                 crate::transcript_geometry::NESTED_COLUMNS,
                                 width,
                                 expanded,
+                                presentation.bidi_layout,
                             )
                         }
                         Content::Own | Content::Loose => activity_layout(
@@ -672,6 +681,7 @@ impl TranscriptView {
                             crate::transcript_geometry::GUTTER_COLUMNS,
                             width,
                             expanded,
+                            presentation.bidi_layout,
                         ),
                     }
                 };

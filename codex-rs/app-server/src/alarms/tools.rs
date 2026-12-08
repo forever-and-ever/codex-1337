@@ -111,7 +111,7 @@ impl ToolContributor for AlarmTools {
         &self,
         _session: &ExtensionData,
         thread: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         if !matches!(thread.get::<Access>().as_deref(), Some(Access::Available)) {
             return Vec::new();
         }
@@ -125,7 +125,7 @@ impl ToolContributor for AlarmTools {
                     alarms: self.0.clone(),
                     caller,
                     function,
-                }) as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>
+                }) as Arc<dyn ToolExecutor>
             })
             .collect()
     }
@@ -137,7 +137,7 @@ struct AlarmTool {
     function: DynamicToolFunctionSpec,
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for AlarmTool {
+impl ToolExecutor for AlarmTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced("alarm", &self.function.name)
     }
@@ -169,10 +169,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for AlarmTool {
     fn supports_parallel_tool_calls(&self) -> bool {
         self.function.name == "list"
     }
-    fn handle<'a>(&'a self, call: ToolCall<'call>) -> ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
             let args = call.function_arguments()?;
             let result = Box::pin(self.execute(args))

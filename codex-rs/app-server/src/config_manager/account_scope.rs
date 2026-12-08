@@ -11,6 +11,7 @@ impl ConfigManager {
         auth: Arc<AuthManager>,
         config: &Config,
     ) -> std::io::Result<Config> {
+        let previous_loader = self.current_managed_config_loader();
         let loader = managed_config_bundle_loader(
             auth,
             config.chatgpt_base_url.clone(),
@@ -19,6 +20,7 @@ impl ConfigManager {
                 .http_client_factory()
                 .with_network_policy(self.local_network_policy.policy()),
             config.config_layer_stack.requirements_toml(),
+            previous_loader.config_server_resolution(),
         )
         .await;
         let mut scoped = Self::new(

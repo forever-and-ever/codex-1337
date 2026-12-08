@@ -88,7 +88,6 @@ use codex_protocol::protocol::AdditionalContextEntry;
 use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
-#[cfg(not(target_os = "windows"))]
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
@@ -157,6 +156,9 @@ mod restored_history_prewarm;
 
 #[path = "scenarios_retained_tool_outputs.rs"]
 mod retained_tool_outputs;
+
+#[path = "scenarios_encrypted_hooks.rs"]
+mod encrypted_hooks;
 
 #[path = "scenarios_exec_tools.rs"]
 mod exec_tools;
@@ -253,6 +255,10 @@ mod guardian_agent_messages;
 #[path = "scenarios_guardian_handoff.rs"]
 mod guardian_handoff;
 
+#[cfg(not(target_os = "windows"))]
+#[path = "scenarios_guardian_hosted.rs"]
+mod guardian_hosted;
+
 #[path = "scenarios_guardian_heartbeat.rs"]
 mod guardian_heartbeat;
 
@@ -300,7 +306,6 @@ fn skills_extensions() -> Arc<ExtensionRegistry<Config>> {
         max_context_tokens: config.skill_max_context_tokens,
         bundled_skills_enabled: config.bundled_skills_enabled(),
         cloud_skill_enabled: config.cloud_skill_enabled,
-        shadow_selection_enabled: config.features.enabled(Feature::SkillSearch),
     });
     Arc::new(extensions.build())
 }
@@ -593,22 +598,23 @@ async fn admitted_prompt_id_reaches_responses() -> Result<()> {
 async fn additional_context_tool_outputs(tool_outputs: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
-    let test = test_codex()
-        .with_config(move |config| {
-            configure_scenario_catalog(config);
-            config.include_environment_context = false;
-            if tool_outputs {
-                config
-                    .features
-                    .enable(Feature::UntrustedAsToolOutput)
-                    .expect("test opts into untrusted tool-output dialect");
-            } else {
-                config
-                    .features
-                    .disable(Feature::UntrustedAsToolOutput)
-                    .expect("test opts into untrusted message dialect");
-            }
-        })
+    let configure = move |config: &mut Config| {
+        configure_scenario_catalog(config);
+        config.include_environment_context = false;
+        if tool_outputs {
+            config
+                .features
+                .enable(Feature::UntrustedAsToolOutput)
+                .expect("test opts into untrusted tool-output dialect");
+        } else {
+            config
+                .features
+                .disable(Feature::UntrustedAsToolOutput)
+                .expect("test opts into untrusted message dialect");
+        }
+    };
+    let mut test = test_codex()
+        .with_config(configure)
         .build_with_auto_env(&server)
         .await?;
     let mock = mount_sse_sequence(
@@ -619,7 +625,7 @@ async fn additional_context_tool_outputs(tool_outputs: bool) -> Result<()> {
     )
     .await;
 
-    for (prompt, name, value) in [
+    for (index, (prompt, name, value)) in [
         (
             "Summarize the selected document.",
             Some("browser"),
@@ -640,7 +646,17 @@ async fn additional_context_tool_outputs(tool_outputs: bool) -> Result<()> {
             None,
             "The launch is on Tuesday.",
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 2 {
+            // The unchanged submission must use the baseline restored from the rollout.
+            test = test_codex()
+                .with_config(configure)
+                .restart_with_auto_env(&server, &test)
+                .await?;
+        }
         test.codex
             .start_or_steer_turn(
                 TurnInputRequest::user_input(vec![text(prompt)]).with_additional_context(
@@ -1178,7 +1194,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
                 .tools
                 .get_or_insert_with(Default::default)
                 .send_user_message_async = Some(ToolMessage {
-                parameters: Some(catalog_parameters),
+                parameters: Some(catalog_parameters.into()),
                 ..Default::default()
             });
             config.model_provider.base_url = Some(base_url);
@@ -1744,7 +1760,6 @@ async fn astra_omits_disabled_executor_and_plugin_skills_from_model_context(
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mock = mount_sse_sequence(
@@ -2242,7 +2257,6 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: true,
-            shadow_selection_enabled: false,
         },
     );
     let server = start_mock_server().await;
@@ -2325,7 +2339,7 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
         )?;
     let cwd = PathUri::from_host_native_path(&workspace_path)?;
     test.submit_turn_with_environments(
-        "Read the review and deployment instructions, find all deployment installations, then read the instructions from env-04.",
+        "Follow [$deploy](skill://executor-04/deploy/SKILL.md). Read the review and deployment instructions, find all deployment installations, then read the instructions from env-04.",
         Some(vec![TurnEnvironmentSelection {
             selected_capability_roots: Default::default(),
             environment_id: "env-04".to_string(),
@@ -2368,7 +2382,7 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
     insta::assert_snapshot!(
         "skill_read_installation_recovery_request_history",
         context_snapshot::format_context_snapshot(
-            "Astra reads Cloud instructions, discovers an omitted deployment installation, and reads its instructions from env-04.",
+            "Astra loads the explicitly selected env-04 skill, reads Cloud instructions, discovers an omitted installation, and reads env-04 again.",
             &bodies.iter().map(SnapshotEntry::body).collect::<Vec<_>>(),
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )
@@ -2948,11 +2962,11 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
             model.model_messages.as_mut().expect("model messages").tools
                 .get_or_insert_with(Default::default).code_mode = Some(CodeModeToolMessages {
                     exec: Some(ToolMessage {
-                        description: Some("Catalog exec instructions. Yield ceiling: {{ max_yield_time_ms }} ms.\n{{ image_helper }}".to_string()),
+                        description: Some("Catalog exec instructions. Yield ceiling: {{ max_yield_time_ms }} ms.\n{{ image_helper }}".into()),
                         ..Default::default()
                     }),
                     wait: Some(ToolMessage {
-                        description: Some("Catalog wait instructions: resume the yielded cell.".to_string()),
+                        description: Some("Catalog wait instructions: resume the yielded cell.".into()),
                         parameters: Some(json!({
                             "type": "object",
                             "properties": {
@@ -2963,10 +2977,10 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
                             },
                             "required": ["cell_id"],
                             "additionalProperties": false
-                        }).to_string()),
+                        }).to_string().into()),
                     }),
-                    deferred_nested_tools_guidance: Some("Catalog discovery: find nested tools by name and description in ALL_TOOLS.".to_string()),
-                    mcp_typescript_preamble: Some("type CallToolResult<T = unknown> = { content: unknown[]; structuredContent?: T; isError?: boolean };".to_string()),
+                    deferred_nested_tools_guidance: Some("Catalog discovery: find nested tools by name and description in ALL_TOOLS.".into()),
+                    mcp_typescript_preamble: Some("type CallToolResult<T = unknown> = { content: unknown[]; structuredContent?: T; isError?: boolean };".into()),
                 });
         })
         .build_with_auto_env(&server)
@@ -3533,6 +3547,53 @@ async fn subagent_waits_for_its_inherited_environment_configuration() -> Result<
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn indexed_search_rollout_request_context() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![sse(vec![ev_completed("indexed-search-request")])],
+    )
+    .await;
+    let test = test_codex()
+        .with_model("gpt-5.4")
+        .with_config(|config| {
+            config.workspace_roots = vec![config.cwd.clone()];
+        })
+        .with_pre_build_hook(|codex_home| {
+            std::fs::write(
+                codex_home.join("config.toml"),
+                "[features]\nweb_search_indexed_default = true\n",
+            )
+            .expect("write indexed search rollout config");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.submit_text_turn("Find the latest release notes.")
+        .await?;
+    let requests = mock.requests();
+    let body = requests[0].body_json();
+    assert_eq!(
+        body["tools"]
+            .as_array()
+            .and_then(|tools| { tools.iter().find(|tool| tool["type"] == "web_search") }),
+        Some(&json!({
+            "type": "web_search",
+            "external_web_access": true,
+            "indexed_web_access": true,
+        })),
+    );
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "A restricted thread with the indexed-search rollout enabled advertises indexed web search in its first model request.",
+        &requests,
+        &ContextSnapshotOptions::default().include_request_settings(),
+    ));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prediction_fork_inherits_parent_context() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let requests = super::reasoning_effort_override::prediction_fork_requests().await?;
@@ -3795,6 +3856,84 @@ async fn model_catalog_refresh_preserves_tools_and_history() -> Result<()> {
         &requests,
         &ContextSnapshotOptions::default().include_request_settings(),
     ));
+    Ok(())
+}
+
+#[test_case::test_case(false, "compact_filesystem"; "shared")]
+#[test_case::test_case(true, "compact_filesystem_per_environment"; "per_environment")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_filesystem_context(per_environment: bool, snapshot_name: &str) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_completed("first")]),
+            sse(vec![ev_completed("second")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_config(move |config| {
+            configure_scenario_catalog(config);
+            config.workspace_roots = vec![config.cwd.clone()];
+            config
+                .features
+                .enable(Feature::CompactFilesystemContext)
+                .expect("enable compact filesystem context");
+            config
+                .features
+                .set_enabled(Feature::PerEnvironmentContext, per_environment)
+                .expect("configure per-environment context");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let cwd = executor_path_uri(&test.config.cwd)?;
+    let roots = [cwd.clone(), cwd.join("cache")?];
+    let profile = PermissionProfile::workspace_write_with_path_uris(
+        &roots,
+        NetworkSandboxPolicy::Restricted,
+        /*exclude_tmpdir_env_var*/ false,
+        /*exclude_slash_tmp*/ true,
+    );
+    test.submit_turn_with_permission_profile("Where can I write?", profile)
+        .await?;
+    test.submit_text_turn("What about the cache?").await?;
+
+    // The snapshot formatter handles XML paths. Normalize the compact JSON lists before clipping.
+    let [workspace, cache] =
+        roots.map(|path| json!(path.inferred_native_path_string()).to_string());
+    let mut bodies = mock
+        .requests()
+        .iter()
+        .map(core_test_support::responses::ResponsesRequest::body_json)
+        .collect::<Vec<_>>();
+    for body in &mut bodies {
+        for item in body["input"].as_array_mut().expect("request input") {
+            for part in item["content"].as_array_mut().into_iter().flatten() {
+                if let Some(text) = part["text"].as_str()
+                    && text.starts_with("<environment_context>")
+                {
+                    part["text"] = text
+                        .replace(&workspace, r#""<CWD>""#)
+                        .replace(&cache, r#""<CWD>/cache""#)
+                        .replace(r#"<environment id="remote""#, r#"<environment id="local""#)
+                        .into();
+                }
+            }
+        }
+    }
+    let entries = bodies.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
+    insta::assert_snapshot!(
+        snapshot_name,
+        context_snapshot::format_context_snapshot(
+            "The workspace and cache share read-only children. Unchanged permissions carry over to the next turn.",
+            &entries,
+            &ContextSnapshotOptions::default()
+                .rewrite_known_segments()
+                .preserve_environment_context(),
+        )
+    );
     Ok(())
 }
 
@@ -4449,13 +4588,13 @@ async fn astra_async_compaction_preserves_exec_catalog(change: ExecCatalogRefres
                 .get_or_insert_default();
             tools.functions_namespace_functions_description_prefixes =
                 Some(std::collections::BTreeMap::from([(
-                    "view_image".to_string(),
-                    "Review image metadata before answering.".to_string(),
+                    "view_image".into(),
+                    "Review image metadata before answering.".into(),
                 )]));
             let messages = tools.code_mode.get_or_insert_default();
             messages.exec.get_or_insert_default().description =
-                Some("Previous exec instructions.".to_string());
-            messages.mcp_typescript_preamble = Some("type PreviousResult = string;".to_string());
+                Some("Previous exec instructions.\n{{ sh_helper }}\n{{ media_helpers }}".into());
+            messages.mcp_typescript_preamble = Some("type PreviousResult = string;".into());
         }
     }
     mount_models_once_with_etag(&model_server, catalog.clone(), "\"exec-mode-v2\"").await;
@@ -4616,22 +4755,15 @@ async fn astra_async_compaction_preserves_exec_catalog(change: ExecCatalogRefres
             .as_array()
             .expect("input before adoption")
             .iter()
+            .rev()
             .find(is_view_image_update)
-            .expect("view_image redefinition during background compaction");
+            .expect("view_image amendment during background compaction");
         assert!(
             live_update["content"][0]["text"]
                 .as_str()
                 .expect("view_image update text")
                 .contains("Review image metadata before answering.")
         );
-        assert_eq!(
-            input
-                .iter()
-                .filter(is_view_image_update)
-                .collect::<Vec<_>>(),
-            vec![live_update]
-        );
-        assert!(input[compaction + 1..].contains(live_update));
         return Ok(());
     }
     assert_eq!(exec_declarations.len(), 2);

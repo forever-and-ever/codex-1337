@@ -47,7 +47,7 @@ impl App {
         };
         self.config = draft.config;
         self.model_catalog = draft.catalog;
-        server.set_available_models(self.model_catalog.models.clone());
+        server.set_available_models(self.model_catalog.models().to_vec());
         self.local_settings = self.local_settings.reloaded(&self.config);
         let init =
             self.chatwidget_init_for_forked_or_resumed_thread(tui, self.config.clone(), None);
@@ -59,7 +59,7 @@ impl App {
             },
         );
         self.chat_widget.restore_session_draft();
-        self.read_displayed_account(server, None);
+        self.read_displayed_account(server);
         self.file_search =
             FileSearchManager::new(self.config.cwd.to_path_buf(), self.app_event_tx.clone());
         self.refresh_skills(server);
@@ -111,9 +111,9 @@ impl App {
             return;
         }
         self.config = self.chat_widget.config_ref().clone();
-        self.read_displayed_account(server, None);
+        self.read_displayed_account(server);
         self.model_catalog = self.chat_widget.model_catalog();
-        server.set_available_models(self.model_catalog.models.clone());
+        server.set_available_models(self.model_catalog.models().to_vec());
         self.queue_model_defaults(
             server,
             crate::config_update::build_model_selection_edits(

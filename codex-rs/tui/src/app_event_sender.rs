@@ -36,6 +36,10 @@ impl AppEventSender {
         }
     }
 
+    pub(crate) fn new_scope(&self, app_event_tx: UnboundedSender<AppEvent>) -> Self {
+        Self::new(app_event_tx)
+    }
+
     /// Send an event to the app event channel. If it fails, we swallow the
     /// error and log it.
     pub(crate) fn send(&self, event: AppEvent) {

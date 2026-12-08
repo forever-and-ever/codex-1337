@@ -65,12 +65,14 @@ impl PreambleMark {
         for item in rollout.iter().rev() {
             match item {
                 codex_history::RolloutItem::Compacted(_) => legacy_window = false,
-                codex_history::RolloutItem::EventMsg(EventMsg::ItemCompleted(
-                    ItemCompletedEvent {
-                        item: TurnItem::Preamble(item),
-                        ..
-                    },
-                )) if item
+                codex_history::RolloutItem::EventMsg {
+                    event:
+                        EventMsg::ItemCompleted(ItemCompletedEvent {
+                            item: TurnItem::Preamble(item),
+                            ..
+                        }),
+                    ..
+                } if item
                     .window_id
                     .as_deref()
                     .map_or(legacy_window, |id| id == window_id.to_string()) =>

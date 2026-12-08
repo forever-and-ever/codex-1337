@@ -12,24 +12,23 @@ fn streamed_message_matches_completed(streamed: &str, completed: &str) -> bool {
     streamed == completed || streamed.strip_suffix('\n') == Some(completed)
 }
 
-fn latest_summary_line(text: &str) -> Option<String> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with("<!--") {
-            return None;
-        }
-        let line = line.trim_start_matches('#').trim();
-        let line = if let Some(stripped) = line.strip_prefix("**") {
-            let (bold, trailing) = stripped.split_once("**")?;
-            format!("{bold}{trailing}")
-        } else {
-            line.to_string()
-        };
-        (!line.is_empty()).then_some(line)
-    })
-}
-
 impl ChatWidget {
+    /// Finish the visible line and remember the latest one for the next sample.
+    fn refresh_reasoning_heading(&mut self) -> bool {
+        let item_id = self.status_state.reasoning_item_id.as_deref();
+        let part = self.reasoning_summary_parts.len();
+        if let Some(row) = self.bottom_pane.status_widget_mut() {
+            row.extend_reasoning(item_id, part, &self.reasoning_buffer);
+        }
+        if let Some(heading) = StatusHeader::from_summary(item_id, part, &self.reasoning_buffer)
+            && self.reasoning_header.as_ref() != Some(&heading)
+        {
+            self.reasoning_header = Some(heading);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn on_reasoning_item_started(&mut self, id: String) {
         if self.status_state.reasoning_resume_turn_id.take().is_some()
             && self.status_state.reasoning_item_id.as_ref() != Some(&id)
@@ -53,8 +52,7 @@ impl ChatWidget {
         {
             return false;
         }
-        self.reasoning_header =
-            latest_summary_line(&self.reasoning_buffer).or(self.reasoning_header.take());
+        self.refresh_reasoning_heading();
         if self.reasoning_header.is_some() {
             self.status_state.terminal_title_status_kind = TerminalTitleStatusKind::Thinking;
             self.set_status_header(String::from("Working"))
@@ -170,6 +168,7 @@ impl ChatWidget {
                 let inline_visualization_context = self.local_inline_visualization_context();
                 self.note_stream_consolidation_queued();
                 self.app_event_tx.send(AppEvent::ConsolidateAgentMessage {
+                    emitted_cells: controller.emitted_cells(),
                     interrupted_item,
                     source,
                     item_id: completed_message
@@ -220,7 +219,7 @@ impl ChatWidget {
     ///
     /// This gate prevents flicker while normal output is still actively
     /// streaming, but still restores a visible "working" affordance when a
-    /// commentary block ends before the turn itself has completed.
+    /// message ends before the turn itself has completed.
     pub(super) fn maybe_restore_status_indicator_after_stream_idle(&mut self) {
         if !self.status_state.pending_status_indicator_restore
             || !self.bottom_pane.is_task_running()
@@ -457,10 +456,7 @@ impl ChatWidget {
 
     pub(super) fn on_agent_reasoning_delta(&mut self, delta: String) {
         self.reasoning_buffer.push_str(&delta);
-        let previous = self.reasoning_header.take();
-        self.reasoning_header =
-            latest_summary_line(&self.reasoning_buffer).or_else(|| previous.clone());
-        if self.reasoning_header == previous {
+        if !self.refresh_reasoning_heading() {
             return;
         }
         // Reasoning is a separate ruled row; keep operational state in the spinner.
@@ -475,11 +471,13 @@ impl ChatWidget {
             self.reasoning_summary_parts
                 .push(std::mem::take(&mut self.reasoning_buffer));
         }
+        let item_id = self.status_state.reasoning_item_id.as_deref();
         self.reasoning_header = self
             .reasoning_summary_parts
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|part| latest_summary_line(part))
+            .find_map(|(index, part)| StatusHeader::from_summary(item_id, index, part))
             .or(self.reasoning_header.take());
         if !self.reasoning_summary_parts.is_empty() {
             let reasoning_parts = std::mem::take(&mut self.reasoning_summary_parts);
@@ -592,7 +590,11 @@ impl ChatWidget {
             cell.item_id = Some(item.id.clone());
             if let Some(item) = interrupted {
                 self.app_event_tx
-                    .send(AppEvent::CorrectFlushedAgentMessage { item, cell });
+                    .send(AppEvent::CorrectFlushedAgentMessage {
+                        item,
+                        cell,
+                        preserve_scrollback: self.input_queue_frontend.suppress_queue_autosend,
+                    });
             } else {
                 self.add_to_history(cell);
             }
@@ -668,7 +670,7 @@ impl ChatWidget {
     ///
     /// `scope` selects paced, catch-up, or replay draining. While lines are actively streaming
     /// we hide the status row to avoid duplicate "in progress" affordances. We only re-show
-    /// the row after commentary completion once stream queues are idle.
+    /// the row after message completion once stream queues are idle.
     pub(crate) fn run_commit_tick_with_scope(&mut self, scope: CommitTickScope) {
         let now = Instant::now();
         let outcome = run_commit_tick(

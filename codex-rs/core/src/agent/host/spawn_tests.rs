@@ -285,8 +285,8 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
                 fork_mode: None,
                 agent_type: None,
                 model: None,
+                service_tier: Some("flex".into()),
                 reasoning_effort: None,
-                service_tier: None,
             },
             HostThreadSpawnReservation {
                 thread_id: child_id,
@@ -297,6 +297,10 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
         )
         .await?;
     let child = manager.get_thread(child_id).await?;
+    assert_eq!(
+        child.config_snapshot().await.service_tier.as_deref(),
+        Some("flex")
+    );
     assert!(
         child
             .thread_extension_data()

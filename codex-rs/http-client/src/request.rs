@@ -4,6 +4,7 @@ use http::HeaderValue;
 use http::Method;
 use serde::Serialize;
 use serde_json::Value;
+use std::fmt;
 use std::time::Duration;
 
 /// A JSON request body serialized once into reference-counted bytes.
@@ -11,11 +12,33 @@ use std::time::Duration;
 /// Clones share the encoded allocation. Internally, the body can also hold the
 /// final compressed wire bytes while retaining the original JSON only when
 /// request-body trace logging is enabled.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EncodedJsonBody {
     bytes: Bytes,
-    trace_bytes: Option<Bytes>,
+    trace: BodyTrace,
     prepared: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BodyTrace {
+    Stored,
+    Uncompressed(Bytes),
+    Redacted,
+}
+
+impl fmt::Debug for EncodedJsonBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut body = f.debug_struct("EncodedJsonBody");
+        if matches!(self.trace, BodyTrace::Redacted) {
+            return body
+                .field("byte_len", &self.bytes.len())
+                .finish_non_exhaustive();
+        }
+        body.field("bytes", &self.bytes)
+            .field("trace", &self.trace)
+            .field("prepared", &self.prepared)
+            .finish()
+    }
 }
 
 impl EncodedJsonBody {
@@ -23,7 +46,7 @@ impl EncodedJsonBody {
     pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Self, serde_json::Error> {
         serde_json::to_vec(value).map(|bytes| Self {
             bytes: Bytes::from(bytes),
-            trace_bytes: None,
+            trace: BodyTrace::Stored,
             prepared: false,
         })
     }
@@ -38,8 +61,17 @@ impl EncodedJsonBody {
         &self.bytes
     }
 
+    /// Suppress body diagnostics without changing the wire bytes or redirect policy.
+    pub fn omit_from_logs(&mut self) {
+        self.trace = BodyTrace::Redacted;
+    }
+
     pub(crate) fn trace_bytes(&self) -> &[u8] {
-        self.trace_bytes.as_ref().unwrap_or(&self.bytes)
+        match &self.trace {
+            BodyTrace::Stored => &self.bytes,
+            BodyTrace::Uncompressed(bytes) => bytes,
+            BodyTrace::Redacted => b"<redacted>",
+        }
     }
 }
 
@@ -66,10 +98,19 @@ impl RequestBody {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreparedRequestBody {
     pub headers: HeaderMap,
     pub body: Option<Bytes>,
+}
+
+impl fmt::Debug for PreparedRequestBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedRequestBody")
+            .field("headers", &self.headers)
+            .field("body_len", &self.body.as_ref().map(Bytes::len))
+            .finish_non_exhaustive()
+    }
 }
 
 impl PreparedRequestBody {
@@ -109,11 +150,6 @@ impl Request {
         self
     }
 
-    pub fn with_raw_body(mut self, body: impl Into<Bytes>) -> Self {
-        self.body = Some(RequestBody::Raw(body.into()));
-        self
-    }
-
     pub fn with_compression(mut self, compression: RequestCompression) -> Self {
         self.compression = compression;
         self
@@ -129,25 +165,31 @@ impl Request {
             self.body,
             Some(RequestBody::Json(_) | RequestBody::EncodedJson(_))
         );
-        let trace_bytes = if self.compression != RequestCompression::None
-            && tracing::enabled!(target: "codex_http_client::transport", tracing::Level::TRACE)
-        {
-            match self.body.as_ref() {
-                Some(RequestBody::Json(body)) => Some(Bytes::from(
-                    serde_json::to_vec(body).map_err(|err| err.to_string())?,
-                )),
-                Some(RequestBody::EncodedJson(body)) => Some(body.bytes.clone()),
-                Some(RequestBody::Raw(_)) | None => None,
+        let trace = match self.body.as_ref() {
+            Some(RequestBody::EncodedJson(body)) if !matches!(body.trace, BodyTrace::Stored) => {
+                body.trace.clone()
             }
-        } else {
-            None
+            body if self.compression != RequestCompression::None
+                && tracing::enabled!(target: "codex_http_client::transport", tracing::Level::TRACE) =>
+            {
+                match body {
+                    Some(RequestBody::Json(body)) => BodyTrace::Uncompressed(Bytes::from(
+                        serde_json::to_vec(body).map_err(|err| err.to_string())?,
+                    )),
+                    Some(RequestBody::EncodedJson(body)) => {
+                        BodyTrace::Uncompressed(body.bytes.clone())
+                    }
+                    Some(RequestBody::Raw(_)) | None => BodyTrace::Stored,
+                }
+            }
+            _ => BodyTrace::Stored,
         };
         let prepared = self.prepare_body_for_send()?;
         self.headers = prepared.headers;
         self.body = match (is_json, prepared.body) {
             (true, Some(bytes)) => Some(RequestBody::EncodedJson(EncodedJsonBody {
                 bytes,
-                trace_bytes,
+                trace,
                 prepared: true,
             })),
             (false, Some(body)) => Some(RequestBody::Raw(body)),
@@ -159,9 +201,8 @@ impl Request {
 
     /// Convert the request body into the exact bytes that will be sent.
     ///
-    /// Auth schemes such as AWS SigV4 need to sign the final body bytes, including
-    /// compression and content headers. Calling this method does not mutate the
-    /// request.
+    /// Request signing needs the final body bytes, including any compression,
+    /// and the final content headers. Calling this method does not mutate the request.
     pub fn prepare_body_for_send(&self) -> Result<PreparedRequestBody, String> {
         let headers = self.headers.clone();
         match self.body.as_ref() {

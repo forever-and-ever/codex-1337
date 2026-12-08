@@ -331,7 +331,7 @@ impl Session {
         let prepared = self.services.auth_manager.prepare_account(&id).await?;
         let config = {
             let state = self.state.lock().await;
-            self.build_effective_session_config(&state.session_configuration)
+            Self::build_effective_session_config(&state.session_configuration)
         };
         let msg = self.persist_account_binding(&id).await?;
         // Interruption after the credential commit must not strand old-account

@@ -558,9 +558,12 @@ impl App {
             if let Some(prepared) = prepared {
                 let model = prepared.bootstrap.default_model;
                 let catalog = Arc::new(
-                    ModelCatalog::new(prepared.bootstrap.available_models)
-                        .for_backend(selection.backend, &mut self.provider_writes)
-                        .with_collaboration_modes(prepared.bootstrap.collaboration_modes),
+                    ModelCatalog::new(
+                        prepared.bootstrap.available_models,
+                        prepared.bootstrap.catalog_provider,
+                    )
+                    .for_backend(selection.backend, &mut self.provider_writes)
+                    .with_collaboration_modes(prepared.bootstrap.collaboration_modes),
                 );
                 let returning = returning.map(|parked| parked.state);
                 (

@@ -7,11 +7,10 @@ use ratatui::layout::Size;
 pub(crate) type LaunchTags = Vec<(&'static str, &'static str)>;
 
 pub(crate) fn enabled(config: &Config) -> bool {
-    match config.otel.metrics_exporter {
-        OtelExporterKind::None => false,
-        OtelExporterKind::Statsig => config.analytics_enabled != Some(false),
-        OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. } => true,
-    }
+    matches!(
+        config.otel.metrics_exporter,
+        OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
+    )
 }
 
 pub(crate) fn tags(size: Size) -> [(&'static str, &'static str); 2] {

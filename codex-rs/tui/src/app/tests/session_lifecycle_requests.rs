@@ -452,7 +452,7 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
     app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
     app.chat_widget
         .set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ false);
-    let mut models = app.chat_widget.model_catalog().models.clone();
+    let mut models = app.chat_widget.model_catalog().models().to_vec();
     for (name, cyber) in [
         ("red", vec![CyberAccessProgram::DaybreakRed]),
         ("empty", vec![]),
@@ -711,9 +711,9 @@ pub(super) enum HistoryCapabilities {
     ConfigReadUnsupported(i64),
     ConfigReadFails,
     SuperBindingsUnsupported,
-    ConfigReadUnknownVoice,
-    VoiceCatalogCustom,
-    VoiceCatalogUnavailable,
+    AccountVoice {
+        accept: bool,
+    },
     TurnSubmissionStalls,
     HistoryPageFails {
         method: &'static str,
@@ -846,6 +846,7 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
         let mut websocket = accept_async(stream).await?;
         let mut inventories = usize::from(failed_thread_name == Some("background"));
         let mut reject_detach = false;
+        let mut selected_voice = serde_json::json!("maple");
         let mut reject_thread_list = history_capabilities == HistoryCapabilities::ThreadListFails;
         let forwarding: Result<()> = async {
         loop {
@@ -919,13 +920,20 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                     }
                     if history_capabilities == HistoryCapabilities::TurnSubmissionStalls {
                         let seen = request_sink.lock().expect("request recorder lock");
-                        let after_voice = seen.iter().skip_while(|seen| seen.method != "thread/realtime/listVoices").collect::<Vec<_>>();
-                        if !after_voice.is_empty() && (matches!(request.method.as_str(), "thread/resume" | "thread/fork" | "config/read") || (request.method == "thread/read" && after_voice.iter().filter(|seen| seen.method == "thread/read").count() == 1)) {
+                        // The queued-input scenario now enters its navigation phase
+                        // after confirming delivery of the queued patch response.
+                        if let Some(phase_start) = seen.iter().position(|seen| {
+                            seen.method == "server/request/response"
+                                && seen.id == codex_app_server_protocol::RequestId::Integer(991)
+                        }) && (matches!(request.method.as_str(), "thread/resume" | "thread/fork" | "config/read")
+                            || (request.method == "thread/read"
+                                && seen[phase_start..].iter().filter(|seen| seen.method == "thread/read").count() == 1))
+                        {
                             continue;
                         }
                     }
                     if history_capabilities == HistoryCapabilities::TurnSubmissionStalls
-                        && (matches!(request.method.as_str(), "turn/start" | "turn/steer" | "skills/list" | "thread/realtime/listVoices")
+                        && (matches!(request.method.as_str(), "turn/start" | "turn/steer" | "skills/list" )
                             || request.method == "turn/interrupt" && request_sink.lock().expect("request recorder lock").iter().any(|seen| seen.method == "turn/start" && seen.params.as_ref().and_then(|params| params.get("threadId")) == request.params.as_ref().and_then(|params| params.get("threadId"))))
                     {
                         continue;
@@ -1037,17 +1045,36 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                                     .to_string(),
                             },
                         })
-                    } else if history_capabilities == HistoryCapabilities::VoiceCatalogUnavailable
-                        && request.method == "thread/realtime/listVoices"
+                    } else if let HistoryCapabilities::AccountVoice { accept } = history_capabilities
+                        && matches!(request.method.as_str(), "account/voiceSettings/read" | "account/voiceSettings/write")
                     {
-                        JSONRPCMessage::Error(JSONRPCError {
-                            id: request_id,
-                            error: JSONRPCErrorError {
-                                code: -32601,
-                                data: None,
-                                message: "method not found".to_string(),
-                            },
-                        })
+                        if request.method == "account/voiceSettings/read" {
+                            JSONRPCMessage::Response(JSONRPCResponse {
+                                id: request_id,
+                                result: serde_json::json!({
+                                    "selected": selected_voice,
+                                    "voices": [
+                                        {"voice": "maple", "name": "Maple"},
+                                        {"voice": "juniper", "name": "Juniper"},
+                                    ],
+                                }),
+                            })
+                        } else if accept {
+                            selected_voice = params.expect("voice settings write params")["voice"].clone();
+                            JSONRPCMessage::Response(JSONRPCResponse {
+                                id: request_id,
+                                result: serde_json::json!({}),
+                            })
+                        } else {
+                            JSONRPCMessage::Error(JSONRPCError {
+                                id: request_id,
+                                error: JSONRPCErrorError {
+                                    code: -32601,
+                                    data: None,
+                                    message: "method not found".to_string(),
+                                },
+                            })
+                        }
                     } else if matches!(
                         history_capabilities,
                         HistoryCapabilities::ThreadStartFails
@@ -1185,25 +1212,7 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                             let legacy_tool_policy = history_capabilities
                                 == HistoryCapabilities::LegacyDynamicToolsAndHistory
                                 && matches!(&request, ClientRequest::ThreadStart { .. });
-                            let unknown_voice = history_capabilities
-                                == HistoryCapabilities::ConfigReadUnknownVoice
-                                && matches!(&request, ClientRequest::ConfigRead { .. });
-                            let custom_voice_catalog = history_capabilities
-                                == HistoryCapabilities::VoiceCatalogCustom
-                                && matches!(
-                                    &request,
-                                    ClientRequest::ThreadRealtimeListVoices { .. }
-                                );
                             let mut result = embedded.request(request).await?;
-                            if unknown_voice && let Ok(value) = &mut result {
-                                value["config"]["realtime"]["voice"] =
-                                    serde_json::json!("future_voice");
-                            }
-                            if custom_voice_catalog && let Ok(value) = &mut result {
-                                value["voices"]["v3"] =
-                                    serde_json::json!(["maple", "cove", "juniper"]);
-                                value["voices"]["defaultV1"] = serde_json::json!("maple");
-                            }
                             if background {
                                 let terminal = r#"{"data":[{"itemId":"x","processId":"x","command":"x","cwd":"/"}],"nextCursor":null}"#;
                                 result = Ok(serde_json::from_str(terminal)?);

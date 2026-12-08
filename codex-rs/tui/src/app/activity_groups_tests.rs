@@ -1391,6 +1391,7 @@ async fn interleaved_scripts_keep_exact_ownership_after_terminal_wait_and_replay
         ),
         ThreadItemPayload::ImageGeneration(codex_app_server_protocol::ImageGenerationItem {
             id: "image-a".into(),
+            image_metadata: Default::default(),
             status: "completed".into(),
             revised_prompt: Some("A precise diagram".into()),
             image: codex_app_server_protocol::GeneratedImageRef::Inline {

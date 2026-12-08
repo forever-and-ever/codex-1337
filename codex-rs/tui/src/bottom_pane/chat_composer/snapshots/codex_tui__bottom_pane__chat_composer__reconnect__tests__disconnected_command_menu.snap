@@ -1,0 +1,14 @@
+---
+source: tui/src/bottom_pane/chat_composer/reconnect_tests.rs
+expression: terminal.backend()
+---
+"  /config    configure Codex preferences                                        "
+"› /warnings  view retained warnings and diagnostic details                      "
+"  /exit      exit Codex                                                         "
+"                                                                                "
+"› /                                                                             "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                              󰜗 "
+"                                                             100% context left  "

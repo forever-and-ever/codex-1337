@@ -190,6 +190,7 @@ impl ChatWidget {
                     self.restore_composer_state(ThreadComposerState {
                         text: main.text,
                         shell_mode: Some(main.shell_mode.unwrap_or(false)),
+                        disconnected_command: None,
                         text_elements: main.text_elements,
                         local_images: main.local_images,
                         remote_image_urls: main.remote_image_urls,

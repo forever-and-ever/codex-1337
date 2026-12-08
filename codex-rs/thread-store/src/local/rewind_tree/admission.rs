@@ -38,7 +38,10 @@ impl RewindWatch {
                         self.direct_prompt = Some((marker.turn_id.clone(), marker.item_id.clone()));
                     }
                 }
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } => {
                     if let TurnItem::UserMessage(user) = &event.item
                         && self
                             .direct_prompt
@@ -139,7 +142,10 @@ pub(super) fn is_opening_user_boundary(
     records.read_until(b'\n', &mut line).map_err(internal)?;
     let record = codex_rollout::parse_rollout_line_bytes(&line).map_err(internal)?;
     Ok(match record.item {
-        RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnStarted(event),
+            ..
+        } => {
             event.turn_id == turn_id
                 && event.turn_attribution.is_none_or(|attribution| {
                     matches!(
@@ -150,10 +156,14 @@ pub(super) fn is_opening_user_boundary(
         }
         // Older paginated projections can create a turn from its first visible user item.
         // Identity and bounded visibility for these forms were checked in the item projection.
-        RolloutItem::EventMsg(EventMsg::UserMessage(_)) => true,
-        RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
-            event.turn_id == turn_id && matches!(event.item, TurnItem::UserMessage(_))
-        }
+        RolloutItem::EventMsg {
+            event: EventMsg::UserMessage(_),
+            ..
+        } => true,
+        RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } => event.turn_id == turn_id && matches!(event.item, TurnItem::UserMessage(_)),
         _ => false,
     })
 }
@@ -193,7 +203,10 @@ fn find_prompt(
         retries.clear();
         line.clear();
         match record.item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 if let Some(ordinal) = record.ordinal {
                     starts.insert(event.turn_id, ordinal);
                 }
@@ -203,9 +216,10 @@ fn find_prompt(
                     marked.insert(marker.turn_id, marker.item_id);
                 }
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
-                if event.thread_id == thread_id =>
-            {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } if event.thread_id == thread_id => {
                 if let TurnItem::UserMessage(user) = event.item
                     && marked.get(&event.turn_id) == Some(&user.id)
                 {
@@ -220,11 +234,17 @@ fn find_prompt(
                     }));
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 starts.remove(&event.turn_id);
                 marked.remove(&event.turn_id);
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(event),
+                ..
+            } => {
                 if let Some(turn_id) = event.turn_id {
                     starts.remove(&turn_id);
                     marked.remove(&turn_id);

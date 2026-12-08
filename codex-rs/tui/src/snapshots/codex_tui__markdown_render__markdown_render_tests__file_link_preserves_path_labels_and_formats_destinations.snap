@@ -22,6 +22,31 @@ file:///repo/percent%2520.rs (/repo/percent%20.rs)
 
 percent%20.rs (/repo/percent%20.rs)
 
+docs/guide.md (docs/guide.md)
+
+guide.md (guide.md#L12)
+
+first
+second (guide.md)
+
+• # Guide
+  Map (guide.md#L2-L4) details
+
+• # Explicit
+  Map (./guide.md:2-4) details
+
+• # Inline
+  Map details
+
+• # Plain
+  Map details
+
+• # Source
+  source.rs:2-4 (source.rs:2-4) notes
+
+A (/repo/a)B (b)
+: note
+
 open My File.rs (/repo/My File.rs)
 
 other/src/lib.rs (/repo/src/lib.rs)
