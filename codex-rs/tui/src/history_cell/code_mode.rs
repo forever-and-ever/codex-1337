@@ -171,6 +171,21 @@ fn call_ids<'a>(exec_call_id: &'a str, facts: &'a [CodeModeItem]) -> impl Iterat
     }))
 }
 
+fn owns_calls<'a>(cell: &dyn HistoryCell, mut calls: impl Iterator<Item = &'a str>) -> bool {
+    if cell.as_any().is::<CodeModeCell>() {
+        return false;
+    }
+    let ids = cell.tool_call_ids();
+    match ids.as_slice() {
+        [] => false,
+        [id] => calls.any(|call| call == *id),
+        ids => {
+            let calls = calls.collect::<HashSet<_>>();
+            ids.iter().all(|id| calls.contains(id))
+        }
+    }
+}
+
 impl LegacyCodeMode {
     fn from_fact(fact: CodeModeItem, animations_enabled: bool) -> Self {
         Self {
@@ -182,17 +197,12 @@ impl LegacyCodeMode {
         }
     }
 
-    fn calls(&self) -> HashSet<&str> {
-        call_ids(&self.exec_call_id, &self.facts).collect()
+    fn calls(&self) -> impl Iterator<Item = &str> {
+        call_ids(&self.exec_call_id, &self.facts)
     }
 
     fn owns(&self, cell: &dyn HistoryCell) -> bool {
-        if cell.as_any().is::<CodeModeCell>() {
-            return false;
-        }
-        let ids = cell.tool_call_ids();
-        let calls = self.calls();
-        !ids.is_empty() && ids.iter().all(|id| calls.contains(id))
+        owns_calls(cell, self.calls())
     }
 
     fn insert_member(&mut self, incoming: &Arc<dyn HistoryCell>) {
@@ -321,6 +331,11 @@ impl CodeModeCell {
         }
     }
 
+    fn mentioned_calls(&self) -> impl Iterator<Item = &str> {
+        self.calls()
+            .chain(self.members().iter().flat_map(|cell| cell.tool_call_ids()))
+    }
+
     pub(crate) fn script(&self) -> Option<&str> {
         self.facts().iter().find_map(|fact| match &fact.event {
             CodeModeEvent::Started { script, .. } => script.as_deref(),
@@ -335,17 +350,12 @@ impl CodeModeCell {
         })
     }
 
-    fn calls(&self) -> HashSet<&str> {
-        call_ids(self.exec_call_id(), self.facts()).collect()
+    fn calls(&self) -> impl Iterator<Item = &str> {
+        call_ids(self.exec_call_id(), self.facts())
     }
 
     pub(crate) fn owns(&self, cell: &dyn HistoryCell) -> bool {
-        if cell.as_any().is::<CodeModeCell>() {
-            return false;
-        }
-        let ids = cell.tool_call_ids();
-        let calls = self.calls();
-        !ids.is_empty() && ids.iter().all(|id| calls.contains(id))
+        owns_calls(cell, self.calls())
     }
 
     fn event_time(&self) -> Option<i64> {
@@ -463,8 +473,7 @@ impl HistoryCell for CodeModeCell {
 
     fn tool_call_ids(&self) -> Vec<&str> {
         let mut seen = HashSet::new();
-        call_ids(self.exec_call_id(), self.facts())
-            .chain(self.members().iter().flat_map(|cell| cell.tool_call_ids()))
+        self.mentioned_calls()
             .filter(|id| seen.insert(*id))
             .collect()
     }
