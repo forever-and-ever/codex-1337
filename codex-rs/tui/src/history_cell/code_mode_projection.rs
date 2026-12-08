@@ -13,32 +13,39 @@ use std::sync::Arc;
 
 pub(crate) type ProjectionChange = (Range<usize>, Vec<Arc<dyn HistoryCell>>);
 
+fn legacy_blocks(cells: &[Arc<dyn HistoryCell>]) -> impl Iterator<Item = &LegacyCodeMode> + Clone {
+    cells
+        .iter()
+        .filter_map(|cell| match cell.as_any().downcast_ref::<CodeModeCell>()? {
+            CodeModeCell::Legacy(block) => Some(block),
+            CodeModeCell::Scoped(_) => None,
+        })
+}
+
 /// Existing exploration batching may straddle scripts or include unattributed reasoning.
 /// Split those presentation groups before attributing their concrete invocations.
 pub(crate) fn split_code_mode_members(
     cells: &[Arc<dyn HistoryCell>],
     incoming: &Arc<dyn HistoryCell>,
 ) -> Option<Vec<Arc<dyn HistoryCell>>> {
-    split_members(
-        &cells
-            .iter()
-            .filter_map(|cell| cell.as_any().downcast_ref::<CodeModeCell>())
-            .filter_map(|block| match block {
-                CodeModeCell::Legacy(legacy) => Some(legacy),
-                CodeModeCell::Scoped(_) => None,
-            }),
-        incoming,
-    )
+    split_members(&legacy_blocks(cells), incoming)
 }
 
 fn split_members<'a>(
     blocks: &(impl Iterator<Item = &'a LegacyCodeMode> + Clone),
     incoming: &Arc<dyn HistoryCell>,
 ) -> Option<Vec<Arc<dyn HistoryCell>>> {
+    let cell = incoming.as_any();
+    if !cell.is::<crate::history_cell::ToolOutputGroup>()
+        && !cell.is::<crate::history_cell::ComputerActivityCell>()
+        && !cell.is::<crate::exec_cell::ExecCell>()
+    {
+        return None;
+    }
     let ids = incoming.tool_call_ids();
     if !(*blocks)
         .clone()
-        .any(|block| ids.iter().any(|id| block.calls().contains(id)))
+        .any(|block| block.calls().any(|id| ids.contains(&id)))
     {
         return None;
     }
@@ -150,16 +157,21 @@ pub(crate) fn reconcile_code_mode(
     }
     // Ownership facts can arrive after their rows. Include earlier members, even when
     // an exploration group straddles this script and unrelated calls.
-    let calls = block.calls();
-    let start = cells
+    let calls = block.calls().collect::<HashSet<_>>();
+    let start = cells[..owner_index]
         .iter()
         .position(|cell| {
-            cell.tool_call_ids().iter().any(|id| calls.contains(id))
-                || fact.is_some_and(|fact| {
-                    reference.is_some() && same_wait_reference(cell.as_ref(), fact)
-                })
+            cell.as_any().downcast_ref::<CodeModeCell>().map_or_else(
+                || {
+                    cell.tool_call_ids()
+                        .into_iter()
+                        .any(|id| calls.contains(id))
+                },
+                |block| block.mentioned_calls().any(|id| calls.contains(id)),
+            ) || fact
+                .is_some_and(|fact| reference.is_some() && same_wait_reference(cell.as_ref(), fact))
         })
-        .map_or(owner_index, |index| index.min(owner_index));
+        .unwrap_or(owner_index);
     let mut retained = Vec::new();
     let mut block_position = 0;
     let mut reference_position = None;
@@ -219,6 +231,7 @@ fn same_wait_reference(cell: &dyn HistoryCell, incoming: &CodeModeFactCell) -> b
 
 /// Reunite exact execution ownership across independently projected transport pages.
 pub(crate) fn reunite_code_mode(cells: &[Arc<dyn HistoryCell>]) -> Option<ProjectionChange> {
+    legacy_blocks(cells).next()?;
     let split = cells
         .iter()
         .flat_map(|cell| {

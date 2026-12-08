@@ -575,7 +575,10 @@ impl Execution {
 
     fn rows(&self, items: &BTreeMap<String, Revision>) -> Vec<Row> {
         let owner = &self.owner;
-        let finished = self.finished();
+        // Finishing reaps this execution's children; late starts cannot reopen them.
+        if self.finished() {
+            return Vec::new();
+        }
         let mut children = items
             .iter()
             .filter(|(_, revision)| matches!(revision, Revision::Pending { custody: Custody::Execution(id), .. } if id == &owner.exec_call_id))
@@ -597,11 +600,10 @@ impl Execution {
             .iter()
             .filter_map(|fact| match &fact.event {
                 CodeModeEvent::WaitStarted { call_id, target }
-                    if !finished
-                        && !self.facts.iter().any(|fact| {
-                            matches!(&fact.event,
+                    if !self.facts.iter().any(|fact| {
+                        matches!(&fact.event,
                     CodeModeEvent::WaitCompleted { call_id: completed, .. } if completed == call_id)
-                        }) =>
+                    }) =>
                 {
                     Some((call_id, target))
                 }
@@ -613,11 +615,10 @@ impl Execution {
             if waits.iter().any(|(waiting, _)| *waiting == call_id))
         });
         let running = !children.is_empty()
-            || (!finished
-                && self
-                    .facts
-                    .iter()
-                    .any(|fact| matches!(fact.event, CodeModeEvent::Started { .. }))
+            || (self
+                .facts
+                .iter()
+                .any(|fact| matches!(fact.event, CodeModeEvent::Started { .. }))
                 && !waits.iter().any(|(_, target)| target.is_some()));
         for (call_id, target) in waits {
             let target = target.as_ref().unwrap_or(owner);
