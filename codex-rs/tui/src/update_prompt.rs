@@ -68,10 +68,11 @@ pub(crate) async fn run_update_prompt_if_needed(
     })?;
 
     tui.discard_pending_input_before_interactive_screen()?;
-    let mut events = tui.input_stream();
+    let mut events = tui.event_stream();
+    let mut dialog_status = crate::terminal_program_status::DialogStatus::default();
+    dialog_status.set(Some(StartupDialog::Update));
 
     while !screen.is_done() {
-        events.dialog_status.set(Some(StartupDialog::Update));
         if let Some(event) = events.next().await {
             tui.screen_size_for_event(&event)?;
             match event {
@@ -88,7 +89,7 @@ pub(crate) async fn run_update_prompt_if_needed(
         }
     }
 
-    drop(events);
+    dialog_status.clear();
     match screen.selection() {
         Some(UpdateSelection::UpdateNow) => {
             tui.terminal.clear()?;
