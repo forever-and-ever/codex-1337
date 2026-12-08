@@ -105,6 +105,7 @@ async fn live_reload_retains_steering_and_times_out_without_replaying_input() ->
         Ok::<_, anyhow::Error>(())
     });
     let endpoint = format!("unix://{}", socket.display());
+    let receipts = home.path().join("log/ui-reload/receipts.jsonl");
     let mut terminal = PtyCodex::start_cli(
         &root,
         home,
@@ -179,6 +180,40 @@ async fn live_reload_retains_steering_and_times_out_without_replaying_input() ->
     terminal.wait_for_screen("future-followup")?;
     terminal.write_input(b"\x19")?;
     terminal.wait_for_screen("saved-cut-buffer")?;
+    // Disk diagnostics are intentionally off the watchdog path.
+    let recorded = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let recorded = std::fs::read_to_string(&receipts).unwrap_or_default();
+            if recorded.lines().count() >= 3 {
+                break recorded;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?;
+    let mut records = recorded
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    records.sort_by(|a, b| a["utc"].as_str().cmp(&b["utc"].as_str()));
+    let outcomes = records
+        .iter()
+        .filter_map(|record| record["outcome"].as_str())
+        .collect::<Vec<_>>();
+    ensure!(
+        outcomes == ["ready", "recovery_screen", "ready"],
+        "unexpected reload receipts: {records:?}"
+    );
+    ensure!(
+        records[1]["candidate_failure"]["reason"] == "ready_timeout"
+            && records[1]["last_leg"]["reason"] == "ready_timeout"
+    );
+    ensure!(
+        records[2]["trigger"] == "previous"
+            && !recorded.contains(THREAD)
+            && !recorded.contains("retain-this-steering")
+            && !recorded.contains("saved-cut-buffer")
+    );
     let methods = methods.lock().unwrap();
     ensure!(
         methods

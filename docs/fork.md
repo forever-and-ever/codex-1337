@@ -262,6 +262,8 @@ browser. Agents opens live work. With Project grouping, work that needs input
 comes first, followed by this directory and then other directories. Directory
 identity includes the host. A saved grouping still wins. The directory's older
 conversations have their own page; they need not appear among global recents.
+Press **u** in Agents to hide or show unloaded tasks. Stopped tasks stay visible,
+and the filter does not affect Resume or Fork history.
 
 Bare resume starts in history, scoped to the current directory when known.
 `--all` widens that scope. Bare fork selects a source without continuing it.
@@ -318,12 +320,13 @@ doesn't silently continue on another branch.
 **Enter** edits the highlighted prompt. Submitting its replacement gives the
 old and new prompts separate continuations; opening a draft alone doesn't
 give it a version number. Branch navigation never replays commands, restores
-files, or sends a prompt to the model. A steer within a running turn isn't an
-independently editable prompt.
+files, or sends a prompt to the model. A steer remains in the conversation,
+but not in the picker: only the turn’s opening prompt can be edited.
 
 This tracks edits made with branch-aware rewind in a saved, paginated chat.
-It doesn't guess at alternate prompts discarded by older builds. An older
-server still offers its original rewind behavior, without sibling navigation.
+It doesn't guess at alternate prompts discarded by older builds. Servers without
+branch support use their original rewind. If a branch-aware server predates
+verified prompt selection, update it rather than guessing at editable prompts.
 If a connection drops before checkout is confirmed, reopen the chat from
 Agents to see which branch the server kept. It won't send your draft to a
 guessed destination.
@@ -416,6 +419,13 @@ subcommands, only `test` accepts `-p`; the others select the crate with
   snapshot in the crate.
 
 ## Local TUI releases
+
+Run `scripts/ui-reload-report` on the machine that owns the terminal to see completed
+reload attempts. A fallback that opens the previous UI counts separately from a clean
+update; a recovery screen counts even if a manual retry succeeds. The host writes one
+content-free receipt per completed attempt under `$CODEX_HOME/log/ui-reload/` (two
+256 KiB segments, no uploads). Connect means the worker requested a backend connection,
+not that the backend finished resuming. A fresh terminal host is required after install.
 
 Install through `scripts/install-local`. Each new installed binary receives the next
 `tui-N`, starting at zero; builds and tests do not increment it. Reinstalling identical

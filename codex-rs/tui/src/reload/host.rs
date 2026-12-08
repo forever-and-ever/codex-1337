@@ -25,6 +25,9 @@ use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
 mod failure;
+mod receipts;
+use receipts::Receipts;
+use receipts::Stage;
 
 use self::failure::Failure;
 use self::failure::RecoveryReport;
@@ -44,6 +47,7 @@ pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
     let (broker_tx, broker_rx) = mpsc::channel(/*buffer*/ 256);
     let control_socket = tokio::net::UnixListener::bind(directory.path().join("control.sock"))?;
     let control_listener = tokio::spawn(control::listen(control_socket, control_tx));
+    let receipts = Receipts::new(&codex_home);
     let broker_task = tokio::spawn(broker::route(
         directory.path().to_owned(),
         codex_home,
@@ -59,6 +63,7 @@ pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
         generation: 0,
         checkpoint: None,
         recovery: RecoveryReport::default(),
+        receipts,
         rejected_candidate: None,
         reload: Reload::Idle,
         size: crossterm::terminal::size()?,
@@ -203,6 +208,7 @@ async fn supervise(
                 if generation == host.generation {
                     match result {
                         Ok(mut worker) => {
+                            host.receipts.reached(Stage::Spawned);
                             if let Err(error) = worker.resize(host.size) {
                                 if host.reload.replacing() { host.reject(Failure::Resize(error), &launched); continue; }
                                 return Err(error);
@@ -226,6 +232,7 @@ async fn supervise(
                 }
                 let response = match envelope.request {
                     control::Request::Hello { protocol, rejection_handoff } if protocol == PROTOCOL => {
+                        host.receipts.reached(Stage::Hello);
                         if rejection_handoff {
                             control::Response::State(Some(control::StatePayload::Handoff(control::State {
                                 checkpoint: host.checkpoint.clone().unwrap_or(serde_json::Value::Null),
@@ -238,6 +245,7 @@ async fn supervise(
                     }
                     control::Request::Hello { .. } => control::Response::Error("Incompatible UI reload protocol".into()),
                     control::Request::Connect(endpoint) => {
+                        host.receipts.connect(&endpoint);
                         if let Err(error) = broker_tx.try_send(broker::Connect {
                             endpoint: endpoint.into(),
                             reply,
@@ -253,6 +261,7 @@ async fn supervise(
                             control::ReloadPayload::Idle(reload) => (reload.checkpoint, Some(reload.idle_candidate)),
                             control::ReloadPayload::Manual(checkpoint) => (checkpoint, None),
                         };
+                        host.receipts.begin(if candidate.is_some() {"idle"} else {"manual"});
                         let executable = candidate.clone().unwrap_or_else(|| host.installed.clone());
                         host.reload = Reload::Checking(Admission::new(checkpoint, executable,
                             Origin::Worker { reply, idle_candidate: candidate }, &host.slots));
@@ -261,6 +270,7 @@ async fn supervise(
                     }
                     control::Request::Reload(_) => control::Response::Error("UI reload already in progress".into()),
                     control::Request::Ready => {
+                        if host.reload.replacing() { host.receipts.finish("ready", None); }
                         host.reload = Reload::Idle;
                         // Input ownership has transferred. Never recover a later crash
                         // from this now-stale snapshot and resend already-used queues.
@@ -306,6 +316,7 @@ async fn supervise(
                             continue;
                         }
                         if matches!(host.reload, Reload::Failed) && let Some(key) = bytes[..count].iter().find(|key| matches!(key, b'r' | b'R' | b'b' | b'B')) {
+                            host.receipts.begin(if matches!(key, b'b' | b'B') { "previous" } else { "retry" });
                             let executable = if matches!(key, b'b' | b'B') { &host.previous } else { &host.installed };
                             let executable = executable.clone();
                             if matches!(key, b'r' | b'R') {
@@ -386,6 +397,7 @@ struct Host {
     generation: u64,
     checkpoint: Option<serde_json::Value>,
     recovery: RecoveryReport,
+    receipts: Receipts,
     rejected_candidate: Option<PathBuf>,
     reload: Reload,
     size: (u16, u16),
@@ -414,6 +426,7 @@ impl Host {
         self.input.clear();
         self.generation += 1;
         self.recovery.trying(&executable);
+        self.receipts.launch(&executable);
         let Some(slot) = worker_process::Slot::reserve(&self.slots) else {
             self.fail(Failure::NoWorkerSlot);
             return;
@@ -465,6 +478,7 @@ impl Host {
     }
 
     fn rollback(&mut self, failure: Failure, launched: &Launched) {
+        self.receipts.rollback(&failure);
         self.recovery.record(failure);
         if let Reload::Replacing { idle_candidate, .. } = &mut self.reload
             && let Some(candidate) = idle_candidate.take()
@@ -484,6 +498,14 @@ impl Host {
                     if let Some(candidate) = idle_candidate {
                         self.rejected_candidate = Some(candidate);
                     }
+                    self.receipts.finish(
+                        "preflight_rejected",
+                        Some(if error.kind() == io::ErrorKind::TimedOut {
+                            "probe_timeout"
+                        } else {
+                            "probe"
+                        }),
+                    );
                     let _ = reply.send(control::Response::Error(error.to_string()));
                 }
                 Origin::Recovery => {
@@ -495,6 +517,8 @@ impl Host {
     }
 
     fn fail(&mut self, failure: Failure) {
+        self.receipts
+            .finish("recovery_screen", Some(failure.code()));
         self.recovery.record(failure);
         self.worker = None;
         self.pending_output.clear();

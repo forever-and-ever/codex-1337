@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Summarize completed local UI reloads; never read a rollout or a retained draft."""
+
+import argparse
+import json
+import os
+from collections import Counter
+from pathlib import Path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path, default=Path(os.getenv("CODEX_HOME") or Path.home() / ".codex"))
+    parser.add_argument("--incidents", type=int, default=10, help="number of recent non-clean handoffs to show")
+    args = parser.parse_args()
+    directory = args.home / "log" / "ui-reload"
+    records = []
+    skipped = 0
+    for name in ("previous.jsonl", "receipts.jsonl"):
+        try:
+            with (directory / name).open() as source:
+                for line in source:
+                    try:
+                        record = json.loads(line)
+                        if record["version"] == 1:
+                            records.append(record)
+                    except (ValueError, KeyError, TypeError):
+                        skipped += 1
+        except FileNotFoundError:
+            continue
+    if skipped:
+        print(f"Skipped {skipped} unreadable receipts.")
+    if not records:
+        print(f"No completed reloads recorded in {directory}. This is not evidence of zero failures.")
+        return
+    records.sort(key=lambda r: r["utc"])
+    counts = Counter(r["outcome"] for r in records)
+    print(f"{len(records)} observed attempts ({records[0]['utc']} to {records[-1]['utc']})")
+    print(f"Ready directly {counts['ready']} · recovered by fallback {counts['fallback_ready']} · "
+          f"preflight refused {counts['preflight_rejected']} · recovery screen {counts['recovery_screen']}")
+    initial = [r for r in records if r["trigger"] in {"idle", "manual"}]
+    if initial:
+        clean = sum(r["outcome"] == "ready" for r in initial)
+        print(f"First try: {clean}/{len(initial)} clean. Recovery-button attempts: {len(records) - len(initial)}.")
+    stalls = Counter((leg["reason"], leg["stage"], leg["transport"]) for r in records
+                     for leg in (r["candidate_failure"], r["last_leg"]) if leg and leg["reason"])
+    for (reason, stage, transport), count in stalls.most_common():
+        print(f"  {count} × {reason} after {stage} ({transport or 'no observed connection'})")
+    for r in [r for r in reversed(records) if r["outcome"] != "ready"][:max(0, args.incidents)]:
+        print(f"{r['utc']}  {r['trigger']} → {r['outcome']}  (host tui-{r['host_revision'] or 'dev'})")
+        for leg in filter(None, (r["candidate_failure"], r["last_leg"])):
+            print(f"  {leg['build'] or 'unknown build'} · {leg['stage']} · {leg['transport'] or 'no observed connection'}"
+                  f" · {leg['elapsed_ms']} ms · {leg['reason'] or 'ready'}")
+
+
+if __name__ == "__main__":
+    main()
