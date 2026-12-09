@@ -177,7 +177,7 @@ fn raw_items(history: &ContextManager) -> Vec<ResponseItem> {
 }
 
 fn estimate_response_item_model_visible_bytes(item: &ResponseItem) -> i64 {
-    super::estimate_response_item_model_visible_bytes(item, &FileAudioDurations::default())
+    super::model_visible_equivalent_bytes(item, &FileAudioDurations::default(), str::len)
 }
 
 impl ContextManager {
@@ -980,7 +980,7 @@ fn truncate_exec_output(content: &str) -> String {
 }
 
 fn approx_token_count_for_text(text: &str) -> i64 {
-    i64::try_from(text.len().saturating_add(3) / 4).unwrap_or(i64::MAX)
+    i64::try_from(estimate_text_tokens(text)).unwrap_or(i64::MAX)
 }
 
 #[test]
@@ -1985,7 +1985,10 @@ async fn for_prompt_clears_image_generation_result_when_images_are_unsupported()
 
 #[test]
 fn estimate_token_count_with_base_instructions_uses_provided_text() {
-    let history = create_history_with_items(vec![assistant_msg("hello from history")]);
+    // Three-digit o200k pieces: the old byte/4 policy would price this message at two.
+    let item = user_msg("1234567");
+    assert_eq!(estimate_item_token_count(&item), 3);
+    let history = create_history_with_items(vec![item]);
     let short_base = BaseInstructions {
         text: "short".to_string(),
         provenance: None,
@@ -3759,7 +3762,8 @@ fn audio_data_url_payload_does_not_dominate_custom_tool_call_output_estimate() {
 fn malformed_audio_data_url_falls_back_to_whole_url_size_cost() {
     let payload = "A".repeat(/*n*/ 100_000);
     let audio_url = format!("data:audio/wav;base64,{payload}");
-    let fallback_bytes = approx_bytes_for_tokens(approx_token_count(&audio_url)) as i64;
+    let fallback_bytes =
+        approx_bytes_for_tokens(codex_utils_string::approx_token_count(&audio_url)) as i64;
     let item = ResponseItem::Message {
         status: None,
         encrypted_content: None,

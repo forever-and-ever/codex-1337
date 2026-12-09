@@ -8,6 +8,7 @@ mod token_count;
 pub use token_count::count_o200k_arrival;
 pub use token_count::count_o200k_text;
 pub use token_count::count_o200k_text_tokens;
+pub use token_count::estimate_arrival_tokens;
 
 use std::borrow::Cow;
 

@@ -1682,8 +1682,8 @@ async fn remote_compact_v2_rewrites_multiple_trailing_function_call_outputs(
         json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": second_user_message}]}),
         json!({"type": "function_call", "call_id": first_trimmed_call_id, "name": "exec_command", "arguments": "{}"}),
         json!({"type": "function_call", "call_id": second_trimmed_call_id, "name": "exec_command", "arguments": "{}"}),
-        json!({"type": "function_call_output", "call_id": first_trimmed_call_id, "output": "x".repeat(12_000)}),
-        json!({"type": "function_call_output", "call_id": second_trimmed_call_id, "output": "y".repeat(12_000)}),
+        json!({"type": "function_call_output", "call_id": first_trimmed_call_id, "output": "123".repeat(3_000)}),
+        json!({"type": "function_call_output", "call_id": second_trimmed_call_id, "output": "456".repeat(3_000)}),
     ]
     .into_iter()
     .map(serde_json::from_value)

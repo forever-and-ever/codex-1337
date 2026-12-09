@@ -17,7 +17,7 @@ use crate::transcript_view::FeedEntry;
 use crate::wrapping::RtOptions;
 use codex_app_server_protocol::ArrivalItem;
 use codex_protocol::step_admission::ArrivalKind;
-use codex_utils_output_truncation::count_o200k_arrival;
+use codex_utils_output_truncation::estimate_arrival_tokens;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
@@ -34,7 +34,7 @@ impl ArrivalCell {
     pub(crate) fn new(item: ArrivalItem) -> Self {
         // Preparation is synchronous: neither first paint nor replay waits on a later
         // provider seal, which may be permanently severed by a server restart.
-        let estimated_tokens = count_o200k_arrival(&item.source);
+        let estimated_tokens = estimate_arrival_tokens(&item.source);
         Self {
             item,
             estimated_tokens,

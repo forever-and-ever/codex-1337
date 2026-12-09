@@ -91,6 +91,8 @@ pub fn truncate_middle_with_token_budget(s: &str, max_tokens: usize) -> (String,
     }
 }
 
+/// Fixed units for byte-based truncation budgets, not a vocabulary estimate.
+/// For estimating visible text use [`crate::estimate_text_tokens`].
 pub fn approx_token_count(text: &str) -> usize {
     let len = text.len();
     len.saturating_add(APPROX_BYTES_PER_TOKEN.saturating_sub(1)) / APPROX_BYTES_PER_TOKEN

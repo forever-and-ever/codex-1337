@@ -14,7 +14,7 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseItem;
-use codex_utils_output_truncation::approx_token_count;
+use codex_utils_string::estimate_text_tokens;
 
 const CONTEXT_WINDOW_TRUNCATED_OUTPUT_MESSAGE: &str =
     "Output exceeded the available model context and was truncated";
@@ -121,7 +121,7 @@ pub(crate) fn trim_function_call_history_to_fit_context_window(
     // Keep the unclamped total so replacing an item cannot lose an overflow hidden by i64
     // saturation in the normal history estimator.
     let base_tokens =
-        i128::try_from(approx_token_count(&base_instructions.text)).unwrap_or(i128::MAX);
+        i128::try_from(estimate_text_tokens(&base_instructions.text)).unwrap_or(i128::MAX);
     let audio_durations = &history.file_audio_durations;
     let original_items = history.annotated_items();
     let mut estimated_tokens = original_items

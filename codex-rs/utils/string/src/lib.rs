@@ -1,5 +1,7 @@
 mod json;
+mod token_estimate;
 mod truncate;
+pub use token_estimate::estimate_text_tokens;
 
 pub use json::serialized_json_bytes;
 pub use json::to_ascii_json_string;

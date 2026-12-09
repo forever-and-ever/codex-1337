@@ -14,9 +14,24 @@ pub fn count_o200k_text(text: &str) -> u64 {
 /// Count captured arrival text, independently of a later provider usage report.
 /// Legacy summaries and unavailable captures cannot supply a complete estimate.
 pub fn count_o200k_arrival(source: &ArrivalSource) -> Option<u64> {
+    arrival_cost(source, count_o200k_text)
+}
+
+/// Fast local estimate for presentation before a step seal supplies its count.
+pub fn estimate_arrival_tokens(source: &ArrivalSource) -> Option<u64> {
+    arrival_cost(source, |s| {
+        codex_utils_string::estimate_text_tokens(s) as u64
+    })
+}
+
+fn arrival_cost(source: &ArrivalSource, count: impl Fn(&str) -> u64) -> Option<u64> {
     match source {
-        ArrivalSource::Captured { blocks } => Some(count_o200k_text(&blocks.join("\n"))),
-        ArrivalSource::ToolDeclarations { text } => Some(count_o200k_text(text)),
+        ArrivalSource::Captured { blocks } => Some(match blocks.as_slice() {
+            [] => 0,
+            [only] => count(only),
+            _ => count(&blocks.join("\n")),
+        }),
+        ArrivalSource::ToolDeclarations { text } => Some(count(text)),
         ArrivalSource::Legacy | ArrivalSource::Unavailable => None,
     }
 }

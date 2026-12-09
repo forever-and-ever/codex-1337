@@ -79,10 +79,10 @@ use codex_utils_cache::BlockingLruCache;
 use codex_utils_cache::sha1_digest;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_bytes_for_tokens;
-use codex_utils_output_truncation::approx_token_count;
 use codex_utils_output_truncation::approx_tokens_from_byte_count_i64;
 use codex_utils_output_truncation::truncate_function_output_payload;
 use codex_utils_output_truncation::with_serialization_allowance;
+use codex_utils_string::estimate_text_tokens;
 use codex_utils_string::serialized_json_bytes;
 use image::ImageReader;
 use std::collections::BTreeSet;
@@ -970,8 +970,8 @@ impl ContextManager {
         self.sampling.checkpoint(items);
     }
 
-    // Estimate token usage using byte-based heuristics from the truncation helpers.
-    // This is a coarse lower bound, not a tokenizer-accurate count.
+    // Estimate visible text against the public vocabulary; opaque payloads retain their size proxies.
+    // Neither is an upper or lower bound.
     pub(crate) fn estimate_token_count(&self, turn_context: &TurnContext) -> Option<i64> {
         let model_info = &turn_context.model_info();
         let base_instructions = BaseInstructions {
@@ -993,7 +993,7 @@ impl ContextManager {
         let base_tokens = if has_recorded_instructions {
             0
         } else {
-            i64::try_from(approx_token_count(&base_instructions.text)).unwrap_or(i64::MAX)
+            i64::try_from(estimate_text_tokens(&base_instructions.text)).unwrap_or(i64::MAX)
         };
 
         let items_tokens = self
@@ -1467,10 +1467,9 @@ pub(crate) fn estimate_item_token_count_with_audio(
     item: &ResponseItem,
     audio_durations: &FileAudioDurations,
 ) -> i64 {
-    approx_tokens_from_byte_count_i64(estimate_response_item_model_visible_bytes(
-        item,
-        audio_durations,
-    ))
+    approx_tokens_from_byte_count_i64(model_visible_equivalent_bytes(item, audio_durations, |s| {
+        approx_bytes_for_tokens(estimate_text_tokens(s))
+    }))
 }
 
 /// Approximate model-visible byte cost for one image input.
@@ -1496,10 +1495,14 @@ static ORIGINAL_IMAGE_ESTIMATE_CACHE: LazyLock<OriginalImageEstimateCache> = Laz
     )
 });
 
-fn estimate_response_item_model_visible_bytes(
+// Media and opaque payloads already have byte-equivalent prices. Project visible text into
+// the same units and round the sum only once, preserving existing non-text accounting.
+fn model_visible_equivalent_bytes(
     item: &ResponseItem,
     audio_durations: &FileAudioDurations,
+    text_cost: impl Fn(&str) -> usize,
 ) -> i64 {
+    let text_bytes = |s: &str| i64::try_from(text_cost(s)).unwrap_or(i64::MAX);
     match item {
         ResponseItem::Message { content, .. } => content
             .iter()
@@ -1575,7 +1578,7 @@ fn estimate_response_item_model_visible_bytes(
             namespace,
             output,
             ..
-        } => estimate_function_output_bytes(&output.body, audio_durations)
+        } => estimate_function_output_bytes(&output.body, audio_durations, text_bytes)
             .saturating_add(text_bytes(call_id.as_deref().unwrap_or_default()))
             .saturating_add(text_bytes(name.as_deref().unwrap_or_default()))
             .saturating_add(text_bytes(namespace.as_deref().unwrap_or_default())),
@@ -1584,7 +1587,7 @@ fn estimate_response_item_model_visible_bytes(
             name,
             output,
             ..
-        } => estimate_function_output_bytes(&output.body, audio_durations)
+        } => estimate_function_output_bytes(&output.body, audio_durations, text_bytes)
             .saturating_add(text_bytes(call_id))
             .saturating_add(text_bytes(name.as_deref().unwrap_or_default())),
         // These payloads are themselves JSON arguments, rather than transport envelopes
@@ -1620,10 +1623,6 @@ fn estimate_response_item_model_visible_bytes(
         | ResponseItem::CompactionTrigger { .. }
         | ResponseItem::Other => 0,
     }
-}
-
-fn text_bytes(text: &str) -> i64 {
-    i64::try_from(text.len()).unwrap_or(i64::MAX)
 }
 
 fn json_content_bytes(value: &(impl serde::Serialize + ?Sized)) -> i64 {
@@ -1740,6 +1739,7 @@ fn estimate_audio_reference_bytes(
 fn estimate_function_output_bytes(
     output: &FunctionCallOutputBody,
     audio_durations: &FileAudioDurations,
+    text_bytes: impl Fn(&str) -> i64,
 ) -> i64 {
     match output {
         FunctionCallOutputBody::Text(text) => text_bytes(text),

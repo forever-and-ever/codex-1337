@@ -147,9 +147,10 @@ async fn remote_compact_v2_trim_estimate_uses_session_base_instructions(
     skip_if_no_network!(Ok(()));
 
     let short_instructions = "session base instructions";
-    let medium_instructions = format!("{short_instructions} {}", "x".repeat(16_000));
-    let long_instructions = format!("{short_instructions} {}", "x".repeat(40_000));
-    let trailing_output = "x".repeat(12_000);
+    // Decimal groups give these fixtures a predictable token cost without assuming bytes/token.
+    let medium_instructions = format!("{short_instructions} {}", "123".repeat(4_000));
+    let long_instructions = format!("{short_instructions} {}", "123".repeat(10_000));
+    let trailing_output = "123".repeat(3_000);
     for (instructions, expected_output) in [
         (short_instructions, trailing_output.as_str()),
         (medium_instructions.as_str(), trailing_output.as_str()),
