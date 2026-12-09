@@ -34,6 +34,7 @@ pub use anthropic_auth::AnthropicAuthContext;
 pub use anthropic_auth::AnthropicRequestAuth;
 pub use anthropic_quota::AnthropicQuota;
 pub use anthropic_quota::AnthropicQuotaError;
+pub use anthropic_quota::ModelWindow;
 pub use anthropic_quota::read_anthropic_quota;
 pub use auth::AgentIdentitySessionFallback;
 pub use auth::ProviderAuthContext;

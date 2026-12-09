@@ -9,6 +9,7 @@ use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use codex_app_server_protocol::AccountProvider;
 use codex_app_server_protocol::AccountQuota;
+use codex_app_server_protocol::AccountQuotaModelWindow;
 use codex_app_server_protocol::AccountQuotaReadParams;
 use codex_app_server_protocol::AccountQuotaReadResponse;
 use codex_app_server_protocol::AccountQuotaWindow;
@@ -176,6 +177,7 @@ impl AccountRequestProcessor {
                     nickname: account.nickname,
                     five_hour: five_hour.map(quota_window),
                     seven_day: seven_day.map(quota_window),
+                    seven_day_models: model_windows(&read),
                     captured_at: read.captured_at,
                     retry_after_sec: read.retry_after_sec,
                     error: read.error,
@@ -381,6 +383,21 @@ fn quota_windows(read: &QuotaRead) -> (Option<&RateLimitWindow>, Option<&RateLim
             (window(300), window(10080))
         }
         None => (None, None),
+    }
+}
+
+/// An account's model-scoped weekly windows; only Claude subscriptions report them.
+fn model_windows(read: &QuotaRead) -> Vec<AccountQuotaModelWindow> {
+    match read.usage.as_ref() {
+        Some(QuotaUsage::Anthropic(quota)) => quota
+            .seven_day_models
+            .iter()
+            .map(|scoped| AccountQuotaModelWindow {
+                model: scoped.model.clone(),
+                window: quota_window(&scoped.window),
+            })
+            .collect(),
+        Some(QuotaUsage::Openai(_)) | None => Vec::new(),
     }
 }
 

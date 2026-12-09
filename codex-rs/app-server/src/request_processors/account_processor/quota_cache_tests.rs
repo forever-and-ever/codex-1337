@@ -13,6 +13,7 @@ fn usage(used_percent: f64) -> QuotaUsage {
             resets_at: Some(2_000_000_000),
         }),
         seven_day: None,
+        seven_day_models: Vec::new(),
     })
 }
 
