@@ -43,6 +43,17 @@ class AccountProvider(Enum):
     openrouter = "openrouter"
 
 
+class AccountQuotaModelWindow(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    model: Annotated[
+        str, Field(description="The provider's display label for the model, such as `Fable`.")
+    ]
+    remaining_percent: Annotated[float, Field(alias="remainingPercent")]
+    resets_at: Annotated[int | None, Field(alias="resetsAt")] = None
+
+
 class AccountQuotaReadParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8909,6 +8920,13 @@ class AccountQuota(BaseModel):
         ),
     ]
     seven_day: Annotated[AccountQuotaWindow | None, Field(alias="sevenDay")] = None
+    seven_day_models: Annotated[
+        list[AccountQuotaModelWindow],
+        Field(
+            alias="sevenDayModels",
+            description="Weekly windows confined to one model, in the provider's order; usage also counts against `seven_day`. Empty when the provider reports none.",
+        ),
+    ]
 
 
 class AccountQuotaReadResponse(BaseModel):

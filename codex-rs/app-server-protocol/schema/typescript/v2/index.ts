@@ -6,6 +6,7 @@ export type { AccountNicknameSetParams } from "./AccountNicknameSetParams";
 export type { AccountNicknameSetResponse } from "./AccountNicknameSetResponse";
 export type { AccountProvider } from "./AccountProvider";
 export type { AccountQuota } from "./AccountQuota";
+export type { AccountQuotaModelWindow } from "./AccountQuotaModelWindow";
 export type { AccountQuotaReadParams } from "./AccountQuotaReadParams";
 export type { AccountQuotaReadResponse } from "./AccountQuotaReadResponse";
 export type { AccountQuotaWindow } from "./AccountQuotaWindow";

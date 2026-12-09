@@ -11,6 +11,7 @@ use chrono::Duration;
 use chrono::Local;
 use chrono::TimeZone;
 use codex_app_server_protocol::AccountQuota;
+use codex_app_server_protocol::AccountQuotaModelWindow;
 use codex_app_server_protocol::AccountQuotaWindow;
 use codex_config::LoaderOverrides;
 use tempfile::TempDir;
@@ -74,6 +75,13 @@ async fn claude_subscription_refresh_publishes_copyable_quota_windows() {
             remaining_percent: 40.0,
             resets_at: Some((now + Duration::days(4)).timestamp()),
         }),
+        seven_day_models: vec![AccountQuotaModelWindow {
+            model: "Fable".to_owned(),
+            window: AccountQuotaWindow {
+                remaining_percent: 62.0,
+                resets_at: Some((now + Duration::days(4)).timestamp()),
+            },
+        }],
         captured_at: Some(now.timestamp()),
         retry_after_sec: 300,
         error: None,
@@ -97,6 +105,10 @@ async fn claude_subscription_refresh_publishes_copyable_quota_windows() {
         (
             StatusFieldId::Secondary("codex".to_owned(), Some(10_080)),
             "40% left (resets 03:04 on 6 Jan)",
+        ),
+        (
+            StatusFieldId::Secondary("claude:Fable".to_owned(), Some(10_080)),
+            "62% left (resets 03:04 on 6 Jan)",
         ),
     ] {
         assert!(

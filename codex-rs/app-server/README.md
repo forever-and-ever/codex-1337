@@ -5,7 +5,13 @@ optional `account` (saved ID, nickname or email). Omit `account` to read every
 saved account of that provider. Ambiguous selectors fail rather than choosing.
 The response is `{accounts: [...]}` with `id`, `email`, `nickname`, nullable
 `fiveHour` and `sevenDay` windows (`remainingPercent`, nullable Unix `resetsAt`),
-nullable Unix `capturedAt`, `retryAfterSec`, and nullable `error`.
+`sevenDayModels`, nullable Unix `capturedAt`, `retryAfterSec`, and nullable `error`.
+A null window on an account with `capturedAt` is a limit the provider does not
+impose on that account; without `capturedAt`, no window has been read.
+`sevenDayModels` lists weekly windows confined to one model, each a window plus
+`model`, the provider's display label (for example `Fable`), in the provider's
+order; their usage also counts against `sevenDay`. It is empty when the provider
+reports none, and always for OpenAI.
 
 Reads never select an account. The shared server owns credentials, a 60-second
 healthy cache, coalesced refreshes and per-account failure cooldowns. Poll no

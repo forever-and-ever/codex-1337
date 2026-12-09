@@ -897,6 +897,7 @@ async fn claude_quota_footer_follows_the_account_and_shares_the_status_read() {
                 remaining_percent,
                 resets_at: None,
             }),
+            seven_day_models: Vec::new(),
             captured_at: Some(chrono::Utc::now().timestamp()),
             retry_after_sec: 60,
             error: None,

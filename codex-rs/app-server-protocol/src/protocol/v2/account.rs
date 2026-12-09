@@ -362,6 +362,9 @@ pub struct AccountQuota {
     pub nickname: Option<String>,
     pub five_hour: Option<AccountQuotaWindow>,
     pub seven_day: Option<AccountQuotaWindow>,
+    /// Weekly windows confined to one model, in the provider's order; usage also counts against
+    /// `seven_day`. Empty when the provider reports none.
+    pub seven_day_models: Vec<AccountQuotaModelWindow>,
     /// Unix seconds of the last successful upstream read, including when stale data is retained.
     pub captured_at: Option<i64>,
     /// Minimum seconds before another poll, including the healthy cache TTL and failure cooldown.
@@ -376,6 +379,17 @@ pub struct AccountQuota {
 pub struct AccountQuotaWindow {
     pub remaining_percent: f64,
     pub resets_at: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AccountQuotaModelWindow {
+    /// The provider's display label for the model, such as `Fable`.
+    pub model: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub window: AccountQuotaWindow,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

@@ -58,11 +58,43 @@
               "type": "null"
             }
           ]
+        },
+        "sevenDayModels": {
+          "description": "Weekly windows confined to one model, in the provider's order; usage also counts against `seven_day`. Empty when the provider reports none.",
+          "items": {
+            "$ref": "#/definitions/AccountQuotaModelWindow"
+          },
+          "type": "array"
         }
       },
       "required": [
         "id",
-        "retryAfterSec"
+        "retryAfterSec",
+        "sevenDayModels"
+      ],
+      "type": "object"
+    },
+    "AccountQuotaModelWindow": {
+      "properties": {
+        "model": {
+          "description": "The provider's display label for the model, such as `Fable`.",
+          "type": "string"
+        },
+        "remainingPercent": {
+          "format": "double",
+          "type": "number"
+        },
+        "resetsAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "model",
+        "remainingPercent"
       ],
       "type": "object"
     },

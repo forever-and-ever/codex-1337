@@ -16,6 +16,16 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub struct AnthropicQuota {
     pub five_hour: Option<RateLimitWindow>,
     pub seven_day: Option<RateLimitWindow>,
+    /// Weekly meters confined to one model, such as Fable, in the server's order.
+    /// Their usage also counts against `seven_day`.
+    pub seven_day_models: Vec<ModelWindow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelWindow {
+    /// The server's display label for the model.
+    pub model: String,
+    pub window: RateLimitWindow,
 }
 
 #[derive(Debug)]
@@ -103,6 +113,9 @@ pub async fn read_anthropic_quota(
 struct Usage {
     five_hour: Option<Window>,
     seven_day: Option<Window>,
+    /// Every meter, each classified by `kind`; only model-scoped weekly rows are read here.
+    #[serde(default)]
+    limits: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -111,34 +124,121 @@ struct Window {
     resets_at: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Meter {
+    percent: f64,
+    resets_at: Option<String>,
+    scope: Option<MeterScope>,
+}
+
+#[derive(Deserialize)]
+struct MeterScope {
+    model: Option<ScopeLabel>,
+}
+
+#[derive(Deserialize)]
+struct ScopeLabel {
+    display_name: String,
+}
+
+const WEEK_MINUTES: i64 = 10080;
+
 impl Usage {
     fn project(self) -> Result<AnthropicQuota, AnthropicQuotaError> {
         if self.five_hour.is_none() && self.seven_day.is_none() {
             return Err(failure("Claude quota response contains no windows"));
         }
-        let window = |window: Window, minutes| {
-            if !window.utilization.is_finite() || window.utilization < 0.0 {
-                return Err(failure("Invalid Claude quota utilization"));
-            }
-            Ok(RateLimitWindow {
-                used_percent: window.utilization,
-                window_minutes: Some(minutes),
-                resets_at: window
-                    .resets_at
-                    .map(|timestamp| {
-                        DateTime::parse_from_rfc3339(&timestamp)
-                            .map(|time| time.timestamp())
-                            .map_err(|_| failure("Invalid Claude quota reset time"))
-                    })
-                    .transpose()?,
+        let seven_day_models = self
+            .limits
+            .into_iter()
+            .filter(|row| {
+                row.get("kind").and_then(serde_json::Value::as_str) == Some("weekly_scoped")
             })
-        };
+            .map(|row| {
+                serde_json::from_value::<Meter>(row)
+                    .map_err(|_| failure("Invalid Claude scoped quota meter"))
+            })
+            .filter_map(|meter| {
+                meter
+                    .map(|meter| {
+                        // A meter scoped to a surface rather than a model is not a model window.
+                        let model = meter.scope?.model?.display_name;
+                        Some((model, meter.percent, meter.resets_at))
+                    })
+                    .transpose()
+            })
+            .map(|meter| {
+                let (model, used, resets_at) = meter?;
+                Ok(ModelWindow {
+                    model,
+                    window: window(used, resets_at, WEEK_MINUTES)?,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let window = |value: Window, minutes| window(value.utilization, value.resets_at, minutes);
         Ok(AnthropicQuota {
             five_hour: self.five_hour.map(|value| window(value, 300)).transpose()?,
             seven_day: self
                 .seven_day
-                .map(|value| window(value, 10080))
+                .map(|value| window(value, WEEK_MINUTES))
                 .transpose()?,
+            seven_day_models,
         })
+    }
+}
+
+fn window(
+    used_percent: f64,
+    resets_at: Option<String>,
+    minutes: i64,
+) -> Result<RateLimitWindow, AnthropicQuotaError> {
+    if !used_percent.is_finite() || used_percent < 0.0 {
+        return Err(failure("Invalid Claude quota utilization"));
+    }
+    Ok(RateLimitWindow {
+        used_percent,
+        window_minutes: Some(minutes),
+        resets_at: resets_at
+            .map(|timestamp| {
+                DateTime::parse_from_rfc3339(&timestamp)
+                    .map(|time| time.timestamp())
+                    .map_err(|_| failure("Invalid Claude quota reset time"))
+            })
+            .transpose()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Usage;
+
+    #[test]
+    fn model_scoped_meters_are_read_by_kind_not_label() {
+        // Rows are classified by `kind`; labels are display text, and a scoped row
+        // may name a surface instead of a model.
+        let usage: Usage = serde_json::from_value(serde_json::json!({
+            "five_hour": null,
+            "seven_day": {"utilization": 56.0, "resets_at": "2026-12-12T18:00:00+00:00"},
+            "limits": [
+                {"kind": "weekly_all", "group": "weekly", "percent": 56.0,
+                 "resets_at": "2026-12-12T18:00:00+00:00", "scope": null},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 38.5,
+                 "resets_at": "2026-12-12T18:00:00+00:00",
+                 "scope": {"model": {"display_name": "Fable"}}},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 3.0, "resets_at": null,
+                 "scope": {"surface": {"display_name": "Cowork"}}},
+                {"kind": "future_meter", "shape": "unknown"}
+            ]
+        }))
+        .expect("usage parses");
+        let quota = usage.project().expect("usage projects");
+        assert_eq!(quota.five_hour, None);
+        let [fable] = quota.seven_day_models.as_slice() else {
+            panic!("one model window: {:?}", quota.seven_day_models);
+        };
+        assert_eq!(fable.model, "Fable");
+        assert_eq!(fable.window.used_percent, 38.5);
+        assert_eq!(fable.window.window_minutes, Some(10080));
+        assert_eq!(fable.window.resets_at, Some(1_797_098_400));
     }
 }
