@@ -37,7 +37,7 @@ mod pin_corral;
 pub(super) struct ConversationFrame {
     inset: Option<Rect>,
     pins: pin_corral::PinCorral,
-    pin_overflow: Option<(ThreadId, Rect)>,
+    painted_pins: Option<(ThreadId, Option<Rect>)>,
     pub(super) sidebar: Option<sidebar::SidebarLayout>,
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
@@ -890,8 +890,9 @@ impl App {
         painted: PaintedConversation,
     ) -> Result<Rect> {
         self.conversation_frame.visit_bar = painted.visit_bar;
-        self.conversation_frame.pin_overflow =
-            self.current_displayed_thread_id().zip(painted.pin_overflow);
+        self.conversation_frame.painted_pins = self
+            .current_displayed_thread_id()
+            .map(|id| (id, painted.pin_overflow));
         tui.offer_glint(painted.glint);
         if let Some(surface) = painted.shown_tip {
             self.turn_tips.acknowledge(surface);
@@ -1038,7 +1039,7 @@ impl App {
                     return Ok(true);
                 }
             }
-            if self.handle_pin_overflow(tui, *mouse) {
+            if self.handle_pin_click(tui, *mouse) {
                 return Ok(true);
             }
             let composer_ready = self.chat_widget.prepare_composer_mouse(*mouse);

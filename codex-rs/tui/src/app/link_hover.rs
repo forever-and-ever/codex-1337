@@ -95,7 +95,8 @@ impl App {
         if let Some(area) = link_view.and_then(|view| view.thread_link_hover_area(point)) {
             return Some(area);
         }
-        if self.chat_widget.status_line_area().contains(point)
+        if self.pin_card_at(point)
+            || self.chat_widget.status_line_area().contains(point)
             || link_view.is_some_and(|view| view.link_at(mouse.column, mouse.row).is_some())
         {
             painted_link_area(buf, point)
@@ -252,10 +253,15 @@ impl App {
         {
             PointerShape::Resize
         } else if self.chat_widget.no_modal_or_popup_active()
-            && tui
-                .link_hover
-                .mouse
-                .is_some_and(|mouse| self.transcript_link_at(mouse).is_some())
+            && tui.link_hover.mouse.is_some_and(|mouse| {
+                self.transcript_link_at(mouse).is_some()
+                    || (self.pin_card_at((mouse.column, mouse.row).into())
+                        && painted_link_area(
+                            tui.terminal.previous_buffer(),
+                            (mouse.column, mouse.row).into(),
+                        )
+                        .is_some())
+            })
         {
             PointerShape::Link
         } else {
@@ -271,6 +277,18 @@ impl App {
 
 /// Read a single visible link fragment from the OSC 8 markers attached by the renderer.
 fn painted_link_area(buf: &Buffer, point: Position) -> Option<Rect> {
+    painted_link(buf, point).map(|(_, area)| area)
+}
+
+pub(super) fn painted_web_link(buf: &Buffer, point: Position) -> Option<String> {
+    let (url, _) = painted_link(buf, point)?;
+    crate::terminal_hyperlinks::web_destination(url)
+}
+
+fn painted_link(buf: &Buffer, point: Position) -> Option<(&str, Rect)> {
+    if !buf.area.contains(point) {
+        return None;
+    }
     let mut column = buf.area.left();
     let mut start = column;
     let mut destination = None;
@@ -292,5 +310,5 @@ fn painted_link_area(buf: &Buffer, point: Position) -> Option<Rect> {
         // A wide glyph carries the link on its first column only.
         column = column.saturating_add(cell.cell_width().max(1)).min(right);
     }
-    destination.map(|_| Rect::new(start, point.y, column - start, /*height*/ 1))
+    destination.map(|url| (url, Rect::new(start, point.y, column - start, /*height*/ 1)))
 }

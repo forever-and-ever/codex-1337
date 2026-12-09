@@ -5,15 +5,22 @@ use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::backend_id::BackendId;
 use crate::pager_overlay::{Overlay, StaticOverlay};
+use crate::render::renderable::Renderable;
+use crate::terminal_hyperlinks::{
+    HyperlinkLine, HyperlinkText, TerminalHyperlink, source_text_width, web_destination,
+    web_links_in_text,
+};
 use crate::tui::Tui;
+use crate::warpaint::Figure;
 use codex_app_server_protocol::{
     ClientRequest, RequestId, ThreadPinsReadParams, ThreadPinsReadResponse,
     ThreadPinsUpdatedNotification,
 };
 use codex_protocol::ThreadId;
 use codex_protocol::pins::PinBoard;
+use ratatui::style::Style;
 use ratatui::style::Stylize;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use std::time::Duration;
 use tokio_util::task::AbortOnDropHandle;
 use uuid::Uuid;
@@ -196,8 +203,8 @@ impl App {
                 }
                 tui.enter_alt_screen()?;
                 self.cancel_pending_key_chord();
-                self.overlay = Some(Overlay::Pins(StaticOverlay::with_title(
-                    self.pin_lines(),
+                self.overlay = Some(Overlay::Pins(StaticOverlay::with_renderables(
+                    self.pin_renderables(),
                     "Pins".into(),
                     self.keymap.pager.clone(),
                 )));
@@ -221,15 +228,19 @@ impl App {
 
     fn pins_changed(&mut self) {
         if matches!(self.overlay, Some(Overlay::Pins(_))) {
-            let lines = self.pin_lines();
+            let renderables = self.pin_renderables();
             if let Some(Overlay::Pins(view)) = &mut self.overlay {
-                view.replace_lines(lines);
+                view.replace_renderables(renderables);
             }
         }
         self.chat_widget.request_redraw();
     }
 
-    fn pin_lines(&self) -> Vec<Line<'static>> {
+    fn pin_renderables(&self) -> Vec<Box<dyn Renderable>> {
+        vec![Box::new(HyperlinkText::from(self.pin_lines()))]
+    }
+
+    fn pin_lines(&self) -> Vec<HyperlinkLine> {
         let Some(feed) = &self.pins else {
             return vec!["No chat selected.".into()];
         };
@@ -243,16 +254,59 @@ impl App {
             }
             for pin in &board.pins {
                 if !lines.is_empty() {
-                    lines.push(Line::default());
+                    lines.push(HyperlinkLine::default());
                 }
-                lines.push(Line::from(pin.key.clone().dim()));
-                lines.extend(pin.text.split('\n').map(|line| Line::from(line.to_owned())));
+                lines.push(Line::from(pin.key.clone().dim()).into());
+                lines.extend(pin_body(&pin.text));
             }
         } else if lines.is_empty() {
             lines.push("Loading pins…".into());
         }
         lines
     }
+}
+
+pub(super) fn pin_body(text: &str) -> Vec<HyperlinkLine> {
+    text.split('\n')
+        .map(|source| {
+            let mut row = HyperlinkLine::default();
+            let mut column = 0;
+            let Ok(parsed) = codex_protocol::pins::inline::PinLine::parse(source) else {
+                return row;
+            };
+            for run in parsed.runs {
+                let mut style = Style::default();
+                if run.face.strong {
+                    style = style.bold();
+                }
+                if run.face.emphasis {
+                    style = style.italic();
+                }
+                if run.face.code {
+                    style = style.fg(Figure::Code.color());
+                }
+                let width = source_text_width(&run.text);
+                if let Some(dest) = &run.face.destination {
+                    if let Some(url) = web_destination(dest) {
+                        row.hyperlinks
+                            .push(TerminalHyperlink::web(column..column + width, url));
+                        style = style.fg(Figure::Link.color()).underlined();
+                    }
+                } else if !run.face.code {
+                    for link in web_links_in_text(&run.text) {
+                        row.hyperlinks.push(
+                            link.with_columns(
+                                column + link.columns.start..column + link.columns.end,
+                            ),
+                        );
+                    }
+                }
+                row.line.push_span(Span::styled(run.text, style));
+                column += width;
+            }
+            row
+        })
+        .collect()
 }
 
 #[cfg(test)]

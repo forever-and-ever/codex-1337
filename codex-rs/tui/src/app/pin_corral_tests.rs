@@ -86,5 +86,26 @@ fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()
         );
         assert_eq!(rail_frame[(86, 12)].symbol(), emoji);
     }
+    // Wrapping changes screen coordinates, never the link or the cells it covers.
+    let url = "https://example.org/report?run=42";
+    corral.replace(&[Pin {
+        key: "report".into(),
+        text: format!("**READY** [界界界]({url})"),
+    }]);
+    let tiny = Rect::new(3, 2, 8, 18);
+    let mut buf = Buffer::empty(tiny);
+    corral.paint(tiny, &mut buf);
+    let link = |x, y| super::super::link_hover::painted_web_link(&buf, (x, y).into());
+    assert_eq!(link(4, 3), None);
+    assert!(
+        buf[(4, 3)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert_eq!(link(5, 4).as_deref(), Some(url));
+    assert_eq!(link(9, 4).as_deref(), Some(url));
+    assert_eq!(link(10, 4), None);
+    let inert = super::pin_body("[local](file:///etc/hosts) [code](javascript:alert(1))");
+    assert_eq!(inert[0].hyperlinks.as_slice(), &[]);
     Ok(())
 }

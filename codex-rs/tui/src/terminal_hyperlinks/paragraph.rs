@@ -19,6 +19,12 @@ use ratatui::widgets::Wrap;
 /// Owns a word-wrapped paragraph whose web destinations survive clipping and wrapping.
 pub(crate) struct HyperlinkText(Vec<HyperlinkLine>);
 
+impl From<Vec<HyperlinkLine>> for HyperlinkText {
+    fn from(lines: Vec<HyperlinkLine>) -> Self {
+        Self(lines)
+    }
+}
+
 impl HyperlinkText {
     pub(crate) fn new(lines: Vec<Line<'static>>) -> Self {
         Self(annotate_web_urls(lines))

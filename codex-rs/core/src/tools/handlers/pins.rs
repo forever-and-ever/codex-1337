@@ -71,7 +71,7 @@ impl ToolExecutor<ToolInvocation> for PinTool {
                     (
                         "text".to_string(),
                         JsonSchema::string(Some(format!(
-                            "Empty deletes the pin. Otherwise provide visible text, at most {MAX_LINES} lines, {MAX_COLUMNS} terminal columns per line and {MAX_TEXT_BYTES} UTF-8 bytes. Separate lines with LF; controls are rejected."
+                            "Empty deletes the pin. Inline Markdown supports emphasis, bold, code and [label](https://…) web links. At most {MAX_LINES} LF-separated lines of {MAX_COLUMNS} rendered terminal columns; {MAX_TEXT_BYTES} UTF-8 bytes total including markup. Controls are rejected."
                         ))),
                     ),
                 ]),

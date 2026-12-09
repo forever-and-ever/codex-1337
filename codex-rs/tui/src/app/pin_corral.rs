@@ -1,16 +1,18 @@
 use std::iter::once;
 
+use crate::app::pins::pin_body;
+use crate::terminal_hyperlinks::{HyperlinkLine, adaptive_wrap_hyperlink_lines};
+use crate::wrapping::RtOptions;
 use codex_protocol::pins::Pin;
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
-use ratatui::buffer::CellWidth;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 use ratatui::widgets::Widget;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::App;
 use crate::tui::Tui;
@@ -18,6 +20,13 @@ use crate::warpaint::Figure;
 use crate::warpaint::Ground;
 
 impl App {
+    pub(in crate::app) fn pin_card_at(&self, point: Position) -> bool {
+        self.conversation_frame
+            .painted_pins
+            .is_some_and(|(id, _)| Some(id) == self.current_displayed_thread_id())
+            && self.conversation_frame.pins.contains_card(point)
+    }
+
     pub(super) fn prepare_pin_corral(&mut self, width: u16) -> u16 {
         let mut corral = std::mem::take(&mut self.conversation_frame.pins);
         corral.replace(
@@ -29,19 +38,41 @@ impl App {
         width
     }
 
-    pub(super) fn handle_pin_overflow(&mut self, tui: &Tui, mouse: MouseEvent) -> bool {
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && mouse.modifiers.is_empty()
-            && self.chat_widget.no_modal_or_popup_active()
-            && let Some((thread, bounds)) = self.conversation_frame.pin_overflow
-            && self.current_displayed_thread_id() == Some(thread)
-            && bounds.contains((mouse.column, mouse.row).into())
+    pub(crate) fn handle_pin_click(&mut self, tui: &Tui, mouse: MouseEvent) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || !mouse.modifiers.is_empty()
+            || tui.shortcut_hud_contains(mouse)
         {
-            self.open_pins_view();
-            tui.frame_requester().schedule_frame();
-            return true;
+            return false;
         }
-        false
+        let point = (mouse.column, mouse.row).into();
+        match &self.overlay {
+            Some(crate::pager_overlay::Overlay::Pins(view)) if view.has_painted_content() => {}
+            None if self.chat_widget.no_modal_or_popup_active() => {
+                let Some((thread, overflow)) = self.conversation_frame.painted_pins else {
+                    return false;
+                };
+                if self.current_displayed_thread_id() != Some(thread) {
+                    return false;
+                }
+                if overflow.is_some_and(|bounds| bounds.contains(point)) {
+                    self.open_pins_view();
+                    tui.frame_requester().schedule_frame();
+                    return true;
+                }
+                if !self.conversation_frame.pins.contains_card(point) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        let Some(url) = super::link_hover::painted_web_link(tui.terminal.previous_buffer(), point)
+        else {
+            return false;
+        };
+        self.app_event_tx
+            .send(crate::app_event::AppEvent::OpenUrlInBrowser { url });
+        true
     }
 }
 
@@ -65,6 +96,12 @@ impl PinCorral {
             self.bodies = bodies.map(str::to_owned).collect();
             self.layouts = Default::default();
         }
+    }
+
+    pub(super) fn contains_card(&self, point: Position) -> bool {
+        self.layouts[0]
+            .as_ref()
+            .is_some_and(|layout| layout.cards.iter().any(|card| card.bounds.contains(point)))
     }
 
     fn rail_width(&self, width: u16) -> u16 {
@@ -113,7 +150,7 @@ impl PinCorral {
 
 struct Card {
     bounds: Rect,
-    rows: Vec<String>,
+    rows: Vec<HyperlinkLine>,
 }
 
 struct Layout {
@@ -132,8 +169,15 @@ impl Layout {
         };
         let mut cards = Vec::new();
         for body in bodies {
+            let lines = pin_body(body);
+            let natural_width = lines
+                .iter()
+                .map(HyperlinkLine::source_width)
+                .max()
+                .unwrap_or(0);
             let width = if rail_width == 0 {
-                natural_width(body)
+                u16::try_from(natural_width)
+                    .unwrap_or(u16::MAX)
                     .saturating_add(OUTLINE)
                     .min(limits.width)
             } else {
@@ -141,7 +185,7 @@ impl Layout {
             };
             let Some(rows) = width
                 .checked_sub(OUTLINE)
-                .and_then(|width| wrap(body, width))
+                .and_then(|width| wrap(lines, width))
             else {
                 continue;
             };
@@ -199,10 +243,8 @@ impl Layout {
             let content = frame.inner(*bounds);
             frame.render(*bounds, buffer);
             for (y, row) in (content.y..content.bottom()).zip(rows) {
-                buffer.set_stringn(content.x, y, row, usize::from(content.width), ink);
+                row.render_fitted(Rect::new(content.x, y, content.width, 1), buffer);
             }
-            // Ratatui clears the covered cells of a wide grapheme when writing it.
-            buffer.set_style(content, ink);
         }
         let overflow = self.overflow.as_ref().map(|(bounds, label)| {
             buffer.set_stringn(
@@ -247,35 +289,23 @@ fn separated(a: Rect, b: Rect, gap: u16) -> bool {
         || b.bottom().checked_add(gap).is_some_and(|edge| edge <= a.y)
 }
 
-fn natural_width(text: &str) -> u16 {
-    text.split('\n')
-        .map(|line| {
-            line.graphemes(/*is_extended*/ true)
-                .map(CellWidth::cell_width)
-                .sum()
-        })
-        .max()
-        .unwrap_or(0)
-}
-
-fn wrap(text: &str, width: u16) -> Option<Vec<String>> {
+fn wrap(lines: Vec<HyperlinkLine>, width: u16) -> Option<Vec<HyperlinkLine>> {
+    if width == 0 {
+        return None;
+    }
+    let width = usize::from(width);
     let mut rows = Vec::new();
-    for line in text.split('\n') {
-        let mut row = String::new();
-        let mut columns = 0;
-        for grapheme in line.graphemes(/*is_extended*/ true) {
-            let span = grapheme.cell_width();
-            if span > width {
-                return None;
+    for line in lines {
+        if line.source_width() <= width {
+            rows.push(line);
+        } else {
+            for row in adaptive_wrap_hyperlink_lines(&[line], RtOptions::new(width)) {
+                if row.source_width() > width {
+                    return None;
+                }
+                rows.push(row);
             }
-            if columns + span > width {
-                rows.push(std::mem::take(&mut row));
-                columns = 0;
-            }
-            row.push_str(grapheme);
-            columns += span;
         }
-        rows.push(row);
     }
     Some(rows)
 }

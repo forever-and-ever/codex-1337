@@ -2,7 +2,8 @@ use super::App;
 use super::Event;
 use super::Read;
 use crate::app::owned_transcript::tests::attach_thread;
-use crate::app::test_support::make_test_app;
+use crate::app::tests::make_test_app_with_channels;
+use crate::app_event::AppEvent;
 use crate::pager_overlay::Overlay;
 use codex_app_server_protocol::ThreadPinsUpdatedNotification;
 use codex_protocol::ThreadId;
@@ -19,7 +20,7 @@ fn pending(app: &App) -> Result<Uuid> {
 
 #[tokio::test]
 async fn late_snapshot_cannot_resurrect_pins_after_switching_away_and_back() -> Result<()> {
-    let mut app = make_test_app().await;
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.agents_overview_backend_changed(app.agents_overview_owner(), server.backend_id());
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -31,7 +32,7 @@ async fn late_snapshot_cannot_resurrect_pins_after_switching_away_and_back() -> 
     assert_eq!(pending(&app)?, initial, "no read per frame");
     let mut board = PinBoard::default();
     board
-        .set("review", "Inspect the panel")
+        .set("review", "Inspect [the panel](https://example.org/pins)")
         .map_err(|e| eyre!(e))?;
     let initial_board = board.clone();
     let update = |board| ThreadPinsUpdatedNotification {
@@ -41,7 +42,28 @@ async fn late_snapshot_cannot_resurrect_pins_after_switching_away_and_back() -> 
     app.receive_pin_update(&server, &update(board.clone()));
     assert_eq!(app.visible_pin_board(), Some(&board));
     app.handle_pin_event(&mut tui, &server, Event::Open)?;
-    assert!(matches!(app.overlay, Some(Overlay::Pins(_))));
+    let Some(Overlay::Pins(view)) = &mut app.overlay else {
+        return Err(eyre!("missing pin board"));
+    };
+    view.handle_event(&mut tui, crate::tui::TuiEvent::Draw)?;
+    let buf = tui.terminal.previous_buffer();
+    let point = buf
+        .area
+        .positions()
+        .find(|p| crate::app::link_hover::painted_web_link(buf, *p).is_some())
+        .ok_or_else(|| eyre!("web link not painted in full pin board"))?;
+    assert!(app.handle_pin_click(
+        &tui,
+        crossterm::event::MouseEvent {
+            column: point.x,
+            row: point.y,
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        }
+    ));
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event|
+        matches!(event, AppEvent::OpenUrlInBrowser { url } if url == "https://example.org/pins")
+    ));
 
     attach_thread(&mut app, ThreadId::new());
     assert!(app.visible_pin_board().is_none());

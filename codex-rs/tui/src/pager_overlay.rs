@@ -149,7 +149,8 @@ impl Overlay {
                 tui::MouseCapture::Enabled
             }
             Overlay::PlanReview(_) => tui::MouseCapture::Enabled,
-            Overlay::Static(_) | Overlay::Pins(_) => tui::MouseCapture::Disabled,
+            Overlay::Pins(_) => tui::MouseCapture::Enabled,
+            Overlay::Static(_) => tui::MouseCapture::Disabled,
         };
         tui.set_mouse_capture(mouse_capture)?;
         let result = match self {
@@ -174,7 +175,23 @@ impl Overlay {
                 result
             }
             Overlay::PlanReview(o) => o.handle_event(tui, event),
-            Overlay::Static(o) | Overlay::Pins(o) => o.handle_event(tui, event),
+            Overlay::Pins(o) => match &event {
+                TuiEvent::Mouse(mouse)
+                    if mouse.kind == crossterm::event::MouseEventKind::ScrollUp
+                        || mouse.kind == crossterm::event::MouseEventKind::ScrollDown =>
+                {
+                    o.view.scroll_offset =
+                        if mouse.kind == crossterm::event::MouseEventKind::ScrollUp {
+                            o.view.scroll_offset.saturating_sub(3)
+                        } else {
+                            o.view.scroll_offset.saturating_add(3)
+                        };
+                    tui.frame_requester().schedule_frame();
+                    Ok(())
+                }
+                _ => o.handle_event(tui, event),
+            },
+            Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };
         if result.is_err() || self.is_done() {
@@ -526,8 +543,12 @@ impl StaticOverlay {
         vec![Box::new(CachedRenderable::new(paragraph))]
     }
 
-    pub(crate) fn replace_lines(&mut self, lines: Vec<Line<'static>>) {
-        self.view.renderables = Self::paragraph(lines);
+    pub(crate) fn replace_renderables(&mut self, renderables: Vec<Box<dyn Renderable>>) {
+        self.view.renderables = renderables;
+    }
+
+    pub(crate) fn has_painted_content(&self) -> bool {
+        self.view.last_content_height.is_some()
     }
 
     pub(crate) fn with_renderables(

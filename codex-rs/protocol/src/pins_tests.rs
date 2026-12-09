@@ -34,6 +34,11 @@ fn pin_limits_are_terminal_safe_and_fail_atomically() -> Result<(), String> {
     assert!(board.set("status", &"ｶﾞ".repeat(24))?);
     assert!(board.set("status", &format!("{exact}b"))?);
     assert!(board.set("status", &format!("progress{}", "\n".repeat(19)))?);
+    let url = format!("https://example.org/{}", "a".repeat(200));
+    let label = "界".repeat(24);
+    let linked = format!("[**{label}**]({url})");
+    assert!(board.set("status", &linked)?);
+    assert_eq!(board.pins[0].text, linked);
     let before = board.clone();
     for (key, text) in [
         ("", "visible".into()),
@@ -44,6 +49,15 @@ fn pin_limits_are_terminal_safe_and_fail_atomically() -> Result<(), String> {
         ("status", "override \u{202e}text".into()),
         ("status", "separator \u{2028}text".into()),
         ("status", "invisible \u{200b}text".into()),
+        ("status", format!("[{label}!]({url})")),
+        (
+            "status",
+            format!("[ok](https://example.org/{}bad)", '\u{202e}'),
+        ),
+        (
+            "status",
+            format!("[ok](https://example.org/{})", "x".repeat(MAX_TEXT_BYTES)),
+        ),
         ("status", "👩‍💻".repeat(25)),
         ("status", "ｶﾞ".repeat(25)),
         ("status", format!("{exact}bc")),

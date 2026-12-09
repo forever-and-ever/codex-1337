@@ -277,7 +277,10 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 Ask the model to pin text in the current chat. Up to four notes stay visible
 above the transcript or beside it in a wide terminal. Select **+N pins** or
 type `/pins` to read the whole board. Each note can use 20 lines of 48 terminal
-columns. A model can replace or remove a note by key.
+columns, measured after rendering. Use `**bold**`, `*italic*`, inline code, or
+`[label](https://example.org)`; click a web link in either view to open it.
+Only HTTP(S) destinations are active. The 4 KiB source limit includes URLs and markup.
+A model can replace or remove a note by key.
 
 Pins belong to the chat, not to a version of its history. Rewinding keeps them;
 forks start empty. Reconnecting restores them. They are not added to model

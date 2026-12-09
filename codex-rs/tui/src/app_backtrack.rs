@@ -475,6 +475,11 @@ impl App {
             return Ok(());
         }
 
+        if let TuiEvent::Mouse(mouse) = &event
+            && self.handle_pin_click(tui, *mouse)
+        {
+            return Ok(());
+        }
         if let Some(overlay) = &mut self.overlay {
             tui.with_shortcut_hud(hud, |tui| overlay.handle_event(tui, event))?;
             if overlay.is_done() {
