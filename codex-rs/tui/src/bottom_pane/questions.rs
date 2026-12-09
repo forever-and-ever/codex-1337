@@ -7,8 +7,10 @@ impl BottomPane {
         &mut self,
         message_id: &str,
         questions: &[codex_protocol::items::AsyncUserInputQuestion],
+        mode: codex_protocol::config_types::ModeKind,
     ) {
-        self.question_editor().append(message_id, questions);
+        self.question_editor()
+            .append_in_mode(message_id, questions, mode);
         self.schedule_active_view_frame();
         self.request_redraw();
     }

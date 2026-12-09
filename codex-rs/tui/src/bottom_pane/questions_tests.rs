@@ -11,7 +11,11 @@ fn questions_flush_buffered_typing_and_record_activity() {
         title: "Which way?".into(),
         options: None,
     }];
-    pane.push_async_questions("message", &questions);
+    pane.push_async_questions(
+        "message",
+        &questions,
+        codex_protocol::config_types::ModeKind::Default,
+    );
     pane.questions
         .as_mut()
         .unwrap()
@@ -33,7 +37,11 @@ fn questions_flush_buffered_typing_and_record_activity() {
         .as_mut()
         .unwrap()
         .set_expanded(/*expanded*/ false);
-    pane.push_async_questions("next", &questions);
+    pane.push_async_questions(
+        "next",
+        &questions,
+        codex_protocol::config_types::ModeKind::Default,
+    );
     insta::assert_snapshot!(
         "question_collapsed_summary",
         pane.question_summary()

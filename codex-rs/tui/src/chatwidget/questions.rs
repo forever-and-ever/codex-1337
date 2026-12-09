@@ -19,7 +19,9 @@ impl ChatWidget {
         questions: &[AsyncUserInputQuestion],
     ) {
         let previous_count = self.bottom_pane.question_editor().unanswered_count();
-        self.bottom_pane.push_async_questions(message_id, questions);
+        let mode = self.active_mode_kind();
+        self.bottom_pane
+            .push_async_questions(message_id, questions, mode);
         let added_count = self.bottom_pane.question_editor().unanswered_count() - previous_count;
         if added_count > 0 {
             let title = match questions {

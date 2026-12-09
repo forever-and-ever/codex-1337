@@ -272,6 +272,17 @@ shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
+## Pinned notes
+
+Ask the model to pin text in the current chat. Up to four notes stay visible
+above the transcript or beside it in a wide terminal. Select **+N pins** or
+type `/pins` to read the whole board. Each note can use 20 lines of 48 terminal
+columns. A model can replace or remove a note by key.
+
+Pins belong to the chat, not to a version of its history. Rewinding keeps them;
+forks start empty. Reconnecting restores them. They are not added to model
+prompts: the model can read them explicitly with `list_pins`.
+
 ## Collaboration prompts
 
 Default and Plan each have one built-in prompt, shared by all stock models:
@@ -280,6 +291,12 @@ Default and Plan each have one built-in prompt, shared by all stock models:
 catalog refresh cannot change them. A custom catalog or explicitly supplied
 mode instructions can. Starting in ordinary Default adds no mode reminder;
 switching back from Plan does.
+
+In Plan mode, questions posted together are answered together. **Save & next**
+holds a response locally; answering or explicitly skipping the last question
+delivers one reply. Skipped questions contribute no text. Leaving the editor
+preserves the bank; it does not submit it. Separate question calls do not wait
+on each other.
 
 ## Review a proposed plan
 

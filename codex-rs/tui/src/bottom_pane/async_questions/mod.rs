@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
+mod bank;
 mod input;
 mod layout;
 mod options;
@@ -44,6 +45,25 @@ struct PendingQuestion {
     question: AsyncUserInputQuestion,
     options_state: ScrollState,
     draft: ComposerDraft,
+    #[serde(default, skip_serializing_if = "BankAnswer::individual")]
+    bank: BankAnswer,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+enum BankAnswer {
+    #[default]
+    Individual,
+    Pending,
+    Held {
+        text: String,
+        queued: bool,
+    },
+}
+
+impl BankAnswer {
+    fn individual(&self) -> bool {
+        matches!(self, Self::Individual)
+    }
 }
 
 /// Locally retained async questions; replayed message IDs cannot resurrect handled answers.
@@ -132,7 +152,24 @@ impl AsyncQuestions {
     pub(super) fn progress_prefix_text(&self) -> String {
         let current = self.state.current_idx + 1;
         let total = self.unanswered_count();
-        format!("{current} of {total}")
+        let held = self
+            .current_answer()
+            .filter(|q| !q.bank.individual())
+            .map_or(0, |q| {
+                self.state
+                    .pending
+                    .iter()
+                    .filter(|other| {
+                        other.message_id == q.message_id
+                            && matches!(other.bank, BankAnswer::Held { .. })
+                    })
+                    .count()
+            });
+        match held {
+            0 => format!("{current} of {total}"),
+            1 => format!("{current} of {total} · 1 answer held"),
+            n => format!("{current} of {total} · {n} answers held"),
+        }
     }
 
     fn options(&self) -> &[String] {

@@ -142,7 +142,10 @@ impl AsyncQuestions {
                     if self.keymap.chat.interrupt_turn.contains(&binding)
                         || self.keymap.chat.edit_queued_message.contains(&binding)))
         {
-            tips.push(crate::footer_hint::shortcut(&key.display_label(), "submit"));
+            tips.push(crate::footer_hint::shortcut(
+                &key.display_label(),
+                self.submit_label(),
+            ));
         }
         if let Some(key) = chat_hint("skip_question") {
             tips.push(crate::footer_hint::shortcut(&key.display_label(), "skip"));

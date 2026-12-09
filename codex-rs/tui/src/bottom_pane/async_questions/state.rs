@@ -6,7 +6,21 @@ use codex_context_fragments::AnsweredQuestion;
 use codex_context_fragments::ContextualUserFragment;
 
 impl AsyncQuestions {
+    #[cfg(test)]
     pub(crate) fn append(&mut self, message_id: &str, questions: &[AsyncUserInputQuestion]) {
+        self.append_in_mode(
+            message_id,
+            questions,
+            codex_protocol::config_types::ModeKind::Default,
+        );
+    }
+
+    pub(crate) fn append_in_mode(
+        &mut self,
+        message_id: &str,
+        questions: &[AsyncUserInputQuestion],
+        mode: codex_protocol::config_types::ModeKind,
+    ) {
         if questions.is_empty() || !self.state.seen_ids.insert(message_id.to_string()) {
             return;
         }
@@ -44,6 +58,12 @@ impl AsyncQuestions {
                 question,
                 options_state,
                 draft: ComposerDraft::default(),
+                bank: if mode == codex_protocol::config_types::ModeKind::Plan && questions.len() > 1
+                {
+                    BankAnswer::Pending
+                } else {
+                    BankAnswer::Individual
+                },
             });
         }
         if was_empty {
@@ -76,6 +96,10 @@ impl AsyncQuestions {
     }
 
     pub(super) fn go_next_or_submit(&mut self) {
+        self.confirm_answer(false);
+    }
+
+    pub(super) fn confirm_answer(&mut self, queued: bool) {
         self.save_current_draft();
         if !self.delivery_enabled {
             return;
@@ -107,6 +131,10 @@ impl AsyncQuestions {
         if text.is_empty() {
             return;
         }
+        if !answer.bank.individual() {
+            self.finish_bank_step(Some(text.to_owned()), queued);
+            return;
+        }
         let reply = AnsweredQuestion::new(&answer.question_id, &answer.question.title, text)
             .render()
             .into_text()
@@ -117,7 +145,11 @@ impl AsyncQuestions {
                 Duration::from_secs(5),
             );
         } else {
-            self.submission = Some(QuestionSubmission::Submit(reply));
+            self.submission = Some(if queued {
+                QuestionSubmission::Queue(reply)
+            } else {
+                QuestionSubmission::Submit(reply)
+            });
         }
     }
 
@@ -160,6 +192,18 @@ impl AsyncQuestions {
     }
 
     pub(crate) fn accept_answer(&mut self) {
+        if let Some(question) = self
+            .current_answer()
+            .filter(|question| !question.bank.individual())
+        {
+            let message_id = question.message_id.clone();
+            self.resolve_answers(&[message_id]);
+        } else {
+            self.remove_current_question();
+        }
+    }
+
+    pub(super) fn remove_current_question(&mut self) {
         if self.state.pending.is_empty() {
             return;
         }

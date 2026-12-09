@@ -138,6 +138,52 @@ async fn accepted_question_answer_uses_existing_delivery_and_keeps_main_draft() 
 }
 
 #[tokio::test]
+async fn plan_question_bank_holds_until_the_last_answer_or_skip() {
+    for skip_last in [false, true] {
+        let (mut chat, _rx, mut ops) = make_chatwidget_manual(None).await;
+        chat.thread_id = Some(ThreadId::new());
+        let plan = collaboration_modes::mask_for_kind(chat.model_catalog.as_ref(), ModeKind::Plan)
+            .unwrap();
+        chat.set_collaboration_mask(plan);
+        chat.add_async_questions("bank", &questions());
+        chat.add_async_questions("another-call", &[question("Unrelated?", None)]);
+        chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        chat.bottom_pane.handle_paste("north".into());
+        chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        assert!(ops.try_recv().is_err());
+
+        let saved = chat.bottom_pane.question_editor().capture();
+        chat.bottom_pane.questions = None;
+        chat.bottom_pane.restore_questions(Some(saved));
+        assert!(ops.try_recv().is_err());
+        if skip_last {
+            chat.handle_key_event(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
+            assert_answer(ops.try_recv().unwrap(), "> Which way?\n\nnorth");
+        } else {
+            chat.bottom_pane.handle_paste("on foot".into());
+            chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+            assert_answer(
+                ops.try_recv().unwrap(),
+                "> Which way?\n\nnorth\n\n> Any details?\n\non foot",
+            );
+        }
+        assert_eq!(question_count(&chat), 1);
+        assert!(ops.try_recv().is_err());
+        let skip = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL);
+        chat.handle_key_event(skip);
+        chat.add_async_questions("skip-all", &questions());
+        chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        chat.handle_key_event(skip);
+        chat.handle_key_event(skip);
+        assert_eq!(question_count(&chat), 0);
+        assert!(
+            ops.try_recv().is_err(),
+            "no invented reply when all are skipped"
+        );
+    }
+}
+
+#[tokio::test]
 async fn pending_question_reply_coalesces_follow_up_inside_the_answer() {
     use codex_context_fragments::AnsweredQuestion;
     use codex_context_fragments::ContextualUserFragment;

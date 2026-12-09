@@ -6,21 +6,37 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::input_text;
 
-/// Identifies an answered question without repeating an unbounded model-authored prompt.
-pub struct AnsweredQuestion<'a> {
-    question_id: Option<&'a str>,
+struct Answer<'a> {
+    question_item_id: Option<&'a str>,
     question: String,
     answer: &'a str,
 }
 
-impl<'a> AnsweredQuestion<'a> {
-    pub fn new(question_id: &'a str, question: &str, answer: &'a str) -> Self {
+impl<'a> Answer<'a> {
+    fn new(id: &'a str, question: &str, answer: &'a str) -> Self {
         let end = question.floor_char_boundary(question.len().min(512));
         Self {
-            question_id: (question_id.len() <= 512).then_some(question_id),
+            question_item_id: (id.len() <= 512).then_some(id),
             question: question[..end].replace(['\n', '\r'], " "),
             answer,
         }
+    }
+}
+
+/// One user reply, with bounded model-authored framing for each explicit answer.
+pub struct AnsweredQuestion<'a>(Vec<Answer<'a>>);
+
+impl<'a> AnsweredQuestion<'a> {
+    pub fn new(id: &'a str, question: &str, answer: &'a str) -> Self {
+        Self(vec![Answer::new(id, question, answer)])
+    }
+
+    pub fn push(&mut self, id: &'a str, question: &str, answer: &'a str) {
+        self.0.push(Answer::new(id, question, answer));
+    }
+
+    fn addressed(&self) -> bool {
+        self.0.iter().all(|entry| entry.question_item_id.is_some())
     }
 }
 
@@ -32,7 +48,7 @@ impl ContextualUserFragment for AnsweredQuestion<'_> {
         "user"
     }
     fn markers(&self) -> (&'static str, &'static str) {
-        if self.question_id.is_some() {
+        if self.addressed() {
             Self::type_markers()
         } else {
             ("", "")
@@ -45,14 +61,18 @@ impl ContextualUserFragment for AnsweredQuestion<'_> {
         )
     }
     fn body(&self) -> ContentItem {
-        let Some(question_id) = self.question_id else {
-            return input_text(format!("> {}\n\n{}", self.question, self.answer));
-        };
-        let replies = serde_json::json!([{
-            "answer": self.answer,
-            "question": self.question,
-            "questionItemId": question_id,
-        }]);
+        if !self.addressed() {
+            return input_text(
+                self.0
+                    .iter()
+                    .map(|entry| format!("> {}\n\n{}", entry.question, entry.answer))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            );
+        }
+        let replies = serde_json::Value::Array(self.0.iter().map(|entry| serde_json::json!({
+            "answer": entry.answer, "question": entry.question, "questionItemId": entry.question_item_id,
+        })).collect());
         input_text(format!("\n{replies}\n"))
     }
 }

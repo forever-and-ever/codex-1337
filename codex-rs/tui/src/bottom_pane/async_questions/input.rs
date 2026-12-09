@@ -54,10 +54,7 @@ impl AsyncQuestions {
             InputResult::Submitted { .. } | InputResult::Queued { .. }
         ) {
             self.composer.restore_draft(before);
-            self.go_next_or_submit();
-            if queued && let Some(QuestionSubmission::Submit(text)) = self.submission.take() {
-                self.submission = Some(QuestionSubmission::Queue(text));
-            }
+            self.confirm_answer(queued);
         }
     }
 
@@ -159,7 +156,7 @@ impl BottomPaneView for AsyncQuestions {
         }
         if key.kind == KeyEventKind::Press && self.keymap.chat.skip_question.is_pressed(key) {
             if self.delivery_enabled {
-                self.accept_answer();
+                self.skip_current_question();
             }
             return;
         }
