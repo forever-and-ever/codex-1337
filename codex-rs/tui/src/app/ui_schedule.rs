@@ -429,6 +429,7 @@ pub(super) async fn drive(
     let mut desktop_route = None;
     let exit_reason_result = 'ui: loop {
         let displayed_owner = backend.owner();
+        app.sync_pin_focus(backend.session(), tui);
         if app.observe_displayed_visit(displayed_owner) {
             tui.frame_requester().schedule_frame();
         }

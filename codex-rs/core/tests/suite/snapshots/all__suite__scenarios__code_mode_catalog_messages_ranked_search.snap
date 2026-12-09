@@ -54,7 +54,7 @@ Settings:
         - mcp__codex_apps__calendar._extract_text (tools.mcp__codex_apps__calendar_extract_text): Extract text from an uploaded document.
         - mcp__codex_apps__calendar._list_events (tools.mcp__codex_apps__calendar_list_events): List calendar events.
         - mcp__codex_apps__calendar._timezone_option_10 (tools.mcp__codex_apps__calendar_timezone_option_10): Read timezone option 10.
-        <OMITTED 100 LINES; ~3151 TOKENS; hash=9b185bddd140eb75>
+        <OMITTED 102 LINES; ~3189 TOKENS; hash=3262e9bab43a8f7e>
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
         - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]

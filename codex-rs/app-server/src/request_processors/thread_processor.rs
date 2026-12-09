@@ -3371,7 +3371,7 @@ impl ThreadRequestProcessor {
         Ok(Some(thread))
     }
 
-    async fn read_stored_thread_for_read(
+    pub(super) async fn read_stored_thread_for_read(
         &self,
         thread_id: ThreadId,
         include_history: bool,

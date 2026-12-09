@@ -1035,6 +1035,11 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadReadResponse,
     },
+    ThreadPinsRead => "thread/pins/read" {
+        params: v2::ThreadPinsReadParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadPinsReadResponse,
+    },
     #[experimental("thread/readState/update")]
     ThreadReadStateUpdate => "thread/readState/update" {
         params: v2::ThreadReadStateUpdateParams,
@@ -2237,6 +2242,7 @@ server_notification_definitions! {
     ThreadStatusChanged => "thread/status/changed" (v2::ThreadStatusChangedNotification),
     #[experimental("thread/readState/changed")]
     ThreadReadStateChanged => "thread/readState/changed" (v2::ThreadReadStateChangedNotification),
+    ThreadPinsUpdated => "thread/pins/updated" (v2::ThreadPinsUpdatedNotification),
     ThreadArchived => "thread/archived" (v2::ThreadArchivedNotification),
     ThreadDeleted => "thread/deleted" (v2::ThreadDeletedNotification),
     ThreadUnarchived => "thread/unarchived" (v2::ThreadUnarchivedNotification),

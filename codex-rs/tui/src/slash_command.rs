@@ -50,6 +50,7 @@ pub enum SlashCommand {
     Alarms,
     Plan,
     PlanReview,
+    Pins,
     Voice,
     Goal,
     Agents,
@@ -161,6 +162,7 @@ impl SlashCommand {
             SlashCommand::Daybreak => "turn Daybreak on or off",
             SlashCommand::Plan => "switch to Plan mode",
             SlashCommand::PlanReview => "annotate a completed plan",
+            SlashCommand::Pins => "view this chat’s pinned notes",
             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
             SlashCommand::Goal => crate::chatwidget::goal_command::GOAL_DESCRIPTION,
             SlashCommand::Agents => "open the agent command center",
@@ -245,6 +247,7 @@ impl SlashCommand {
                 | SlashCommand::Warnings
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
+                | SlashCommand::Pins
                 | SlashCommand::PlanReview
                 | SlashCommand::Rename
         )
@@ -267,7 +270,7 @@ impl SlashCommand {
     pub(crate) fn available_when_disconnected(self) -> bool {
         matches!(
             self,
-            Self::Warnings | Self::Config | Self::Quit | Self::Exit
+            Self::Warnings | Self::Config | Self::Pins | Self::Quit | Self::Exit
         )
     }
 
@@ -288,6 +291,7 @@ impl SlashCommand {
                 | SlashCommand::DebugConfig
                 | SlashCommand::Pwd
                 | SlashCommand::Rollout
+                | SlashCommand::Pins
                 | SlashCommand::PlanReview
                 | SlashCommand::Copy
                 | SlashCommand::Raw
@@ -316,6 +320,7 @@ impl SlashCommand {
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
             SlashCommand::Diff
+            | SlashCommand::Pins
             | SlashCommand::PlanReview
             | SlashCommand::Fork
             | SlashCommand::Account

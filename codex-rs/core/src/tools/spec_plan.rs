@@ -1212,6 +1212,7 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
             ToolExposure::CodeModeOnly,
         );
     }
+    super::handlers::pins::register(registry);
     add_shell_tools(context, registry);
     add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry);

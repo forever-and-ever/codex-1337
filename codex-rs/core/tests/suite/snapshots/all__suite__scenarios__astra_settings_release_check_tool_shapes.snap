@@ -54,7 +54,7 @@ Settings:
         - mcp__rmcp.cwd (tools.mcp__rmcp__cwd): Return the current working directory of this test server process.
         - mcp__rmcp.echo (tools.mcp__rmcp__echo): Echo back the provided message and include environment data.
         - mcp__rmcp.echo_tool (tools.mcp__rmcp__echo_tool): Echo back the provided message via a tool name that is not a legal JS identifier.
-        <OMITTED 13 LINES; ~361 TOKENS; hash=42e584409b3c0405>
+        <OMITTED 15 LINES; ~399 TOKENS; hash=df12a8baa2525ef6>
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
         - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]

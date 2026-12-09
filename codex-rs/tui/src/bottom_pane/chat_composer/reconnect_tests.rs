@@ -356,7 +356,7 @@ fn disconnected_menu_keeps_its_selection_across_redraws_and_restores_the_catalog
         composer.handle_restricted_key(KeyCode::Tab.into(), mode),
         InputResult::None
     );
-    assert_eq!(composer.current_text(), "/warnings ");
+    assert_eq!(composer.current_text(), "/pins ");
 
     composer.set_text_content("/model".into(), Vec::new(), Vec::new());
     terminal

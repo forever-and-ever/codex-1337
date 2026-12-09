@@ -61,6 +61,7 @@ pub(crate) mod test_support;
 mod thread_attachments;
 mod thread_metadata;
 mod thread_names;
+mod thread_pins;
 mod thread_read_state;
 pub mod thread_rewind;
 mod thread_section_order;

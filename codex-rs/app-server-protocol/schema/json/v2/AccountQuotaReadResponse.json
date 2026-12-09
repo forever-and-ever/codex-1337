@@ -60,6 +60,7 @@
           ]
         },
         "sevenDayModels": {
+          "default": [],
           "description": "Weekly windows confined to one model, in the provider's order; usage also counts against `seven_day`. Empty when the provider reports none.",
           "items": {
             "$ref": "#/definitions/AccountQuotaModelWindow"
@@ -69,8 +70,7 @@
       },
       "required": [
         "id",
-        "retryAfterSec",
-        "sevenDayModels"
+        "retryAfterSec"
       ],
       "type": "object"
     },

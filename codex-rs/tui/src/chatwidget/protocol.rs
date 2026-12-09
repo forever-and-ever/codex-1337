@@ -84,6 +84,7 @@ impl ChatWidget {
                     }
                 }
             }
+            ServerNotification::ThreadPinsUpdated(_) => {} // Live app metadata, not transcript history.
             ServerNotification::ThreadGoalUpdated(notification) => {
                 self.on_thread_goal_updated(notification.goal, notification.turn_id);
             }

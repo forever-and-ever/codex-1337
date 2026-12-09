@@ -334,6 +334,7 @@ mod tests {
                 SlashCommand::Rename,
                 SlashCommand::Archive,
                 SlashCommand::PlanReview,
+                SlashCommand::Pins,
                 SlashCommand::Agents,
                 SlashCommand::Copy,
                 SlashCommand::Export,

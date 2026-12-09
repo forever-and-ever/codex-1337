@@ -48,6 +48,7 @@ pub(crate) enum Overlay {
         on_first_focused_frame: Option<Box<dyn FnOnce() + Send>>,
     },
     Static(StaticOverlay),
+    Pins(StaticOverlay),
     PlanReview(crate::plan_review::ReviewOverlay),
     Analytics(Box<crate::analytics::AnalyticsView>),
 }
@@ -148,7 +149,7 @@ impl Overlay {
                 tui::MouseCapture::Enabled
             }
             Overlay::PlanReview(_) => tui::MouseCapture::Enabled,
-            Overlay::Static(_) => tui::MouseCapture::Disabled,
+            Overlay::Static(_) | Overlay::Pins(_) => tui::MouseCapture::Disabled,
         };
         tui.set_mouse_capture(mouse_capture)?;
         let result = match self {
@@ -173,7 +174,7 @@ impl Overlay {
                 result
             }
             Overlay::PlanReview(o) => o.handle_event(tui, event),
-            Overlay::Static(o) => o.handle_event(tui, event),
+            Overlay::Static(o) | Overlay::Pins(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };
         if result.is_err() || self.is_done() {
@@ -189,7 +190,7 @@ impl Overlay {
                 o.is_done()
             }
             Overlay::PlanReview(o) => o.is_done(),
-            Overlay::Static(o) => o.is_done(),
+            Overlay::Static(o) | Overlay::Pins(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
         }
     }
@@ -517,12 +518,16 @@ impl StaticOverlay {
         title: String,
         keymap: PagerKeymap,
     ) -> Self {
+        Self::with_renderables(Self::paragraph(lines), title, keymap)
+    }
+
+    fn paragraph(lines: Vec<Line<'static>>) -> Vec<Box<dyn Renderable>> {
         let paragraph = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });
-        Self::with_renderables(
-            vec![Box::new(CachedRenderable::new(paragraph))],
-            title,
-            keymap,
-        )
+        vec![Box::new(CachedRenderable::new(paragraph))]
+    }
+
+    pub(crate) fn replace_lines(&mut self, lines: Vec<Line<'static>>) {
+        self.view.renderables = Self::paragraph(lines);
     }
 
     pub(crate) fn with_renderables(

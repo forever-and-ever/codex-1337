@@ -68,6 +68,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::ThreadStarted(_)
         | ServerNotification::ThreadStatusChanged(_)
         | ServerNotification::ThreadReadStateChanged(_)
+        | ServerNotification::ThreadPinsUpdated(_)
         | ServerNotification::ThreadArchived(_)
         | ServerNotification::ThreadDeleted(_)
         | ServerNotification::ThreadUnarchived(_)

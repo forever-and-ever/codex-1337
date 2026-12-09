@@ -1,4 +1,5 @@
 pub(crate) mod farm_allocation;
+mod pins;
 pub(crate) mod preserved_tools;
 mod provider_capture;
 mod response_thought;

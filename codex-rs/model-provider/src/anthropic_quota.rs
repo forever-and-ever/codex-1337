@@ -154,27 +154,14 @@ impl Usage {
             .filter(|row| {
                 row.get("kind").and_then(serde_json::Value::as_str) == Some("weekly_scoped")
             })
-            .map(|row| {
-                serde_json::from_value::<Meter>(row)
-                    .map_err(|_| failure("Invalid Claude scoped quota meter"))
+            .filter_map(|row| {
+                // A changed optional meter must not hide the account-wide quota.
+                let meter = serde_json::from_value::<Meter>(row).ok()?;
+                let model = meter.scope?.model?.display_name;
+                let window = window(meter.percent, meter.resets_at, WEEK_MINUTES).ok()?;
+                Some(ModelWindow { model, window })
             })
-            .filter_map(|meter| {
-                meter
-                    .map(|meter| {
-                        // A meter scoped to a surface rather than a model is not a model window.
-                        let model = meter.scope?.model?.display_name;
-                        Some((model, meter.percent, meter.resets_at))
-                    })
-                    .transpose()
-            })
-            .map(|meter| {
-                let (model, used, resets_at) = meter?;
-                Ok(ModelWindow {
-                    model,
-                    window: window(used, resets_at, WEEK_MINUTES)?,
-                })
-            })
-            .collect::<Result<_, _>>()?;
+            .collect();
         let window = |value: Window, minutes| window(value.utilization, value.resets_at, minutes);
         Ok(AnthropicQuota {
             five_hour: self.five_hour.map(|value| window(value, 300)).transpose()?,
@@ -227,6 +214,7 @@ mod tests {
                  "scope": {"model": {"display_name": "Fable"}}},
                 {"kind": "weekly_scoped", "group": "weekly", "percent": 3.0, "resets_at": null,
                  "scope": {"surface": {"display_name": "Cowork"}}},
+                {"kind": "weekly_scoped", "percent": null},
                 {"kind": "future_meter", "shape": "unknown"}
             ]
         }))

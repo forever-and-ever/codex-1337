@@ -41,6 +41,8 @@ Settings:
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
     [02] <PERMISSIONS_INSTRUCTIONS>
 03:message/user:
@@ -83,6 +85,8 @@ Settings: same as window 1
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
     [02] <PERMISSIONS_INSTRUCTIONS>
 03:message/user:
@@ -135,6 +139,8 @@ Settings: same as window 1
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
     [02] <PERMISSIONS_INSTRUCTIONS>
 03:message/user:

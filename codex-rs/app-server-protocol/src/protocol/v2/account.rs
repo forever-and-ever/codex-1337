@@ -364,6 +364,7 @@ pub struct AccountQuota {
     pub seven_day: Option<AccountQuotaWindow>,
     /// Weekly windows confined to one model, in the provider's order; usage also counts against
     /// `seven_day`. Empty when the provider reports none.
+    #[serde(default)]
     pub seven_day_models: Vec<AccountQuotaModelWindow>,
     /// Unix seconds of the last successful upstream read, including when stale data is retained.
     pub captured_at: Option<i64>,

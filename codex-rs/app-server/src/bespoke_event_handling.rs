@@ -1313,6 +1313,9 @@ pub(crate) async fn apply_bespoke_event_handling(
                 ))
                 .await;
         }
+        EventMsg::ThreadPinsUpdated(update) => {
+            crate::request_processors::publish_thread_pins(&outgoing, conversation_id, update).await;
+        }
         EventMsg::ThreadQueueChanged(_) => {}
         EventMsg::WorkStatusUpdated(status) => {
             outgoing

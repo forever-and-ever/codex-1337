@@ -455,6 +455,8 @@ export type { PermissionProfileListResponse } from "./PermissionProfileListRespo
 export type { PermissionProfileSummary } from "./PermissionProfileSummary";
 export type { PermissionsRequestApprovalParams } from "./PermissionsRequestApprovalParams";
 export type { PermissionsRequestApprovalResponse } from "./PermissionsRequestApprovalResponse";
+export type { Pin } from "./Pin";
+export type { PinBoard } from "./PinBoard";
 export type { PlanDeltaNotification } from "./PlanDeltaNotification";
 export type { PluginAuthPolicy } from "./PluginAuthPolicy";
 export type { PluginAvailability } from "./PluginAvailability";
@@ -686,6 +688,9 @@ export type { ThreadNameConflict } from "./ThreadNameConflict";
 export type { ThreadNameConflictError } from "./ThreadNameConflictError";
 export type { ThreadNameMode } from "./ThreadNameMode";
 export type { ThreadNameUpdatedNotification } from "./ThreadNameUpdatedNotification";
+export type { ThreadPinsReadParams } from "./ThreadPinsReadParams";
+export type { ThreadPinsReadResponse } from "./ThreadPinsReadResponse";
+export type { ThreadPinsUpdatedNotification } from "./ThreadPinsUpdatedNotification";
 export type { ThreadPredictionResult } from "./ThreadPredictionResult";
 export type { ThreadPredictionUpdatedNotification } from "./ThreadPredictionUpdatedNotification";
 export type { ThreadProjectUpdatedNotification } from "./ThreadProjectUpdatedNotification";

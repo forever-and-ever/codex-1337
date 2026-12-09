@@ -6,7 +6,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=a4a8b84923178046):
+00:additional_tools/developer (4; hash=11155600666db3a4):
         - namespace/functions; hash=1c1710b2f05fb92c
           - custom/python
           - custom/bash
@@ -38,6 +38,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
           - function/subscribe
           - function/unsubscribe
           - function/wait_agent
+        - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=c72c712fa7cf7f85
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

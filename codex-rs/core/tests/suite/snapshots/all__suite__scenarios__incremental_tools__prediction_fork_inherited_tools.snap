@@ -39,7 +39,9 @@ Settings:
         - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_mcp_resource_templates: Lists resource templates provided by MCP servers.
         - tools.list_mcp_resources: Lists resources provided by MCP servers.
+        - tools.list_pins: Read the current thread's text pins in display order.
         - tools.read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
@@ -86,7 +88,9 @@ Settings: same as window 1
         - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_mcp_resource_templates: Lists resource templates provided by MCP servers.
         - tools.list_mcp_resources: Lists resources provided by MCP servers.
+        - tools.list_pins: Read the current thread's text pins in display order.
         - tools.read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.

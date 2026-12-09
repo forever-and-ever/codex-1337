@@ -514,6 +514,9 @@ impl ChatWidget {
             SlashCommand::Plan => {
                 self.apply_plan_slash_command();
             }
+            SlashCommand::Pins => self
+                .app_event_tx
+                .send(AppEvent::Pins(crate::app::pins::Event::Open)),
             SlashCommand::PlanReview => self.request_plan_review(),
             SlashCommand::Goal => {
                 if !self.config.features.enabled(Feature::Goals) {
@@ -1432,6 +1435,7 @@ impl ChatWidget {
             | SlashCommand::Account
             | SlashCommand::Presets
             | SlashCommand::Plan
+            | SlashCommand::Pins
             | SlashCommand::PlanReview
             | SlashCommand::Alarms
             | SlashCommand::Goal

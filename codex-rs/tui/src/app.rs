@@ -274,6 +274,7 @@ mod transcript_splice;
 mod visit_history_bar;
 pub(crate) use provider_models::ProviderModelChoice;
 pub(crate) use provider_models::ProviderModelEvent;
+pub(crate) mod pins;
 pub(crate) mod provider;
 mod queued_messages;
 mod rate_limit_refresh;
@@ -620,6 +621,7 @@ pub(crate) struct App {
     native_history: native_history::NativeHistory,
     turn_tips: turn_tips::TurnTips,
     pub(crate) transcript_view: crate::transcript_view::TranscriptView,
+    pins: Option<pins::FocusedPins>,
     conversation_frame: owned_transcript::ConversationFrame,
 
     // Alternate-screen overlays: transcript, diff, and analytics.

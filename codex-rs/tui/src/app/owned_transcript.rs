@@ -29,10 +29,15 @@ use crossterm::event::MouseButton;
 use crossterm::event::MouseEventKind;
 use ratatui::widgets::Widget;
 
+#[path = "pin_corral.rs"]
+mod pin_corral;
+
 /// Remember the last conversation bounds and neighboring content for input-triggered redraws.
 #[derive(Default)]
 pub(super) struct ConversationFrame {
     inset: Option<Rect>,
+    pins: pin_corral::PinCorral,
+    pin_overflow: Option<(ThreadId, Rect)>,
     pub(super) sidebar: Option<sidebar::SidebarLayout>,
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
@@ -96,6 +101,7 @@ pub(super) struct PreparedConversation {
 pub(super) struct PaintedConversation {
     glint: Option<crate::tui::glint::Offer>,
     bottom_area: Rect,
+    pin_overflow: Option<Rect>,
     visit_bar: Option<visit_history_bar::VisitHistoryBar>,
     shown_tip: Option<TipSurface>,
     needs_redraw: bool,
@@ -121,7 +127,7 @@ impl PreparedConversation {
                 selection.register(area, /*invalidate*/ false);
             }
         }
-        chat_widget.note_rendered_width(self.area.width);
+        chat_widget.note_rendered_width(self.transcript_width);
         if let Some(position) = bottom.cursor_pos(bottom_area)
             && self.area.contains(position.into())
         {
@@ -293,6 +299,7 @@ impl App {
             // Recompute our own inset on every frame, including the first narrow frame.
             self.conversation_frame = ConversationFrame {
                 visit_press: self.conversation_frame.visit_press.take(),
+                pins: std::mem::take(&mut self.conversation_frame.pins),
                 ..ConversationFrame::default()
             };
         }
@@ -532,7 +539,10 @@ impl App {
         self.conversation_frame.sidebar = None;
         self.conversation_frame.chat_strip = None;
         let area = self.conversation_area(viewport);
-        if let Some((previous, reflowed)) = self.chat_widget.resize_owned_conversation(area.width) {
+        let transcript_width = self.prepare_pin_corral(area.width).max(1);
+        if let Some((previous, reflowed)) =
+            self.chat_widget.resize_owned_conversation(transcript_width)
+        {
             self.transcript_view
                 .rebind_observed_live_revision(previous, reflowed);
         }
@@ -550,8 +560,7 @@ impl App {
         } else {
             "esc latest"
         };
-        self.sync_owned_transcript(area.width);
-        let transcript_width = area.width.max(1);
+        self.sync_owned_transcript(transcript_width);
         let composer_hint = if self
             .chat_widget
             .rendered_selection
@@ -565,7 +574,7 @@ impl App {
                     .into(),
             )
         } else {
-            self.composer_hint(transcript_width)
+            self.composer_hint(area.width.max(1))
         };
         let now = Instant::now();
         let turn_tip = if self.is_rewind_preview_visible() || self.transcript_view.dialogue_only() {
@@ -612,6 +621,7 @@ impl App {
             ..
         } = *prepared;
 
+        let composer_width = area.width.max(1);
         let visit_bar = self.paint_visit_history_bar(area, frame.buffer);
         let area = visit_bar.as_ref().map_or(area, |bar| Rect {
             y: bar.area.bottom(),
@@ -629,7 +639,7 @@ impl App {
         let show_live_work =
             !self.is_rewind_preview_visible() && !self.transcript_view.dialogue_only();
         if show_live_work && let Some(gap) = &mut composer_gap {
-            gap.live_height = self.live_work.desired_height(transcript_width);
+            gap.live_height = self.live_work.desired_height(composer_width);
         }
         let mut prompt_footer = if self.pane_resize.is_some() {
             Some(crate::bottom_pane::TranscriptFooter {
@@ -712,21 +722,25 @@ impl App {
         let mut transcript_area = Rect::new(
             area.x,
             area.y + header_height,
-            transcript_width,
+            composer_width,
             available
                 .saturating_sub(u16::from(composer_gap.is_none()))
                 .saturating_sub(header_height),
         );
         chat_widget.rendered_selection.borrow_mut().areas.clear();
         ratatui::widgets::Clear.render(area, frame.buffer);
+        let (view_area, mut pin_overflow) = self
+            .conversation_frame
+            .pins
+            .paint(transcript_area, frame.buffer);
         let mut completion_tip_area =
-            view.render_with_turn_tip_space(transcript_area, frame.buffer, cells, completion_tip);
+            view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
         if let Some(gap) = composer_gap.as_mut() {
             gap.needs_separator = (gap.live_height > 0
                 || available > header_height + 1 && prepared.turn_tip.is_none())
                 && chat_widget.no_modal_or_popup_active()
                 && view.composer_gap_has_content(
-                    transcript_width,
+                    composer_width,
                     prepared.composer_hint.as_ref(),
                     now,
                 );
@@ -762,12 +776,13 @@ impl App {
             ratatui::widgets::Clear.render(area, frame.buffer);
             transcript_area.y = area.y + header_height;
             transcript_area.height = available.saturating_sub(header_height);
-            completion_tip_area = view.render_with_turn_tip_space(
-                transcript_area,
-                frame.buffer,
-                cells,
-                completion_tip,
-            );
+            let (view_area, overflow) = self
+                .conversation_frame
+                .pins
+                .paint(transcript_area, frame.buffer);
+            pin_overflow = overflow;
+            completion_tip_area =
+                view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
             needs_redraw = false;
         }
         if !needs_redraw {
@@ -779,7 +794,7 @@ impl App {
             .render_first_screen(
                 area,
                 Rect {
-                    width: area.width,
+                    width: transcript_width,
                     ..view.remaining_area()
                 },
                 frame.buffer,
@@ -788,7 +803,7 @@ impl App {
         bottom.render(bottom_area, frame.buffer);
         live_work.render(
             composer_gap.as_ref().map_or(Rect::default(), |gap| Rect {
-                width: transcript_width,
+                width: composer_width,
                 ..gap.live_area.get()
             }),
             frame.buffer,
@@ -798,7 +813,7 @@ impl App {
         }
         let follow_area = if let Some(gap) = composer_gap.as_ref() {
             Some(Rect {
-                width: transcript_width,
+                width: composer_width,
                 ..gap.area.get()
             })
         } else {
@@ -806,7 +821,7 @@ impl App {
                 Rect::new(
                     area.x,
                     area.y + available - 1,
-                    transcript_width,
+                    composer_width,
                     /*height*/ 1,
                 )
             })
@@ -849,6 +864,7 @@ impl App {
         PaintedConversation {
             glint: None,
             bottom_area,
+            pin_overflow,
             visit_bar,
             shown_tip: prepared
                 .turn_tip
@@ -874,6 +890,8 @@ impl App {
         painted: PaintedConversation,
     ) -> Result<Rect> {
         self.conversation_frame.visit_bar = painted.visit_bar;
+        self.conversation_frame.pin_overflow =
+            self.current_displayed_thread_id().zip(painted.pin_overflow);
         tui.offer_glint(painted.glint);
         if let Some(surface) = painted.shown_tip {
             self.turn_tips.acknowledge(surface);
@@ -1019,6 +1037,9 @@ impl App {
                 if handled || is_vertical_wheel {
                     return Ok(true);
                 }
+            }
+            if self.handle_pin_overflow(tui, *mouse) {
+                return Ok(true);
             }
             let composer_ready = self.chat_widget.prepare_composer_mouse(*mouse);
             if self.handle_live_work_selection(tui, event) || self.handle_live_work_input(event) {

@@ -1066,6 +1066,7 @@ See the Codex keymap documentation for supported actions and examples."
                 view.bidi_layout = tui.terminal.bidi_layout;
                 view
             },
+            pins: None,
             conversation_frame: Default::default(),
             overlay: None,
             retained_analytics: None,

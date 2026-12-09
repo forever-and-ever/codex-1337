@@ -83,6 +83,7 @@ pub mod parse_command;
 mod permission_profile_intersection;
 mod permission_profile_snapshot;
 pub mod permissions;
+pub mod pins;
 pub mod plan_tool;
 pub mod plan_update;
 pub mod protocol;

@@ -1816,7 +1816,12 @@ async fn code_mode_compaction_request_preserves_tool_inventory(
             ev_custom_tool_call(
                 "call-exec",
                 "exec",
-                r#"await tools.test_sync_tool({}); text("done");"#,
+                r#"
+const receipt = await tools.set_pin({key: "phase", text: ["overwatch", " sentinel"].join("")});
+if (!receipt.changed || receipt.revision !== 1) throw Error("pin was not saved");
+await tools.test_sync_tool({});
+text("done");
+"#,
             ),
             ev_completed("resp-exec"),
         ]),
@@ -1845,7 +1850,10 @@ async fn code_mode_compaction_request_preserves_tool_inventory(
     if metadata_enabled {
         assert_eq!(
             original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
-            serde_json::json!([{ "name": "test_sync_tool", "arguments": {} }]),
+            serde_json::json!([
+                { "name": "set_pin", "arguments": { "key": "phase", "text": "overwatch sentinel" } },
+                { "name": "test_sync_tool", "arguments": {} }
+            ]),
         );
     }
 
@@ -1863,6 +1871,45 @@ async fn code_mode_compaction_request_preserves_tool_inventory(
     let request = compact.single_request();
     assert_eq!(request.inputs_of_type("compaction_trigger").len(), 1);
     assert_eq!(request.custom_tool_call_output("call-exec"), original);
+
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_custom_tool_call(
+                "call-pin",
+                "exec",
+                r#"
+const board = await tools.list_pins({});
+if (board.revision !== 1 || board.pins[0].text !== ["overwatch", " sentinel"].join("")) {
+    throw Error("pin was not retained");
+}
+text(board.pins[0].key);
+"#,
+            ),
+            ev_completed("resp-pin"),
+        ]),
+    )
+    .await;
+    let follow_up = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-pin", "done"),
+            ev_completed("resp-final"),
+        ]),
+    )
+    .await;
+    test.submit_turn("Read the pin after compaction").await?;
+    let request = follow_up.single_request();
+    let (output, _) = custom_tool_output_body_and_success(&request, "call-pin");
+    assert_eq!(output, "phase");
+    assert!(
+        !request
+            .body_json()
+            .to_string()
+            .contains("overwatch sentinel"),
+        "the pin board must not enter the post-compaction model prompt"
+    );
+    assert_eq!(test.codex.read_pins().await?.revision, 1);
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }

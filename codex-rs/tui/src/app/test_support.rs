@@ -93,6 +93,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         native_history: Default::default(),
         turn_tips: Default::default(),
         transcript_view: Default::default(),
+        pins: None,
         conversation_frame: Default::default(),
         overlay: None,
         retained_analytics: None,

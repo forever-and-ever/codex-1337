@@ -204,6 +204,7 @@ fn persisted_event_msg(
         // Transient, non-durable events.
         EventMsg::Error(_)
         | EventMsg::ThreadQueueChanged(_)
+        | EventMsg::ThreadPinsUpdated(_)
         | EventMsg::WorkStatusUpdated(_)
         | EventMsg::GuardianAssessment(_)
         | EventMsg::ExecCommandEnd(_)

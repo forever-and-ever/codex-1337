@@ -3797,6 +3797,22 @@ class Personality(Enum):
     pragmatic = "pragmatic"
 
 
+class Pin(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    key: str
+    text: str
+
+
+class PinBoard(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    pins: list[Pin]
+    revision: int
+
+
 class PlanDeltaNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -7527,6 +7543,28 @@ class ThreadNameUpdatedNotification(BaseModel):
     thread_name: Annotated[str | None, Field(alias="threadName")] = None
 
 
+class ThreadPinsReadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadPinsReadResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    board: PinBoard
+
+
+class ThreadPinsUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    board: PinBoard
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
 class CompletedThreadPredictionResult(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8921,12 +8959,13 @@ class AccountQuota(BaseModel):
     ]
     seven_day: Annotated[AccountQuotaWindow | None, Field(alias="sevenDay")] = None
     seven_day_models: Annotated[
-        list[AccountQuotaModelWindow],
+        list[AccountQuotaModelWindow] | None,
         Field(
             alias="sevenDayModels",
             description="Weekly windows confined to one model, in the provider's order; usage also counts against `seven_day`. Empty when the provider reports none.",
+            validate_default=True,
         ),
-    ]
+    ] = []
 
 
 class AccountQuotaReadResponse(BaseModel):
@@ -9566,6 +9605,15 @@ class ThreadReadRequest(BaseModel):
     id: RequestId
     method: Annotated[Literal["thread/read"], Field(title="Thread/readRequestMethod")]
     params: ThreadReadParams
+
+
+class ThreadPinsReadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[Literal["thread/pins/read"], Field(title="Thread/pins/readRequestMethod")]
+    params: ThreadPinsReadParams
 
 
 class ThreadItemsListRequest(BaseModel):
@@ -12266,6 +12314,23 @@ class ThreadStatusChangedServerNotification(BaseModel):
         Literal["thread/status/changed"], Field(title="Thread/status/changedNotificationMethod")
     ]
     params: ThreadStatusChangedNotification
+
+
+class ThreadPinsUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/pins/updated"], Field(title="Thread/pins/updatedNotificationMethod")
+    ]
+    params: ThreadPinsUpdatedNotification
 
 
 class ThreadArchivedServerNotification(BaseModel):
@@ -16650,6 +16715,7 @@ class ClientRequest(
         | ThreadSectionDeleteRequest
         | ThreadLoadedListRequest
         | ThreadReadRequest
+        | ThreadPinsReadRequest
         | ThreadTurnsListRequest
         | ThreadItemsListRequest
         | ThreadInjectItemsRequest
@@ -16790,6 +16856,7 @@ class ClientRequest(
         | ThreadSectionDeleteRequest
         | ThreadLoadedListRequest
         | ThreadReadRequest
+        | ThreadPinsReadRequest
         | ThreadTurnsListRequest
         | ThreadItemsListRequest
         | ThreadInjectItemsRequest
@@ -17851,6 +17918,7 @@ class ServerNotification(
         | ThreadStartedServerNotification
         | ThreadStatusChangedServerNotification
         | ThreadReadStateChangedServerNotification
+        | ThreadPinsUpdatedServerNotification
         | ThreadArchivedServerNotification
         | ThreadDeletedServerNotification
         | ThreadUnarchivedServerNotification
@@ -17949,6 +18017,7 @@ class ServerNotification(
         | ThreadStartedServerNotification
         | ThreadStatusChangedServerNotification
         | ThreadReadStateChangedServerNotification
+        | ThreadPinsUpdatedServerNotification
         | ThreadArchivedServerNotification
         | ThreadDeletedServerNotification
         | ThreadUnarchivedServerNotification

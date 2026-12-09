@@ -1,0 +1,285 @@
+use std::iter::once;
+
+use codex_protocol::pins::Pin;
+use crossterm::event::MouseButton;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
+use ratatui::buffer::Buffer;
+use ratatui::buffer::CellWidth;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::widgets::Block;
+use ratatui::widgets::Widget;
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::App;
+use crate::tui::Tui;
+use crate::warpaint::Figure;
+use crate::warpaint::Ground;
+
+impl App {
+    pub(super) fn prepare_pin_corral(&mut self, width: u16) -> u16 {
+        let mut corral = std::mem::take(&mut self.conversation_frame.pins);
+        corral.replace(
+            self.visible_pin_board()
+                .map_or(&[], |board| board.pins.as_slice()),
+        );
+        let width = corral.transcript_width(width);
+        self.conversation_frame.pins = corral;
+        width
+    }
+
+    pub(super) fn handle_pin_overflow(&mut self, tui: &Tui, mouse: MouseEvent) -> bool {
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && mouse.modifiers.is_empty()
+            && self.chat_widget.no_modal_or_popup_active()
+            && let Some((thread, bounds)) = self.conversation_frame.pin_overflow
+            && self.current_displayed_thread_id() == Some(thread)
+            && bounds.contains((mouse.column, mouse.row).into())
+        {
+            self.open_pins_view();
+            tui.frame_requester().schedule_frame();
+            return true;
+        }
+        false
+    }
+}
+
+const MIN_TRANSCRIPT_WIDTH: u16 = 80;
+const MIN_RAIL_WIDTH: u16 = 32;
+const MAX_BOX_WIDTH: u16 = 50;
+const OUTLINE: u16 = 2;
+const OVERFLOW_WIDTH: u16 = 7;
+
+#[derive(Default)]
+pub(super) struct PinCorral {
+    bodies: Vec<String>,
+    // The composer separator can change the transcript's height within a single frame.
+    layouts: [Option<Layout>; 2],
+}
+
+impl PinCorral {
+    pub(super) fn replace(&mut self, pins: &[Pin]) {
+        let bodies = pins.iter().map(|pin| pin.text.as_str());
+        if !self.bodies.iter().map(String::as_str).eq(bodies.clone()) {
+            self.bodies = bodies.map(str::to_owned).collect();
+            self.layouts = Default::default();
+        }
+    }
+
+    fn rail_width(&self, width: u16) -> u16 {
+        if self.bodies.is_empty() || width < MIN_TRANSCRIPT_WIDTH + MIN_RAIL_WIDTH {
+            return 0;
+        }
+        (width / 3)
+            .min(width - MIN_TRANSCRIPT_WIDTH)
+            .min(MAX_BOX_WIDTH)
+    }
+
+    pub(super) fn transcript_width(&self, width: u16) -> u16 {
+        width - self.rail_width(width)
+    }
+
+    pub(super) fn paint(&mut self, area: Rect, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
+        if self.bodies.is_empty() {
+            return (area, None);
+        }
+        let area = area.intersection(buffer.area);
+        let rail_width = self.rail_width(area.width);
+        if area.is_empty() {
+            return (
+                Rect {
+                    width: area.width - rail_width,
+                    ..area
+                },
+                None,
+            );
+        }
+        if let Some(index) = self
+            .layouts
+            .iter()
+            .position(|layout| layout.as_ref().is_some_and(|layout| layout.area == area))
+        {
+            self.layouts.swap(0, index);
+        } else {
+            self.layouts.swap(0, 1);
+            self.layouts[0] = Some(Layout::pack(&self.bodies, area, rail_width));
+        }
+        self.layouts[0]
+            .as_ref()
+            .map_or((area, None), |layout| layout.paint(buffer))
+    }
+}
+
+struct Card {
+    bounds: Rect,
+    rows: Vec<String>,
+}
+
+struct Layout {
+    area: Rect,
+    transcript: Rect,
+    cards: Vec<Card>,
+    overflow: Option<(Rect, String)>,
+}
+
+impl Layout {
+    fn pack(bodies: &[String], area: Rect, rail_width: u16) -> Self {
+        let limits = if rail_width == 0 {
+            Rect::new(area.x, area.y, area.width, area.height / 3)
+        } else {
+            Rect::new(area.right() - rail_width, area.y, rail_width, area.height)
+        };
+        let mut cards = Vec::new();
+        for body in bodies {
+            let width = if rail_width == 0 {
+                natural_width(body)
+                    .saturating_add(OUTLINE)
+                    .min(limits.width)
+            } else {
+                rail_width
+            };
+            let Some(rows) = width
+                .checked_sub(OUTLINE)
+                .and_then(|width| wrap(body, width))
+            else {
+                continue;
+            };
+            let height = u16::try_from(rows.len())
+                .unwrap_or(u16::MAX)
+                .saturating_add(OUTLINE);
+            if let Some(bounds) = first_fit(limits, width, height, &cards, /*gap*/ 1) {
+                cards.push(Card { bounds, rows });
+            }
+        }
+        let overflow = if cards.len() == bodies.len() {
+            None
+        } else if limits.width < OVERFLOW_WIDTH || limits.height == 0 {
+            // There is no room for the whole control, so leave navigation to /pins.
+            cards.clear();
+            None
+        } else {
+            loop {
+                if let Some(bounds) = first_fit(limits, OVERFLOW_WIDTH, 1, &cards, /*gap*/ 1)
+                    .or_else(|| first_fit(limits, OVERFLOW_WIDTH, 1, &cards, /*gap*/ 0))
+                {
+                    break Some((bounds, format!("+{} pins", bodies.len() - cards.len())));
+                }
+                cards.pop();
+            }
+        };
+        let transcript = if rail_width == 0 {
+            let top = cards
+                .iter()
+                .map(|card| card.bounds.bottom())
+                .chain(overflow.iter().map(|(bounds, _)| bounds.bottom()))
+                .max()
+                .unwrap_or(area.y);
+            Rect::new(area.x, top, area.width, area.bottom() - top)
+        } else {
+            Rect {
+                width: area.width - rail_width,
+                ..area
+            }
+        };
+        Self {
+            area,
+            transcript,
+            cards,
+            overflow,
+        }
+    }
+
+    fn paint(&self, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
+        let ink = Style::default()
+            .fg(Figure::Ink.color())
+            .bg(Ground::Dais.color());
+        for Card { bounds, rows } in &self.cards {
+            let frame = Block::bordered().style(ink);
+            let content = frame.inner(*bounds);
+            frame.render(*bounds, buffer);
+            for (y, row) in (content.y..content.bottom()).zip(rows) {
+                buffer.set_stringn(content.x, y, row, usize::from(content.width), ink);
+            }
+            // Ratatui clears the covered cells of a wide grapheme when writing it.
+            buffer.set_style(content, ink);
+        }
+        let overflow = self.overflow.as_ref().map(|(bounds, label)| {
+            buffer.set_stringn(
+                bounds.x,
+                bounds.y,
+                label,
+                usize::from(bounds.width),
+                ink.underlined(),
+            );
+            *bounds
+        });
+        (self.transcript, overflow)
+    }
+}
+
+fn first_fit(limits: Rect, width: u16, height: u16, cards: &[Card], gap: u16) -> Option<Rect> {
+    let xs = once(limits.x).chain(
+        cards
+            .iter()
+            .map(|card| card.bounds.right().saturating_add(gap)),
+    );
+    let ys = once(limits.y).chain(
+        cards
+            .iter()
+            .map(|card| card.bounds.bottom().saturating_add(gap)),
+    );
+    ys.flat_map(|y| xs.clone().map(move |x| Rect::new(x, y, width, height)))
+        .filter(|rect| {
+            rect.width == width
+                && rect.height == height
+                && rect.right() <= limits.right()
+                && rect.bottom() <= limits.bottom()
+                && cards.iter().all(|card| separated(*rect, card.bounds, gap))
+        })
+        .min_by_key(|rect| (rect.y, rect.x))
+}
+
+fn separated(a: Rect, b: Rect, gap: u16) -> bool {
+    a.right().checked_add(gap).is_some_and(|edge| edge <= b.x)
+        || b.right().checked_add(gap).is_some_and(|edge| edge <= a.x)
+        || a.bottom().checked_add(gap).is_some_and(|edge| edge <= b.y)
+        || b.bottom().checked_add(gap).is_some_and(|edge| edge <= a.y)
+}
+
+fn natural_width(text: &str) -> u16 {
+    text.split('\n')
+        .map(|line| {
+            line.graphemes(/*is_extended*/ true)
+                .map(CellWidth::cell_width)
+                .sum()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn wrap(text: &str, width: u16) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        let mut row = String::new();
+        let mut columns = 0;
+        for grapheme in line.graphemes(/*is_extended*/ true) {
+            let span = grapheme.cell_width();
+            if span > width {
+                return None;
+            }
+            if columns + span > width {
+                rows.push(std::mem::take(&mut row));
+                columns = 0;
+            }
+            row.push_str(grapheme);
+            columns += span;
+        }
+        rows.push(row);
+    }
+    Some(rows)
+}
+
+#[cfg(test)]
+#[path = "pin_corral_tests.rs"]
+mod tests;

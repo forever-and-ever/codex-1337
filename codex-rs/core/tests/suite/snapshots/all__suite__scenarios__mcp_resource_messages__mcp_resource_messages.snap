@@ -54,7 +54,7 @@ Settings:
         - mcp__known_resources.cwd (tools.mcp__known_resources__cwd): Return the current working directory of this test server process.
         - mcp__known_resources.echo (tools.mcp__known_resources__echo): Echo back the provided message and include environment data.
         - mcp__known_resources.echo_tool (tools.mcp__known_resources__echo_tool): Echo back the provided message via a tool name that is not a legal JS identifier.
-        <OMITTED 23 LINES; ~712 TOKENS; hash=e97ca9d627d7c2c7>
+        <OMITTED 25 LINES; ~751 TOKENS; hash=7331be99e888d598>
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
         - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]

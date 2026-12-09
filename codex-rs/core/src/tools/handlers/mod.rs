@@ -665,4 +665,5 @@ mod tests {
 }
 
 pub(crate) mod code_mode_fs;
+pub(crate) mod pins;
 pub(crate) mod script_exec;

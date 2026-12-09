@@ -63,6 +63,12 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        if let AppServerEvent::ServerNotification(notification) = &event
+            && let ServerNotification::ThreadPinsUpdated(update) = notification.as_ref()
+        {
+            self.receive_pin_update(app_server_client, update);
+            return;
+        }
         let Some(event) = self.defer_rewind_server_event(event) else {
             return;
         };
@@ -72,6 +78,7 @@ impl App {
                     skipped,
                     "app-server event consumer lagged; dropping ignored events"
                 );
+                self.refresh_pin_snapshot(app_server_client);
                 self.chat_widget.finish_mcp_startup_after_lag();
                 if let Some(task) = self.agents_overview.refresh_task.take() {
                     task.abort();
