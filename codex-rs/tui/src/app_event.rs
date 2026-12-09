@@ -319,7 +319,6 @@ pub(crate) enum AppEvent {
         identity: crate::security_setup::Identity,
         notice: crate::security_setup::Notice,
     },
-    OpenDaemonMenu,
 
     ReloadUi,
     ReviewMisalignment(Arc<crate::chatwidget::MisalignmentReview>),

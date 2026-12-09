@@ -632,7 +632,7 @@ async fn provider_error_preserves_draft_and_survives_thread_navigation() {
             }
             restored.remote_connection =
                 crate::status::remote_connection::remote_connection_status_value(
-                    &target, /*server_version*/ None,
+                    &target, /*server_version*/ None, None,
                 );
             let rendered = crate::chatwidget::tests::render_bottom_popup(&restored, width);
             snapshots.push(format!(

@@ -19,6 +19,10 @@ platformFamily: string,
  */
 platformOs: string,
 /**
+ * Installed bundle revision of the running app-server executable, when available.
+ */
+serverBuildRevision?: number,
+/**
  * Native thread coordination support, not permission to invoke a tool.
  * Omitted by older servers.
  */

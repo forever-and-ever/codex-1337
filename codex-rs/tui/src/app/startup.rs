@@ -461,6 +461,7 @@ impl App {
             crate::status::remote_connection::remote_connection_status_value(
                 &app_server_target,
                 app_server.server_version(),
+                app_server.server_build_revision(),
             );
         if let Some(connection) = &mut remote_connection {
             connection.is_managed_daemon = connection.is_local_daemon && managed_daemon;

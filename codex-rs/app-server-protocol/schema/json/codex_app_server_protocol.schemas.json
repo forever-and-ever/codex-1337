@@ -4401,6 +4401,15 @@
           "description": "Operating system for the running app-server target, for example `\"macos\"`, `\"linux\"`, or `\"windows\"`.",
           "type": "string"
         },
+        "serverBuildRevision": {
+          "description": "Installed bundle revision of the running app-server executable, when available.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "threadCoordination": {
           "description": "Native thread coordination support, not permission to invoke a tool. Omitted by older servers.",
           "type": [

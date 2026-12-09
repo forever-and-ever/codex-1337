@@ -52,7 +52,7 @@ impl App {
             .server_version_notice = server_version.and_then(|server| {
             let guidance = if matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
             {
-                " · /daemon"
+                " · /status"
             } else {
                 ""
             };

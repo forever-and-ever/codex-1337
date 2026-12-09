@@ -610,6 +610,7 @@ async fn externally_archived_thread_keeps_advertised_agents_navigation() -> Resu
         crate::status::remote_connection::remote_connection_status_value(
             &app.app_server_target,
             /*server_version*/ None,
+            None,
         );
     let id = ThreadId::new();
     app.active_thread_id = Some(id);

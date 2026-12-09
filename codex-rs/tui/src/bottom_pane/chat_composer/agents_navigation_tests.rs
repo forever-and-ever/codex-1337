@@ -13,7 +13,7 @@ fn parent_owned_thread_allows_local_commands() {
         ("/side", SlashCommand::Side),
         ("/btw", SlashCommand::Btw),
         ("/diff ", SlashCommand::Diff),
-        ("/daemon", SlashCommand::Daemon),
+        ("/status", SlashCommand::Status),
         ("/warnings", SlashCommand::Warnings),
         ("/fork", SlashCommand::Fork),
     ] {

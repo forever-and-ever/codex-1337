@@ -57,6 +57,7 @@ async fn diff_profile_requires_a_matching_local_daemon_workspace() {
     chat.remote_connection = Some(crate::status::remote_connection::RemoteConnectionStatus {
         address: "local".into(),
         version: None,
+        build_revision: None,
         is_local_daemon: true,
         is_managed_daemon: false,
     });

@@ -1559,6 +1559,7 @@ async fn remote_overview_startup_hides_disabled_older_server_notice() -> Result<
         crate::status::remote_connection::remote_connection_status_value(
             &app.app_server_target,
             session.server_version(),
+            session.server_build_revision(),
         );
     assert_eq!(
         app.chat_widget

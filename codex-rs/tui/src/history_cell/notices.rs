@@ -124,7 +124,7 @@ pub(crate) fn new_server_version_warning(
     let mut lines = vec![Line::from(notice.message.set_style(style))];
     if notice.show_local_service_status {
         lines.push(Line::from(
-            "Use /daemon to check the local shared service.".fg(accent_color()),
+            "Use /status to check the local shared service.".fg(accent_color()),
         ));
     }
     WarningHistoryCell {

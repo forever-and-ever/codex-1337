@@ -38,6 +38,7 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
         codex_home: codex_home.path().try_into()?,
         platform_family: std::env::consts::FAMILY.into(),
         platform_os: std::env::consts::OS.into(),
+        server_build_revision: None,
         thread_coordination: None,
     })?;
     let socket = codex_app_server_client::app_server_control_socket_path(codex_home.path())?;

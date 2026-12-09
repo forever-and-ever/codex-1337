@@ -179,6 +179,7 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
             crate::status::remote_connection::remote_connection_status_value(
                 &app.app_server_target,
                 Some("1.0.0"),
+                None,
             );
         let mut tui = crate::tui::test_support::make_test_tui()?;
         if pending_profile {
@@ -364,7 +365,8 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
             app.chat_widget.remote_connection,
             crate::status::remote_connection::remote_connection_status_value(
                 &app.app_server_target,
-                Some("2.0.0")
+                Some("2.0.0"),
+                None
             )
         );
         assert!(old_sender.app_event_tx.is_closed());

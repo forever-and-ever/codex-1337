@@ -175,6 +175,7 @@ async fn status_surface_preview_lines_hardcoded_only_snapshot() {
     chat.remote_connection = Some(RemoteConnectionStatus {
         address: "unix:///test/codex.sock".into(),
         version: Some("v0.157.0".into()),
+        build_revision: None,
         is_local_daemon: true,
         is_managed_daemon: false,
     });
@@ -564,6 +565,7 @@ async fn missing_project_root_uses_different_status_and_title_preview_sources() 
     chat.remote_connection = Some(RemoteConnectionStatus {
         address: "wss://server.example".into(),
         version: None,
+        build_revision: None,
         is_local_daemon: false,
         is_managed_daemon: false,
     });

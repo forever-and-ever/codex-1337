@@ -1571,6 +1571,7 @@ async fn status_snapshot_uses_default_reasoning_when_config_empty() {
             address: "unix:///tmp/codex-home/app-server-control/app-server-control.sock"
                 .to_string(),
             version: Some("v0.133.0".to_string()),
+            build_revision: is_local_daemon.then_some(211),
             is_local_daemon,
             is_managed_daemon: is_local_daemon,
         });
@@ -1582,6 +1583,7 @@ async fn status_snapshot_uses_default_reasoning_when_config_empty() {
                 endpoint: crate::resolve_remote_addr("ws://devbox.example.com:4500").unwrap(),
             },
             /*server_version*/ None,
+            None,
         ),
         "status_snapshot_remote_server_without_version",
     )]) {

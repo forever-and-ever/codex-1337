@@ -85,6 +85,10 @@ pub struct InitializeResponse {
     /// Operating system for the running app-server target, for example
     /// `"macos"`, `"linux"`, or `"windows"`.
     pub platform_os: String,
+    /// Installed bundle revision of the running app-server executable, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub server_build_revision: Option<u64>,
     /// Native thread coordination support, not permission to invoke a tool.
     /// Omitted by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

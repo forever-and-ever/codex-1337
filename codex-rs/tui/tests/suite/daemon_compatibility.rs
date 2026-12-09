@@ -41,6 +41,7 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
             codex_home: home.path().try_into()?,
             platform_family: std::env::consts::FAMILY.into(),
             platform_os: std::env::consts::OS.into(),
+            server_build_revision: None,
             thread_coordination: None,
         };
         let server = tokio::spawn(async move {

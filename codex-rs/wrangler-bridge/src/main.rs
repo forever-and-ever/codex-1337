@@ -133,6 +133,7 @@ impl Rpc {
                 codex_home: home,
                 platform_family: String::new(),
                 platform_os: String::new(),
+                server_build_revision: None,
                 thread_coordination: None,
             },
         };

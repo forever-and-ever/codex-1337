@@ -173,6 +173,7 @@ enum RemoteClientCommand {
 struct RemoteServerMetadata {
     thread_coordination: bool,
     server_version: Option<String>,
+    server_build_revision: Option<u64>,
     codex_home: Option<String>,
     platform_family: Option<String>,
     platform_os: Option<String>,
@@ -257,6 +258,10 @@ impl RemoteAppServerClient {
                 Self::connect_ssh(channel_capacity, alias, initialize_params).await
             }
         }
+    }
+
+    pub fn server_build_revision(&self) -> Option<u64> {
+        self.metadata.server_build_revision
     }
 
     pub fn server_version(&self) -> Option<&str> {
@@ -958,6 +963,7 @@ where
                     })?;
                     match message {
                         JSONRPCMessage::Response(response) if response.id == initialize_request_id => {
+                            metadata.server_build_revision = response.result.get("serverBuildRevision").and_then(serde_json::Value::as_u64);
                             metadata.server_version = response
                                 .result
                                 .get("serverVersion")

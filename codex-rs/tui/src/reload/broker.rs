@@ -361,6 +361,7 @@ async fn run(
                                 result: serde_json::json!({
                                     "userAgent": "codex-ui-host",
                                     "serverVersion": client.server_version(),
+                                    "serverBuildRevision": client.server_build_revision(),
                                     "codexHome": client.codex_home(),
                                     "platformFamily": client.platform_family(),
                                     "platformOs": client.platform_os(),

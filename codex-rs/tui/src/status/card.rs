@@ -883,15 +883,21 @@ impl StatusReport {
 
         let mut server = Vec::new();
         if let Some(remote_connection) = self.remote_connection.as_ref() {
-            let value = if remote_connection.is_local_daemon {
-                Line::from("Local background server")
+            let address = if remote_connection.is_local_daemon {
+                "Local background server"
             } else {
-                let mut spans = vec![remote_connection.address.clone().into()];
-                if let Some(version) = &remote_connection.version {
-                    spans.push(format!(" ({version})").dim());
-                }
-                Line::from(spans)
+                &remote_connection.address
             };
+            let identity = match (
+                remote_connection.version.as_deref(),
+                remote_connection.build_revision,
+            ) {
+                (Some(version), Some(revision)) => format!(" ({version}, tui-{revision})"),
+                (Some(version), None) => format!(" ({version}, build not reported)"),
+                (None, Some(revision)) => format!(" (tui-{revision})"),
+                (None, None) => " (version not reported)".to_string(),
+            };
+            let value = Line::from(vec![address.to_owned().into(), identity.dim()]);
             server.push(formatter.wrapped_row("Server", value, value_width));
             if !tabbed {
                 server.push(ReportRow::spacer());

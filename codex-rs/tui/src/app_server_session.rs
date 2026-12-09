@@ -677,6 +677,13 @@ impl AppServerSession {
             .and_then(|client| client.codex_home(local_codex_home))
     }
 
+    pub(crate) fn server_build_revision(&self) -> Option<u64> {
+        let Some(AppServerClient::Remote(client)) = &self.connection_owner else {
+            return None;
+        };
+        client.server_build_revision()
+    }
+
     pub(crate) fn server_version(&self) -> Option<&str> {
         let Some(AppServerClient::Remote(client)) = &self.connection_owner else {
             return None;

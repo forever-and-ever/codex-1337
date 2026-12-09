@@ -45,7 +45,7 @@ impl Renderable for WarningsView {
         Line::from(title.bold()).render(header, buf);
         let details = entry.map_or("No warnings", |entry| entry.details.as_str());
         let restart_hint = (self.daemon_restart_hint_at == Some(self.current)).then_some(
-            "\nThese warnings may reflect settings from when the background server started. If you’ve already fixed them, use /daemon to restart it.",
+            "\nSettings changed since the background server started take effect after its next restart.",
         );
         if body.width > 0
             && body.height > 0

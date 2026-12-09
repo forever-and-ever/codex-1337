@@ -1509,6 +1509,7 @@ async fn startup_config_warning_is_not_repeated_by_thread() {
                 Some(crate::status::remote_connection::RemoteConnectionStatus {
                     address: "local".into(),
                     version: Some("v0.153.0".into()),
+                    build_revision: None,
                     is_local_daemon: true,
                     is_managed_daemon: managed_daemon,
                 });
@@ -1546,7 +1547,7 @@ async fn startup_config_warning_is_not_repeated_by_thread() {
         let first = super::helpers::render_bottom_popup(&chat, /*width*/ 80);
         if local_daemon && !managed_daemon {
             assert!(
-                !first.contains("/daemon"),
+                !first.contains("next restart"),
                 "unmanaged servers cannot be restarted"
             );
         } else {
@@ -1556,7 +1557,7 @@ async fn startup_config_warning_is_not_repeated_by_thread() {
         let second = super::helpers::render_bottom_popup(&chat, /*width*/ 80);
         assert!(second.contains("Second config warning"));
         assert!(
-            !second.contains("/daemon"),
+            !second.contains("next restart"),
             "one restart hint per warning panel"
         );
         chat.handle_key_event(KeyCode::Esc.into());

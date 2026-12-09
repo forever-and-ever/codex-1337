@@ -66,7 +66,6 @@ pub enum SlashCommand {
     Comms,
     #[strum(serialize = "contextrole")]
     ContextRole,
-    Daemon,
     Reload,
     Warnings,
     Cd,
@@ -132,7 +131,6 @@ impl SlashCommand {
             SlashCommand::Mention => "mention a file",
             SlashCommand::Skills => "use skills to improve how Codex performs specific tasks",
             SlashCommand::Hooks => "view and manage lifecycle hooks",
-            SlashCommand::Daemon => "Manage the local background server.",
             SlashCommand::Reload => "reload the UI without interrupting your agents",
             SlashCommand::Warnings => "view retained warnings and diagnostic details",
             SlashCommand::Comms => "show or change cross-context message access",
@@ -242,7 +240,6 @@ impl SlashCommand {
                 | SlashCommand::Mention
                 | SlashCommand::Status
                 | SlashCommand::Context
-                | SlashCommand::Daemon
                 | SlashCommand::Reload
                 | SlashCommand::Warnings
                 | SlashCommand::Pwd
@@ -345,7 +342,6 @@ impl SlashCommand {
             | SlashCommand::Warm
             | SlashCommand::Slow
             | SlashCommand::Alarms
-            | SlashCommand::Daemon
             | SlashCommand::Reload
             | SlashCommand::Warnings
             | SlashCommand::Pwd

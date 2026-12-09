@@ -22,8 +22,8 @@ local daemon: true
   Codex is ignoring 1 unrecognized configuration setting. Check for typos or
   deprecated settings.
 
-  These warnings may reflect settings from when the background server started.
-  If you’ve already fixed them, use /daemon to restart it.
+  Settings changed since the background server started take effect after its
+  next restart.
 
 
 

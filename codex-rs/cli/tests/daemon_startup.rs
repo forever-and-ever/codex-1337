@@ -274,9 +274,9 @@ async fn daemon_startup(command: &str) -> Result<()> {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
             steps.push_back(("Chooseaworkingdirectory", b"\r"));
-            steps.push_back(("GPT-5.6-Terra", b"/daemon\r"));
+            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
             // The fork reports the systemd-managed service, never replaces it from the TUI.
-            "Localsharedservice:"
+            "Server:Localbackgroundserver"
         } else if command == "agents-untrusted" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
@@ -457,7 +457,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
                             };
                             restarted_thread = Some(thread_id);
                             existing_daemon = Some(fs::read(&pid_file)?);
-                            // The fork's /daemon menu is status-only. Exercise the supported
+                            // The status panel is read-only. Exercise the supported
                             // explicit CLI control against this fixture's hermetic daemon.
                             waiting_on = "explicit_cli_restart";
                             let restarted = tokio::process::Command::new(&codex)
@@ -545,7 +545,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
                             }
                         }
                     } else if command == "agents" {
-                        ensure!(text.contains("Close"));
+                        ensure!(text.contains("Overview"));
                         ensure!(!text.contains("Restartbackgroundserver"));
                     } else if command == "start" {
                         ensure!(text.contains("Server:Localbackgroundserver"));

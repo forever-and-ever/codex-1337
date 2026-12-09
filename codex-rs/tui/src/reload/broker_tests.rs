@@ -64,6 +64,9 @@ async fn worker_replacement_preserves_both_broker_routes() -> anyhow::Result<()>
         };
         assert!(matches!(*event, ServerNotification::AccountUpdated(update)
             if update.auth_mode == Some(codex_app_server_protocol::AuthMode::Chatgpt) && update.reason.is_none()));
+        assert_eq!(replacement.server_version(), Some("1.2.3"));
+        assert_eq!(replacement.server_build_revision(), Some(42));
+        assert_eq!(laptop.server_build_revision(), None);
         assert_eq!(read(&replacement).await?, json!("home"));
         assert_eq!(read(&laptop).await?, json!("laptop"));
         shutdown.cancel();
@@ -104,7 +107,10 @@ fn upstream(
             };
             let initializing = request.method == "initialize";
             let result = match request.method.as_str() {
-                "initialize" => json!({"userAgent": backend}),
+                "initialize" if backend == "home" => {
+                    json!({"userAgent": "server/1.2.3", "serverBuildRevision": 42})
+                }
+                "initialize" => json!({"userAgent": "server/1.2.3"}),
                 "thread/read" => json!(backend),
                 _ => anyhow::bail!("unexpected request {}", request.method),
             };

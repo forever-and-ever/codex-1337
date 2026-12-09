@@ -217,6 +217,8 @@ impl InitializeRequestProcessor {
             codex_home,
             platform_family: std::env::consts::FAMILY.to_string(),
             platform_os: std::env::consts::OS.to_string(),
+            server_build_revision: codex_install_context::Distribution::running()
+                .and_then(codex_install_context::Distribution::tui_revision),
             thread_coordination: Some(true),
         };
 

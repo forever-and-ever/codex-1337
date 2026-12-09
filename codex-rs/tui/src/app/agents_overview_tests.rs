@@ -2843,6 +2843,7 @@ async fn command_center_attach_conflict_opens_read_only_and_retries() -> Result<
         crate::status::remote_connection::remote_connection_status_value(
             &app.app_server_target,
             /*server_version*/ None,
+            None,
         );
     app.agents_overview
         .threads

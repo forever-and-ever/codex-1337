@@ -69,8 +69,7 @@ impl App {
         if self.reconnect.offline
             && !matches!(
                 &event,
-                AppEvent::OpenDaemonMenu
-                    | AppEvent::RefreshClaudeQuota { .. }
+                AppEvent::RefreshClaudeQuota { .. }
                     | AppEvent::ClaudeQuotaLoaded { .. }
                     | AppEvent::JiraFinished { .. }
                     | AppEvent::Pins(_)
@@ -281,7 +280,6 @@ impl App {
             AppEvent::LocalShellRequest(_) | AppEvent::LocalShellUpdate(_) => {
                 unreachable!("Local-shell events are consumed before agent routing")
             }
-            AppEvent::OpenDaemonMenu => self.open_daemon_menu(),
             AppEvent::ReloadUi => self.reload_requested = true,
             AppEvent::UserVerificationApproved { thread_id, server_name, request_id } => {
                 Box::pin(self.start_user_verification(app_server, thread_id, server_name, request_id)).await?;

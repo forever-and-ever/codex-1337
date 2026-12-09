@@ -11,6 +11,7 @@ use url::Url;
 pub(crate) struct RemoteConnectionStatus {
     pub(crate) address: String,
     pub(crate) version: Option<String>,
+    pub(crate) build_revision: Option<u64>,
     pub(crate) is_local_daemon: bool,
     pub(crate) is_managed_daemon: bool,
 }
@@ -24,6 +25,7 @@ pub(crate) struct ServerVersionNotice {
 pub(crate) fn remote_connection_status_value(
     app_server_target: &AppServerTarget,
     server_version: Option<&str>,
+    build_revision: Option<u64>,
 ) -> Option<RemoteConnectionStatus> {
     let address = match app_server_target {
         AppServerTarget::Embedded => return None,
@@ -45,6 +47,7 @@ pub(crate) fn remote_connection_status_value(
     Some(RemoteConnectionStatus {
         address,
         version,
+        build_revision,
         is_local_daemon: matches!(app_server_target, AppServerTarget::LocalDaemon { .. }),
         is_managed_daemon: false,
     })
@@ -183,7 +186,7 @@ mod tests {
     #[test]
     fn remote_connection_status_value_formats_display_value() -> color_eyre::Result<()> {
         assert_eq!(
-            remote_connection_status_value(&AppServerTarget::Embedded, Some("1.2.3")),
+            remote_connection_status_value(&AppServerTarget::Embedded, Some("1.2.3"), None),
             None
         );
 
@@ -194,10 +197,11 @@ mod tests {
             },
         };
         assert_eq!(
-            remote_connection_status_value(&websocket_target, Some("1.2.3")),
+            remote_connection_status_value(&websocket_target, Some("1.2.3"), None),
             Some(RemoteConnectionStatus {
                 address: "ws://127.0.0.1:4500/".to_string(),
                 version: Some("v1.2.3".to_string()),
+                build_revision: None,
                 is_local_daemon: false,
                 is_managed_daemon: false,
             })
@@ -211,10 +215,11 @@ mod tests {
             },
         };
         assert_eq!(
-            remote_connection_status_value(&daemon_target, /*server_version*/ None),
+            remote_connection_status_value(&daemon_target, /*server_version*/ None, None),
             Some(RemoteConnectionStatus {
                 address: format!("unix://{}", socket_path.display()),
                 version: None,
+                build_revision: None,
                 is_local_daemon: true,
                 is_managed_daemon: false,
             })
@@ -225,10 +230,11 @@ mod tests {
             },
         };
         assert_eq!(
-            remote_connection_status_value(&remote_socket_target, Some("1.2.3")),
+            remote_connection_status_value(&remote_socket_target, Some("1.2.3"), None),
             Some(RemoteConnectionStatus {
                 address: format!("unix://{}", socket_path.display()),
                 version: Some("v1.2.3".to_string()),
+                build_revision: None,
                 is_local_daemon: false,
                 is_managed_daemon: false,
             })

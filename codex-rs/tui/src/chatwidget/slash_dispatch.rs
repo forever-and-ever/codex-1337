@@ -674,7 +674,6 @@ impl ChatWidget {
             SlashCommand::Hooks => {
                 self.add_hooks_output();
             }
-            SlashCommand::Daemon => self.app_event_tx.send(AppEvent::OpenDaemonMenu),
             SlashCommand::Reload => self.app_event_tx.send(AppEvent::ReloadUi),
             SlashCommand::Warnings => self.app_event_tx.send(AppEvent::OpenWarnings),
             SlashCommand::Status => {
@@ -1387,7 +1386,6 @@ impl ChatWidget {
             | SlashCommand::Context
             | SlashCommand::Comms
             | SlashCommand::ContextRole
-            | SlashCommand::Daemon
             | SlashCommand::Reload
             | SlashCommand::Jira
             | SlashCommand::Pwd

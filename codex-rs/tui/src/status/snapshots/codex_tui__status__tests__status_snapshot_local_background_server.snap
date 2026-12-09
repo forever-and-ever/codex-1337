@@ -7,7 +7,7 @@ expression: sanitized
   Visit https://chatgpt.com/settings/usage for up-to-date
   information on rate limits and credits
 
-  Server:          Local background server
+  Server:          Local background server (v0.133.0, tui-211)
 
   Model:           gpt-5.1-codex-max (reasoning medium)
   Directory:       [[workspace]]
