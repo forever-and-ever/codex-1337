@@ -417,11 +417,10 @@ impl App {
         reason = "The selected queued lane remains owned until it is removed for dispatch."
     )]
     pub(in crate::app) fn drive_server_operations(&mut self, server: &AppServerSession) {
-        let barrier = self
-            .server_operations
-            .lanes
-            .get(&OperationLane::Connection)
-            .map(|lane| lane.active.order);
+        let precedes_barrier = |id, order| {
+            self.connection_barrier_for(Some(id))
+                .is_none_or(|barrier| order < barrier)
+        };
         let ready: Vec<_> =
             self.server_operations
                 .lanes
@@ -437,10 +436,10 @@ impl App {
                                 if matches!(&**operation, ServerOperation::Control(ControlOperation::RealtimeStop { .. })))
                                 || !self.server_operations.realtime_start_precedes(*thread_id, lane.active.order)
                         }
-                        OperationLane::Thread(thread_id) => barrier.is_none_or(|order| lane.active.order < order)
+                        OperationLane::Thread(thread_id) => precedes_barrier(*thread_id, lane.active.order)
                             && !self.server_operations.navigation.precedes_thread(*thread_id, lane.active.order, self.server_operations.epoch),
                         OperationLane::Realtime(thread_id) => {
-                            barrier.is_none_or(|order| lane.active.order < order)
+                            precedes_barrier(*thread_id, lane.active.order)
                                 && !self.server_operations.navigation.precedes_thread(*thread_id, lane.active.order, self.server_operations.epoch)
                                 && !self.server_operations.realtime_stop_precedes(*thread_id, lane.active.order)
                         }

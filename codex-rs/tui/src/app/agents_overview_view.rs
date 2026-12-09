@@ -138,7 +138,7 @@ pub(super) struct AgentsOverviewViewState {
     scroll: usize,
     page_height: usize,
     status_filter: usize,
-    hide_unloaded: bool,
+    pub(super) show_unloaded: bool,
     help: Option<GuideViewport>,
     pub(super) input: TextArea,
     pub(super) vim_enabled: bool,
@@ -201,7 +201,7 @@ impl AgentsOverviewViewState {
 
     fn includes_row(&self, row: &AgentsOverviewRow) -> bool {
         (self.browsing_history()
-            || !self.hide_unloaded
+            || self.show_unloaded
             || row.group != AgentsOverviewGroup::Unloaded)
             && (row.search_id.is_none()
                 || row.search_id == self.history.as_ref().map(|search| search.id)

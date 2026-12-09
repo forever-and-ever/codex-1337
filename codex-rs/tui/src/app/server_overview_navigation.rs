@@ -217,7 +217,7 @@ impl App {
                         self.pending_app_server_requests.buffered_request(request)
                     })
                     .collect();
-                if !requests.is_empty() {
+                if !requests.is_empty() || self.removal_owns_subscription(*thread_id) {
                     self.agents_overview
                         .dispatched_requests
                         .entry(*thread_id)

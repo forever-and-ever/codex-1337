@@ -445,11 +445,6 @@ impl App {
     }
 
     pub(super) fn drive_navigation_operation(&mut self, server: &AppServerSession) {
-        let barrier = self
-            .server_operations
-            .lanes
-            .get(&OperationLane::Connection)
-            .map(|lane| lane.active.order);
         let Some(mut operation) = self.server_operations.navigation.current.take() else {
             return;
         };
@@ -465,7 +460,9 @@ impl App {
             || self.server_operations.lanes.iter().any(|(lane, earlier)| earlier.active.order < operation.order && matches!(lane, OperationLane::Thread(id) | OperationLane::Realtime(id) if *id == thread_id))
         });
         if !matches!(operation.state, LaneState::Queued)
-            || barrier.is_some_and(|order| order < operation.order)
+            || self
+                .connection_barrier_for(thread_target)
+                .is_some_and(|order| order < operation.order)
             || thread_blocked
         {
             self.server_operations.navigation.current = Some(operation);

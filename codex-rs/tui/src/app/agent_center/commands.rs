@@ -315,7 +315,9 @@ impl AgentsOverviewView {
             || row.stop == StopAvailability::Pending
             || (owned
                 && (!online
-                    || state.removal.and_then(OverviewRemoval::target) == Some(row.key.thread_id)))
+                    || state
+                        .removal
+                        .is_some_and(|removal| !removal.permits(&row.thread))))
         {
             TaskAccess::Unavailable
         } else if owned {
@@ -430,8 +432,8 @@ impl AgentsOverviewView {
                     Previous => "Previous status filter",
                 },
             ),
-            ToggleUnloaded if state.hide_unloaded => ("show unloaded", "Show unloaded tasks"),
-            ToggleUnloaded => ("hide unloaded", "Hide unloaded tasks"),
+            ToggleUnloaded if state.show_unloaded => ("hide unloaded", "Hide unloaded tasks"),
+            ToggleUnloaded => ("show unloaded", "Show unloaded tasks"),
             Erase => ("erase", "Erase character"),
             Search if mode == Mode::Search => ("exit search", "Exit search"),
             Search => ("search", "Search"),

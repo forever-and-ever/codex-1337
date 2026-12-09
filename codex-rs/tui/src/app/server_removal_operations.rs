@@ -1,4 +1,4 @@
-//! Destructive task actions retain the connection barrier through reconciliation and presentation.
+//! Task removal orders attachment changes but permits unrelated task switches during the server mutation.
 
 use super::App;
 use super::AppEvent;
@@ -109,6 +109,17 @@ impl OverviewRemoval {
         matches!(self, Self::Connection(_))
     }
 
+    /// Only independently owned task roots may be opened during a removal. An attached
+    /// sidebar or a spawned child can disappear with its owner.
+    pub(in crate::app) fn permits(self, thread: &api::Thread) -> bool {
+        self.target()
+            .is_some_and(|root| root.to_string() != thread.id)
+            && thread.session_id == thread.id
+            && thread.parent_thread_id.is_none()
+            && thread.attached_to_thread_id.is_none()
+            && !matches!(thread.source, SessionSource::SubAgent(_))
+    }
+
     pub(in crate::app) fn target(self) -> Option<ThreadId> {
         match self {
             Self::Connection(_) => None,
@@ -148,7 +159,7 @@ impl super::ServerOperations {
                                 && removal.is_background_mutation()
                             {
                                 OverviewRemoval::Unconfirmed(request.thread_id)
-                            } else if removal.is_background_mutation() {
+                            } else if matches!(request.source, RemovalSource::Overview) {
                                 OverviewRemoval::Task(request.thread_id, action)
                             } else {
                                 OverviewRemoval::Connection(action)
@@ -193,6 +204,18 @@ fn detach_certainty(receipt: &detach::DetachReceipt) -> DetachCertainty {
         }
     }
     certainty
+}
+
+fn overview_mutation(lane: &SubmissionLane) -> Option<&RemovalTarget> {
+    let SubmissionRequest::Operation(operation) = &lane.active.request else {
+        return None;
+    };
+    let ServerOperation::Connection(ConnectionMutation::Removal(RemovalOperation::Mutate(target))) =
+        &**operation
+    else {
+        return None;
+    };
+    matches!(target.request.source, RemovalSource::Overview).then_some(target)
 }
 
 impl RemovalOperation {
@@ -341,6 +364,29 @@ pub(super) async fn send(
 }
 
 impl App {
+    /// Only the server mutation may overlap unrelated work: inspection and frontend
+    /// attachment changes stay ordered. A second connection operation still fences its successors.
+    pub(super) fn connection_barrier_for(&self, thread: Option<ThreadId>) -> Option<u64> {
+        let lane = self
+            .server_operations
+            .lanes
+            .get(&OperationLane::Connection)?;
+        if let Some(target) = overview_mutation(lane)
+            && let Some(id) = thread
+            && let Some(row) = self
+                .agents_overview
+                .threads
+                .get(&id)
+                .and_then(Option::as_ref)
+                .or_else(|| self.agents_overview.search_matches.get(&id))
+            && OverviewRemoval::Task(target.request.thread_id, target.request.mutation.action())
+                .permits(row)
+        {
+            return lane.waiting.front().map(|next| next.order);
+        }
+        Some(lane.active.order)
+    }
+
     pub(in crate::app) fn enqueue_current_thread_removal(
         &mut self,
         server: &AppServerSession,
@@ -411,6 +457,23 @@ impl App {
         );
     }
 
+    /// Navigation parks this subscription instead of issuing an unsubscribe behind the
+    /// slow delete on the same server queue. Success removes it; refusal leaves it
+    /// available through the usual retained-task routing.
+    pub(in crate::app) fn removal_owns_subscription(&self, id: ThreadId) -> bool {
+        [OperationLane::BackgroundRemoval, OperationLane::Connection]
+            .into_iter()
+            .any(|key| {
+                self.server_operations
+                    .lanes
+                    .get(&key)
+                    .and_then(overview_mutation)
+                    .is_some_and(|target| {
+                        target.request.thread_id == id || target.primary == Some(id)
+                    })
+            })
+    }
+
     /// A matching server notification can settle a lost background reply, never replay it.
     pub(in crate::app) fn observe_removed_task(
         &mut self,
@@ -472,6 +535,7 @@ impl App {
             ConnectionMutation::Removal(operation),
         )));
         self.start_submission(server, lane.active, lane.waiting);
+        self.drive_server_operations(server);
         self.refresh_submission_preview();
     }
 
@@ -490,7 +554,23 @@ impl App {
     fn present_removal_failure(&mut self, target: &RemovalTarget, error: &impl std::fmt::Display) {
         match target.request.source {
             RemovalSource::Overview => {
-                self.show_thread_removal_failure(target.request.mutation.action(), error);
+                if self.server_operations.navigation.generation() == target.request.generation
+                    && self
+                        .chat_widget
+                        .selected_index_for_present_view(crate::app::AGENTS_OVERVIEW_VIEW_ID)
+                        .is_some()
+                {
+                    self.show_thread_removal_failure(target.request.mutation.action(), error);
+                } else {
+                    self.chat_widget.add_error_message(format!(
+                        "{} {} failed: {error}",
+                        match target.request.mutation {
+                            RemovalMutation::Delete(_) => "Deleting task",
+                            RemovalMutation::Archive => "Archiving task",
+                        },
+                        target.request.thread_id
+                    ));
+                }
             }
             RemovalSource::Current => {
                 let verb = match target.request.mutation.action() {

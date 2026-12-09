@@ -262,8 +262,8 @@ browser. Agents opens live work. With Project grouping, work that needs input
 comes first, followed by this directory and then other directories. Directory
 identity includes the host. A saved grouping still wins. The directory's older
 conversations have their own page; they need not appear among global recents.
-Press **u** in Agents to hide or show unloaded tasks. Stopped tasks stay visible,
-and the filter does not affect Resume or Fork history.
+Agents hides unloaded tasks by default. Press **u** to show them or hide them
+again. Stopped tasks stay visible. Resume and Fork history are not filtered.
 
 Bare resume starts in history, scoped to the current directory when known.
 `--all` widens that scope. Bare fork selects a source without continuing it.

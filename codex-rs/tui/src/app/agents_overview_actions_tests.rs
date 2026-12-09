@@ -757,6 +757,7 @@ async fn rejected_delete_preserves_a_live_attachment_and_draft() -> Result<()> {
     let draft = app.chat_widget.capture_thread_input_state();
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.pause_events();
+    app.open_agents_overview(&app_server);
     // Ephemeral tasks provide a deterministic rejection before server teardown.
     Box::pin(app.run_agents_overview_action(
         &mut tui,
@@ -773,6 +774,92 @@ async fn rejected_delete_preserves_a_live_attachment_and_draft() -> Result<()> {
     assert_eq!(app.chat_widget.capture_thread_input_state(), draft);
     assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Could not delete task"));
     app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn switch_away_from_the_task_being_deleted_before_its_reply() -> Result<()> {
+    let (mut app, mut rx, _ops) = crate::app::tests::make_test_app_with_channels().await;
+    trust_fixture_folders(&mut app);
+    std::fs::write(
+        app.local_settings.user_config_path.as_path(),
+        "[tui]\nresume_cwd = 'session'\n",
+    )?;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let other = ThreadId::from_string(
+        &app_test_support::create_fake_rollout(
+            &app.config.codex_home,
+            "2025-01-05T13-00-00",
+            "2025-01-05T13:00:00Z",
+            "Other task",
+            Some(&app.config.model_provider_id),
+            None,
+        )
+        .expect("materialize destination"),
+    )?;
+    app.config.ephemeral = true;
+    let started = server.start_thread(&app.config).await?;
+    let deleting = started.session.thread_id;
+    app.enqueue_primary_thread_session(started.session, started.turns)
+        .await?;
+    let threads = [deleting, other].map(|id| overview_thread(id, None, "Task", ThreadStatus::Idle));
+    for (id, thread) in [deleting, other].into_iter().zip(threads.clone()) {
+        app.agents_overview.threads.insert(id, Some(thread));
+    }
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.pause_events();
+    app.open_agents_overview(&server);
+    app.run_agents_overview_action(
+        &mut tui,
+        &mut server,
+        deleting,
+        AgentsOverviewAction::Delete,
+    )
+    .await?;
+
+    // Enter immediately, before even the relationship inspection has completed.
+    let mut view = app.agents_overview_view(Vec::from(threads), Some(other));
+    view.handle_key_event(KeyCode::Enter.into());
+    let select = std::iter::from_fn(|| rx.try_recv().ok()).find(|event|
+        matches!(event, AppEvent::SelectAgentsOverviewThread { thread_id } if *thread_id == other)
+    ).expect("unrelated row accepts Enter while deletion is pending");
+    Box::pin(app.handle_event(&mut tui, &mut server, select)).await?;
+    let inspect = app
+        .server_operations
+        .control_rx
+        .recv()
+        .await
+        .expect("inspection receipt");
+    let crate::app::turn_submissions::ServerCompletion::Request(inspection) = &inspect else {
+        color_eyre::eyre::bail!("expected removal inspection");
+    };
+    let removal_id = inspection.id;
+    Box::pin(app.handle_server_completion(&mut tui, &mut server, inspect)).await?;
+
+    let mut withheld = None;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while app.current_displayed_thread_id() != Some(other) || withheld.is_none() {
+            let receipt = app.server_operations.control_rx.recv().await.expect("receipt");
+            if matches!(&receipt, crate::app::turn_submissions::ServerCompletion::Request(done) if done.id == removal_id) {
+                withheld = Some(receipt);
+            } else {
+                Box::pin(app.handle_server_completion(&mut tui, &mut server, receipt)).await?;
+            }
+        }
+        Ok::<_, color_eyre::Report>(())
+    }).await.map_err(|_| color_eyre::eyre::eyre!("navigation stalled: withheld={} displayed={:?} destination={other} popup={}", withheld.is_some(), app.current_displayed_thread_id(), render_bottom_popup(&app.chat_widget, 100)))??;
+    assert!(
+        app.agents_overview
+            .dispatched_requests
+            .contains_key(&deleting),
+        "unrelated resume must not wait for an unsubscribe queued behind delete"
+    );
+    Box::pin(app.handle_server_completion(&mut tui, &mut server, withheld.expect("delete reply")))
+        .await?;
+    app.settle_removal(&mut tui, &mut server).await?;
+    assert_eq!(app.current_displayed_thread_id(), Some(other));
+    assert!(!render_bottom_popup(&app.chat_widget, 80).contains("Could not delete task"));
+    server.shutdown().await?;
     Ok(())
 }
 

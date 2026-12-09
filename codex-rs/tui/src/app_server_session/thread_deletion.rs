@@ -10,7 +10,6 @@ use codex_app_server_protocol::ThreadDeleteParams;
 use codex_app_server_protocol::ThreadDeleteResponse;
 use codex_protocol::ThreadId;
 use color_eyre::eyre::Report;
-use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) struct ThreadDeletion {
@@ -57,24 +56,14 @@ impl ThreadDeletion {
         } else {
             Vec::new()
         };
-        for child in children {
-            self.handle
-                .request_typed::<ThreadDeleteResponse>(ClientRequest::ThreadDelete {
-                    request_id: RequestId::String(format!("tui-delete-child-{}", Uuid::new_v4())),
-                    params: ThreadDeleteParams {
-                        thread_id: child.to_string(),
-                        saved_side_chat_ids: None,
-                    },
-                })
-                .await
-                .map_err(ThreadDeletionError::Request)?;
-        }
+        let saved_side_chat_ids =
+            (!children.is_empty()).then(|| children.into_iter().map(|id| id.to_string()).collect());
         self.handle
             .request_typed(ClientRequest::ThreadDelete {
                 request_id,
                 params: ThreadDeleteParams {
                     thread_id: self.parent.to_string(),
-                    saved_side_chat_ids: None,
+                    saved_side_chat_ids,
                 },
             })
             .await

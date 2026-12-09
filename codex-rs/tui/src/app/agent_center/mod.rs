@@ -26,7 +26,7 @@ pub(super) const TASK_FILTERS: &[Option<AgentsOverviewGroup>] = &[
 impl AgentsOverviewViewState {
     fn status_groups(&self) -> &'static [Option<AgentsOverviewGroup>] {
         match TASK_FILTERS.split_last() {
-            Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if self.hide_unloaded => loaded,
+            Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if !self.show_unloaded => loaded,
             _ => TASK_FILTERS,
         }
     }

@@ -830,7 +830,9 @@ async fn escape_returns_to_a_chat_that_is_still_starting() {
 
 #[tokio::test]
 async fn live_center_navigation_and_complete_hints() {
-    let app = make_test_app_with_chat().await;
+    let mut app = make_test_app_with_chat().await;
+    app.agents_overview =
+        crate::app::agents_overview::AgentsOverviewState::new(AgentsOverviewGrouping::Recent);
     let ready = ThreadId::from_u128(/*value*/ 42);
     let needs_you = ThreadId::from_u128(/*value*/ 43);
     let unloaded = ThreadId::from_u128(/*value*/ 44);
@@ -861,6 +863,9 @@ async fn live_center_navigation_and_complete_hints() {
     );
     let selected =
         |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].key.thread_id;
+    let initially_visible = screen(&view, 100, 24);
+    assert!(initially_visible.contains("Loaded 2") && !initially_visible.contains("Unloaded task"));
+    view.handle_key_event(KeyCode::Char('u').into());
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
     view.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));

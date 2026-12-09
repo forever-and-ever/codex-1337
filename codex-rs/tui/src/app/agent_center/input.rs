@@ -160,7 +160,7 @@ impl AgentsOverviewView {
             ToggleUnloaded => {
                 if key.kind == KeyEventKind::Press {
                     let mut state = self.state();
-                    state.hide_unloaded = !state.hide_unloaded;
+                    state.show_unloaded = !state.show_unloaded;
                     if state.status_filter >= state.status_groups().len() {
                         state.status_filter = 0;
                     }
