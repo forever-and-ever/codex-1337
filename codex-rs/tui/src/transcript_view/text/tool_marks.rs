@@ -58,10 +58,10 @@ impl HeaderRows {
         use crate::transcript_geometry::CONTROL_COLUMN;
         use crate::transcript_geometry::CONTROL_COLUMNS;
 
-        // A live fold uses both glyphs without moving the triangle or crowding the title.
+        // Paint over the triangle; the fold keeps its ordinary three-column hit target.
         self.tool_mark = motion.map(|motion| ToolMark {
             row: 0,
-            column: CONTROL_COLUMN + CONTROL_COLUMNS / 2 + u16::from(self.fold.is_some()),
+            column: CONTROL_COLUMN + CONTROL_COLUMNS / 2,
             motion,
         });
         self

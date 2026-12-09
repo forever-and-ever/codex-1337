@@ -390,13 +390,14 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
     let label_width = unicode_width::UnicodeWidthStr::width(label);
     let title_column = usize::from(crate::transcript_geometry::TITLE_COLUMN);
     let triangle = crate::transcript_geometry::CONTROL_COLUMN + 1;
-    let beside_fold = triangle + 1;
     let target = crate::history_cell::activity_parts::FoldTarget::Part("feed:code".into());
     let nested_mark = u16::try_from(label_width + 1).unwrap();
-    for (width, unfolded, feed_mark) in [
-        (40, None, triangle),
-        (20, Some(false), beside_fold),
-        (40, Some(true), beside_fold),
+    let live = Some(crate::motion::MotionMode::Animated);
+    for (width, unfolded, motion) in [
+        (40, None, live),
+        (20, Some(false), live),
+        (40, Some(true), live),
+        (40, Some(false), None),
     ] {
         let header = super::HeaderRows {
             lines: vec![super::HeaderRows::label(
@@ -407,7 +408,7 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
             controls: Vec::new(),
             tool_mark: None,
         }
-        .with_gutter_tool_mark(Some(crate::motion::MotionMode::Animated));
+        .with_gutter_tool_mark(motion);
         let layout = TextLayout::with_invocation_rows(
             vec![super::HeaderRows::label(Line::from(label), 0..label_width)],
             40,
@@ -424,19 +425,20 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
         let area = ratatui::layout::Rect::new(0, 0, width, 6);
         let mut buffer = ratatui::buffer::Buffer::empty(area);
         layout.render(area, &mut buffer, 0);
-        for (row, column) in [(1, feed_mark), (2, nested_mark)] {
-            assert_eq!(buffer[(column, row)].symbol(), "•");
-            assert!(layout.has_animated_tool_mark(usize::from(row)));
-        }
-        if let Some(unfolded) = unfolded {
-            let (row, hit, _) = layout.fold_position(&target).expect("fold stays clickable");
-            assert_eq!(row, 1);
-            assert!(hit.contains(&triangle));
-            assert_eq!(
-                buffer[(triangle, 1)].symbol(),
-                crate::render::disclosure::glyph(unfolded).trim(),
-            );
-        }
+        let glyph = if motion.is_some() {
+            "•"
+        } else {
+            crate::render::disclosure::glyph(unfolded.unwrap_or(false)).trim()
+        };
+        assert_eq!(buffer[(triangle, 1)].symbol(), glyph);
+        assert_eq!(buffer[(triangle + 1, 1)].symbol(), " ");
+        assert_eq!(
+            layout.fold_at(1, triangle),
+            unfolded.map(|_| target.clone())
+        );
+        assert_eq!(layout.has_animated_tool_mark(1), motion.is_some());
+        assert_eq!(buffer[(nested_mark, 2)].symbol(), "•");
+        assert!(layout.has_animated_tool_mark(2));
         assert_eq!(layout.text(), format!("{label}\n{label}"));
         let mut lines = Vec::new();
         layout.copy_lines(
