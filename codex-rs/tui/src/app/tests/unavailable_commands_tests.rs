@@ -63,7 +63,6 @@ async fn unavailable_thread_routes_local_and_recovery_commands() -> Result<()> {
         "/raw on",
         "/warnings",
         "/quit",
-        "/exit",
     ] {
         app.chat_widget
             .restore_user_message_to_composer(command.into());
@@ -82,7 +81,7 @@ async fn unavailable_thread_routes_local_and_recovery_commands() -> Result<()> {
                     | ("/subagents", AppEvent::OpenAgentPicker)
                     | ("/raw on", AppEvent::RawOutputModeChanged { enabled: true })
                     | ("/warnings", AppEvent::OpenWarnings)
-                    | ("/quit" | "/exit", AppEvent::Exit(_))
+                    | ("/quit", AppEvent::Exit(_))
             );
         }
         assert!(dispatched, "{command}");

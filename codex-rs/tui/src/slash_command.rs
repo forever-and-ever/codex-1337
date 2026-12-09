@@ -41,7 +41,6 @@ pub enum SlashCommand {
     #[strum(serialize = "farm_fresh")]
     FarmFresh,
     App,
-    Init,
     Compact,
     Config,
     Recap,
@@ -54,13 +53,11 @@ pub enum SlashCommand {
     Voice,
     Goal,
     Agents,
-    Side,
     Btw,
     Copy,
     Export,
     Raw,
     Diff,
-    Mention,
     Status,
     Context,
     Comms,
@@ -69,7 +66,6 @@ pub enum SlashCommand {
     Reload,
     Warnings,
     Cd,
-    #[strum(to_string = "pwd", serialize = "cwd")]
     Pwd,
     Usage,
     DebugConfig,
@@ -82,20 +78,13 @@ pub enum SlashCommand {
     Plugins,
     Logout,
     Quit,
-    Exit,
     Rollout,
     Ps,
-    #[strum(to_string = "stop", serialize = "clean")]
     Stop,
     Clear,
     TestApproval,
     #[strum(serialize = "subagents")]
     MultiAgents,
-    // Debugging commands.
-    #[strum(serialize = "debug-m-drop")]
-    MemoryDrop,
-    #[strum(serialize = "debug-m-update")]
-    MemoryUpdate,
 }
 
 impl SlashCommand {
@@ -107,7 +96,6 @@ impl SlashCommand {
                 "use OpenRouter batch inference; /slow off restores live requests"
             }
             SlashCommand::New => "start a new chat during a conversation",
-            SlashCommand::Init => "create an AGENTS.md file with instructions for Codex",
             SlashCommand::Compact => "summarize conversation to prevent hitting the context limit",
             SlashCommand::Recap => "summarize the current conversation now",
             SlashCommand::Alarms => "view or disarm this session's alarms",
@@ -123,12 +111,11 @@ impl SlashCommand {
             SlashCommand::Jira => "browse this project's issues",
             SlashCommand::FarmFresh => "delegate a task without conversation history",
             SlashCommand::App => "continue this session in the Desktop app",
-            SlashCommand::Quit | SlashCommand::Exit => "exit Codex",
+            SlashCommand::Quit => "exit Codex",
             SlashCommand::Copy => "copy the last response or part of it",
             SlashCommand::Export => "export the conversation as markdown",
             SlashCommand::Raw => "toggle raw scrollback mode for copy-friendly terminal selection",
             SlashCommand::Diff => "show git diff (including untracked files)",
-            SlashCommand::Mention => "mention a file",
             SlashCommand::Skills => "use skills to improve how Codex performs specific tasks",
             SlashCommand::Hooks => "view and manage lifecycle hooks",
             SlashCommand::Reload => "reload the UI without interrupting your agents",
@@ -149,8 +136,6 @@ impl SlashCommand {
             SlashCommand::Shimmer => "choose the animation on the working rows",
             SlashCommand::Ps => "show this agent tree’s running processes",
             SlashCommand::Stop => "stop all background terminals",
-            SlashCommand::MemoryDrop => "DO NOT USE",
-            SlashCommand::MemoryUpdate => "DO NOT USE",
             SlashCommand::Model => "choose what model and reasoning effort to use",
             SlashCommand::Presets => "run or save reusable prompts and slash commands",
             SlashCommand::Effort => "choose this model's reasoning effort",
@@ -165,7 +150,7 @@ impl SlashCommand {
             SlashCommand::Goal => crate::chatwidget::goal_command::GOAL_DESCRIPTION,
             SlashCommand::Agents => "open the agent command center",
             SlashCommand::MultiAgents => "switch between this session's subagents",
-            SlashCommand::Side | SlashCommand::Btw => "start a side conversation",
+            SlashCommand::Btw => "start a side conversation",
             SlashCommand::Permissions => "choose what Codex is allowed to do",
             SlashCommand::Yolo => "enable Full Access without approvals for this session",
             SlashCommand::Keymap => "remap TUI shortcuts",
@@ -221,7 +206,6 @@ impl SlashCommand {
                 | SlashCommand::Cd
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
-                | SlashCommand::Side
                 | SlashCommand::Btw
                 | SlashCommand::Resume
         )
@@ -237,7 +221,6 @@ impl SlashCommand {
                 | SlashCommand::Export
                 | SlashCommand::Raw
                 | SlashCommand::Diff
-                | SlashCommand::Mention
                 | SlashCommand::Status
                 | SlashCommand::Context
                 | SlashCommand::Reload
@@ -267,7 +250,7 @@ impl SlashCommand {
     pub(crate) fn available_when_disconnected(self) -> bool {
         matches!(
             self,
-            Self::Warnings | Self::Config | Self::Pins | Self::Quit | Self::Exit
+            Self::Warnings | Self::Config | Self::Pins | Self::Quit
         )
     }
 
@@ -282,7 +265,6 @@ impl SlashCommand {
                 | SlashCommand::Agents
                 | SlashCommand::MultiAgents
                 | SlashCommand::Quit
-                | SlashCommand::Exit
                 | SlashCommand::Status
                 | SlashCommand::Warnings
                 | SlashCommand::DebugConfig
@@ -300,7 +282,6 @@ impl SlashCommand {
         match self {
             SlashCommand::New
             | SlashCommand::Delete
-            | SlashCommand::Init
             | SlashCommand::Compact
             | SlashCommand::Recap
             | SlashCommand::Export
@@ -313,9 +294,7 @@ impl SlashCommand {
             | SlashCommand::Plan
             | SlashCommand::Cd
             | SlashCommand::Clear
-            | SlashCommand::Logout
-            | SlashCommand::MemoryDrop
-            | SlashCommand::MemoryUpdate => false,
+            | SlashCommand::Logout => false,
             SlashCommand::Diff
             | SlashCommand::Pins
             | SlashCommand::PlanReview
@@ -332,7 +311,6 @@ impl SlashCommand {
             | SlashCommand::Copy
             | SlashCommand::Raw
             | SlashCommand::Rename
-            | SlashCommand::Mention
             | SlashCommand::Skills
             | SlashCommand::Hooks
             | SlashCommand::Status
@@ -359,8 +337,6 @@ impl SlashCommand {
             | SlashCommand::Statusline
             | SlashCommand::AutoReview
             | SlashCommand::Quit
-            | SlashCommand::Exit
-            | SlashCommand::Side
             | SlashCommand::Btw => true,
             SlashCommand::Farm | SlashCommand::FarmFresh | SlashCommand::Jira => true,
             SlashCommand::Rollout => true,
@@ -400,11 +376,6 @@ mod tests {
     #[test]
     fn stop_command_is_canonical_name() {
         assert_eq!(SlashCommand::Stop.command(), "stop");
-    }
-
-    #[test]
-    fn clean_alias_parses_to_stop_command() {
-        assert_eq!(SlashCommand::from_str("clean"), Ok(SlashCommand::Stop));
     }
 
     #[test]

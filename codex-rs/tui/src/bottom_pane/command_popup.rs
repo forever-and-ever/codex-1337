@@ -21,13 +21,6 @@ use super::slash_commands::commands_for_popup;
 use super::slash_commands::match_command_name;
 use crate::slash_command::SlashCommand;
 
-// Hide alias commands in the default popup list so each unique action appears once.
-// `quit` is an alias of `exit`, and `btw` is an alias of `side`, so we skip
-// those aliases here.
-const ALIAS_COMMANDS: &[(SlashCommand, SlashCommand)] = &[
-    (SlashCommand::Quit, SlashCommand::Exit),
-    (SlashCommand::Btw, SlashCommand::Side),
-];
 const COMMAND_COLUMN_WIDTH: ColumnWidthConfig = ColumnWidthConfig::new(
     ColumnWidthMode::AutoAllRows,
     /*name_column_width*/ None,
@@ -84,19 +77,7 @@ impl From<CommandPopupFlags> for BuiltinCommandFlags {
 impl CommandPopup {
     /// Stable sorting keeps menu order for ties. Filtering still prioritizes exact matches
     /// and available commands.
-    pub(super) fn with_frequencies(mut self, mut frequencies: HashMap<String, usize>) -> Self {
-        for (alias, primary) in ALIAS_COMMANDS {
-            let count = frequencies
-                .get(alias.command())
-                .copied()
-                .unwrap_or_default()
-                + frequencies
-                    .get(primary.command())
-                    .copied()
-                    .unwrap_or_default();
-            frequencies.insert(alias.command().to_owned(), count);
-            frequencies.insert(primary.command().to_owned(), count);
-        }
+    pub(super) fn with_frequencies(mut self, frequencies: HashMap<String, usize>) -> Self {
         self.commands.sort_by_key(|item| {
             Reverse(frequencies.get(item.command()).copied().unwrap_or_default())
         });
@@ -157,9 +138,8 @@ impl CommandPopup {
         self.state.reset();
         let items = self.filtered_items();
         // Shutdown commands require a full name or explicit navigation.
-        if let Some(CommandItem::Builtin(
-            cmd @ (SlashCommand::Exit | SlashCommand::Quit | SlashCommand::Logout),
-        )) = items.first()
+        if let Some(CommandItem::Builtin(cmd @ (SlashCommand::Quit | SlashCommand::Logout))) =
+            items.first()
             && !filter.eq_ignore_ascii_case(cmd.command())
         {
             return;
@@ -187,8 +167,12 @@ impl CommandPopup {
         let mut out: Vec<(CommandItem, Option<Vec<usize>>)> = Vec::new();
         if filter.is_empty() {
             for command in self.commands.iter() {
-                if matches!(command, CommandItem::Builtin(cmd) if ALIAS_COMMANDS.iter().any(|(alias, _)| alias == cmd))
-                {
+                if matches!(
+                    command,
+                    CommandItem::Builtin(
+                        SlashCommand::Title | SlashCommand::Statusline | SlashCommand::Keymap
+                    )
+                ) {
                     continue;
                 }
                 if self.unavailable_reason(command).is_some() {
@@ -393,43 +377,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_includes_init_when_typing_prefix() {
-        let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new());
-        // Simulate the composer line starting with '/in' so the popup filters
-        // matching commands by prefix.
-        popup.on_composer_text_change("/in".to_string());
-
-        // Access the filtered list via the selected command and ensure that
-        // one of the matches is the new "init" command.
-        let matches = popup.filtered_items();
-        let has_init = matches.iter().any(|item| match item {
-            CommandItem::Builtin(cmd) => cmd.command() == "init",
-            CommandItem::ServiceTier(_) => false,
-        });
-        assert!(
-            has_init,
-            "expected '/init' to appear among filtered commands"
-        );
-    }
-
-    #[test]
-    fn selecting_init_by_exact_match() {
-        let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new());
-        popup.on_composer_text_change("/init".to_string());
-
-        // When an exact match exists, the selected command should be that
-        // command by default.
-        let selected = popup.selected_item();
-        match selected {
-            Some(CommandItem::Builtin(cmd)) => assert_eq!(cmd.command(), "init"),
-            Some(CommandItem::ServiceTier(command)) => {
-                panic!("expected init command, got service tier {command:?}")
-            }
-            None => panic!("expected a selected command for exact match"),
-        }
-    }
-
-    #[test]
     fn model_is_first_suggestion_for_mo() {
         let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new());
         popup.on_composer_text_change("/mo".to_string());
@@ -539,7 +486,6 @@ mod tests {
             vec![
                 "model".to_string(),
                 "memories".to_string(),
-                "mention".to_string(),
                 "mcp".to_string()
             ]
         );
@@ -653,11 +599,11 @@ mod tests {
             .take(3)
             .map(|row| format!("{}{}", row.name_prefix_spans[0].content, row.name))
             .collect::<Vec<_>>();
-        insta::assert_snapshot!(format!("{labels:?}"), @r#"["  /exit", "  /side", "  /model"]"#);
+        insta::assert_snapshot!(format!("{labels:?}"), @r#"["  /quit", "  /btw", "  /model"]"#);
         popup.move_down();
         assert_eq!(
             popup.selected_item(),
-            Some(CommandItem::Builtin(SlashCommand::Exit))
+            Some(CommandItem::Builtin(SlashCommand::Quit))
         );
         popup.on_composer_text_change("/logo".into());
         assert_eq!(popup.selected_item(), None);
@@ -669,27 +615,20 @@ mod tests {
     }
 
     #[test]
-    fn quit_hidden_in_empty_filter_but_shown_for_prefix() {
+    fn config_editors_stay_searchable_without_suggesting_them_on_bare_slash() {
         let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new());
         popup.on_composer_text_change("/".to_string());
         let items = popup.filtered_items();
-        assert!(!items.contains(&CommandItem::Builtin(SlashCommand::Quit)));
-
-        popup.on_composer_text_change("/qu".to_string());
-        let items = popup.filtered_items();
-        assert!(items.contains(&CommandItem::Builtin(SlashCommand::Quit)));
-    }
-
-    #[test]
-    fn btw_hidden_in_empty_filter_but_shown_for_prefix() {
-        let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new());
-        popup.on_composer_text_change("/".to_string());
-        let items = popup.filtered_items();
-        assert!(!items.contains(&CommandItem::Builtin(SlashCommand::Btw)));
-
-        popup.on_composer_text_change("/bt".to_string());
-        let items = popup.filtered_items();
-        assert!(items.contains(&CommandItem::Builtin(SlashCommand::Btw)));
+        assert!(items.contains(&CommandItem::Builtin(SlashCommand::Theme)));
+        for editor in [
+            SlashCommand::Title,
+            SlashCommand::Statusline,
+            SlashCommand::Keymap,
+        ] {
+            assert!(!items.contains(&CommandItem::Builtin(editor)));
+            popup.on_composer_text_change(format!("/{}", editor.command()));
+            assert_eq!(popup.selected_item(), Some(CommandItem::Builtin(editor)));
+        }
     }
 
     #[test]

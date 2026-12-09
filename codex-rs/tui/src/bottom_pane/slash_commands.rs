@@ -107,17 +107,13 @@ pub(crate) fn commands_for_popup(
     commands
 }
 
-/// Find a single built-in command by a recognized name or alias, after applying feature gating.
+/// Find a single built-in command by its name, after applying feature gating.
 ///
 /// Side-conversation and token-activity gating are intentionally enforced by dispatch rather than
 /// command lookup so a typed command can produce a specific unavailable message while the popup
 /// still hides it.
 pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Option<SlashCommand> {
-    let cmd = SlashCommand::from_str(name).ok().or_else(|| {
-        let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;
-        (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
-            .then_some(SlashCommand::Goal)
-    })?;
+    let cmd = SlashCommand::from_str(name).ok()?;
     builtins_for_input(BuiltinCommandFlags {
         token_activity_command_enabled: true,
         daybreak_command_description: Some(""),
@@ -213,25 +209,9 @@ mod tests {
     }
 
     #[test]
-    fn goal_command_allows_extra_os_for_dispatch() {
-        assert_eq!(
-            find_builtin_command("goooooooooooal", all_enabled_flags()),
-            Some(SlashCommand::Goal)
-        );
-    }
-
-    #[test]
     fn stop_command_resolves_for_dispatch() {
         assert_eq!(
             find_builtin_command("stop", all_enabled_flags()),
-            Some(SlashCommand::Stop)
-        );
-    }
-
-    #[test]
-    fn clean_command_alias_resolves_for_dispatch() {
-        assert_eq!(
-            find_builtin_command("clean", all_enabled_flags()),
             Some(SlashCommand::Stop)
         );
     }
@@ -340,7 +320,6 @@ mod tests {
                 SlashCommand::Export,
                 SlashCommand::Raw,
                 SlashCommand::Diff,
-                SlashCommand::Mention,
                 SlashCommand::Status,
                 SlashCommand::Context,
                 SlashCommand::Reload,

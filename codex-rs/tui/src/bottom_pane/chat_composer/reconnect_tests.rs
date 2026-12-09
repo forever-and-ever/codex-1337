@@ -185,7 +185,6 @@ fn unavailable_thread_dispatches_recovery_and_local_commands() {
         SlashCommand::Agents,
         SlashCommand::MultiAgents,
         SlashCommand::Quit,
-        SlashCommand::Exit,
         SlashCommand::Status,
         SlashCommand::DebugConfig,
         SlashCommand::Pwd,
@@ -385,16 +384,15 @@ fn disconnected_menu_keeps_its_selection_across_redraws_and_restores_the_catalog
 }
 
 #[test]
-fn disconnected_popup_never_retargets_export_to_exit() {
+fn disconnected_popup_never_retargets_compact_to_config() {
     let (mut composer, _) = new_test_composer();
-    composer.set_text_content("/ex".into(), Vec::new(), Vec::new());
-    composer.handle_key_event(KeyCode::Down.into());
+    composer.set_text_content("/co".into(), Vec::new(), Vec::new());
     let ActivePopup::Command(popup) = &composer.popups.active else {
         panic!("expected command popup");
     };
     assert_eq!(
         popup.selected_item(),
-        Some(CommandItem::Builtin(SlashCommand::Export))
+        Some(CommandItem::Builtin(SlashCommand::Compact))
     );
 
     let mode = RestrictedInputMode::Disconnected;
@@ -405,20 +403,26 @@ fn disconnected_popup_never_retargets_export_to_exit() {
     );
     composer.sync_popups();
     composer.handle_restricted_key(KeyCode::Tab.into(), mode);
-    assert_eq!(composer.current_text(), "/ex");
+    assert_eq!(composer.current_text(), "/co");
     composer.handle_restricted_key(KeyCode::Down.into(), mode);
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), mode),
-        InputResult::Command(SlashCommand::Exit)
+        InputResult::Command(SlashCommand::Config)
     );
 }
 
 #[test]
 fn disconnected_popup_does_not_submit_the_draft_when_the_cursor_splits_the_name() {
     let (mut composer, _) = new_test_composer();
-    composer.set_text_content("/exit".into(), Vec::new(), Vec::new());
+    composer.set_text_content("/config".into(), Vec::new(), Vec::new());
     // Filter on the prefix before the cursor, while the full draft is a valid command.
-    for key in [KeyCode::End, KeyCode::Left, KeyCode::Left, KeyCode::Down] {
+    for key in [
+        KeyCode::End,
+        KeyCode::Left,
+        KeyCode::Left,
+        KeyCode::Left,
+        KeyCode::Left,
+    ] {
         composer.handle_key_event(key.into());
     }
     let ActivePopup::Command(popup) = &composer.popups.active else {
@@ -426,17 +430,17 @@ fn disconnected_popup_does_not_submit_the_draft_when_the_cursor_splits_the_name(
     };
     assert_eq!(
         popup.selected_item(),
-        Some(CommandItem::Builtin(SlashCommand::Export))
+        Some(CommandItem::Builtin(SlashCommand::Compact))
     );
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
         InputResult::None
     );
-    assert_eq!(composer.current_text(), "/exit");
+    assert_eq!(composer.current_text(), "/config");
     composer.handle_restricted_key(KeyCode::End.into(), RestrictedInputMode::Disconnected);
     assert_eq!(
         composer.handle_restricted_key(KeyCode::Enter.into(), RestrictedInputMode::Disconnected),
-        InputResult::Command(SlashCommand::Exit)
+        InputResult::Command(SlashCommand::Config)
     );
 }
 

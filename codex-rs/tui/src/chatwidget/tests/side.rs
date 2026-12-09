@@ -103,11 +103,11 @@ async fn slash_commands_without_side_flag_are_rejected_for_side_threads() {
 }
 
 #[tokio::test]
-async fn slash_side_is_rejected_for_side_threads() {
+async fn btw_is_rejected_for_side_threads() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_side_conversation_active(/*active*/ true);
 
-    chat.dispatch_command(SlashCommand::Side);
+    chat.dispatch_command(SlashCommand::Btw);
 
     let event = rx
         .try_recv()
@@ -117,7 +117,7 @@ async fn slash_side_is_rejected_for_side_threads() {
             let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
             assert!(
                 rendered.contains(
-                    "'/side' is unavailable in side conversations. Press Ctrl+C to return to the main thread first."
+                    "'/btw' is unavailable in side conversations. Press Ctrl+C to return to the main thread first."
                 ),
                 "expected side conversation slash command error, got {rendered:?}"
             );
@@ -132,34 +132,30 @@ async fn slash_side_is_rejected_for_side_threads() {
 }
 
 #[tokio::test]
-async fn side_aliases_are_rejected_during_review_mode() {
-    for (command, name) in [(SlashCommand::Side, "side"), (SlashCommand::Btw, "btw")] {
-        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.review.is_review_mode = true;
+async fn btw_is_rejected_during_review_mode() {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.review.is_review_mode = true;
 
-        chat.dispatch_command(command);
+    chat.dispatch_command(SlashCommand::Btw);
 
-        let event = rx
-            .try_recv()
-            .expect("expected review-mode side conversation error");
-        match event {
-            AppEvent::InsertHistoryCell(cell) => {
-                let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
-                assert!(
-                    rendered.contains(&format!(
-                        "'/{name}' is unavailable while code review is running."
-                    )),
-                    "expected review-mode side conversation error, got {rendered:?}"
-                );
-            }
-            other => panic!("expected InsertHistoryCell error, got {other:?}"),
+    let event = rx
+        .try_recv()
+        .expect("expected review-mode side conversation error");
+    match event {
+        AppEvent::InsertHistoryCell(cell) => {
+            let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
+            assert!(
+                rendered.contains("'/btw' is unavailable while code review is running."),
+                "expected review-mode side conversation error, got {rendered:?}"
+            );
         }
-        assert!(rx.try_recv().is_err(), "expected no follow-up events");
-        assert!(
-            op_rx.try_recv().is_err(),
-            "expected no side conversation op"
-        );
+        other => panic!("expected InsertHistoryCell error, got {other:?}"),
     }
+    assert!(rx.try_recv().is_err(), "expected no follow-up events");
+    assert!(
+        op_rx.try_recv().is_err(),
+        "expected no side conversation op"
+    );
 }
 
 #[tokio::test]
@@ -228,85 +224,80 @@ async fn submit_plain_user_turn_preserves_the_target_and_does_not_run_shell_comm
 }
 
 #[tokio::test]
-async fn side_aliases_without_args_start_empty_side_conversations() {
-    for input in ["/side", "/btw"] {
-        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        let parent_thread_id = ThreadId::new();
-        chat.thread_id = Some(parent_thread_id);
-        chat.on_task_started();
-        chat.bottom_pane
-            .set_composer_text(input.to_string(), Vec::new(), Vec::new());
+async fn btw_without_args_starts_empty_side_conversations() {
+    let input = "/btw";
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let parent_thread_id = ThreadId::new();
+    chat.thread_id = Some(parent_thread_id);
+    chat.on_task_started();
+    chat.bottom_pane
+        .set_composer_text(input.to_string(), Vec::new(), Vec::new());
 
-        chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-        assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-        assert_matches!(
-            rx.try_recv(),
-            Ok(AppEvent::StartSide {
-                parent_thread_id: emitted_parent_thread_id,
-                user_message: None,
-                mode: crate::app_event::SideStartMode::Reuse,
-            }) if emitted_parent_thread_id == parent_thread_id
-        );
-        assert!(
-            op_rx.try_recv().is_err(),
-            "bare {input} should not submit an op on the parent thread"
-        );
-        assert!(chat.input_queue.queued_user_messages.is_empty());
-    }
+    assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::StartSide {
+            parent_thread_id: emitted_parent_thread_id,
+            user_message: None,
+            mode: crate::app_event::SideStartMode::Reuse,
+        }) if emitted_parent_thread_id == parent_thread_id
+    );
+    assert!(
+        op_rx.try_recv().is_err(),
+        "bare {input} should not submit an op on the parent thread"
+    );
+    assert!(chat.input_queue.queued_user_messages.is_empty());
 }
 
 #[tokio::test]
-async fn side_aliases_request_forked_questions_while_task_running() {
-    for input in ["/side explore the codebase", "/btw explore the codebase"] {
-        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        let parent_thread_id = ThreadId::new();
-        chat.thread_id = Some(parent_thread_id);
-        chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
-        chat.refresh_status_line();
-        chat.on_task_started();
-        chat.show_welcome_banner = false;
-        chat.bottom_pane
-            .set_composer_text(input.to_string(), Vec::new(), Vec::new());
+async fn btw_requests_forked_questions_while_task_running() {
+    let input = "/btw explore the codebase";
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let parent_thread_id = ThreadId::new();
+    chat.thread_id = Some(parent_thread_id);
+    chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
+    chat.refresh_status_line();
+    chat.on_task_started();
+    chat.show_welcome_banner = false;
+    chat.bottom_pane
+        .set_composer_text(input.to_string(), Vec::new(), Vec::new());
 
-        chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
-        assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-        assert_matches!(
-            rx.try_recv(),
-            Ok(AppEvent::StartSide {
-                parent_thread_id: emitted_parent_thread_id,
-                user_message: Some(user_message),
-                mode: crate::app_event::SideStartMode::New,
-            }) if emitted_parent_thread_id == parent_thread_id
-                && user_message
-                    == UserMessage {
-                        text: "explore the codebase".to_string(),
-                        local_images: Vec::new(),
-                        remote_image_urls: Vec::new(),
-                        text_elements: Vec::new(),
-                        mention_bindings: Vec::new(),
-                    }
-        );
-        assert!(
-            op_rx.try_recv().is_err(),
-            "expected no op on the parent thread"
-        );
+    assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::StartSide {
+            parent_thread_id: emitted_parent_thread_id,
+            user_message: Some(user_message),
+            mode: crate::app_event::SideStartMode::New,
+        }) if emitted_parent_thread_id == parent_thread_id
+            && user_message
+                == UserMessage {
+                    text: "explore the codebase".to_string(),
+                    local_images: Vec::new(),
+                    remote_image_urls: Vec::new(),
+                    text_elements: Vec::new(),
+                    mention_bindings: Vec::new(),
+                }
+    );
+    assert!(
+        op_rx.try_recv().is_err(),
+        "expected no op on the parent thread"
+    );
 
-        if input.starts_with("/side") {
-            let width = 80;
-            let height = chat.desired_height(width);
-            let mut terminal =
-                Terminal::new(TestBackend::new(width, height)).expect("create terminal");
-            terminal
-                .draw(|f| chat.render(f.area(), f.buffer_mut()))
-                .expect("draw side conversation footer");
-            assert_chatwidget_snapshot!(
-                "slash_side_requests_forked_side_question_while_task_running",
-                normalized_backend_snapshot(terminal.backend())
-            );
-        }
-    }
+    let width = 80;
+    let height = chat.desired_height(width);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("create terminal");
+    terminal
+        .draw(|f| chat.render(f.area(), f.buffer_mut()))
+        .expect("draw side conversation footer");
+    assert_chatwidget_snapshot!(
+        "slash_side_requests_forked_side_question_while_task_running",
+        normalized_backend_snapshot(terminal.backend())
+    );
 }
 
 #[tokio::test]

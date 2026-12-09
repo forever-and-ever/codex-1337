@@ -5,7 +5,7 @@ expression: terminal.backend()
 "  /config    configure Codex preferences                                        "
 "› /pins      view this chat’s pinned notes                                      "
 "  /warnings  view retained warnings and diagnostic details                      "
-"  /exit      exit Codex                                                         "
+"  /quit      exit Codex                                                         "
 "                                                                                "
 "› /                                                                             "
 "                                                                                "

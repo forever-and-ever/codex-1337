@@ -426,7 +426,7 @@ impl App {
             } else {
                 if open {
                     self.chat_widget
-                        .dispatch_command(crate::slash_command::SlashCommand::Side);
+                        .dispatch_command(crate::slash_command::SlashCommand::Btw);
                 }
                 self.sidebar_mut().hide();
             }

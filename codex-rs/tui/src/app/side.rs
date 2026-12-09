@@ -1,6 +1,6 @@
 //! Side-conversation thread lifecycle.
 //!
-//! A side conversation is a fork used for a quick /side question while keeping the
+//! A side conversation is a fork used for a quick /btw question while keeping the
 //! primary thread focused. This module owns the app-level lifecycle for those forks: switching into
 //! them, returning to their parent, retaining them across normal navigation, and explicitly
 //! discarding them. The fork receives hidden developer instructions that make inherited history
@@ -14,10 +14,10 @@ use crate::chatwidget::InterruptedTurnNoticeMode;
 
 const SIDE_RENAME_BLOCK_MESSAGE: &str = "Side conversations cannot be renamed.";
 const SIDE_MAIN_THREAD_UNAVAILABLE_MESSAGE: &str =
-    "'/side' is unavailable until the main thread is ready.";
+    "'/btw' is unavailable until the main thread is ready.";
 const SIDE_NO_STARTED_CONVERSATION_MESSAGE: &str = concat!(
-    "'/side' is unavailable until the current conversation has started. ",
-    "Send a message first, then try /side again."
+    "'/btw' is unavailable until the current conversation has started. ",
+    "Send a message first, then try /btw again."
 );
 pub(super) const SIDE_ALREADY_OPEN_MESSAGE: &str =
     "A side conversation is already open. Press ctrl + c to return before starting another.";
@@ -119,7 +119,7 @@ mod tests {
 
         assert_eq!(
             App::side_start_error_message(&err),
-            "'/side' is unavailable until the current conversation has started. Send a message first, then try /side again."
+            "'/btw' is unavailable until the current conversation has started. Send a message first, then try /btw again."
         );
     }
 
@@ -660,7 +660,7 @@ impl App {
         if let Some(pane) = self.sidebars.get_mut(&Some(parent_thread_id))
             && pane.creation.is_some()
         {
-            // Retry and Back consume the saved attempt. A new /side must not overwrite its prompt.
+            // Retry and Back consume the saved attempt. A new /btw must not overwrite its prompt.
             pane.show(
                 sidebar::SidebarContent::Chooser,
                 sidebar::PaneFocus::Sidebar,

@@ -6443,7 +6443,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     assert_app_snapshot!("side_chat_tab_hover", tab_styles.join("\n"));
 
     app.chat_widget
-        .dispatch_command(crate::slash_command::SlashCommand::Side);
+        .dispatch_command(crate::slash_command::SlashCommand::Btw);
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
     assert_eq!(app.current_displayed_thread_id(), Some(sibling));
     assert_eq!(app.side_threads.len(), 2);
@@ -8862,7 +8862,7 @@ async fn side_start_block_message_allows_replacing_open_side_conversation() {
     let mut app = make_test_app().await;
     assert_eq!(
         app.side_start_block_message(),
-        Some("'/side' is unavailable until the main thread is ready.")
+        Some("'/btw' is unavailable until the main thread is ready.")
     );
 
     app.primary_thread_id = Some(ThreadId::new());

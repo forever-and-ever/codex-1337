@@ -241,11 +241,6 @@ pub(crate) fn new_session_info(
             Line::from(""),
             Line::from(vec![
                 "  ".into(),
-                "/init".into(),
-                " - create an AGENTS.md file with instructions for Codex".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
                 "/status".into(),
                 " - show current session configuration".dim(),
             ]),

@@ -20,16 +20,16 @@ async fn disconnected_tab_keeps_exact_exit_out_of_the_queue() {
     chat.queue_user_message("already queued".to_string().into());
     chat.pause_for_disconnect();
     assert!(chat.bottom_pane.is_task_running());
-    chat.apply_external_edit("/exit".into());
+    chat.apply_external_edit("/quit".into());
     chat.handle_restricted_key(KeyCode::Tab.into(), RestrictedInputMode::Disconnected);
     assert_eq!(chat.queued_user_message_texts(), ["already queued"]);
-    assert_eq!(chat.composer_text_with_pending(), "/exit");
+    assert_eq!(chat.composer_text_with_pending(), "/quit");
 }
 
 #[tokio::test]
 async fn reconnect_keeps_a_split_command_unselected_in_the_new_widget() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.apply_external_edit("/exit".into());
+    chat.apply_external_edit("/quit".into());
     for key in [KeyCode::End, KeyCode::Left, KeyCode::Left, KeyCode::Down] {
         chat.handle_key_event(key.into());
     }
@@ -45,7 +45,7 @@ async fn reconnect_keeps_a_split_command_unselected_in_the_new_widget() {
             restored.composer_text_with_pending(),
             restored.bottom_pane.composer_cursor()
         ),
-        ("/exit".to_owned(), "/ex".len())
+        ("/quit".to_owned(), "/qu".len())
     );
 }
 
@@ -383,9 +383,8 @@ async fn parent_owned_thread_blocks_all_direct_input_entry_points() {
     assert_no_submit_op(&mut op_rx);
 
     for command in [
-        "/init",
         "/review check this",
-        "/side inspect this",
+        "/btw inspect this",
         "/archive",
         "/rename",
         "/subagents parent",

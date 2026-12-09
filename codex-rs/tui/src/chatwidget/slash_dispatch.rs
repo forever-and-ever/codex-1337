@@ -227,12 +227,9 @@ impl ChatWidget {
         !self.review.is_review_mode && !self.is_external_writer_view()
     }
 
-    fn request_empty_side_conversation(&mut self, cmd: SlashCommand) {
+    fn request_empty_side_conversation(&mut self) {
         let Some(parent_thread_id) = self.thread_id else {
-            let command = cmd.command();
-            self.add_error_message(format!(
-                "'/{command}' is unavailable before the session starts."
-            ));
+            self.add_error_message("'/btw' is unavailable before the session starts.".to_string());
             return;
         };
 
@@ -434,10 +431,6 @@ impl ChatWidget {
                 self.app_event_tx
                     .send(AppEvent::OpenDesktopThread { thread_id });
             }
-            SlashCommand::Init => {
-                const INIT_PROMPT: &str = include_str!("../../assets/prompt_for_init_command.md");
-                self.submit_user_message(INIT_PROMPT.to_string().into());
-            }
             SlashCommand::Compact => {
                 if self.blocks_direct_input {
                     self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
@@ -539,8 +532,8 @@ impl ChatWidget {
                     control: crate::app_event::VoiceControl::Toggle,
                 });
             }
-            SlashCommand::Side | SlashCommand::Btw => {
-                self.request_empty_side_conversation(cmd);
+            SlashCommand::Btw => {
+                self.request_empty_side_conversation();
             }
             SlashCommand::Agents => {
                 self.app_event_tx.send(AppEvent::OpenAgentsOverview);
@@ -621,7 +614,7 @@ impl ChatWidget {
             SlashCommand::Memories => {
                 self.open_memories_popup();
             }
-            SlashCommand::Quit | SlashCommand::Exit => {
+            SlashCommand::Quit => {
                 self.request_quit_without_confirmation();
             }
             SlashCommand::Logout => {
@@ -664,9 +657,6 @@ impl ChatWidget {
                     };
                     tx.send(AppEvent::DiffResult(cwd, text));
                 });
-            }
-            SlashCommand::Mention => {
-                self.insert_str("@");
             }
             SlashCommand::Skills => {
                 self.open_skills_menu();
@@ -735,12 +725,6 @@ impl ChatWidget {
             }
             SlashCommand::Stop => {
                 self.clean_background_terminals();
-            }
-            SlashCommand::MemoryDrop => {
-                self.add_app_server_stub_message("Memory maintenance");
-            }
-            SlashCommand::MemoryUpdate => {
-                self.add_app_server_stub_message("Memory maintenance");
             }
             SlashCommand::Mcp => {
                 self.add_mcp_output(McpServerStatusDetail::ToolsAndAuthOnly);
@@ -1185,7 +1169,7 @@ impl ChatWidget {
                     source,
                 );
             }
-            SlashCommand::Side | SlashCommand::Btw if !trimmed.is_empty() => {
+            SlashCommand::Btw if !trimmed.is_empty() => {
                 let Some(parent_thread_id) = self.thread_id else {
                     let command = cmd.command();
                     self.add_error_message(format!(
@@ -1393,8 +1377,6 @@ impl ChatWidget {
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop
-            | SlashCommand::MemoryDrop
-            | SlashCommand::MemoryUpdate
             | SlashCommand::Mcp
             | SlashCommand::Apps
             | SlashCommand::Plugins
@@ -1425,7 +1407,6 @@ impl ChatWidget {
             | SlashCommand::Fork
             | SlashCommand::Farm
             | SlashCommand::FarmFresh
-            | SlashCommand::Init
             | SlashCommand::Compact
             | SlashCommand::Review
             | SlashCommand::Model
@@ -1437,7 +1418,6 @@ impl ChatWidget {
             | SlashCommand::PlanReview
             | SlashCommand::Alarms
             | SlashCommand::Goal
-            | SlashCommand::Side
             | SlashCommand::Btw
             | SlashCommand::Keymap
             | SlashCommand::Agents
@@ -1449,9 +1429,7 @@ impl ChatWidget {
             | SlashCommand::AutoReview
             | SlashCommand::Memories
             | SlashCommand::Quit
-            | SlashCommand::Exit
             | SlashCommand::Logout
-            | SlashCommand::Mention
             | SlashCommand::Skills
             | SlashCommand::Hooks
             | SlashCommand::Title
@@ -1477,7 +1455,7 @@ impl ChatWidget {
     }
 
     fn ensure_side_command_allowed_outside_review(&mut self, cmd: SlashCommand) -> bool {
-        if !matches!(cmd, SlashCommand::Side | SlashCommand::Btw) || !self.review.is_review_mode {
+        if cmd != SlashCommand::Btw || !self.review.is_review_mode {
             return true;
         }
 

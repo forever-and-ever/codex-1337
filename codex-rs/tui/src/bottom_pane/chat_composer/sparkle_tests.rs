@@ -882,11 +882,6 @@ fn canceled_commands_remain_eligible_but_inserted_content_and_ordinary_paste_do_
             let mut pane = pane();
             pane.mark_fresh_task_for_sparkle("gpt-5.5", &enabled());
             if input == "inserted" {
-                type_text(&mut pane, "/mention");
-                assert!(matches!(
-                    key(&mut pane, KeyCode::Enter),
-                    InputResult::Command(SlashCommand::Mention)
-                ));
                 pane.composer.insert_str("@");
             } else {
                 pane.handle_paste(input.to_string());

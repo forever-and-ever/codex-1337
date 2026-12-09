@@ -10,7 +10,6 @@ fn parent_owned_thread_allows_local_commands() {
     for (command, expected) in [
         ("/agents", SlashCommand::Agents),
         ("/subagents", SlashCommand::MultiAgents),
-        ("/side", SlashCommand::Side),
         ("/btw", SlashCommand::Btw),
         ("/diff ", SlashCommand::Diff),
         ("/status", SlashCommand::Status),

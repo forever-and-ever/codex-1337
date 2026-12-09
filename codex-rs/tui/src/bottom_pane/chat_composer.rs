@@ -218,9 +218,7 @@
 //! The slash popup supports navigation and configured submit keys for local commands.
 //! Tab completes without queuing. A connection change keeps the same selection or leaves
 //! the menu unselected if the command disappears.
-//! Local commands include `/warnings`, `/config`, `/rc` (alias `/remote`, including `stop`),
-//! /plan-review, /quit, and /exit. Searching for
-//! other commands shows that they require a server connection. `?` becomes literal input. Explicit host-local !! actions remain available.
+//! Searching for other commands shows that they require a server connection. `?` becomes literal input. Explicit host-local !! actions remain available.
 //! When connected but the thread is unavailable, configured
 //! submit keys may dispatch explicitly allowed recovery and local commands; other drafts stay put.
 //! Escape dismisses command and argument popups while preserving the Vim Insert-to-Normal transition.
@@ -580,7 +578,6 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Clear
                 | SlashCommand::Resume
                 | SlashCommand::App
-                | SlashCommand::Side
                 | SlashCommand::Btw
                 | SlashCommand::Agents
                 | SlashCommand::MultiAgents
@@ -591,12 +588,10 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Experimental
                 | SlashCommand::Memories
                 | SlashCommand::Quit
-                | SlashCommand::Exit
                 | SlashCommand::Logout
                 | SlashCommand::Copy
                 | SlashCommand::Raw
                 | SlashCommand::Diff
-                | SlashCommand::Mention
                 | SlashCommand::Skills
                 | SlashCommand::Hooks
                 | SlashCommand::Status
@@ -610,8 +605,6 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Shimmer
                 | SlashCommand::Ps
                 | SlashCommand::Stop
-                | SlashCommand::MemoryDrop
-                | SlashCommand::MemoryUpdate
                 | SlashCommand::Mcp
                 | SlashCommand::Apps
                 | SlashCommand::Plugins
@@ -9411,7 +9404,6 @@ mod tests {
             ("/res", "resume"),
             ("/ar", "archive"),
             ("/bt", "btw"),
-            ("/si", "side"),
         ] {
             let (tx, _rx) = unbounded_channel::<AppEvent>();
             let sender = AppEventSender::new(tx);
@@ -9506,41 +9498,6 @@ mod tests {
                 ));
             }
         }
-    }
-
-    #[test]
-    fn slash_init_dispatches_command_and_does_not_submit_literal_text() {
-        use crossterm::event::KeyCode;
-        use crossterm::event::KeyEvent;
-        use crossterm::event::KeyModifiers;
-
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let sender = AppEventSender::new(tx);
-        let mut composer = ChatComposer::new(
-            /*has_input_focus*/ true,
-            sender,
-            /*enhanced_keys_supported*/ false,
-            "Ask Codex to do anything".to_string(),
-            /*disable_paste_burst*/ false,
-        );
-
-        // Type the slash command.
-        type_chars_humanlike(&mut composer, &['/', 'i', 'n', 'i', 't']);
-
-        // Press Enter to dispatch the selected command.
-        let (result, _needs_redraw) =
-            composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-        // When a slash command is dispatched, the composer should return a
-        // Command result (not submit literal text) and clear its textarea.
-        match result {
-            InputResult::Command(command) => assert_eq!(command.command(), "init"),
-            _ => panic!("expected Command result for '/init'"),
-        }
-        assert!(
-            composer.draft.textarea.is_empty(),
-            "composer should be cleared"
-        );
     }
 
     #[test]
@@ -10187,39 +10144,6 @@ mod tests {
                 }
             );
         }
-    }
-
-    #[test]
-    fn slash_mention_dispatches_command_and_inserts_at() {
-        use crossterm::event::KeyCode;
-        use crossterm::event::KeyEvent;
-        use crossterm::event::KeyModifiers;
-
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let sender = AppEventSender::new(tx);
-        let mut composer = ChatComposer::new(
-            /*has_input_focus*/ true,
-            sender,
-            /*enhanced_keys_supported*/ false,
-            "Ask Codex to do anything".to_string(),
-            /*disable_paste_burst*/ false,
-        );
-
-        type_chars_humanlike(&mut composer, &['/', 'm', 'e', 'n', 't', 'i', 'o', 'n']);
-
-        let (result, _needs_redraw) =
-            composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-        match result {
-            InputResult::Command(command) => assert_eq!(command.command(), "mention"),
-            _ => panic!("expected Command result for '/mention'"),
-        }
-        assert!(
-            composer.draft.textarea.is_empty(),
-            "composer should be cleared"
-        );
-        composer.insert_str("@");
-        assert_eq!(composer.draft.textarea.text(), "@");
     }
 
     #[test]

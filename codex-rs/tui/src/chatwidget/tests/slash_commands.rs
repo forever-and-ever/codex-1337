@@ -303,7 +303,7 @@ async fn queued_and_offline_dispatches_rank_the_next_slash_menu() {
         chat.submit_queued_slash_prompt(UserMessage::from("/statusline model").into());
     }
     for (input, expected) in [
-        ("/", SlashCommand::Statusline),
+        ("/", SlashCommand::Config),
         ("/sta", SlashCommand::Statusline),
         ("/status", SlashCommand::Status),
     ] {
@@ -795,20 +795,6 @@ async fn ctrl_d_with_modal_open_does_not_quit() {
 }
 
 #[tokio::test]
-async fn slash_init_does_not_depend_on_loaded_instruction_sources() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.instruction_source_paths = vec![codex_utils_path_uri::PathUri::from_abs_path(
-        &chat.config.cwd.join("project-instructions.md"),
-    )];
-
-    submit_composer_text(&mut chat, "/init");
-
-    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
-    assert!(drain_insert_history(&mut rx).is_empty());
-    assert_eq!(recall_latest_after_clearing(&mut chat), "/init");
-}
-
-#[tokio::test]
 async fn bare_slash_command_is_available_from_local_recall_after_dispatch() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
@@ -831,12 +817,12 @@ async fn inline_slash_command_is_available_from_local_recall_after_dispatch() {
 }
 
 #[tokio::test]
-async fn goal_slash_command_with_extra_os_emits_set_goal_event() {
+async fn goal_slash_command_emits_set_goal_event() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
-    let command = "/goooooooooooal set --tokens 98.5K improve benchmark coverage";
+    let command = "/goal set --tokens 98.5K improve benchmark coverage";
 
     submit_composer_text(&mut chat, command);
     assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
@@ -1740,34 +1726,6 @@ async fn unavailable_slash_command_is_available_from_local_recall() {
         "expected disabled-command message, got: {rendered:?}"
     );
     assert_eq!(recall_latest_after_clearing(&mut chat), "/review");
-}
-
-#[tokio::test]
-async fn no_op_stub_slash_command_is_available_from_local_recall() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-
-    submit_composer_text(&mut chat, "/debug-m-drop");
-
-    let cells = drain_insert_history(&mut rx);
-    let rendered = cells
-        .iter()
-        .map(|cell| lines_to_single_string(cell))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        rendered.contains("Memory maintenance"),
-        "expected stub message, got: {rendered:?}"
-    );
-    assert_eq!(recall_latest_after_clearing(&mut chat), "/debug-m-drop");
-}
-
-#[tokio::test]
-async fn slash_exit_aliases_request_exit() {
-    for command in [SlashCommand::Quit, SlashCommand::Exit] {
-        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.dispatch_command(command);
-        assert_matches!(rx.try_recv(), Ok(AppEvent::Exit(ExitMode::ShutdownFirst)));
-    }
 }
 
 #[tokio::test]
@@ -3097,28 +3055,6 @@ async fn local_picker_actions_keep_task_running() {
 }
 
 #[tokio::test]
-async fn slash_memory_maintenance_reports_stubbed_feature() {
-    for command in [SlashCommand::MemoryDrop, SlashCommand::MemoryUpdate] {
-        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-
-        chat.dispatch_command(command);
-
-        let event = rx.try_recv().expect("expected unsupported-feature error");
-        match event {
-            AppEvent::InsertHistoryCell(cell) => {
-                let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
-                assert!(rendered.contains("Memory maintenance: Not available in TUI yet."));
-            }
-            other => panic!("expected InsertHistoryCell error, got {other:?}"),
-        }
-        assert!(
-            op_rx.try_recv().is_err(),
-            "expected no memory op to be sent"
-        );
-    }
-}
-
-#[tokio::test]
 async fn slash_mcp_requests_inventory_via_app_server() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
@@ -3360,9 +3296,9 @@ async fn slash_app_without_thread_id_shows_starting_error() {
 }
 
 #[tokio::test]
-async fn slash_pwd_and_cwd_alias_display_current_working_directory_from_composer() {
+async fn slash_pwd_displays_current_working_directory_from_composer() {
     let mut output = Vec::new();
-    for (command, side) in [("/pwd", false), ("/cwd", true), ("/pwd x", false)] {
+    for (command, side) in [("/pwd", false), ("/pwd", true), ("/pwd x", false)] {
         let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         if side {
             chat.current_cwd =
