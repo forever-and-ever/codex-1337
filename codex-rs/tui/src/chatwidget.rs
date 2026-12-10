@@ -345,6 +345,7 @@ mod plan_implementation;
 pub(crate) mod plan_review_entry;
 use self::plan_implementation::PLAN_IMPLEMENTATION_TITLE;
 mod model_command;
+pub(crate) use model_command::ModelSlotKey;
 mod model_popup_state;
 mod model_popups;
 mod notifications;

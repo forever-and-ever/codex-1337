@@ -197,6 +197,7 @@ async fn settings_confirmations_reveal_their_history_output() -> Result<()> {
                 model: "gpt-5.5".into(),
                 effort: Some(ReasoningEffortConfig::High),
                 service_tier: None,
+                transport: None,
             },
             "Failed to update thread settings",
         ),

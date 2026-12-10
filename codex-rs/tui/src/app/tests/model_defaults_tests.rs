@@ -219,6 +219,7 @@ async fn standard_speed_selection_falls_back_for_older_app_servers() -> Result<(
         "gpt-5.6-terra".into(),
         Some(ReasoningEffortConfig::High),
         Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into()),
+        /*transport*/ None,
         /*sparkle_model*/ None,
     )
     .await;

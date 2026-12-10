@@ -1,9 +1,9 @@
 ---
 source: tui/src/chatwidget/tests/model_picker_tests.rs
-assertion_line: 73
 expression: popup
 ---
   Select Model and Effort
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
 
 ↑
   4. GPT-6.1-Sol         Previous generation model for coding and everyday work.

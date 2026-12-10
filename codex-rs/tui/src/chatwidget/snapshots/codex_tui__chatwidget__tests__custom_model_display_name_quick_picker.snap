@@ -3,7 +3,7 @@ source: tui/src/chatwidget/tests/model_display_name_tests.rs
 expression: "render_bottom_popup(&chat, 80)"
 ---
   Select Model
-  Pick a quick auto mode or browse all models.
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
 
 
   1. Auto Fast             Custom provider model

@@ -2437,9 +2437,9 @@ impl App {
                     });
                 }
             }
-            AppEvent::SelectSessionModel { model, effort, service_tier } => {
+            AppEvent::SelectSessionModel { model, effort, service_tier, transport } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
-                self.select_session_model(app_server, model, effort, service_tier, sparkle_model.take()).await;
+                self.select_session_model(app_server, model, effort, service_tier, transport, sparkle_model.take()).await;
             }
             AppEvent::OpenQuickDialEditor { target, dial } => {
                 self.chat_widget.open_quick_dial_editor(target, dial);

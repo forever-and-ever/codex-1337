@@ -189,7 +189,11 @@ impl ChatWidget {
         matches!(&self.speed_shortcut.state, Some(SpeedChange::Applying(_)))
     }
 
-    pub(super) fn openrouter_batch_selected(&self) -> bool {
+    pub(crate) fn set_openrouter_transport(&mut self, transport: OpenRouterTransport) {
+        self.config.openrouter_transport = transport;
+    }
+
+    pub(crate) fn openrouter_batch_selected(&self) -> bool {
         self.on_openrouter() && self.config.openrouter_transport == OpenRouterTransport::Batch
     }
 

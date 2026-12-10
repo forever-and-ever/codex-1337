@@ -1,5 +1,8 @@
 //! Validate inline model choices before applying them through session-only model selection.
 
+mod slots;
+pub(crate) use slots::ModelSlotKey;
+
 use super::ChatWidget;
 use super::session_model_selection::AstraModelPickerAction;
 use super::slash_command_args;
@@ -114,7 +117,14 @@ fn resolve_service_tier(
 
 fn resolve_model_command(chat: &ChatWidget, args: &str) -> Result<ModelCommand, String> {
     let args = parse_model_command_args(args)?;
-    if chat.thread_id().is_none() {
+    resolve_model_settings(chat, &args)
+}
+
+fn resolve_model_settings(
+    chat: &ChatWidget,
+    args: &ModelCommandArgs,
+) -> Result<ModelCommand, String> {
+    if chat.thread_id().is_none() && chat.session_draft != Some(super::SessionDraft::Editing) {
         return Err("Session is still starting; try /model again in a moment.".into());
     }
     if chat.restrict_model_picker_to_luna_reserve() {
@@ -141,7 +151,7 @@ fn resolve_model_command(chat: &ChatWidget, args: &str) -> Result<ModelCommand, 
     };
     Ok(ModelCommand {
         model: model.model.clone(),
-        effort: resolve_reasoning_effort(chat, &args, model)?,
+        effort: resolve_reasoning_effort(chat, args, model)?,
         service_tier: resolve_service_tier(chat, args.speed.as_deref(), model)?,
     })
 }
@@ -155,6 +165,15 @@ impl ChatWidget {
                 return;
             }
         };
+        self.set_queue_autosend_suppressed(/*suppressed*/ true);
+        self.submit_model_selection(command, None);
+    }
+
+    fn submit_model_selection(
+        &mut self,
+        command: ModelCommand,
+        transport: Option<codex_protocol::openrouter::OpenRouterTransport>,
+    ) {
         let ModelCommand {
             model,
             effort,
@@ -162,15 +181,22 @@ impl ChatWidget {
         } = command;
         let warning = self.ultra_reasoning_concurrency_warning(&effort);
         let thread_id = self.sparkle_thread_for_picker_action(&model);
-        self.set_queue_autosend_suppressed(/*suppressed*/ true);
         let scoped = self.scope_model_picker_event();
-        self.app_event_tx.send(scoped(
+        let selection = if let Some(transport) = transport {
+            AppEvent::SelectSessionModel {
+                model,
+                effort: Some(effort),
+                service_tier,
+                transport: Some(transport),
+            }
+        } else {
             AstraModelPickerAction::SelectSessionModel {
                 effort: Some(effort),
                 service_tier,
             }
-            .into_picker_event(thread_id, model),
-        ));
+            .into_picker_event(thread_id, model)
+        };
+        self.app_event_tx.send(scoped(selection));
         if let Some(warning) = warning {
             self.app_event_tx
                 .send(scoped(AppEvent::InsertHistoryCell(Box::new(

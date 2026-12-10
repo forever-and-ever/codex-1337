@@ -85,7 +85,7 @@ async fn check_session_selection(alternate_provider: bool) {
                 .find(|event| !matches!(event, AppEvent::SettingsSelectionClosed))
                 .expect("single-effort selection");
         }
-        assert_matches!(selected, AppEvent::SelectSessionModel { model, effort: selected_effort, service_tier: None }
+        assert_matches!(selected, AppEvent::SelectSessionModel { model, effort: selected_effort, service_tier: None, .. }
             if model == expected_model && selected_effort.as_ref() == Some(&effort));
         assert!(chat.bottom_pane.no_modal_or_popup_active(), "{picker}");
         assert!(
@@ -162,7 +162,7 @@ async fn model_settings_only_command_accepts_the_current_hidden_model() {
     assert_matches!(events.try_recv(), Ok(AppEvent::SelectSessionModel {
         model,
         effort: Some(ReasoningEffortConfig::High),
-        service_tier: Some(service_tier),
+        service_tier: Some(service_tier), ..
     }) if model == "gpt-5.5" && service_tier == SERVICE_TIER_DEFAULT_REQUEST_VALUE);
 
     while events.try_recv().is_ok() {}
@@ -173,6 +173,35 @@ async fn model_settings_only_command_accepts_the_current_hidden_model() {
             AppEvent::SelectSessionModel { .. } | AppEvent::AstraSelectedFromModelPicker { .. }
         ))
     );
+}
+
+#[tokio::test]
+async fn model_slot_restores_standard_speed_in_a_new_draft_without_touching_its_input() {
+    let (mut source, _, _source_ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    source.thread_id = Some(ThreadId::new());
+    source.set_reasoning_effort(Some(ReasoningEffortConfig::High));
+    source.set_service_tier(Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into()));
+    let key = |ch, modifiers| ModelSlotKey::from_key(KeyEvent::new(KeyCode::Char(ch), modifiers));
+    let alt = KeyModifiers::ALT;
+    source.handle_model_slot(key('%', alt).expect("legacy shifted five"), false);
+    let (mut fresh, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    fresh.local_settings.codex_home = source.local_settings.codex_home.clone();
+    fresh.thread_id = None;
+    fresh.session_draft = Some(SessionDraft::Editing);
+    fresh.set_service_tier(Some("ultrafast".into()));
+    fresh.apply_external_edit("keep this draft".into());
+    fresh.handle_model_slot(key('5', alt).expect("recall five"), false);
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+        AppEvent::SelectSessionModel { model, effort: Some(ReasoningEffortConfig::High), service_tier: Some(tier), transport: None }
+        if model == "gpt-5.5" && tier == SERVICE_TIER_DEFAULT_REQUEST_VALUE)));
+    assert_eq!(fresh.composer_text_with_pending(), "keep this draft");
+    fresh.config.model_provider_id = "other".into();
+    fresh.handle_model_slot(key('5', alt).unwrap(), false);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .all(|event| !matches!(event, AppEvent::SelectSessionModel { .. }))
+    );
+    assert!(key('6', alt | KeyModifiers::SHIFT).is_none());
 }
 
 #[tokio::test]

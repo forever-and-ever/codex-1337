@@ -272,6 +272,14 @@ shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
+## Model slots
+
+**Alt+Shift+1–5** saves the current model, reasoning effort, and speed to that
+slot. **Alt+1–5** recalls it for this chat, including before the first message.
+Saving uses the applied settings, not the highlighted row in a picker. Slots
+are shared by TUIs using the same local Codex home, including SSH clients.
+Recall does not change launch defaults or switch providers.
+
 ## Pinned notes
 
 Ask the model to pin text in the current chat. Up to four notes stay visible

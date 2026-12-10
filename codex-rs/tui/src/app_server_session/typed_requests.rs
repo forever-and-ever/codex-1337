@@ -28,7 +28,12 @@ macro_rules! typed_requests {
 
             async fn thread_settings_update(&self, request_id: api::RequestId, params: api::ThreadSettingsUpdateParams)
                 -> Result<bool, TypedRequestError> {
+                let transport = params.openrouter_transport;
                 match self.request_typed::<api::ThreadSettingsUpdateResponse>(api::ClientRequest::ThreadSettingsUpdate { request_id, params }).await {
+                    Ok(response) if transport.is_some() && response.openrouter_transport != transport => Err(TypedRequestError::Deserialize {
+                        method: "thread/settings/update".into(),
+                        source: serde::de::Error::custom("Server did not acknowledge the selected OpenRouter transport."),
+                    }),
                     Ok(_) => Ok(true),
                     Err(TypedRequestError::Server { ref source, .. }) if super::is_thread_settings_update_unsupported(source) => Ok(false),
                     Err(error) => Err(error),

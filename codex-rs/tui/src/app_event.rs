@@ -1557,6 +1557,7 @@ pub(crate) enum AppEvent {
         model: String,
         effort: Option<ReasoningEffort>,
         service_tier: Option<String>,
+        transport: Option<codex_protocol::openrouter::OpenRouterTransport>,
     },
 
     OpenQuickDialEditor {

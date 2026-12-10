@@ -79,7 +79,14 @@ impl App {
         self.config.model_reasoning_effort = self.chat_widget.current_reasoning_effort();
         self.pending_startup_thread_start = true;
         let mut launch_choices = crate::app_server_session::StartupLaunchChoices::default();
-        launch_choices.model.clone_from(&self.config.model);
+        // Thread start expresses batch as a model selector; settings/update has a transport field.
+        launch_choices.model = self.config.model.as_ref().map(|model| {
+            if self.chat_widget.openrouter_batch_selected() && !model.ends_with(":batch") {
+                format!("{model}:batch")
+            } else {
+                model.clone()
+            }
+        });
         launch_choices.effort = self
             .config
             .model_reasoning_effort

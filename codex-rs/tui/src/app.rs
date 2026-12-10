@@ -1121,6 +1121,16 @@ impl App {
         }
 
         let mut event = if let TuiEvent::Key(mut key_event) = event {
+            if let Some(slot) = crate::chatwidget::ModelSlotKey::from_key(key_event)
+                && self.chat_widget.keymap_contexts() != crate::keymap::KeymapContextSet::raw_key_capture()
+            {
+                if key_event.kind == KeyEventKind::Press {
+                    let unavailable = self.reconnect.offline || self.current_displayed_thread_id().is_some_and(|id| self.thread_unavailable(id));
+                    self.chat_widget.handle_model_slot(slot, unavailable);
+                }
+                self.cancel_pending_key_chord();
+                return Ok(AppRunControl::Continue);
+            }
             let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
             if self.should_recover_vim_insert_escape(tui, key_event)
                 && !(tui.is_owned_screen()

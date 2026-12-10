@@ -45,6 +45,7 @@ impl AstraModelPickerAction {
                 effort,
                 service_tier,
             } => AppEvent::SelectSessionModel {
+                transport: None,
                 model,
                 effort,
                 service_tier,

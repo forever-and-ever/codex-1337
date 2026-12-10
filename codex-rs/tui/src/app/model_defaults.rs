@@ -51,6 +51,7 @@ impl App {
         model: String,
         effort: Option<ReasoningEffort>,
         service_tier: Option<String>,
+        transport: Option<codex_protocol::openrouter::OpenRouterTransport>,
         sparkle_model: Option<String>,
     ) {
         let model_changed = self.model_selection_changes_current_model(&model);
@@ -61,6 +62,9 @@ impl App {
             self.active_thread_reasoning_setting_update_params(effort.clone())
         };
         let Some(mut params) = params else {
+            if let Some(transport) = transport {
+                self.chat_widget.set_openrouter_transport(transport);
+            }
             self.model_selection_generation.advance();
             self.apply_selected_session_model(
                 model,
@@ -90,9 +94,11 @@ impl App {
                 self.model_catalog.models(),
             ),
         };
-        let unsupported_speed = service_tier
-            .as_deref()
-            .is_some_and(|tier| tier != SERVICE_TIER_DEFAULT_REQUEST_VALUE);
+        params.openrouter_transport = transport;
+        let unsupported_speed = transport.is_some()
+            || service_tier
+                .as_deref()
+                .is_some_and(|tier| tier != SERVICE_TIER_DEFAULT_REQUEST_VALUE);
         self.model_selection_generation.advance();
         let generation = self.model_selection_generation;
         let origin = self.active_thread_id;
@@ -134,6 +140,7 @@ impl App {
                     }
                     Err(_) => return,
                 }
+                if let Some(transport) = transport { app.chat_widget.set_openrouter_transport(transport); }
                 app.apply_selected_session_model(model, effort, service_tier, model_changed, sparkle_model);
             },
         );
@@ -187,7 +194,9 @@ impl App {
         }
         if let Some(service_tier) = service_tier {
             message.push(' ');
-            message.push_str(if service_tier == SERVICE_TIER_DEFAULT_REQUEST_VALUE {
+            message.push_str(if self.chat_widget.openrouter_batch_selected() {
+                "slow"
+            } else if service_tier == SERVICE_TIER_DEFAULT_REQUEST_VALUE {
                 "standard"
             } else if service_tier == ServiceTier::Fast.request_value() {
                 "fast"

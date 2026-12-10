@@ -1,9 +1,9 @@
 ---
 source: tui/src/chatwidget/tests/popups_and_settings.rs
-assertion_line: 3449
 expression: popup
 ---
   Select Model and Effort
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
 
 
   1. Claude subscription…   Choose a model for a new conversation.

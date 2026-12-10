@@ -1,9 +1,9 @@
 ---
 source: tui/src/chatwidget/tests/popups_and_settings.rs
-assertion_line: 3746
 expression: "render_bottom_popup(&chat, 80)"
 ---
   Select Model and Effort
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
 
 ↑
   4. GPT-6.1-Sol         Previous generation model for coding and everyday work.

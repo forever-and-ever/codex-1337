@@ -3,6 +3,7 @@ source: tui/src/chatwidget/tests/popups_and_settings.rs
 expression: "render_bottom_popup(&chat, 80)"
 ---
   Select Model and Effort
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
 
 
 › 1. Renamed model                  Legacy balanced model for agentic coding.

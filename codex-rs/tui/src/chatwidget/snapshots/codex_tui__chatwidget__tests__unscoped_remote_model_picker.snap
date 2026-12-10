@@ -3,6 +3,7 @@ source: tui/src/chatwidget/tests/model_picker_tests.rs
 expression: popup
 ---
   Select Model and Effort
+  Alt+1–5 recall model · Alt+Shift+1–5 save current settings
   Showing the server’s default models.
   Changes apply only to this session.
 

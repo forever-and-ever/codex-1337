@@ -6,6 +6,7 @@
 use super::*;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
 
+const MODEL_SLOTS_HINT: &str = "Alt+1–5 recall model · Alt+Shift+1–5 save current settings";
 const ULTRA_REASONING_CONCURRENCY_WARNING_THRESHOLD: usize = 8;
 pub(super) const MODEL_OPTIONS_VIEW_ID: &str = "model-options";
 pub(super) const MODEL_LOADING_VIEW_ID: &str = "model-loading";
@@ -220,7 +221,7 @@ impl ChatWidget {
         self.prepend_provider_choices(&mut items, &mut model_ids);
         let header = self.model_menu_header(
             "Select Model",
-            "Pick a quick auto mode or browse all models.",
+            MODEL_SLOTS_HINT,
         );
         self.show_model_selection_view(
             model_ids,
@@ -323,7 +324,7 @@ impl ChatWidget {
         }
 
         self.prepend_provider_choices(&mut items, &mut model_ids);
-        let header = self.model_menu_header("Select Model and Effort", "");
+        let header = self.model_menu_header("Select Model and Effort", MODEL_SLOTS_HINT);
         self.show_model_selection_view(
             model_ids,
             SelectionViewParams {

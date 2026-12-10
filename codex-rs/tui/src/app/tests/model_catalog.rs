@@ -112,6 +112,7 @@ async fn queued_model_choice_expires_when_the_default_provider_changes() -> Resu
                 model: "foreign-only".into(),
                 effort: None,
                 service_tier: None,
+                transport: None,
             }),
         };
         Box::pin(app.handle_event(&mut tui, &mut server, queued)).await?;
