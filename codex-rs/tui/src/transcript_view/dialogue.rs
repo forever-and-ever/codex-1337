@@ -59,7 +59,9 @@ impl Dialogue {
         let mut kept = vec![false; cells.len()];
         for (index, cell) in cells.iter().enumerate().rev() {
             let any = cell.as_any();
-            if any.is::<UserHistoryCell>() {
+            if any.is::<UserHistoryCell>()
+                || crate::history_cell::RequestUserInputResultCell::in_cell(cell.as_ref()).is_some()
+            {
                 answered = false;
                 kept[index] = true;
             } else if any.is::<AgentMarkdownCell>() {

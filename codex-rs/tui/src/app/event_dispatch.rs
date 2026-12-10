@@ -736,6 +736,7 @@ impl App {
             }
             AppEvent::RecordToolInput { thread_id, input } => {
                 if self.chat_widget.thread_id() == Some(thread_id) {
+                    self.repair_question_history(tui, thread_id, &input);
                     self.transcript_view.record_tool_input(input);
                     tui.frame_requester().schedule_frame();
                 }

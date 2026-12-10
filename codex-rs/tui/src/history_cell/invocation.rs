@@ -432,6 +432,9 @@ pub(crate) fn collect(cell: &dyn HistoryCell) -> Vec<Invocation<'_>> {
             }
         }
     }
+    if super::RequestUserInputResultCell::in_cell(cell).is_some() {
+        return Vec::new();
+    }
     let mut calls = Vec::new();
     let mut outputs = Vec::new();
     visit(cell, &mut calls, &mut outputs);

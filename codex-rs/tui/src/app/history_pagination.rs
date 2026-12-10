@@ -299,6 +299,7 @@ impl App {
                     );
                 }
                 ThreadItemPayload::ToolInput(input) => {
+                    self.repair_question_history(tui, thread_id, input);
                     self.transcript_view.record_tool_input(input.clone());
                 }
                 ThreadItemPayload::StepAdmission(_) => {

@@ -133,6 +133,24 @@ fn question_copy_retains_answer_labels_masks_secrets_and_keeps_unanswered_suffix
     ) as Arc<dyn HistoryCell>;
     let (range, joined) = crate::history_cell::ToolOutputGroup::attach(&[receipt], output).unwrap();
     assert_eq!(range, 0..1);
+    let mut view = crate::transcript_view::TranscriptView::default();
+    for lens in [
+        crate::transcript_view::dialogue::Lens::Work,
+        crate::transcript_view::dialogue::Lens::Dialogue,
+    ] {
+        view.set_lens(&joined, lens);
+        let screen = crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+            &mut view, &joined, 140, 30,
+        ));
+        assert!(
+            screen.contains("Questions 2/3 answered") && screen.contains(answer),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("••••••") && !screen.contains("never expose this credential"),
+            "{screen}"
+        );
+    }
     let mut expanded = FoldState::from_iter(joined[0].activity_ids());
     let parts = joined[0]
         .output_parts(
@@ -157,6 +175,48 @@ fn question_copy_retains_answer_labels_masks_secrets_and_keeps_unanswered_suffix
         )
         .unwrap();
     assert!(TextLayout::new(parts.lines, 200).text().contains(&capture));
+}
+
+#[test]
+fn blocking_answers_replay_as_dialogue_without_a_local_editor() {
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::models::FunctionCallOutputBody;
+    use codex_protocol::tool_input::{ToolInput, ToolInputPayload};
+    let items = [
+        ThreadItemPayload::ToolInput(ToolInput {
+            id: "input:call".into(), call_id:"call".into(), name:"request_user_input".into(),
+            payload:ToolInputPayload::Json(r#"{"blocking":true,"questions":[{"title":"Which target?"},{"title":"Which color?"}]}"#.into()),
+        }),
+        ThreadItemPayload::FunctionCallOutput { id:"result".into(), call_id:Some("call".into()), name:"request_user_input".into(), namespace:None,
+            output:FunctionCallOutputBody::Text(r#"{"answers":{"q2":{"answers":["blue"]},"q1":{"answers":["user_note: desktop"]}}}"#.into()) },
+    ];
+    let cells = crate::thread_transcript::thread_items_to_transcript_cells(
+        None,
+        Path::new("/"),
+        items,
+        crate::thread_transcript::RawReasoningVisibility::Hidden,
+        None,
+        &|_| Default::default(),
+        crate::history_cell::ImagePathOrigin::Local,
+    );
+    let mut view = crate::transcript_view::TranscriptView::default();
+    view.set_lens(&cells, crate::transcript_view::dialogue::Lens::Dialogue);
+    let screen = crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+        &mut view, &cells, 100, 32,
+    ));
+    let mut rest = screen.as_str();
+    for part in [
+        "Questions 2/2 answered",
+        "Which target?",
+        "desktop",
+        "Which color?",
+        "blue",
+    ] {
+        rest = rest
+            .split_once(part)
+            .unwrap_or_else(|| panic!("missing {part}: {screen}"))
+            .1;
+    }
 }
 
 #[test]

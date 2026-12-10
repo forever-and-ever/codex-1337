@@ -12,50 +12,37 @@ pub(crate) struct RequestUserInputResultCell {
     pub(crate) interrupted: bool,
 }
 
-impl HistoryCell for RequestUserInputResultCell {
-    fn outer_call_id(&self) -> Option<&str> {
-        self.call_id.as_deref()
-    }
-
-    fn activity_ids(&self) -> Vec<String> {
-        self.call_id
-            .iter()
-            .map(|id| format!("questions:{id}"))
-            .collect()
-    }
-
-    fn activity_header(&self) -> Option<super::activity_parts::ActivityHeader> {
-        Some(super::activity_parts::ActivityHeader::at_end(&Line::from(
-            vec!["• ".into(), "Questions".into()],
-        )))
-    }
-
-    fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        visible_lines(self.display_hyperlink_lines(width))
-    }
-
-    fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let width = width.max(1) as usize;
-        let total = self.questions.len();
-        let answered = self
-            .questions
+impl RequestUserInputResultCell {
+    fn answered_count(&self) -> usize {
+        self.questions
             .iter()
             .filter(|question| {
                 self.answers
                     .get(&question.id)
                     .is_some_and(|answer| !answer.answers.is_empty())
             })
-            .count();
-        let unanswered = total.saturating_sub(answered);
+            .count()
+    }
 
-        let mut header = vec!["•".dim(), " ".into(), "Questions".bold()];
+    pub(super) fn heading(&self, bullet: bool) -> Line<'static> {
+        let total = self.questions.len();
+        let answered = self.answered_count();
+
+        let mut header = Vec::new();
+        if bullet {
+            header.extend(["•".dim(), " ".into()]);
+        }
+        header.push("Questions".bold());
         header.push(format!(" {answered}/{total} answered").dim());
         if self.interrupted {
             header.push(" (interrupted)".fg(accent_color()));
         }
 
-        let mut lines = vec![HyperlinkLine::new(header.into())];
-
+        header.into()
+    }
+    pub(super) fn body(&self, width: u16) -> Vec<HyperlinkLine> {
+        let width = usize::from(width.max(1));
+        let mut lines = Vec::new();
         for question in &self.questions {
             let answer = self.answers.get(&question.id);
             let answer_missing = match answer {
@@ -145,7 +132,10 @@ impl HistoryCell for RequestUserInputResultCell {
             );
         }
 
-        if self.interrupted && unanswered > 0 {
+        if self.interrupted
+            && let unanswered = self.questions.len() - self.answered_count()
+            && unanswered > 0
+        {
             let summary = format!("interrupted with {unanswered} unanswered");
             lines.extend(wrap_with_prefix(
                 &summary,
@@ -158,6 +148,35 @@ impl HistoryCell for RequestUserInputResultCell {
 
         lines
     }
+}
+
+impl HistoryCell for RequestUserInputResultCell {
+    fn outer_call_id(&self) -> Option<&str> {
+        self.call_id.as_deref()
+    }
+
+    fn activity_ids(&self) -> Vec<String> {
+        self.call_id
+            .iter()
+            .map(|id| format!("questions:{id}"))
+            .collect()
+    }
+
+    fn activity_header(&self) -> Option<super::activity_parts::ActivityHeader> {
+        Some(super::activity_parts::ActivityHeader::at_end(&Line::from(
+            vec!["• ".into(), "Questions".into()],
+        )))
+    }
+
+    fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
+        visible_lines(self.display_hyperlink_lines(width))
+    }
+
+    fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        std::iter::once(HyperlinkLine::new(self.heading(true)))
+            .chain(self.body(width))
+            .collect()
+    }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         self.display_hyperlink_lines(width)
@@ -165,15 +184,7 @@ impl HistoryCell for RequestUserInputResultCell {
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
         let total = self.questions.len();
-        let answered = self
-            .questions
-            .iter()
-            .filter(|question| {
-                self.answers
-                    .get(&question.id)
-                    .is_some_and(|answer| !answer.answers.is_empty())
-            })
-            .count();
+        let answered = self.answered_count();
         let mut lines = vec![Line::from(format!("Questions {answered}/{total} answered"))];
         if self.interrupted {
             lines.push(Line::from("(interrupted)"));

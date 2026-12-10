@@ -101,6 +101,9 @@ pub(crate) trait FeedEntry {
 
 pub(super) fn feed_entry(cell: &dyn HistoryCell) -> Option<&dyn FeedEntry> {
     let any = cell.as_any();
+    if let Some(receipt) = crate::history_cell::RequestUserInputResultCell::in_cell(cell) {
+        return Some(receipt);
+    }
     if let Some(farm) = any.downcast_ref::<crate::history_cell::FarmReceipt>() {
         return Some(farm);
     }
@@ -219,6 +222,7 @@ struct Item {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     Arrival(codex_protocol::step_admission::ArrivalKind),
+    Questions,
     Plan,
     Preamble,
     Alarm,
@@ -262,7 +266,7 @@ impl Kind {
             Self::Entry { entry, .. } => match entry {
                 EntryKind::Arrival(ArrivalKind::InterAgent) => FoldGroup::Message,
                 EntryKind::Arrival(ArrivalKind::Injection) => FoldGroup::Injection,
-                EntryKind::Arrival(ArrivalKind::User) => FoldGroup::User,
+                EntryKind::Questions | EntryKind::Arrival(ArrivalKind::User) => FoldGroup::User,
                 EntryKind::Plan => FoldGroup::Plan,
                 EntryKind::Preamble => FoldGroup::Preamble,
                 EntryKind::Alarm => FoldGroup::Alarm,

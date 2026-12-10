@@ -239,6 +239,7 @@ pub(crate) use farm::FarmFailure;
 mod file_change_approvals;
 mod history_pagination;
 mod history_ui;
+mod question_history;
 mod idle_restart;
 mod input;
 mod link_hover;

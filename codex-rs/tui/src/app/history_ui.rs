@@ -19,6 +19,7 @@ impl App {
         tui: &mut tui::Tui,
         cell: Arc<dyn HistoryCell>,
     ) {
+        let cell = self.question_history_cell(cell);
         if let Some(failure) = cell.as_any().downcast_ref::<history_cell::FailedTurnCell>()
             && let Some((index, existing)) =
                 self.transcript_cells

@@ -943,6 +943,10 @@ impl TranscriptView {
         }))
     }
 
+    pub(crate) fn tool_input(&self, id: &str) -> Option<&ToolInput> {
+        self.invocations.input(id)
+    }
+
     pub(crate) fn record_tool_input(&mut self, input: ToolInput) {
         if self.invocations.input(&input.call_id) != Some(&input) {
             self.invocations.revision = self.invocations.revision.wrapping_add(1);

@@ -194,6 +194,7 @@ fn append_thread_items<'a>(
         thread_id.and_then(|thread_id| InlineVisualizationContext::from_config(config, thread_id))
     });
     let mut pending: Option<crate::history_cell::ComputerActivityCell> = None;
+    let mut question_calls = std::collections::HashMap::new();
     for (
         turn_id,
         ThreadItem {
@@ -203,6 +204,12 @@ fn append_thread_items<'a>(
         },
     ) in items
     {
+        if let ThreadItemPayload::ToolInput(input) = &item
+            && input.name.is_default_namespace()
+            && input.name.name == "request_user_input"
+        {
+            question_calls.insert(input.call_id.clone(), input.clone());
+        }
         if let ThreadItemPayload::CodeModeOwned(scope) = item {
             flush_computer(&mut pending, cells);
             let display = thread_id.unwrap_or(scope.owner.thread_id);
@@ -328,6 +335,16 @@ fn append_thread_items<'a>(
                 if !projected.is_empty() {
                     flush_computer(&mut pending, cells);
                     for cell in projected {
+                        let cell = crate::history_cell::RequestUserInputResultCell::output_id(
+                            cell.as_ref(),
+                        )
+                        .and_then(|id| question_calls.remove(id))
+                        .and_then(|input| {
+                            crate::history_cell::RequestUserInputResultCell::from_capture(
+                                &input, &cell,
+                            )
+                        })
+                        .unwrap_or(cell);
                         if let Some(thought) = cell
                             .as_any()
                             .downcast_ref::<crate::history_cell::ThoughtCell>()
