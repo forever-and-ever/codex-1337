@@ -219,12 +219,14 @@ impl ThreadRequestProcessor {
         let _runtime_change = self.thread_state_manager.lock_goal_resume(thread_id).await;
         let (runtime, shutdown_drain) =
             Box::pin(self.prepare_history_runtime(&request_id, thread_id, &thread)).await?;
-        let reservations = self
+        let Some(reservations) = self
             .thread_manager
             .reserve_idle_family_for_rewind(&thread)
             .await
             .map_err(|error| internal_error(error.to_string()))?
-            .ok_or_else(rewind_busy_error)?;
+        else {
+            return Err(rewind_runtime_busy_error(&thread).await);
+        };
         let request_fence = self
             .outgoing
             .fence_requests_for_rewind(thread_id)
@@ -518,6 +520,22 @@ fn parse_branch_id(value: &str) -> Result<RewindBranchId, JSONRPCErrorError> {
     ThreadId::from_string(value)
         .map(RewindBranchId)
         .map_err(|error| invalid_request(format!("invalid branch leaf ID: {error}")))
+}
+
+async fn rewind_runtime_busy_error(thread: &CodexThread) -> JSONRPCErrorError {
+    let terminals = thread.list_background_terminals().await;
+    let blocker = match terminals.as_slice() {
+        [] => return rewind_busy_error(),
+        [one] => format!("background terminal {} is still running", one.process_id),
+        [first, ..] => format!(
+            "{} background terminals are still running (including {})",
+            terminals.len(),
+            first.process_id
+        ),
+    };
+    invalid_request(format!(
+        "{blocker}. Open /ps to inspect or stop running processes, or retry rewind after they finish."
+    ))
 }
 
 fn rewind_busy_error() -> JSONRPCErrorError {
