@@ -308,6 +308,10 @@ Persistent reasoning, the model catalog may supply instructions and a UTC
 deadline, and may renew that deadline. It guides the model; it does not stop
 the turn or change the saved Default or Plan prompt.
 
+By default, Persistent includes the current time at the start of a context
+window and on the next model request after 15 minutes have elapsed since
+the last reminder. The model can check the clock sooner with `clock.curr_time`.
+
 In Plan mode, questions posted together are answered together. **Save & next**
 holds a response locally; answering or explicitly skipping the last question
 delivers one reply. Skipped questions contribute no text. Leaving the editor

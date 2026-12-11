@@ -33,6 +33,7 @@ pub(super) fn apply_persistent_defaults(config: &mut Config) {
         && config.features.enabled(Feature::CurrentTimeReminder)
     {
         config.current_time_reminder = Some(CurrentTimeReminderConfig {
+            reminder_interval_seconds: 15 * 60,
             sleep_tool: true,
             ..CurrentTimeReminderConfig::default()
         });
