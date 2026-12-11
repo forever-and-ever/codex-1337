@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::Prompt;
-use crate::backpressure::Backpressure;
 use crate::client::ModelClientSession;
 use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
@@ -15,6 +14,7 @@ use crate::compact_pending_input::is_retained_pending_mail;
 use crate::compact_remote_v2::retained_client_items;
 use crate::context::CompactionSummary;
 use crate::context::ContextualUserFragment;
+use crate::context::world_state::ActiveInputContext;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context::world_state::split_prefix_updates;
@@ -26,6 +26,9 @@ use crate::hook_runtime::run_post_compact_hooks;
 use crate::hook_runtime::run_pre_compact_hooks;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CompactionTurnMetadata;
+use crate::responses_retry::ResponsesStreamRequest;
+use crate::responses_retry::ResponsesStreamRetryState;
+use crate::responses_retry::handle_response_stream_error;
 use crate::session::FileAudioDurations;
 use crate::session::RequestEffortUsage;
 use crate::session::session::Session;
@@ -47,7 +50,6 @@ use codex_context_fragments::set_annotated_content;
 use codex_context_fragments::truncate_annotated_text;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
-use codex_http_client::RetryAfter;
 use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
@@ -322,9 +324,10 @@ async fn run_compact_task_inner_impl(
         turn_context.model_info().truncation_policy.into(),
     );
 
-    let max_retries = turn_context.provider.info().stream_max_retries();
-    let mut retries = 0;
-    let mut backpressure = Backpressure::default();
+    let mut retry_state = ResponsesStreamRetryState::default();
+    let mut audio_retries = 0;
+    let budget_audio =
+        crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
     // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
     // request tracking) survives retries within this compact turn.
     let mut client_session = sess.services.model_client.new_session();
@@ -335,11 +338,18 @@ async fn run_compact_task_inner_impl(
         // Clone is required because of the loop
         let mut turn_input = history
             .clone()
-            .for_prompt(
+            .for_prompt_annotated(
                 &turn_context.model_info().input_modalities,
                 sess.services.image_store.as_ref(),
             )
             .await;
+        if budget_audio {
+            crate::compact_audio::trim_request(&mut turn_input, &history.file_audio_durations);
+        }
+        let (mut turn_input, mut metadata): (Vec<_>, Vec<_>) = turn_input
+            .into_iter()
+            .map(|entry| (entry.item, entry.metadata))
+            .unzip();
         sess.services
             .executed_tool_calls
             .attach_to_compaction_prompt(&mut turn_input);
@@ -354,16 +364,33 @@ async fn run_compact_task_inner_impl(
         let responses_metadata = sess
             .compaction_responses_metadata(&step_context, compaction_metadata)
             .await;
-        let attempt_result = drain_to_completed(
-            &mut request,
-            &sess,
-            &step_context,
-            &mut client_session,
-            &responses_metadata,
-            &Arc::new(prompt),
-            compaction_metadata.phase(),
-        )
-        .await;
+        let mut prompt = Arc::new(prompt);
+        let attempt_result = loop {
+            let result = drain_to_completed(
+                &mut request,
+                &sess,
+                &step_context,
+                &mut client_session,
+                &responses_metadata,
+                &prompt,
+                compaction_metadata.phase(),
+            )
+            .await;
+            if budget_audio
+                && let Err(error) = &result
+                && crate::compact_audio::retry_compaction(
+                    error.details(),
+                    &mut audio_retries,
+                    turn_context.history_sequence_at_start,
+                    &mut Arc::make_mut(&mut prompt).input,
+                    &mut metadata,
+                )
+            {
+                client_session.discard_websocket_continuation("audio_retry");
+                continue;
+            }
+            break result;
+        };
 
         match attempt_result {
             Ok(response) => {
@@ -394,44 +421,23 @@ async fn run_compact_task_inner_impl(
                         "Context window exceeded while compacting; removing oldest history item. Error: {e}"
                     );
                     history.remove_first_item();
-                    retries = 0;
+                    retry_state = ResponsesStreamRetryState::default();
                     continue;
                 }
                 sess.set_total_tokens_full(turn_context.as_ref()).await;
                 return Err(e);
             }
             Err(e) => {
-                // TELOS(backpressure-waits): interactive pressure does not spend the retry budget.
-                let e = match backpressure
-                    .wait(
-                        e,
-                        &sess,
-                        &turn_context,
-                        codex_client::RetryOperation::Sampling,
-                    )
-                    .await
-                {
-                    Ok(()) => continue,
-                    Err(e) => e,
-                };
-                if retries >= max_retries {
-                    return Err(e);
-                }
-                retries += 1;
-                let Some(delay) = e.retry_delay(retries) else {
-                    return Err(e);
-                };
-                let retry_after = e.retry_after();
-                sess.notify_stream_error(
-                    turn_context.as_ref(),
-                    format!("Reconnecting... {retries}/{max_retries}"),
+                handle_response_stream_error(
+                    &mut retry_state,
                     e,
+                    &mut client_session,
+                    &sess,
+                    &step_context,
+                    ResponsesStreamRequest::LocalCompaction(compaction_metadata.phase()),
                 )
-                .await;
-                let retry_at = retry_after
-                    .map(RetryAfter::deadline)
-                    .unwrap_or_else(|| tokio::time::Instant::now() + delay);
-                tokio::time::sleep_until(retry_at).await;
+                .or_cancel(&step_context.turn_cancellation)
+                .await??;
             }
         }
     };
@@ -480,6 +486,7 @@ async fn run_compact_task_inner_impl(
                 .and_then(|metadata| metadata.history_sequence)
         });
         new_history = crate::compact_remote_v2::truncate_retained_messages_for_remote_compaction(
+            &ActiveInputContext::from_history(&history_snapshot),
             new_history,
             COMPACT_USER_MESSAGE_MAX_TOKENS,
             &history.file_audio_durations,
@@ -791,6 +798,7 @@ pub(crate) fn build_compacted_history(
     summary_text: &str,
 ) -> Vec<ResponseItemEnvelope> {
     build_compacted_history_from_items(
+        &ActiveInputContext::from_history(history),
         history.annotated_items(),
         summary_text,
         &history.file_audio_durations,
@@ -798,11 +806,13 @@ pub(crate) fn build_compacted_history(
 }
 
 pub(crate) fn build_compacted_history_from_items(
+    active: &ActiveInputContext<'_>,
     items: &[ResponseItemEnvelope],
     summary_text: &str,
     audio_durations: &FileAudioDurations,
 ) -> Vec<ResponseItemEnvelope> {
     build_compacted_history_with_limit(
+        active,
         items,
         summary_text,
         COMPACT_USER_MESSAGE_MAX_TOKENS,
@@ -811,6 +821,7 @@ pub(crate) fn build_compacted_history_from_items(
 }
 
 fn build_compacted_history_with_limit(
+    active: &ActiveInputContext<'_>,
     items: &[ResponseItemEnvelope],
     summary_text: &str,
     max_tokens: usize,
@@ -818,12 +829,13 @@ fn build_compacted_history_with_limit(
 ) -> Vec<ResponseItemEnvelope> {
     // An injected user message can qualify under both budgets. Its position
     // identifies the occurrence even if another message has the same client ID.
-    let selected = retained_client_items(
+    let mut selected = retained_client_items(
         items,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
         /*window_features*/ None,
     );
+    active.retain(items, &mut selected);
     build_compacted_user_history(items, summary_text, max_tokens, selected)
 }
 
@@ -870,6 +882,10 @@ fn build_compacted_user_history(
                 continue;
             }
             let mut harness_metadata = message.harness_metadata.cloned();
+            if let Some(metadata) = &mut harness_metadata {
+                metadata.file_audio_transcripts.clear();
+                metadata.inline_audio_transcripts.clear();
+            }
             let preserve_content = tokens <= remaining
                 && content
                     .iter()

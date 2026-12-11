@@ -10,3 +10,11 @@ pub fn record_global_operation(
 ) -> Result<()> {
     Ok(())
 }
+
+pub fn record_global_duration(
+    _duration_name: &str,
+    _duration: Duration,
+    _tags: &[(&str, &str)],
+) -> Result<()> {
+    Ok(())
+}

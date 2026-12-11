@@ -52,6 +52,60 @@ pub async fn config_server_bundle_loader(
     }
 }
 
+/// Replace credentials only after the caller applies policy for the new grant.
+pub async fn login_to_config_server<T>(
+    auth: codex_login::AuthConfig,
+    config: &ConfigServer,
+    method: crate::ConfigServerLoginMethod,
+    before_fetch: impl AsyncFnOnce(&ConfigServerResolution) -> std::io::Result<()>,
+    apply_policy: impl AsyncFnOnce(CloudConfigBundleLoader) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let (service, resolution) = create_config_server_service(
+        config,
+        &auth.codex_home,
+        &auth.auth_route_config,
+        /*previous*/ None,
+    )
+    .await
+    .map_err(std::io::Error::other)?;
+    let before_fetch_resolution = resolution.clone();
+    service
+        .login(
+            method,
+            async || before_fetch(&before_fetch_resolution).await,
+            async |loader: CloudConfigBundleLoader| {
+                apply_policy(loader.with_config_server_resolution(resolution)).await
+            },
+        )
+        .await
+}
+
+impl CloudConfigBundleService<ConfigServerSource> {
+    async fn login<T>(
+        mut self,
+        method: crate::ConfigServerLoginMethod,
+        before_fetch: impl AsyncFnOnce() -> std::io::Result<()>,
+        apply_policy: impl AsyncFnOnce(CloudConfigBundleLoader) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let Some(manager) = self.source.auth.take() else {
+            before_fetch().await?;
+            return apply_policy(managed_config_bundle_loader_for_service(self).0).await;
+        };
+        let mut attempt = manager.try_start_login()?;
+        let (config, publish_cache) = attempt
+            .replace_login(async |candidate, attempt| {
+                crate::bundle_loader::sign_in(candidate, attempt, method).await?;
+                before_fetch().await?;
+                self.source.auth = Some(candidate.clone());
+                let (loader, publish_cache) = Box::pin(self.load_for_login()).await?;
+                Ok((apply_policy(loader).await?, publish_cache))
+            })
+            .await?;
+        publish_cache.await;
+        Ok(config)
+    }
+}
+
 /// Git must apply the same policy as Codex without opening the OS keyring.
 /// Refuse protected login before constructing an anonymous bundle loader.
 pub async fn anonymous_config_server_bundle_loader(
@@ -143,7 +197,7 @@ fn config_server_loader_after_failure(
                 None => {
                     initialized
                         .get_or_try_init(|| async move {
-                            let (mut service, _) = create_config_server_service(
+                            let (mut service, resolution) = create_config_server_service(
                                 &config,
                                 &codex_home,
                                 &routes,
@@ -152,7 +206,7 @@ fn config_server_loader_after_failure(
                             .await?;
                             service.policy = policy;
                             let (loader, _) = managed_config_bundle_loader_for_service(service);
-                            Ok(loader)
+                            Ok(loader.with_config_server_resolution(resolution))
                         })
                         .await
                 }
@@ -201,11 +255,16 @@ fn config_server_http_client_factory(
     let endpoints = endpoint
         .as_deref()
         .into_iter()
-        .chain(config.oauth.as_ref().map(|oauth| oauth.token_url.as_str()))
         .chain(
             config
                 .oauth
-                .as_ref()
+                .as_deref()
+                .map(|oauth| oauth.token_url.as_str()),
+        )
+        .chain(
+            config
+                .oauth
+                .as_deref()
                 .and_then(|oauth| oauth.device_authorization_url.as_deref()),
         )
         .filter_map(|endpoint| endpoint.parse().ok());
@@ -251,7 +310,7 @@ impl ConfigServerSource {
         })?;
         Self::new(
             base_url,
-            config.oauth.map(|oauth| *oauth),
+            config.oauth.as_deref().cloned(),
             codex_home,
             factory,
         )

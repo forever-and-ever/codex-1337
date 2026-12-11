@@ -20,8 +20,8 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-const INITIAL_SKILL_DESCRIPTION: &str = "INITIAL_HOST_SKILL_DESCRIPTION";
-const RUNTIME_SKILL_DESCRIPTION: &str = "RUNTIME_HOST_SKILL_DESCRIPTION";
+const INITIAL_SKILL_NAME: &str = "initial-host-skill";
+const RUNTIME_SKILL_NAME: &str = "runtime-host-skill";
 
 #[tokio::test]
 async fn host_skill_catalog_refreshes_once_when_skills_change() -> Result<()> {
@@ -53,8 +53,8 @@ async fn host_skill_catalog_refreshes_once_when_skills_change() -> Result<()> {
         let extra_skills_root = extra_root.path().join("skills");
         write_skill(
             &extra_skills_root,
-            "initial-host-skill",
-            INITIAL_SKILL_DESCRIPTION,
+            INITIAL_SKILL_NAME,
+            "Initial host skill.",
         )?;
         std::fs::write(
             codex_home.path().join("config.toml"),
@@ -106,8 +106,8 @@ stream_max_retries = 0
 
         write_skill(
             &extra_skills_root,
-            "runtime-host-skill",
-            RUNTIME_SKILL_DESCRIPTION,
+            RUNTIME_SKILL_NAME,
+            "Host skill installed at runtime.",
         )?;
         set_extra_roots(&mut app_server, &extra_skills_root).await?;
         run_turn(&mut app_server, &thread.id, "After install").await?;
@@ -115,20 +115,31 @@ stream_max_retries = 0
 
         let requests = response_mock.requests();
         assert_eq!(3, requests.len());
-        let marker_counts = |marker| {
+        let catalog_row_counts = |name| {
+            let row_prefix = format!("- {name}");
             requests
                 .iter()
                 .map(|request| {
                     request
                         .message_input_texts("developer")
                         .iter()
-                        .map(|text| text.matches(marker).count())
+                        .map(|text| {
+                            text.lines()
+                                .filter(|line| {
+                                    // The full roster uses a root alias; host deltas use a path.
+                                    line.strip_prefix(&row_prefix).is_some_and(|suffix| {
+                                        suffix.starts_with(": ")
+                                            || (suffix.starts_with(" [") && suffix.contains("]: "))
+                                    })
+                                })
+                                .count()
+                        })
                         .sum::<usize>()
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(vec![1, 1, 1], marker_counts(INITIAL_SKILL_DESCRIPTION));
-        assert_eq!(vec![0, 1, 1], marker_counts(RUNTIME_SKILL_DESCRIPTION));
+        assert_eq!(vec![1, 1, 1], catalog_row_counts(INITIAL_SKILL_NAME));
+        assert_eq!(vec![0, 1, 1], catalog_row_counts(RUNTIME_SKILL_NAME));
 
         Ok(())
     })

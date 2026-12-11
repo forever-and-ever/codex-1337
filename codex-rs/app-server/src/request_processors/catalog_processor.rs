@@ -195,10 +195,25 @@ impl CatalogRequestProcessor {
                 .check_thread_model_provider(&config)
                 .await
                 .map_err(|err| config_load_error(&err))?;
-            if let Err(error) = gateway.resolve_access_token().await {
+            let token = match gateway.oauth_session() {
+                Some(session) => session
+                    .as_ref()
+                    .clone()
+                    .without_interactive_login()
+                    .resolve_access_token()
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| err.to_string()),
+                None => gateway
+                    .resolve_access_token()
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| err.to_string()),
+            };
+            if let Err(error) = token {
                 let current = self
                     .config_manager
-                    .load_latest_config(/*fallback_cwd*/ None)
+                    .load_non_project_config_with_provider(params.model_provider.as_deref())
                     .await
                     .map_err(|err| config_load_error(&err))?;
                 // An explicit selection need not match the current default.
@@ -623,7 +638,14 @@ impl CatalogRequestProcessor {
                         .await;
                     let outcome = snapshot.outcome();
                     let errors = errors_to_info(&outcome.errors);
-                    let skills = skills_to_info(&outcome.skills, &outcome.disabled_paths);
+                    let mut skills = skills_to_info(&outcome.skills, &outcome.disabled_paths);
+                    // The bundled directory is shared by projects with different features.
+                    if !config.features.enabled(Feature::ConfigTools) {
+                        skills.retain(|skill| {
+                            skill.scope != codex_app_server_protocol::SkillScope::System
+                                || skill.name != codex_skills::SETTINGS_SKILL_NAME
+                        });
+                    }
                     (
                         index,
                         codex_app_server_protocol::SkillsListEntry {

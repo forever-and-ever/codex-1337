@@ -9,6 +9,7 @@ use codex_app_server_protocol::AdditionalPermissionProfile;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
+use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::FileChangeApprovalDecision;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::JSONRPCMessage;
@@ -16,8 +17,12 @@ use codex_app_server_protocol::PermissionGrantScope;
 use codex_app_server_protocol::PermissionsRequestApprovalResponse;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerRequestResolvedNotification;
+use codex_app_server_protocol::ThreadReadParams;
+use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::ThreadStatus;
+use codex_app_server_protocol::ThreadUnreadPosition;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
@@ -60,187 +65,191 @@ async fn code_mode_uses_permissions_approved_in_the_same_cell(
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     mock_server::run(&[&server], async {
-    MockResponsesConfig::new(&server.uri())
-        .with_model("gpt-5.4")
-        .with_approval_policy("on-request")
-        .with_sandbox_mode("read-only")
-        .with_root_config(r#"approvals_reviewer = "user""#)
-        .enable_feature(Feature::RequestPermissionsTool)
-        .enable_feature(Feature::CodeModeOnly)
-        .enable_feature(Feature::GuardianApproval)
-        .write(codex_home.path())?;
-    write_models_cache_with_models(codex_home.path(), vec![model_info_from_slug("gpt-5.4")])
-        .await?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-    let cwd = app.auto_env()?.selection().cwd.clone();
-    let fs = app.auto_env()?.environment().get_filesystem();
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
+        MockResponsesConfig::new(&server.uri())
+            .with_model("gpt-5.4")
+            .with_approval_policy("on-request")
+            .with_sandbox_mode("read-only")
+            .with_root_config(r#"approvals_reviewer = "user""#)
+            .enable_feature(Feature::RequestPermissionsTool)
+            .enable_feature(Feature::CodeModeOnly)
+            .enable_feature(Feature::GuardianApproval)
+            .write(codex_home.path())?;
+        write_models_cache_with_models(codex_home.path(), vec![model_info_from_slug("gpt-5.4")])
+            .await?;
+        let mut app = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .build_initialized()
+            .await?;
+        let cwd = app.auto_env()?.selection().cwd.clone();
+        let fs = app.auto_env()?.environment().get_filesystem();
+        let ThreadStartResponse { thread, .. } =
+            app.start_thread(ThreadStartParams::default()).await?;
 
-    let command = if strict_auto_review {
-        "echo same-cell-review"
-    } else {
-        "echo same-cell-grant > granted.txt"
-    };
-    let mut events = vec![responses::sse(vec![
-        responses::ev_response_created("same-cell"),
-        responses::ev_custom_tool_call(
-            "same-cell",
-            "exec",
-            &format!(
-                r#"await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}}});
+        let command = if strict_auto_review {
+            "echo same-cell-review"
+        } else {
+            "echo same-cell-grant > granted.txt"
+        };
+        let mut events = vec![responses::sse(vec![
+            responses::ev_response_created("same-cell"),
+            responses::ev_custom_tool_call(
+                "same-cell",
+                "exec",
+                &format!(
+                    r#"// @exec: {{"yield_time_ms": 60000}}
+await tools.permissions__request_permissions({{permissions: {{file_system: {{write: ["."]}}}}}});
 text(await tools.exec_command({{cmd: "{command}"}}));"#,
+                ),
             ),
-        ),
-        responses::ev_completed("same-cell"),
-    ])];
-    if strict_auto_review {
-        events.push(responses::sse(vec![
-            responses::ev_response_created("guardian-review"),
-            responses::ev_assistant_message(
-                "guardian-review",
-                r#"{"outcome":"deny","rationale":"same-cell command requires review"}"#,
-            ),
-            responses::ev_completed("guardian-review"),
-        ]));
-    }
-    events.push(create_final_assistant_message_sse_response("done")?);
-    let mock = responses::mount_sse_sequence(&server, events).await;
-    let TurnStartResponse { turn } = app
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id.clone(),
-                input: vec![V2UserInput::Text {
-                    text: "request permission, then run the command in the same cell".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                ..Default::default()
-            },
-        })
-        .await?;
-    let request = timeout(
-        DEFAULT_READ_TIMEOUT,
-        app.read_stream_until_request_message(),
-    )
-    .await??;
-    let ServerRequest::PermissionsRequestApproval { request_id, params } = request else {
-        anyhow::bail!("expected permission approval, got {request:?}");
-    };
-    assert_eq!((&params.thread_id, &params.turn_id), (&thread.id, &turn.id));
-    app.send_response(
-        request_id,
-        json!({
-            "permissions": params.permissions,
-            "scope": scope,
-            "strictAutoReview": strict_auto_review,
-        }),
-    )
-    .await?;
-    let mut command_approved = false;
-    loop {
-        match timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await?? {
-            JSONRPCMessage::Request(request)
-                if cfg!(windows) && !strict_auto_review && !command_approved =>
-            {
-                // Without a Windows sandbox backend, command approval is still required.
-                // Check the grant before approving so stale same-cell permissions still fail.
-                let ServerRequest::CommandExecutionRequestApproval {
-                    request_id,
-                    params: command_params,
-                } = ServerRequest::try_from(request)?
-                else {
-                    anyhow::bail!("expected Windows command approval");
-                };
-                assert_eq!(
-                    (
-                        command_params.thread_id,
-                        command_params.turn_id,
-                        command_params.environment_id,
-                        command_params.cwd,
-                        command_params.additional_permissions,
-                    ),
-                    (
-                        thread.id.clone(),
-                        turn.id.clone(),
-                        params.environment_id.clone(),
-                        Some(params.cwd.clone()),
-                        Some(AdditionalPermissionProfile {
-                            network: params.permissions.network.clone(),
-                            file_system: params.permissions.file_system.clone(),
-                        }),
-                    ),
-                );
-                app.send_response(
-                    request_id,
-                    serde_json::to_value(CommandExecutionRequestApprovalResponse {
-                        decision: CommandExecutionApprovalDecision::Accept,
-                    })?,
-                )
-                .await?;
-                command_approved = true;
-            }
-            JSONRPCMessage::Request(request) => {
-                anyhow::bail!(
-                    "the approved command must not ask for another approval: {request:?}"
-                );
-            }
-            JSONRPCMessage::Notification(notification)
-                if notification.method == "turn/completed" =>
-            {
-                let completed: TurnCompletedNotification =
-                    serde_json::from_value(notification.params.expect("turn/completed params"))?;
-                assert_eq!(
-                    (
-                        completed.thread_id,
-                        completed.turn.id,
-                        completed.turn.status
-                    ),
-                    (thread.id, turn.id, TurnStatus::Completed),
-                );
-                break;
-            }
-            _ => {}
+            responses::ev_completed("same-cell"),
+        ])];
+        if strict_auto_review {
+            events.push(responses::sse(vec![
+                responses::ev_response_created("guardian-review"),
+                responses::ev_assistant_message(
+                    "guardian-review",
+                    r#"{"outcome":"deny","rationale":"same-cell command requires review"}"#,
+                ),
+                responses::ev_completed("guardian-review"),
+            ]));
         }
-    }
+        events.push(create_final_assistant_message_sse_response("done")?);
+        let mock = responses::mount_sse_sequence(&server, events).await;
+        let TurnStartResponse { turn } = app
+            .request(|request_id| ClientRequest::TurnStart {
+                request_id,
+                params: TurnStartParams {
+                    thread_id: thread.id.clone(),
+                    input: vec![V2UserInput::Text {
+                        text: "request permission, then run the command in the same cell"
+                            .to_string(),
+                        text_elements: Vec::new(),
+                    }],
+                    ..Default::default()
+                },
+            })
+            .await?;
+        let request = timeout(
+            DEFAULT_READ_TIMEOUT,
+            app.read_stream_until_request_message(),
+        )
+        .await??;
+        let ServerRequest::PermissionsRequestApproval { request_id, params } = request else {
+            anyhow::bail!("expected permission approval, got {request:?}");
+        };
+        assert_eq!((&params.thread_id, &params.turn_id), (&thread.id, &turn.id));
+        app.send_response(
+            request_id,
+            json!({
+                "permissions": params.permissions,
+                "scope": scope,
+                "strictAutoReview": strict_auto_review,
+            }),
+        )
+        .await?;
+        let mut command_approved = false;
+        loop {
+            match timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await?? {
+                JSONRPCMessage::Request(request)
+                    if cfg!(windows) && !strict_auto_review && !command_approved =>
+                {
+                    // Without a Windows sandbox backend, command approval is still required.
+                    // Check the grant before approving so stale same-cell permissions still fail.
+                    let ServerRequest::CommandExecutionRequestApproval {
+                        request_id,
+                        params: command_params,
+                    } = ServerRequest::try_from(request)?
+                    else {
+                        anyhow::bail!("expected Windows command approval");
+                    };
+                    assert_eq!(
+                        (
+                            command_params.thread_id,
+                            command_params.turn_id,
+                            command_params.environment_id,
+                            command_params.cwd,
+                            command_params.additional_permissions,
+                        ),
+                        (
+                            thread.id.clone(),
+                            turn.id.clone(),
+                            params.environment_id.clone(),
+                            Some(params.cwd.clone()),
+                            Some(AdditionalPermissionProfile {
+                                network: params.permissions.network.clone(),
+                                file_system: params.permissions.file_system.clone(),
+                            }),
+                        ),
+                    );
+                    app.send_response(
+                        request_id,
+                        serde_json::to_value(CommandExecutionRequestApprovalResponse {
+                            decision: CommandExecutionApprovalDecision::Accept,
+                        })?,
+                    )
+                    .await?;
+                    command_approved = true;
+                }
+                JSONRPCMessage::Request(request) => {
+                    anyhow::bail!(
+                        "the approved command must not ask for another approval: {request:?}"
+                    );
+                }
+                JSONRPCMessage::Notification(notification)
+                    if notification.method == "turn/completed" =>
+                {
+                    let completed: TurnCompletedNotification = serde_json::from_value(
+                        notification.params.expect("turn/completed params"),
+                    )?;
+                    assert_eq!(
+                        (
+                            completed.thread_id,
+                            completed.turn.id,
+                            completed.turn.status
+                        ),
+                        (thread.id, turn.id, TurnStatus::Completed),
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
 
-    let requests = mock.requests();
-    let output = requests
-        .last()
-        .expect("model continuation")
-        .custom_tool_call_output("same-cell");
-    if strict_auto_review {
-        assert_eq!(
-            requests
-                .iter()
-                .filter(|request| {
-                    request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
-                })
-                .count(),
-            1,
-            "strict review must apply to the next command in the same cell; output: {output}",
-        );
-        assert!(
-            output
-                .to_string()
-                .contains("same-cell command requires review")
-        );
-    } else {
-        let contents = fs
-            .read_file(
-                &cwd.join("granted.txt")?,
-                ReadFileOptions::default(),
-                /*sandbox*/ None,
-            )
-            .await
-            .with_context(|| {
-                format!("the approved same-cell command must write the file; output: {output}")
-            })?;
-        assert_eq!(String::from_utf8(contents)?.trim(), "same-cell-grant");
-    }
-    Ok(())
+        let requests = mock.requests();
+        let output = requests
+            .last()
+            .expect("model continuation")
+            .custom_tool_call_output("same-cell");
+        if strict_auto_review {
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| {
+                        request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
+                    })
+                    .count(),
+                1,
+                "strict review must apply to the next command in the same cell; output: {output}",
+            );
+            assert!(
+                output
+                    .to_string()
+                    .contains("same-cell command requires review")
+            );
+        } else {
+            let contents = fs
+                .read_file(
+                    &cwd.join("granted.txt")?,
+                    ReadFileOptions::default(),
+                    /*sandbox*/ None,
+                )
+                .await
+                .with_context(|| {
+                    format!("the approved same-cell command must write the file; output: {output}")
+                })?;
+            assert_eq!(String::from_utf8(contents)?.trim(), "same-cell-grant");
+        }
+        Ok(())
     })
     .await
 }
@@ -295,7 +304,7 @@ async fn steps_capture_permission_grants_and_preserve_their_scope(
                         "request-grant-cell",
                         "exec",
                         r#"// @exec: {"yield_time_ms": 60000}
-await tools.request_permissions({permissions: {file_system: {write: ["."]}}});"#,
+await tools.permissions__request_permissions({permissions: {file_system: {write: ["."]}}});"#,
                     ),
                     responses::ev_completed("request-grant"),
                 ]),
@@ -497,14 +506,22 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next tur
     .await
 }
 
-/// Permission requests from a background cell still belong to its original turn.
-/// Its next operation must observe both the approved access and any strict-review requirement.
-#[test_case(false; "turn_grant")]
-#[test_case(true; "strict_review")]
+enum BackgroundReply {
+    Grant,
+    StrictReview,
+    InvalidPath,
+}
+
+/// Grants belong to the originating turn. A malformed reply interrupts the
+/// turn currently serving the request and leaves the thread usable.
+#[test_case(BackgroundReply::Grant; "turn_grant")]
+#[test_case(BackgroundReply::StrictReview; "strict_review")]
+#[test_case(BackgroundReply::InvalidPath; "invalid_path")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn background_cell_uses_permissions_requested_after_next_turn_starts(
-    strict_auto_review: bool,
+    reply: BackgroundReply,
 ) -> Result<()> {
+    let strict_auto_review = matches!(reply, BackgroundReply::StrictReview);
     skip_if_wine_exec!(
         Ok(()),
         "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
@@ -552,7 +569,7 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
                         r#"// @exec: {{"yield_time_ms": 60000}}
 yield_control();
 {started}
-await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}}});
+await tools.permissions__request_permissions({{permissions: {{file_system: {{write: ["."]}}}}}});
 {operation}"#,
                     ),
                 ),
@@ -610,28 +627,38 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
         ]),
     )
     .await;
-    let mut events = vec![responses::sse(vec![
-        responses::ev_response_created("next-turn"),
-        responses::ev_custom_tool_call(
-            "next-cell",
-            "exec",
-            &format!("// @exec: {{\"yield_time_ms\": 60000}}\n{started}"),
-        ),
-        responses::ev_completed("next-turn"),
-    ])];
-    events.push(responses::sse(vec![
-        responses::ev_response_created("wait-background"),
-        responses::ev_function_call(
-            "wait-background",
-            "wait",
-            &json!({"cell_id": cell_id, "yield_time_ms": 60000}).to_string(),
-        ),
-        responses::ev_completed("wait-background"),
-    ]));
-    events.push(create_final_assistant_message_sse_response(
-        "next turn done",
-    )?);
-    let mock = responses::mount_sse_sequence(&server, events).await;
+    // An invalid grant can interrupt before the model asks to wait on the cell.
+    responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_response_created("next-turn"),
+            responses::ev_custom_tool_call(
+                "next-cell",
+                "exec",
+                &format!("// @exec: {{\"yield_time_ms\": 60000}}\n{started}"),
+            ),
+            responses::ev_completed("next-turn"),
+        ]),
+    )
+    .await;
+    responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_response_created("wait-background"),
+            responses::ev_function_call(
+                "wait-background",
+                "wait",
+                &json!({"cell_id": cell_id, "yield_time_ms": 60000}).to_string(),
+            ),
+            responses::ev_completed("wait-background"),
+        ]),
+    )
+    .await;
+    let mock = responses::mount_sse_once(
+        &server,
+        create_final_assistant_message_sse_response("next turn done")?,
+    )
+    .await;
     let TurnStartResponse { turn } = app
         .request(|request_id| ClientRequest::TurnStart {
             request_id,
@@ -646,6 +673,7 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
         })
         .await?;
     let mut saw_permission_request = false;
+    let mut path_error = None;
     let mut unexpected_approvals = Vec::new();
     loop {
         match timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await?? {
@@ -656,10 +684,16 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
                         (&params.thread_id, &params.turn_id),
                         (&thread.id, &first_turn.id)
                     );
+                    let permissions = match reply {
+                        BackgroundReply::InvalidPath => {
+                            json!({"fileSystem": {"write": ["relative"]}})
+                        }
+                        _ => serde_json::to_value(params.permissions)?,
+                    };
                     app.send_response(
                         request_id,
                         json!({
-                            "permissions": params.permissions,
+                            "permissions": permissions,
                             "scope": PermissionGrantScope::Turn,
                             "strictAutoReview": strict_auto_review,
                         }),
@@ -679,11 +713,44 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
                 }
                 request => anyhow::bail!("unexpected server request: {request:?}"),
             },
+            JSONRPCMessage::Notification(notification) if notification.method == "error" => {
+                let error: ErrorNotification =
+                    serde_json::from_value(notification.params.context("error params")?)?;
+                path_error = Some(error);
+            }
             JSONRPCMessage::Notification(notification)
                 if notification.method == "turn/completed" =>
             {
                 let completed: TurnCompletedNotification =
                     serde_json::from_value(notification.params.expect("turn/completed params"))?;
+                if matches!(reply, BackgroundReply::InvalidPath) {
+                    let error = path_error.context("expected path error before turn/completed")?;
+                    assert_eq!(
+                        (&error.thread_id, &error.turn_id),
+                        (&thread.id, &first_turn.id)
+                    );
+                    assert!(
+                        error
+                            .error
+                            .message
+                            .contains("failed to localize granted filesystem paths")
+                    );
+                    assert_eq!(
+                        (completed.turn.id, completed.turn.status),
+                        (turn.id, TurnStatus::Interrupted)
+                    );
+                    let read: ThreadReadResponse = app
+                        .request(|request_id| ClientRequest::ThreadRead {
+                            request_id,
+                            params: ThreadReadParams {
+                                thread_id: thread.id,
+                                include_turns: false,
+                            },
+                        })
+                        .await?;
+                    assert_eq!(read.thread.status, ThreadStatus::Idle);
+                    return Ok(());
+                }
                 assert_eq!(
                     (
                         completed.thread_id,
@@ -703,7 +770,7 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
         Vec::<String>::new(),
         "A's approved write must not need a second approval after B starts"
     );
-    let requests = mock.requests();
+    let continuation = mock.single_request();
     if strict_auto_review {
         assert_eq!(
             guardian_mock
@@ -717,10 +784,7 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
             1,
             "strict review must apply to A's next command after B starts"
         );
-        let output = requests
-            .last()
-            .expect("next turn continuation")
-            .function_call_output("wait-background");
+        let output = continuation.function_call_output("wait-background");
         assert!(
             output
                 .to_string()
@@ -740,6 +804,74 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
     Ok(())
     })
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_permission_reply_marks_the_interrupted_turn_unread() -> Result<()> {
+    let home = tempfile::TempDir::new()?;
+    let server = responses::start_mock_server().await;
+    responses::mount_sse_once(&server, create_request_permissions_sse_response("call")?).await;
+    MockResponsesConfig::new(&server.uri())
+        .enable_feature(Feature::Sqlite)
+        .enable_feature(Feature::RequestPermissionsTool)
+        .with_approval_policy("on-request")
+        .write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let thread_id = app
+        .start_thread(ThreadStartParams::default())
+        .await?
+        .thread
+        .id;
+    app.send_turn_start_request(TurnStartParams {
+        thread_id: thread_id.clone(),
+        input: vec![V2UserInput::Text {
+            text: "Pick a directory".into(),
+            text_elements: vec![],
+        }],
+        ..Default::default()
+    })
+    .await?;
+    let ServerRequest::PermissionsRequestApproval { request_id, .. } = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_stream_until_request_message(),
+    )
+    .await??
+    else {
+        anyhow::bail!("expected a permission request");
+    };
+    app.send_response(
+        request_id,
+        json!({
+            "permissions": {"fileSystem": {"write": ["relative"]}},
+            "scope": "turn"
+        }),
+    )
+    .await?;
+    let completed: TurnCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_notification("turn/completed"),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Interrupted);
+    let read: ThreadReadResponse = app
+        .request(|request_id| ClientRequest::ThreadRead {
+            request_id,
+            params: ThreadReadParams {
+                thread_id,
+                include_turns: false,
+            },
+        })
+        .await?;
+    assert_eq!(
+        read.read_state.context("expected read state")?.first_unread,
+        Some(ThreadUnreadPosition::Turn {
+            turn_id: completed.turn.id
+        })
+    );
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

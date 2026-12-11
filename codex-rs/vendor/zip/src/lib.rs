@@ -24,6 +24,7 @@ pub use crate::format::system::System;
 pub use crate::read::HasZipMetadata;
 pub use crate::read::ZipArchive;
 pub use crate::read::ZipReadOptions;
+pub use crate::write::PreparedZipFile;
 pub use crate::write::ZipWriter;
 
 #[cfg(feature = "aes-crypto")]

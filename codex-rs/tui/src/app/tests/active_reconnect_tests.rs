@@ -369,7 +369,7 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
                 None
             )
         );
-        assert!(old_sender.app_event_tx.is_closed());
+        assert!(old_sender.channel().is_closed());
         assert!(session.task_tools_available(id));
         assert_eq!(app.current_displayed_thread_id(), Some(id));
         assert_eq!(
@@ -608,7 +608,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     while let Ok(event) = events.try_recv() {
         if matches!(
-            event,
+            observed_app_event(&event),
             AppEvent::SubmitThreadOp {
                 op: AppCommand::UserTurn { .. },
                 ..
@@ -880,7 +880,7 @@ pub(super) async fn drain_history(
 ) -> Result<String> {
     while let Ok(event) = events.try_recv() {
         if matches!(
-            event,
+            observed_app_event(&event),
             AppEvent::InsertHistoryCell(_)
                 | AppEvent::SubmitThreadOp {
                     op: AppCommand::UserTurn { .. },

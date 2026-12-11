@@ -5,6 +5,25 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "startup_orchestration_tests.rs"]
+mod tests;
+
+// These targets log raw upgrade headers, messages, or reversible frame hex.
+// Filter before all TUI log sinks; marking headers sensitive cannot redact bytes.
+fn safe_to_log(metadata: &tracing::Metadata<'_>) -> bool {
+    !matches!(
+        (*metadata.level(), metadata.target()),
+        (tracing::Level::DEBUG, "tungstenite::protocol")
+            | (
+                tracing::Level::TRACE,
+                "tungstenite::handshake::client"
+                    | "tungstenite::protocol"
+                    | "tungstenite::protocol::frame"
+            )
+    )
+}
+
 pub(super) async fn run_main_inner(
     mut cli: Cli,
     arg0_paths: Arg0DispatchPaths,
@@ -51,15 +70,30 @@ pub(super) async fn run_main_inner(
         )
     };
 
-    cli.shared
-        .take_auto_review_config_overrides(&mut cli.config_overrides);
+    if cli.auto_review {
+        if cli.agents_overview {
+            // The overview has no initial conversation.
+            cli.shared
+                .take_auto_review_config_overrides(&mut cli.config_overrides);
+        } else {
+            let mut config = cli.config_overrides.clone();
+            cli.shared.take_auto_review_config_overrides(&mut config);
+            cli.initial_approval_preset = Some(InitialApprovalPreset {
+                config,
+                overrides_root_permissions: false,
+            });
+        }
+    }
 
-    // Map the legacy --search flag to the canonical web_search mode.
+    // Apply --search to the thread, not to the shared server's configuration.
+    // Keep its override after explicit -c assignments.
     let overrides_before_search = cli.config_overrides.raw_overrides.len();
     if cli.web_search {
-        cli.config_overrides
-            .raw_overrides
-            .push("web_search=\"live\"".to_string());
+        let choice = "web_search=\"live\"".to_string();
+        cli.config_overrides.raw_overrides.push(choice.clone());
+        if let Some(preset) = &mut cli.initial_approval_preset {
+            preset.config.raw_overrides.push(choice);
+        }
     }
 
     // When using `--oss`, let the bootstrapper pick the model (defaulting to
@@ -208,20 +242,12 @@ pub(super) async fn run_main_inner(
 
     let mut daemon_exclusion = daemon_startup::exclusion(
         &cli,
-        &cli_kv_overrides,
+        &cli_kv_overrides[..overrides_before_search],
         &launch_loader_overrides,
         workload_identity_selected,
         std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
     );
     let reuse_implicit_local_daemon = daemon_exclusion.is_none();
-    let search_forces_embedded = cli.web_search
-        && daemon_startup::config_exclusion(
-            &cli_kv_overrides[..overrides_before_search],
-            &launch_loader_overrides,
-            strict_config,
-            cli.bypass_hook_trust,
-        )
-        .is_none();
     let search_only_config_override = !workload_identity_selected
         && cli.web_search
         && startup_preflight::has_only_search_config_override(&cli_kv_overrides)
@@ -312,7 +338,7 @@ pub(super) async fn run_main_inner(
                 .bootstrap_config
                 .config_layer_stack
                 .requirements_toml(),
-            codex_cloud_config::ConfigServerLoginMethod::Browser,
+            device_login::config_server_login_method,
         )
         .await?
     } else {
@@ -557,31 +583,6 @@ pub(super) async fn run_main_inner(
         && !app_server_target.uses_remote_workspace();
     if auto_start_daemon
         && daemon_exclusion.is_none()
-        && should_show_provider_setup_wizard(
-            LoginStatus::NotAuthenticated,
-            config.model_provider.requires_openai_auth,
-            &config,
-            &AppServerTarget::Embedded,
-            Feature::GatewaySetupWizard,
-        )
-        && startup_draft
-            .run_until(
-                config
-                    .auth_config()
-                    .load_auth(/*enable_codex_api_key_env*/ false),
-            )
-            .await?
-            .ok()
-            .flatten()
-            .is_none()
-    {
-        // These wizards use credentials from the launch environment and rebuild the
-        // embedded server with the selected provider after onboarding.
-        daemon_exclusion = Some(daemon_startup::GATEWAY_SIGN_IN_EXCLUSION);
-        app_server_target = AppServerTarget::Embedded;
-    }
-    if auto_start_daemon
-        && daemon_exclusion.is_none()
         && matches!(&app_server_target, AppServerTarget::Embedded)
         && daemon_startup::uses_wsl_drvfs(&codex_home)
     {
@@ -767,14 +768,7 @@ pub(super) async fn run_main_inner(
                 Some("custom configuration loader") => "custom_config_loader",
                 Some(
                     "command-line configuration overrides (-c, --enable, --disable, or --search)",
-                ) => {
-                    if search_forces_embedded {
-                        "search"
-                    } else {
-                        "config_override"
-                    }
-                }
-                Some(daemon_startup::GATEWAY_SIGN_IN_EXCLUSION) => "gateway_sign_in",
+                ) => "config_override",
                 Some(daemon_startup::WSL_DRVFS_EXCLUSION) => "wsl_drvfs",
                 Some("this Windows launcher") => "windows_detach_restricted",
                 Some("daemon feature settings") => "daemon_compatibility",
@@ -814,11 +808,13 @@ pub(super) async fn run_main_inner(
 
     set_default_client_residency_requirement(config.enforce_residency.value());
 
-    if let Some(warning) = add_dir_warning_message(
-        &cli.add_dir,
-        &config.permissions.effective_permission_profile(),
-        config.cwd.as_path(),
-    ) {
+    if cli.initial_approval_preset.is_none()
+        && let Some(warning) = add_dir_warning_message(
+            &cli.add_dir,
+            &config.permissions.effective_permission_profile(),
+            config.cwd.as_path(),
+        )
+    {
         #[allow(clippy::print_stderr)]
         {
             restore_terminal_before_fatal_exit();
@@ -912,7 +908,13 @@ pub(super) async fn run_main_inner(
                     // Provider setup may print progress or block in an external downloader.
                     // Restore ordinary signal handling so Ctrl+C can interrupt that process.
                     crossterm::terminal::disable_raw_mode()?;
-                    ensure_oss_provider_ready(provider_id, &config).await
+                    ensure_oss_provider_ready(
+                        provider_id,
+                        config.model_providers.get(provider_id),
+                        config.model.as_deref(),
+                        config.http_client_factory(),
+                    )
+                    .await
                 },
             )
             .await?;
@@ -931,6 +933,7 @@ pub(super) async fn run_main_inner(
         .with(recorder.layer())
         .with(otel_logger_layer)
         .with(otel_tracing_layer)
+        .with(tracing_subscriber::filter::filter_fn(safe_to_log))
         .try_init();
     // Diagnostics stay in memory; they reach disk only on SIGUSR1 or a panic.
     let recorder_dumps = codex_flight_recorder::dump_dir(config.codex_home.as_path());

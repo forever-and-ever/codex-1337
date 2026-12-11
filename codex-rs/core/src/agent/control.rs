@@ -1,5 +1,6 @@
 mod idle_close;
 
+use crate::CodexThread;
 use crate::TurnInputRequest;
 use crate::TurnInputSubmission;
 use crate::TurnStartOptions;
@@ -90,6 +91,7 @@ pub use residency::ThreadEvictionOutcome;
 mod resume;
 mod retirement;
 mod root_handoff;
+pub(crate) use root_handoff::guardian_mcp_handoff;
 mod runtime;
 mod runtime_context;
 mod sender_context;
@@ -175,6 +177,18 @@ impl LocalAgentControl {
     ) -> CodexResult<String> {
         let state = self.runtime.upgrade()?;
         let thread = state.get_thread(agent_id).await?;
+        self.send_input_to_thread(&thread, input, start_options)
+            .await
+    }
+
+    /// Send input to the selected runtime without resolving its thread ID again.
+    pub(crate) async fn send_input_to_thread(
+        &self,
+        thread: &Arc<CodexThread>,
+        input: Vec<ResolvedUserInput>,
+        start_options: TurnStartOptions,
+    ) -> CodexResult<String> {
+        let state = self.runtime.upgrade()?;
         let result = match thread
             .start_or_steer_resolved_turn(
                 TurnInputRequest::<ResolvedUserInput>::user_input(input).on_start(start_options),
@@ -195,7 +209,7 @@ impl LocalAgentControl {
             )),
             Err(err) => Err(err),
         };
-        self.handle_thread_request_result(agent_id, &state, result)
+        self.handle_thread_request_result(thread, &state, result)
             .await
     }
 
@@ -328,6 +342,8 @@ impl LocalAgentControl {
             MessageDelivery::publish(&context, state.extensions.message_lifecycle_contributors());
         let log_content = crate::agent_communication::send_log_content(&communication);
         // Loaded recipients retain submission ordering with follow-ups and interrupts.
+        let thread = state.get_thread(agent_id).await?;
+        let guard = self.runtime.pin_v2_residency(&thread).await?;
         let result = submit_loaded_agent_communication(
             agent_id,
             communication,
@@ -335,50 +351,62 @@ impl LocalAgentControl {
             log_content.as_deref(),
             start_options,
             |op, parent_turn_id, root_turn_id| {
-                state.send_op(agent_id, op, parent_turn_id, root_turn_id, delivery)
+                state.send_pinned_op(&thread, op, parent_turn_id, root_turn_id, guard, delivery)
             },
         )
         .await;
-        self.handle_thread_request_result(agent_id, state, result)
+        self.handle_thread_request_result(&thread, state, result)
             .await
     }
 
     /// Interrupt the current task for an existing agent thread.
     pub(crate) async fn interrupt_agent(&self, agent_id: ThreadId, op: Op) -> CodexResult<String> {
         let state = self.runtime.upgrade()?;
-        self.handle_thread_request_result(
-            agent_id,
-            &state,
-            state
-                .send_op(
-                    agent_id, op, /*parent_turn_id*/ None, /*root_turn_id*/ None,
-                    /*message_delivery*/ None,
-                )
-                .await,
-        )
-        .await
+        let thread = state.get_thread(agent_id).await?;
+        self.interrupt_thread(&thread, op).await
+    }
+
+    pub(crate) async fn interrupt_thread(
+        &self,
+        thread: &Arc<CodexThread>,
+        op: Op,
+    ) -> CodexResult<String> {
+        let state = self.runtime.upgrade()?;
+        let result = state
+            .send_pinned_op(
+                thread, op, /*parent_turn_id*/ None, /*root_turn_id*/ None,
+                /*residency_guard*/ None, /*message_delivery*/ None,
+            )
+            .await;
+        self.handle_thread_request_result(thread, &state, result)
+            .await
     }
 
     async fn handle_thread_request_result<T>(
         &self,
-        agent_id: ThreadId,
-        state: &Arc<ThreadManagerState>,
+        thread: &Arc<CodexThread>,
+        state: &ThreadManagerState,
         result: CodexResult<T>,
     ) -> CodexResult<T> {
+        let agent_id = thread.session.thread_id;
         if result
             .as_ref()
             .is_err_and(|err| matches!(err.details(), CodexErrorDetails::InternalAgentDied))
         {
-            // A dead V2 runtime is still a retained agent until its owner retires it.
-            let retain_metadata = if let Ok(thread) = state.get_thread(agent_id).await {
-                thread.multi_agent_version() == Some(MultiAgentVersion::V2)
-                    && !thread.config_snapshot().await.ephemeral
-            } else {
-                false
-            };
-            let _ = state.remove_thread(&agent_id).await;
-            self.forget_v2_residency(agent_id);
-            if !retain_metadata {
+            // A dead durable V2 runtime remains a retained agent. A replacement
+            // runtime must not be removed by the failed operation from its predecessor.
+            let retain_metadata = thread.multi_agent_version() == Some(MultiAgentVersion::V2)
+                && !thread.config_snapshot().await.ephemeral;
+            let _ = state.remove_thread_if_matches(&agent_id, thread).await;
+            let threads = state.threads.read().await;
+            if !retain_metadata
+                && threads.get(&agent_id).is_none_or(|thread| {
+                    !Arc::ptr_eq(
+                        &self.runtime.registry,
+                        &thread.session.services.local_agent_runtime.registry,
+                    )
+                })
+            {
                 self.runtime.registry.release_spawned_thread(agent_id);
             }
         }

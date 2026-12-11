@@ -248,7 +248,7 @@ fn hwexplode(
 pub struct ImplodeDecoder<R> {
     compressed_reader: R,
     uncompressed_size: u64,
-    state: Option<ImplodeState<Cursor<Vec<u8>>>>,
+    state: Option<ImplodeState<Cursor<Box<[u8]>>>>,
     large_wnd: bool,
     lit_tree: bool,
     stream: Vec<u8>,
@@ -273,6 +273,10 @@ impl<R: Read> ImplodeDecoder<R> {
     pub fn into_inner(self) -> R {
         self.compressed_reader
     }
+
+    pub fn inner(&self) -> &R {
+        &self.compressed_reader
+    }
 }
 
 impl<R: Read> Read for ImplodeDecoder<R> {
@@ -291,7 +295,7 @@ impl<R: Read> Read for ImplodeDecoder<R> {
 
                 let bit_length = compressed_bytes.len() as u64 * 8;
                 self.state.insert(ImplodeState::new(
-                    Cursor::new(compressed_bytes),
+                    Cursor::new(compressed_bytes.into_boxed_slice()),
                     bit_length,
                     uncomp_len,
                     self.large_wnd,
@@ -362,7 +366,12 @@ mod tests {
     /// the reader past the end of the data.
     #[test]
     fn truncated_stream_is_an_error() {
-        for cut in 0..HAMLET_256.len() {
+        #[cfg(not(miri))]
+        let cuts_iter = 0..HAMLET_256.len();
+        #[cfg(miri)]
+        let cuts_iter = (0..8).chain((HAMLET_256.len() - 8)..HAMLET_256.len());
+
+        for cut in cuts_iter {
             let r = std::panic::catch_unwind(|| {
                 let mut dst = Vec::new();
                 let r = hwexplode(&HAMLET_256[..cut], 256, false, false, false, &mut dst);

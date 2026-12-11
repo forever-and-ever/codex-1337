@@ -22,6 +22,37 @@ use super::turn_submissions::ServerOperation;
 use super::turn_submissions::ThreadMutation;
 
 impl App {
+    pub(super) fn thread_backend_id(&self, id: ThreadId) -> Option<crate::backend_id::BackendId> {
+        self.thread_event_channels.get(&id)?.backend_id
+    }
+
+    pub(super) fn retained_thread_on_backend(
+        &self,
+        thread_id: ThreadId,
+        backend: crate::backend_id::BackendId,
+    ) -> bool {
+        // The map is scoped to the mounted backend; saved leases carry the explicit owner too.
+        self.thread_event_channels
+            .get(&thread_id)
+            .is_some_and(|channel| channel.backend_id.is_none_or(|owner| owner == backend))
+    }
+
+    pub(super) fn report_interrupt_failure(&mut self, failure: Arc<ThreadInterruptFailure>) {
+        let current = self.current_displayed_thread_id() == Some(failure.key.thread_id)
+            && self
+                .thread_event_channels
+                .get(&failure.key.thread_id)
+                .is_some_and(|channel| {
+                    channel
+                        .backend_id
+                        .is_none_or(|owner| owner == failure.key.backend_id)
+                        && failure.source.ptr_eq(&Arc::downgrade(&channel.store))
+                });
+        if current {
+            failure.display(&mut self.chat_widget, None);
+        }
+    }
+
     pub(super) fn abort_thread_event_listener(&mut self, thread_id: ThreadId) {
         if let Some(handle) = self.thread_event_listener_tasks.remove(&thread_id) {
             handle.abort();
@@ -369,7 +400,7 @@ impl App {
                     }
                 }
             }
-            ServerRequest::PermissionsRequestApproval { params, .. } => {
+            ServerRequest::PermissionsRequestApproval { request_id, params } => {
                 // TODO(anp): Remove this native-path localization error path once core permission
                 // paths remain PathUri after crossing the app-server boundary.
                 let permissions = params.permissions.clone().try_into().map_err(|err| {
@@ -382,7 +413,7 @@ impl App {
                     ApprovalRequest::Permissions(PermissionsApprovalRequest {
                         thread_id,
                         thread_label,
-                        call_id: params.item_id.clone(),
+                        request_id: request_id.clone(),
                         environment_id: params.environment_id.clone(),
                         reason: params.reason.clone(),
                         permissions,
@@ -515,7 +546,12 @@ impl App {
         thread_id: ThreadId,
         op: AppCommand,
     ) -> Result<()> {
-        if self.thread_unavailable(thread_id) {
+        if self.thread_unavailable(thread_id)
+            || self.abandoned_side_threads.contains(&thread_id)
+            || self
+                .thread_backend_id(thread_id)
+                .is_some_and(|owner| owner != app_server.backend_id())
+        {
             if matches!(&op, AppCommand::UserTurn { .. }) {
                 let draft = self.user_turn_draft(thread_id, &op).await;
                 self.restore_submission_drafts(
@@ -751,16 +787,7 @@ impl App {
                 final_output_json_schema,
                 collaboration_mode,
             } => {
-                let enabled = self.chat_widget.daybreak_enabled
-                    && !self.chat_widget.side_conversation_active()
-                    && !self.side_threads.contains_key(&thread_id);
-                let eligible_account = self.chat_widget.daybreak_account_eligible();
-                let cyber_access_program = match crate::daybreak::program_for_turn(
-                    self.chat_widget.model_catalog().models(),
-                    model,
-                    eligible_account,
-                    enabled,
-                ) {
+                let cyber_access_program = match self.daybreak_program_for_turn(thread_id, model) {
                     Ok(program) => program,
                     Err(message) => {
                         if !self
@@ -828,11 +855,10 @@ impl App {
                     thread_id,
                     client_user_message_id.clone(),
                     items.to_vec(),
-                    cwd.clone(),
+                    cwd.as_path(),
                     turn_approval_policy,
                     turn_approvals_reviewer,
                     permissions_override,
-                    config.permissions.user_visible_workspace_roots(),
                     model.to_string(),
                     effort.clone(),
                     *summary,
@@ -1069,7 +1095,11 @@ impl App {
             .take_resolution_record(&thread_id.to_string(), op)
             .map_err(|err| color_eyre::eyre::eyre!(err))?
         else {
-            return Ok(false);
+            // A stale consent callback cannot resolve a different pending request.
+            return Ok(matches!(
+                op,
+                AppCommand::UserInputAnswer { .. } | AppCommand::RequestPermissionsResponse { .. }
+            ));
         };
         let Some(reply) = resolution.request.reply else {
             return Err(color_eyre::eyre::eyre!(
@@ -1079,6 +1109,14 @@ impl App {
 
         // Consume replay authority before delivery: a closed original connection is not
         // permission to retry the answer on a different connection.
+        let history = resolution.history.and_then(|history| {
+            (self.current_displayed_thread_id() == Some(thread_id)).then(|| {
+                super::turn_submissions::PromptReplyPublication {
+                    view: self.chat_widget.event_sender().clone(),
+                    history,
+                }
+            })
+        });
         self.enqueue_server_operation(
             app_server,
             thread_id,
@@ -1086,6 +1124,7 @@ impl App {
                 super::turn_submissions::ServerRequestDelivery::Resolved {
                     reply,
                     result: resolution.result,
+                    history,
                 },
             )),
         );
@@ -2155,6 +2194,9 @@ impl App {
             ThreadBufferedEvent::HistoryEntryResponse(event) => {
                 self.chat_widget.handle_history_entry_response(event);
             }
+            ThreadBufferedEvent::InterruptFailure(failure) => {
+                self.report_interrupt_failure(failure)
+            }
             ThreadBufferedEvent::FarmReceipt {
                 thread_id,
                 request_id,
@@ -2190,6 +2232,9 @@ impl App {
             }
             ThreadBufferedEvent::HistoryEntryResponse(event) => {
                 self.chat_widget.handle_history_entry_response(event)
+            }
+            ThreadBufferedEvent::InterruptFailure(failure) => {
+                failure.display(&mut self.chat_widget, Some(ReplayKind::ThreadSnapshot));
             }
             ThreadBufferedEvent::FarmReceipt {
                 thread_id,

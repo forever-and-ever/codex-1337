@@ -431,6 +431,7 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
     assert_eq!(turns[0]["cyberAccessProgram"], "standard");
     assert_eq!(turns[1]["cyberAccessProgram"], "daybreakBlue");
     assert_eq!(turns[2]["cyberAccessProgram"], "standard");
+    let preference_writes = recorded_params(&requests, "config/batchWrite").len();
     app.chat_widget
         .set_feature_enabled(Feature::CliDaybreak, /*enabled*/ false);
     for target in [thread_id, background_thread_id] {
@@ -445,8 +446,15 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
     }
     app.settle_turn_submissions(&mut server).await?;
     let turns = recorded_params(&requests, "turn/start");
+    // The parent opted into Daybreak and cannot silently start without it.
+    // The side chat was always excluded and can still submit ordinary input.
+    assert_eq!(turns.len(), 4);
     assert!(turns[3]["cyberAccessProgram"].is_null());
-    assert!(turns[4]["cyberAccessProgram"].is_null());
+    assert!(app.chat_widget.daybreak_enabled);
+    assert_eq!(
+        recorded_params(&requests, "config/batchWrite").len(),
+        preference_writes
+    );
     app.chat_widget
         .set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
     app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
@@ -474,7 +482,7 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
             requires_openai_auth: app.chat_widget.requires_openai_auth(),
             ..Default::default()
         });
-    assert!(!app.chat_widget.daybreak_enabled);
+    assert!(app.chat_widget.daybreak_enabled);
     let request_id = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|event| match event {
             AppEvent::FetchModels { request_id } => Some(request_id),
@@ -515,11 +523,11 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
     app.settle_turn_submissions(&mut server).await?;
     let turns = recorded_params(&requests, "turn/start");
     assert_eq!(
-        turns[5..]
+        turns[4..]
             .iter()
             .map(|turn| turn["cyberAccessProgram"].as_str())
             .collect::<Vec<_>>(),
-        vec![None, None, None, Some("daybreakBlue"), Some("standard")]
+        vec![Some("daybreakBlue"), Some("standard")]
     );
     while events.try_recv().is_ok() {}
 
@@ -562,8 +570,16 @@ async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
         .apply_external_edit("account-scoped prompt".into());
     app.chat_widget
         .handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let turn = next_user_turn_op(&mut ops);
+    assert!(
+        !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. })),
+        "the editor refused unconfirmed access"
+    );
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "account-scoped prompt"
+    );
     while events.try_recv().is_ok() {}
+    // A command already in the mailbox also cannot rely on the old account's catalogue.
     let turns_before_identity = recorded_params(&requests, "turn/start").len();
     app.submit_thread_op(&mut server, thread_id, turn).await?;
     app.settle_turn_submissions(&mut server).await?;
@@ -1906,6 +1922,7 @@ async fn older_pagination_reconciles_review_prompts_across_page_boundaries() -> 
     let events = std::iter::once(EventMsg::TurnStarted(TurnStartedEvent {
         turn_attribution: None,
         turn_id: "cross-page-review-turn".to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         trace_id: None,
         started_at: None,
@@ -1993,8 +2010,18 @@ async fn older_pagination_reconciles_review_prompts_across_page_boundaries() -> 
             crate::app_server_session::HISTORY_ITEM_PAGE_LIMIT,
         )
         .await?;
-    app.handle_older_history_page(&mut tui, &mut app_server, thread_id, &cursor, Ok(page))
-        .await?;
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
+    app.handle_older_history_page(
+        &mut tui,
+        &mut app_server,
+        thread_id,
+        &cursor,
+        &owner,
+        Ok(page),
+    )
+    .await?;
 
     let visible_user_messages = app
         .transcript_cells
@@ -2074,6 +2101,7 @@ async fn transcript_alt_beginning_loads_every_older_history_page() -> Result<()>
     let events = std::iter::once(EventMsg::TurnStarted(TurnStartedEvent {
         turn_attribution: None,
         turn_id: "multi-page-turn".to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         trace_id: None,
         started_at: None,
@@ -2495,6 +2523,7 @@ async fn paginated_resume_and_fork_survive_post_response_hydration_failure() -> 
         let events = std::iter::once(EventMsg::TurnStarted(TurnStartedEvent {
             turn_attribution: None,
             turn_id: turn_id.clone(),
+            client_turn_id: None,
             root_turn_id: None,
             trace_id: None,
             started_at: None,
@@ -2683,6 +2712,7 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
     let events = std::iter::once(EventMsg::TurnStarted(TurnStartedEvent {
         turn_attribution: None,
         turn_id: "scrollback-pagination-turn".to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         trace_id: None,
         started_at: None,
@@ -3283,7 +3313,7 @@ async fn cold_paginated_subagent_transcript_excludes_inherited_parent_history() 
         panic!("paginated subagent should expose its child user message");
     };
     assert_eq!(resumed.session.thread_id, child_thread_id);
-    assert_eq!(child_entry.turn_id, child_turn.id);
+    assert_eq!(child_entry.turn_id, child_turn.turn.id);
     assert_eq!(
         content,
         &[UserInput::Text {
@@ -4160,6 +4190,7 @@ async fn command_center_read_only_open_requests_and_failure_preservation() -> Re
                     EventMsg::TurnStarted(TurnStartedEvent {
                         turn_attribution: None,
                         turn_id: format!("saved-turn-{index}"),
+                        client_turn_id: None,
                         root_turn_id: None,
                         trace_id: None,
                         started_at: None,

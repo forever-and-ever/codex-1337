@@ -105,7 +105,7 @@ async fn history_reads_omit_items_this_build_cannot_read() -> Result<()> {
     assert_eq!(
         turns
             .into_iter()
-            .flat_map(|turn| turn.items)
+            .flat_map(|entry| entry.turn.items)
             .collect::<Vec<_>>(),
         saved
             .into_iter()

@@ -12,6 +12,7 @@ use super::ThreadRealtimeItem;
 use super::ThreadSection;
 use super::ThreadSectionAppearance;
 use super::ThreadSource;
+use super::ThreadTurnMetadataPage;
 use super::Turn;
 use super::TurnEnvironmentParams;
 use super::TurnError;
@@ -65,6 +66,13 @@ pub use codex_protocol::tool_policy::ToolPolicyCeiling;
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadStartParams {
+    /// Select MCP with true or native web search with false.
+    /// If Apps is unavailable or managed settings require standalone search,
+    /// Core uses native routing, including its existing hosted fallback.
+    /// Omit to use existing routing.
+    #[experimental("thread/start.useSearchMcp")]
+    #[ts(optional = nullable)]
+    pub use_search_mcp: Option<bool>,
     #[ts(optional = nullable)]
     pub model: Option<String>,
     #[ts(optional = nullable)]
@@ -153,8 +161,7 @@ pub struct ThreadStartParams {
     ///
     /// Omitted selects the default environment when environment access is
     /// enabled. Empty disables environment access for turns that do not
-    /// provide a turn override. Non-empty selects the first environment as the
-    /// current turn environment.
+    /// provide a turn override. Only a sole selection is the default.
     #[experimental("thread/start.environments")]
     #[ts(optional = nullable)]
     pub environments: Option<Vec<TurnEnvironmentParams>>,
@@ -376,6 +383,22 @@ pub struct ThreadExtensionDetachParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadExtensionDetachResponse {}
 
+/// Add a prepared environment to a thread during the specified active turn.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct ThreadEnvironmentAttachParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub environment_id: String,
+    pub cwd: LegacyAppPathString,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadEnvironmentAttachResponse {}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -386,7 +409,7 @@ pub struct ThreadSettings {
     #[schemars(with = "codex_utils_absolute_path::AbsolutePathBuf")]
     #[ts(as = "codex_utils_absolute_path::AbsolutePathBuf")]
     pub cwd: LegacyAppPathString,
-    /// Environments configured for future turns, in priority order, primary first.
+    /// Environments configured for future turns. Only a sole selection is the default.
     /// `null` means the server does not expose the selection; [] means none are selected.
     #[experimental("thread/settings.environments")]
     #[serde(default)]
@@ -439,6 +462,13 @@ pub struct ThreadSettingsUpdatedNotification {
 ///
 /// Prefer using thread_id whenever possible.
 pub struct ThreadResumeParams {
+    /// Select MCP with true or native web search with false.
+    /// If Apps is unavailable or managed settings require standalone search,
+    /// Core uses native routing, including its existing hosted fallback.
+    /// Omit to use existing routing.
+    #[experimental("thread/resume.useSearchMcp")]
+    #[ts(optional = nullable)]
+    pub use_search_mcp: Option<bool>,
     pub thread_id: String,
 
     /// [UNSTABLE] FOR CODEX CLOUD - DO NOT USE.
@@ -619,7 +649,7 @@ pub struct TurnsPage {
 impl From<ThreadTurnsListResponse> for TurnsPage {
     fn from(response: ThreadTurnsListResponse) -> Self {
         Self {
-            data: response.data,
+            data: response.data.into_iter().map(|entry| entry.turn).collect(),
             next_cursor: response.next_cursor,
             backwards_cursor: response.backwards_cursor,
         }
@@ -640,6 +670,13 @@ impl From<ThreadTurnsListResponse> for TurnsPage {
 ///
 /// Prefer using thread_id whenever possible.
 pub struct ThreadForkParams {
+    /// Select MCP with true or native web search with false.
+    /// If Apps is unavailable or managed settings require standalone search,
+    /// Core uses native routing, including its existing hosted fallback.
+    /// Omit to use existing routing.
+    #[experimental("thread/fork.useSearchMcp")]
+    #[ts(optional = nullable)]
+    pub use_search_mcp: Option<bool>,
     pub thread_id: String,
     /// How to close an inherited unfinished turn; omission retains interruption semantics.
     #[serde(default, skip_serializing_if = "super::ThreadForkSnapshot::is_default")]
@@ -2157,15 +2194,38 @@ pub struct ThreadTurnsListParams {
     #[ts(optional = nullable)]
     pub sort_direction: Option<SortDirection>,
     /// How much item detail to include for each returned turn; defaults to summary.
+    /// With experimental API enabled, summary turns can also carry saved metadata.
     #[ts(optional = nullable)]
     pub items_view: Option<TurnItemsView>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadTurnsListTurn {
+    #[serde(flatten)]
+    pub turn: Turn,
+    /// First page of metadata for this turn. Null means metadata is unavailable.
+    /// An empty page with no continuation means extraction found no records.
+    /// Continue via `thread/metadata/list` with this turn ID and the page's cursor.
+    #[experimental("thread/turns/list.metadata")]
+    pub metadata: Option<ThreadTurnMetadataPage>,
+}
+
+impl From<Turn> for ThreadTurnsListTurn {
+    fn from(turn: Turn) -> Self {
+        Self {
+            turn,
+            metadata: None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadTurnsListResponse {
-    pub data: Vec<Turn>,
+    pub data: Vec<ThreadTurnsListTurn>,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     /// if None, there are no more turns to return.
     pub next_cursor: Option<String>,

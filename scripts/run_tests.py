@@ -66,8 +66,7 @@ FIXTURE_BINARIES = (
             "core_test_support",
         ),
     ),
-    # Core suites use codex-exec's arg0 helpers, except the RMCP sandbox
-    # integration, which drives the full codex sandbox CLI.
+    # The MCP sandbox suites drive the full codex sandbox CLI.
     (
         "codex-cli",
         "codex",
@@ -75,8 +74,9 @@ FIXTURE_BINARIES = (
             "app_test_support",
             "codex-app-server",
             "codex-cli",
-            "codex-rmcp-client",
             "codex-core",
+            "codex-mcp",
+            "codex-rmcp-client",
             "codex-tui",
         ),
     ),
@@ -181,6 +181,7 @@ FIXTURE_BINARIES = (
 # Fixtures that unit tests spawn. A --lib run builds only these: building a
 # package's binary compiles its library again outside the test configuration.
 UNIT_TEST_FIXTURES = (
+    ("codex-cli", "codex", ("codex-mcp",)),
     (
         "codex-code-mode-host",
         "codex-code-mode-host",

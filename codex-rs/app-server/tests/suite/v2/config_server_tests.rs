@@ -4,6 +4,7 @@ use super::https_mock::tls_listener;
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::TestAppServer;
+use codex_app_server_protocol::ConfigWriteResponse;
 use codex_app_server_protocol::LoginAccountResponse;
 use codex_app_server_protocol::LogoutAccountResponse;
 use codex_app_server_protocol::ThreadResumeParams;
@@ -16,6 +17,7 @@ use codex_config::test_support::CloudConfigBundleFixture;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,15 +31,23 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
+#[test_case::test_case("config_server", ProviderPolicy::Required, Some("openai"); "config server enforces the provider")]
+#[test_case::test_case("gateway", ProviderPolicy::Required, Some("openai"); "gateway enforces the provider")]
+#[test_case::test_case("gateway", ProviderPolicy::Default, None; "cloud config overrides the gateway default")]
+#[test_case::test_case("gateway", ProviderPolicy::LocalPin, Some("openai"); "local pin can name a cloud definition")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_server_settings_are_fetched_and_applied_at_startup() -> Result<()> {
+async fn config_server_settings_are_fetched_and_applied_at_startup(
+    enrollment: &str,
+    policy: ProviderPolicy,
+    thread_override: Option<&str>,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let setup = ConfigServerSetup::new().await?;
+    let setup = ConfigServerSetup::with_provider(enrollment, policy).await?;
     let mut app = setup.start_app().await?;
     setup.assert_only_bundle_request().await?;
     let started = app
         .start_thread(ThreadStartParams {
-            model_provider: Some("openai".into()),
+            model_provider: thread_override.map(str::to_string),
             ..Default::default()
         })
         .await?;
@@ -77,6 +87,11 @@ async fn config_server_settings_are_cached_across_restart_and_resume() -> Result
         .await?;
     app.shutdown_gracefully().await?;
 
+    // The selected provider is defined only in the bundle. Strict startup must
+    // fetch that bundle before resolving a selection saved by Settings.
+    let path = setup.home.path().join("config.toml");
+    let config = std::fs::read_to_string(&path)?;
+    std::fs::write(path, format!("model_provider = 'company'\n{config}"))?;
     let mut app = setup.start_app().await?;
     let resumed = app
         .send_thread_resume_request(ThreadResumeParams {
@@ -93,6 +108,63 @@ async fn config_server_settings_are_cached_across_restart_and_resume() -> Result
     Ok(())
 }
 
+#[test_case::test_case(false; "cloud_allowlist")]
+#[test_case::test_case(true; "local_allowlist_with_cloud_definition")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_cloud_provider_survives_strict_gateway_restart(local_list: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let setup = ConfigServerSetup::with_provider("gateway", ProviderPolicy::Selectable).await?;
+    if local_list {
+        let path = setup.home.path().join("requirements.toml");
+        let enrollment = std::fs::read_to_string(&path)?;
+        std::fs::write(
+            path,
+            format!("allowed_model_providers = ['company']\n{enrollment}"),
+        )?;
+    }
+    let mut app = setup.start_app().await?;
+    let id = app
+        .send_request("modelProvider/list", Some(json!({})))
+        .await?;
+    let list: serde_json::Value = app.read_response(id).await?;
+    assert_eq!(list["defaultProviderId"], "gateway");
+    assert_eq!(list["canChangeDefault"], true);
+    assert_eq!(
+        list["data"]
+            .as_array()
+            .expect("provider list")
+            .iter()
+            .map(|row| row["id"].as_str().expect("provider ID"))
+            .collect::<Vec<_>>(),
+        vec!["company", "gateway"]
+    );
+    let id = app
+        .send_request(
+            "modelProvider/default/set",
+            Some(json!({"providerId": "company"})),
+        )
+        .await?;
+    let _: ConfigWriteResponse = app.read_response(id).await?;
+    app.shutdown_gracefully().await?;
+
+    let mut app = setup.start_app().await?;
+    let started = app.start_thread(ThreadStartParams::default()).await?;
+    assert_eq!(started.model_provider, "company");
+    setup
+        .assert_turn_uses_managed_instructions(&mut app, &started.thread.id)
+        .await?;
+    app.shutdown_gracefully().await?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum ProviderPolicy {
+    LocalPin,
+    Selectable,
+    Default,
+    Required,
+}
+
 struct ConfigServerSetup {
     home: TempDir,
     config_server: MockServer,
@@ -103,14 +175,23 @@ struct ConfigServerSetup {
 
 impl ConfigServerSetup {
     async fn new() -> Result<Self> {
+        Self::with_provider("config_server", ProviderPolicy::Required).await
+    }
+
+    async fn with_provider(enrollment: &str, policy: ProviderPolicy) -> Result<Self> {
+        Self::with_bundle(enrollment, policy, CloudConfigBundleFixture::default()).await
+    }
+
+    async fn with_bundle(
+        enrollment: &str,
+        policy: ProviderPolicy,
+        bundle: CloudConfigBundleFixture,
+    ) -> Result<Self> {
         let home = tempdir()?;
         let config_server = MockServer::start().await;
         let inference = responses::start_mock_server().await;
-        let requirements = format!(
-            r#"additional_developer_instructions = 'Company requirements'
-model_provider = 'company'
-
-[model_providers.company]
+        let provider = format!(
+            r#"[model_providers.company]
 name = 'Company'
 base_url = {:?}
 env_key = 'CONFIG_SERVER_TEST_KEY'
@@ -118,10 +199,24 @@ wire_api = 'responses'
 "#,
             inference.uri()
         );
-        let bundle = CloudConfigBundleFixture::enterprise_config(
-            "developer_instructions = 'Company defaults'",
-        )
-        .add_enterprise_requirement(requirements)
+        let bundle = bundle
+            .add_enterprise_config("developer_instructions = 'Company defaults'")
+            .add_enterprise_requirement(
+                "additional_developer_instructions = 'Company requirements'",
+            );
+        let bundle = bundle.add_enterprise_requirement(provider);
+        let bundle = if enrollment == "gateway" {
+            bundle.add_enterprise_requirement("allowed_model_providers = ['company']")
+        } else {
+            bundle
+        };
+        let bundle = match policy {
+            ProviderPolicy::Selectable | ProviderPolicy::LocalPin => bundle,
+            ProviderPolicy::Default => bundle.add_enterprise_config("model_provider = 'company'"),
+            ProviderPolicy::Required => {
+                bundle.add_enterprise_requirement("model_provider = 'company'")
+            }
+        }
         .into_bundle();
         Mock::given(method("GET"))
             .and(path("/team/codex/config/bundle"))
@@ -131,9 +226,14 @@ wire_api = 'responses'
 
         let (origin, ca_path, tls) = https_mock_server(home.path(), &config_server).await?;
         let base_url = format!("{origin}/team/");
+        let pin = if matches!(policy, ProviderPolicy::LocalPin) {
+            "allowed_model_providers = ['company']\nmodel_provider = 'company'\n"
+        } else {
+            ""
+        };
         std::fs::write(
             home.path().join("requirements.toml"),
-            format!("[config_server]\nbase_url = {base_url:?}\n"),
+            format!("{pin}[{enrollment}]\nbase_url = {base_url:?}\n"),
         )?;
         std::fs::write(
             home.path().join("config.toml"),
@@ -176,6 +276,7 @@ wire_api = 'responses'
             .with_codex_home(self.home.path())
             .with_args(&["--strict-config"])
             .with_env_overrides(&env)
+            .with_json_logging("codex_app_server::otel_reloader=info")
             .build_initialized()
             .await
     }

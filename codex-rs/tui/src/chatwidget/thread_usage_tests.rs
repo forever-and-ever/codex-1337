@@ -98,7 +98,16 @@ async fn billing_prefers_a_known_quota_plan_in_either_reply_order() {
 #[tokio::test]
 async fn pending_status_card_uses_the_corrected_plan_for_its_usage_reply() {
     let mut rows = Vec::new();
-    for original_plan in [PlanType::Business, PlanType::Plus] {
+    for (original_plan, corrected_plan, native_usage_usd_micros) in [
+        (PlanType::Business, PlanType::Ent26, Some(1_800_000)),
+        (PlanType::Plus, PlanType::Ent26, Some(1_800_000)),
+        (PlanType::Unknown, PlanType::HcConsumption, Some(1_800_000)),
+        (PlanType::Unknown, PlanType::HcConsumption, None),
+        (PlanType::Unknown, PlanType::Law, Some(1_800_000)),
+        (PlanType::Unknown, PlanType::Law, None),
+        (PlanType::Unknown, PlanType::FinServ, Some(1_800_000)),
+        (PlanType::Unknown, PlanType::FinServ, None),
+    ] {
         let (mut chat, _, mut events, _) = make_chatwidget_manual_with_sender().await;
         let thread = ThreadId::new();
         chat.thread_id = Some(thread);
@@ -106,15 +115,11 @@ async fn pending_status_card_uses_the_corrected_plan_for_its_usage_reply() {
         chat.test_account_mut().plan = Some(original_plan);
         let status_request = 1;
         chat.show_status(Some(status_request));
-        assert_eq!(
-            events.len(),
-            usize::from(original_plan == PlanType::Business)
-        );
-        let corrected_ent26 =
-            serde_json::from_value(serde_json::json!({"planType": PlanType::Ent26})).unwrap();
-        chat.finish_status_rate_limit_refresh(status_request, vec![corrected_ent26]);
+        let quota =
+            serde_json::from_value(serde_json::json!({"planType": corrected_plan})).unwrap();
+        chat.finish_status_rate_limit_refresh(status_request, vec![quota]);
         let usage = ThreadUsage {
-            native_usage_usd_micros: Some(1_800_000),
+            native_usage_usd_micros,
             ..thread_usage(
                 thread,
                 /*estimated_usage_credits_micros*/ 50_000_000,
@@ -127,16 +132,23 @@ async fn pending_status_card_uses_the_corrected_plan_for_its_usage_reply() {
             request,
             Ok(ThreadUsageOutcome::Available(usage))
         ));
-        let row = render_bottom_popup(&chat, /*width*/ 90)
+        let card = render_bottom_popup(&chat, /*width*/ 90);
+        let row = card
             .lines()
-            .map(|line| line.trim_end().to_owned())
-            .find(|line| line.contains("Thread usage:"))
-            .unwrap();
-        rows.push(format!("{original_plan:?} → Ent26: {}", row.trim()));
+            .map(str::trim)
+            .find(|line| line.starts_with("Thread usage:"))
+            .unwrap_or("<no thread usage row>");
+        rows.push(format!("{original_plan:?} → {corrected_plan:?}: {row}"));
     }
     insta::assert_snapshot!(rows.join("\n"), @r"
     Business → Ent26: Thread usage:        ~$1.80
     Plus → Ent26: Thread usage:        ~$1.80
+    Unknown → HcConsumption: Thread usage:        ~$1.80
+    Unknown → HcConsumption: <no thread usage row>
+    Unknown → Law: Thread usage:        ~$1.80
+    Unknown → Law: <no thread usage row>
+    Unknown → FinServ: Thread usage:        ~$1.80
+    Unknown → FinServ: <no thread usage row>
     ");
 }
 
@@ -357,6 +369,7 @@ async fn replayed_turn_completions_do_not_start_live_billing_refreshes() {
             chat.replay_thread_turns(
                 vec![Turn {
                     id: "replayed-turn".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items: Vec::new(),
                     items_view: TurnItemsView::NotLoaded,

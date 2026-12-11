@@ -38,6 +38,10 @@ pub enum JsonSchemaType {
 /// Optional maps are boxed because most schema nodes do not contain them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct JsonSchema {
+    /// Pointers from the schema root to types inferred for Responses compatibility.
+    /// Code Mode can render the schema without those inferred constraints.
+    #[serde(skip)]
+    pub inferred_type_paths: Box<[jsonptr::PointerBuf]>,
     #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
     pub schema_ref: Option<Box<str>>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]

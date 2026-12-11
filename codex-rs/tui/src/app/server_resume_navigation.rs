@@ -60,7 +60,6 @@ use crate::onboarding::onboarding_screen::DirectoryTrustPreparation;
 use crate::resume_permissions::DeferredResumePreset;
 use crate::resume_permissions::ResumePermissions;
 use crate::resume_permissions::scope_permissions;
-use crate::resume_picker::SessionSelection;
 use crate::startup_hooks_review::HooksReviewDecision;
 use crate::startup_hooks_review::choose_startup_hooks_review;
 use crate::startup_hooks_review::hook_trust_updates;
@@ -642,27 +641,14 @@ impl App {
         hooks: HooksListEntry,
     ) -> Result<()> {
         let mut review_config = context.config.clone();
-        if let ResumePurpose::History(action) = &context.purpose
-            && self.startup_history_input.is_some()
+        if matches!(
+            &context.purpose,
+            ResumePurpose::History(HistoryAction::Resume)
+        ) && self.startup_history_input.is_some()
+            && !matches!(self.app_server_target, AppServerTarget::Embedded)
         {
-            let selection = match action {
-                HistoryAction::Resume => SessionSelection::Resume(context.target.clone()),
-                HistoryAction::Fork => SessionSelection::Fork(context.target.clone()),
-            };
-            if let Err(error) =
-                Self::authenticate_history_start(tui, server, &context.config, &selection).await
-            {
-                self.add_agents_overview_error(format!(
-                    "Unable to sign in to the session provider: {error:#}"
-                ));
-                return Ok(());
-            }
-            if *action == HistoryAction::Resume
-                && !matches!(self.app_server_target, AppServerTarget::Embedded)
-            {
-                // A running remote conversation ignores client hook overrides.
-                review_config.bypass_hook_trust = false;
-            }
+            // A running remote conversation ignores client hook overrides.
+            review_config.bypass_hook_trust = false;
         }
         let decision = match choose_startup_hooks_review(tui, &review_config, hooks, None).await {
             Ok(decision) => decision,
@@ -706,7 +692,6 @@ impl App {
                 let exit =
                     plan.note_consent(crate::onboarding::onboarding_screen::OnboardingResult {
                         directory_trust_persisted: true,
-                        selected_gateway: None,
                         should_exit: false,
                     });
                 assert!(

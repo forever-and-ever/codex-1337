@@ -38,14 +38,17 @@ impl FrameScheduler {
                     // sleep branch, coalescing multiple requests into a single draw.
                 }
                 () = &mut deadline => {
-                    // The timer can be ready alongside queued requests. Drain a bounded
-                    // burst before emitting, rather than painting after the first request
-                    // and then again for the rest of the same burst.
-                    for _ in 0..64 {
-                        let Ok(request) = self.receiver.try_recv() else {
+                    // Only this burst belongs to the firing deadline. Producers may
+                    // enqueue during the drain; their requests remain for the next pass.
+                    let queued = self.receiver.len();
+                    for n in 0..queued {
+                        let Some(request) = self.receiver.recv().await else {
                             break;
                         };
                         self.absorb_request(&mut deadlines, request);
+                        if n % 64 == 63 {
+                            tokio::task::yield_now().await;
+                        }
                     }
                     let now = scheduling_now();
                     let due = deadlines.map(|deadline| deadline.is_some_and(|at| at <= now));

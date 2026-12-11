@@ -465,7 +465,7 @@ impl ThreadRequestProcessor {
         thread_id: ThreadId,
         thread: &Arc<CodexThread>,
     ) -> Result<ThreadRevertRuntimeSnapshot, JSONRPCErrorError> {
-        let (runtime_snapshot, mut shutdown_drain) =
+        let (mut runtime_snapshot, mut shutdown_drain) =
             Box::pin(self.prepare_history_runtime(request_id, thread_id, thread)).await?;
         match wait_for_thread_shutdown(thread).await {
             ThreadShutdownResult::Complete => {}
@@ -495,6 +495,19 @@ impl ThreadRequestProcessor {
                 "thread {thread_id} listener stopped before draining shutdown events"
             ))
         })?;
+        // Shutdown drains accepted settings changes. Snapshot the final state while
+        // preserving the replacement lifetime prepared before shutdown.
+        let cancellation = runtime_snapshot
+            .config
+            .config_layer_stack
+            .mcp_ema_cancellation()
+            .clone();
+        let mut config = thread.config().await.as_ref().clone();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_mcp_ema_cancellation(cancellation);
+        runtime_snapshot.config = config;
+        runtime_snapshot.settings = thread.restorable_thread_settings().await;
         Ok(runtime_snapshot)
     }
 

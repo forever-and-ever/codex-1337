@@ -20,6 +20,7 @@ use codex_app_server_protocol::CreditsSnapshot as CoreCreditsSnapshot;
 use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
 use codex_app_server_protocol::SpendControlLimitSnapshot as CoreSpendControlLimitSnapshot;
+use codex_app_server_protocol::SpendControlUnit;
 use codex_protocol::num_format::format_with_separators;
 
 const STATUS_LIMIT_BAR_SEGMENTS: usize = 20;
@@ -70,8 +71,11 @@ pub(crate) const RATE_LIMIT_STALE_THRESHOLD_MINUTES: i64 = 15;
 /// Display-friendly representation of one usage window from a snapshot.
 #[derive(Debug, Clone)]
 pub(crate) struct RateLimitWindowDisplay {
+    pub captured_at: DateTime<Local>,
     /// Percent used for the window.
     pub used_percent: f64,
+    /// Server reset time, used to retain only live compatible windows.
+    pub resets_at_unix: Option<i64>,
     /// Human-readable local reset time.
     pub resets_at: Option<String>,
     /// Window length in minutes when provided by the server.
@@ -92,7 +96,9 @@ impl RateLimitWindowDisplay {
             resets_at_utc.map(|dt| format_reset_timestamp(dt, captured_at, clock_format));
 
         Self {
+            captured_at,
             used_percent: f64::from(window.used_percent),
+            resets_at_unix: window.resets_at,
             resets_at,
             window_minutes: window.window_duration_mins,
         }
@@ -115,7 +121,7 @@ pub(crate) struct RateLimitSnapshotDisplay {
     pub secondary: Option<RateLimitWindowDisplay>,
     /// Optional credits metadata when available.
     pub credits: Option<CreditsSnapshotDisplay>,
-    /// Optional effective monthly credit limit from workspace spend controls.
+    /// Optional effective monthly limit from workspace or provider spend controls.
     pub individual_limit: Option<SpendControlLimitSnapshotDisplay>,
 }
 
@@ -135,6 +141,7 @@ pub(crate) struct CreditsSnapshotDisplay {
 pub(crate) struct SpendControlLimitSnapshotDisplay {
     /// Local timestamp representing when this monthly usage value was captured.
     pub captured_at: DateTime<Local>,
+    pub unit: SpendControlUnit,
     pub percent_remaining: f64,
     pub used: String,
     pub limit: String,
@@ -202,9 +209,10 @@ impl SpendControlLimitSnapshotDisplay {
     ) -> Option<Self> {
         Some(Self {
             captured_at,
+            unit: value.unit,
             percent_remaining: f64::from(value.remaining_percent.clamp(0, 100)),
-            used: format_credit_amount(&value.used)?,
-            limit: format_credit_amount(&value.limit)?,
+            used: format_spend_amount(&value.used, value.unit)?,
+            limit: format_spend_amount(&value.limit, value.unit)?,
             resets_at: DateTime::<Utc>::from_timestamp(value.resets_at, 0).map(|dt| {
                 format_reset_timestamp(dt.with_timezone(&Local), captured_at, clock_format)
             }),
@@ -357,16 +365,22 @@ pub(crate) fn compose_rate_limit_data_many(
             });
         }
         if let Some(individual_limit) = snapshot.individual_limit.as_ref() {
+            let used = &individual_limit.used;
+            let limit = &individual_limit.limit;
+            let (label, details) = match individual_limit.unit {
+                SpendControlUnit::Credit => (
+                    "Monthly credit limit",
+                    format!("{used} of {limit} credits used"),
+                ),
+                SpendControlUnit::Usd => ("Monthly spend limit", format!("{used} of {limit} used")),
+            };
             rows.push(StatusRateLimitRow {
                 field_id: Some(StatusFieldId::Monthly(snapshot.limit_id.clone())),
-                label: "Monthly credit limit".to_string(),
+                label: label.to_string(),
                 value: StatusRateLimitValue::Window {
                     percent_used: 100.0 - individual_limit.percent_remaining,
                     resets_at: individual_limit.resets_at.clone(),
-                    details: Some(format!(
-                        "{} of {} credits used",
-                        individual_limit.used, individual_limit.limit
-                    )),
+                    details: Some(details),
                 },
             });
         }
@@ -451,12 +465,15 @@ fn format_credit_balance(raw: &str) -> Option<String> {
     None
 }
 
-fn format_credit_amount(raw: &str) -> Option<String> {
+fn format_spend_amount(raw: &str, unit: SpendControlUnit) -> Option<String> {
     let value = raw.trim().parse::<f64>().ok()?;
     if !value.is_finite() || value < 0.0 {
         return None;
     }
-    Some(format_with_separators(value.round() as i64))
+    Some(match unit {
+        SpendControlUnit::Credit => format_with_separators(value.round() as i64),
+        SpendControlUnit::Usd => format!("${value:.2}"),
+    })
 }
 
 #[cfg(test)]
@@ -471,7 +488,9 @@ mod tests {
 
     fn window(used_percent: f64) -> RateLimitWindowDisplay {
         RateLimitWindowDisplay {
+            captured_at: Local::now(),
             used_percent,
+            resets_at_unix: None,
             resets_at: Some("soon".to_string()),
             window_minutes: Some(300),
         }
@@ -536,12 +555,16 @@ mod tests {
             normal_model_slug: None,
             captured_at: now,
             primary: Some(RateLimitWindowDisplay {
+                captured_at: now,
                 used_percent: 20.0,
+                resets_at_unix: None,
                 resets_at: Some("soon".to_string()),
                 window_minutes: Some(60),
             }),
             secondary: Some(RateLimitWindowDisplay {
+                captured_at: now,
                 used_percent: 40.0,
+                resets_at_unix: None,
                 resets_at: Some("later".to_string()),
                 window_minutes: Some(2 * 60),
             }),

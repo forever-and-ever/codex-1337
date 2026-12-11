@@ -3,6 +3,7 @@ use crate::catalog_wording::HOST_ALIASES_INTRO;
 use crate::catalog_wording::RESOURCE_ALIASES_INTRO;
 use crate::catalog_wording::SOURCE_LOCATORS_INTRO;
 
+pub(crate) const COMPACT_HOST_PATHS: &str = "For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.";
 const RESOURCE_ALIAS_INSTRUCTIONS: &str = "- Root aliases: Pass short package locators directly to `skills.read`; it resolves their matching alias from `### Skill roots`.";
 const SKILLS_HOW_TO_USE_WITH_SOURCE_LOCATORS: &str = r###"- Discovery: The list above is the skills available in this session (name + description + source locator). `file` entries live on the host filesystem, `executor package` and `cloud package` entries are accessed directly through `skills.read`, and `custom resource` entries use their provider's access mechanism.
 - Trigger rules: If the user names a skill (with `$SkillName` or plain text) OR the task clearly matches a skill's description shown above, you must use that skill for that turn. Multiple mentions mean use them all. Do not carry skills across turns unless re-mentioned.
@@ -43,6 +44,7 @@ const SKILLS_HOW_TO_USE_WITH_HOST_ALIASES: &str = r###"- Discovery: The list abo
 pub(crate) enum SkillPromptKind {
     Unaliased,
     HostAliases,
+    CompactHostAliases,
     ResourceAliases,
     ResourceAliasesV2,
 }
@@ -60,6 +62,7 @@ impl SkillPromptKind {
         match self {
             Self::Unaliased => SOURCE_LOCATORS_INTRO,
             Self::HostAliases => HOST_ALIASES_INTRO,
+            Self::CompactHostAliases => COMPACT_HOST_PATHS,
             Self::ResourceAliases | Self::ResourceAliasesV2 => RESOURCE_ALIASES_INTRO,
         }
     }
@@ -67,7 +70,7 @@ impl SkillPromptKind {
     pub(crate) fn alias_instructions(self) -> Option<&'static str> {
         match self {
             Self::ResourceAliases | Self::ResourceAliasesV2 => Some(RESOURCE_ALIAS_INSTRUCTIONS),
-            Self::Unaliased | Self::HostAliases => None,
+            Self::Unaliased | Self::HostAliases | Self::CompactHostAliases => None,
         }
     }
 }
@@ -85,7 +88,9 @@ impl SkillPrompt {
             SkillPromptKind::Unaliased
             | SkillPromptKind::ResourceAliases
             | SkillPromptKind::ResourceAliasesV2 => SKILLS_HOW_TO_USE_WITH_SOURCE_LOCATORS,
-            SkillPromptKind::HostAliases => SKILLS_HOW_TO_USE_WITH_HOST_ALIASES,
+            SkillPromptKind::HostAliases | SkillPromptKind::CompactHostAliases => {
+                SKILLS_HOW_TO_USE_WITH_HOST_ALIASES
+            }
         };
         if self.omit_descriptions {
             instructions

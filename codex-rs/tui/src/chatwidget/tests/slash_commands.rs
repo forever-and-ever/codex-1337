@@ -858,7 +858,7 @@ async fn goal_slash_command_uses_plain_text_for_mentions() {
             mention: "figma".to_string(),
             path: "app://figma".to_string(),
         }],
-        crate::bottom_pane::ShellPrefixHandling::Interpret,
+        crate::bottom_pane::CommandPrefixHandling::default(),
     );
 
     chat.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
@@ -1372,7 +1372,7 @@ async fn interrupted_merged_message_history_encodes_mentions_once() {
             mention: "figma".to_string(),
             path: "app://figma".to_string(),
         }],
-        crate::bottom_pane::ShellPrefixHandling::Interpret,
+        crate::bottom_pane::CommandPrefixHandling::default(),
     );
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -2395,14 +2395,9 @@ async fn assert_daybreak_catalog_and_account_gates(provider_id: &str) {
         .set_composer_text(String::new(), Vec::new(), Vec::new());
     chat.bottom_pane
         .set_composer_text("/daybreak".to_string(), Vec::new(), Vec::new());
-    insta::assert_snapshot!(
-        render_bottom_popup(&chat, /*width*/ 80)
-            .lines()
-            .filter(|line| line.contains("broader access"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        @""
-    );
+    assert!(chat.daybreak_enabled);
+    assert!(!chat.daybreak_turn_enabled());
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Disable broader access"));
     chat.set_test_chatgpt_account(true);
     assert!(matches!(
         chat.status_account_display(),
@@ -2426,11 +2421,14 @@ async fn assert_daybreak_catalog_and_account_gates(provider_id: &str) {
         );
     }
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ false);
-    chat.set_daybreak_enabled(/*enabled*/ true);
-    assert!(!chat.daybreak_enabled);
-    assert!(chat.daybreak_command_description().is_none());
+    let thread_id = ThreadId::new();
+    chat.thread_id = Some(thread_id);
+    assert!(chat.daybreak_enabled);
+    assert!(!chat.daybreak_turn_enabled());
     chat.dispatch_command(SlashCommand::Daybreak);
-    assert!(drain_insert_history(&mut rx).is_empty());
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| {
+        matches!(event, AppEvent::PersistDaybreakSelection { thread_id: target, enabled: false } if target == thread_id)
+    }));
 }
 
 #[tokio::test]

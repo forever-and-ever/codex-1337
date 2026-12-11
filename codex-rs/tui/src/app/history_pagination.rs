@@ -20,13 +20,101 @@ use crate::thread_transcript::RawReasoningVisibility;
 #[path = "history_completion.rs"]
 mod completion;
 
+#[derive(Clone, Debug)]
+pub(crate) struct HistoryPageOwner {
+    backend: crate::backend_id::BackendId,
+    epoch: super::thread_events::ConnectionEpoch,
+    store: std::sync::Weak<Mutex<ThreadEventStore>>,
+}
+
+#[derive(Debug)]
+pub(super) struct DeferredHistoryPage {
+    owner: HistoryPageOwner,
+    cursor: HistoryCursor,
+    result: Result<HistoryResponse, String>,
+}
+
 impl App {
+    /// A page belongs to the backend and attachment that requested it, not whichever view is selected.
+    pub(crate) fn history_page_owner(
+        &self,
+        app_server: &AppServerSession,
+        thread_id: ThreadId,
+    ) -> Option<HistoryPageOwner> {
+        let channel = self.thread_event_channels.get(&thread_id)?;
+        let backend_id = app_server.backend_id();
+        if channel.backend_id.is_some_and(|owner| owner != backend_id) {
+            return None;
+        }
+        Some(HistoryPageOwner {
+            backend: backend_id,
+            epoch: self.reconnect.connection_epoch,
+            store: Arc::downgrade(&channel.store),
+        })
+    }
+
+    pub(super) fn resume_visible_history(
+        &self,
+        app_server: &AppServerSession,
+        thread_id: ThreadId,
+    ) {
+        self.resume_history_for_thread(app_server, thread_id);
+        if let Some(peer) = self
+            .active_side_parent_thread_id()
+            .or_else(|| self.side_thread_for_parent(thread_id))
+            .filter(|peer| *peer != thread_id)
+        {
+            self.resume_history_for_thread(app_server, peer);
+        }
+    }
+
+    fn resume_history_for_thread(&self, app_server: &AppServerSession, thread_id: ThreadId) {
+        let Some(owner) = self.history_page_owner(app_server, thread_id) else {
+            return;
+        };
+        let Some(store) = owner.store.upgrade() else {
+            return;
+        };
+        let app_events = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let page = store.lock().await.deferred_history_page.take();
+            if let Some(DeferredHistoryPage {
+                owner,
+                cursor,
+                result,
+            }) = page
+            {
+                app_events.send(AppEvent::OlderThreadHistoryLoaded {
+                    thread_id,
+                    cursor,
+                    owner,
+                    result,
+                });
+            }
+        });
+    }
+
+    pub(super) fn fail_older_history_page(&mut self, tui: &tui::Tui, thread_id: ThreadId) {
+        if self.chat_widget.thread_id() == Some(thread_id) {
+            self.transcript_view.history = TranscriptHistoryState::Failed;
+            if let Some(Overlay::Transcript(overlay)) = self.overlay.as_mut() {
+                overlay.set_history_state(TranscriptHistoryState::Failed);
+            }
+        } else if let Some(pane) = self.side_companions.get_mut(&thread_id) {
+            pane.view.history = TranscriptHistoryState::Failed;
+        }
+        tui.frame_requester().schedule_frame();
+    }
+
     /// Start one bounded page request shared by scrollback refill and the transcript overlay.
     pub(crate) fn request_older_history_page(
         &self,
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
     ) -> bool {
+        let Some(owner) = self.history_page_owner(app_server, thread_id) else {
+            return false;
+        };
         let Some(cursor) = app_server.begin_older_history_page(thread_id) else {
             return false;
         };
@@ -52,6 +140,7 @@ impl App {
             app_event_tx.send(AppEvent::OlderThreadHistoryLoaded {
                 thread_id,
                 cursor,
+                owner,
                 result,
             });
         });
@@ -64,28 +153,62 @@ impl App {
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
         cursor: &HistoryCursor,
+        owner: &HistoryPageOwner,
         result: Result<HistoryResponse, String>,
     ) -> Result<()> {
-        if !app_server.is_older_history_page_pending(thread_id, cursor) {
+        let Some(store) = owner.store.upgrade() else {
+            return Ok(());
+        };
+        if owner.backend != app_server.backend_id() {
+            // The other backend still owns its pagination cursor. Leave the receipt
+            // for that attachment's replay without consulting the visible session.
+            let mut source = store.lock().await;
+            if source.connection_epoch == owner.epoch
+                && source
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.thread_id == thread_id)
+            {
+                source.deferred_history_page = Some(DeferredHistoryPage {
+                    owner: owner.clone(),
+                    cursor: cursor.clone(),
+                    result,
+                });
+            }
             return Ok(());
         }
-        // The widget can already belong to the destination while the transcript still replays.
+        let Some(current) = self.history_page_owner(app_server, thread_id) else {
+            return Ok(());
+        };
+        if owner.backend != current.backend
+            || owner.epoch != current.epoch
+            || !owner.store.ptr_eq(&current.store)
+            || !app_server.is_older_history_page_pending(thread_id, cursor)
+        {
+            return Ok(());
+        }
         let parked = self.chat_widget.thread_id() != Some(thread_id);
-        if self.awaiting_side_replay(tui)
-            || (parked && !self.side_companions.contains_key(&thread_id))
+        if !parked && self.awaiting_side_replay(tui) {
+            store.lock().await.deferred_history_page = Some(DeferredHistoryPage {
+                owner: owner.clone(),
+                cursor: cursor.clone(),
+                result,
+            });
+            return Ok(());
+        }
+        if (parked && !self.side_companions.contains_key(&thread_id))
             || (!parked && tui.is_owned_screen() && !self.scrollback_has_older_history)
         {
             app_server.cancel_older_history_page(thread_id, cursor);
             return Ok(());
         }
-        let page = result.map_err(|err| color_eyre::eyre::eyre!(err))?;
-        let Some(store) = self
-            .thread_event_channels
-            .get(&thread_id)
-            .map(|channel| Arc::clone(&channel.store))
-        else {
-            app_server.cancel_older_history_page(thread_id, cursor);
-            return Ok(());
+        let page = match result {
+            Ok(page) => page,
+            Err(err) => {
+                app_server.cancel_older_history_page(thread_id, cursor);
+                self.fail_older_history_page(tui, thread_id);
+                return Err(color_eyre::eyre::eyre!(err));
+            }
         };
         let (cwd, mut turns) = {
             let store = store.lock().await;
@@ -98,9 +221,17 @@ impl App {
                 store.turns.clone(),
             )
         };
-        let items = app_server
+        let items = match app_server
             .apply_older_history_page(thread_id, cursor, page, &mut turns)
-            .await?;
+            .await
+        {
+            Ok(items) => items,
+            Err(error) => {
+                app_server.cancel_older_history_page(thread_id, cursor);
+                self.fail_older_history_page(tui, thread_id);
+                return Err(error);
+            }
+        };
         let hidden_item_ids = hidden_review_item_ids(&turns);
         let visibility = if self.config.show_raw_agent_reasoning {
             RawReasoningVisibility::Visible
@@ -137,12 +268,28 @@ impl App {
                 .get_mut(&thread_id)
                 .expect("parked transcript retained");
             pane.view.history_loaded(&pane.cells, inserted);
-            pane.view.history = if app_server.has_older_history(thread_id) {
+            let has_older = app_server.has_older_history(thread_id);
+            let continue_to_start = pane.view.history == TranscriptHistoryState::LoadingBeginning;
+            pane.view.history = if has_older {
                 TranscriptHistoryState::Partial
             } else {
+                if continue_to_start {
+                    if pane.view.is_select_mode() {
+                        pane.view.complete_select_beginning(&pane.cells);
+                    } else {
+                        pane.view.jump_to_beginning(&pane.cells);
+                    }
+                }
                 TranscriptHistoryState::Complete
             };
             merge_older_turns(&mut store.lock().await.turns, turns);
+            if has_older
+                && continue_to_start
+                && self.request_older_history_page(app_server, thread_id)
+                && let Some(pane) = self.side_companions.get_mut(&thread_id)
+            {
+                pane.view.history = TranscriptHistoryState::LoadingBeginning;
+            }
             tui.frame_requester().schedule_frame();
             return Ok(());
         }
@@ -250,6 +397,17 @@ impl App {
         }
     }
 
+    fn history_projection_view(
+        &mut self,
+        parked: Option<ThreadId>,
+    ) -> &mut crate::transcript_view::TranscriptView {
+        if let Some(pane) = parked.and_then(|id| self.side_companions.get_mut(&id)) {
+            &mut pane.view
+        } else {
+            &mut self.transcript_view
+        }
+    }
+
     /// Project terminal witnesses with their turn, including still-unloaded failures.
     #[expect(
         clippy::too_many_arguments,
@@ -265,9 +423,13 @@ impl App {
         cwd: &std::path::Path,
         visibility: RawReasoningVisibility,
     ) -> Vec<Arc<dyn HistoryCell>> {
+        let parked = (self.chat_widget.thread_id() != Some(thread_id)
+            && self.side_companions.contains_key(&thread_id))
+        .then_some(thread_id);
         for turn in turns {
             if let Some(id) = crate::transcript_view::dialogue::final_response(turn) {
-                self.transcript_view.record_final_response(id.to_string());
+                self.history_projection_view(parked)
+                    .record_final_response(id.to_string());
             }
         }
         let items = match content {
@@ -280,7 +442,9 @@ impl App {
                     .filter_map(history_cell::FailedTurnCell::from_turn)
                     .map(|failure| Arc::new(failure) as Arc<dyn HistoryCell>)
                     .collect::<Vec<_>>();
-                self.reseat_history_failures(tui, &mut cells);
+                if parked.is_none() {
+                    self.reseat_history_failures(tui, &mut cells);
+                }
                 return cells;
             }
         };
@@ -292,18 +456,17 @@ impl App {
                     call_id,
                     tokens,
                 } => {
-                    self.transcript_view.record_tool_output_tokens(
-                        id.clone(),
-                        call_id.clone(),
-                        *tokens,
-                    );
+                    self.history_projection_view(parked)
+                        .record_tool_output_tokens(id.clone(), call_id.clone(), *tokens);
                 }
                 ThreadItemPayload::ToolInput(input) => {
                     self.repair_question_history(tui, thread_id, input);
-                    self.transcript_view.record_tool_input(input.clone());
+                    self.history_projection_view(parked)
+                        .record_tool_input(input.clone());
                 }
                 ThreadItemPayload::StepAdmission(_) => {
-                    self.transcript_view.record_step_admission(item.clone());
+                    self.history_projection_view(parked)
+                        .record_step_admission(item.clone());
                 }
                 _ => {}
             }
@@ -328,11 +491,12 @@ impl App {
                     },
                 );
                 for cell in projected {
-                    if cell.as_any().is::<history_cell::CodeModeWaitCell>()
-                        || cell
-                            .as_any()
-                            .downcast_ref::<history_cell::CodeModeCell>()
-                            .is_some_and(|block| block.owner().is_some())
+                    if parked.is_none()
+                        && (cell.as_any().is::<history_cell::CodeModeWaitCell>()
+                            || cell
+                                .as_any()
+                                .downcast_ref::<history_cell::CodeModeCell>()
+                                .is_some_and(|block| block.owner().is_some()))
                     {
                         self.admit_code_mode_page_cell(tui, cell, &mut cells);
                     } else {
@@ -349,27 +513,48 @@ impl App {
 
                 if let Some(failure) = history_cell::FailedTurnCell::from_turn(turn) {
                     cells.push(Arc::new(failure));
-                } else if turn.status == TurnStatus::Completed
-                    && let Some(completion) = self
-                        .chat_widget
-                        .completion_cell(turn, Some(ReplayKind::ResumeInitialMessages))
-                {
-                    cells.push(Arc::new(completion));
+                } else if turn.status == TurnStatus::Completed {
+                    let completion = if let Some(pane) =
+                        parked.and_then(|id| self.side_companions.get_mut(&id))
+                    {
+                        history_cell::FinalMessageSeparator::from_turn_once(
+                            turn,
+                            &mut pane.display.rendered_completion_turn_ids,
+                            None,
+                            None,
+                        )
+                    } else {
+                        self.chat_widget
+                            .completion_cell(turn, Some(ReplayKind::ResumeInitialMessages))
+                    };
+                    if let Some(completion) = completion {
+                        cells.push(Arc::new(completion));
+                    }
                 }
             }
         }
+        let retained = parked
+            .and_then(|id| {
+                self.side_companions
+                    .get(&id)
+                    .map(|pane| pane.cells.as_slice())
+            })
+            .unwrap_or(&self.transcript_cells);
         cells.retain(|cell| {
             let Some(thought) = cell.as_any().downcast_ref::<history_cell::ThoughtCell>() else {
                 return true;
             };
-            !self.transcript_cells.iter().any(|cell| {
+            !retained.iter().any(|cell| {
                 cell.as_any()
                     .downcast_ref::<history_cell::ThoughtCell>()
                     .is_some_and(|existing| existing.id == thought.id)
             })
         });
-        self.reseat_history_failures(tui, &mut cells);
-        self.transcript_view.seat_thoughts(&mut cells);
+        if parked.is_none() {
+            self.reseat_history_failures(tui, &mut cells);
+        }
+        self.history_projection_view(parked)
+            .seat_thoughts(&mut cells);
         cells
     }
 
@@ -421,7 +606,7 @@ impl App {
         if self.scrollback_has_older_history
             && (continue_to_start
                 || self.browsing_needs_history()
-                || self.transcript_view.needs_history(&self.transcript_cells))
+                || self.transcript_needs_history())
             && self.request_older_history_page(app_server, thread_id)
         {
             self.transcript_view.history = if continue_to_start {

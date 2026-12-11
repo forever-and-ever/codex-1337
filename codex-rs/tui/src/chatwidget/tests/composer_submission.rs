@@ -644,7 +644,7 @@ async fn local_clipboard_image_does_not_turn_a_held_bang_into_a_shell_command() 
 
     let draft = chat.bottom_pane.composer_recovery_snapshot();
     assert_eq!(draft.text, "[Image #1]!\n");
-    assert_eq!(draft.shell_mode, Some(false));
+    assert_eq!(draft.shell_mode(), Some(false));
     while let Ok(op) = operations.try_recv() {
         assert!(
             !matches!(op, Op::RunUserShellCommand { .. } | Op::UserTurn { .. }),
@@ -1319,7 +1319,7 @@ async fn submission_prefers_selected_duplicate_skill_path() {
             mention: "figma".to_string(),
             path: user_skill_path.to_string_lossy().into_owned(),
         }],
-        crate::bottom_pane::ShellPrefixHandling::Interpret,
+        crate::bottom_pane::CommandPrefixHandling::default(),
     );
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -1511,7 +1511,7 @@ async fn draft_handoffs_preserve_literal_and_shell_bang() {
         source.handle_key_event(KeyEvent::from(KeyCode::Delete));
         let draft = source.composer_draft_snapshot();
         assert_eq!(draft.text, text);
-        assert_eq!(draft.shell_mode, Some(false));
+        assert_eq!(draft.shell_mode(), Some(false));
 
         let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
@@ -1533,7 +1533,7 @@ async fn draft_handoffs_preserve_literal_and_shell_bang() {
         .bottom_pane
         .set_composer_text("!pwd".into(), Vec::new(), Vec::new());
     let draft = source.composer_draft_snapshot();
-    assert_eq!(draft.shell_mode, Some(true));
+    assert_eq!(draft.shell_mode(), Some(true));
     let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
     chat.restore_startup_draft(draft);
@@ -2773,7 +2773,7 @@ fn task_and_plugin_mentions_with_same_name_keep_prompt_order() {
     ];
 
     assert_eq!(
-        mention_bindings_from_user_inputs(&items, "@same @same"),
+        recalled_mentions(&items).0,
         ["thread://task-123", "plugin://same@test"].map(|path| MentionBinding {
             sigil: '@',
             mention: "same".to_string(),
@@ -2795,8 +2795,8 @@ fn task_and_plugin_mentions_with_same_name_keep_prompt_order() {
         items[1].clone(),
     ];
     assert_eq!(
-        mention_bindings_from_user_inputs(&split_items, "Task @same @same"),
-        mention_bindings_from_user_inputs(&items, "@same @same")
+        recalled_mentions(&split_items).0,
+        recalled_mentions(&items).0
     );
 }
 
@@ -2835,7 +2835,7 @@ async fn task_mention_submission_and_transcript_preserve_the_visible_title() {
                 && text.contains("\"threadId\":\"task-123\"")
                 && text.ends_with("Inspect [@Review database migration](thread://task-123)")));
         assert_eq!(
-            mention_bindings_from_user_inputs(&items, &format!("Inspect @{title}")),
+            recalled_mentions(&items).0,
             vec![MentionBinding {
                 sigil: '@',
                 mention: title.to_string(),
@@ -3246,7 +3246,7 @@ async fn image_preparation_failure_restores_full_input_without_submitting() {
         let pixels = image::RgbImage::new(/*width*/ 2, /*height*/ 2);
         pixels.save(&path).unwrap();
         chat.set_remote_image_urls(vec!["https://example.com/remote.png".into()]);
-        chat.bottom_pane.attach_image(path.clone());
+        chat.bottom_pane.attach_images([path.clone()]);
         chat.handle_paste(" describe $file".into());
         chat.bottom_pane.set_composer_text_with_mention_bindings(
             chat.bottom_pane.composer_text(),
@@ -3257,7 +3257,7 @@ async fn image_preparation_failure_restores_full_input_without_submitting() {
                 mention: "file".into(),
                 path: "/tmp/skills/file/SKILL.md".into(),
             }],
-            crate::bottom_pane::ShellPrefixHandling::Interpret,
+            crate::bottom_pane::CommandPrefixHandling::default(),
         );
         let draft = chat.bottom_pane.composer_draft_snapshot();
         if oversized {

@@ -1,7 +1,6 @@
 //! Lay out paired conversations and resize the shared sidebar split.
 
 use super::App;
-use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::side_companion::SideCompanion;
 use super::sidebar;
 use super::sidebar::PaneFocus;
@@ -87,6 +86,7 @@ pub(super) struct SidePaneLayout {
     pub(super) focused: Rect,
     pub(super) passive_thread: ThreadId,
     pub(super) passive: Rect,
+    passive_content_width: u16,
     pub(super) divider: u16,
     pub(super) tab_strip: Rect,
 }
@@ -127,12 +127,7 @@ pub(super) fn pair_layout(
     child: ThreadId,
     [parent, sidebar]: [Rect; 2],
 ) -> Option<SidePaneLayout> {
-    if parent.is_empty()
-        || app
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some()
-    {
+    if parent.is_empty() || app.agents_overview_present() {
         return None;
     }
     let active = app.current_displayed_thread_id()?;
@@ -149,6 +144,7 @@ pub(super) fn pair_layout(
     Some(SidePaneLayout {
         focused,
         passive,
+        passive_content_width: app.local_settings.conversation_width(passive.width),
         passive_thread,
         tab_strip,
         divider: parent.right(),
@@ -436,7 +432,10 @@ impl SidePaneLayout {
         frame: &mut Frame<'_>,
         frames: &FrameRequester,
     ) {
-        let area = self.passive;
+        let area = Rect {
+            width: self.passive_content_width,
+            ..self.passive
+        };
         // Keep the live composer's bottom hint row blank on the inactive side.
         let available = area.height.saturating_sub(1);
         let composer_height = available.min(3);

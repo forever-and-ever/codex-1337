@@ -980,7 +980,7 @@ pub(super) async fn catalog_denied_reads_model_change_requests() -> Result<Vec<R
                 model
             })
             .collect();
-        let mut builder = test_codex()
+        let mut builder = super::current_time_reminder::test_codex_with_fixed_clock()
             .with_model(first_slug)
             .with_workspace_setup(move |cwd, fs| async move {
                 for path in ["catalog-denied", "catalog-secrets"] {

@@ -16,5 +16,5 @@ expression: terminal_title_popup_snapshot(&mut chat)
   [ ] activity       Spinner while working, action-required message while blocked
   [ ] run-state      Compact session run-state text (Ready, Working, Thinking)
 ↓
-  project | Mixed preview thread | Tasks 0/0 | Daybreak on
+  project | Mixed preview thread | Tasks 0/0 | Daybreak unavailable
   space toggle · ←/→ reorder · enter save · esc cancel

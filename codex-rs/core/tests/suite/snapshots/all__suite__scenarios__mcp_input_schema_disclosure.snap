@@ -1,0 +1,26 @@
+---
+source: core/tests/suite/scenarios.rs
+expression: declaration
+---
+Call: await tools.mcp__codex_apps__calendar_timezone_option_99(args).
+Parameters: object
+  filter (optional): value
+    at least one, variant 1: null
+    at least one, variant 2: object
+    all, variant 1: object
+      name (optional): string
+  objectFilter (optional): value
+    at least one, variant 1: null
+    at least one, variant 2: object
+    all, variant 1: object
+      name (optional): string
+  timezone (optional): object
+    name (required): string
+    at least one, variant 1: string
+    at least one, variant 2: object
+  Other fields forbidden.
+Returns: MCP result: content blocks; optional structuredContent, isError and _meta. Inspect isError; use describe_tool(name, {detail: "output"}) for the declared result fields.
+
+Read timezone option 99.
+
+Plan events and manage your calendar.

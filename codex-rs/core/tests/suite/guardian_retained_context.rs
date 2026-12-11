@@ -56,6 +56,7 @@ use codex_protocol::user_input::UserInput;
 use codex_thread_store::ForkBoundary;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::PrepareForkParams;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -129,7 +130,7 @@ async fn wait_for_thread_idle(thread: &CodexThread) {
 }
 
 async fn record_answer(
-    thread: &CodexThread,
+    thread: &Arc<CodexThread>,
     server: &MockServer,
     call_id: &str,
     answer: &str,
@@ -163,9 +164,9 @@ async fn record_answer(
     })
     .await;
     thread
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id.clone(),
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "q1".to_owned(),
                     RequestUserInputAnswer {
@@ -173,7 +174,7 @@ async fn record_answer(
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     let retained = VerifiedAnswer {
@@ -643,6 +644,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
             .with_history_mode(ThreadHistoryMode::Paginated)
             .with_config(move |config| {
                 config.experimental_thread_store = ThreadStoreConfig::Local;
+                config.guardian_sync_elastic_budget = None;
 
                 // Exercise local compaction's rebuilt user messages, not an opaque checkpoint.
                 config.model_provider.name = "Local compaction test provider".to_owned();
@@ -710,9 +712,9 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                     .await?;
             }
             test.codex
-                .submit(Op::UserInputAnswer {
-                    id: request.turn_id.clone(),
-                    response: RequestUserInputResponse {
+                .answer_question(
+                    &request,
+                    RequestUserInputResponse {
                         answers: HashMap::from([(
                             "q1".to_owned(),
                             RequestUserInputAnswer {
@@ -720,7 +722,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                             },
                         )]),
                     },
-                })
+                )
                 .await?;
             answers.push(VerifiedAnswer {
                 turn_id: request.turn_id,
@@ -878,6 +880,7 @@ async fn legacy_checkpoint_recovers_root_excerpt_before_discarding_backup(
             .with_history_mode(history_mode)
             .with_config(|config| {
                 config.experimental_thread_store = ThreadStoreConfig::Local;
+                config.guardian_sync_elastic_budget = None;
 
                 config
                     .features
@@ -1065,6 +1068,7 @@ async fn standalone_fork_retains_inherited_user_instructions(
         .with_history_mode(history_mode)
         .with_config(|config| {
             config.experimental_thread_store = ThreadStoreConfig::Local;
+            config.guardian_sync_elastic_budget = None;
             config
                 .features
                 .disable(Feature::TokenBudget)

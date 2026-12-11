@@ -234,9 +234,20 @@ impl App {
         }
     }
 
+    pub(super) fn native_history_wrap_width(&self, terminal_width: u16) -> u16 {
+        let width = terminal_width.max(1);
+        if self.chat_widget.raw_output_mode() {
+            width
+        } else {
+            self.local_settings.conversation_width(width)
+        }
+    }
+
     pub(crate) fn history_line_wrap_policy(&self) -> HistoryLineWrapPolicy {
         if self.chat_widget.raw_output_mode() {
             HistoryLineWrapPolicy::Terminal
+        } else if let Some(max_width) = self.local_settings.tui.max_conversation_width {
+            HistoryLineWrapPolicy::PreWrapAtWidth(max_width)
         } else {
             HistoryLineWrapPolicy::PreWrap
         }
@@ -272,7 +283,9 @@ impl App {
     pub(super) fn update_visible_history_rows(&mut self, screen_size: Size) {
         let width = screen_size.width.max(/*other*/ 1);
         let viewport_height = self
-            .with_chat_widget_frame(width, |desired_height, _| desired_height)
+            .with_chat_widget_frame(self.inline_backdrop_width(width), |desired_height, _| {
+                desired_height
+            })
             .min(screen_size.height);
         self.transcript_reflow.set_visible_history_rows(
             screen_size
@@ -636,6 +649,7 @@ impl App {
     /// were a new top-level history item. The final row trim happens after separators are restored,
     /// so the returned rows obey the cap exactly.
     pub(super) fn render_transcript_lines_for_reflow(&mut self, width: u16) -> ReflowRenderResult {
+        let width = self.native_history_wrap_width(width);
         let row_cap = self.resize_reflow_max_rows();
         let mut cell_displays = VecDeque::new();
         let mut rendered_rows = 0usize;

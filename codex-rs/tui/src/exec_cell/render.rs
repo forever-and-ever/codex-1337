@@ -27,6 +27,7 @@ use crate::render::line_utils::line_to_static;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::LogicalLineSource;
 use crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines;
+use crate::terminal_hyperlinks::annotate_web_urls;
 use crate::terminal_hyperlinks::plain_hyperlink_lines;
 use crate::terminal_hyperlinks::prefix_hyperlink_lines;
 use crate::terminal_hyperlinks::remap_source_wrapped_line;
@@ -622,7 +623,7 @@ impl ExecCell {
                 let output_opts =
                     RtOptions::new(output_wrap_width).word_splitter(WordSplitter::NoHyphenation);
                 let wrapped_output = adaptive_wrap_hyperlink_lines(
-                    &plain_hyperlink_lines(raw_output.lines),
+                    &annotate_web_urls(raw_output.lines),
                     output_opts,
                 );
 
@@ -862,6 +863,7 @@ mod tests {
     use super::*;
     use crate::render::line_utils::prefix_lines;
     use crate::render::line_utils::push_owned_lines;
+    use crate::terminal_hyperlinks::plain_hyperlink_lines;
     use crate::wrapping::adaptive_wrap_line;
     use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
     use pretty_assertions::assert_eq;

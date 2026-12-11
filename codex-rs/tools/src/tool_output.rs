@@ -54,6 +54,11 @@ pub trait ToolOutput: Send + crate::HookToolOutput {
         None
     }
 
+    /// Identifies a committed operation performed by another tool during this call.
+    fn committed_tool_name(&self) -> Option<codex_protocol::ToolName> {
+        None
+    }
+
     /// Returns the script-visible value with its format for Code Mode's output helpers.
     fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         CodeModeToolResult::from(response_input_to_code_mode_result(
@@ -106,6 +111,10 @@ where
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
         (**self).to_response_item(call_id, payload)
+    }
+
+    fn committed_tool_name(&self) -> Option<codex_protocol::ToolName> {
+        (**self).committed_tool_name()
     }
 
     fn mcp_result(&self) -> Option<&CallToolResult> {

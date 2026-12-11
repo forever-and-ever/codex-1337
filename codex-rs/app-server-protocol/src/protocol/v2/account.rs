@@ -10,6 +10,7 @@ use codex_protocol::protocol::RateLimitReachedType as CoreRateLimitReachedType;
 use codex_protocol::protocol::RateLimitSnapshot as CoreRateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow as CoreRateLimitWindow;
 use codex_protocol::protocol::SpendControlLimitSnapshot as CoreSpendControlLimitSnapshot;
+pub use codex_protocol::protocol::SpendControlUnit;
 use codex_utils_path_uri::LegacyAppPathString;
 use serde::Deserialize;
 use serde::Serialize;
@@ -312,7 +313,7 @@ impl fmt::Debug for ChatgptAuthTokensRefreshResponse {
     }
 }
 
-/// Usage-read capabilities of the requesting client, never inferred from its experiment arm.
+/// Provider selection and client capabilities for an account rate-limit read.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -332,6 +333,10 @@ pub struct GetAccountRateLimitsParams {
     /// response still includes the available count; omitted/false preserves detailed reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_reset_credit_details: bool,
+    /// Fetch spend from the selected provider's configured usage endpoint.
+    /// Set only for an explicit user request; omitted or false never contacts that endpoint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_provider_spend: bool,
 }
 
 pub type NullableGetAccountRateLimitsParams = Option<GetAccountRateLimitsParams>;
@@ -575,6 +580,16 @@ pub type NullableGetWorkspaceMessagesParams = Option<GetWorkspaceMessagesParams>
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct AccountVoiceSettingsReadParams {
+    #[ts(optional = nullable)]
+    pub spoken_language: Option<String>,
+}
+
+pub type NullableAccountVoiceSettingsReadParams = Option<AccountVoiceSettingsReadParams>;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct AccountVoiceSettingsReadResponse {
     pub selected: String,
     pub voices: Vec<AccountVoiceOption>,
@@ -586,6 +601,9 @@ pub struct AccountVoiceSettingsReadResponse {
 pub struct AccountVoiceOption {
     pub voice: String,
     pub name: String,
+    pub description: Option<String>,
+    pub accent: Option<String>,
+    pub preview_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -1175,8 +1193,13 @@ impl From<CoreCreditsSnapshot> for CreditsSnapshot {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct SpendControlLimitSnapshot {
+    /// Unit of `used` and any numeric `limit`. Older servers omit this for credits.
+    #[serde(default)]
+    pub unit: SpendControlUnit,
+    /// Decimal amount, or "unlimited" when the provider has no spend cap.
     pub limit: String,
     pub used: String,
+    /// For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.
     pub remaining_percent: i32,
     #[ts(type = "number")]
     pub resets_at: i64,
@@ -1185,6 +1208,7 @@ pub struct SpendControlLimitSnapshot {
 impl From<CoreSpendControlLimitSnapshot> for SpendControlLimitSnapshot {
     fn from(value: CoreSpendControlLimitSnapshot) -> Self {
         Self {
+            unit: value.unit,
             limit: value.limit,
             used: value.used,
             remaining_percent: value.remaining_percent,

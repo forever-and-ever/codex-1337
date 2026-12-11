@@ -24,6 +24,9 @@ pub struct InterruptedTurn {
     pub turn_id: String,
     #[serde(default)]
     pub prompt_cache_ttl: Option<codex_core::PromptCacheTtl>,
+    /// Caller-assigned ID recorded on the interrupted turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_turn_id: Option<String>,
     pub output_schema: Option<serde_json::Value>,
     pub service_tier: Option<String>,
     pub cyber_access_program: Option<codex_protocol::turn_input::CyberAccessProgram>,

@@ -198,7 +198,7 @@ pub(in crate::app) async fn read_active_turn(
                 },
             })
             .await?;
-        page.data
+        page.data.into_iter().map(|entry| entry.turn).collect()
     };
     Ok(turns
         .into_iter()

@@ -4,6 +4,7 @@
 //! takes that same lock only after nonblocking turn/admission/queue probes. Runtime
 //! holds linearize against the final seal under the watch sender's mutation lock.
 
+use super::prompts::Prompts;
 use super::session::Session;
 use crate::CodexThread;
 use crate::runtime_holds::RuntimeHolds;
@@ -30,6 +31,7 @@ impl Session {
             admitted: false,
             sampling_interrupt: None,
             finishing: None,
+            prompts: Prompts::default(),
             turn_state: Arc::new(Mutex::new(TurnState::default())),
             runtime_hold: Arc::new(self.runtime_holds.acquire()?),
             admission: None,

@@ -79,7 +79,7 @@ pub(super) struct ExecServerCommand {
     )]
     request_dispatch_mode: codex_exec_server::RequestDispatchMode,
 
-    /// Transport endpoint URL. Supported values: `ws://IP:PORT` (default), `stdio`, `stdio://`.
+    /// Transport endpoint URL. Supported values: `ws://IP:PORT` (default), `stdio`, `stdio://`, `stdio-mux`.
     #[arg(
         long = "listen",
         value_name = "URL",

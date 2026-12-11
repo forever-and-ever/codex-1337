@@ -89,8 +89,8 @@ impl ChatWidget {
         let draft = self.bottom_pane.composer_draft_snapshot();
         FarmDraft {
             composer: ThreadComposerState {
+                shell_mode: Some(draft.shell_mode().unwrap_or(false)),
                 text: draft.text,
-                shell_mode: Some(draft.shell_mode.unwrap_or(false)),
                 disconnected_command: None,
                 local_images: draft.local_images,
                 remote_image_urls: draft.remote_image_urls,

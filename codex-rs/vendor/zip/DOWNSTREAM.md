@@ -1,10 +1,10 @@
 # Zip bzip2 backend feature forwarding
 
-This is the published zip 9.0.5 package from https://crates.io/crates/zip/9.0.5,
+This is the published zip 9.9.0 package from https://crates.io/crates/zip/9.9.0,
 sourced from https://github.com/zip-rs/zip2.
 
-- Upstream commit: `0123ed144cfa7d672dae78b79a034d8900f9aaeb`
-- Archive SHA-256: `6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e`, verified against the upstream Codex rust-v0.171.0 Cargo.lock before extraction.
+- Upstream commit: `14ded2960736eac53da02675114679892cf686b3`
+- Archive SHA-256: `07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9`, verified against the upstream Codex rust-v0.177.1 Cargo.lock before extraction.
 - License: MIT; LICENSE and upstream README are retained.
 
 The workspace excludes this directory from membership and patches crates.io

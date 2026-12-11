@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 
 use codex_protocol::models::local_image_label_text;
 
+use crate::bottom_pane::CommandPrefixHandling;
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
 use crate::bottom_pane::PickerUsage;
-use crate::bottom_pane::ShellPrefixHandling;
 
 use super::user_messages::remap_colliding_paste_placeholders;
 use super::*;
@@ -70,18 +70,20 @@ impl ChatWidget {
     #[cfg(test)]
     pub(crate) fn composer_draft_snapshot(&mut self) -> ComposerDraftSnapshot {
         self.flush_pending_composer_input();
-        let mut draft = self.bottom_pane.composer_draft_snapshot();
-        // This snapshot comes from an active host, where disabled shell commands
-        // also mean a leading bang was entered literally.
-        draft.shell_mode = Some(draft.shell_mode.unwrap_or(false));
-        draft
+        self.bottom_pane.composer_draft_snapshot()
     }
 
     /// Restore the exact draft entered before the fully initialized composer became available.
     pub(crate) fn restore_startup_draft(&mut self, draft: ComposerDraftSnapshot) {
+        let startup_prefix = draft
+            .command_prefix
+            .unwrap_or(CommandPrefixHandling::NO_SHELL);
         self.bottom_pane
             .inherit_startup_sparkle(draft.sparkle_draft);
         let existing_draft = self.bottom_pane.composer_draft_snapshot();
+        let existing_prefix = existing_draft
+            .command_prefix
+            .unwrap_or(CommandPrefixHandling::NO_SHELL);
         let existing_cursor = existing_draft.cursor;
         let existing_message = UserMessage {
             text: existing_draft.text,
@@ -135,12 +137,12 @@ impl ChatWidget {
                     .saturating_sub(original_end)
             });
             pending_pastes.extend(startup_pending_pastes);
-            self.restore_composer_state_with_shell_mode(
+            self.restore_composer_state_with_prefix(
                 Self::composer_state_from_user_message(
                     merge_user_messages(vec![existing_message, startup_message]),
                     pending_pastes,
                 ),
-                existing_draft.shell_mode,
+                existing_prefix,
             );
             startup_offset
                 .saturating_add(draft.cursor)
@@ -148,9 +150,9 @@ impl ChatWidget {
         } else if existing_has_content || !startup_has_content {
             existing_cursor
         } else {
-            self.restore_composer_state_with_shell_mode(
+            self.restore_composer_state_with_prefix(
                 Self::composer_state_from_user_message(startup_message, draft.pending_pastes),
-                draft.shell_mode,
+                startup_prefix,
             );
             draft.cursor
         };
@@ -279,10 +281,7 @@ impl ChatWidget {
                     Some(placeholder),
                 ));
             }
-            if self.submit_user_message_with_history_record(
-                user_message,
-                UserMessageHistoryRecord::UserMessageText,
-            ) {
+            if self.submit_prompt(user_message, UserMessageSource::Prompt) {
                 self.bottom_pane.record_local_user_message_history(entry);
             }
         }
@@ -450,8 +449,8 @@ impl ChatWidget {
         let pending = self.input_queue.drain_for_restore()?;
         let composer = self.bottom_pane.composer_draft_snapshot();
         let current = ThreadComposerState {
+            shell_mode: Some(composer.shell_mode().unwrap_or(false)),
             text: composer.text,
-            shell_mode: Some(composer.shell_mode.unwrap_or(false)),
             disconnected_command: None,
             text_elements: composer.text_elements,
             local_images: composer.local_images,
@@ -467,8 +466,8 @@ impl ChatWidget {
     pub(crate) fn restore_user_message_to_composer(&mut self, user_message: UserMessage) {
         let draft = self.bottom_pane.composer_draft_snapshot();
         let composer = ThreadComposerState {
+            shell_mode: Some(draft.shell_mode().unwrap_or(false)),
             text: draft.text,
-            shell_mode: Some(draft.shell_mode.unwrap_or(false)),
             disconnected_command: None,
             text_elements: draft.text_elements,
             local_images: draft.local_images,
@@ -480,14 +479,18 @@ impl ChatWidget {
     }
 
     pub(super) fn restore_composer_state(&mut self, composer: ThreadComposerState) {
-        let shell_mode = composer.shell_mode;
-        self.restore_composer_state_with_shell_mode(composer, shell_mode);
+        let prefix = if composer.shell_mode == Some(false) {
+            CommandPrefixHandling::NO_SHELL
+        } else {
+            CommandPrefixHandling::default()
+        };
+        self.restore_composer_state_with_prefix(composer, prefix);
     }
 
-    fn restore_composer_state_with_shell_mode(
+    pub(super) fn restore_composer_state_with_prefix(
         &mut self,
         composer: ThreadComposerState,
-        shell_mode: Option<bool>,
+        prefix: CommandPrefixHandling,
     ) {
         let ThreadComposerState {
             text,
@@ -506,11 +509,7 @@ impl ChatWidget {
             text_elements,
             local_image_paths,
             mention_bindings,
-            if shell_mode == Some(false) {
-                ShellPrefixHandling::Literal
-            } else {
-                ShellPrefixHandling::Interpret
-            },
+            prefix,
         );
         self.bottom_pane.set_composer_pending_pastes(pending_pastes);
         if let Some(command) = disconnected_command {
@@ -546,10 +545,10 @@ impl ChatWidget {
         self.bottom_pane.flush_composer_paste_burst();
         let draft = self.bottom_pane.composer_draft_snapshot();
         let composer = ThreadComposerState {
+            // A disabled shell composer also treats a leading bang literally.
+            shell_mode: Some(draft.shell_mode().unwrap_or(false)),
             text: draft.text,
             disconnected_command: self.bottom_pane.disconnected_command_state(),
-            // A disabled shell composer also treats a leading bang literally.
-            shell_mode: Some(draft.shell_mode.unwrap_or(false)),
             text_elements: draft.text_elements,
             local_images: draft.local_images,
             remote_image_urls: draft.remote_image_urls,

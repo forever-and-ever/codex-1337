@@ -117,6 +117,7 @@ pub(super) async fn check_checkout(
         })
         .await?;
     let user_item = opening.data[0]
+        .turn
         .items
         .iter()
         .find(|i| {
@@ -187,7 +188,7 @@ pub(super) async fn check_checkout(
             },
         })
         .await?;
-    assert_eq!(page.data.first().map(|t| &t.id), Some(&a));
+    assert_eq!(page.data.first().map(|t| &t.turn.id), Some(&a));
     assert!(serde_json::to_string(&page.data)?.contains("branch-A-original"));
     assert_eq!(tree(mcp, thread_id).await?.live, edited.live);
 

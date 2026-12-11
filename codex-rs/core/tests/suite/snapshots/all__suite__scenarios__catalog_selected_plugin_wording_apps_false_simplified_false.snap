@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 6263
 expression: "context_snapshot::format_request_history_snapshot(\"Selected-plugin wording follows the receiving model while live skills, MCP, App policy, explicit selection eligibility and simplified selection dispatch remain authoritative.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Selected-plugin wording follows the receiving model while live skills, MCP, App policy, explicit selection eligibility and simplified selection dispatch remain authoritative.
@@ -50,13 +51,13 @@ Settings:
 00:message/developer[2]:
     [01] <skills_instructions>
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<PLUGINS_CACHE>/test`
         ### Available skills
-        - final-check: Review a final brief (r0/final-check/SKILL.md)
-        <OMITTED 14 LINES; ~493 TOKENS; hash=eef74616689c06f9>
+        - final-check [r0]: Review a final brief
+        <OMITTED 14 LINES; ~488 TOKENS; hash=3493e4167008b948>
           - If multiple skills apply, choose the minimal set that covers the request and state the order you'll use them.
           - Announce which skill(s) you're using and why (one short line). If you skip an obvious skill, say why.
         - Context hygiene:
@@ -111,13 +112,13 @@ Settings: relative to window 1
 00:message/developer[2]:
     [01] <skills_instructions>
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<PLUGINS_CACHE>/test`
         ### Available skills
-        - final-check: Review a final brief (r0/final-check/SKILL.md)
-        <OMITTED 14 LINES; ~493 TOKENS; hash=eef74616689c06f9>
+        - final-check [r0]: Review a final brief
+        <OMITTED 14 LINES; ~488 TOKENS; hash=3493e4167008b948>
           - If multiple skills apply, choose the minimal set that covers the request and state the order you'll use them.
           - Announce which skill(s) you're using and why (one short line). If you skip an obvious skill, say why.
         - Context hygiene:

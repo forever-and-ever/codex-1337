@@ -4,6 +4,24 @@ use opentelemetry::trace::TraceState;
 use std::collections::BTreeMap;
 use tracing::Span;
 
+/// A native trace link requires a layer that assigns spans OpenTelemetry IDs.
+#[derive(Clone)]
+pub enum SpanLink {}
+
+impl SpanLink {
+    pub fn verified_callback_parent(&self, _traceparent: &str) -> Option<Context> {
+        match *self {}
+    }
+
+    pub fn capture(_span: &Span) -> Option<Self> {
+        None
+    }
+
+    pub fn add_to(self, _span: &Span) {
+        match self {}
+    }
+}
+
 pub fn current_span_w3c_trace_context() -> Option<W3cTraceContext> {
     None
 }

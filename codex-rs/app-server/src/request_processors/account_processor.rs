@@ -12,6 +12,7 @@ use codex_login::LoginOnboardingEntrypoint;
 mod account_scope;
 mod claude_login;
 use codex_mcp::ema_auth_scope;
+use codex_model_provider::provider_uses_first_party_auth_path;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
@@ -25,6 +26,7 @@ pub(crate) mod account_session_unsupported;
 mod quota_cache;
 mod rate_limit_resets;
 mod security_setup;
+mod usage;
 mod voice_settings;
 mod workspace_routing;
 
@@ -1123,12 +1125,37 @@ impl AccountRequestProcessor {
         &self,
         params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
+        let config = self
+            .config_manager
+            .load_latest_config(/*fallback_cwd*/ None)
+            .await
+            .map_err(|error| config_load_error(&error))?;
+        let selected = self.scoped_config.as_deref().unwrap_or(&config);
+        if params.thread_id.is_some() {
+            self.config_manager
+                .check_thread_model_provider(selected)
+                .await
+                .map_err(|error| config_load_error(&error))?;
+        }
+        if selected.model_provider.usage_url.is_some() {
+            if !params.include_provider_spend {
+                return Err(usage::unavailable(selected));
+            }
+            let credentials = Self::captured_backend_credentials(&self.auth_manager)?;
+            return usage::read(selected, credentials).await;
+        }
+        if self.scoped_config.is_some()
+            && !provider_uses_first_party_auth_path(&selected.model_provider)
+        {
+            return Err(usage::unavailable(selected));
+        }
+        // A scoped selection chooses the payer, not the first-party backend destination.
         let auth_manager = self.reset_credit_read_auth_manager(&params).await?;
+        let credentials = Self::captured_backend_credentials(&auth_manager)?;
         let owner_generation = auth_manager
             .auth_change_state_receiver()
             .borrow()
             .owner_generation;
-        let credentials = Self::captured_backend_credentials(&auth_manager)?;
         let Some((auth, http_client_factory)) = credentials.auth_with_http_client_factory().await
         else {
             return Err(invalid_request(
@@ -1142,7 +1169,6 @@ impl AccountRequestProcessor {
             ));
         }
 
-        let config = self.load_latest_config().await;
         let client = self
             .backend_client_for_config(&config, &credentials, &auth, http_client_factory)
             .await?;
@@ -1588,9 +1614,13 @@ pub(crate) async fn logout_configured_account(
     // process can commit after deletion but before the account is removed.
     let enterprise_guard =
         if let Some((credential_name, issuer, keyring_backend)) = enterprise_grant {
-            EnterpriseOAuthCredentialGuard::acquire(&credential_name, &issuer, keyring_backend)
-                .await
-                .map(Some)
+            EnterpriseOAuthCredentialGuard::acquire_for_logout(
+                &credential_name,
+                &issuer,
+                config.mcp_oauth_credentials_store_mode,
+                keyring_backend,
+            )
+            .await
         } else {
             Ok(None)
         };

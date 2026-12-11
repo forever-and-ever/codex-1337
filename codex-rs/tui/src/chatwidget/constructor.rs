@@ -3,6 +3,14 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn view_id(&self) -> &crate::backend_id::ThreadViewId {
+        self.app_event_tx.view_id()
+    }
+
+    pub(crate) fn event_sender(&self) -> &AppEventSender {
+        &self.app_event_tx
+    }
+
     pub(crate) fn new_with_app_event(common: ChatWidgetInit) -> Self {
         let mut widget = Self::new_with_op_target(common, CodexOpTarget::AppEvent);
         widget.bottom_pane.enable_agents_navigation();
@@ -32,7 +40,7 @@ impl ChatWidget {
             session_telemetry,
         } = common;
         // Keep asynchronous widget callbacks scoped separately from the app and other widgets.
-        let app_event_tx = app_event_tx.new_scope(app_event_tx.app_event_tx.clone());
+        let app_event_tx = app_event_tx.for_widget(model_catalog.backend);
         let model = model.filter(|m| !m.trim().is_empty());
         let mut config = config;
         config.model = model.clone();
@@ -114,6 +122,7 @@ impl ChatWidget {
             bidi_layout: false,
             transcript: TranscriptState::new(active_cell),
             raw_output_mode: local_settings.tui.raw_output_mode,
+            needs_config_rebuild: false,
             config,
             local_settings,
             config_panel_tui,
@@ -148,6 +157,7 @@ impl ChatWidget {
             token_info: None,
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
+            provider_turn_rate_limits: BTreeMap::new(),
             inherited_quota_provider: None,
             active_status: std::sync::Weak::new(),
             pending_status_quota: HashMap::new(),
@@ -186,7 +196,7 @@ impl ChatWidget {
             suppress_image_paste_until: Instant::now(),
             copy_last_response_binding,
             running_commands: HashMap::new(),
-            collab_agent_metadata: HashMap::new(),
+            collab_agent_metadata: Arc::default(),
             pending_collab_spawn_requests: HashMap::new(),
             suppressed_exec_calls: HashSet::new(),
             last_unified_wait: None,
@@ -272,8 +282,8 @@ impl ChatWidget {
             status_line_branch_pending: false,
             status_line_branch_lookup_complete: false,
             status_line_git_summary: None,
-            status_line_git_summary_cwd: None,
-            status_line_git_summary_pending: false,
+            status_line_git_summary_context: None,
+            status_line_git_summary_pending: None,
             status_line_git_summary_lookup_complete: false,
             status_line_workspace_headline: None,
             status_line_workspace_headline_pending_request_id: None,

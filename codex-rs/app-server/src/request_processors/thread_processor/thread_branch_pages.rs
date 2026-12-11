@@ -129,7 +129,7 @@ impl ThreadRequestProcessor {
         }
         Ok(ThreadBranchesPageResponse {
             page: ThreadTurnsListResponse {
-                data,
+                data: data.into_iter().map(Into::into).collect(),
                 next_cursor: page.next_cursor,
                 backwards_cursor: page.backwards_cursor,
             },

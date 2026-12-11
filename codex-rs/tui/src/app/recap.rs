@@ -236,7 +236,7 @@ impl App {
                 .active_permission_profile()
                 .map(|profile| profile.id),
         };
-        let event_sender = self.app_event_tx.clone();
+        let event_sender = self.backend_completion_sender(app_server.backend_id());
         let task = tokio::spawn(async move {
             let result = start_temporary_thread(&request_handle, options)
                 .await
@@ -330,7 +330,7 @@ impl App {
             .insert(temporary_thread_id, (TemporaryThreadKind::Recap, sender));
 
         let request_handle = app_server.request_handle();
-        let event_sender = self.app_event_tx.clone();
+        let event_sender = self.backend_completion_sender(app_server.backend_id());
         let task = tokio::spawn(async move {
             let result = run_temporary_structured_turn(
                 request_handle,

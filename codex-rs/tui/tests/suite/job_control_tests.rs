@@ -96,9 +96,8 @@ finally:
         /*editor*/ None,
     )?;
     terminal.wait_for_startup()?;
-    // The /status palette can appear during startup. The run state marks the
-    // real composer even when a fresh task has no materialized ID yet.
-    terminal.wait_for_screen("• Ready")?;
+    terminal.answer_handoff_queries = true;
+    terminal.wait_for_live_composer()?;
     terminal.write_input(b"/status")?;
     terminal.wait_for_screen("show current session configuration")?;
     let before_suspend = terminal.output.len();

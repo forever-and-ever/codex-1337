@@ -1,14 +1,13 @@
 //! Canonical request construction shared by background submission and focused facade tests.
 
-use super::AbsolutePathBuf;
 use super::AskForApproval;
-use super::PathBuf;
 use super::Result;
 use super::ThreadId;
 use super::TurnPermissionsOverride;
 use super::UserInput;
 use super::turn_permissions_overrides;
 use codex_app_server_protocol::TurnStartParams;
+use std::path::Path;
 
 #[expect(
     clippy::option_option,
@@ -18,11 +17,10 @@ pub(crate) fn turn_start_params(
     thread_id: ThreadId,
     client_user_message_id: String,
     items: Vec<UserInput>,
-    cwd: PathBuf,
+    cwd: &Path,
     approval_policy: Option<AskForApproval>,
     approvals_reviewer: Option<codex_app_server_protocol::ApprovalsReviewer>,
     permissions_override: TurnPermissionsOverride,
-    workspace_roots: &[AbsolutePathBuf],
     model: String,
     effort: Option<codex_protocol::openai_models::ReasoningEffort>,
     summary: Option<codex_protocol::config_types::ReasoningSummary>,
@@ -31,8 +29,7 @@ pub(crate) fn turn_start_params(
     output_schema: Option<serde_json::Value>,
     cyber_access_program: Option<codex_app_server_protocol::CyberAccessProgram>,
 ) -> Result<TurnStartParams> {
-    let (sandbox_policy, permissions) =
-        turn_permissions_overrides(permissions_override, cwd.as_path())?;
+    let (sandbox_policy, permissions) = turn_permissions_overrides(permissions_override, cwd)?;
     Ok(TurnStartParams {
         disabled_plugin_ids: None,
         thread_id: thread_id.to_string(),
@@ -46,8 +43,8 @@ pub(crate) fn turn_start_params(
         responsesapi_client_metadata_patch: None,
         additional_context: None,
         environments: None,
-        cwd: Some(cwd),
-        runtime_workspace_roots: Some(workspace_roots.to_vec()),
+        cwd: None,
+        runtime_workspace_roots: None,
         approval_policy,
         approvals_reviewer,
         sandbox_policy,

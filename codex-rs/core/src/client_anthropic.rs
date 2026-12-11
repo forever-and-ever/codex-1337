@@ -262,6 +262,7 @@ impl ModelClientSession {
                 Ok(stream) => {
                     return Ok(OpenedModelResponse {
                         stream,
+                        wait_for_output: false,
                         telemetry: request_telemetry,
                         trace: attempt,
                         client: Arc::clone(&self.client.state),

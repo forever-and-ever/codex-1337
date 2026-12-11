@@ -58,6 +58,7 @@ fn encode_as_png(image: &ImageData) -> Result<Vec<u8>, Error> {
 fn paths_from_uri_list(uri_list: Vec<u8>) -> Vec<PathBuf> {
     uri_list
         .split(|char| *char == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter_map(|line| line.strip_prefix(b"file://"))
         .filter_map(|s| percent_decode(s).decode_utf8().ok())
         .map(|decoded| PathBuf::from(decoded.as_ref()))
@@ -94,7 +95,10 @@ fn paths_to_uri_list(file_list: &[impl AsRef<Path>]) -> Result<String, Error> {
                 )
             })
         })
-        .reduce(|uri_list, uri| uri_list + "\n" + &uri)
+        // Use CRLF ("\r\n") per RFC 2045 section 2.10:
+        // https://www.rfc-editor.org/rfc/rfc2045#section-2.10
+        // Ensures compliance and future-proofing.
+        .reduce(|uri_list, uri| uri_list + "\r\n" + &uri)
         .ok_or(Error::ConversionFailure)
 }
 
@@ -224,6 +228,9 @@ impl GetExtLinux for crate::Get<'_> {
 pub(crate) enum WaitConfig {
     /// Waits until the given [`Instant`] has reached.
     Until(Instant),
+
+    /// Waits until the clipboard conents have been retrieved once.
+    Once,
 
     /// Waits forever until a new event is reached.
     Forever,
@@ -357,6 +364,13 @@ pub trait SetExtLinux: private::Sealed {
     /// that was previously set using it.
     fn wait_until(self, deadline: Instant) -> Self;
 
+    /// Whether to wait for the clipboard's content to be retrieved once after setting it. This
+    /// waits until the clipboard was retrieved once.
+    ///
+    /// Note: this is a superset of [`wait()`][SetExtLinux::wait] and will overwrite any state
+    /// that was previously set using it.
+    fn wait_once(self) -> Self;
+
     /// Sets the clipboard the operation will store its data to.
     ///
     /// If wayland support is enabled and available, attempting to use the Secondary clipboard will
@@ -400,6 +414,11 @@ impl SetExtLinux for crate::Set<'_> {
 
     fn wait_until(mut self, deadline: Instant) -> Self {
         self.platform.wait = WaitConfig::Until(deadline);
+        self
+    }
+
+    fn wait_once(mut self) -> Self {
+        self.platform.wait = WaitConfig::Once;
         self
     }
 
@@ -481,6 +500,6 @@ mod tests {
             PathBuf::from("/tmp/foo?.png"),
             PathBuf::from("/tmp/white space.txt"),
         ];
-        assert_eq!(paths_from_uri_list(file_list.join("\n").into()), paths);
+        assert_eq!(paths_from_uri_list(file_list.join("\r\n").into()), paths);
     }
 }

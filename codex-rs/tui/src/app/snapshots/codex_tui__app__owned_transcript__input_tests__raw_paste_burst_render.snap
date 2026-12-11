@@ -1,6 +1,6 @@
 ---
 source: tui/src/app/owned_transcript_input_tests.rs
-expression: "format!(\"During paste:\\n{during_paste}\\n\\nAfter flush:\\n{}\", screen(&tui))"
+expression: "format!(\"During paste:\\n{before_paste}\\n\\nAfter flush:\\n{}\", screen(&tui))"
 ---
 During paste:
   ? for shortcuts

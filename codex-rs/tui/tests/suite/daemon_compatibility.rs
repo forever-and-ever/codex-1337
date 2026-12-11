@@ -1,8 +1,8 @@
 //! Exercises daemon compatibility recovery through real TUI startup.
 
 use super::focus_palette::PtyCodex;
+use super::focus_palette::prepare_timed_startup;
 use super::focus_palette::socket_home;
-use super::focus_palette::write_test_config;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
@@ -27,14 +27,40 @@ async fn read_version_probe_message(
     Ok(serde_json::from_str(frame.to_text()?)?)
 }
 
+enum FeatureOverride {
+    Enable,
+    Disable,
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<()> {
-    for scenario in ["explicit enable", "explicit disable"] {
-        let cwd = codex_utils_cargo_bin::repo_root()?;
+async fn incompatible_daemon_can_run_embedded_for_explicitly_enabled_feature() -> Result<()> {
+    FeatureOverride::Enable.check_embedded_fallback().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incompatible_daemon_can_run_embedded_for_explicitly_disabled_feature() -> Result<()> {
+    FeatureOverride::Disable.check_embedded_fallback().await
+}
+
+impl FeatureOverride {
+    async fn check_embedded_fallback(self) -> Result<()> {
+        let enabled = matches!(self, Self::Enable);
+        let workspace = tempfile::tempdir()?;
+        let cwd = workspace.path().canonicalize()?;
         let home = socket_home()?;
-        write_test_config(home.path(), &cwd)?;
+        prepare_timed_startup(home.path(), &cwd).await?;
+        let config_path = home.path().join("config.toml");
+        let config = std::fs::read_to_string(&config_path)?;
+        std::fs::write(
+            config_path,
+            format!("tui.status_line = ['run-state']\n{config}"),
+        )?;
         let socket = codex_app_server_client::app_server_control_socket_path(home.path())?;
-        std::fs::create_dir_all(socket.parent().unwrap())?;
+        std::fs::create_dir_all(
+            socket
+                .parent()
+                .context("missing control socket directory")?,
+        )?;
         let listener = UnixListener::bind(socket.as_path())?;
         let initialize = InitializeResponse {
             user_agent: "daemon-test/0.0.0".into(),
@@ -73,7 +99,7 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
                             json!({"id": request.id, "result": {"data": [{
                         "name": "api_key_model_discovery", "stage": "stable",
                         "displayName": null, "description": null, "announcement": null,
-                        "enabled": scenario == "explicit disable", "defaultEnabled": true,
+                        "enabled": !enabled, "defaultEnabled": true,
                     }], "nextCursor": null}})
                         }
                         _ => panic!("unexpected request: {}", request.method),
@@ -109,13 +135,9 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
             );
             Ok::<_, anyhow::Error>((listener.into_std()?, compatibility))
         });
-        let args = if scenario == "explicit disable" {
-            vec!["-c", "features.api_key_model_discovery=false"]
-        } else {
-            vec!["-c", "features.api_key_model_discovery=true"]
-        };
+        let feature = format!("features.api_key_model_discovery={enabled}");
         // The PTY grants emergency embedded mode; a disabled reason must not veto that grant.
-        let mut terminal = PtyCodex::start(&cwd, home, &args)?;
+        let mut terminal = PtyCodex::start(&cwd, home, &["-c", &feature])?;
         terminal.wait_for_screen("Background server has incompatible feature settings")?;
         let (_listener, compatibility) =
             tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), server)
@@ -130,16 +152,15 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
         terminal.wait_for_startup()?;
         terminal.wait_for_screen("warning")?;
         terminal.write_input(b"\x14")?;
-        let (snapshot, warning_end) = match scenario {
-            "explicit enable" => (
+        let (snapshot, warning_end) = match self {
+            Self::Enable => (
                 "daemon_feature_mismatch",
                 "api_key_model_discovery to be enabled.",
             ),
-            "explicit disable" => (
+            Self::Disable => (
                 "daemon_override_mismatch",
                 "api_key_model_discovery to be disabled.",
             ),
-            _ => unreachable!(),
         };
         terminal.wait_for_screen(warning_end)?;
         let screen = terminal.screen_contents();
@@ -150,6 +171,7 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
             .trim();
         insta::assert_snapshot!(snapshot, warning);
         terminal.write_input(b"\x14")?;
+        terminal.wait_for_live_composer()?;
         // Submit the command as one paste event, not a partially buffered key burst.
         terminal.write_input(b"\x1b[200~/status\x1b[201~")?;
         terminal.wait_for_screen("/status")?;
@@ -158,6 +180,6 @@ async fn incompatible_daemon_can_run_embedded_for_explicit_features() -> Result<
         ensure!(!terminal.screen_contains("unix://"));
         drop(terminal);
         tokio::time::timeout(std::time::Duration::from_secs(5), compatibility).await???;
+        Ok(())
     }
-    Ok(())
 }

@@ -64,7 +64,8 @@ async fn resumed_initial_messages_render_history() {
             .all(|model| model.available_access_programs.is_none()),
         "access from the launch directory must not carry over to the attached project"
     );
-    assert!(!chat.daybreak_enabled);
+    assert!(chat.daybreak_enabled);
+    assert!(!chat.daybreak_turn_enabled());
     insta::assert_snapshot!(
         drain_insert_history(&mut rx).into_iter().flatten()
             .map(|line| line.to_string())
@@ -79,7 +80,8 @@ async fn resumed_initial_messages_render_history() {
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
     configured.thread_id = ThreadId::new();
     chat.handle_thread_session(configured.clone());
-    assert!(!chat.daybreak_enabled);
+    assert!(chat.daybreak_enabled);
+    assert!(!chat.daybreak_turn_enabled());
     insta::assert_snapshot!(
         drain_insert_history(&mut rx).into_iter().flatten()
             .map(|line| line.to_string())
@@ -1343,6 +1345,7 @@ async fn replayed_retryable_app_server_error_keeps_turn_running() {
             thread_id: "thread-1".to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),
@@ -1686,6 +1689,7 @@ async fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
             thread_id: "thread-1".to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),
@@ -1747,6 +1751,7 @@ async fn live_reasoning_summary_drops_empty_parts_without_losing_content() {
             thread_id: "thread-1".to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: Vec::new(),

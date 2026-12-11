@@ -148,7 +148,7 @@ impl Classification {
         } = self;
         let provider_account_id = thread.committed_provider_account_id();
         let generation = reservation.generation.clone();
-        let active = Arc::clone(&reservation.active);
+        let active = reservation.active.clone();
         let pending_score = PendingScore {
             progress: Arc::clone(&score_progress),
             index: tool_call_index,
@@ -222,6 +222,7 @@ impl Classification {
             ..score_authorization
         };
         let action_section = PlannedAction {
+            arguments_truncated: false,
             tool_descriptions: None,
             kind: PlannedActionKind::Command {
                 json: planned_action.clone(),
@@ -363,6 +364,7 @@ impl Classification {
                 parent_compaction,
                 reasoning_effort: guardian_config.reasoning_effort.clone(),
                 parent_turn_id: turn_id.clone(),
+                usage: None,
                 root_turn_id,
                 pending_score: None,
                 turn_id: request_turn_id,
@@ -441,7 +443,7 @@ impl Classification {
                 sampled_at: Some(sampled_at.into()),
             };
             let current = score_authorization.is_current(&thread).await;
-            if !active.load(std::sync::atomic::Ordering::Acquire)
+            if !*active.borrow()
                 || generation.strong_count() == 0
                 || matches!(current, Ok(false))
             {

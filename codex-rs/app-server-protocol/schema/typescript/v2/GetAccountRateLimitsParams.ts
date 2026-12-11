@@ -4,7 +4,7 @@
 import type { NewThreadAccountParams } from "./NewThreadAccountParams";
 
 /**
- * Usage-read capabilities of the requesting client, never inferred from its experiment arm.
+ * Provider selection and client capabilities for an account rate-limit read.
  */
 export type GetAccountRateLimitsParams = {
 /**
@@ -25,4 +25,9 @@ supportsLunaReserve?: boolean,
  * Skip the separate reset-credit detail lookup for background usage polls. The usage
  * response still includes the available count; omitted/false preserves detailed reads.
  */
-excludeResetCreditDetails?: boolean, };
+excludeResetCreditDetails?: boolean,
+/**
+ * Fetch spend from the selected provider's configured usage endpoint.
+ * Set only for an explicit user request; omitted or false never contacts that endpoint.
+ */
+includeProviderSpend?: boolean, };

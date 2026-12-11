@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rebuild the membership-only automaton from the pinned public o200k_base.tiktoken asset."""
+
 import argparse
 import base64
 import hashlib
@@ -30,7 +31,9 @@ def minimize(vocab):
     states, intern = [], {}
     remap = array("I", [0]) * len(trie)
     for node in reversed(range(len(trie))):
-        edges = tuple(sorted((byte, remap[target]) for byte, target in trie[node].items()))
+        edges = tuple(
+            sorted((byte, remap[target]) for byte, target in trie[node].items())
+        )
         key = (accepting[node], edges)
         if key not in intern:
             intern[key] = len(states)
@@ -44,8 +47,10 @@ def pack(states, root):
     arena = 1 << 20
     occupied, used = bytearray(arena), bytearray(arena)
     bases = array("I", [0]) * len(states)
-    rows = sorted((i for i, (_, edges) in enumerate(states) if edges),
-                  key=lambda i: -len(states[i][1]))
+    rows = sorted(
+        (i for i, (_, edges) in enumerate(states) if edges),
+        key=lambda i: -len(states[i][1]),
+    )
     hints = {}
     for i in rows:
         keys = [byte for byte, _ in states[i][1]]

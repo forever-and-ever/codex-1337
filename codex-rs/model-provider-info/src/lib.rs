@@ -181,6 +181,10 @@ pub struct ModelProviderInfo {
     /// Setting this URL does not grant catalog access or guarantee that the endpoint
     /// accepts a regional API key. Existing discovery gates and entitlement checks apply.
     pub model_catalog_url: Option<RedactedString>,
+    /// Full URL of the provider's current-user spend endpoint (typically /v1/usage/me).
+    /// Only configure a trusted endpoint. Reads use the provider's credentials.
+    /// When omitted, account/rateLimits/read keeps its existing account backend.
+    pub usage_url: Option<RedactedString>,
     /// Environment variable that stores the user's API key for this provider.
     pub env_key: Option<String>,
 
@@ -315,6 +319,28 @@ impl ModelProviderInfo {
     }
 
     pub fn validate(&self) -> std::result::Result<(), String> {
+        if let Some(target) = &self.usage_url {
+            if self.adapter != ModelProviderAdapter::OpenaiCompatible
+                || self.requires_openai_auth
+                || !(self.auth.is_some()
+                    || self.gateway_oauth.is_some()
+                    || self.env_key.is_some()
+                    || self.experimental_bearer_token.is_some())
+            {
+                return Err(
+                    "usage_url requires a custom provider with its own authentication and explicit base_url".into(),
+                );
+            }
+            let target = codex_http_client::validate_endpoint_url(target, "usage_url")?;
+            let base = self
+                .base_url
+                .as_deref()
+                .ok_or("usage_url requires an explicit base_url")?;
+            let base = codex_http_client::validate_endpoint_url(base, "base_url")?;
+            if target.origin() != base.origin() {
+                return Err("usage_url must share the origin of base_url".into());
+            }
+        }
         if self.adapter.speaks_anthropic_messages()
             && (self.requires_openai_auth || self.supports_websockets)
         {
@@ -495,6 +521,7 @@ impl ModelProviderInfo {
             name: OPENAI_PROVIDER_NAME.into(),
             base_url,
             model_catalog_url: None,
+            usage_url: None,
             env_key: None,
             env_key_instructions: None,
             experimental_bearer_token: None,
@@ -699,6 +726,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         name: "gpt-oss".into(),
         base_url: Some(base_url.into()),
         model_catalog_url: None,
+        usage_url: None,
         env_key: None,
         env_key_instructions: None,
         experimental_bearer_token: None,

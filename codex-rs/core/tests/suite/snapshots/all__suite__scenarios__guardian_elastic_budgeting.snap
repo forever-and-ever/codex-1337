@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 3695
 expression: snapshot
 ---
 Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool evidence, and reserves space for the exec output that ran the configured nested tool.
@@ -16,6 +17,7 @@ Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -143,6 +145,7 @@ Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>

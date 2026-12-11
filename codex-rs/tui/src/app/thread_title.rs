@@ -81,7 +81,7 @@ impl App {
         let prompt = recent_conversation_thread_title_prompt(conversation);
         let request_handle = app_server.request_handle();
         let effort = (model == THREAD_TITLE_MODEL).then_some(ReasoningEffort::Low);
-        let event_sender = self.app_event_tx.clone();
+        let event_sender = self.backend_completion_sender(app_server.backend_id());
         let config = self.chat_widget.config_ref();
         let options = TemporaryStructuredThreadOptions {
             kind: TemporaryThreadKind::Title,
@@ -150,7 +150,7 @@ impl App {
             .insert(temporary_thread_id, (TemporaryThreadKind::Title, sender));
 
         let request_handle = app_server.request_handle();
-        let event_sender = self.app_event_tx.clone();
+        let event_sender = self.backend_completion_sender(app_server.backend_id());
         tokio::spawn(async move {
             let result = run_temporary_structured_turn(
                 request_handle,

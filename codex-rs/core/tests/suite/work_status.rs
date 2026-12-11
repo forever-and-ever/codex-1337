@@ -1,13 +1,14 @@
 use super::code_mode::custom_tool_output_last_non_empty_text;
 use anyhow::Result;
+use codex_core::StartIfIdleSubmission;
 use codex_core::TurnInputRequest;
-use codex_core::TurnInputSubmission;
 use codex_features::Feature;
 use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::WorkStatus;
+use codex_protocol::turn_input::NotSubmittedReason;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::RolloutRecorder;
 use core_test_support::mock_server;
@@ -212,8 +213,15 @@ async fn exec_batches_work_status_and_agent_delivery_after_full_history_fork() -
         child_request.inputs_of_type("custom_tool_call_output"),
         [] as [serde_json::Value; 0]
     );
-    responses::mount_sse_once(
+    let batch_prompt = "Batch work status with agent delivery.";
+    responses::mount_sse_once_match(
         &server,
+        move |request: &wiremock::Request| {
+            responses::ResponsesRequest::from(request.clone())
+                .message_input_texts("user")
+                .iter()
+                .any(|text| text == batch_prompt)
+        },
         responses::sse(vec![
             responses::ev_custom_tool_call(
                 "batch-cell",
@@ -223,24 +231,30 @@ async fn exec_batches_work_status_and_agent_delivery_after_full_history_fork() -
             responses::ev_completed("batch"),
         ]),
     ).await;
-    let delivered = responses::mount_sse_sequence(
-        &server,
-        vec![
-            responses::sse(vec![responses::ev_completed("delivery-1")]),
-            responses::sse(vec![responses::ev_completed("delivery-2")]),
-        ],
-    )
-    .await;
-    let TurnInputSubmission::Started { turn_id, .. } = test
-        .codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "Batch work status with agent delivery.".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?
-    else {
-        anyhow::bail!("expected a new batch turn");
-    };
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/v1/responses"))
+        .respond_with(responses::sse_response(responses::sse_completed("done")))
+        .with_priority(10)
+        .mount(&server)
+        .await;
+    let turn_id = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            // The child may have just woken the parent with completion mail.
+            let request = TurnInputRequest::user_input(vec![UserInput::Text {
+                text: batch_prompt.into(),
+                text_elements: Vec::new(),
+            }]);
+            match test.codex.start_turn_if_idle(request).await? {
+                StartIfIdleSubmission::Started { turn_id, .. } => break Ok(turn_id),
+                StartIfIdleSubmission::NotSubmitted {
+                    reason: NotSubmittedReason::NotIdle | NotSubmittedReason::PendingTriggerTurn,
+                } => tokio::time::sleep(Duration::from_millis(10)).await,
+                StartIfIdleSubmission::NotSubmitted { reason } => {
+                    anyhow::bail!("batch admission declined: {reason:?}")
+                }
+            }
+        }
+    }).await??;
     let mut statuses = Vec::new();
     let mut nested_activity = Vec::new();
     wait_for_event(&test.codex, |event| {
@@ -253,7 +267,7 @@ async fn exec_batches_work_status_and_agent_delivery_after_full_history_fork() -
         {
             nested_activity.push((activity.agent_thread_id, activity.kind));
         }
-        matches!(event, EventMsg::TurnComplete(_))
+        matches!(event, EventMsg::TurnComplete(completed) if completed.turn_id == turn_id)
     })
     .await;
     assert_eq!(statuses, vec![(turn_id, "Deliver follow-up".to_owned())]);
@@ -263,7 +277,7 @@ async fn exec_batches_work_status_and_agent_delivery_after_full_history_fork() -
     );
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Some(request) = delivered.requests().into_iter().find(|request| {
+            if let Some(request) = responses::received_responses_requests(&server).await.into_iter().find(|request| {
                 request
                     .inputs_of_type("agent_message")
                     .iter()

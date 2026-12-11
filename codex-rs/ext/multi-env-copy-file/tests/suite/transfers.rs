@@ -199,9 +199,7 @@ async fn copy_file_transfers_between_selected_and_native_executors() -> Result<(
     let snapshot = context_snapshot::format_context_snapshot(
         "File contents stay outside model context. Copies within one environment are rejected.",
         &bodies.iter().map(SnapshotEntry::body).collect::<Vec<_>>(),
-        &ContextSnapshotOptions::default()
-            .rewrite_known_segments()
-            .include_request_settings(),
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
     insta::assert_snapshot!("multi_env_copy_file", snapshot);
     Ok(())

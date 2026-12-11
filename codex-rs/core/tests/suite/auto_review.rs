@@ -1,4 +1,5 @@
 use codex_core::TurnInputRequest;
+use core_test_support::AnswerPrompt;
 use core_test_support::mock_server;
 use core_test_support::test_codex::local_requests;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use codex_extension_api::ApprovalReviewContributor;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
+use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -28,7 +30,6 @@ use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::openai_models::default_input_modalities;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
@@ -38,6 +39,7 @@ use core_test_support::TempDirExt;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
@@ -495,12 +497,12 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
                     "request_permissions",
                     &serde_json::to_string(&permissions_args)?,
                 ),
-                ev_completed("resp-parent-1"),
+                ev_completed_with_tokens("resp-parent-1", /*total_tokens*/ 10),
             ]),
             sse(vec![
                 ev_response_created("resp-parent-2"),
                 ev_apply_patch_custom_tool_call(patch_call_id, patch),
-                ev_completed("resp-parent-2"),
+                ev_completed_with_tokens("resp-parent-2", /*total_tokens*/ 20),
             ]),
             sse(vec![
                 ev_response_created("resp-guardian"),
@@ -514,12 +516,12 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
                     })
                     .to_string(),
                 ),
-                ev_completed("resp-guardian"),
+                ev_completed_with_tokens("resp-guardian", /*total_tokens*/ 7),
             ]),
             sse(vec![
                 ev_response_created("resp-parent-3"),
                 ev_assistant_message("msg-parent", "done"),
-                ev_completed("resp-parent-3"),
+                ev_completed_with_tokens("resp-parent-3", /*total_tokens*/ 30),
             ]),
         ],
     )
@@ -539,13 +541,14 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
                 .enable(Feature::RequestPermissionsTool)
                 .expect("test config should allow feature update");
         });
+    let test = builder.build(&server).await?;
     let TestCodex {
         codex,
         cwd,
         config,
         thread_manager,
         ..
-    } = builder.build(&server).await?;
+    } = &test;
 
     let models_manager = thread_manager.get_models_manager();
     timeout(
@@ -574,7 +577,7 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
     );
 
     core_test_support::submit_thread_settings(
-        &codex,
+        codex,
         ThreadSettingsOverrides {
             model: Some(model.to_string()),
             ..Default::default()
@@ -601,7 +604,7 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
         )
         .await?;
 
-    let permissions_request = wait_for_event(&codex, |event| {
+    let permissions_request = wait_for_event(codex, |event| {
         matches!(
             event,
             EventMsg::RequestPermissions(_) | EventMsg::TurnComplete(_)
@@ -613,18 +616,18 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
     };
     assert_eq!(permissions_request.call_id, permissions_call_id);
     codex
-        .submit(Op::RequestPermissionsResponse {
-            id: permissions_request.call_id,
-            response: RequestPermissionsResponse {
-                permissions: permissions_request.permissions,
+        .answer_permissions(
+            &permissions_request,
+            RequestPermissionsResponse {
+                permissions: permissions_request.permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: true,
             },
-        })
+        )
         .await?;
 
     wait_for_event_with_timeout(
-        &codex,
+        codex,
         |event| matches!(event, EventMsg::TurnComplete(_)),
         Duration::from_secs(15),
     )
@@ -643,6 +646,40 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
         Some(review_model)
     );
     assert_eq!(guardian_request.path(), "/v1/responses");
+    codex.flush_rollout().await?;
+    let history = codex.load_history(/*include_archived*/ false).await?;
+    let mut agent_totals = Vec::new();
+    let mut reviews = Vec::new();
+    for item in history.items {
+        match item {
+            RolloutItem::TokenUsageRecord(record) => {
+                agent_totals.push(record.thread_token_usage.total_tokens);
+            }
+            RolloutItem::EventMsg {
+                event: EventMsg::RawResponseCompleted(event),
+                ..
+            } => reviews.push(event),
+            _ => {}
+        }
+    }
+    assert_eq!(agent_totals, [10, 30, 60]);
+    assert_eq!(reviews.len(), 1);
+    let attribution = reviews[0].guardian.as_ref().expect("review attribution");
+    assert_eq!(attribution.model, review_model);
+    assert!(!attribution.incomplete_error);
+    assert_eq!(
+        guardian_request.body_json()["client_metadata"]["parent_turn_id"],
+        attribution.parent_turn_id
+    );
+    assert_eq!(reviews[0].response_id, "resp-guardian");
+    assert_eq!(
+        reviews[0].token_usage,
+        Some(codex_protocol::protocol::TokenUsage {
+            input_tokens: 7,
+            total_tokens: 7,
+            ..Default::default()
+        })
+    );
 
     timeout(Duration::from_secs(10), codex.shutdown_and_wait()).await??;
 
@@ -666,6 +703,7 @@ fn remote_model_with_auto_review_override(slug: &str, review_model: &str) -> Mod
         supported_in_api: true,
         input_modalities: default_input_modalities(),
         supports_search_tool: false,
+        deferred_message_user_tools: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -677,6 +715,8 @@ fn remote_model_with_auto_review_override(slug: &str, review_model: &str) -> Mod
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
         multi_agent_tools_in_code_mode: None,
+        code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),

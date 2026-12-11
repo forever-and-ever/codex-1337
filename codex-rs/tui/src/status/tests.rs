@@ -6,6 +6,7 @@ use super::rate_limits::RateLimitSnapshotDisplay;
 use super::rate_limits::RateLimitWindowDisplay;
 use super::rate_limits::SpendControlLimitSnapshotDisplay;
 use super::rate_limits::StatusRateLimitData;
+use super::rate_limits::StatusRateLimitValue;
 use super::rate_limits::compose_rate_limit_data_many;
 use crate::clock_format::ClockFormat;
 use crate::legacy_core::config::Config;
@@ -30,6 +31,7 @@ use codex_app_server_protocol::CreditsSnapshot;
 use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
 use codex_app_server_protocol::SpendControlLimitSnapshot;
+use codex_app_server_protocol::SpendControlUnit;
 use codex_config::LoaderOverrides;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_model_provider_info::ModelProviderInfo;
@@ -65,7 +67,9 @@ fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
         normal_model_slug: None,
         captured_at: now,
         primary: Some(RateLimitWindowDisplay {
+            captured_at: now,
             used_percent: 20.0,
+            resets_at_unix: None,
             resets_at: Some("soon".to_string()),
             window_minutes: Some(300),
         }),
@@ -73,16 +77,22 @@ fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
         credits: None,
         individual_limit: Some(SpendControlLimitSnapshotDisplay {
             captured_at: now - ChronoDuration::minutes(20),
+            unit: SpendControlUnit::Usd,
             percent_remaining: 68.0,
-            used: "8,000".to_string(),
-            limit: "25,000".to_string(),
+            used: "$8.00".to_string(),
+            limit: "$25.00".to_string(),
             resets_at: Some("later".to_string()),
         }),
     };
 
+    let StatusRateLimitData::Stale(rows) = compose_rate_limit_data_many(&[snapshot], now) else {
+        panic!("a stale monthly limit must mark the report stale");
+    };
+    let spend = rows.iter().find(|row| row.label == "Monthly spend limit");
     assert!(matches!(
-        compose_rate_limit_data_many(&[snapshot], now),
-        StatusRateLimitData::Stale(_)
+        spend.map(|row| &row.value),
+        Some(StatusRateLimitValue::Window { details: Some(details), .. })
+            if details == "$8.00 of $25.00 used"
     ));
 }
 
@@ -1083,6 +1093,7 @@ async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
         secondary: None,
         credits: None,
         individual_limit: Some(SpendControlLimitSnapshot {
+            unit: SpendControlUnit::Credit,
             limit: "25000".to_string(),
             used: "8000".to_string(),
             remaining_percent: 68,

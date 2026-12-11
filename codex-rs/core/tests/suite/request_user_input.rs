@@ -2,6 +2,7 @@
 
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
+use codex_protocol::request_user_input::RequestUserInputEvent;
 use core_test_support::test_codex::local_requests;
 use std::collections::HashMap;
 
@@ -83,7 +84,13 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
 
     let server = start_mock_server().await;
 
-    let builder = test_codex();
+    let builder = test_codex()
+        .with_model("user-input-model")
+        .with_model_info_override("user-input-model", |model| {
+            model.supports_search_tool = true;
+            model.use_responses_lite = false;
+            model.tool_mode = Some(codex_protocol::openai_models::ToolMode::Direct);
+        });
     let TestCodex {
         codex,
         cwd,
@@ -134,7 +141,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
         ev_rate_limits(),
         ev_completed("resp-1"),
     ]);
-    responses::mount_sse_once(&server, first_response).await;
+    let first_mock = responses::mount_sse_once(&server, first_response).await;
 
     let second_response = sse(vec![
         ev_assistant_message("msg-1", "thanks"),
@@ -204,16 +211,32 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind, child: bool) -> 
         },
     );
     let response = RequestUserInputResponse { answers };
-    codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id.clone(),
-            response,
-        })
-        .await?;
+    let stale = RequestUserInputEvent {
+        reply_id: Some(uuid::Uuid::nil()),
+        ..request.clone()
+    };
+    assert!(codex.question_reply(&stale).await.is_none());
+    let reply = codex
+        .question_reply(&request)
+        .await
+        .expect("reply must bind to the exact live prompt");
+    assert!(codex.question_reply(&request).await.is_none());
+    reply.send(response).await?;
 
     wait_for_event(&codex, |event| matches!(event, EventMsg::TokenCount(_))).await;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
+    let initial = first_mock.single_request().body_json();
+    let declaration = initial["tools"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .find(|tool| tool["type"] == "function" && tool["name"] == "request_user_input")
+        .expect("questions must be declared directly");
+    assert_eq!(
+        declaration["parameters"]["properties"]["blocking"]["type"],
+        "boolean"
+    );
     let req = second_mock.single_request();
     let output_text = call_output(&req, call_id);
     let output_json: Value = serde_json::from_str(&output_text)?;
@@ -423,4 +446,96 @@ async fn request_user_input_round_trip_in_default_mode_with_feature(
     child: bool,
 ) -> anyhow::Result<()> {
     request_user_input_round_trip_for_mode(ModeKind::Default, child).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn request_user_input_stays_direct_with_exec_enabled() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let call_id = "ask-directly";
+    let request_args = json!({
+        "blocking": true,
+        "questions": [{"title": "Which path?", "options": ["Left", "Right"]}],
+    })
+    .to_string();
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                responses::ev_custom_tool_call(
+                    "inspect-code-tools",
+                    "exec",
+                    r#"text(JSON.stringify(ALL_TOOLS.filter(({name}) => name.endsWith("request_user_input"))));"#,
+                ),
+                ev_completed("inspect-code-tools"),
+            ]),
+            sse(vec![
+                ev_function_call(call_id, "request_user_input", &request_args),
+                ev_completed("ask"),
+            ]),
+            sse(vec![
+                ev_assistant_message("done", "Going left."),
+                ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_model("user-input-model")
+        .with_model_info_override("user-input-model", |model| {
+            model.tool_mode = Some(codex_protocol::openai_models::ToolMode::CodeMode);
+            model.supports_search_tool = false;
+            model.use_responses_lite = false;
+        })
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::DefaultModeRequestUserInput)
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Ask me which path to take.".into(),
+            text_elements: vec![],
+        }]))
+        .await?;
+    let request = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(request.call_id, call_id);
+    assert!(request.is_blocking);
+    let answer = json!({"answers": {"q1": {"answers": ["Left"]}}});
+    test.codex
+        .question_reply(&request)
+        .await
+        .expect("reply must bind to the direct question")
+        .send(serde_json::from_value(answer.clone())?)
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let requests = mock.requests();
+    assert!(
+        requests[0].body_json()["tools"]
+            .as_array()
+            .expect("declarations")
+            .iter()
+            .any(|tool| tool["type"] == "function" && tool["name"] == "request_user_input")
+    );
+    let roster = super::code_mode::custom_tool_output_last_non_empty_text(
+        &requests[1],
+        "inspect-code-tools",
+    )
+    .expect("Code Mode roster probe output");
+    assert_eq!(serde_json::from_str::<Value>(&roster)?, json!([]));
+    assert_eq!(
+        serde_json::from_str::<Value>(&call_output(&requests[2], call_id))?,
+        answer
+    );
+    Ok(())
 }

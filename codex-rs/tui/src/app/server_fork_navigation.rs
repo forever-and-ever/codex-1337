@@ -994,6 +994,16 @@ impl App {
                 let Some(prompt) = retry.prompt.take() else {
                     unreachable!("matching retry consumed its prompt before installation");
                 };
+                let AppCommand::UserTurn {
+                    client_user_message_id,
+                    model,
+                    ..
+                } = retry.turn.command()
+                else {
+                    unreachable!("validated safety retry prompt");
+                };
+                let client_id = client_user_message_id.clone();
+                let model = model.clone();
                 let retry_display =
                     ChatWidget::user_message_display_from_inputs(retry.turn.input());
                 let session = self.thread_event_channels[&target]
@@ -1011,6 +1021,12 @@ impl App {
                     },
                     crate::chatwidget::ThreadInputSettingsAuthority::Session { accepted_mode },
                 );
+                // The destination may have a different confirmed catalogue than the source.
+                if let Err(message) = self.daybreak_program_for_turn(target, &model) {
+                    self.chat_widget.restore_user_message_to_composer(prompt);
+                    self.chat_widget.add_error_message(message);
+                    return Ok(());
+                }
                 self.chat_widget
                     .prepare_safety_buffered_retry_submission(prompt.clone());
                 if let Err(error) = self
@@ -1023,7 +1039,7 @@ impl App {
                         .add_error_message(format!("Failed to retry with a faster model: {error}"));
                 } else {
                     self.chat_widget
-                        .commit_safety_buffered_retry_submission(retry_display);
+                        .commit_safety_buffered_retry_submission(retry_display, client_id);
                 }
             }
         }

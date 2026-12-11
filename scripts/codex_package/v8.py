@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +73,8 @@ def fetch_codex_v8_artifacts(
     release_url = (
         f"https://github.com/openai/codex/releases/download/rusty-v8-v{version}"
     )
+    # A fresh query avoids cached GitHub redirects with expired signatures.
+    query = f"cache_bust={time.time_ns()}"
     target = spec.target
     cache_dir = (cache_root or default_cache_root()) / f"rusty-v8-{version}-{target}"
 
@@ -98,11 +101,13 @@ def fetch_codex_v8_artifacts(
     except (OSError, RuntimeError, ValueError):
         pass
     if not cached_manifest_valid:
-        download_file(f"{release_url}/{checksums.name}", checksums)
+        download_file(f"{release_url}/{checksums.name}?{query}", checksums)
         verify_release_checksum_manifest(checksums, version=version)
     expected_checksums = load_checksums(checksums, {archive.name, binding.name})
     ensure_valid_artifact(
-        archive, expected_checksums[archive_name], f"{release_url}/{archive_name}"
+        archive,
+        expected_checksums[archive_name],
+        f"{release_url}/{archive_name}?{query}",
     )
     if checksum := REGENERATED_BINDINGS.get((version, target)):
         binding = REPO_ROOT / "third_party/v8/bindings" / version / binding_name
@@ -112,7 +117,9 @@ def fetch_codex_v8_artifacts(
             )
     else:
         ensure_valid_artifact(
-            binding, expected_checksums[binding_name], f"{release_url}/{binding_name}"
+            binding,
+            expected_checksums[binding_name],
+            f"{release_url}/{binding_name}?{query}",
         )
 
     return RustyV8ArtifactPair(archive=archive, binding=binding)

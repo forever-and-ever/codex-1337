@@ -84,6 +84,10 @@ impl ChatWidget {
         self.bottom_pane.agents_navigation_key_available()
     }
 
+    pub(crate) fn cancel_vim_count(&mut self) {
+        self.bottom_pane.cancel_vim_count();
+    }
+
     pub(crate) fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         let contexts = self.bottom_pane.keymap_contexts();
         let contexts = if self.input_queue.pending_steer.is_some()
@@ -390,18 +394,28 @@ impl ChatWidget {
         true
     }
 
-    /// Attach a local image, deferring model validation while a draft awaits its destination.
     pub(crate) fn attach_image(&mut self, path: PathBuf, context: ClipboardPasteContext) {
+        self.attach_images([path], context);
+    }
+
+    pub(crate) fn attach_images(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        context: ClipboardPasteContext,
+    ) {
         if !self.allows_image_attachment(context) {
             return;
         }
-        tracing::debug!("attaching frontend image");
-        if context == ClipboardPasteContext::DraftHandoff && !self.has_active_view() {
+        if context == ClipboardPasteContext::DraftHandoff {
             self.bottom_pane.settle_before_handoff_image();
         }
-        self.bottom_pane.attach_image(path);
+        self.bottom_pane.attach_images(paths);
         self.refresh_startup_recovery();
         self.request_redraw();
+    }
+
+    pub(crate) fn composer_text_revision(&self) -> u64 {
+        self.bottom_pane.composer_text_revision()
     }
 
     pub(crate) fn composer_text_with_pending(&self) -> String {
@@ -618,22 +632,30 @@ impl ChatWidget {
         self.bottom_pane.is_in_paste_burst()
     }
 
-    #[cfg(test)]
     pub(crate) fn flush_pending_composer_input(&mut self) {
         self.bottom_pane.flush_pending_composer_input();
     }
 
-    // Returns true if caller should skip rendering this frame (a future frame is scheduled).
+    // True defers the regular draw and schedules another tick. A preview may still paint.
     pub(crate) fn handle_paste_burst_tick(&mut self, frame_requester: FrameRequester) -> bool {
         let flushed = self.bottom_pane.flush_paste_burst_if_due();
         self.finish_paste_burst_tick(frame_requester, flushed)
+    }
+
+    pub(crate) fn prepare_typing_preview(&mut self) -> bool {
+        self.external_editor_state == ExternalEditorState::Closed
+            && self.bottom_pane.prepare_typing_preview()
+    }
+
+    pub(crate) fn finish_typing_preview(&mut self) {
+        self.bottom_pane.finish_typing_preview();
     }
 
     fn finish_paste_burst_tick(&mut self, frame_requester: FrameRequester, flushed: bool) -> bool {
         if flushed {
             self.refresh_startup_recovery();
         }
-        // Paint the flushed input on this frame unless an editor is still buffering.
+        // Keep the classification timer running even when this draw can preview a single key.
         if self.is_in_paste_burst() {
             frame_requester.schedule_maintenance_in(
                 crate::bottom_pane::ChatComposer::recommended_paste_flush_delay(),

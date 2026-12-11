@@ -28,6 +28,7 @@ enum NextRollout {
 }
 
 pub(in crate::local) struct LineageWalk<'a> {
+    standalone: bool,
     store: &'a LocalThreadStore,
     requested_thread_id: ThreadId,
     mode: LineageResolutionMode,
@@ -49,6 +50,7 @@ impl<'a> LineageWalk<'a> {
         excluded: Option<&'a HashMap<ThreadId, FailedAncestor>>,
     ) -> Self {
         Self {
+            standalone: false,
             store,
             requested_thread_id,
             mode,
@@ -80,6 +82,11 @@ impl<'a> LineageWalk<'a> {
             initial_path,
             /*excluded*/ None,
         )
+    }
+
+    pub(in crate::local) async fn is_standalone(&mut self) -> ThreadStoreResult<bool> {
+        self.at_depth(/*depth*/ 0).await?;
+        Ok(self.standalone)
     }
 
     /// Opens all remaining ancestors, oldest first in the resulting lineage.
@@ -164,6 +171,7 @@ impl<'a> LineageWalk<'a> {
                     .mode
                     .read_rollout(store, path, requested_thread_id, Some(requested_thread_id))
                     .await?;
+                self.standalone = bounds.standalone && rollout_id == requested_thread_id;
                 match self.mode {
                     LineageResolutionMode::HistoryPage => {
                         bounds

@@ -19,6 +19,7 @@ fn stream(event: CodexResult<ResponseEvent>) -> SamplingStream {
     tx.try_send(event.into()).unwrap();
     SamplingStream {
         routing_affinity: None,
+        upstream_request_id: None,
         rx_event,
         interrupt: None,
         consumer_dropped: CancellationToken::new(),
@@ -56,6 +57,7 @@ async fn unusable_completions_record_usage_and_name_their_rung_escalation() {
                 end_turn: Some(false),
             },
             RawResponseCompletedEvent {
+                guardian: None,
                 thought: None,
                 response_id: format!("msg_{stop_reason}"),
                 token_usage: Some(usage.clone()),

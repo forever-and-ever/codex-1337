@@ -450,7 +450,7 @@ fn wait_complete_lines(
             let parsed_thread_id = parse_thread_id(thread_id)?;
             let status = agents_states.get(thread_id)?;
             seen.insert(parsed_thread_id);
-            Some((parsed_thread_id, agent_metadata(parsed_thread_id), status))
+            Some((parsed_thread_id, status))
         })
         .collect::<Vec<_>>();
 
@@ -458,20 +458,21 @@ fn wait_complete_lines(
         .iter()
         .filter_map(|(thread_id, status)| {
             let parsed_thread_id = parse_thread_id(thread_id)?;
-            (!seen.contains(&parsed_thread_id))
-                .then(|| (parsed_thread_id, agent_metadata(parsed_thread_id), status))
+            (!seen.contains(&parsed_thread_id)).then_some((parsed_thread_id, status))
         })
         .collect::<Vec<_>>();
     extras.sort_by_key(|entry| entry.0.to_string());
     entries.extend(extras);
+    entries.retain(|(_, status)| status.status != CollabAgentStatus::NotFound);
 
     if entries.is_empty() {
         vec![Line::from(Span::from("No agents completed yet"))]
     } else {
         entries
             .into_iter()
-            .map(|(thread_id, metadata, status)| {
-                let mut spans = agent_label_spans(agent_label(thread_id, &metadata));
+            .map(|(thread_id, status)| {
+                let mut spans =
+                    agent_label_spans(agent_label(thread_id, &agent_metadata(thread_id)));
                 spans.push(Span::from(": ").dim());
                 spans.extend(status_summary_spans(status));
                 spans.into()
@@ -653,32 +654,65 @@ mod tests {
         )
         .expect("send-input item renders");
 
+        let mut wait_item = ThreadItemPayload::CollabAgentToolCall {
+            id: "call-wait".to_string(),
+            tool: CollabAgentTool::Wait,
+            status: CollabAgentToolCallStatus::Completed,
+            sender_thread_id: sender_thread_id.to_string(),
+            receiver_thread_ids: vec![robie_id.to_string(), bob_id.to_string()],
+            prompt: None,
+            model: None,
+            reasoning_effort: None,
+            wait_completion: None,
+            agents_states: HashMap::from([
+                (
+                    robie_id.to_string(),
+                    agent_state(CollabAgentStatus::Completed, Some("39916800")),
+                ),
+                (
+                    bob_id.to_string(),
+                    agent_state(CollabAgentStatus::Errored, Some("tool timeout")),
+                ),
+            ]),
+        };
         let finished = tool_call_history_cell(
-            &ThreadItemPayload::CollabAgentToolCall {
-                id: "call-wait".to_string(),
-                tool: CollabAgentTool::Wait,
-                status: CollabAgentToolCallStatus::Completed,
-                sender_thread_id: sender_thread_id.to_string(),
-                receiver_thread_ids: vec![robie_id.to_string(), bob_id.to_string()],
-                prompt: None,
-                model: None,
-                reasoning_effort: None,
-                wait_completion: None,
-                agents_states: HashMap::from([
-                    (
-                        robie_id.to_string(),
-                        agent_state(CollabAgentStatus::Completed, Some("39916800")),
-                    ),
-                    (
-                        bob_id.to_string(),
-                        agent_state(CollabAgentStatus::Errored, Some("tool timeout")),
-                    ),
-                ]),
-            },
+            &wait_item,
             /*cached_spawn_request*/ None,
             |thread_id| metadata_for(thread_id, robie_id, bob_id),
         )
         .expect("wait end item renders");
+
+        let ThreadItemPayload::CollabAgentToolCall {
+            status,
+            agents_states,
+            ..
+        } = &mut wait_item
+        else {
+            unreachable!("wait fixture is a collab tool call");
+        };
+        *status = CollabAgentToolCallStatus::Failed;
+        agents_states.insert(
+            bob_id.to_string(),
+            agent_state(CollabAgentStatus::NotFound, /*message*/ None),
+        );
+        let failed = tool_call_history_cell(
+            &wait_item,
+            /*cached_spawn_request*/ None,
+            |thread_id| metadata_for(thread_id, robie_id, bob_id),
+        )
+        .expect("rejected wait still renders");
+        assert_eq!(cell_to_text(&failed), "• Agent wait failed");
+        let details = failed.activity_argument_lines(u16::MAX);
+        assert_eq!(
+            details
+                .iter()
+                .map(|line| line.line.to_string())
+                .collect::<Vec<_>>(),
+            [
+                "  wrangler_agents.wait_agent",
+                "  └ Robie [explorer]: Completed - 39916800",
+            ],
+        );
 
         let close = tool_call_history_cell(
             &ThreadItemPayload::CollabAgentToolCall {

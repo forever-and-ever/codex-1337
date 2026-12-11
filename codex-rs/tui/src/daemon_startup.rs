@@ -16,7 +16,6 @@ use std::collections::BTreeMap;
 
 pub(super) const FAILURE_HINT: &str = "The shared app-server is required. Check the service and retry; emergency embedded mode requires CODEX_ALLOW_EMBEDDED_SERVER=1 --no-daemon.";
 pub(super) const WSL_DRVFS_EXCLUSION: &str = "a Windows-mounted WSL CODEX_HOME (DrvFS/9p)";
-pub(super) const GATEWAY_SIGN_IN_EXCLUSION: &str = "custom provider or gateway sign-in";
 
 /// Returns whether `codex_home` is on a Windows-mounted WSL filesystem.
 pub fn uses_wsl_drvfs(codex_home: &std::path::Path) -> bool {

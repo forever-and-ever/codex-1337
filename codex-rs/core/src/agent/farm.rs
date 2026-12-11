@@ -272,12 +272,12 @@ impl CodexThread {
                     &turn.initial_settings,
                 )
                 .map_err(CodexErr::InvalidRequest)?;
-                resolve_spawn_agent_model(
+                Box::pin(resolve_spawn_agent_model(
                     &self.session,
                     &turn,
                     &parent_config,
                     executor.model.as_deref(),
-                )
+                ))
                 .await
                 .map_err(CodexErr::InvalidRequest)?
             };

@@ -13,6 +13,7 @@ use super::super::LocalThreadStore;
 use super::super::rewind_tree::selected_path;
 use super::super::rollout_lineage::LineageWalk;
 use super::super::rollout_lineage::RolloutLineageSegment;
+use super::TurnReadOptions;
 use super::read::CursorScope;
 use super::read::HistoryCursor;
 use super::read::ItemReadWindow;
@@ -171,7 +172,15 @@ pub(super) async fn list_branch_turns_at(
         StoredTurnItemsView::NotLoaded => TurnReadView::NotLoaded,
         StoredTurnItemsView::Summary => TurnReadView::Dialogue,
     };
-    let mut page = list_turns_in_lineage(store, &mut lineage, params, cursor, view).await?;
+    let mut page = list_turns_in_lineage(
+        store,
+        &mut lineage,
+        params,
+        cursor,
+        view,
+        TurnReadOptions::default(),
+    )
+    .await?;
     scope.validate_unchanged(store, leaf).await?;
     page.next_cursor = scope.seal(page.next_cursor)?;
     page.backwards_cursor = scope.seal(page.backwards_cursor)?;

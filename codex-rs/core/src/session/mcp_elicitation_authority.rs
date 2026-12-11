@@ -199,31 +199,6 @@ async fn review_bound_elicitation(
                 && meta.get("codex_requires_user_input") != Some(&Value::Bool(true))
         });
 
-    // Full Access skips inference, not the active-turn and cancellation checks.
-    if (user_cua_execution
-        || codex_mcp::mcp_permission_prompt_is_auto_approved(
-            authority.approval_policy,
-            permission_profile,
-            codex_mcp::McpPermissionPromptAutoApproveContext::default(),
-        ))
-        && matches!(
-            &request.elicitation,
-            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
-                requested_schema, ..
-            }) if requested_schema.properties.is_empty()
-        )
-    {
-        let decision = if cancellation_token.is_cancelled() {
-            ReviewDecision::Abort
-        } else {
-            ReviewDecision::Approved
-        };
-        return Ok(Some(mcp_elicitation_response_from_guardian_decision(
-            decision,
-            &model_info,
-        )));
-    }
-
     // The invocation identifies the tool event, but a nested elicitation can
     // review a different action and connector than the enclosing JavaScript.
     let call_id = invocation_call_id(&request)?;
@@ -279,6 +254,49 @@ async fn review_bound_elicitation(
     } else {
         None
     };
+    // Strict review cannot reuse the encrypted evidence of a different invocation.
+    if strict_auto_review
+        && verified_invocation.is_none()
+        && request.server_name == CODEX_APPS_MCP_SERVER_NAME
+        && codex_connectors::connector_supports_encrypted_arguments(
+            &mcp_config.plugins,
+            connector_id,
+        )
+    {
+        return Ok(None);
+    }
+    if strict_auto_review && verified_invocation.is_some() {
+        review_context.encrypted_mcp_call = approval_context
+            .as_ref()
+            .and_then(|context| context.encrypted_mcp_call.clone());
+    }
+    let encrypted_review = review_context.encrypted_mcp_call.is_some();
+    // A strict encrypted invocation needs a native verdict even with Full Access.
+    if !encrypted_review
+        && (user_cua_execution
+            || codex_mcp::mcp_permission_prompt_is_auto_approved(
+                authority.approval_policy,
+                permission_profile,
+                codex_mcp::McpPermissionPromptAutoApproveContext::default(),
+            ))
+        && matches!(
+            &request.elicitation,
+            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
+                requested_schema, ..
+            }) if requested_schema.properties.is_empty()
+        )
+    {
+        let decision = if cancellation_token.is_cancelled() {
+            ReviewDecision::Abort
+        } else {
+            ReviewDecision::Approved
+        };
+        return Ok(Some(mcp_elicitation_response_from_guardian_decision(
+            decision,
+            &model_info,
+        )));
+    }
+
     let link_id = verified_invocation.and_then(|(_, _, meta)| meta.link_id.as_deref());
     let tool = verified_invocation
         .map(|(_, invocation, meta)| (invocation.tool.as_str(), meta.tool_title.as_deref()));
@@ -430,6 +448,19 @@ async fn review_bound_elicitation(
     {
         review_context.enclosing_invocation_id = Some(call_id.to_owned());
     }
+    let review_span = if originating_call_id.is_some()
+        && let Some(invocation) = approval_context
+            .as_ref()
+            .and_then(|context| context.invocation_trace.as_ref())
+        && let Some(traceparent) = request.traceparent.as_deref()
+        && let Some(parent) = invocation.verified_callback_parent(traceparent)
+    {
+        let span = info_span!("guardian.mcp.elicitation");
+        codex_otel::set_parent_from_context(&span, parent);
+        span
+    } else {
+        tracing::Span::none()
+    };
     if let Ok(crate::guardian::GuardianApprovalRequest::McpToolCall {
         prompt_permissions, ..
     }) = &mut guardian_request.request
@@ -453,9 +484,10 @@ async fn review_bound_elicitation(
             plugin_attribution_override: None,
             approval_request_source: codex_analytics::GuardianApprovalRequestSource::MainTurn,
             external_cancel: Some(cancellation_token),
-            require_synchronous_review,
+            require_synchronous_review: require_synchronous_review || encrypted_review,
         },
     )
+    .instrument(review_span)
     .await;
     Ok(decision.map(|decision| {
         if let Some(reason) = declined_reason {

@@ -485,7 +485,7 @@ async fn selected_capability_stack_tracks_environment_selection_and_resume() -> 
         requests[5]
             .message_input_texts("developer")
             .into_iter()
-            .filter(|text| text.contains(SKILL_DESCRIPTION))
+            .filter(|text| has_executor_skill_row(text))
             .count(),
         "reattaching should retain the original catalog without repeating it"
     );
@@ -640,7 +640,7 @@ fn assert_selected_capabilities_absent(request: &ResponsesRequest) {
         request
             .message_input_texts("developer")
             .into_iter()
-            .all(|text| !text.contains(SKILL_DESCRIPTION))
+            .all(|text| !has_executor_skill_row(&text))
     );
     assert_selected_plugin_tools_absent(request);
     assert_plugin_guidance_count(request, /*expected_count*/ 0);
@@ -693,12 +693,18 @@ fn assert_selected_skill_catalog_available(request: &ResponsesRequest) {
     let latest_update = latest_selected_skill_update(request)
         .expect("selected skill availability should be model-visible");
     assert!(!latest_update.contains(NO_SELECTED_SKILLS_MESSAGE));
-    let catalog_fragment = request
-        .message_input_texts("developer")
-        .into_iter()
-        .rfind(|text| text.contains(SKILL_DESCRIPTION))
-        .expect("the full selected skill catalog should remain in history");
-    assert!(catalog_fragment.contains("executor package:"));
+    assert!(
+        request
+            .message_input_texts("developer")
+            .into_iter()
+            .any(|text| has_executor_skill_row(&text)),
+        "the full selected skill catalog should remain in history"
+    );
+}
+
+fn has_executor_skill_row(text: &str) -> bool {
+    let prefix = format!("- {SKILL_NAME}: {SKILL_DESCRIPTION} (executor package: ");
+    text.lines().any(|line| line.starts_with(&prefix))
 }
 
 fn latest_selected_skill_update(request: &ResponsesRequest) -> Option<String> {
@@ -706,7 +712,7 @@ fn latest_selected_skill_update(request: &ResponsesRequest) -> Option<String> {
         .message_input_texts("developer")
         .into_iter()
         .rfind(|text| {
-            text.contains(SKILL_DESCRIPTION)
+            has_executor_skill_row(text)
                 || text.contains(NO_SELECTED_SKILLS_MESSAGE)
                 || text.contains(RESTORED_SELECTED_SKILLS_MESSAGE)
         })

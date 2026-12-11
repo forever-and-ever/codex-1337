@@ -33,6 +33,7 @@ async fn configured_ctrl_space_submit_wins_over_transcript_selection() -> Result
                     thread_id: thread_id.to_string(),
                     turn: Turn {
                         id: "turn".into(),
+                        client_turn_id: None,
                         root_turn_id: None,
                         items_view: TurnItemsView::Full,
                         items: Vec::new(),
@@ -212,6 +213,7 @@ fn complete_plan_turn(app: &mut App) {
     let thread_id = ThreadId::new().to_string();
     let turn = Turn {
         id: "plan-turn".into(),
+        client_turn_id: None,
         root_turn_id: None,
         items_view: TurnItemsView::Full,
         items: Vec::new(),
@@ -812,13 +814,20 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     tokio::time::pause();
-    // The first character starts a possible burst; defer further renders until the draw.
+    let before_paste = screen(&tui);
     app.handle_tui_event(
         &mut tui,
         &mut server,
         TuiEvent::Key(KeyCode::Char('D').into()),
     )
     .await?;
+    // Paint the held key without committing it as typed input.
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+        .await?;
+    if !cfg!(windows) {
+        let screen = screen(&tui);
+        assert!(screen.lines().any(|line| line.trim() == "› D"), "{screen}");
+    }
     let before = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal).clone();
     app.transcript_cells = vec![Arc::new(PlainHistoryCell::new(vec!["After paste".into()]))];
     let rest = "ebug\t한국어\tASCII\t0123456789\n".repeat(80) + "end";
@@ -849,7 +858,6 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
         &before
     );
     assert!(app.chat_widget.queued_user_message_texts().is_empty());
-    let during_paste = screen(&tui);
     // Wait out Windows' active-paste timeout and accidental-Enter suppression window.
     tokio::time::advance(Duration::from_secs(/*secs*/ 1)).await;
     // The draw that flushes the paste should also display it.
@@ -859,7 +867,7 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
     insta::assert_snapshot!(
         "raw_paste_burst_render",
         format!(
-            "During paste:\n{during_paste}\n\nAfter flush:\n{}",
+            "During paste:\n{before_paste}\n\nAfter flush:\n{}",
             screen(&tui)
         )
     );

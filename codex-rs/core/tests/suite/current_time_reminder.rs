@@ -56,6 +56,8 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
 
+use super::code_mode::custom_tool_output_last_non_empty_text;
+
 const FIRST_REMINDER: &str =
     "<current_time_reminder>It is 2026-06-17 17:34:15 UTC.</current_time_reminder>";
 const EARLIER_REMINDER: &str =
@@ -78,7 +80,62 @@ enum ClockSetup {
     RequiredOff,
 }
 
+/// Each clock read advances one minute, including reads within a turn.
+pub(super) fn test_codex_with_advancing_clock() -> core_test_support::test_codex::TestCodexBuilder {
+    test_codex()
+        .with_config(|config| {
+            enable_current_time_reminder(config, /*interval*/ 0, CurrentTimeSource::External);
+        })
+        .with_external_time_provider(Arc::new(TestTimeProvider::default()))
+}
+
+/// Advance only on sleep, so extra reads cannot move a request across a deadline.
+pub(super) fn with_sleep_clock(
+    builder: core_test_support::test_codex::TestCodexBuilder,
+) -> core_test_support::test_codex::TestCodexBuilder {
+    builder
+        .with_config(|config| {
+            enable_current_time_reminder(config, /*interval*/ 60, CurrentTimeSource::External);
+            config
+                .current_time_reminder
+                .as_mut()
+                .expect("test clock")
+                .sleep_tool = true;
+        })
+        .with_external_time_provider(Arc::new(TestTimeProvider {
+            step_seconds: 0,
+            ..Default::default()
+        }))
+}
+
+pub(super) fn persistent_deadlines(request: &ResponsesRequest) -> Vec<String> {
+    request
+        .message_input_texts("developer")
+        .into_iter()
+        .filter_map(|text| {
+            let (_, deadline) = text.split_once("Finish by ")?;
+            Some(deadline.split_once(" UTC.")?.0.to_owned())
+        })
+        .collect()
+}
+
+/// Keep the environment date stable across turns without enabling time reminders.
+pub(super) fn test_codex_with_fixed_clock() -> core_test_support::test_codex::TestCodexBuilder {
+    test_codex()
+        .with_config(|config| {
+            config.current_time_reminder = Some(CurrentTimeReminderConfig {
+                clock_source: CurrentTimeSource::External,
+                ..Default::default()
+            });
+        })
+        .with_external_time_provider(Arc::new(TestTimeProvider {
+            step_seconds: 0,
+            ..Default::default()
+        }))
+}
+
 struct TestTimeProvider {
+    step_seconds: i64,
     current_time: AtomicI64,
     sleep_seconds: AtomicU64,
     scripted_current_time: Option<Mutex<VecDeque<Result<i64, &'static str>>>>,
@@ -87,6 +144,7 @@ struct TestTimeProvider {
 impl Default for TestTimeProvider {
     fn default() -> Self {
         Self {
+            step_seconds: 60,
             current_time: AtomicI64::new(FIRST_TIME_UNIX_SECONDS),
             sleep_seconds: AtomicU64::new(0),
             scripted_current_time: None,
@@ -103,7 +161,9 @@ impl TimeProvider for TestTimeProvider {
                 .pop_front()
                 .expect("unexpected test clock read")
         } else {
-            Ok(self.current_time.fetch_add(60, Ordering::Relaxed))
+            Ok(self
+                .current_time
+                .fetch_add(self.step_seconds, Ordering::Relaxed))
         };
 
         let timestamp = timestamp.map_err(anyhow::Error::msg)?;
@@ -113,6 +173,10 @@ impl TimeProvider for TestTimeProvider {
     fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
         self.sleep_seconds
             .store(duration.as_secs(), Ordering::Relaxed);
+        self.current_time.fetch_add(
+            i64::try_from(duration.as_secs()).expect("test sleep fits in seconds"),
+            Ordering::Relaxed,
+        );
         Box::pin(async { Ok(()) })
     }
 }
@@ -1020,6 +1084,81 @@ async fn current_time_tool_returns_the_latest_time() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_time_tool_is_discoverable_in_code_mode() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const CALL_ID: &str = "current-time";
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_custom_tool_call(
+                    CALL_ID,
+                    "exec",
+                    r#"
+const clock = ALL_TOOLS.find(({name}) => name === "clock__curr_time");
+text((await tools[clock.name]({})).current_time);
+"#,
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    let test = test_codex_with_fixed_clock()
+        .with_model("gpt-5.4")
+        .with_config(|config| {
+            enable_current_time_reminder(
+                config,
+                /*interval*/ 3_000,
+                CurrentTimeSource::External,
+            );
+            config
+                .features
+                .enable(Feature::CodeModeOnly)
+                .expect("enable Code Mode Only");
+            config
+                .features
+                .enable(Feature::DeferCurrentTimeTool)
+                .expect("defer the current-time tool");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.submit_turn("check the current time").await?;
+
+    let requests = responses.requests();
+    let initial = &requests[0];
+    assert!(initial.tool_by_name("clock", "curr_time").is_none());
+    let body = initial.body_json();
+    let exec = body["tools"]
+        .as_array()
+        .expect("request tool list")
+        .iter()
+        .find(|tool| tool["name"] == "exec")
+        .expect("exec tool");
+    assert!(
+        !exec["description"]
+            .as_str()
+            .expect("exec description")
+            .contains("clock__curr_time")
+    );
+    assert!(
+        core_test_support::nested_tools::fragments(&initial.input())
+            .iter()
+            .any(|roster| roster.contains("(tools.clock__curr_time):"))
+    );
+    assert_eq!(
+        custom_tool_output_last_non_empty_text(&requests[1], CALL_ID).as_deref(),
+        Some("2026-06-17 17:34:15 UTC")
+    );
+    Ok(())
 }
 
 #[test_case(false; "direct")]

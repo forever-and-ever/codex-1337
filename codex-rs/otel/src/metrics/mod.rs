@@ -1,4 +1,5 @@
 pub(crate) mod buffered;
+mod catalog_lookups;
 mod client;
 mod error;
 pub(crate) mod names;
@@ -9,7 +10,11 @@ pub(crate) mod timer;
 pub(crate) mod validation;
 
 use crate::config::StatsigMetricsSettings;
+pub use crate::metrics::buffered::record_global_duration;
 pub use crate::metrics::buffered::record_global_operation;
+pub use crate::metrics::catalog_lookups::CatalogLookupPurpose;
+pub use crate::metrics::catalog_lookups::CatalogLookupResult;
+pub use crate::metrics::catalog_lookups::CatalogLookupSource;
 pub use crate::metrics::client::MetricsClient;
 pub use crate::metrics::error::MetricsError;
 pub use crate::metrics::error::Result;
@@ -25,4 +30,12 @@ pub fn global() -> Option<MetricsClient> {
 
 pub(crate) fn global_statsig_settings() -> Option<StatsigMetricsSettings> {
     None
+}
+
+/// There is no model catalog metrics exporter in this distribution.
+pub fn record_model_catalog_lookup(
+    _purpose: CatalogLookupPurpose,
+    _outcome: CatalogLookupResult,
+    _source: CatalogLookupSource,
+) {
 }

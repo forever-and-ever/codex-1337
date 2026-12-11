@@ -33,6 +33,7 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
+use core_test_support::AnswerPrompt;
 use core_test_support::TestTargetOs;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::apps_enabled_builder;
@@ -42,6 +43,7 @@ use core_test_support::mock_server;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_response_once;
@@ -115,7 +117,10 @@ async fn pre_tool_use_preserves_request_permissions_environment(
     let (selections, _executor) = environments_with_pre_tool_use_hook(
         &test,
         HookEnvironment::Secondary,
-        "^request_permissions$",
+        HookSelector::Tool {
+            namespace: Some("^permissions$".to_owned()),
+            name: Some("^request_permissions$".to_owned()),
+        },
         hook_output,
     )
     .await?;
@@ -178,7 +183,10 @@ async fn mcp_resource_hooks_follow_server_ownership(
     let (mut selections, _executor) = environments_with_pre_tool_use_hook(
         &test,
         hook_environment,
-        "^(read|list)_mcp_resource",
+        HookSelector::Tool {
+            namespace: Some("^functions$".to_owned()),
+            name: Some("^(read|list)_mcp_resource".to_owned()),
+        },
         json!({"permissionDecision": "deny", "permissionDecisionReason": denied}),
     )
     .await?;
@@ -401,10 +409,69 @@ enum HookEnvironment {
     Secondary,
 }
 
+#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_command_metadata_considers_other_selected_environments() -> Result<()> {
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_model("test-gpt-5.1-codex")
+        .with_config(|config| {
+            for feature in [
+                Feature::CodexHooks,
+                Feature::CodeMode,
+                Feature::ExecutedToolCallMetadata,
+            ] {
+                config.features.enable(feature).expect("enable feature");
+            }
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let (selections, _executor) = environments_with_pre_tool_use_hook(
+        &test,
+        HookEnvironment::Secondary,
+        HookSelector::Tool {
+            namespace: Some("^functions$".to_owned()),
+            name: Some("^exec_command$".to_owned()),
+        },
+        json!({"permissionDecision": "deny", "permissionDecisionReason": "secondary hook"}),
+    )
+    .await?;
+    let arguments = json!({"cmd": "echo harmless", "environment_id": selections[0].environment_id});
+    let script = format!("text((await tools.exec_command({arguments})).output);");
+    let responses = mount_response_sequence(
+        &server,
+        vec![
+            sse_response(sse(vec![
+                ev_custom_tool_call("cell", "exec", &script),
+                ev_completed("first"),
+            ])),
+            completed_turn_response("second"),
+        ],
+    )
+    .await;
+    test.submit_turn_with_environments("Run the command.", Some(selections))
+        .await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output = requests[1].custom_tool_call_output("cell");
+    assert!(output["output"].to_string().contains("harmless"));
+    let calls = output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"]
+        .as_array()
+        .context("recorded nested call")?;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["name"], "exec_command");
+    assert_eq!(
+        calls[0]["arguments"]["_codex_executed_tool_call_truncated"]["max_bytes"],
+        0
+    );
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}
+
 async fn environments_with_pre_tool_use_hook(
     test: &TestCodex,
     hook_environment: HookEnvironment,
-    matcher: &str,
+    selector: HookSelector,
     mut hook_output: Value,
 ) -> Result<(Vec<TurnEnvironmentSelection>, Option<ExecServerProcess>)> {
     let mut executor = None;
@@ -439,7 +506,7 @@ async fn environments_with_pre_tool_use_hook(
     let mut config = environment_config_for_selection(&test.config, owner);
     config.environment_hooks = serde_json::from_value(json!({
         "PreToolUse": [{
-            "selector": {"type": "tool", "namespace": "^functions$", "name": matcher},
+            "selector": selector,
             "hooks": [{"type": "command", "command": command}],
         }],
     }))?;
@@ -508,12 +575,7 @@ async fn environment_requires_loadable_managed_hooks_at_startup_and_readiness() 
         name: Some("^exec_command$".to_string()),
     });
     thread.environment_ready(&selection, config).await?;
-    assert!(
-        thread
-            .config_snapshot()
-            .await
-            .is_primary_environment_configured()
-    );
+    assert!(thread.config_snapshot().await.are_environments_configured());
     thread.shutdown_and_wait().await?;
     Ok(())
 }
@@ -989,14 +1051,14 @@ async fn session_hooks_survive_turn_skill_discovery_failure() -> Result<()> {
         fixture
             .test
             .codex
-            .submit(Op::RequestPermissionsResponse {
-                id: request.call_id,
-                response: codex_protocol::request_permissions::RequestPermissionsResponse {
-                    permissions: request.permissions,
+            .answer_permissions(
+                &request,
+                codex_protocol::request_permissions::RequestPermissionsResponse {
+                    permissions: request.permissions.clone(),
                     scope: codex_protocol::request_permissions::PermissionGrantScope::Turn,
                     strict_auto_review: false,
                 },
-            })
+            )
             .await?;
         wait_for_event(&fixture.test.codex, |event| {
             matches!(event, EventMsg::TurnComplete(_))
@@ -1084,9 +1146,9 @@ async fn executor_stop_hook_uses_plugin_policy_refreshed_during_turn() -> Result
     fixture
         .test
         .codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "q1".to_string(),
                     RequestUserInputAnswer {
@@ -1094,7 +1156,7 @@ async fn executor_stop_hook_uses_plugin_policy_refreshed_during_turn() -> Result
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&fixture.test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))

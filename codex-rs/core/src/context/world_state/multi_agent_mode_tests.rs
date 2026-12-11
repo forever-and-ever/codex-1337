@@ -104,6 +104,7 @@ fn catalog_role_updates_remain_separate_from_active_mode() {
         base: base.to_string(),
         omit_update_plan_instructions: false,
         max_concurrency: 2,
+        config_tools_enabled: false,
         wait_agent_enabled: false,
         agent_tools_in_code_mode: true,
         expose_model_overrides: false,

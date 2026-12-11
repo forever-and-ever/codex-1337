@@ -201,7 +201,8 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         let mut consent_count = 0;
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
-            ("Launch-folder task", b"\x0e"),
+            // Cancel opens the live dashboard, which hides unloaded rows.
+            ("Agent command center", b"\x0e"),
             ("Choose a working directory", b"\x1b[B\r"),
             (prompt, b"\x1b"),
             ("Agent command center", b"\x0e"),

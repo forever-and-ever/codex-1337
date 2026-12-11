@@ -69,6 +69,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         session_telemetry,
         terminal_size_tags: Vec::new(),
         app_event_tx,
+        backend_event_generations: HashMap::new(),
         chat_widget,
         workspace_command_runner: None,
 

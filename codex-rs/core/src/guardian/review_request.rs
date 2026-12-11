@@ -155,7 +155,7 @@ impl ReviewRuntime {
         &self,
         review_id: &str,
         request: GuardianApprovalRequest,
-        context: GuardianReviewContext,
+        mut context: GuardianReviewContext,
         deadline: ReviewDeadline,
         cancellation: &CancellationToken,
     ) -> Result<PreparedApproval, ReviewDecision> {
@@ -228,6 +228,7 @@ impl ReviewRuntime {
         } else {
             PreparedReviewer::Standalone(OnceCell::new())
         };
+        context.review_id = Some(review_id.to_owned());
         Ok(PreparedApproval {
             request,
             category: self.request.category,

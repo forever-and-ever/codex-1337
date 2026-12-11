@@ -208,7 +208,7 @@ impl Host {
         if tree.stop.is_cancelled() {
             return Ok(());
         }
-        let reader: Arc<dyn AgentMessageBoard> = Arc::new(board.read_only_handle());
+        let reader = Arc::new(board.read_only_handle());
         let lifetime = ReviewerTasks {
             cancellation: tree.stop.child_token(),
             ..Default::default()

@@ -55,8 +55,11 @@ pub struct SpawnAgentToolOptions {
     pub expose_agent_type: bool,
     pub hide_agent_type_model_reasoning: bool,
     pub expose_spawn_agent_model_overrides: bool,
+
+    pub expose_environment_ids: bool,
     pub multi_agent_version: MultiAgentVersion,
     pub model_catalog_in_context: bool,
+
     pub usage_hint_text: Option<String>,
 }
 
@@ -68,8 +71,11 @@ impl Default for SpawnAgentToolOptions {
             expose_agent_type: true,
             hide_agent_type_model_reasoning: false,
             expose_spawn_agent_model_overrides: false,
+
+            expose_environment_ids: false,
             multi_agent_version: MultiAgentVersion::Disabled,
             model_catalog_in_context: false,
+
             usage_hint_text: None,
         }
     }
@@ -118,6 +124,8 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
             description: spawn_agent_tool_description(
                 available_models_description.as_deref(),
                 options.model_catalog_in_context,
+                (!options.hide_agent_type_model_reasoning)
+                    .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
                 inherited_model_guidance,
                 return_value_description,
                 options.usage_hint_text,
@@ -148,6 +156,15 @@ pub fn create_spawn_agent_tool_v2(
             .then_some(SPAWN_AGENT_INHERITED_MODEL_GUIDANCE)
     };
     let mut properties = spawn_agent_common_properties_v2(&options.agent_type_description);
+    if options.expose_environment_ids {
+        properties.insert(
+            "environment_ids".to_string(),
+            JsonSchema::array(
+                JsonSchema::string(/*description*/ None),
+                Some("Limit the child and its descendants to these ready, inheritable environment IDs. Omit to inherit as usual. An empty list grants no execution environments.".to_string()),
+            ),
+        );
+    }
     if !options.expose_agent_type {
         properties.remove("agent_type");
     }
@@ -706,13 +723,12 @@ fn hide_spawn_agent_metadata_options(properties: &mut BTreeMap<String, JsonSchem
 fn spawn_agent_tool_description(
     available_models_description: Option<&str>,
     model_catalog_in_context: bool,
+    model_catalog_guidance: Option<&str>,
     inherited_model_guidance: Option<&str>,
     return_value_description: &str,
     usage_hint_text: Option<String>,
 ) -> String {
-    let model_catalog_guidance = inherited_model_guidance
-        .map(|_| SPAWN_AGENT_MODEL_CATALOG_GUIDANCE)
-        .unwrap_or_default();
+    let model_catalog_guidance = model_catalog_guidance.unwrap_or_default();
     let inherited_model_guidance = inherited_model_guidance.unwrap_or_default();
 
     let tool_description = if model_catalog_in_context {
@@ -837,7 +853,7 @@ Note that passing `fork_turns="none"` will not pass any surrounding context to t
     tool_description
 }
 
-fn spawn_agent_models_description(
+pub(crate) fn spawn_agent_models_description(
     models: &[ModelPreset],
     multi_agent_version: MultiAgentVersion,
 ) -> String {

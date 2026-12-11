@@ -268,10 +268,10 @@ impl ChatWidget {
             self.clear_backend_banner();
         }
         // Rolling app-server notifications are sparse. Preserve metadata learned from the full read.
-        let source = if self.uses_account_quota() {
-            RateLimitSnapshotSource::RollingUpdate
-        } else {
+        let source = if self.reports_provider_turn_rate_limits() {
             RateLimitSnapshotSource::ProviderTurn
+        } else {
+            RateLimitSnapshotSource::RollingUpdate
         };
         self.on_rate_limit_snapshot_from(Some(snapshot), source);
     }
@@ -403,21 +403,57 @@ impl ChatWidget {
                 self.rate_limit_switch_prompt = RateLimitSwitchPromptState::Pending;
             }
 
-            // /wham/usage identifies ordinary and additional model limits separately. Streamed
-            // updates still drive warnings/recovery above, but must not overwrite status data.
-            if matches!(source, RateLimitSnapshotSource::AccountUsage) {
+            let cache = match source {
+                RateLimitSnapshotSource::ProviderTurn => Some(&mut self.provider_turn_rate_limits),
+                RateLimitSnapshotSource::AccountUsage => {
+                    Some(&mut self.rate_limit_snapshots_by_limit_id)
+                }
+                RateLimitSnapshotSource::RollingUpdate => None,
+            };
+            if let Some(cache) = cache {
                 let limit_label = snapshot
                     .limit_name
                     .clone()
                     .unwrap_or_else(|| limit_id.clone());
-                let display = rate_limit_snapshot_display_for_limit(
+                let mut display = rate_limit_snapshot_display_for_limit(
                     &snapshot,
                     limit_label,
                     Local::now(),
                     self.clock_format,
                 );
-                self.rate_limit_snapshots_by_limit_id
-                    .insert(limit_id, display);
+                if matches!(source, RateLimitSnapshotSource::ProviderTurn)
+                    && let Some(previous) = cache.remove(&limit_id)
+                {
+                    for (current, prior) in [
+                        (&mut display.primary, previous.primary),
+                        (&mut display.secondary, previous.secondary),
+                    ] {
+                        let Some(prior) = prior else { continue };
+                        let Some(window) = current else {
+                            // Only the omitted window retains its original age.
+                            display.captured_at = display.captured_at.min(prior.captured_at);
+                            *current = Some(prior);
+                            continue;
+                        };
+                        window.window_minutes = window.window_minutes.or(prior.window_minutes);
+                        if window.window_minutes == prior.window_minutes
+                            && window.resets_at_unix.is_none()
+                            && prior
+                                .resets_at_unix
+                                .is_some_and(|reset| reset > window.captured_at.timestamp())
+                        {
+                            window.resets_at_unix = prior.resets_at_unix;
+                            window.resets_at = prior.resets_at;
+                        }
+                    }
+                    display.credits = display.credits.or(previous.credits);
+                    display.individual_limit =
+                        display.individual_limit.or(previous.individual_limit);
+                    if snapshot.limit_name.is_none() {
+                        display.limit_name = previous.limit_name;
+                    }
+                }
+                cache.insert(limit_id, display);
             }
 
             if !warnings.is_empty() {
@@ -444,6 +480,13 @@ impl ChatWidget {
             self.request_redraw();
         }
         self.refresh_status_line();
+    }
+
+    // A custom provider using a saved OpenAI API key has no ChatGPT account meter.
+    pub(super) fn reports_provider_turn_rate_limits(&self) -> bool {
+        !self.uses_account_quota()
+            || (self.quota_provider_id() != OPENAI_PROVIDER_ID
+                && self.status_account_display() == Some(&StatusAccountDisplay::ApiKey))
     }
 
     pub(crate) fn uses_account_quota(&self) -> bool {

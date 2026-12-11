@@ -53,6 +53,7 @@ use crate::bottom_pane::StatusLineSetupView;
 use crate::bottom_pane::StatusSurfacePreviewData;
 use crate::bottom_pane::StatusSurfacePreviewItem;
 use crate::bottom_pane::TerminalTitleItem;
+use crate::bottom_pane::UserInputRequest;
 use crate::diff_model::FileChange;
 use crate::git_action_directives::parse_assistant_markdown;
 use crate::legacy_core::config::Config;
@@ -108,7 +109,6 @@ use codex_app_server_protocol::ThreadGoalStatus as AppThreadGoalStatus;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
-use codex_app_server_protocol::ToolRequestUserInputParams;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnPlanStepStatus;
@@ -146,7 +146,6 @@ use codex_protocol::items::AgentMessageItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::plan_tool::PlanItemArg as UpdatePlanItemArg;
 use codex_protocol::plan_tool::StepStatus as UpdatePlanItemStatus;
-use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::user_input::TextElement;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
@@ -353,7 +352,7 @@ mod openrouter;
 mod provider_models;
 pub(crate) mod quick_dials;
 mod session_model_selection;
-use self::notifications::Notification;
+pub(crate) use self::notifications::Notification;
 pub(crate) use self::session_model_selection::AstraModelPickerAction;
 mod permission_discovery;
 mod permission_popup_state;
@@ -472,9 +471,9 @@ use self::user_messages::UserMessageHistoryRecord;
 pub(crate) use self::user_messages::UserMessageSource;
 use self::user_messages::app_server_text_elements;
 pub(crate) use self::user_messages::create_initial_user_message;
-pub(crate) use self::user_messages::mention_bindings_from_user_inputs;
 use self::user_messages::merge_user_messages;
 use self::user_messages::merge_user_messages_with_history_record;
+pub(crate) use self::user_messages::recalled_mentions;
 #[cfg(test)]
 use self::user_messages::remap_placeholders_for_message;
 use self::user_messages::user_message_display_for_history;
@@ -568,11 +567,13 @@ pub(crate) struct ChatWidget {
     pub(crate) bidi_layout: bool,
     pub(crate) empty_state_animation:
         std::cell::RefCell<crate::empty_state_animation::EmptyStateAnimation>,
+    /// Saved thread opt-in. Model requirements cannot enable it.
     pub(crate) daybreak_enabled: bool,
     app_event_tx: AppEventSender,
     codex_op_target: CodexOpTarget,
     bottom_pane: BottomPane,
     transcript: TranscriptState,
+    pub(crate) needs_config_rebuild: bool,
     config: Config,
     pub(crate) local_settings: crate::local_settings::LocalSettings,
     pub(crate) config_panel_tui: codex_config::types::Tui,
@@ -613,6 +614,7 @@ pub(crate) struct ChatWidget {
     token_usage_pending: bool,
     // Status and polling use account usage reads; response streams may identify meters differently.
     rate_limit_snapshots_by_limit_id: BTreeMap<String, RateLimitSnapshotDisplay>,
+    provider_turn_rate_limits: BTreeMap<String, RateLimitSnapshotDisplay>,
     inherited_quota_provider: Option<String>,
     // Only StatusView owns a report. Finishing a read after dismissal can still update the cache.
     active_status: std::sync::Weak<StatusReport>,
@@ -657,7 +659,7 @@ pub(crate) struct ChatWidget {
     suppress_image_paste_until: Instant,
     copy_last_response_binding: Vec<KeyBinding>,
     running_commands: HashMap<String, RunningCommand>,
-    collab_agent_metadata: HashMap<ThreadId, AgentMetadata>,
+    pub(crate) collab_agent_metadata: Arc<HashMap<ThreadId, AgentMetadata>>,
     pending_collab_spawn_requests: HashMap<String, multi_agents::SpawnRequestSummary>,
     suppressed_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
@@ -707,7 +709,7 @@ pub(crate) struct ChatWidget {
     active_side_conversation: bool,
     blocks_direct_input: bool,
     read_only_thread: Option<ReadOnlyThread>,
-    read_only_history: bool,
+    pub(crate) read_only_history: bool,
     thread_settings_confirmed: bool,
     is_subagent: bool,
     confirmed_permissions: Option<Arc<crate::session_state::ConfirmedPermissions>>,
@@ -799,10 +801,12 @@ pub(crate) struct ChatWidget {
     status_line_branch_lookup_complete: bool,
     // Cached PR and branch-change summary for the active status-line cwd.
     status_line_git_summary: Option<StatusLineGitSummary>,
-    // CWD used to resolve the cached Git summary; change resets summary state.
-    status_line_git_summary_cwd: Option<PathBuf>,
-    // True while an async Git summary lookup is in flight.
-    status_line_git_summary_pending: bool,
+    status_line_git_summary_context: Option<(
+        PathBuf,
+        Option<ThreadId>,
+        crate::branch_summary::PullRequestLookup,
+    )>,
+    status_line_git_summary_pending: Option<tokio_util::task::AbortOnDropHandle<()>>,
     // True once we've attempted a Git summary lookup for the current CWD.
     status_line_git_summary_lookup_complete: bool,
     // Cached workspace notification headline for the status line.
@@ -954,20 +958,6 @@ fn patch_approval_request_from_params(
     }
 }
 
-fn request_permissions_from_params(
-    params: codex_app_server_protocol::PermissionsRequestApprovalParams,
-) -> std::io::Result<RequestPermissionsEvent> {
-    Ok(RequestPermissionsEvent {
-        turn_id: params.turn_id,
-        call_id: params.item_id,
-        environment_id: params.environment_id,
-        started_at_ms: params.started_at_ms,
-        reason: params.reason,
-        permissions: params.permissions.try_into()?,
-        cwd: Some(params.cwd),
-    })
-}
-
 impl ChatWidget {
     /// Stores or overwrites the cached nickname and role for a collab agent thread.
     ///
@@ -981,13 +971,13 @@ impl ChatWidget {
         agent_nickname: Option<String>,
         agent_role: Option<String>,
     ) {
-        self.collab_agent_metadata.insert(
-            thread_id,
-            AgentMetadata {
-                agent_nickname,
-                agent_role,
-            },
-        );
+        let metadata = AgentMetadata {
+            agent_nickname,
+            agent_role,
+        };
+        if self.collab_agent_metadata.get(&thread_id) != Some(&metadata) {
+            Arc::make_mut(&mut self.collab_agent_metadata).insert(thread_id, metadata);
+        }
     }
 
     /// Returns the cached metadata for a thread, defaulting to empty if none has been registered.
@@ -1271,9 +1261,11 @@ impl ChatWidget {
             .map(|width| width.max(1))
             .unwrap_or(u16::MAX);
 
-        if !cell
-            .display_lines_for_mode(history_width, self.history_render_mode())
-            .is_empty()
+        // Patches always have a header. Checking visibility by rendering would build the full diff.
+        if cell.as_any().is::<history_cell::PatchHistoryCell>()
+            || !cell
+                .display_lines_for_mode(history_width, self.history_render_mode())
+                .is_empty()
         {
             // Only break exec grouping if the cell renders visible lines.
             if !self.has_active_stream_tail() {
@@ -1340,13 +1332,14 @@ impl ChatWidget {
             if self.review.is_review_mode {
                 return;
             }
+            let (mention_bindings, text_elements) = recalled_mentions(items);
             self.bottom_pane
                 .record_replayed_user_message_history(HistoryEntry {
                     text: display.message.clone(),
-                    text_elements: display.text_elements.clone(),
+                    text_elements,
                     local_image_paths: display.local_images.clone(),
                     remote_image_urls: display.remote_image_urls.clone(),
-                    mention_bindings: mention_bindings_from_user_inputs(items, &display.message),
+                    mention_bindings,
                     pending_pastes: Vec::new(),
                 });
             self.on_identified_user_message_display(display, identity, timestamp);
@@ -1809,6 +1802,10 @@ impl ChatWidget {
         self.bottom_pane.has_active_modal()
     }
 
+    pub(crate) fn queued_prompt_needs_draw(&self) -> bool {
+        self.bottom_pane.queued_prompt_needs_draw()
+    }
+
     pub(crate) fn clear_esc_backtrack_hint(&mut self) {
         self.bottom_pane.clear_esc_backtrack_hint();
     }
@@ -1880,6 +1877,7 @@ impl ChatWidget {
 
     pub(crate) fn sync_plugin_mentions_config(&mut self, config: &Config) {
         self.config.features = config.features.clone();
+        self.needs_config_rebuild |= self.config.config_layer_stack != config.config_layer_stack;
         self.config.config_layer_stack = config.config_layer_stack.clone();
         self.config.memories = config.memories.clone();
         self.sync_mentions_v2_enabled();
@@ -1890,6 +1888,11 @@ impl ChatWidget {
             .as_ref()
             .map(|ti| ti.total_token_usage.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn restored_running_turn_id(&self) -> Option<&str> {
+        self.last_turn_id()
+            .filter(|_| self.turn_lifecycle.running_from_history)
     }
 
     pub(crate) fn last_turn_id(&self) -> Option<&str> {

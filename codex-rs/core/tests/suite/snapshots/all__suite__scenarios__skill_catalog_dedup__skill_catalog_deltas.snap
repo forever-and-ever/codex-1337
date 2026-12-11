@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_skill_catalog_dedup.rs
+assertion_line: 488
 expression: "context_snapshot::format_request_history_snapshot(\"Skill additions and edits share the remaining metadata budget across turns and resume. Removals stay silent and do not refund budget. Compaction rebuilds the current catalog and resets the allowance.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Skill additions and edits share the remaining metadata budget across turns and resume. Removals stay silent and do not refund budget. Compaction rebuilds the current catalog and resets the allowance.
@@ -36,7 +37,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -50,17 +51,17 @@ Settings:
         ## Host skills
 
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<SKILLS_ROOT>/.system`
         ### Available skills
-        - openai-docs: API first-timers, Codex/Work Q&A. If the user already has an OpenAI API integration, skip...d by supplied text or data. (r1/openai-docs/SKILL.md) [hash=4e5568cf7feebecf]
-        - skill-creator: Create or update a Codex skill with appropriately scoped instructions and any needed supporting resources. (r1/skill-creator/SKILL.md)
-        - skill-installer: Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub repo pat...cluding private repos). (r1/skill-installer/SKILL.md) [hash=9ef1bc554dbf57bc]
-        - browser-testing: Run browser tests for web applications. (r0/browser-testing/SKILL.md)
-        - code-review: Review code changes for correctness. (r0/code-review/SKILL.md)
-        - release-notes: Draft release notes from recent commits. (r0/release-notes/SKILL.md)
+        - openai-docs [r1]: API first-timers, Codex/Work Q&A. If the user already has an OpenAI API integration,...n, and tasks fully answered by supplied text or data. [hash=a1d1453f75c9a3ea]
+        - skill-creator [r1]: Create or update a Codex skill with appropriately scoped instructions and any needed supporting resources.
+        - skill-installer [r1]: Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub rep... a skill from another repo (including private repos). [hash=e9bb32198d3d34dd]
+        - browser-testing [r0]: Run browser tests for web applications.
+        - code-review [r0]: Review code changes for correctness.
+        - release-notes [r0]: Draft release notes from recent commits.
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -82,7 +83,7 @@ Settings:
         </nested_tools>
     [03] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is currently never.
         </permissions instructions>
     [04] <collaboration_mode># Collaboration Mode: Default
 
@@ -94,9 +95,9 @@ Settings:
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -136,7 +137,7 @@ Settings:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
-    - release-notes: Draft release notes grouped by feature and bug fix. (r0/release-notes/SKILL.md)
+    - release-notes [r0]: Draft release notes grouped by feature and bug fix.
     </skills_instructions>
 09:message/user:
     Check the release-notes skill.
@@ -145,7 +146,7 @@ Settings:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
-    - incident-summary: Summarize incidents and follow-up actions. (r0/incident-summary/SKILL.md)
+    - incident-summary [r0]: Summarize incidents and follow-up actions.
     </skills_instructions>
 11:message/user:
     Check the incident-summary skill.
@@ -193,7 +194,7 @@ Settings: same as window 1
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -217,17 +218,17 @@ Settings: same as window 1
         ## Host skills
 
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<SKILLS_ROOT>/.system`
         ### Available skills
-        - openai-docs: API first-timers, Codex/Work Q&A. If the user already has an OpenAI API integration, skip...d by supplied text or data. (r1/openai-docs/SKILL.md) [hash=4e5568cf7feebecf]
-        - skill-creator: Create or update a Codex skill with appropriately scoped instructions and any needed supporting resources. (r1/skill-creator/SKILL.md)
-        - skill-installer: Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub repo pat...cluding private repos). (r1/skill-installer/SKILL.md) [hash=9ef1bc554dbf57bc]
-        - code-review: Review code changes for correctness. (r0/code-review/SKILL.md)
-        - incident-summary: Summarize incidents and follow-up actions. (r0/incident-summary/SKILL.md)
-        - release-notes: Draft release notes grouped by feature and bug fix. (r0/release-notes/SKILL.md)
+        - openai-docs [r1]: API first-timers, Codex/Work Q&A. If the user already has an OpenAI API integration,...n, and tasks fully answered by supplied text or data. [hash=a1d1453f75c9a3ea]
+        - skill-creator [r1]: Create or update a Codex skill with appropriately scoped instructions and any needed supporting resources.
+        - skill-installer [r1]: Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub rep... a skill from another repo (including private repos). [hash=e9bb32198d3d34dd]
+        - code-review [r0]: Review code changes for correctness.
+        - incident-summary [r0]: Summarize incidents and follow-up actions.
+        - release-notes [r0]: Draft release notes grouped by feature and bug fix.
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -249,7 +250,7 @@ Settings: same as window 1
         </nested_tools>
     [03] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is currently never.
         </permissions instructions>
     [04] <collaboration_mode># Collaboration Mode: Default
 
@@ -261,9 +262,9 @@ Settings: same as window 1
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -347,7 +348,7 @@ Settings: same as window 1
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -377,17 +378,17 @@ Settings: same as window 1
         ## Host skills
 
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<SKILLS_ROOT>/.system`
         ### Available skills
-        - openai-docs: (r1/openai-docs/SKILL.md)
-        - skill-creator: (r1/skill-creator/SKILL.md)
-        - skill-installer: (r1/skill-installer/SKILL.md)
-        - code-review: (r0/code-review/SKILL.md)
-        - incident-summary: (r0/incident-summary/SKILL.md)
-        - release-notes: (r0/release-notes/SKILL.md)
+        - openai-docs [r1]
+        - skill-creator [r1]
+        - skill-installer [r1]
+        - code-review [r0]
+        - incident-summary [r0]
+        - release-notes [r0]
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -409,7 +410,7 @@ Settings: same as window 1
         </nested_tools>
     [03] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is currently never.
         </permissions instructions>
     [04] <collaboration_mode># Collaboration Mode: Default
 
@@ -421,9 +422,9 @@ Settings: same as window 1
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -507,7 +508,7 @@ Settings: same as window 1
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -549,15 +550,15 @@ Settings: same as window 1
         ## Host skills
 
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<SKILLS_ROOT>/.system`
         ### Available skills
-        - openai-docs: API first-timers, Codex/Work Q (r1/openai-docs/SKILL.md)
-        - skill-creator: Create or update a Codex skill (r1/skill-creator/SKILL.md)
-        - skill-installer: Install Codex skills into  (r1/skill-installer/SKILL.md)
-        - documentation: Write project documentatio (r0/documentation/SKILL.md)
+        - openai-docs [r1]: API first-timer
+        - skill-creator [r1]: Create or upd
+        - skill-installer [r1]: Install Cod
+        - documentation [r0]: Write project
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -579,7 +580,7 @@ Settings: same as window 1
         </nested_tools>
     [03] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is currently never.
         </permissions instructions>
     [04] <collaboration_mode># Collaboration Mode: Default
 
@@ -591,9 +592,9 @@ Settings: same as window 1
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>

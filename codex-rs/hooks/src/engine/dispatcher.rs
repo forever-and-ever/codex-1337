@@ -142,7 +142,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
             executor_handlers.push(handler);
             continue;
         }
-        let event_input = handler.source_path.event_input(input);
+        let event_input = handler.event_input(input);
         if handler.execution_mode() == HookExecutionMode::Async {
             engine.command_runtime.schedule_async_hook(
                 engine.clone(),
@@ -180,7 +180,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     if should_stop || !should_block {
         for handler in executor_handlers {
             let task_engine = engine.clone();
-            let event_input = input.clone();
+            let event_input = handler.event_input(input).into_owned();
             let cwd = cwd.to_path_buf();
             let metadata = metadata.cloned();
             engine.command_runtime.schedule_async_task(async move {

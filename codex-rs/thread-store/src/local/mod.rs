@@ -34,6 +34,8 @@ mod thread_sections;
 mod unarchive_thread;
 mod update_thread_metadata;
 
+pub use thread_history::turn_sources::TurnChange;
+
 #[cfg(test)]
 #[path = "daybreak_metadata_tests.rs"]
 mod daybreak_metadata_tests;
@@ -66,6 +68,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Mutex;
 use tokio::sync::OnceCell;
 use tokio::sync::OwnedMutexGuard;
@@ -171,6 +174,7 @@ pub struct LocalThreadStore {
     /// Queue local history writers before they take a pool connection so readers
     /// can use the other connections while SQLite's single writer is busy.
     thread_history_writer: Arc<Semaphore>,
+    turn_changes: Arc<std::sync::OnceLock<Box<thread_history::turn_sources::Subscriber>>>,
     thread_data_cleanup: Option<Arc<ThreadDataCleanup>>,
     #[cfg(test)]
     startup_migration_retry_gate: Option<Arc<StartupMigrationRetryGate>>,
@@ -209,6 +213,9 @@ struct LiveWriterLocks {
 
 #[derive(Default)]
 struct ThreadCoordination {
+    // A skipped line may belong to a later turn. Keep indexing history, but stop
+    // notifying for this thread so subscribers cannot mistake a partial turn for a complete one.
+    turn_change_notifications_stopped: AtomicBool,
     // Serializes writes and holds the next item ordinal observed in this writer’s rollout.
     writer: Arc<Mutex<u64>>,
     // Forks hold a shared lease until their child reference is durable; deletion, archive, and
@@ -311,6 +318,7 @@ impl LocalThreadStore {
             thread_history_db: Arc::new(OnceCell::new()),
             thread_name_claims: Arc::new(OnceCell::new()),
             thread_history_writer: Arc::new(Semaphore::new(/* permits */ 1)),
+            turn_changes: Default::default(),
             thread_data_cleanup: None,
             #[cfg(test)]
             startup_migration_retry_gate: None,
@@ -332,6 +340,11 @@ impl LocalThreadStore {
     /// Return the state DB handle used by local rollout writers.
     pub async fn state_db(&self) -> Option<StateDbHandle> {
         self.state_db.clone()
+    }
+
+    // Optional metadata must not compete with ordinary history on shared NFS storage.
+    pub async fn turn_metadata_enabled(&self) -> bool {
+        self.state_db.is_some() && matches!(self.config.sqlite.is_nfs().await, Ok(false))
     }
 
     async fn thread_history_db(&self) -> ThreadStoreResult<&sqlx::SqlitePool> {
@@ -499,7 +512,20 @@ impl LocalThreadStore {
 
     /// Lists projection-backed turns without enabling app-server routing yet.
     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
-        thread_history::list_turns(self, params).await
+        thread_history::list_turns(self, params, thread_history::TurnReadOptions::default()).await
+    }
+
+    /// Reads each completed turn's source position in the same snapshot as its summary.
+    pub async fn list_turns_with_sources(
+        &self,
+        params: ListTurnsParams,
+        turn_id: Option<&str>,
+    ) -> ThreadStoreResult<TurnPage> {
+        let options = thread_history::TurnReadOptions {
+            include_sources: true,
+            turn_id,
+        };
+        thread_history::list_turns(self, params, options).await
     }
 
     /// Lists projection-backed items without enabling app-server routing yet.
@@ -1376,6 +1402,7 @@ mod tests {
                 TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     trace_id: None,
                     started_at: None,
@@ -1423,6 +1450,7 @@ mod tests {
                 RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
                     root_turn_id: None,
                     turn_id: "turn-1".to_string(),
+                    client_turn_id: None,
                     started_at: None,
                     last_agent_message: None,
                     error: None,
@@ -2550,6 +2578,7 @@ mod tests {
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Legacy,
             history_base: None,
+            last_inherited_turn_id: None,
             inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),

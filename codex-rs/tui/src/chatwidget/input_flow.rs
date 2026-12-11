@@ -331,7 +331,8 @@ impl ChatWidget {
 
     /// If idle and there are queued inputs, submit exactly one to start the next turn.
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
-        if self.is_read_only_view()
+        if !self.app_event_tx.view_focused()
+            || self.is_read_only_view()
             || !self.is_session_configured()
             || self.fork_in_progress
             || self.has_misalignment_policy_violation()
@@ -373,6 +374,25 @@ impl ChatWidget {
         }
         let mut submitted_follow_up = false;
         while !self.is_user_turn_pending_or_running() {
+            // Leave a blocked model prompt in the queue without trapping local commands.
+            if self
+                .input_queue
+                .queued_user_messages
+                .front()
+                .is_some_and(|queued| match queued.action {
+                    QueuedInputAction::Plain => !queued.user_message.text.starts_with('!'),
+                    QueuedInputAction::Literal => true,
+                    QueuedInputAction::ParseSlash | QueuedInputAction::RunShell => false,
+                })
+                && self
+                    .daybreak_program_for_model(
+                        self.current_model(),
+                        self.side_conversation_active(),
+                    )
+                    .is_err()
+            {
+                break;
+            }
             let Some((queued_message, history_record)) = self.pop_next_queued_user_message() else {
                 break;
             };

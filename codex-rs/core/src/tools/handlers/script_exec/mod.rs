@@ -3,7 +3,6 @@ use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
-use crate::tools::handlers::resolve_tool_environment;
 use crate::tools::handlers::unified_exec::ExecCommandHandler;
 use crate::tools::handlers::unified_exec::ExecCommandHandlerOptions;
 use crate::tools::registry::CoreToolRuntime;
@@ -56,8 +55,8 @@ impl ToolExecutor<ToolInvocation> for ScriptExecHandler {
             ScriptLanguage::Python => "python3 -u",
             ScriptLanguage::Bash => "bash",
         };
-        let environment = if self.options.include_environment_id {
-            " `environment_id` selects an executor other than the default."
+        let environment = if self.options.environment_id_description.is_some() {
+            " `environment_id` selects an attached executor and is required when more than one is attached."
         } else {
             ""
         };
@@ -92,7 +91,9 @@ impl ToolExecutor<ToolInvocation> for ScriptExecHandler {
                 ));
             };
             let metadata = parser::parse(input)?;
-            if metadata.environment_id.is_some() && !self.options.include_environment_id {
+            if metadata.environment_id.is_some()
+                && self.options.environment_id_description.is_none()
+            {
                 return Err(FunctionCallError::RespondToModel(
                     "environment_id is unavailable on this execution surface.".to_string(),
                 ));
@@ -144,16 +145,16 @@ impl CoreToolRuntime for ScriptExecHandler {
             ));
         };
         let metadata = parser::parse(input)?;
-        if metadata.environment_id.is_some() && !self.options.include_environment_id {
+        if metadata.environment_id.is_some() && self.options.environment_id_description.is_none() {
             return Err(FunctionCallError::RespondToModel(
                 "environment_id is unavailable on this execution surface.".to_string(),
             ));
         }
-        resolve_tool_environment(
-            &invocation.step_context.environments,
-            metadata.environment_id.as_deref(),
-        )
-        .map(ToolEnvironments::single_executor)
+        let environment = invocation
+            .step_context
+            .environments
+            .resolve_env(metadata.environment_id.as_deref())?;
+        Ok(ToolEnvironments::single_executor(environment))
     }
 
     fn matches_kind(&self, payload: &ToolPayload) -> bool {

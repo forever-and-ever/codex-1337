@@ -289,7 +289,7 @@
       "type": "object"
     },
     "ApprovalsReviewer": {
-      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Defaults to `user`. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
+      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Eligible OpenAI sessions default to `auto_review`. `user` requests manual review. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
       "enum": [
         "user",
         "auto_review",
@@ -527,6 +527,12 @@
         }
       },
       "type": "object"
+    },
+    "BuiltinStatusLine": {
+      "enum": [
+        "default"
+      ],
+      "type": "string"
     },
     "BundledSkillsConfig": {
       "additionalProperties": false,
@@ -834,6 +840,9 @@
             "code_mode": {
               "$ref": "#/definitions/FeatureToml_for_CodeModeConfigToml"
             },
+            "code_mode_all_tools_schema": {
+              "type": "boolean"
+            },
             "code_mode_buffered_exec": {
               "type": "boolean"
             },
@@ -859,6 +868,9 @@
               "type": "boolean"
             },
             "code_mode_prewarm": {
+              "type": "boolean"
+            },
+            "code_mode_schema_composition": {
               "type": "boolean"
             },
             "code_mode_tool_description_first": {
@@ -891,10 +903,16 @@
             "compaction_image_budget": {
               "type": "boolean"
             },
+            "compress_skill_paths": {
+              "type": "boolean"
+            },
             "computer_use": {
               "type": "boolean"
             },
             "concurrent_reasoning_summaries": {
+              "type": "boolean"
+            },
+            "config_tools": {
               "type": "boolean"
             },
             "connector_tool_result_passthrough": {
@@ -931,6 +949,18 @@
               "type": "boolean"
             },
             "default_mode_request_user_input": {
+              "type": "boolean"
+            },
+            "defer_async_user_messaging": {
+              "type": "boolean"
+            },
+            "defer_current_time_tool": {
+              "type": "boolean"
+            },
+            "defer_environment_context": {
+              "type": "boolean"
+            },
+            "defer_goal_tools": {
               "type": "boolean"
             },
             "defer_image_generation": {
@@ -999,6 +1029,9 @@
             "guardian_approval": {
               "type": "boolean"
             },
+            "guardian_audio_transcription": {
+              "type": "boolean"
+            },
             "guardian_conversation_history_tools": {
               "type": "boolean"
             },
@@ -1046,6 +1079,9 @@
             },
             "guardianv3": {
               "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
+            },
+            "hide_model_catalog_in_context": {
+              "type": "boolean"
             },
             "hooks": {
               "type": "boolean"
@@ -1131,6 +1167,9 @@
             "mcp_oauth_refresh_coordination": {
               "type": "boolean"
             },
+            "mcp_refresh_reason_telemetry": {
+              "type": "boolean"
+            },
             "mcp_shared_repl_cwd": {
               "type": "boolean"
             },
@@ -1147,6 +1186,9 @@
               "type": "boolean"
             },
             "model_catalog_in_context": {
+              "type": "boolean"
+            },
+            "model_catalog_lookup": {
               "type": "boolean"
             },
             "multi_agent": {
@@ -1182,6 +1224,9 @@
             "omit_skill_descriptions": {
               "type": "boolean"
             },
+            "omit_tool_namespace_descriptions": {
+              "type": "boolean"
+            },
             "output_token_replay": {
               "type": "boolean"
             },
@@ -1189,6 +1234,12 @@
               "type": "boolean"
             },
             "personality": {
+              "type": "boolean"
+            },
+            "pets": {
+              "type": "boolean"
+            },
+            "pets_creation": {
               "type": "boolean"
             },
             "plugin_discovery_prefetch": {
@@ -1365,6 +1416,9 @@
             "terminal_visualization_instructions": {
               "type": "boolean"
             },
+            "thread_turn_metadata": {
+              "type": "boolean"
+            },
             "token_budget": {
               "$ref": "#/definitions/FeatureToml_for_TokenBudgetConfigToml"
             },
@@ -1387,6 +1441,9 @@
               "type": "boolean"
             },
             "tui_app_server": {
+              "type": "boolean"
+            },
+            "tui_dots": {
               "type": "boolean"
             },
             "tui_extensions_statusline": {
@@ -2379,7 +2436,7 @@
       "description": "User-configurable prompt, approval, and context settings for Guardian v2.",
       "properties": {
         "async_classifier_conversation_token_limit": {
-          "description": "Reset retained async history when the next request exceeds this token estimate. Defaults to 100,000. Fresh requests remain subject to the model's input limit.",
+          "description": "Soft reset limit for retained async history. Defaults to 100,000 tokens. If a fresh review reaches this limit, projected input may grow up to 20,000 tokens beyond that review's reported usage. Even a limit of 1 can allow reuse. The model's input limit still applies.",
           "format": "uint",
           "minimum": 1.0,
           "type": "integer"
@@ -2456,7 +2513,7 @@
           "type": "number"
         },
         "sync_elastic_budgeting": {
-          "description": "Enable elastic allocation for synchronous Guardian requests. Defaults to false.",
+          "description": "Synchronous Guardian requests use the built-in elastic budget by default. Set false for fixed budgeting or true to use `sync_elastic_sections`.",
           "type": "boolean"
         },
         "sync_elastic_sections": {
@@ -3628,6 +3685,10 @@
           "description": "Whether this provider supports the Responses API WebSocket transport.",
           "type": "boolean"
         },
+        "usage_url": {
+          "description": "Full URL of the provider's current-user spend endpoint (typically /v1/usage/me). Only configure a trusted endpoint. Reads use the provider's credentials. When omitted, account/rateLimits/read keeps its existing account backend.",
+          "type": "string"
+        },
         "websocket_connect_timeout_ms": {
           "description": "Maximum time (in milliseconds) to wait for a websocket connection attempt before treating it as failed.",
           "format": "uint64",
@@ -3656,7 +3717,7 @@
           "type": "integer"
         },
         "disable_direct_message": {
-          "description": "Disable the model's direct-message tools; spawning and automatic child results remain available.",
+          "description": "Disable direct messages. V2 still delivers child results automatically. V3 workers need `post` to report results.",
           "type": "boolean"
         },
         "disable_native_tools": {
@@ -3664,6 +3725,10 @@
           "type": "boolean"
         },
         "enabled": {
+          "type": "boolean"
+        },
+        "expose_spawn_agent_environment_ids": {
+          "description": "Adds an optional `environment_ids` argument to `spawn_agent` so the parent can choose which of its execution environments the child inherits. Defaults to false.",
           "type": "boolean"
         },
         "expose_spawn_agent_model_overrides": {
@@ -4176,7 +4241,7 @@
       ]
     },
     "OAuthCredentialsStoreMode": {
-      "description": "Determine where Codex should store and read MCP credentials.",
+      "description": "Local MCP OAuth credential storage policy.",
       "oneOf": [
         {
           "description": "Prefer `Keyring` and use `File` when keyring storage is unavailable. Once an MCP client loads credentials from one store, that client keeps the resolved store for its lifetime so refreshes cannot switch to a possibly stale credential source. Credentials stored in the keyring will only be readable by Codex unless the user explicitly grants access via OS-level keyring access.",
@@ -4196,6 +4261,13 @@
           "description": "Keyring when available, otherwise fail.",
           "enum": [
             "keyring"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Skip local MCP OAuth credential storage and login. Use credentials supplied by the host.",
+          "enum": [
+            "disabled"
           ],
           "type": "string"
         }
@@ -4542,8 +4614,7 @@
           "type": "array"
         },
         "enabled": {
-          "default": true,
-          "description": "When `false`, Codex skips initializing this plugin MCP server.",
+          "description": "For an enabled plugin, `true` turns on the server even if the plugin's `.mcp.json` disables it. `false` turns it off. Omission preserves the bundled value. Auth and tool restrictions still apply.",
           "type": "boolean"
         },
         "enabled_tools": {
@@ -5348,6 +5419,34 @@
         }
       ]
     },
+    "StatusLineProviderId": {
+      "additionalProperties": false,
+      "description": "The configured MCP server and advertised tool name identify a status line provider.",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "StatusLineSelection": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BuiltinStatusLine"
+        },
+        {
+          "$ref": "#/definitions/StatusLineProviderId"
+        }
+      ],
+      "description": "An explicit default overrides an MCP provider from a lower configuration layer."
+    },
     "ThreadCoordinationConfig": {
       "additionalProperties": false,
       "description": "Transport-free policy for the server's thread-coordination capability. An explicit section replaces legacy policy as one whole policy, rather than mixing fields with a legacy denial or allow-list.",
@@ -5725,17 +5824,6 @@
           "description": "Deselect read-only transcript or footer text after Copy on select confirms delivery. Editable composer selections remain visible. Defaults to `false` and has no effect when Copy on select is off.",
           "type": "boolean"
         },
-        "default_cloud_environments": {
-          "additionalProperties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "default": {},
-          "description": "Preferred saved Cloud environment IDs, indexed by project and local user identity. Read from the user configuration only.",
-          "type": "object"
-        },
         "default_hosts": {
           "additionalProperties": {
             "additionalProperties": {
@@ -5817,6 +5905,8 @@
               "previous_permission_mode": null,
               "prompt_stack_back": null,
               "remove_pending_steer": null,
+              "scroll_down": null,
+              "scroll_up": null,
               "send_pending_steer": null,
               "skip_question": null,
               "toggle_voice": null,
@@ -5918,6 +6008,7 @@
               "cancel_operator": null,
               "change_to_line_end": null,
               "delete_char": null,
+              "delete_char_backward": null,
               "delete_to_line_end": null,
               "enter_insert": null,
               "enter_replace_mode": null,
@@ -5938,6 +6029,7 @@
               "open_line_above": null,
               "open_line_below": null,
               "paste_after": null,
+              "paste_before": null,
               "redo": null,
               "repeat_last_change": null,
               "replace_char": null,
@@ -5945,6 +6037,7 @@
               "start_delete_operator": null,
               "start_yank_operator": null,
               "substitute_char": null,
+              "substitute_line": null,
               "till_backward": null,
               "till_forward": null,
               "undo": null,
@@ -5991,6 +6084,14 @@
             }
           },
           "description": "Keybinding overrides for the TUI.\n\nThis supports rebinding selected actions globally and by context. Context bindings take precedence over `global` bindings."
+        },
+        "max_conversation_width": {
+          "default": null,
+          "description": "Maximum width of the conversation and prompt box, in terminal columns. Unset uses the available width. Raw inline scrollback keeps native terminal wrapping.",
+          "format": "uint16",
+          "maximum": 65535.0,
+          "minimum": 20.0,
+          "type": "integer"
         },
         "model_availability_nux": {
           "allOf": [
@@ -6138,6 +6239,15 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "status_line_provider": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/StatusLineSelection"
+            }
+          ],
+          "default": null,
+          "description": "Parsed for compatibility; does not select a runtime status line provider."
         },
         "status_line_use_colors": {
           "default": true,
@@ -6453,6 +6563,22 @@
             }
           ],
           "description": "Remove the steer waiting for the next model-input boundary."
+        },
+        "scroll_down": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Scroll the fullscreen chat down by one row."
+        },
+        "scroll_up": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Scroll the fullscreen chat up by one row."
         },
         "send_pending_steer": {
           "allOf": [
@@ -7073,6 +7199,8 @@
             "previous_permission_mode": null,
             "prompt_stack_back": null,
             "remove_pending_steer": null,
+            "scroll_down": null,
+            "scroll_up": null,
             "send_pending_steer": null,
             "skip_question": null,
             "toggle_voice": null,
@@ -7216,6 +7344,7 @@
             "cancel_operator": null,
             "change_to_line_end": null,
             "delete_char": null,
+            "delete_char_backward": null,
             "delete_to_line_end": null,
             "enter_insert": null,
             "enter_replace_mode": null,
@@ -7236,6 +7365,7 @@
             "open_line_above": null,
             "open_line_below": null,
             "paste_after": null,
+            "paste_before": null,
             "redo": null,
             "repeat_last_change": null,
             "replace_char": null,
@@ -7243,6 +7373,7 @@
             "start_delete_operator": null,
             "start_yank_operator": null,
             "substitute_char": null,
+            "substitute_line": null,
             "till_backward": null,
             "till_forward": null,
             "undo": null,
@@ -7573,6 +7704,14 @@
           ],
           "description": "Delete character under cursor (`x`)."
         },
+        "delete_char_backward": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Delete the character before the cursor (`X`)."
+        },
         "delete_to_line_end": {
           "allOf": [
             {
@@ -7733,6 +7872,14 @@
           ],
           "description": "Paste after cursor (`p`)."
         },
+        "paste_before": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Paste before cursor or above the current line (`P`)."
+        },
         "redo": {
           "allOf": [
             {
@@ -7788,6 +7935,14 @@
             }
           ],
           "description": "Delete character under cursor and enter insert mode (`s`)."
+        },
+        "substitute_line": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Change the current line and enter insert mode (`S`)."
         },
         "till_backward": {
           "allOf": [
@@ -8583,6 +8738,9 @@
         "code_mode": {
           "$ref": "#/definitions/FeatureToml_for_CodeModeConfigToml"
         },
+        "code_mode_all_tools_schema": {
+          "type": "boolean"
+        },
         "code_mode_buffered_exec": {
           "type": "boolean"
         },
@@ -8608,6 +8766,9 @@
           "type": "boolean"
         },
         "code_mode_prewarm": {
+          "type": "boolean"
+        },
+        "code_mode_schema_composition": {
           "type": "boolean"
         },
         "code_mode_tool_description_first": {
@@ -8640,10 +8801,16 @@
         "compaction_image_budget": {
           "type": "boolean"
         },
+        "compress_skill_paths": {
+          "type": "boolean"
+        },
         "computer_use": {
           "type": "boolean"
         },
         "concurrent_reasoning_summaries": {
+          "type": "boolean"
+        },
+        "config_tools": {
           "type": "boolean"
         },
         "connector_tool_result_passthrough": {
@@ -8680,6 +8847,18 @@
           "type": "boolean"
         },
         "default_mode_request_user_input": {
+          "type": "boolean"
+        },
+        "defer_async_user_messaging": {
+          "type": "boolean"
+        },
+        "defer_current_time_tool": {
+          "type": "boolean"
+        },
+        "defer_environment_context": {
+          "type": "boolean"
+        },
+        "defer_goal_tools": {
           "type": "boolean"
         },
         "defer_image_generation": {
@@ -8748,6 +8927,9 @@
         "guardian_approval": {
           "type": "boolean"
         },
+        "guardian_audio_transcription": {
+          "type": "boolean"
+        },
         "guardian_conversation_history_tools": {
           "type": "boolean"
         },
@@ -8795,6 +8977,9 @@
         },
         "guardianv3": {
           "$ref": "#/definitions/FeatureToml_for_GuardianV3ConfigToml"
+        },
+        "hide_model_catalog_in_context": {
+          "type": "boolean"
         },
         "hooks": {
           "type": "boolean"
@@ -8880,6 +9065,9 @@
         "mcp_oauth_refresh_coordination": {
           "type": "boolean"
         },
+        "mcp_refresh_reason_telemetry": {
+          "type": "boolean"
+        },
         "mcp_shared_repl_cwd": {
           "type": "boolean"
         },
@@ -8896,6 +9084,9 @@
           "type": "boolean"
         },
         "model_catalog_in_context": {
+          "type": "boolean"
+        },
+        "model_catalog_lookup": {
           "type": "boolean"
         },
         "multi_agent": {
@@ -8931,6 +9122,9 @@
         "omit_skill_descriptions": {
           "type": "boolean"
         },
+        "omit_tool_namespace_descriptions": {
+          "type": "boolean"
+        },
         "output_token_replay": {
           "type": "boolean"
         },
@@ -8938,6 +9132,12 @@
           "type": "boolean"
         },
         "personality": {
+          "type": "boolean"
+        },
+        "pets": {
+          "type": "boolean"
+        },
+        "pets_creation": {
           "type": "boolean"
         },
         "plugin_discovery_prefetch": {
@@ -9114,6 +9314,9 @@
         "terminal_visualization_instructions": {
           "type": "boolean"
         },
+        "thread_turn_metadata": {
+          "type": "boolean"
+        },
         "token_budget": {
           "$ref": "#/definitions/FeatureToml_for_TokenBudgetConfigToml"
         },
@@ -9136,6 +9339,9 @@
           "type": "boolean"
         },
         "tui_app_server": {
+          "type": "boolean"
+        },
+        "tui_dots": {
           "type": "boolean"
         },
         "tui_extensions_statusline": {
@@ -9367,7 +9573,7 @@
         }
       ],
       "default": null,
-      "description": "Preferred backend for storing MCP OAuth credentials. keyring: Use an OS-specific keyring service. https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth.rs#L2 file: Use a file in the Codex home directory. auto (default): Use the OS-specific keyring service if available, otherwise use a file."
+      "description": "Local MCP OAuth credential storage policy. keyring: Use an OS-specific keyring service. https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth.rs#L2 file: Use a file in the Codex home directory. auto (default): Use the OS-specific keyring service if available, otherwise use a file. disabled: Skip local credential reads, writes, deletes, and OAuth login."
     },
     "mcp_optional_startup_grace_ms": {
       "description": "Milliseconds to wait for optional MCP servers while building the initial tool catalog.\n\nDefaults to 1000. Set to 0 to disable the shared grace and wait for each server's configured `startup_timeout_sec` instead.",

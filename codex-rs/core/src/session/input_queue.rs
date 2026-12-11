@@ -39,6 +39,9 @@ pub struct UserInputMetadata {
 
     #[serde(skip)]
     pub(crate) queued_input_id: Option<String>,
+    /// Never restore a trusted live attachment from a persisted queue or caller metadata.
+    #[serde(skip)]
+    pub native_realtime_origin: codex_extension_api::NativeRealtimeOrigin,
     /// Private extension data carried with this queued input through completion.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extension_data: BTreeMap<String, serde_json::Value>,
@@ -399,11 +402,23 @@ impl InputQueue {
         })
     }
 
+    pub(crate) async fn has_pending_user_input(
+        &self,
+        active_turn: &Mutex<Option<ActiveTurn>>,
+        sub_id: &str,
+    ) -> bool {
+        let Some(state) = self.turn_state_for_sub_id(active_turn, sub_id).await else {
+            return false;
+        };
+        state.lock().await.pending_input.has_user_input()
+    }
+
     /// Clear any pending waiters and input buffered for the current turn.
     pub(crate) async fn clear_pending(&self, active_turn: &ActiveTurn) {
         // Pending mail can own extension attachments whose destructors need the lock released.
         let pending_input = {
             let mut turn_state = active_turn.turn_state.lock().await;
+            active_turn.prompts.clear();
             turn_state.clear_pending_waiters();
             std::mem::take(&mut turn_state.pending_input)
         };

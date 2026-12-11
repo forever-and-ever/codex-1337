@@ -51,6 +51,16 @@ const EXPECTED_CATALOG_PARAMETERS: &str = r#"{
 
 const CATALOG_SPAWN_MODEL: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"}},"required":["message"]}"#;
 const CATALOG_SPAWN_TIER: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"},"service_tier":{"type":"string"}},"required":["message","service_tier"]}"#;
+const CATALOG_SPAWN_OVERRIDES: &str = r#"{
+    "type": "object",
+    "properties": {
+        "message": {"type": "string"},
+        "model": {"type": "string"},
+        "service_tier": {"type": "string"},
+        "environment_ids": {"type": "array", "items": {"type": "string"}}
+    },
+    "required": ["message", "service_tier", "environment_ids"]
+}"#;
 
 #[derive(Clone, Copy)]
 enum Exposure {
@@ -107,8 +117,9 @@ fn all_tool_messages(message: Value) -> Value {
     "followup_task": {"parameters": r#"{"type":"object"}"#}
 }}), Exposure::Namespaced, None; "missing_encrypted_parameters_fall_back")]
 #[test_case(json!({"multi_agent": {"send_message": {"parameters": CATALOG_PARAMETERS}}}), Exposure::Namespaced, Some(EXPECTED_CATALOG_PARAMETERS); "sparse_parameters")]
-#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_MODEL}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_MODEL); "catalog_spawn_schema_can_omit_tier")]
-#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_TIER}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_TIER); "catalog_spawn_schema_can_expose_tier")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_MODEL}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_MODEL); "catalog_spawn_schema_cannot_remove_tier")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_TIER}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_TIER); "catalog_spawn_schema_retains_canonical_tier")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_OVERRIDES}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_TIER); "catalog_cannot_enable_environment_ids")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
     mut tool_messages: Value,
@@ -307,7 +318,12 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                 if let Some(parameters) = expected_parameters
                     && tool_messages["multi_agent"][name]["parameters"].is_string()
                 {
-                    expected_tool["parameters"] = parameters_for(name, parameters)?;
+                    let mut parameters = parameters_for(name, parameters)?;
+                    if name == "spawn_agent" {
+                        parameters["properties"]["service_tier"] =
+                            expected_tool["parameters"]["properties"]["service_tier"].clone();
+                    }
+                    expected_tool["parameters"] = parameters;
                     if matches!(name, "spawn_agent" | "send_message" | "followup_task") {
                         expected_tool["parameters"]["properties"]["message"]["encrypted"] =
                             json!(true);

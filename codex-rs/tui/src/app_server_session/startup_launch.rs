@@ -2,6 +2,7 @@
 //! Explicit profile launches retain their existing resolved-config path until server profile
 //! selection is available for connected launches.
 
+use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigOverrides;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
@@ -36,6 +37,16 @@ pub(super) enum StartupApprovalsReviewer {
 }
 
 impl StartupLaunchChoices {
+    pub(crate) fn set_initial_permission_preset(&mut self, preset: &Config) {
+        self.approval_policy = StartupApprovalPolicy::ResolvedConfig;
+        // Keep the request so the server can warn on managed fallback and restore the
+        // requested reviewer if the restriction lifts.
+        let requested = preset
+            .requested_approvals_reviewer
+            .unwrap_or(preset.approvals_reviewer);
+        self.approvals_reviewer = StartupApprovalsReviewer::Invocation(Some(requested.into()));
+    }
+
     pub(crate) fn from_launch(
         cli_overrides: &[(String, toml::Value)],
         harness_overrides: &ConfigOverrides,

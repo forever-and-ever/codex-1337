@@ -147,7 +147,7 @@ pub(crate) async fn capture_binding_with_mode(
     let server_snapshots = join_all(connections.servers.iter().map(
         |(server_name, view)| async move {
             let cached_tools = match mode {
-                CatalogReadMode::Current => view.cached_startup_tools(/*fallback*/ None),
+                CatalogReadMode::Current => None,
                 CatalogReadMode::Boundary => {
                     connections
                         .wait_for_binding_startup(
@@ -182,7 +182,16 @@ pub(crate) async fn capture_binding_with_mode(
         let cached_tools = if startup_pending
             || (accepts_cached_catalog && view.connection.client.ready_client().is_none())
         {
-            view.cached_startup_tools(cached_tools)
+            match mode {
+                CatalogReadMode::Boundary => view.cached_startup_tools(cached_tools).await,
+                CatalogReadMode::Current => {
+                    // Attribution may inspect ordinary resident snapshots but may not
+                    // wait for Apps persistence or publish any catalog changes.
+                    view.connection.client.tool_catalog_cache_context.as_ref()
+                        .and_then(|cache| cache.current_tools_or(/*fallback*/ None))
+                        .filter(|tools| view.accepts_cached_tools(tools))
+                }
+            }
         } else {
             None
         };
@@ -192,6 +201,7 @@ pub(crate) async fn capture_binding_with_mode(
             // A server may opt out of caching after the first pass. Required catalog
             // readiness must then wait for discovery rather than silently omit its tools.
             if startup_pending
+                && !view.connection.client.is_codex_apps_mcp_server
                 && !(accepts_cached_catalog
                     && connections.required_servers.binary_search(server_name).is_ok())
             {

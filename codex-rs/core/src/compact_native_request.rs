@@ -33,8 +33,6 @@ use tokio_util::sync::CancellationToken;
 /// Includes connection and header wait as well as streaming. Summarizing a large Claude context
 /// may take minutes; cancellation still drops the attempt early.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_mins(10);
-/// A compaction runs far longer than a sampling request, so it retries transport failures less.
-const MAX_STREAM_RETRIES: u64 = 2;
 
 /// Why an attempt produced no checkpoint.
 pub(super) enum Miss {
@@ -93,11 +91,6 @@ pub(super) async fn request(
     let settings = &step_context.settings;
     let model_info = &settings.model_info;
     let trace = compaction_trace.inference_trace_context();
-    let max_retries = turn_context
-        .provider
-        .info()
-        .stream_max_retries()
-        .min(MAX_STREAM_RETRIES);
     let mut retry_state = ResponsesStreamRetryState::default();
     let mut sampling = crate::hook_runtime::sampling::SamplingRequest::new(
         codex_hooks::SamplingKind::ForegroundCompaction,
@@ -157,12 +150,11 @@ pub(super) async fn request(
         }
         handle_response_stream_error(
             &mut retry_state,
-            max_retries,
             error,
             client_session,
             sess,
             step_context,
-            ResponsesStreamRequest::RemoteCompactionV2,
+            ResponsesStreamRequest::NativeCompaction,
         )
         .await
         .map_err(Miss::Failed)?;

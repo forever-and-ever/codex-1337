@@ -272,6 +272,18 @@ impl Hooks {
         })
     }
 
+    /// Whether any canonical PreToolUse selector can block or rewrite these calls.
+    pub fn has_blocking_pre_tool_use(&self, names: &[&codex_protocol::ToolName]) -> bool {
+        self.engine.handlers.iter().any(|handler| {
+            handler.can_apply_control_effects()
+                && names.iter().any(|name| {
+                    handler
+                        .selection
+                        .matches_tool(HookEventName::PreToolUse, Some(*name))
+                })
+        })
+    }
+
     pub fn preview_post_tool_use(
         &self,
         request: &PostToolUseRequest,

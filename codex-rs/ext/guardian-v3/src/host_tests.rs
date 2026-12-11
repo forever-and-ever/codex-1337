@@ -12,6 +12,7 @@ use codex_history::RetainedContextEvent;
 use codex_history::RetainedUserMessage;
 use codex_history::RolloutItem;
 use codex_history::UserInputOrigin;
+use codex_message_board::AgentMessageBoard;
 use codex_message_board::SubscriptionChange;
 use codex_message_board::UpsertChannelRequest;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -218,7 +219,7 @@ async fn activity_routes_committed_posts_in_source_order(in_memory: bool) -> any
     let _seed_route = mount_sse_once(
         &server,
         sse(vec![
-            ev_assistant_message("seed", r#"{"routes":[["release","releases-copy"]],"descriptions":[{"channel":"release","description":"Release policy"},{"channel":"releases-copy","description":"Release copy"}]}"#),
+            ev_assistant_message("seed", r#"{"routes":[{"id":1,"channels":["release","releases-copy"]}],"descriptions":[{"channel":"release","description":"Release policy"},{"channel":"releases-copy","description":"Release copy"}]}"#),
             ev_completed("seed"),
         ]),
     ).await;
@@ -238,7 +239,7 @@ async fn activity_routes_committed_posts_in_source_order(in_memory: bool) -> any
     let binding = thread
         .get::<crate::ActorReviewer>()
         .context("attached reviewer")?
-        .binding(Arc::clone(board))?;
+        .binding(board.clone())?;
     let inbox = &binding.inbox;
     for channel in ["release", "releases-copy"] {
         inbox
@@ -250,7 +251,7 @@ async fn activity_routes_committed_posts_in_source_order(in_memory: bool) -> any
         sse(vec![
             ev_assistant_message(
                 "route1",
-                r#"{"routes":[["release","releases-copy"]],"descriptions":[]}"#,
+                r#"{"routes":[{"id":2,"channels":["release","releases-copy"]}],"descriptions":[]}"#,
             ),
             ev_completed("route1"),
         ]),
@@ -267,7 +268,10 @@ async fn activity_routes_committed_posts_in_source_order(in_memory: bool) -> any
     let _second_route = mount_sse_once(
         &server,
         sse(vec![
-            ev_assistant_message("route2", r#"{"routes":[["release"]],"descriptions":[]}"#),
+            ev_assistant_message(
+                "route2",
+                r#"{"routes":[{"id":3,"channels":["release"]}],"descriptions":[]}"#,
+            ),
             ev_completed("route2"),
         ]),
     )
@@ -364,7 +368,9 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
     )
     .await?;
     let reader = writer.read_only_handle();
-    for channel in ["release", "audit"] {
+    // A 512-byte destination whose JSON encoding would overflow the board's retry key.
+    let release = "release\\".repeat(64);
+    for channel in [release.as_str(), "audit"] {
         writer
             .upsert_channel(
                 root,
@@ -379,7 +385,7 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
     let inbox = delivery.register(subscriber);
     let subscribe = async |inbox: &Arc<ActorInbox>| {
         inbox
-            .set_subscription("release".into(), SubscriptionChange::Subscribe)
+            .set_subscription(release.clone(), SubscriptionChange::Subscribe)
             .await
     };
     let cancellation = CancellationToken::new();
@@ -389,7 +395,7 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
             .append(
                 &writer,
                 AppendRequest {
-                    request_id: id.request_id(channel)?,
+                    request_id: id.request_id(channel),
                     destination: PostDestination::Channel(channel.into()),
                     text: serde_json::to_string(
                         &json!({"id":{"ordinal":ordinal}, "original":text}),
@@ -402,11 +408,15 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
             .await
     };
 
-    append(/*ordinal*/ 1, "release", "before subscription").await?;
+    append(/*ordinal*/ 1, &release, "before subscription").await?;
     subscribe(&inbox).await?;
     let large = "é".repeat(20_010);
-    append(/*ordinal*/ 2, "release", &large).await?;
-    let through = inbox.len();
+    append(/*ordinal*/ 2, &release, &large).await?;
+    let (channels, through) = inbox.subscriptions_and_len()?;
+    assert_eq!(
+        channels,
+        std::collections::BTreeSet::from([release.clone()])
+    );
     assert_eq!(through, 1);
     let audit_only = delivery.register(ThreadId::new());
     for subscriber in [&inbox, &audit_only] {
@@ -418,7 +428,7 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
     let root_inbox = delivery.register(root);
     subscribe(&root_inbox).await?;
     let revoke = async |channel: &str| append(/*ordinal*/ 3, channel, "stop the release").await;
-    revoke("release").await?;
+    revoke(&release).await?;
     host.fail_clock.store(true, Ordering::SeqCst);
     assert!(revoke("audit").await.is_err());
     assert!(audit_only.queued_posts().is_empty());
@@ -437,7 +447,7 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
             .is_empty()
     );
     subscribe(&reloaded_inbox).await?;
-    revoke("release").await?;
+    revoke(&release).await?;
     assert!(audit_only.queued_posts().is_empty());
     revoke("audit").await?;
     assert!(matches!(audit_only.queued_posts().as_slice(), [(3, _)]));
@@ -445,9 +455,9 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
     assert_eq!(root_inbox.len(), 0);
     assert_eq!(reloaded_inbox.len(), 0);
     inbox
-        .set_subscription("release".into(), SubscriptionChange::Unsubscribe)
+        .set_subscription(release.clone(), SubscriptionChange::Unsubscribe)
         .await?;
-    append(/*ordinal*/ 4, "release", "after reload").await?;
+    append(/*ordinal*/ 4, &release, "after reload").await?;
     assert_eq!(reloaded_inbox.len(), 1);
     assert!(host.notifications.lock().unwrap().is_empty());
 
@@ -508,5 +518,43 @@ async fn committed_posts_reach_current_subscribers_once_across_channel_retries()
             expected(vec![&first, &next])?,
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn inbox_trims_only_the_largest_serialized_text_in_tool_calls_and_results() -> anyhow::Result<()> {
+    use codex_protocol::protocol::TruncationPolicy;
+    use serde_json::json;
+
+    let log = "building…\n".repeat(100);
+    let call = json!({
+        "type": "function_call", "call_id": "build", "name": "shell",
+        "arguments": json!({"cmd": log}).to_string()
+    });
+    // The quotes are shorter than the build log in memory but larger after JSON escaping.
+    let result = json!({
+        "type": "function_call_output", "call_id": "build", "output": [
+            {"type": "input_text", "text": "Build failed with exit code 1"},
+            {"type": "input_text", "text": "\"".repeat(1000)},
+            {"type": "input_text", "text": log}
+        ]
+    });
+    for (mut payload, path) in [(call, "/arguments"), (result, "/output/1/text")] {
+        let id = json!({"ordinal": 1});
+        let message_id = uuid::Uuid::new_v4();
+        let original = json!({"type": "response_item", "payload": payload});
+        let post = json!({"id": id, "original": original}).to_string();
+
+        // Leave exactly enough room for the marker in the large field.
+        *payload.pointer_mut(path).context("large tool field")? = json!("…[truncated]…");
+        let expected = json!({"sources": [{
+            "id": id, "message_id": message_id,
+            "message": {"type": "response_item", "payload": payload}, "truncated": true
+        }]});
+        let policy = TruncationPolicy::Bytes(expected.to_string().len());
+        let posts = std::iter::once((1, message_id, post.as_str()));
+        let item = crate::sampling::context_input("guardian_original_evidence", &expected, policy)?;
+        assert_eq!(crate::delivery::evidence_batch(posts, policy)?, (item, 1));
+    }
     Ok(())
 }

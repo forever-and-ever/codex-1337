@@ -70,6 +70,8 @@ for line in sys.stdin:
         result = {"protocolVersion": request["params"]["protocolVersion"],
                   "capabilities": {"tools": {}, **({"resources": {}} if resource else {})},
                   "serverInfo": {"name": "guardian-elicitation-test", "version": "1"}}
+    elif method == "tools/list" and len(sys.argv) > 5:
+        result = {"tools": json.loads(sys.argv[5])}
     elif method == "tools/list":
         result = {"tools": [{"name": "browser_js" if browser else "js" if multiple or rewrite else "request_approval",
                   "inputSchema": ({"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}
@@ -96,6 +98,12 @@ for line in sys.stdin:
             if len(sys.argv) > 2 and sys.argv[2] in ("forward", "browser", "rewrite"):
                 key = "_codex_apps" if browser else "callId"
                 invocation_meta[key] = request["params"]["_meta"][key]
+                if parent := request["params"]["_meta"].get("traceparent"):
+                    invocation_meta["traceparent"] = (
+                        f"00-{parent.split('-')[1]}-2222222222222222-00" if index == 0
+                        else "00-33333333333333333333333333333333-4444444444444444-01"
+                    )
+                    invocation_meta["tracestate"] = "vendor=callback"
             pending_elicitations.append({
                 "id": f"server-approval-{index}" if multiple else "server-approval",
                 "method": "elicitation/create", "params": {
@@ -378,6 +386,7 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
                 .as_mut()
                 .expect("acting model messages")
                 .auto_review = Some(AutoReviewMessages {
+                deny_threshold_basis_points: None,
                 policy: None,
                 policy_template: None,
                 node_repl_policy: None,
@@ -629,6 +638,8 @@ impl McpServerContributor<Config> for BrowserMcpServer {
             vec![McpServerContribution::HostedApps {
                 config: Box::new(self.0.clone()),
                 protocol_mode: None,
+                request_hook: None,
+                auth_provider: None,
             }]
         })
     }
@@ -651,7 +662,6 @@ enum NestedApprovalContext {
 
 #[test_case("codex_apps", false, CallIdSource::Host; "browser_connector")]
 #[test_case("codex_apps", true, CallIdSource::Host; "strict_browser_connector")]
-#[test_case("node_repl", true, CallIdSource::Host; "strict_node_repl")]
 #[test_case("cua_repl", false, CallIdSource::Host; "ordinary_cua_repl")]
 #[test_case("cua_repl", true, CallIdSource::Host; "strict_cua_repl")]
 #[test_case("node_repl", false, CallIdSource::Missing; "missing_call_id")]
@@ -801,8 +811,8 @@ async fn assert_nested_elicitation_reviews(
     let test = builder.build_with_remote_and_local_env(&server).await?;
     wait_for_mcp_server(&test.codex, server_name).await?;
     let attributed = call_id_source == CallIdSource::Host && server_name != "elicitation";
-    let capture_history = attributed && server_name == "node_repl" && !strict_auto_review;
-    if capture_history
+    let capture_history = attributed && server_name == "node_repl";
+    if (capture_history && !strict_auto_review)
         || matches!(
             call_id_source,
             CallIdSource::WrongServer | CallIdSource::PreviousTurn
@@ -1171,11 +1181,15 @@ async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> 
     } else {
         json!({"requestedSchema": form_schema})
     };
+    let meta = json!({
+        "traceparent": "00-11111111111111111111111111111111-2222222222222222-01",
+        "tracestate": "vendor=callback",
+    });
     let mcp_servers = serde_json::from_value(json!({
         "elicitation": {
             "command": if cfg!(windows) { "python" } else { "python3" },
             "cwd": std::env::current_dir()?,
-            "args": ["-u", "-c", ELICITATION_SERVER, "{}", "", params.to_string()],
+            "args": ["-u", "-c", ELICITATION_SERVER, meta.to_string(), "", params.to_string()],
             "default_tools_approval_mode": "approve",
         }
     }))?;
@@ -1235,17 +1249,25 @@ async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> 
     let EventMsg::ElicitationRequest(request) = event else {
         panic!("expected a user elicitation, got {event:?}");
     };
-    match &request.request {
+    let meta = match &request.request {
         codex_protocol::approvals::ElicitationRequest::Form {
-            requested_schema, ..
+            requested_schema,
+            meta,
+            ..
         } => {
             assert_eq!(requested_schema, &form_schema);
+            meta
         }
-        codex_protocol::approvals::ElicitationRequest::Url { url, .. } => {
+        codex_protocol::approvals::ElicitationRequest::Url { url, meta, .. } => {
             assert_eq!(url, "https://example.com/approve");
+            meta
         }
         other => panic!("unexpected elicitation: {other:?}"),
-    }
+    };
+    let meta = meta.as_ref().context("elicitation metadata")?;
+    assert_eq!(meta["tool_name"], "write_record");
+    assert!(meta.get("traceparent").is_none());
+    assert!(meta.get("tracestate").is_none());
     test.codex
         .submit(Op::ResolveElicitation {
             server_name: request.server_name,

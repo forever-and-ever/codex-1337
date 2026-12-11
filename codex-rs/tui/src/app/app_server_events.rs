@@ -131,6 +131,7 @@ impl App {
                 self.repaint_agents_overview();
             }
             AppServerEvent::Disconnected { message } => {
+                self.forget_backend_completions(app_server_client.backend_id());
                 // The request result distinguishes a refused start from a lost reply.
                 if self.pending_startup_thread_start
                     && !matches!(self.app_server_target, crate::AppServerTarget::Embedded)
@@ -416,15 +417,14 @@ impl App {
             }
             ServerNotification::AppListUpdated(notification) => {
                 if self.current_displayed_thread_id().is_some() {
+                    let apps: Vec<_> = notification
+                        .data
+                        .iter()
+                        .cloned()
+                        .map(app_info_from_api)
+                        .collect();
                     self.chat_widget
-                        .refresh_connector_directory_after_notification(
-                            notification
-                                .data
-                                .iter()
-                                .cloned()
-                                .map(app_info_from_api)
-                                .collect(),
-                        );
+                        .refresh_connector_directory_after_notification(&apps);
                 }
                 return;
             }
@@ -611,6 +611,7 @@ impl App {
                         super::turn_submissions::ServerRequestDelivery::Resolved {
                             reply: buffered_request.reply,
                             result,
+                            history: None,
                         },
                     )),
                 ),

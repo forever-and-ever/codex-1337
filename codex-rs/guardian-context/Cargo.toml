@@ -18,6 +18,7 @@ codex-history = { workspace = true }
 codex-protocol = { workspace = true }
 codex-thread-context-ids = { workspace = true }
 codex-utils-output-truncation = { workspace = true }
+codex-utils-string = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

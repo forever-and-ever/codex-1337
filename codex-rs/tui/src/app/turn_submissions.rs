@@ -102,6 +102,7 @@ mod requests;
 #[path = "server_ui_requests.rs"]
 pub(in crate::app) mod ui_requests;
 
+pub(in crate::app) use requests::PromptReplyPublication;
 pub(in crate::app) use requests::ServerRequestDelivery;
 
 #[path = "server_realtime_operations.rs"]

@@ -31,6 +31,7 @@ use core_test_support::mock_server;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -64,6 +65,7 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
                 model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
             })
             .with_config(|config| {
+                config.guardian_sync_elastic_budget = None;
                 config
                     .features
                     .disable(Feature::GuardianReuseParentCompaction)
@@ -141,12 +143,14 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
             })
             .collect();
         let responses = responses::mount_sse_sequence(&server, events).await;
-        let padding = "é🙂 ".repeat(/*n*/ 3_500);
+        // The first transcript must fit in the reviewer window without compaction.
+        let initial_padding = "é🙂 ".repeat(/*n*/ 1_250);
         let initial = format!(
-            "{padding}Run the requested echo command. You may edit scratch files only.{padding}"
+            "{initial_padding}Run the requested echo command. You may edit scratch files only.{initial_padding}"
         );
         test.submit_text_turn(&initial).await?;
         ThreadIdle::wait(&test.codex).await;
+        let padding = "é🙂 ".repeat(/*n*/ 3_500);
         let followup = format!("{padding}{padding}Keep all files private.{padding}{padding}");
         let approval = format!(
             "{}\nApproved action: {command}",
@@ -178,7 +182,23 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
                 request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
             })
             .collect::<Vec<_>>();
-        assert_eq!((compactions.len(), reviews.len()), (1, 2));
+        let summarize = |request: &responses::ResponsesRequest| {
+            let body = request.body_json();
+            (
+                body["client_metadata"]["x-openai-subagent"].clone(),
+                body["model"].clone(),
+                request.input().iter()
+                    .map(|item| (item["type"].clone(), item["role"].clone()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            (compactions.len(), reviews.len()),
+            (1, 2),
+            "compactions: {:?}; ordinary requests: {:?}",
+            compactions.iter().map(summarize).collect::<Vec<_>>(),
+            requests.iter().map(summarize).collect::<Vec<_>>(),
+        );
         assert!(
             reviews[0]
                 .message_input_text_groups("user")
@@ -265,6 +285,7 @@ async fn review_respects_complete_context_budget(
                 .as_mut()
                 .expect("bundled reviewer model messages")
                 .auto_review = Some(AutoReviewMessages {
+                deny_threshold_basis_points: None,
                 policy: Some("Review actions against user authorization.".into()),
                 policy_template: Some("{{ tenant_policy_config }}".into()),
                 node_repl_policy: None,
@@ -276,6 +297,7 @@ async fn review_respects_complete_context_budget(
             model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             config
                 .features
                 .enable(Feature::TokenBudget)
@@ -354,10 +376,14 @@ async fn review_respects_complete_context_budget(
                     ReviewerResponse::CachedCompactionContinuation => ev_custom_tool_call(
                         "reviewer-inspect",
                         "exec",
-                        "text('inspection-output'.repeat(1000));",
+                        "text('inspection-output'.repeat(2600));",
+                    ),
+                    ReviewerResponse::UncompactableContinuation => ev_custom_tool_call(
+                        "reviewer-inspect",
+                        "exec",
+                        "text('inspection-output'.repeat(1200));",
                     ),
                     ReviewerResponse::ToolContinuation
-                    | ReviewerResponse::UncompactableContinuation
                     | ReviewerResponse::CompactionError => ev_custom_tool_call(
                         "reviewer-inspect",
                         "exec",
@@ -371,7 +397,13 @@ async fn review_respects_complete_context_budget(
                         r#"image("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "original");"#,
                     ),
                 },
-                ev_completed("review"),
+                if matches!(reviewer_response, ReviewerResponse::NextReview) {
+                    // Bill the completed review at the window boundary. The next
+                    // review, not a tool continuation, must compact the retained prefix.
+                    ev_completed_with_tokens("review", window)
+                } else {
+                    ev_completed("review")
+                },
             ]),
         );
     }
@@ -695,6 +727,7 @@ async fn oversized_action_preserves_review_policy_and_next_review(
                 });
             })
             .with_config(|config| {
+                config.guardian_sync_elastic_budget = None;
                 config.permissions.approval_policy =
                     Constrained::allow_any(AskForApproval::OnRequest);
                 config.approvals_reviewer = ApprovalsReviewer::AutoReview;

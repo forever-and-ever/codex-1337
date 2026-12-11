@@ -1,11 +1,22 @@
 //! Header-authenticated requests forward explicit programs and preserve backend denials.
 
 use anyhow::Result;
+use codex_core::StartIfIdleSubmission;
 use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
+use codex_history::RolloutItem;
 use codex_login::AuthHeaders;
 use codex_login::CodexAuth;
+use codex_models_manager::bundled_models_response;
+use codex_models_manager::manager::StaticModelsManager;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelAccessPrograms;
+use codex_protocol::openai_models::ModelOrigin;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::turn_input::CyberAccessProgram;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses;
@@ -16,6 +27,7 @@ use http::HeaderMap;
 use http::HeaderValue;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::sync::Arc;
 
 const ACTOR: &str = "x-openai-actor-authorization";
 const ACCOUNT: &str = "chatgpt-account-id";
@@ -37,43 +49,89 @@ fn actor_auth() -> CodexAuth {
     CodexAuth::Headers(AuthHeaders::new(actor_headers()))
 }
 
-async fn submit(test: &TestCodex, program: Option<CyberAccessProgram>) -> Result<()> {
-    test.codex
-        .start_or_steer_turn(
+async fn submit(
+    test: &TestCodex,
+    model: Option<&str>,
+    program: Option<CyberAccessProgram>,
+    prompt: &str,
+) -> Result<TurnCompleteEvent> {
+    let StartIfIdleSubmission::Started { turn_id, .. } = test
+        .codex
+        .start_turn_if_idle(
             TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "hello".to_owned(),
+                text: prompt.to_owned(),
                 text_elements: Vec::new(),
             }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                model: model.map(str::to_owned),
+                ..Default::default()
+            })
             .on_start(TurnStartOptions {
                 cyber_access_program: program,
                 ..Default::default()
             }),
         )
-        .await?;
-    let event = wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_) | EventMsg::Error(_))
-    })
-    .await;
-    if let EventMsg::Error(error) = event {
-        anyhow::bail!("actor program request failed: {error:?}");
-    }
-    Ok(())
+        .await?
+    else {
+        anyhow::bail!("expected a new turn");
+    };
+    let EventMsg::TurnComplete(completed) = wait_for_event(
+        &test.codex,
+        |event| matches!(event, EventMsg::TurnComplete(completed) if completed.turn_id == turn_id),
+    )
+    .await
+    else {
+        unreachable!("expected turn completion")
+    };
+    Ok(completed)
 }
 
 /// Each explicit choice reaches the receiver alongside its actor and account.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actor_program_http_preserves_explicit_choices_and_omission() -> Result<()> {
     core_test_support::skip_if_no_network!(Ok(()));
+    const STANDARD_CAPABLE: &str = "gpt-5.5";
+    const DAYBREAK_ONLY: &str = "daybreak-only";
+    const UNKNOWN: &str = "daybreak-only-preview";
+    const DENIED_PROMPT: &str = "Keep this headless input without sampling.";
+
+    let mut standard = bundled_models_response()?
+        .models
+        .into_iter()
+        .find(|model| model.slug == STANDARD_CAPABLE)
+        .expect("bundled test model");
+    standard.available_access_programs = Some(ModelAccessPrograms {
+        cyber: vec![
+            CyberAccessProgram::Standard,
+            CyberAccessProgram::DaybreakRed,
+        ],
+        daybreak_availability: Default::default(),
+    });
+    let mut daybreak_only = standard.clone();
+    daybreak_only.slug = DAYBREAK_ONLY.to_owned();
+    daybreak_only.available_access_programs = Some(ModelAccessPrograms {
+        cyber: vec![CyberAccessProgram::DaybreakBlue],
+        daybreak_availability: Default::default(),
+    });
+    let catalog = Arc::new(StaticModelsManager::new(
+        /*auth_manager*/ None,
+        ModelsResponse {
+            models: vec![standard, daybreak_only],
+        },
+        ModelOrigin::Provider,
+    ));
     let server = responses::start_mock_server().await;
     let requests = responses::mount_sse_sequence(
         &server,
-        (0..4)
+        (0..5)
             .map(|i| responses::sse_completed(&format!("resp-{i}")))
             .collect(),
     )
     .await;
     let test = test_codex()
         .with_auth(actor_auth())
+        .with_model(DAYBREAK_ONLY)
+        .with_models_manager(catalog)
         .with_config(|config| {
             config.model_provider_id = "local".to_owned();
             config
@@ -84,32 +142,72 @@ async fn actor_program_http_preserves_explicit_choices_and_omission() -> Result<
         })
         .build_with_auto_env(&server)
         .await?;
-    for program in [
-        Some(CyberAccessProgram::DaybreakBlue),
-        Some(CyberAccessProgram::DaybreakRed),
-        Some(CyberAccessProgram::Standard),
-        None,
-    ] {
-        submit(&test, program).await?;
+    let rejected = submit(
+        &test,
+        Some(DAYBREAK_ONLY),
+        /*program*/ None,
+        DENIED_PROMPT,
+    )
+    .await?;
+    assert!(
+        rejected
+            .error
+            .as_ref()
+            .is_some_and(|err| err.message.contains("requires explicit Daybreak opt-in")),
+        "unexpected completion: {rejected:?}"
+    );
+    assert!(requests.requests().is_empty(), "omission reached inference");
+    test.codex.flush_rollout().await?;
+    let history = test.codex.load_history(/*include_archived*/ false).await?;
+    let input = ContentItem::InputText {
+        text: DENIED_PROMPT.to_owned(),
+    };
+    let retained = history.items.iter().filter(|item| {
+        matches!(item, RolloutItem::ResponseItem(envelope)
+            if matches!(&envelope.item, ResponseItem::Message { role, content, .. }
+                if role == "user" && content.contains(&input)))
+    });
+    assert_eq!(
+        retained.count(),
+        1,
+        "accepted input must remain in durable history"
+    );
+
+    let choices = [
+        (DAYBREAK_ONLY, Some(CyberAccessProgram::DaybreakBlue)),
+        (STANDARD_CAPABLE, Some(CyberAccessProgram::DaybreakRed)),
+        (STANDARD_CAPABLE, Some(CyberAccessProgram::Standard)),
+        (STANDARD_CAPABLE, None),
+        (UNKNOWN, None),
+    ];
+    for (model, program) in choices {
+        let completed = submit(&test, Some(model), program, "hello").await?;
+        assert!(
+            completed.error.is_none(),
+            "unexpected completion: {completed:?}"
+        );
     }
     assert_eq!(
         requests
             .requests()
             .iter()
             .map(|request| (
+                request.body_json()["model"].clone(),
                 request.body_json().get("access_programs").cloned(),
                 request.header(ACTOR),
                 request.header(ACCOUNT),
             ))
             .collect::<Vec<_>>(),
         [
-            Some(json!({"cyber": "daybreak_blue"})),
-            Some(json!({"cyber": "daybreak_red"})),
-            Some(json!({"cyber": "standard"})),
-            None
+            (DAYBREAK_ONLY, Some(json!({"cyber": "daybreak_blue"}))),
+            (STANDARD_CAPABLE, Some(json!({"cyber": "daybreak_red"}))),
+            (STANDARD_CAPABLE, Some(json!({"cyber": "standard"}))),
+            (STANDARD_CAPABLE, None),
+            (UNKNOWN, None),
         ]
         .into_iter()
-        .map(|program| (
+        .map(|(model, program)| (
+            json!(model),
             program,
             Some("verified-actor".to_owned()),
             Some("workspace-1".to_owned())
@@ -212,7 +310,11 @@ async fn actor_program_websocket_reuse_preserves_choices_and_actor() -> Result<(
         Some(CyberAccessProgram::Standard),
         None,
     ] {
-        submit(&test, program).await?;
+        let completed = submit(&test, /*model*/ None, program, "hello").await?;
+        assert!(
+            completed.error.is_none(),
+            "unexpected completion: {completed:?}"
+        );
     }
     assert_eq!(
         server

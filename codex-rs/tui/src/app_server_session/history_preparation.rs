@@ -158,7 +158,8 @@ impl<'a> HistoryBatch<'a> {
         state.next_turn_cursor =
             advancing_cursor(Some(cursor), page.next_cursor, &mut state.seen_turn_cursors);
         let before_page = self.turns.len();
-        for turn in page.data {
+        for entry in page.data {
+            let turn = entry.turn;
             if self
                 .positions
                 .get(&turn.id)
@@ -478,7 +479,12 @@ pub(in crate::app_server_session) async fn prepare_history_with_progress(
             )
             .await?;
             progress();
-            thread.turns = page.data.into_iter().rev().collect();
+            thread.turns = page
+                .data
+                .into_iter()
+                .rev()
+                .map(|entry| entry.turn)
+                .collect();
             state.next_turn_cursor = page.next_cursor;
         }
         let (width, height) = crossterm::terminal::size().unwrap_or(/*default*/ (80, 24));
@@ -603,7 +609,12 @@ pub(in crate::app_server_session) async fn prepare_safety_retry_history(
     } else {
         let page =
             thread_turns_page(policy, handle, thread_id, None, INITIAL_HISTORY_TURN_LIMIT).await?;
-        thread.turns = page.data.into_iter().rev().collect();
+        thread.turns = page
+            .data
+            .into_iter()
+            .rev()
+            .map(|entry| entry.turn)
+            .collect();
         if let Some(turn_index) = thread.turns.iter().position(|turn| turn.id == turn_id) {
             let page = thread_items_page(
                 policy,

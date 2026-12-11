@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ use crate::noise_channel::PendingResponderHandshake;
 use crate::noise_channel::noise_channel_prologue;
 use crate::noise_relay::NOISE_RELAY_RESET_REASON;
 use crate::noise_relay::executor_stream::ClosedNoiseVirtualStream;
+use crate::noise_relay::executor_stream::NoiseStreamPeer;
 use crate::noise_relay::executor_stream::NoiseVirtualStream;
 use crate::noise_relay::executor_stream::spawn_noise_virtual_stream;
 use crate::noise_relay::stream_handler::NoiseStreamHandler;
@@ -605,12 +607,14 @@ where
             Some(closed_stream) = closed_stream_rx.recv() => {
                 // A stream ID may have been reused before this writer exits.
                 // Remove only the instance that sent the notification.
-                let is_current = streams
-                    .get(&closed_stream.stream_id)
-                    .is_some_and(|stream| stream.instance_id == closed_stream.instance_id);
-                if is_current {
-                    streams.remove(&closed_stream.stream_id);
-                    send_reset(&physical_outgoing_tx, closed_stream.stream_id);
+                if let Entry::Occupied(entry) = streams.entry(closed_stream.stream_id)
+                    && entry.get().instance_id == closed_stream.instance_id
+                {
+                    let (stream_id, stream) = entry.remove_entry();
+                    if stream.is_superseded() && streams.is_empty() && pending_handshakes.is_empty() {
+                        break;
+                    }
+                    send_reset(&physical_outgoing_tx, stream_id);
                 }
                 continue;
             }
@@ -730,7 +734,11 @@ where
                                 physical_outgoing_tx.clone(),
                                 closed_stream_tx.clone(),
                                 transport,
-                                executor_registration.clone(),
+                                NoiseStreamPeer {
+                                    executor_registration: executor_registration.clone(),
+                                    // Relay authentication does not grant direct-attachment replacement.
+                                    direct_harness_key: None,
+                                },
                             ),
                         );
                     }
@@ -930,6 +938,7 @@ where
                 };
                 let data = match frame.into_data() {
                     Ok(data) => data,
+                    Err(_) if stream.is_superseded() => continue,
                     Err(error) => {
                         warn!("dropping malformed Noise relay data frame: {error}");
                         streams.remove(&stream_id);
@@ -937,7 +946,10 @@ where
                         continue;
                     }
                 };
-                if let Err(error) = stream.receive_data(data) {
+                // Let the handler's close notification tear down a superseded stream.
+                if let Err(error) = stream.receive_data(data)
+                    && !stream.is_superseded()
+                {
                     warn!("failed to process Noise relay payload: {error}");
                     streams.remove(&stream_id);
                     send_reset(&physical_outgoing_tx, stream_id);
@@ -1381,7 +1393,8 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
+    // Keep the first keepalive tick from racing the data frame into the blocked sink.
+    #[tokio::test(start_paused = true)]
     async fn harness_connection_keeps_outbound_frame_while_send_is_backpressured()
     -> anyhow::Result<()> {
         let (websocket, control, mut outbound_rx) =

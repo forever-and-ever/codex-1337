@@ -1,7 +1,6 @@
 mod auth;
 mod gateway;
 mod gateway_login;
-pub(crate) use gateway_login::authenticate_gateway;
 mod keys;
 pub(crate) mod onboarding_screen;
 mod provider_setup;

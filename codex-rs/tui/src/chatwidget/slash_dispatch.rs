@@ -144,7 +144,9 @@ impl ChatWidget {
 
     /// Re-anchor the local daemon's sandbox at the session cwd. A profile ID
     /// cannot carry extra runtime roots or permissions from a remote executor.
-    pub(crate) fn diff_permission_profile(&self) -> Option<String> {
+    pub(super) fn local_workspace_permissions(
+        &self,
+    ) -> Option<&crate::legacy_core::config::Permissions> {
         if !self.remote_connection.as_ref()?.is_local_daemon {
             return None;
         }
@@ -153,6 +155,7 @@ impl ChatWidget {
             Some(primary) => {
                 self.thread_settings_confirmed
                     && !self.read_only_history
+                    && primary.is_sole_environment()
                     && primary.is_server_local()
                     && primary.cwd_is_only_root
                     && primary.path == self.session_cwd().inferred_native_path_string()
@@ -179,8 +182,11 @@ impl ChatWidget {
         {
             return None;
         }
-        self.config
-            .permissions
+        Some(&self.config.permissions)
+    }
+
+    pub(crate) fn diff_permission_profile(&self) -> Option<String> {
+        self.local_workspace_permissions()?
             .active_permission_profile()
             .map(|profile| profile.id)
     }
@@ -332,10 +338,10 @@ impl ChatWidget {
             }
             SlashCommand::ContextRole => self.dispatch_context_role(""),
             SlashCommand::Daybreak => {
-                if !self.config.features.enabled(Feature::CliDaybreak) {
-                    return;
-                }
                 if !self.daybreak_enabled {
+                    if !self.config.features.enabled(Feature::CliDaybreak) {
+                        return;
+                    }
                     if !self.daybreak_account_eligible() {
                         self.add_error_message("Daybreak requires the OpenAI provider with either ChatGPT sign-in or an API key with Daybreak support enabled.".into());
                         return;

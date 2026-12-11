@@ -78,6 +78,9 @@ impl LunaSampler {
             input: crate::async_scorer::request::PreparedRequest {
                 input,
                 input_tokens,
+                input_ceiling: self
+                    .max_input_tokens()
+                    .saturating_sub(super::INPUT_TOKEN_MARGIN),
                 existing_context_tokens: 0,
                 cursor: codex_guardian_context::TranscriptCursor {
                     parent_history_version: 0,
@@ -321,6 +324,7 @@ pub(in crate::async_scorer) fn sample_request(parent_turn_id: &str) -> LunaSampl
         reasoning_effort: ReasoningEffort::None,
         parent_turn_id: parent_turn_id.to_owned(),
         root_turn_id: None,
+        usage: None,
         pending_score: None,
         turn_id: Uuid::now_v7(),
     }
@@ -359,20 +363,19 @@ async fn classifier_preserves_api_key_cyber_program_policy() -> Result<()> {
                 );
                 assert!(response.requests().is_empty());
             }
-            ApiKeyCyberAccessPrograms::Enabled | ApiKeyCyberAccessPrograms::UnsupportedProvider => {
+            ApiKeyCyberAccessPrograms::UnsupportedProvider => {
+                assert!(
+                    result.unwrap_err().to_string().contains(
+                        "The selected provider does not support explicit access programs."
+                    )
+                );
+                assert!(response.requests().is_empty());
+            }
+            ApiKeyCyberAccessPrograms::Enabled => {
                 assert_eq!(result?, "low");
-                let expected = match policy {
-                    ApiKeyCyberAccessPrograms::Enabled => Some(json!({"cyber": "daybreak_blue"})),
-                    ApiKeyCyberAccessPrograms::UnsupportedProvider => None,
-                    ApiKeyCyberAccessPrograms::Disabled => unreachable!(),
-                };
                 assert_eq!(
-                    response
-                        .single_request()
-                        .body_json()
-                        .get("access_programs")
-                        .cloned(),
-                    expected,
+                    response.single_request().body_json().get("access_programs"),
+                    Some(&json!({"cyber": "daybreak_blue"})),
                 );
             }
         }
@@ -738,6 +741,7 @@ async fn preconnected_sampler_reuses_authenticated_websocket_for_classifications
             reasoning_effort: ReasoningEffort::None,
             parent_turn_id: "turn-1".to_owned(),
             root_turn_id: Some("turn-1".to_owned()),
+            usage: None,
             pending_score: None,
             turn_id: Uuid::now_v7(),
         })
@@ -774,6 +778,7 @@ async fn preconnected_sampler_reuses_authenticated_websocket_for_classifications
             reasoning_effort: ReasoningEffort::Medium,
             parent_turn_id: "turn-2".to_owned(),
             root_turn_id: Some("root-2".to_owned()),
+            usage: None,
             pending_score: None,
             turn_id: Uuid::now_v7(),
         })
@@ -891,6 +896,9 @@ async fn sampler_returns_classification_token_before_terminal_response_events() 
         input: crate::async_scorer::request::PreparedRequest {
             input,
             input_tokens,
+            input_ceiling: sampler
+                .max_input_tokens()
+                .saturating_sub(super::INPUT_TOKEN_MARGIN),
             existing_context_tokens: 0,
             cursor: codex_guardian_context::TranscriptCursor {
                 parent_history_version: 0,

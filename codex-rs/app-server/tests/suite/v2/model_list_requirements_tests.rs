@@ -342,6 +342,79 @@ name = 'Other'
 }
 
 /// Warm lists reuse their configuration; a completed login reloads the catalog once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_list_reuses_catalog_until_account_change() -> Result<()> {
+    let home = TempDir::new()?;
+    let catalog_path = home.path().join("catalog.json");
+    std::fs::write(&catalog_path, serde_json::to_vec(&catalog("first-model")?)?)?;
+    let mut config = toml::map::Map::new();
+    config.insert(
+        "model_catalog_json".to_string(),
+        toml::Value::String(catalog_path.to_string_lossy().into_owned()),
+    );
+    std::fs::write(home.path().join("config.toml"), toml::to_string(&config)?)?;
+    let mut server = TestAppServer::builder()
+        .with_mock_chatgpt_backend()
+        .with_codex_home(home.path())
+        .with_env_overrides(&[("OPENAI_API_KEY", None)])
+        .build_initialized()
+        .await?;
+    let initial = list_models(&mut server).await?;
+    assert_eq!(
+        initial
+            .data
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["first-model"]
+    );
+    // A full config reload would try to parse this invalid catalog.
+    std::fs::write(&catalog_path, "not JSON")?;
+    let named: ModelListResponse = server
+        .request(|request_id| ClientRequest::ModelList {
+            request_id,
+            params: ModelListParams {
+                model_provider: Some("openai".into()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(named, initial);
+    assert_eq!(list_models(&mut server).await?, initial);
+    std::fs::write(
+        &catalog_path,
+        serde_json::to_vec(&catalog("second-model")?)?,
+    )?;
+    assert_eq!(list_models(&mut server).await?, initial);
+    sign_in(&mut server).await?;
+    let changed = list_models(&mut server).await?;
+    assert_eq!(
+        changed
+            .data
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["second-model"]
+    );
+    std::fs::write(
+        &catalog_path,
+        serde_json::to_vec(&catalog("logged-out-model")?)?,
+    )?;
+    let id = server.send_logout_account_request().await?;
+    let _: LogoutAccountResponse = server.read_response(id).await?;
+    assert_eq!(
+        list_models(&mut server)
+            .await?
+            .data
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["logged-out-model"]
+    );
+    Ok(())
+}
+
+/// Account transitions preserve the non-strict startup fallback for malformed user config.
 /// Startup recovery must not turn malformed current policy into catalog authority.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_list_rejects_invalid_config_across_account_changes() -> Result<()> {
@@ -385,11 +458,10 @@ async fn model_list_selects_a_provider_without_replacing_the_startup_catalog() -
             .await;
     }
     let home = TempDir::new()?;
-    std::fs::write(
-        home.path().join("config.toml"),
-        format!(
-            r#"
-model_provider = "first"
+    std::fs::write(home.path().join("config.toml"), "model_provider = 'first'")?;
+    let requirements = home.path().join("requirements.toml");
+    let providers = format!(
+        r#"
 [model_providers.first]
 name = "First"
 base_url = "{}/v1"
@@ -399,9 +471,12 @@ name = "Second"
 base_url = "{}/v1"
 requires_openai_auth = true
 "#,
-            first.uri(),
-            second.uri(),
-        ),
+        first.uri(),
+        second.uri(),
+    );
+    std::fs::write(
+        &requirements,
+        format!("allowed_model_providers = ['first']\n{providers}"),
     )?;
     write_chatgpt_auth(
         home.path(),
@@ -419,6 +494,11 @@ requires_openai_auth = true
     let cache_path = home.path().join("models_cache_first.json");
     let initial_cache: ModelsResponse = serde_json::from_slice(&std::fs::read(&cache_path)?)?;
 
+    // Approve the second provider while the first provider's catalog is still cached.
+    std::fs::write(
+        &requirements,
+        format!("allowed_model_providers = ['first', 'second', 'missing.id']\n{providers}"),
+    )?;
     let select_second = |request_id| ClientRequest::ModelList {
         request_id,
         params: ModelListParams {
@@ -446,7 +526,7 @@ requires_openai_auth = true
     let id = server
         .send_request(
             "modelProvider/default/set",
-            Some(json!({"providerId": "missing"})),
+            Some(json!({"providerId": "missing.id"})),
         )
         .await?;
     let rejected = server
@@ -454,7 +534,13 @@ requires_openai_auth = true
         .await?;
     assert_eq!(
         rejected.error.data,
-        Some(json!({"config_write_error_code": "configValidationError"}))
+        Some(json!({"config_write_error_code": "configRequirementReadonly"}))
+    );
+    assert!(
+        rejected
+            .error
+            .message
+            .contains(r#"[model_providers."missing.id"]"#)
     );
     assert_eq!(list_models(&mut server).await?, selected);
     let id = server
@@ -465,12 +551,33 @@ requires_openai_auth = true
         .await?;
     let _: ConfigWriteResponse = server.read_response(id).await?;
     assert_eq!(list_models(&mut server).await?, initial);
+
+    // The named catalog remains usable after policy revokes the saved default.
+    std::fs::write(
+        &requirements,
+        format!("allowed_model_providers = ['second']\n{providers}"),
+    )?;
+    let after_revocation: ModelListResponse = server.request(select_second).await?;
+    assert_eq!(after_revocation, selected);
     Ok(())
 }
 
 #[tokio::test]
 async fn model_list_reports_an_unconfigured_provider() -> Result<()> {
     let mut server = TestAppServer::builder().build_initialized().await?;
+    let id = server
+        .send_request(
+            "modelProvider/default/set",
+            Some(json!({"providerId": "missing"})),
+        )
+        .await?;
+    let rejected = server
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert_eq!(
+        rejected.error.data,
+        Some(json!({"config_write_error_code": "configValidationError"}))
+    );
     let id = server
         .send_raw_request("model/list", Some(json!({"modelProvider": "missing"})))
         .await?;

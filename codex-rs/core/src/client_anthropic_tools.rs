@@ -96,7 +96,10 @@ fn custom(tool: &FreeformTool, namespace: Option<&str>) -> Result<AnthropicTool,
     Ok(AnthropicTool {
         name: identity.wire_alias()?,
         // A grammar constrains an OpenAI decoder; here the description alone states the format.
-        description: format!("{}\n\nPass the raw input as the string `input`.", tool.description),
+        description: format!(
+            "{}\n\nPass the raw input as the string `input`.",
+            tool.description
+        ),
         input_schema: json!({
             "type": "object",
             "properties": {"input": {"type": "string"}},

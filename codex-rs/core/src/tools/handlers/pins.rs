@@ -21,9 +21,14 @@ use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolRegistry;
 
-pub(crate) fn register(registry: &mut ToolRegistry) {
-    registry.add(PinTool::Set);
-    registry.add(PinTool::List);
+pub(crate) fn register(registry: &mut ToolRegistry, nested_only: bool) {
+    let exposure = if nested_only {
+        ToolExposure::CodeModeOnly
+    } else {
+        ToolExposure::Deferred
+    };
+    registry.add_with_exposure(PinTool::Set, exposure);
+    registry.add_with_exposure(PinTool::List, exposure);
 }
 
 #[derive(Clone, Copy)]
@@ -118,10 +123,6 @@ impl ToolExecutor<ToolInvocation> for PinTool {
             parameters: JsonSchema::object(fields, Some(required), Some(false.into())),
             output_schema: Some(output.into()),
         })
-    }
-
-    fn exposure(&self) -> ToolExposure {
-        ToolExposure::Deferred
     }
 
     fn handle(&self, invocation: ToolInvocation) -> ToolExecutorFuture<'_> {

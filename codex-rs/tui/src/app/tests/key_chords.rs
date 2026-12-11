@@ -12,6 +12,7 @@ use super::test_thread_session;
 use crate::app::owned_transcript::tests::buffer_text;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::UserInputRequest;
 use crate::chatwidget::ReplayKind;
 use crate::chatwidget::tests::helpers::render_bottom_popup;
 use crate::chatwidget::tests::helpers::set_active_cell;
@@ -19,9 +20,9 @@ use crate::keymap::KeymapContext;
 #[cfg(unix)]
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::tui::Tui;
+use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ToolRequestUserInputOption;
-use codex_app_server_protocol::ToolRequestUserInputParams;
 use codex_app_server_protocol::ToolRequestUserInputQuestion;
 use codex_app_server_protocol::TurnStatus;
 use codex_config::types::KeybindingSpec;
@@ -67,7 +68,7 @@ async fn press(
     Ok(())
 }
 
-fn ctrl(ch: char) -> KeyEvent {
+const fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
@@ -121,6 +122,8 @@ async fn vim_buffer_jumps_route_default_chords_in_normal_and_operator_contexts()
         ("one\ntwo\nthree", "dgg", "!"),
         ("ag bg", "0fg", "a!g bg"),
         ("ag bg", "0dfg", "! bg"),
+        ("one two three", "02g\x1bdw", "!two three"),
+        ("one two three", "02gdw", "!two three"),
     ] {
         let (mut app, mut tui, mut app_server) = chord_app().await?;
         app.chat_widget.toggle_vim_mode_and_notify();
@@ -131,7 +134,12 @@ async fn vim_buffer_jumps_route_default_chords_in_normal_and_operator_contexts()
                 &mut app,
                 &mut tui,
                 &mut app_server,
-                KeyCode::Char(key).into(),
+                if key == '\x1b' {
+                    KeyCode::Esc
+                } else {
+                    KeyCode::Char(key)
+                }
+                .into(),
             )
             .await?;
             if key == 'g' && index + 1 < command.len() {
@@ -840,10 +848,9 @@ async fn physical_chords_route_list_and_mixed_request_input_modals() -> Result<(
     );
 
     app.chat_widget
-        .handle_request_user_input_now(ToolRequestUserInputParams {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            item_id: "call-1".to_string(),
+        .handle_request_user_input_now(UserInputRequest {
+            request_id: RequestId::Integer(1),
+            thread_id: ThreadId::new(),
             questions: vec![ToolRequestUserInputQuestion {
                 id: "choice".to_string(),
                 header: "Pick one".to_string(),
@@ -861,7 +868,6 @@ async fn physical_chords_route_list_and_mixed_request_input_modals() -> Result<(
                 ),
             }],
             is_blocking: true,
-            auto_resolution_ms: None,
         });
     let contexts = app.chat_widget.keymap_contexts();
     assert!(contexts.contains(KeymapContext::Chat));
@@ -1648,5 +1654,434 @@ async fn key_capture_receives_voice_shortcut_and_chord_prefix() -> Result<()> {
         press(&mut app, &mut tui, &mut stopped, key.into()).await?;
     }
     assert_eq!(app.chat_widget.composer_text_with_pending(), "draft!%lh!");
+    Ok(())
+}
+
+fn apply_keymap(app: &mut App, config: TuiKeymap) -> Result<()> {
+    let runtime =
+        RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
+    app.chat_widget.apply_keymap_update(config, &runtime);
+    app.keymap = runtime;
+    Ok(())
+}
+
+const RUSSIAN_CTRL_C: KeyEvent = KeyEvent {
+    base_layout: Some(('c', KeyModifiers::CONTROL)),
+    ..ctrl('с')
+};
+const RUSSIAN_CTRL_D: KeyEvent = KeyEvent {
+    base_layout: Some(('d', KeyModifiers::CONTROL)),
+    ..ctrl('в')
+};
+
+#[tokio::test]
+async fn kitty_control_keys_fall_back_when_the_layout_binding_is_inactive() -> Result<()> {
+    let (mut app, mut events, mut operations) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    apply_keymap(
+        &mut app,
+        toml::from_str("[list]\nmove_down = ['ctrl-с', 'ctrl-в']")?,
+    )?;
+    let thread_id = ThreadId::new();
+    app.chat_widget.handle_server_notification(
+        super::turn_started_notification(thread_id, "turn-1"),
+        /*replay_kind*/ None,
+    );
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    assert!(matches!(operations.try_recv()?, super::Op::Interrupt));
+    app.chat_widget.handle_server_notification(
+        super::turn_completed_notification(thread_id, "turn-1", TurnStatus::Interrupted),
+        /*replay_kind*/ None,
+    );
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_D).await?;
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::Exit(super::ExitMode::ShutdownFirst)))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_control_keys_dispatch_active_layout_bindings_before_fixed_shortcuts() -> Result<()> {
+    let (mut app, mut tui, mut app_server) = chord_app().await?;
+    let config = toml::from_str(
+        r#"
+            [global]
+            toggle_raw_output = "ctrl-в"
+            [composer]
+            history_search_previous = "ctrl-с"
+        "#,
+    )?;
+    apply_keymap(&mut app, config)?;
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_D).await?;
+    assert!(app.chat_widget.raw_output_mode());
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("reverse-i-search:"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cancels_approval_with_safe_layout_accept_binding() -> Result<()> {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    assert!(apply_keymap(&mut app, toml::from_str("[approval]\napprove = 'ctrl-с'")?).is_err());
+    apply_keymap(&mut app, toml::from_str("[approval]\napprove = 'alt-y'")?)?;
+    let thread_id = ThreadId::new();
+    app.chat_widget
+        .handle_thread_session(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+    app.active_thread_id = Some(thread_id);
+    app.chat_widget.handle_server_request(
+        super::exec_approval_request(thread_id, "turn-1", "call-1", /*approval_id*/ None),
+        /*replay_kind*/ None,
+    );
+    assert!(app.chat_widget.has_active_modal());
+    assert!(
+        app.chat_widget
+            .keymap_contexts()
+            .contains(KeymapContext::Approval)
+    );
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    let decisions = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::SubmitThreadOp {
+                thread_id,
+                op: super::Op::ExecApproval { decision, .. },
+            } => Some((thread_id, decision)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decisions,
+        vec![(
+            thread_id,
+            codex_app_server_protocol::CommandExecutionApprovalDecision::Cancel
+        )]
+    );
+    assert!(!app.chat_widget.has_active_modal());
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cannot_confirm_full_access_through_list_binding() -> Result<()> {
+    for (base_layout, modifiers, expected_policy_updates, remains_open) in [
+        (
+            Some(('c', KeyModifiers::CONTROL)),
+            KeyModifiers::CONTROL,
+            0,
+            false,
+        ),
+        (None, KeyModifiers::CONTROL, 0, true),
+        (None, KeyModifiers::ALT, 2, false),
+    ] {
+        let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+        let mut app_server = start_config_write_test_app_server(&app).await?;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        assert!(apply_keymap(&mut app, toml::from_str("[list]\naccept = 'ctrl-с'")?).is_err());
+        apply_keymap(&mut app, toml::from_str("[list]\naccept = 'alt-y'")?)?;
+        let preset = codex_utils_approval_presets::builtin_approval_presets()
+            .into_iter()
+            .find(|preset| preset.id == "full-access")
+            .expect("full access preset");
+        app.chat_widget.open_full_access_confirmation(
+            preset, /*return_to_permissions*/ false, /*profile_selection*/ None,
+        );
+        assert!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Enable full access?")
+        );
+        assert!(
+            app.chat_widget
+                .keymap_contexts()
+                .contains(KeymapContext::List)
+        );
+        while events.try_recv().is_ok() {}
+
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent {
+                base_layout,
+                modifiers,
+                ..ctrl(if modifiers == KeyModifiers::ALT {
+                    'y'
+                } else {
+                    'с'
+                })
+            },
+        )
+        .await?;
+
+        let policy_updates = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| {
+                matches!(
+                    event,
+                    AppEvent::UpdateAskForApprovalPolicy(_)
+                        | AppEvent::UpdateActivePermissionProfile(_)
+                )
+            })
+            .count();
+        assert_eq!(policy_updates, expected_policy_updates);
+        assert_eq!(app.chat_widget.has_active_modal(), remains_open);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cannot_approve_guardian_denial_through_list_binding() -> Result<()> {
+    use codex_app_server_protocol as protocol;
+
+    for (base_layout, modifiers, expected_approvals, remains_open) in [
+        (
+            Some(('c', KeyModifiers::CONTROL)),
+            KeyModifiers::CONTROL,
+            0,
+            false,
+        ),
+        (None, KeyModifiers::CONTROL, 0, true),
+        (None, KeyModifiers::ALT, 1, false),
+    ] {
+        let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+        let mut app_server = start_config_write_test_app_server(&app).await?;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        assert!(apply_keymap(&mut app, toml::from_str("[list]\naccept = 'ctrl-с'")?).is_err());
+        apply_keymap(&mut app, toml::from_str("[list]\naccept = 'alt-y'")?)?;
+        let thread_id = ThreadId::new();
+        app.chat_widget
+            .handle_thread_session(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+        app.active_thread_id = Some(thread_id);
+        let cwd = app.config.cwd.clone().into();
+        app.chat_widget.handle_server_notification(
+            protocol::ServerNotification::ItemGuardianApprovalReviewCompleted(
+                protocol::ItemGuardianApprovalReviewCompletedNotification {
+                    thread_id: thread_id.to_string(),
+                    turn_id: "turn-denied".to_string(),
+                    started_at_ms: 0,
+                    completed_at_ms: 1,
+                    review_id: "denied-action".to_string(),
+                    target_item_id: None,
+                    decision_source: protocol::AutoReviewDecisionSource::Agent,
+                    review: protocol::GuardianApprovalReview {
+                        status: protocol::GuardianApprovalReviewStatus::Denied,
+                        risk_level: None,
+                        user_authorization: None,
+                        rationale: Some("Requires explicit consent".to_string()),
+                    },
+                    action: protocol::GuardianApprovalReviewAction::Command {
+                        source: protocol::GuardianCommandSource::Shell,
+                        command: "echo guarded".to_string(),
+                        cwd,
+                    },
+                },
+            ),
+            /*replay_kind*/ None,
+        );
+        app.chat_widget.open_auto_review_denials_popup();
+        assert!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 80)
+                .contains("Select a denied action to approve.")
+        );
+        while events.try_recv().is_ok() {}
+
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent {
+                base_layout,
+                modifiers,
+                ..ctrl(if modifiers == KeyModifiers::ALT {
+                    'y'
+                } else {
+                    'с'
+                })
+            },
+        )
+        .await?;
+
+        let approvals = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| matches!(event, AppEvent::ApproveRecentAutoReviewDenial { thread_id: target, id } if *target == thread_id && id == "denied-action"))
+            .count();
+        assert_eq!(approvals, expected_approvals);
+        assert_eq!(app.chat_widget.has_active_modal(), remains_open);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_fallbacks_preserve_active_chord_strokes() -> Result<()> {
+    for (binding, prefix, completion) in [
+        ("ctrl-в ctrl-с", RUSSIAN_CTRL_D, RUSSIAN_CTRL_C),
+        (
+            "alt-q r",
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT),
+            KeyCode::Char('r').into(),
+        ),
+        (
+            "ctrl-x alt-h",
+            ctrl('x'),
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT),
+        ),
+    ] {
+        let (mut app, mut tui, mut app_server) = chord_app().await?;
+        let mut config = TuiKeymap::default();
+        config.global.toggle_raw_output =
+            Some(KeybindingsSpec::One(KeybindingSpec(binding.to_string())));
+        let runtime =
+            RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
+        app.chat_widget.apply_keymap_update(config, &runtime);
+        app.keymap = runtime;
+        app.chat_widget.toggle_vim_mode_and_notify();
+        app.chat_widget.insert_str("abc");
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyCode::Char('i').into(),
+        )
+        .await?;
+
+        press(&mut app, &mut tui, &mut app_server, prefix).await?;
+        assert!(app.key_chord_matcher.is_pending());
+        press(&mut app, &mut tui, &mut app_server, completion).await?;
+
+        assert!(app.chat_widget.raw_output_mode());
+        assert!(!app.key_chord_matcher.is_pending());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn key_capture_rejects_unusable_list_shortcuts_through_app() -> Result<()> {
+    let (mut app, mut rx, _op_rx) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for (key, warning) in [
+        (RUSSIAN_CTRL_C, "Ctrl+C, which exits list pickers"),
+        (KeyCode::Char('\u{200b}').into(), "Only printable keys"),
+        (KeyCode::Char('\u{202e}').into(), "Only printable keys"),
+    ] {
+        app.chat_widget.open_keymap_capture(
+            "list".into(),
+            "move_down".into(),
+            crate::app_event::KeymapEditIntent::ReplaceAll,
+            crate::app_event::KeymapCaptureMode::SingleKey,
+            &app.keymap,
+        );
+        press(&mut app, &mut tui, &mut app_server, key).await?;
+        assert!(rx.try_recv().is_err(), "invalid shortcut must not be saved");
+        assert!(!app.chat_widget.no_modal_or_popup_active());
+        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 100).contains(warning));
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT),
+        )
+        .await?;
+        let AppEvent::KeymapCaptured {
+            context,
+            action,
+            key,
+            ..
+        } = rx.try_recv()?
+        else {
+            panic!("expected the replacement shortcut");
+        };
+        assert_eq!(
+            (context.as_str(), action.as_str(), key.as_str()),
+            ("list", "move_down", "alt-j")
+        );
+        assert!(app.chat_widget.no_modal_or_popup_active());
+    }
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn vim_count_survives_only_completed_chords() -> Result<()> {
+    for (command, expected) in [
+        ("02gzz", "a!bcdef"),
+        ("02XXzz", "a!bcdef"),
+        ("02zz", "ab!cdef"),
+    ] {
+        let (mut app, mut tui, mut app_server) = chord_app().await?;
+        let config: TuiKeymap = toml::from_str("[vim_normal]\nmove_right = 'z z'")?;
+        let runtime =
+            RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
+        app.chat_widget.apply_keymap_update(config, &runtime);
+        app.keymap = runtime;
+        app.chat_widget.toggle_vim_mode_and_notify();
+        app.chat_widget.insert_str("abcdef");
+        for (index, key) in command.chars().enumerate() {
+            let event = match key {
+                'X' => ctrl('x'), // Pressing the leader twice cancels the chord.
+                _ => KeyCode::Char(key).into(),
+            };
+            press(&mut app, &mut tui, &mut app_server, event).await?;
+            if command == "02zz" && index == 2 {
+                for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+                    let event =
+                        KeyEvent::new_with_kind(KeyCode::Char(key), KeyModifiers::NONE, kind);
+                    assert_eq!(app.route_key_chord_event(&mut tui, event), None);
+                }
+            }
+        }
+        app.chat_widget.insert_str("!");
+        assert_eq!(app.chat_widget.composer_text_with_pending(), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn focus_loss_cancels_count_with_pending_vim_chord() -> Result<()> {
+    let (mut app, mut tui, mut app_server) = chord_app().await?;
+    app.chat_widget.toggle_vim_mode_and_notify();
+    app.chat_widget.insert_str("one two three");
+    let key = |ch| TuiEvent::Key(KeyCode::Char(ch).into());
+    for event in [
+        key('0'),
+        key('2'),
+        key('g'),
+        TuiEvent::FocusLost,
+        key('d'),
+        key('w'),
+    ] {
+        app.handle_tui_event(&mut tui, &mut app_server, event)
+            .await?;
+    }
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "two three");
+    Ok(())
+}
+
+#[tokio::test]
+async fn vim_count_clears_when_a_chord_times_out() -> Result<()> {
+    for expire_on_draw in [false, true] {
+        let (mut app, mut tui, mut app_server) = chord_app().await?;
+        app.chat_widget.toggle_vim_mode_and_notify();
+        app.chat_widget.insert_str("one two three");
+        for key in "02gdw".chars() {
+            if key == 'd' {
+                tokio::time::pause();
+                tokio::time::advance(crate::keymap::KEY_CHORD_TIMEOUT).await;
+                if expire_on_draw {
+                    app.expire_pending_key_chord(&tui);
+                }
+                tokio::time::resume();
+            }
+            press(
+                &mut app,
+                &mut tui,
+                &mut app_server,
+                KeyCode::Char(key).into(),
+            )
+            .await?;
+        }
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "two three");
+    }
     Ok(())
 }

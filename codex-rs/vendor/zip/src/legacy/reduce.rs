@@ -125,6 +125,12 @@ impl<T> std::fmt::Debug for ReduceState<T> {
 
 impl<T: Read> ReduceState<T> {
     fn new(src: T, uncomp_len: usize, comp_factor: u8) -> io::Result<Self> {
+        if !(1..=4).contains(&comp_factor) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "compression factor for reduce must be between 1 and 4",
+            ));
+        }
         let mut is = BitReader::endian(src, LittleEndian);
         let fsets = Box::new(read_follower_sets(&mut is)?);
         Ok(Self {
@@ -226,7 +232,7 @@ fn hwexpand(src: &[u8], uncomp_len: usize, comp_factor: u8, dst: &mut Vec<u8>) -
 pub struct ReduceDecoder<R> {
     compressed_reader: R,
     uncompressed_size: u64,
-    state: Option<ReduceState<io::Cursor<Vec<u8>>>>,
+    state: Option<ReduceState<io::Cursor<Box<[u8]>>>>,
     comp_factor: u8,
     stream: Vec<u8>,
     read_pos: usize, // Add read position tracker
@@ -247,6 +253,10 @@ impl<R: Read> ReduceDecoder<R> {
     pub fn into_inner(self) -> R {
         self.compressed_reader
     }
+
+    pub fn inner(&self) -> &R {
+        &self.compressed_reader
+    }
 }
 
 impl<R: Read> Read for ReduceDecoder<R> {
@@ -263,7 +273,7 @@ impl<R: Read> Read for ReduceDecoder<R> {
                 let mut compressed_bytes = Vec::new();
                 self.compressed_reader.read_to_end(&mut compressed_bytes)?;
                 self.state.insert(ReduceState::new(
-                    io::Cursor::new(compressed_bytes),
+                    io::Cursor::new(compressed_bytes.into_boxed_slice()),
                     uncomp_len,
                     self.comp_factor,
                 )?)

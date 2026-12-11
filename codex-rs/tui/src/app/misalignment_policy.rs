@@ -60,6 +60,7 @@ impl App {
             }
         }
         if self.current_displayed_thread_id() != Some(review.thread_id)
+            || self.thread_delivery.is_blocked()
             || self
                 .active_thread_rx
                 .as_ref()
@@ -71,16 +72,9 @@ impl App {
         let Some(message) = review.continuation_message() else {
             return;
         };
-        let enabled = self.chat_widget.daybreak_enabled
-            && !self.chat_widget.side_conversation_active()
-            && !self.side_threads.contains_key(&review.thread_id);
-        let eligible_account = self.chat_widget.daybreak_account_eligible();
-        let cyber_access_program = match crate::daybreak::program_for_turn(
-            self.chat_widget.model_catalog().models(),
-            self.chat_widget.current_model(),
-            eligible_account,
-            enabled,
-        ) {
+        let cyber_access_program = match self
+            .daybreak_program_for_turn(review.thread_id, self.chat_widget.current_model())
+        {
             Ok(program) => program,
             Err(message) => {
                 self.chat_widget.add_error_message(message);
@@ -114,7 +108,6 @@ impl App {
                 explicit_profile
                     .and_then(RuntimePermissionProfileOverride::turn_permission_profile),
             );
-            let cwd = self.chat_widget.session_cwd().to_path_buf();
             let Ok((sandbox_policy, permissions)) =
                 turn_permissions_overrides(permissions_override, config.cwd.as_path())
             else {
@@ -124,11 +117,6 @@ impl App {
                 );
                 return;
             };
-            params.cwd = Some(cwd);
-            params.runtime_workspace_roots = app_server
-                .thread_params_mode()
-                .local_workspace_roots(config.permissions.user_visible_workspace_roots())
-                .map(<[_]>::to_vec);
             params.approval_policy = Some(config.permissions.approval_policy.value().into());
             params.sandbox_policy = sandbox_policy;
             params.permissions = permissions;

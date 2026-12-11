@@ -5,6 +5,7 @@ use sqlx::Sqlite;
 
 use super::super::rollout_lineage::LineageWalk;
 use super::super::rollout_lineage::RolloutLineageSegment;
+use super::TurnReadOptions;
 use super::branch_pages::load_dialogue_items;
 use super::page_segments::PageSegments;
 use super::read::CursorScope;
@@ -23,6 +24,7 @@ use super::thread_history_error;
 use crate::ItemSortKey;
 use crate::ListItemsParams;
 use crate::ListItemsPosition;
+use crate::ListTurnsParams;
 use crate::SortDirection;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
@@ -86,13 +88,22 @@ pub(super) fn validate_page_size(page_size: usize) -> ThreadStoreResult<()> {
 
 pub(super) async fn page_turn_rows(
     pool: &sqlx::SqlitePool,
-    requested_thread_id: ThreadId,
     lineage: &mut LineageWalk<'_>,
+    params: &ListTurnsParams,
     cursor: Option<HistoryCursor>,
-    page_size: usize,
-    direction: SortDirection,
     view: TurnReadView,
+    options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<SegmentPage<StoredTurnRow>> {
+    let TurnReadOptions {
+        include_sources: include_metadata,
+        turn_id,
+    } = options;
+    let ListTurnsParams {
+        sort_direction: direction,
+        page_size,
+        thread_id: requested_thread_id,
+        ..
+    } = *params;
     let ordinal_column = HistoryOrdinalColumn::Rollout;
     let mut rows = Vec::new();
     let mut segments = PageSegments::from_cursor(lineage, direction, cursor).await?;
@@ -109,6 +120,7 @@ pub(super) async fn page_turn_rows(
         query.push(
             r#"SELECT
     turn_id,
+    client_turn_id,
     root_turn_id,
     rollout_ordinal,
     rollout_byte_offset,
@@ -118,12 +130,27 @@ pub(super) async fn page_turn_rows(
     completed_at,
     duration_ms,
     first_user_item_id,
-    final_agent_item_id
-FROM thread_turns
-WHERE thread_id =
-            "#,
+    final_agent_item_id,
+"#,
         );
+        if include_metadata {
+            // Match metadata to the same projected history as the turn summary.
+            query.push(
+                "CASE WHEN status = 'completed' AND rollout_ordinal < rollout_end_ordinal
+                  AND NOT EXISTS (SELECT 1 FROM thread_realtime_items WHERE thread_id = thread_turns.thread_id)
+                  AND NOT EXISTS (SELECT 1 FROM thread_items
+                                  WHERE thread_id = thread_turns.thread_id AND turn_id = thread_turns.turn_id
+                                    AND updated_at_ordinal > thread_turns.rollout_end_ordinal)
+                  THEN rollout_end_ordinal END",
+            );
+        } else {
+            query.push("NULL");
+        }
+        query.push(" AS metadata_position FROM thread_turns WHERE thread_id = ");
         query.push_bind(segment.rollout_id().to_string());
+        if let Some(turn_id) = turn_id {
+            query.push(" AND turn_id = ").push_bind(turn_id);
+        }
         push_segment_range(&mut query, segment, ordinal_column)?;
         for newer_segment in range.newer {
             query
@@ -217,6 +244,9 @@ LEFT JOIN thread_items AS final_agent
             load_dialogue_items(pool, segment, &mut segment_rows[..count]).await?;
         }
         rows.extend(segment_rows);
+        if turn_id.is_some() && !rows.is_empty() {
+            break;
+        }
     }
     finish_page(
         requested_thread_id,

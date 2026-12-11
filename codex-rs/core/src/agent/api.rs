@@ -178,6 +178,7 @@ pub trait AgentControl: Send + Sync {
     fn turn_finished<'a>(
         &'a self,
         outcome: AgentTurnOutcome,
+        version: MultiAgentVersion,
         trace: &'a ThreadTraceContext,
     ) -> BoxFuture<'a, ()>;
 

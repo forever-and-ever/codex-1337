@@ -5,6 +5,7 @@ use crate::agent::types::LiveAgent;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::config::Config;
 use codex_protocol::ThreadId;
+use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::SessionSource;
@@ -18,10 +19,16 @@ impl LocalAgentControl {
     ) -> CodexResult<(LiveAgent, ThreadConfigSnapshot)> {
         let manager = self.runtime.upgrade()?;
         let thread = match manager.get_thread(thread_id).await {
-            Ok(thread) => thread,
+            Ok(thread) if thread.session.session_id() == self.session_id() => thread,
+            Ok(_) => return Err(CodexErr::ThreadNotFound(thread_id)),
             Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
-                Box::pin(self.resume_agent_from_rollout(config, thread_id, source)).await?;
-                manager.get_thread(thread_id).await?
+                Box::pin(self.resume_agent_tree_from_rollout(
+                    config,
+                    thread_id,
+                    source,
+                    self.session_id(),
+                ))
+                .await?
             }
             Err(err) => return Err(err),
         };

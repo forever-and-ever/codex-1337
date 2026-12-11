@@ -271,6 +271,7 @@ fn script(thread: &str, cwd: &AbsolutePathBuf) -> Vec<ServerNotification> {
     };
     let turn = |status, completed_at: Option<i64>| Turn {
         id: TURN.to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         items_view: TurnItemsView::Full,
         items: Vec::new(),

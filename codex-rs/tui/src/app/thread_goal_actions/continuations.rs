@@ -88,6 +88,12 @@ fn goal_request_error(
     thread_goal_error_message(action, &color_eyre::eyre::eyre!(error.to_string()))
 }
 
+enum GoalStatusUpdate {
+    Updated(ThreadGoalSetResponse),
+    Missing,
+    SupersededOrUnconfirmed,
+}
+
 impl App {
     pub(super) fn open_thread_goal_menu_continuation(
         &mut self,
@@ -333,13 +339,38 @@ impl App {
             UiRequestScope::DisplayedThread(thread_id),
             UiRequestKind::Mutation,
             "Update goal",
-            move |handle| set_goal(handle, thread_id, None, status, None),
+            move |handle| async move {
+                match set_goal(handle.clone(), thread_id, None, status, None).await {
+                    Ok(response) => Ok(GoalStatusUpdate::Updated(response)),
+                    Err(TypedRequestError::Server { method, source })
+                        if method == "thread/goal/set"
+                            && source.code == -32600
+                            && source.message.ends_with(": no goal exists") =>
+                    {
+                        // A conditional update can also miss when another client replaces the goal.
+                        let status = match get_goal(handle, thread_id).await {
+                            Ok(response) if response.goal.is_none() => GoalStatusUpdate::Missing,
+                            _ => GoalStatusUpdate::SupersededOrUnconfirmed,
+                        };
+                        Ok(status)
+                    }
+                    Err(error) => Err(error),
+                }
+            },
             move |app, _, result| {
                 match result {
-                    Ok(response) => app.chat_widget.add_info_message(
+                    Ok(GoalStatusUpdate::Updated(response)) => app.chat_widget.add_info_message(
                         format!("Goal {}", goal_status_label(response.goal.status)),
                         Some(goal_usage_summary(&response.goal)),
                     ),
+                    Ok(GoalStatusUpdate::Missing) => app.chat_widget.add_error_message(
+                        "No goal is set. Use `/goal <objective>` to create one.".to_string(),
+                    ),
+                    Ok(GoalStatusUpdate::SupersededOrUnconfirmed) => {
+                        app.chat_widget.add_error_message(
+                            "Couldn't update the goal. Check `/goal` and try again.".to_string(),
+                        );
+                    }
                     Err(error) => app
                         .chat_widget
                         .add_error_message(goal_request_error("update", error)),

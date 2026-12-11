@@ -3,6 +3,14 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn has_pending_submission(&self) -> bool {
+        self.input_queue.turn.is_pending() || self.input_queue.pending_steer.is_some()
+    }
+
+    pub(crate) fn has_undispatched_input(&self) -> bool {
+        self.has_pending_submission()
+    }
+
     pub(super) fn take_submitted_message(
         &mut self,
         client_id: &str,

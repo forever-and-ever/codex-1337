@@ -40,7 +40,7 @@ use crate::bottom_pane::MentionBinding;
 use crate::chatwidget::ReplayKind;
 use crate::chatwidget::ThreadInputState;
 use crate::chatwidget::ThreadInputStateRestoreMode;
-use crate::chatwidget::mention_bindings_from_user_inputs;
+use crate::chatwidget::recalled_mentions;
 use crate::history_cell::ImagePathOrigin;
 
 pub(super) struct Checkout {
@@ -187,7 +187,7 @@ impl App {
                     before_turn_id,
                     before_item_id,
                 } = &params.action
-                    && let Some(text) = selected_text
+                    && selected_text.is_some()
                 {
                     let page = match handle
                         .thread_branches_page(
@@ -211,6 +211,7 @@ impl App {
                     let content = page
                         .data
                         .first()
+                        .map(|entry| &entry.turn)
                         .filter(|turn| &turn.id == before_turn_id)
                         .and_then(|turn| {
                             turn.item_payloads().find_map(|item| match item {
@@ -225,7 +226,7 @@ impl App {
                     let Some(content) = content else {
                         return Ok(Err("The selected prompt could not be loaded.".into()));
                     };
-                    mention_bindings_from_user_inputs(content, &text)
+                    recalled_mentions(content).0
                 } else {
                     Vec::new()
                 };

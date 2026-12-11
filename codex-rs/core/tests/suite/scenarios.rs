@@ -105,6 +105,7 @@ use codex_skills_extension::SkillsExtensionConfig;
 use codex_skills_extension::install;
 use codex_skills_extension::install_with_providers;
 use codex_utils_path_uri::PathUri;
+use core_test_support::AnswerPrompt;
 use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::context_snapshot::SnapshotEntry;
@@ -152,6 +153,9 @@ mod dynamic_tools;
 #[path = "scenarios_audio_file_tests.rs"]
 mod audio_file;
 
+#[path = "scenarios_audio_recovery_tests.rs"]
+mod audio_recovery;
+
 #[path = "scenarios_restored_history_prewarm.rs"]
 mod restored_history_prewarm;
 
@@ -191,6 +195,9 @@ mod code_mode_settled_helpers;
 
 #[path = "scenarios_command_sessions_tests.rs"]
 mod command_sessions;
+
+#[path = "scenarios_config_tools_tests.rs"]
+mod config_tools;
 
 #[path = "scenarios_strict_3p_cache.rs"]
 mod strict_3p_cache;
@@ -736,6 +743,88 @@ async fn additional_context_tool_outputs(tool_outputs: bool) -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn heartbeat_compaction_after_answered_user_turn() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            config.model_auto_compact_token_limit = Some(2000);
+            config.update_plan_enabled = true;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("reply", "Wednesday's report is ready."),
+                ev_completed_with_tokens("answered", /*total_tokens*/ 80),
+            ]),
+            sse(vec![
+                core_test_support::responses::ev_function_call(
+                    "plan",
+                    "update_plan",
+                    r#"{"plan":[{"step":"Check updates","status":"in_progress"}]}"#,
+                ),
+                ev_completed_with_tokens("heartbeat", /*total_tokens*/ 3000),
+            ]),
+            sse(vec![
+                json!({
+                    "type": "response.output_item.done",
+                    "item": {"type": "compaction", "encrypted_content": "CHECKPOINT"}
+                }),
+                ev_completed("compact"),
+            ]),
+            sse(vec![ev_completed("continued")]),
+        ],
+    )
+    .await;
+
+    test.submit_turn("Where is Wednesday's report?").await?;
+    let context = std::collections::BTreeMap::from([
+        (
+            "automation_run".to_owned(),
+            AdditionalContextEntry::new(
+                "<heartbeat>Prepare Monday's report.</heartbeat>".to_owned(),
+                AdditionalContextKind::Untrusted,
+            ),
+        ),
+        (
+            "heartbeat_instructions".to_owned(),
+            AdditionalContextEntry::new(
+                "Run the scheduled heartbeat.".to_owned(),
+                AdditionalContextKind::Application,
+            ),
+        ),
+    ]);
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(Vec::new())
+                .with_additional_context(context)
+                .on_start(codex_core::TurnStartOptions {
+                    turn_trigger: Some("automation_heartbeat_scheduled".to_owned()),
+                    ..Default::default()
+                }),
+        )
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "A context-only heartbeat compacts mid-turn after an answered user question.",
+        &requests,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    ));
+    Ok(())
+}
+
 // The shared MCP scenario is compiled only on non-Windows hosts.
 #[cfg(not(target_os = "windows"))]
 #[test_case::test_case("PreToolUse"; "pre_tool_use")]
@@ -822,6 +911,147 @@ async fn hook_failure_blocks_completion_until_recovery() -> Result<()> {
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_deadline_refreshes_only_on_new_turns() -> Result<()> {
+    use codex_protocol::openai_models::PersistentTurnBudget;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_function_call_with_namespace("check-time", "clock", "curr_time", "{}"),
+                ev_completed("check"),
+            ]),
+            sse(vec![
+                ev_assistant_message("first", "Verified."),
+                ev_completed("first-turn"),
+            ]),
+            sse(vec![ev_completed("second-turn")]),
+        ],
+    )
+    .await;
+    let test = super::current_time_reminder::test_codex_with_advancing_clock()
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
+        })
+        .with_model_info_override("gpt-6-astra", |model| {
+            model.tool_mode = Some(ToolMode::Direct);
+            let messages = model.model_messages.get_or_insert_default();
+            messages.persistent_instructions = Some("Use the report as the reference.".into());
+            messages.persistent_turn_budget = Some(PersistentTurnBudget {
+                instructions: "Cross-check the figures.".into(),
+                deadline_template: "Finish by {{ deadline }}.".into(),
+                budget_seconds: 3600,
+                refresh_interval_seconds: None,
+            });
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("Verify the report.").await?;
+    test.submit_text_turn("Verify the revised report.").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests[0].body_json()["reasoning"]["effort"], "disabled");
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "Persistent keeps standing guidance across turns and renews the deadline only for a new turn.",
+        &requests,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    ));
+    Ok(())
+}
+
+async fn unattended_persistent_requests(
+    refresh_interval_seconds: Option<u32>,
+) -> Result<Vec<core_test_support::responses::ResponsesRequest>> {
+    use codex_protocol::openai_models::PersistentTurnBudget;
+
+    let server = start_mock_server().await;
+    let sleep = |id: &str, seconds: u64| {
+        let args = json!({ "duration_ms": seconds * 1000 });
+        sse(vec![
+            ev_function_call_with_namespace(id, "clock", "sleep", &args.to_string()),
+            ev_completed(id),
+        ])
+    };
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sleep("almost-halfway", 12 * 3600 - 1),
+            // The deadline must still refresh one second after an ordinary time reminder.
+            sleep("first-renewal", 1),
+            sleep("second-renewal", 12 * 3600),
+            sse(vec![
+                ev_assistant_message("done", "The full day has elapsed."),
+                ev_completed("first-turn"),
+            ]),
+            sse(vec![ev_completed("second-turn")]),
+        ],
+    )
+    .await;
+    let test = super::current_time_reminder::with_sleep_clock(test_codex())
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
+        })
+        .with_model_info_override("gpt-6-astra", move |model| {
+            model.tool_mode = Some(ToolMode::Direct);
+            let messages = model.model_messages.get_or_insert_default();
+            messages.persistent_instructions = Some("Track the requested duration.".into());
+            messages.persistent_turn_budget = Some(PersistentTurnBudget {
+                instructions: "Check the clock before reporting completion.".into(),
+                deadline_template: "Finish by {{ deadline }}.".into(),
+                budget_seconds: 86_400,
+                refresh_interval_seconds,
+            });
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("Wait a full day and tell me when it has elapsed.")
+        .await?;
+    test.submit_text_turn("When did the wait finish?").await?;
+    Ok(responses.requests())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_deadline_refreshes_during_an_unattended_turn() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let requests = unattended_persistent_requests(Some(43_200)).await?;
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "Persistent renews the deadline at 12 and 24 hours without user input. The next turn starts its own budget at the same clock time.",
+        &requests,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    ));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_deadline_honors_custom_and_disabled_intervals() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    for (interval, expected) in [
+        // The first sleep skips several intervals. Renew once at wake, then wait a full
+        // interval from that reading even though the next request crosses the 12h mark.
+        (
+            Some(3600),
+            vec![
+                "2026-06-18 17:34:15",
+                "2026-06-19 05:34:14",
+                "2026-06-19 17:34:15",
+            ],
+        ),
+        (None, vec!["2026-06-18 17:34:15"]),
+    ] {
+        let requests = unattended_persistent_requests(interval).await?;
+        assert_eq!(
+            super::current_time_reminder::persistent_deadlines(&requests[3]),
+            expected
+        );
+    }
     Ok(())
 }
 
@@ -1108,27 +1338,6 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
     skip_if_no_network!(Ok(()));
 
     let question = "Who should receive the launch update?";
-    let parameters = json!({
-        "type": "object",
-        "properties": {
-            "questions": {
-                "type": "array",
-                "description": "Catalog questions to ask while continuing work.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "description": "Catalog question title."},
-                        "options": {"type": "array", "items": {"type": "string"}}
-                    },
-                    "required": ["title"],
-                    "additionalProperties": false
-                }
-            }
-        },
-        "required": ["questions"],
-        "additionalProperties": false
-    });
-    let catalog_parameters = parameters.to_string();
     let (release_continuation, continuation_gate) = oneshot::channel();
     let mut working_message = ev_assistant_message("working", "I drafted a short launch update.");
     working_message["item"]["phase"] = json!("commentary");
@@ -1181,23 +1390,6 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             configure_scenario_catalog(config);
-            config
-                .model_catalog
-                .as_mut()
-                .expect("scenario model catalog")
-                .models
-                .iter_mut()
-                .find(|model| model.slug == "gpt-6-astra")
-                .expect("Astra model")
-                .model_messages
-                .as_mut()
-                .expect("model messages")
-                .tools
-                .get_or_insert_with(Default::default)
-                .send_user_message_async = Some(ToolMessage {
-                parameters: Some(catalog_parameters.into()),
-                ..Default::default()
-            });
             config.model_provider.base_url = Some(base_url);
             // The gated mock records raw request bodies for the shared snapshot renderer.
             config
@@ -1255,14 +1447,31 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .iter()
         .map(|body| serde_json::from_slice(body))
         .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
+    let prompt = requests[0]["input"]
+        .as_array()
+        .expect("first Responses Lite input")
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(prompt.contains("use `request_user_input`"));
+    assert!(prompt.contains("Omit `blocking` or set it to `false`"));
+    assert!(!prompt.contains("request_user_input_async"));
+
     for request in &requests {
         let tool = request["input"][0]["tools"]
             .as_array()
             .expect("Responses Lite tools")
             .iter()
             .flat_map(|namespace| namespace["tools"].as_array().into_iter().flatten())
-            .find(|tool| tool["name"] == "request_user_input")
-            .expect("the async question tool should be directly visible to the model");
+            .filter(|tool| tool["name"] == "request_user_input")
+            .collect::<Vec<_>>();
+        let [tool] = tool.as_slice() else {
+            panic!("expected exactly one directly advertised question tool");
+        };
         assert_eq!(
             tool["parameters"]["properties"]["blocking"]["type"],
             "boolean"
@@ -1306,6 +1515,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                 ev_assistant_message("next-turn", "I am back in the original workspace."),
                 ev_completed("next-turn"),
             ]),
+            sse(vec![ev_completed("reordered")]),
         ],
     )
     .await;
@@ -1381,7 +1591,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                 environments: Some(
                     TurnEnvironmentSelections::new(
                         test.config.cwd.clone(),
-                        vec![first.clone(), original],
+                        vec![first.clone(), original.clone()],
                     )
                     .into_requests(),
                 ),
@@ -1399,7 +1609,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         .submit(Op::TurnSettings {
             turn_id: request.turn_id.clone(),
             update: TurnSettingsUpdate {
-                environments: Some(vec![first.into_request(), other.into_request()]),
+                environments: Some(vec![first.clone().into_request(), other.into_request()]),
                 ..Default::default()
             },
             reply,
@@ -1410,9 +1620,9 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         TurnSettingsUpdateOutcome::Applied
     );
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "q1".to_string(),
                     RequestUserInputAnswer {
@@ -1420,7 +1630,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1429,9 +1639,29 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
     test.submit_text_turn("Which workspace are you using now?")
         .await?;
 
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![text("Check the same workspaces again.")])
+                .with_thread_settings(ThreadSettingsOverrides {
+                    environments: Some(
+                        TurnEnvironmentSelections::new(
+                            test.config.cwd.clone(),
+                            vec![original, first],
+                        )
+                        .into_requests(),
+                    ),
+                    ..Default::default()
+                }),
+        )
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
     let requests = mock.requests();
+    assert!(requests[3].input().starts_with(&requests[2].input()));
     let snapshot = context_snapshot::format_request_history_snapshot(
-        "Astra sees two environments with different permissions. Only the second environment's workspace and permissions change for the next step; the original defaults return on the next turn.",
+        "Astra sees two environments with different permissions. One workspace changes for a step. Reordering the restored selection keeps its context and tool definitions.",
         &requests,
         &ContextSnapshotOptions::default(),
     )
@@ -1561,10 +1791,14 @@ async fn astra_kickoff_with_skills_plugins_and_remote_compaction() -> Result<()>
     .await
 }
 
-#[test_case::test_case(false; "descriptions")]
-#[test_case::test_case(true; "omit_descriptions")]
+#[test_case::test_case(false, false; "descriptions")]
+#[test_case::test_case(true, false; "omit_descriptions")]
+#[test_case::test_case(true, true; "compress_paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn astra_plugin_policy_limits_visible_skills(omit_descriptions: bool) -> Result<()> {
+async fn astra_plugin_policy_limits_visible_skills(
+    omit_descriptions: bool,
+    compress_paths: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -1626,6 +1860,10 @@ enabled = true
                 .features
                 .set_enabled(Feature::OmitSkillDescriptions, omit_descriptions)
                 .expect("set omit_skill_descriptions feature");
+            config
+                .features
+                .set_enabled(Feature::CompressSkillPaths, compress_paths)
+                .expect("set compress_skill_paths feature");
             config.chatgpt_base_url = chatgpt_base_url;
             config.workspace_roots = vec![config.cwd.clone()];
         })
@@ -1641,7 +1879,9 @@ enabled = true
 
     let requests = mock.requests();
     insta::assert_snapshot!(
-        if omit_descriptions {
+        if compress_paths {
+            "astra_plugin_policy_with_compressed_skill_paths"
+        } else if omit_descriptions {
             "astra_plugin_policy_without_skill_descriptions"
         } else {
             "astra_plugin_policy_limits_visible_skills"
@@ -1995,6 +2235,7 @@ async fn child_completion_wakes_parent_after_final_answer() -> Result<()> {
                 name: "check_release".to_string(),
                 description: "Check whether the release is ready.".to_string(),
                 input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+                output_schema: None,
                 defer_loading: false,
             })],
             environments: Some(vec![test.executor_environment().request()]),
@@ -2847,6 +3088,7 @@ async fn astra_continues_after_input_yields_a_code_mode_cell() -> Result<()> {
                 name: "check_release".into(),
                 description: "Check whether the release is ready.".into(),
                 input_schema: json!({"type": "object", "properties": {}}),
+                output_schema: None,
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(test.config.clone())
@@ -2932,15 +3174,46 @@ async fn astra_continues_after_input_yields_a_code_mode_cell() -> Result<()> {
     .await
 }
 
-#[test_case::test_case(false; "catalog")]
-#[test_case::test_case(true; "ranked_search")]
+#[test_case::test_case(false, false; "catalog")]
+#[test_case::test_case(true, false; "ranked_search_legacy_schema")]
+#[test_case::test_case(true, true; "ranked_search_composed_schema")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
+async fn code_mode_catalog_messages(ranked_search: bool, schema_composition: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
-    let apps =
-        core_test_support::apps_test_server::AppsTestServer::mount_searchable(&server).await?;
+    use core_test_support::apps_test_server::AppsTestServer;
+    let apps = if ranked_search {
+        AppsTestServer::mount_searchable_with_tool_schema(
+            &server,
+            "calendar_timezone_option_99",
+            json!({
+                "type": "object",
+                "properties": {
+                    "timezone": {
+                        "properties": { "name": { "type": "string" } },
+                        "required": ["name"],
+                        "anyOf": [{ "type": "string" }, { "type": "object" }]
+                    },
+                    "filter": {
+                        "anyOf": [{ "type": "null" }, { "type": "object" }],
+                        "allOf": [{ "properties": { "name": { "type": "string" } } }]
+                    },
+                    "objectFilter": {
+                        "anyOf": [{ "type": "null" }, { "type": "object" }],
+                        "allOf": [{
+                            "type": "object",
+                            "properties": { "name": { "type": "string" } }
+                        }]
+                    }
+                },
+                "additionalProperties": false
+            }),
+        )
+        .await?
+    } else {
+        AppsTestServer::mount_searchable(&server).await?
+    };
     let test = test_codex()
         .with_model("gpt-6-astra")
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
@@ -2950,6 +3223,9 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
             config.features.enable(Feature::Apps).expect("enable apps");
             config.features.set_enabled(Feature::CodeModeToolSearch, ranked_search)
                 .expect("set ranked tool search");
+            // Ranked search exposes the composed MCP declaration in the next model request.
+            config.features.set_enabled(Feature::CodeModeSchemaComposition, schema_composition)
+                .expect("set Code Mode schema composition");
             config.workspace_roots = vec![config.cwd.clone()];
             config.code_mode.disable_in_process_fallback = true;
             config.code_mode.max_yield_time_ms = std::num::NonZeroU64::new(1234).expect("nonzero ceiling");
@@ -2988,7 +3264,7 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
         .await?;
     let exec_code = if ranked_search {
         r#"const name = load("calendarToolName");
-text((await tools[name]({ timezone: "UTC" })).content[0].text);
+text((await tools[name]({ timezone: "UTC", filter: null, objectFilter: {} })).content[0].text);
 text('started'); yield_control(); text('finished');"#
     } else {
         "text('started'); yield_control(); text('finished');"
@@ -3029,7 +3305,7 @@ text('started'); yield_control(); text('finished');"#
                     r#"const result = await tools.tool_search({query: "calendar_timezone_option_99", limit: 1});
 store("calendarToolName", result.tools[0].name);
 text(result.tools[0].name);
-text(result.tools[0].description);"#,
+text(describe_tool(result.tools[0].name));"#,
                 ),
                 ev_completed("search-response"),
             ]),
@@ -3048,10 +3324,25 @@ text(result.tools[0].description);"#,
         assert!(requests[0].body_contains_text("await tools.tool_search("));
         assert!(requests[1].body_contains_text("calendar_timezone_option_99"));
         assert!(!requests[1].body_contains_text("calendar_timezone_option_99(args:"));
+        let search = requests[1].custom_tool_call_output("search-call");
+        let declaration = search["output"]
+            .as_array()
+            .expect("search output in the next model request")
+            .iter()
+            .filter_map(|item| item["text"].as_str())
+            .find(|text| text.contains("await tools.mcp__codex_apps__calendar_timezone_option_99(args)"))
+            .expect("compact contract for the discovered tool");
+        // The executable schema option does not change the retained contract.
+        assert!(declaration.contains("at least one, variant 2"));
+        assert!(declaration.contains("name (required): string"));
+        insta::assert_snapshot!("mcp_input_schema_disclosure", declaration);
         assert!(requests[2].body_contains_text("called calendar_timezone_option_99"));
     }
     assert!(requests[0].body_contains_text("Catalog discovery: find nested tools"));
     assert!(requests[0].body_contains_text("type CallToolResult<T = unknown>"));
+    if ranked_search && !schema_composition {
+        return Ok(());
+    }
     let (snapshot_name, scenario) = if ranked_search {
         (
             "code_mode_catalog_messages_ranked_search",
@@ -3261,7 +3552,6 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     const ENTRY_TOKENS: usize = 128;
     const TRANSCRIPT_ENTRIES_PER_SECTION: usize = 2;
     const SECTION_TOKENS: usize = ENTRY_TOKENS * TRANSCRIPT_ENTRIES_PER_SECTION;
-    const DEFAULT_SECTION_TOKENS: usize = 900;
     const REPEATS: usize = 64;
     const SELECTED_EXEC_TOKENS: usize = 256;
     skip_if_no_network!(Ok(()));
@@ -3316,7 +3606,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     )
     .await;
     let entry_limits = codex_guardian_context::ElasticSectionLimits::new;
-    let mut policy = codex_guardian_context::ElasticBudgetConfig {
+    let policy = codex_guardian_context::ElasticBudgetConfig {
         sections: [
             (
                 codex_guardian_context::ElasticSection::TranscriptMessages,
@@ -3332,15 +3622,6 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
         .into(),
         ..Default::default()
     };
-    // Skills are absent in sync requests and release their entire reservation.
-    let skills_minimum = codex_guardian_context::DEFAULT_MAX_INPUT_TOKENS
-        - usize::try_from(policy.total_minimum_tokens())?
-        + DEFAULT_SECTION_TOKENS
-        - SELECTED_EXEC_TOKENS;
-    policy.sections.insert(
-        codex_guardian_context::ElasticSection::TrustedSkills,
-        entry_limits(skills_minimum, DEFAULT_SECTION_TOKENS)?,
-    );
     let settings = format!(
         r#"[features.guardianv2]
 sync_elastic_budgeting = true
@@ -3824,6 +4105,157 @@ async fn guardian_checkpoint_migration_request_history() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_mcp_provider_choice_tool_history() -> Result<()> {
+    use codex_config::test_support::CloudConfigBundleFixture;
+    use codex_protocol::config_types::WebSearchMode;
+    use core_test_support::apps_test_server::AppsTestServer;
+    use core_test_support::apps_test_server::search_capable_apps_builder;
+    use core_test_support::responses::ev_tool_search_call;
+    use core_test_support::responses::namespace_child_tool;
+    use core_test_support::responses::sse_completed;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    const CONNECTOR: &str = "connector_openai_search_service";
+    let tools = ["web_run", "legal_search"]
+        .into_iter()
+        .map(|action| {
+            json!({
+                "name": format!("search_service.{action}"),
+                "title": action,
+                "description": "Search",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": true},
+                "_meta": {
+                    "connector_id": CONNECTOR,
+                    "connector_name": "Search",
+                    "_codex_apps": {
+                        "resource_uri": format!("/{CONNECTOR}/link_search_service/{action}"),
+                        "contains_mcp_source": true,
+                        "connector_id": CONNECTOR,
+                    },
+                },
+            })
+        })
+        .collect();
+    let apps =
+        AppsTestServer::mount_with_tools(&server, Arc::new(std::sync::Mutex::new(tools))).await?;
+    let cases = [
+        (
+            "MCP selected",
+            Some(true),
+            WebSearchMode::Live,
+            false,
+            (false, true, false),
+        ),
+        (
+            "Native selected",
+            Some(false),
+            WebSearchMode::Live,
+            false,
+            (true, false, false),
+        ),
+        (
+            "MCP selected with search off",
+            Some(true),
+            WebSearchMode::Disabled,
+            false,
+            (false, false, false),
+        ),
+        (
+            "Legacy handoff with native search off",
+            None,
+            WebSearchMode::Disabled,
+            false,
+            (false, false, true),
+        ),
+        (
+            "Legacy client with managed search off",
+            None,
+            WebSearchMode::Disabled,
+            true,
+            (false, false, false),
+        ),
+    ];
+    let mock = mount_sse_sequence(
+        &server,
+        (0..cases.len())
+            .flat_map(|index| {
+                [
+                    sse(vec![
+                        ev_tool_search_call("find-search", &serde_json::json!({"query":"Search"})),
+                        ev_completed(&format!("find-search-{index}")),
+                    ]),
+                    sse_completed(&format!("search-plan-{index}")),
+                ]
+            })
+            .collect(),
+    )
+    .await;
+    for (label, choice, mode, managed, _) in cases {
+        let mut builder =
+            search_capable_apps_builder(apps.chatgpt_base_url.clone()).with_config(move |config| {
+                config.use_search_mcp = choice;
+                config.web_search_mode.set(mode).unwrap();
+                config
+                    .features
+                    .disable(Feature::StandaloneWebSearch)
+                    .unwrap();
+            });
+        if managed {
+            builder = builder.with_cloud_config_bundle(
+                CloudConfigBundleFixture::loader_with_enterprise_requirement(
+                    r#"allowed_web_search_modes = ["disabled"]"#,
+                ),
+            );
+        }
+        let test = builder.build_with_auto_env(&server).await?;
+        core_test_support::wait_for_mcp_server(&test.codex, "codex_apps").await?;
+        test.submit_turn(label).await?;
+    }
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), cases.len() * 2);
+    for (pair, (label, _, _, _, expected)) in requests.as_chunks::<2>().0.iter().zip(cases) {
+        let namespace = "mcp__codex_apps__search";
+        let direct = |action| pair[0].tool_by_name(namespace, action).is_some();
+        let discovery = pair[1].tool_search_output("find-search");
+        let deferred = |action| namespace_child_tool(&discovery, namespace, action).is_some();
+        let body = pair[0].body_json();
+        let hosted = body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["type"] == "web_search");
+        assert_eq!(
+            (
+                hosted,
+                direct("_service_web_run"),
+                deferred("_service_web_run")
+            ),
+            expected,
+            "{label}"
+        );
+        assert_eq!(
+            (
+                direct("_service_legal_search"),
+                deferred("_service_legal_search")
+            ),
+            (false, true),
+            "{label}"
+        );
+    }
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "The launch choice selects ordinary search while Legal Search keeps its Apps exposure.",
+        &requests,
+        &ContextSnapshotOptions::default()
+            .rewrite_known_segments()
+            .include_request_settings(),
+    ));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_tool_exposure_request_history() -> Result<()> {
     let requests = super::app_tool_exposure::connector_exposure_requests(
         super::app_tool_exposure::ExposureCase::non_deferred(
@@ -3935,6 +4367,149 @@ async fn compact_filesystem_context(per_environment: bool, snapshot_name: &str) 
                 .preserve_environment_context(),
         )
     );
+    Ok(())
+}
+
+/// Compare the model-visible declaration and result for the same lookup in both modes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn environment_info_tool_defers_facts_until_lookup() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let mut snapshots = Vec::new();
+    for (mode, code_mode) in [("Code Mode on", true), ("Code Mode off", false)] {
+        let server = start_mock_server().await;
+        let test = test_codex()
+            .with_config(move |config| {
+                configure_scenario_catalog(config);
+                config.workspace_roots = vec![config.cwd.clone()];
+                config
+                    .features
+                    .enable(Feature::DeferEnvironmentContext)
+                    .unwrap();
+                config
+                    .features
+                    .set_enabled(Feature::CodeMode, code_mode)
+                    .unwrap();
+                config
+                    .features
+                    .set_enabled(Feature::CodeModeOnly, code_mode)
+                    .unwrap();
+            })
+            .build_with_auto_env(&server)
+            .await?;
+        let selection = test.executor_environment().selection();
+        let args = json!({"environment_id": selection.environment_id}).to_string();
+        let call = if code_mode {
+            ev_custom_tool_call(
+                "info",
+                "exec",
+                &format!(
+                    "text(describe_tool('tools.environment_info')); text((await tools.environment_info({args})).status);"
+                ),
+            )
+        } else {
+            core_test_support::responses::ev_function_call("info", "environment_info", &args)
+        };
+        let mock = mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![call, ev_completed("lookup")]),
+                sse(vec![ev_completed("done")]),
+            ],
+        )
+        .await;
+        test.submit_turn_with_permission_profile(
+            "Is the workspace ready?",
+            PermissionProfile::workspace_write(),
+        )
+        .await?;
+
+        let requests = mock.requests();
+        let [first, second] = requests.as_slice() else {
+            panic!("expected a lookup and a follow-up request");
+        };
+        let first_body = first.body_json();
+        let mut second_body = second.body_json();
+        let name = if code_mode {
+            "exec"
+        } else {
+            "environment_info"
+        };
+        let tool = first_body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .expect("advertised lookup");
+        // The history formatter clips long lines. Keep the full declaration and
+        // direct JSON result visible so changes to nested fields are reviewable.
+        let (declaration, result) = if code_mode {
+            assert!(
+                core_test_support::nested_tools::fragments(&first.input())
+                    .iter()
+                    .any(|roster| roster.contains("tools.environment_info"))
+            );
+            let output = second.custom_tool_call_output("info");
+            let content = output["output"]
+                .as_array()
+                .expect("nested lookup text items")
+                .iter()
+                .filter_map(|item| item["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(content.contains("Call: await tools.environment_info(args)."));
+            assert!(content.contains("environment_id (required): string"));
+            assert!(
+                content
+                    .lines()
+                    .any(|line| line.trim().trim_start_matches('|').trim() == "ready")
+            );
+            (content, String::new())
+        } else {
+            let input = second_body["input"]
+                .as_array_mut()
+                .expect("follow-up input");
+            let output = input.pop().expect("direct result");
+            assert_eq!(output["type"], "function_call_output");
+            let (text, _) = second
+                .function_call_output_content_and_success("info")
+                .unwrap();
+            let mut info: serde_json::Value = serde_json::from_str(&text.unwrap())?;
+            let cwd = selection.cwd.inferred_native_path_string();
+            if let Some(shell) = info.get_mut("shell") {
+                *shell = json!("<HOST_SHELL>");
+            }
+            info.sort_all_objects();
+            let mut declaration = tool.clone();
+            declaration.sort_all_objects();
+            let details = serde_json::to_string_pretty(&info)?
+                .replace(
+                    &serde_json::to_string(&selection.environment_id)?,
+                    r#""<ENVIRONMENT>""#,
+                )
+                .replace(serde_json::to_string(&cwd)?.trim_matches('"'), "<CWD>")
+                .replace(r"\\", "/");
+            let index = input.len();
+            (
+                serde_json::to_string_pretty(&declaration)?,
+                format!("\n{index:02}:function_call_output:\n{details}"),
+            )
+        };
+        let history = context_snapshot::format_context_snapshot(
+            mode,
+            &[
+                SnapshotEntry::body(&first_body),
+                SnapshotEntry::body(&second_body),
+            ],
+            &ContextSnapshotOptions::default()
+                .rewrite_known_segments()
+                .preserve_environment_context()
+                .normalize_environment_id(&selection.environment_id),
+        );
+        snapshots.push(format!(
+            "{history}{result}\n\n## Tool declaration\n{declaration}"
+        ));
+    }
+    insta::assert_snapshot!(snapshots.join("\n\n"));
     Ok(())
 }
 

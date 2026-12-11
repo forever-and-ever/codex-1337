@@ -4,6 +4,7 @@
 //! between user and agent.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::Mul;
@@ -60,8 +61,6 @@ use crate::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crate::parse_command::ParsedCommand;
 use crate::plan_update::PlanUpdateEvent;
 use crate::request_permissions::RequestPermissionsEvent;
-use crate::request_permissions::RequestPermissionsResponse;
-use crate::request_user_input::RequestUserInputResponse;
 use crate::response_item_id::OptionalWireItemId;
 use crate::turn_input::CyberAccessProgram;
 use crate::turn_input::SuspendTurnOutcome;
@@ -250,6 +249,10 @@ pub struct RealtimeAttachmentOptions {
     pub start_before: Option<SystemTime>,
     /// Applies only to existing calls; external headers require an explicit host-selected URL.
     pub existing_call_auth: RealtimeExistingCallAuth,
+    /// Let host extensions attribute accepted handoffs to this existing media call.
+    /// Set only when the host selected a trusted endpoint that authenticates the
+    /// attachment to the exact call. Never opt in from public request parameters.
+    pub attest_realtime_origin: bool,
 }
 
 /// A caller-owned realtime sideband. Dropping either direction seals input and ends
@@ -704,8 +707,9 @@ pub enum Op {
     /// Interrupt a spawned agent, respecting its configured sampling boundary.
     InterruptAgent,
 
-    /// Interrupt the named turn only if no input is queued for it.
-    /// The decision is acknowledged before cancellation finishes.
+    /// Interrupt the named turn only if no input is queued for it. This emits `TurnAborted`
+    /// without adding a synthetic `<turn_aborted>` message to the next model request. The
+    /// decision is acknowledged before cancellation finishes.
     #[debug("InterruptIfNoPendingInput {{ turn_id: {turn_id:?} }}")]
     InterruptIfNoPendingInput {
         turn_id: String,
@@ -853,24 +857,6 @@ pub enum Op {
         content: Option<Value>,
         /// Optional client metadata associated with the elicitation response.
         meta: Option<Value>,
-    },
-
-    /// Resolve a request_user_input tool call.
-    #[debug("UserInputAnswer {{ id: {id:?} }}")]
-    UserInputAnswer {
-        /// Turn id for the in-flight request.
-        id: String,
-        /// User-provided answers.
-        response: RequestUserInputResponse,
-    },
-
-    /// Resolve a request_permissions tool call.
-    #[debug("RequestPermissionsResponse {{ id: {id:?}, scope: {:?}, strict_auto_review: {} }}", response.scope, response.strict_auto_review)]
-    RequestPermissionsResponse {
-        /// Call id for the in-flight request.
-        id: String,
-        /// User-granted permissions.
-        response: RequestPermissionsResponse,
     },
 
     /// Resolve a dynamic tool call request.
@@ -1149,8 +1135,6 @@ impl Op {
             Self::ExecApproval { .. } => "exec_approval",
             Self::PatchApproval { .. } | Self::CancelPatchApproval { .. } => "patch_approval",
             Self::ResolveElicitation { .. } => "resolve_elicitation",
-            Self::UserInputAnswer { .. } => "user_input_answer",
-            Self::RequestPermissionsResponse { .. } => "request_permissions_response",
             Self::DynamicToolResponse { .. } | Self::DynamicToolResult { .. } => {
                 "dynamic_tool_response"
             }
@@ -1334,6 +1318,10 @@ pub struct WritableRoot {
     /// By construction, these subpaths are all under `root`.
     pub read_only_subpaths: Vec<AbsolutePathBuf>,
 
+    /// Entries protected from replacement in their physical and root-local spellings.
+    #[schemars(skip)]
+    pub protected_entries: BTreeSet<AbsolutePathBuf>,
+
     /// Workspace metadata path names that must not be created or replaced under
     /// `root` unless the policy grants an explicit write rule for that metadata
     /// path.
@@ -1354,7 +1342,11 @@ impl WritableRoot {
             }
         }
 
-        !self.path_contains_protected_metadata_name(path)
+        !self
+            .protected_entries
+            .iter()
+            .any(|entry| entry.as_path() == path)
+            && !self.path_contains_protected_metadata_name(path)
     }
 
     fn path_contains_protected_metadata_name(&self, path: &Path) -> bool {
@@ -1525,6 +1517,7 @@ impl SandboxPolicy {
                                 protect_missing_dot_codex,
                             ),
                             protected_metadata_names: Vec::new(),
+                            protected_entries: BTreeSet::new(),
                             root: writable_root,
                         }
                     })
@@ -1697,6 +1690,14 @@ pub enum EventMsg {
     #[ts(skip)]
     NetworkApprovalResolved {
         approval_id: String,
+    },
+
+    /// Live client diagnostic. It belongs to the requesting turn and does not fail it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    #[ts(skip)]
+    PermissionReplyError {
+        message: String,
     },
 
     RequestPermissions(RequestPermissionsEvent),
@@ -2219,6 +2220,16 @@ pub enum PrivateSessionEventPayload {
     TurnAborted(TurnAbortedEvent),
 }
 
+/// Identifies the owner and model of a Guardian response in its parent's rollout.
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+pub struct GuardianResponseAttribution {
+    pub parent_turn_id: String,
+    pub model: String,
+    /// Whether Core received an incomplete-response error with usage.
+    #[serde(default)]
+    pub incomplete_error: bool,
+}
+
 /// Usage and metadata reported by one upstream model response completion.
 ///
 /// Unlike TokenCountEvent, this is not accumulated or estimated. Reasoning-bearing
@@ -2226,6 +2237,10 @@ pub enum PrivateSessionEventPayload {
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct RawResponseCompletedEvent {
     pub response_id: String,
+    /// Rollout-only Guardian usage can come from completed or incomplete responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guardian: Option<GuardianResponseAttribution>,
     pub token_usage: Option<TokenUsage>,
     pub usage_metadata: Option<crate::ResponseUsageMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2497,6 +2512,10 @@ pub struct TurnCompleteEvent {
     #[ts(optional)]
     pub root_turn_id: Option<String>,
     pub turn_id: String,
+    /// Opaque identifier supplied by the caller when starting this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_turn_id: Option<String>,
     pub last_agent_message: Option<String>,
     /// Terminal error details when the turn completed unsuccessfully.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2528,6 +2547,10 @@ pub struct TurnStartedEvent {
     #[ts(optional)]
     pub turn_attribution: Option<crate::turn_input::TurnAttribution>,
     pub turn_id: String,
+    /// Opaque identifier supplied by the caller when starting this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_turn_id: Option<String>,
     /// ID of the originating turn in the root thread; equals `turn_id` for root turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -2562,6 +2585,9 @@ pub struct ThreadSettingsSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub spawn_environment_ids: Option<Vec<String>>,
     pub model: String,
     pub model_provider_id: String,
     #[serde(default)]
@@ -2789,8 +2815,19 @@ pub struct CreditsSnapshot {
     pub balance: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/", rename_all = "camelCase")]
+pub enum SpendControlUnit {
+    #[default]
+    Credit,
+    Usd,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema, TS)]
 pub struct SpendControlLimitSnapshot {
+    #[serde(default)]
+    pub unit: SpendControlUnit,
     pub limit: String,
     pub used: String,
     pub remaining_percent: i32,
@@ -4776,6 +4813,10 @@ pub struct TurnAbortedEvent {
     #[ts(optional)]
     pub root_turn_id: Option<String>,
     pub turn_id: Option<String>,
+    /// Opaque identifier supplied by the caller when starting this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_turn_id: Option<String>,
     pub reason: TurnAbortReason,
     /// Optional error describing why the turn was interrupted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5185,6 +5226,7 @@ mod tests {
                                 name: "lookup_ticket".to_string(),
                                 description: "Look up a ticket".to_string(),
                                 input_schema: json!({"type": "object", "properties": {}}),
+                                output_schema: None,
                                 defer_loading: true,
                             },
                         ),
@@ -5193,6 +5235,7 @@ mod tests {
                                 name: "update_ticket".to_string(),
                                 description: "Update a ticket".to_string(),
                                 input_schema: json!({"type": "object", "properties": {}}),
+                                output_schema: None,
                                 defer_loading: false,
                             },
                         ),
@@ -6708,6 +6751,20 @@ mod tests {
     }
 
     #[test]
+    fn turn_complete_event_deserializes_without_client_turn_id() -> Result<()> {
+        let event: EventMsg = serde_json::from_value(json!({
+            "type": "task_complete",
+            "turn_id": "turn-1",
+        }))?;
+        let EventMsg::TurnComplete(event) = event else {
+            panic!("expected turn complete event");
+        };
+        assert_eq!(event.turn_id, "turn-1");
+        assert_eq!(event.client_turn_id, None);
+        Ok(())
+    }
+
+    #[test]
     fn turn_aborted_event_deserializes_without_turn_id() -> Result<()> {
         let event: EventMsg = serde_json::from_value(json!({
             "type": "turn_aborted",
@@ -6718,10 +6775,11 @@ mod tests {
             EventMsg::TurnAborted(TurnAbortedEvent {
                 turn_id,
                 root_turn_id,
+                client_turn_id,
                 reason,
                 ..
             }) => {
-                assert_eq!((turn_id, root_turn_id), (None, None));
+                assert_eq!((turn_id, root_turn_id, client_turn_id), (None, None, None));
                 assert_eq!(reason, TurnAbortReason::Interrupted);
             }
             _ => panic!("expected turn_aborted event"),

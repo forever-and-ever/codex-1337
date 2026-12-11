@@ -196,11 +196,16 @@ pub fn normalize_pasted_path(pasted: &str) -> Option<PathBuf> {
         unquoted.to_owned()
     } else {
         let mut parts = shlex::Shlex::new(pasted);
-        let part = parts.next()?;
-        if parts.next().is_some() {
+        let part = parts.next();
+        let has_more_parts = parts.by_ref().count() > 0;
+        // Bad shell quoting can be the literal name of an existing file.
+        if parts.had_error {
+            pasted.to_owned()
+        } else if has_more_parts {
             return None;
+        } else {
+            part?
         }
-        part
     };
 
     #[cfg(target_os = "linux")]

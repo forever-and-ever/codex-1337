@@ -466,6 +466,9 @@ async fn cancellation_closes_http_before_headers_and_while_draining_the_body() -
             input: PreparedRequest {
                 input,
                 input_tokens,
+                input_ceiling: sampler
+                    .max_input_tokens()
+                    .saturating_sub(super::super::INPUT_TOKEN_MARGIN),
                 existing_context_tokens: 0,
                 cursor: TranscriptCursor {
                     parent_history_version: 0,

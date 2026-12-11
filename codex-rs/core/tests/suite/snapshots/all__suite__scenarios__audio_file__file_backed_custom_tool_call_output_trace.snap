@@ -1,6 +1,7 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
-expression: "context_snapshot::format_request_history_snapshot(\"The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
+assertion_line: 971
+expression: "context_snapshot::format_request_history_snapshot(\"The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.\",\nrequests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.
 
@@ -41,6 +42,7 @@ Settings:
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -85,6 +87,7 @@ Settings: same as window 1
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -106,9 +109,24 @@ Settings: same as window 1
 -- request 4 (turn) --
 09:message/assistant:
     The recording is unavailable.
-10:message/user:
-    <ENVIRONMENT_CONTEXT>
+10:message/developer:
+    <instruction_diff>
+    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
+    --- permissions/f907247ac78588f8d51d9480070283ca20d14f13
+    +++ permissions/1efee64317ba237c0a2d587ee648a984ade17be1
+    @@ -56,4 +56,7 @@
+     - ["npm", "run", "dev"]
+     - ["gh", "pr", "check"]
+     - ["cargo", "test"]
+    +
+    +
+    +`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for ...he risk and send a final message to ask for approval. [hash=f9b41b753404061f]
+     </permissions instructions>
+    \\ No newline at end of file
+    </instruction_diff>
 11:message/user:
+    <ENVIRONMENT_CONTEXT>
+12:message/user:
     Listen after restart.
 
 ## Window 3 (after request 4: input diverged at item 06)
@@ -139,6 +157,7 @@ Settings: same as window 1
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -159,11 +178,26 @@ Settings: same as window 1
     Check the recording again.
 09:message/assistant:
     The recording is unavailable.
-10:message/user:
-    <ENVIRONMENT_CONTEXT>
+10:message/developer:
+    <instruction_diff>
+    Apply this update to the previously supplied permissions instructions; unchanged instructions remain in force.
+    --- permissions/f907247ac78588f8d51d9480070283ca20d14f13
+    +++ permissions/1efee64317ba237c0a2d587ee648a984ade17be1
+    @@ -56,4 +56,7 @@
+     - ["npm", "run", "dev"]
+     - ["gh", "pr", "check"]
+     - ["cargo", "test"]
+    +
+    +
+    +`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for ...he risk and send a final message to ask for approval. [hash=f9b41b753404061f]
+     </permissions instructions>
+    \\ No newline at end of file
+    </instruction_diff>
 11:message/user:
+    <ENVIRONMENT_CONTEXT>
+12:message/user:
     Listen after restart.
-12:message/assistant:
+13:message/assistant:
     The recording is still unavailable.
-13:message/user:
+14:message/user:
     Listen after the file is restored.

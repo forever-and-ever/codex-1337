@@ -1192,7 +1192,6 @@ impl AppServerSession {
         approval_policy: Option<AskForApproval>,
         approvals_reviewer: Option<codex_app_server_protocol::ApprovalsReviewer>,
         permissions_override: TurnPermissionsOverride,
-        workspace_roots: &[AbsolutePathBuf],
         model: String,
         effort: Option<codex_protocol::openai_models::ReasoningEffort>,
         summary: Option<codex_protocol::config_types::ReasoningSummary>,
@@ -1212,11 +1211,6 @@ impl AppServerSession {
         };
         let (sandbox_policy, permissions) =
             turn_permissions_overrides(permissions_override, cwd.as_path())?;
-        params.cwd = Some(cwd);
-        params.runtime_workspace_roots = self
-            .thread_params_mode
-            .local_workspace_roots(workspace_roots)
-            .map(<[_]>::to_vec);
         params.approval_policy = approval_policy;
         params.approvals_reviewer = approvals_reviewer;
         params.sandbox_policy = sandbox_policy;
@@ -3908,6 +3902,7 @@ mod tests {
                 name: None,
                 turns: vec![Turn {
                     id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: vec![

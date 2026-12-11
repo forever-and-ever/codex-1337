@@ -1,8 +1,9 @@
 ---
 source: core/tests/suite/scenarios_guardian_direct_review.rs
+assertion_line: 559
 expression: snapshot
 ---
-Scenario: Live and direct Guardian review of a patch; direct approval leaves the file unchanged.
+Scenario: Live and direct Guardian review of a hook-rewritten patch; direct approval leaves the file unchanged.
 
 ## Window 1
 -- request 1 (turn) --
@@ -17,8 +18,8 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 
 ## Window 2 (after request 1: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=<EXEC_SCHEMA_HASH>):
+        - namespace/functions; hash=<EXEC_SCHEMA_HASH>
           - custom/exec
           - function/wait
 01:message/developer:
@@ -50,6 +51,7 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 
     [06]
         [2] tool apply_patch call: *** Begin Patch
+        *** Environment ID: <ENVIRONMENT>
         *** Update File: guardian-direct.txt
         @@
         -before
@@ -81,7 +83,7 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
           "files": [
             "<CWD>/guardian-direct.txt"
           ],
-          "patch": "*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch",
+          "patch": "*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+hook-rewritten\\n*** End Patch",
           "tool": "apply_patch"
         }
 
@@ -99,6 +101,7 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 03:message/user:
     Change guardian-direct.txt from before to after.
 04:custom_tool_call/apply_patch:*** Begin Patch
+    *** Environment ID: <ENVIRONMENT>
     *** Update File: guardian-direct.txt
     @@
     -before
@@ -110,8 +113,8 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 
 ## Window 4 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=<EXEC_SCHEMA_HASH>):
+        - namespace/functions; hash=<EXEC_SCHEMA_HASH>
           - custom/exec
           - function/wait
 01:message/developer:
@@ -143,6 +146,7 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 
     [06]
         [2] tool apply_patch call: *** Begin Patch
+        *** Environment ID: <ENVIRONMENT>
         *** Update File: guardian-direct.txt
         @@
         -before
@@ -174,7 +178,7 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
           "files": [
             "<CWD>/guardian-direct.txt"
           ],
-          "patch": "*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch",
+          "patch": "*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+hook-rewritten\\n*** End Patch",
           "tool": "apply_patch"
         }
 

@@ -518,6 +518,8 @@ impl App {
         {
             parked.state.abandon_disconnected_epoch().await;
         }
+        self.recover_mailbox_user_turns(backend.owner(), event_rx)
+            .await;
         self.park_backend(backend.session()).await;
         let pending = self.mount_backend(
             tui,
@@ -626,7 +628,7 @@ impl App {
         );
 
         let (sender, receiver) = unbounded_channel();
-        self.app_event_tx = AppEventSender::new(sender);
+        self.app_event_tx = AppEventSender::for_app(sender);
         *event_rx = receiver;
         self.app_server_target = target;
         self.agents_overview_backend_changed(old_owner, selection.backend);

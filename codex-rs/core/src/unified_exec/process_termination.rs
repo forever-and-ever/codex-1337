@@ -79,6 +79,30 @@ pub(super) fn terminate(process: &UnifiedExecProcess) {
 
 pub(super) async fn confirmed(process: &UnifiedExecProcess) -> Result<(), UnifiedExecError> {
     request(process);
+    wait(process).await
+}
+
+pub(super) async fn graceful(process: &Arc<UnifiedExecProcess>) -> Result<(), UnifiedExecError> {
+    if process.termination.claim() {
+        let process = Arc::clone(process);
+        tokio::spawn(async move {
+            let terminal = match &process.process_handle {
+                ProcessHandle::Local(backend) => {
+                    backend.terminate_gracefully().await;
+                    Stop::Confirmed
+                }
+                ProcessHandle::ExecServer(backend) => match backend.terminate_gracefully().await {
+                    Ok(()) => Stop::Confirmed,
+                    Err(error) => Stop::Failed(error.to_string()),
+                },
+            };
+            process.termination.0.send_replace(terminal);
+        });
+    }
+    wait(process).await
+}
+
+async fn wait(process: &UnifiedExecProcess) -> Result<(), UnifiedExecError> {
     let mut state = process.termination.0.subscribe();
     loop {
         let result = match &*state.borrow_and_update() {

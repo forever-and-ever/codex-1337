@@ -55,6 +55,7 @@ message ModelProvider {
   // TELOS(adapter-not-transport): fork-only wire fields never occupy upstream numbers.
   ModelProviderAdapter adapter = 1000;
   optional ModelProviderCapabilities capabilities = 23;
+  optional string usage_url = 24;
 }
 
 enum ModelProviderAdapter {

@@ -33,6 +33,7 @@ use codex_mcp::ToolInfo;
 use codex_protocol::mcp::is_node_repl_backed_connector;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::user_input::UserInput;
+use codex_tools::CodeModeSchemaOptions;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::ToolName;
@@ -99,7 +100,8 @@ impl McpHandlerDefinition {
 
 pub struct McpHandler {
     pub(crate) definition: Arc<McpHandlerDefinition>,
-    code_mode_tool_definitions: OnceLock<Vec<codex_code_mode::ToolDefinition>>,
+    code_mode_tool_definitions:
+        OnceLock<(CodeModeSchemaOptions, Vec<codex_code_mode::ToolDefinition>)>,
 }
 
 #[cfg(test)]
@@ -224,13 +226,12 @@ impl McpHandler {
         );
         let prepared_mcp_call = preparation.await;
         let prepared = prepared_mcp_call.as_ref().ok();
-        // Use the executed call's binding; a later catalog refresh must not change eligibility.
-        let result_metadata_capture_allowed = invocation
+        let analytics_enabled = invocation
             .session
             .services
             .analytics_events_client
-            .is_enabled()
-            && prepared.is_some_and(codex_mcp::PreparedMcpCall::is_host_owned_apps);
+            .is_enabled();
+        let mut result_metadata_capture_allowed = false;
         let mcp_tool = prepared.map(|call| {
             McpToolContext::from_prepared_call(
                 call,
@@ -253,6 +254,7 @@ impl McpHandler {
             tool_name,
             source,
             payload,
+            native_call,
             ..
         } = invocation;
 
@@ -263,6 +265,46 @@ impl McpHandler {
                     "mcp handler received unsupported payload".to_string(),
                 ));
             }
+        };
+
+        // Only encrypted MCP tools retain the native call. Never replay pre-hook
+        // arguments for a changed payload or a different encryption schema.
+        let encrypted_call = if let Some(call) = native_call {
+            if !matches!(call.as_ref(), codex_protocol::models::ResponseItem::FunctionCall {
+                name, namespace, arguments, call_id: original_id, ..
+            } if arguments == &payload && original_id == call_id.as_str()
+                && ToolName::new(namespace.clone(), name).with_default_namespace() == self.tool_name())
+                || prepared.is_some_and(|p| {
+                    p.tool_info().tool.input_schema != self.definition.tool_info.tool.input_schema
+                })
+            {
+                return Err(FunctionCallError::RespondToModel(
+                    "Encrypted MCP call or schema changed before approval".to_owned(),
+                ));
+            }
+            // Encrypted tools are declared up front. Reuse the issuing namespace so
+            // a later review can also decrypt earlier calls to sibling tools.
+            let specs = step_context.tool_router.model_visible_specs();
+            let namespace = specs
+                .iter()
+                .find_map(|spec| match spec {
+                    ToolSpec::Namespace(ns) if ns.name == self.tool_info().callable_namespace => {
+                        Some(ns)
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| {
+                    FunctionCallError::RespondToModel(
+                        "Missing encrypted MCP declaration".to_owned(),
+                    )
+                })?;
+            Some(crate::guardian::EncryptedMcpCall {
+                call,
+                connector_id: self.tool_info().connector_id.clone(),
+                declaration: Arc::new(namespace.clone()),
+            })
+        } else {
+            None
         };
 
         // Capture presentation policy from the same config snapshot used for execution.
@@ -284,6 +326,11 @@ impl McpHandler {
                 tool_name,
                 &source,
                 payload,
+                encrypted_call,
+                |executed, _| {
+                    result_metadata_capture_allowed =
+                        analytics_enabled && executed.is_host_owned_apps();
+                },
             ));
         let result = dispatch.await;
 
@@ -327,14 +374,20 @@ impl CoreToolRuntime for McpHandler {
         Some(&self.definition.spec)
     }
 
-    fn cached_code_mode_definitions(&self) -> Option<&[codex_code_mode::ToolDefinition]> {
-        let definitions = self.code_mode_tool_definitions.get_or_init(|| {
-            let definitions = codex_tools::collect_code_mode_tool_definitions(std::iter::once(
-                self.definition.spec.as_ref(),
-            ));
-            definitions
+    fn cached_code_mode_definitions(
+        &self,
+        schema_options: CodeModeSchemaOptions,
+    ) -> Option<&[codex_code_mode::ToolDefinition]> {
+        let (options, definitions) = self.code_mode_tool_definitions.get_or_init(|| {
+            (
+                schema_options,
+                codex_tools::collect_code_mode_tool_definitions(
+                    std::iter::once(self.definition.spec.as_ref()),
+                    schema_options,
+                ),
+            )
         });
-        Some(definitions.as_slice())
+        (*options == schema_options).then_some(definitions.as_slice())
     }
 
     fn wait_until_ready<'a>(&'a self, session: &'a Arc<Session>) -> Option<BoxFuture<'a, ()>> {
@@ -841,6 +894,7 @@ mod tests {
                 tool_cwd: None,
                 tool_name: ToolName::namespaced("filesystem", "read_file"),
                 tool_use_id: "call-mcp-post".to_string(),
+                parent_tool_use_id: None,
                 tool_input: json!({
                     "path": {
                         "file_id": "file_123"
@@ -868,6 +922,7 @@ mod tests {
         output.result.meta = Some(json!({ "provider/custom": { "items": [1, null] } }));
         output.result_metadata_capture_allowed = true;
         recorder.record_tool_call(
+            &invocation.session,
             &crate::tools::router::ToolCall {
                 tool_name: invocation.tool_name.clone(),
                 call_id: invocation.call_id.clone(),
@@ -908,14 +963,14 @@ mod tests {
         ));
 
         let first = handler
-            .cached_code_mode_definitions()
+            .cached_code_mode_definitions(CodeModeSchemaOptions::default())
             .expect("MCP definitions should be cached");
         assert_eq!(first.len(), 1);
         assert!(first[0].input_schema.is_some());
         assert!(first[0].output_schema.is_some());
 
         let second = handler
-            .cached_code_mode_definitions()
+            .cached_code_mode_definitions(CodeModeSchemaOptions::default())
             .expect("MCP definitions should be cached");
         assert!(std::ptr::eq(first, second));
     }

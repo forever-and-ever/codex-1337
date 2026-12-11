@@ -5,6 +5,8 @@
 
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::ModelOrigin;
+use codex_utils_string::approx_bytes_for_tokens;
+use codex_utils_string::estimate_text_tokens;
 use std::io::Write;
 
 use codex_protocol::models::AudioReference;
@@ -169,7 +171,7 @@ impl ElasticSection {
 }
 
 /// Per-group elastic limits, validated when decoded; not an activation switch.
-/// Entry caps apply to required and optional supporting text; exact actions stay whole.
+/// Entry caps apply to supporting text and synchronous MCP planned-action JSON.
 /// Omitted groups use the synchronous entry caps,
 /// reserving one capped entry as their minimum. Selected exec results and audio use their
 /// dedicated groups only when configured.
@@ -184,6 +186,39 @@ pub struct ElasticBudgetConfig {
 }
 
 impl ElasticBudgetConfig {
+    /// Built-in policy for synchronous reviews without a host override.
+    pub fn synchronous() -> Result<Self, ElasticSectionLimitsError> {
+        use ElasticSection as Section;
+
+        let mut policy = Self::default();
+        for (section, total, entry) in [
+            (Section::TranscriptMessages, 20_000, 5_000),
+            (Section::TranscriptTools, 10_000, 1_000),
+            (Section::RootConversationMessages, 16_000, 1_000),
+            (Section::NodeReplEvidence, 12_000, 6_000),
+        ] {
+            let limits =
+                ElasticSectionLimits::new(total, entry)?.with_max_total_section_tokens(total)?;
+            policy.sections.insert(section, limits);
+        }
+        for (section, minimum, entry) in [
+            (Section::RetainedUserInstructions, 16_000, 900),
+            (Section::TrustedUserAnswers, 8_000, 8_000),
+            (Section::SenderUserMessages, 8_000, 8_000),
+            (Section::PlannedAction, 4_000, 4_000),
+            (Section::PreviousReviews, 8_000, 8_000),
+            (Section::TrustedTools, 2_000, 2_000),
+            (Section::TrustedSkills, 2_000, 2_000),
+            (Section::TranscriptImages, 20_000, 9_000),
+            (Section::PermissionContext, 2_000, 2_000),
+        ] {
+            policy
+                .sections
+                .insert(section, ElasticSectionLimits::new(minimum, entry)?);
+        }
+        Ok(policy)
+    }
+
     /// Includes fallback policies for sections omitted from the configured map.
     pub fn total_minimum_tokens(&self) -> u128 {
         ElasticSection::ALL
@@ -193,11 +228,11 @@ impl ElasticBudgetConfig {
             .sum()
     }
 
-    /// Section reservations use exactly the nominal Guardian input budget.
+    /// The sum of section reservations cannot exceed the nominal Guardian input budget.
     pub fn validate(&self) -> Result<(), crate::SectionError> {
         let total = self.total_minimum_tokens();
-        if total != DEFAULT_MAX_INPUT_TOKENS as u128 {
-            return Err(crate::SectionError::SectionMinimumTotalMismatch { total });
+        if total > DEFAULT_MAX_INPUT_TOKENS as u128 {
+            return Err(crate::SectionError::SectionMinimumTotalExceeded { total });
         }
         Ok(())
     }
@@ -228,10 +263,10 @@ impl ElasticBudgetConfig {
 /// capacity is shared between sections up to each maximum, with both priorities eligible.
 /// Preparation must cap text entries once, including framing and omission markers,
 /// before measuring demand. Entries that fit keep their original representation.
-/// Entry caps cannot exceed the existing text-part delivery allowance.
+/// A logical entry can span multiple bounded text parts at delivery.
 /// Exact actions use protected global space. Opaque native payloads and images stay
 /// whole and use section/global space rather than the text entry cap.
-/// Effective section minimums stay fixed and must sum to DEFAULT_MAX_INPUT_TOKENS.
+/// Section minimums stay fixed and sum to at most DEFAULT_MAX_INPUT_TOKENS.
 /// Admission fails if their demand-capped reservations cannot fit after crediting
 /// complete selected duplicates. Only the headroom between each minimum and
 /// maximum is scaled to the remaining budget.
@@ -246,7 +281,7 @@ pub struct ElasticSectionLimits {
 }
 
 impl ElasticSectionLimits {
-    /// Reject empty quotas, oversized entries and minimums that cannot hold one capped entry.
+    /// A section must reserve room for at least one capped entry, which can span text parts.
     pub fn new(
         min_total_section_tokens: usize,
         max_section_entry_tokens: usize,
@@ -256,9 +291,6 @@ impl ElasticSectionLimits {
         }
         if max_section_entry_tokens > min_total_section_tokens {
             return Err(ElasticSectionLimitsError::EntryExceedsMinimum);
-        }
-        if max_section_entry_tokens > crate::composition::MAX_TEXT_PART_ESTIMATED_TOKENS {
-            return Err(ElasticSectionLimitsError::EntryExceedsDeliveryLimit);
         }
         Ok(Self {
             min_total_section_tokens,
@@ -326,7 +358,6 @@ impl<'de> serde::Deserialize<'de> for ElasticSectionLimits {
 pub enum ElasticSectionLimitsError {
     ZeroTokens,
     EntryExceedsMinimum,
-    EntryExceedsDeliveryLimit,
     MaximumBelowMinimum,
 }
 
@@ -340,11 +371,6 @@ impl std::fmt::Display for ElasticSectionLimitsError {
                 .write_str("min_total_section_tokens must be at least max_section_entry_tokens"),
             Self::MaximumBelowMinimum => formatter
                 .write_str("max_total_section_tokens must be at least min_total_section_tokens"),
-            Self::EntryExceedsDeliveryLimit => write!(
-                formatter,
-                "max_section_entry_tokens must not exceed {}",
-                crate::composition::MAX_TEXT_PART_ESTIMATED_TOKENS
-            ),
         }
     }
 }
@@ -522,12 +548,13 @@ pub(super) fn section_content_tokens(item: &SectionContent) -> usize {
 pub(super) fn content_tokens(item: &ContentItem) -> usize {
     let mut bytes = ByteCount::measure(|counter| serde_json::to_writer(counter, item));
     if let ContentItem::InputText { text } = item {
-        let extra_parts = crate::composition::bounded_text_parts(text)
-            .count()
-            .saturating_sub(1);
-        bytes = bytes.saturating_add(
-            extra_parts.saturating_mul(input_text_framing_bytes().saturating_add(1)),
-        );
+        for (index, part) in crate::composition::bounded_text_parts(text).enumerate() {
+            if index != 0 {
+                bytes = bytes.saturating_add(input_text_framing_bytes().saturating_add(1));
+            }
+            bytes = bytes.saturating_add(visible_text_surcharge(part));
+        }
+        return TruncationPolicy::Bytes(bytes).token_budget();
     }
     adjusted_tokens(bytes, std::slice::from_ref(item))
 }
@@ -563,19 +590,37 @@ pub(super) fn content_framing_tokens(item_count: usize) -> usize {
         .saturating_add(TruncationPolicy::Bytes(item_count - 1).token_budget())
 }
 
+// The serialized estimate already includes the UTF-8 payload and wire framing.
+fn visible_text_surcharge(text: &str) -> usize {
+    let visible_bytes = approx_bytes_for_tokens(estimate_text_tokens(text));
+    if visible_bytes <= text.len() {
+        return 0;
+    }
+    let serialized_payload =
+        ByteCount::measure(|counter| serde_json::to_writer(counter, text)).saturating_sub(2); // Exclude the surrounding JSON quotes.
+    visible_bytes.saturating_sub(serialized_payload)
+}
+
 fn adjusted_tokens(mut bytes: usize, content: &[ContentItem]) -> usize {
     for item in content {
-        if let ContentItem::InputImage { image, .. } = item {
-            if let ImageReference::Inline { image_url } = image {
-                let payload =
-                    ByteCount::measure(|counter| serde_json::to_writer(counter, image_url));
-                if payload == usize::MAX {
-                    return usize::MAX;
-                }
-                bytes = bytes.saturating_sub(payload.saturating_sub(2));
+        match item {
+            ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
+                bytes = bytes.saturating_add(visible_text_surcharge(text));
             }
-            bytes = bytes
-                .saturating_add(TruncationPolicy::Tokens(IMAGE_TOKEN_RESERVATION).byte_budget());
+            ContentItem::InputImage { image, .. } => {
+                if let ImageReference::Inline { image_url } = image {
+                    let payload =
+                        ByteCount::measure(|counter| serde_json::to_writer(counter, image_url));
+                    if payload == usize::MAX {
+                        return usize::MAX;
+                    }
+                    bytes = bytes.saturating_sub(payload.saturating_sub(2));
+                }
+                bytes = bytes.saturating_add(
+                    TruncationPolicy::Tokens(IMAGE_TOKEN_RESERVATION).byte_budget(),
+                );
+            }
+            ContentItem::InputAudio { .. } => {}
         }
     }
     TruncationPolicy::Bytes(bytes).token_budget()

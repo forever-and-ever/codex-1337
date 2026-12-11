@@ -57,8 +57,17 @@ impl<R> Crc32Reader<R> {
         self.check == computed_value
     }
 
+    pub fn inner(&self) -> &R {
+        &self.inner
+    }
+
     pub fn into_inner(self) -> R {
         self.inner
+    }
+
+    pub(crate) fn is_at_limit(&self) -> bool {
+        self.size_limit
+            .is_some_and(|limit| self.bytes_read >= limit)
     }
 }
 

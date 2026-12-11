@@ -509,6 +509,8 @@ impl App {
         for (thread_id, item) in queued_edits {
             self.restore_queued_edit(thread_id, item).await;
         }
+        self.recover_mailbox_user_turns(app_server.backend_id(), app_event_rx)
+            .await;
         let startup_submission = self.chat_widget.take_startup_submission();
         let mut input = self.chat_widget.capture_thread_input_state();
         if let Some(input) = input.as_mut() {
@@ -519,7 +521,7 @@ impl App {
         // prevents their late completions from submitting follow-up operations on the new one.
         let (tx, rx) = mpsc::unbounded_channel();
         self.agents_overview.browser_inventory.pause();
-        self.app_event_tx = AppEventSender::new(tx);
+        self.app_event_tx = AppEventSender::for_app(tx);
         *app_event_rx = rx;
         self.pending_thread_switch_resets = 0;
         // The old timer targets the discarded channel, so a new preview can be scheduled.
@@ -536,6 +538,7 @@ impl App {
         self.agent_navigation.picker_refresh = None;
         self.last_subagent_backfill_attempt = None;
         self.rate_limit_refresh_state.invalidate_recovery();
+        self.forget_backend_completions(app_server.backend_id());
         *app_server = session;
         self.chat_widget
             .update_backend_authority(crate::app_server_session::BackendAuthority::Unreported);

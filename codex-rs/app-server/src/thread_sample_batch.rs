@@ -1,6 +1,7 @@
 //! A batch sample returns a handle before its first paid POST. Readers retrieve
 //! the single captured fork result; they never start inference or execute tools.
 use super::SAMPLE_TIMEOUT;
+use super::SampleDelivery;
 use super::SampleTask;
 use super::collect_response;
 use crate::error_code::internal_error;
@@ -150,6 +151,11 @@ impl SampleHandle {
                 "a sample requires an expectedTurnId and prompt",
             ));
         }
+        if task.params.stream {
+            return Err(invalid_request(
+                "thread/sample/start does not stream; use thread/sample/read for the result",
+            ));
+        }
         let settings = task.parent.thread_settings_snapshot().await;
         if settings.openrouter_transport != OpenRouterTransport::Batch {
             return Err(invalid_request(
@@ -182,7 +188,7 @@ impl SampleHandle {
             )
             .await;
             let result = match admission {
-                Ok(Ok(())) => Box::pin(task.run(deadline, Some(&handle))).await,
+                Ok(Ok(())) => Box::pin(task.run(deadline, SampleDelivery::Durable(&handle))).await,
                 Ok(Err(error)) => Err(invalid_request(error.to_string())),
                 Err(_) => Err(internal_error("sample timed out")),
             };
@@ -275,6 +281,7 @@ impl SampleHandle {
                             }
                             let mut result = collect_response(
                                 futures::stream::iter(events.into_iter().map(Ok)).boxed(),
+                                /*deltas*/ None,
                             )
                             .await?;
                             result.source_turn_id = record.source_turn;

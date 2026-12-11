@@ -302,6 +302,16 @@ impl CapturedSideWork {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, IntoStaticStr)]
 pub(crate) enum AppEvent {
+    ThreadViewEvent {
+        view_id: crate::backend_id::ThreadViewId,
+        event: Box<AppEvent>,
+    },
+    BackendCompletion {
+        backend_id: BackendId,
+        generation: Uuid,
+        event: Box<AppEvent>,
+    },
+    ThreadInterruptFailed(Arc<crate::app::ThreadInterruptFailure>),
     DirectoryChangeAdmitted {
         thread_id: ThreadId,
         cwd: AbsolutePathBuf,
@@ -640,6 +650,7 @@ pub(crate) enum AppEvent {
     OlderThreadHistoryLoaded {
         thread_id: ThreadId,
         cursor: crate::app_server_session::HistoryCursor,
+        owner: crate::app::HistoryPageOwner,
         result: Result<crate::app_server_session::HistoryResponse, String>,
     },
 
@@ -1619,11 +1630,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         enabled: bool,
     },
-    /// Disable Daybreak after explicit account-scoped metadata excludes it for the selected model.
-    DisableUnavailableDaybreak {
-        thread_id: ThreadId,
-        model: String,
-    },
 
     CancelModelRequest {
         request_id: uuid::Uuid,
@@ -1896,7 +1902,7 @@ pub(crate) enum AppEvent {
     },
     /// Async update of Git summary fields for status line rendering.
     StatusLineGitSummaryUpdated {
-        cwd: PathBuf,
+        task: tokio::task::Id,
         summary: crate::chatwidget::StatusLineGitSummary,
     },
     /// Async update of the workspace notification headline for status line rendering.

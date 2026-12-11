@@ -108,6 +108,12 @@ impl Drop for AgentsOverviewState {
 }
 
 impl App {
+    pub(super) fn agents_overview_present(&self) -> bool {
+        self.chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .is_some()
+    }
+
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
         let live = self.browsing_live_threads();
         if live {

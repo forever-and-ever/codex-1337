@@ -743,13 +743,13 @@ async fn rejected_initial_thread_start_reconnects_and_submits_prompt_once() -> R
             );
         }
         let submitted = std::iter::from_fn(|| events.try_recv().ok())
-            .filter_map(|event| match event {
+            .filter_map(|event| match observed_app_event(&event) {
                 AppEvent::SubmitThreadOp {
                     thread_id,
                     op: Op::UserTurn { items, .. },
                 } => {
-                    assert_eq!(Some(thread_id), app.active_thread_id);
-                    Some(items)
+                    assert_eq!(Some(*thread_id), app.active_thread_id);
+                    Some(items.clone())
                 }
                 _ => None,
             })

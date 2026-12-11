@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_reserved_spawn.rs
+assertion_line: 293
 expression: "context_snapshot::format_request_history_snapshot(\"Host preparation preserves custom base instructions and applies the native subagent developer override when starting a child with a different model.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Host preparation preserves custom base instructions and applies the native subagent developer override when starting a child with a different model.
@@ -58,9 +59,9 @@ Settings:
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>

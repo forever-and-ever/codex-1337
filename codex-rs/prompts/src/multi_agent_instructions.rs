@@ -25,6 +25,7 @@ pub enum MultiAgentRoleInstructions {
         base: String,
         omit_update_plan_instructions: bool,
         max_concurrency: usize,
+        config_tools_enabled: bool,
         wait_agent_enabled: bool,
         agent_tools_in_code_mode: bool,
         expose_model_overrides: bool,
@@ -35,8 +36,8 @@ impl MultiAgentRoleInstructions {
     /// Content classification shared by role producers and inherited-history filtering.
     pub const KIND: &str = "multi_agent.role_instructions";
 
-    pub fn concurrency_only(max_concurrency: usize) -> Self {
-        Self::Configured(concurrency_guidance(max_concurrency))
+    pub fn concurrency_only(max_concurrency: usize, config_tools_enabled: bool) -> Self {
+        Self::Configured(concurrency_guidance(max_concurrency, config_tools_enabled))
     }
 }
 
@@ -67,6 +68,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                 base,
                 omit_update_plan_instructions,
                 max_concurrency,
+                config_tools_enabled,
                 wait_agent_enabled,
                 agent_tools_in_code_mode,
                 expose_model_overrides,
@@ -82,7 +84,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                     String::new()
                 };
                 let shared = DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT;
-                let concurrency = concurrency_guidance(*max_concurrency);
+                let concurrency = concurrency_guidance(*max_concurrency, *config_tools_enabled);
                 let exposure = if *agent_tools_in_code_mode {
                     DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT
                 } else {
@@ -106,8 +108,12 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
     }
 }
 
-fn concurrency_guidance(max_concurrency: usize) -> String {
-    format!("{max_concurrency} available concurrency slots, including yours.")
+fn concurrency_guidance(max_concurrency: usize, config_tools_enabled: bool) -> String {
+    let mut text = format!("{max_concurrency} available concurrency slots, including yours.");
+    if config_tools_enabled {
+        text.push_str(" The limit is configurable; consult the match-settings-to-the-task skill if the task needs more slots.");
+    }
+    text
 }
 
 #[cfg(test)]

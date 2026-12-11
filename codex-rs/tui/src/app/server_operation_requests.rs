@@ -35,6 +35,8 @@ use super::removal;
 use super::thread_name;
 use super::ui_requests;
 use super::voice_preferences;
+use crate::app::app_server_requests::PromptResolutionHistory;
+use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::typed_requests::SessionRpc;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol as api;
@@ -91,6 +93,7 @@ pub(in crate::app) enum ServerRequestDelivery {
     Resolved {
         reply: codex_app_server_client::AppServerReplyHandle,
         result: serde_json::Value,
+        history: Option<PromptReplyPublication>,
     },
     Rejected {
         reply: codex_app_server_client::AppServerReplyHandle,
@@ -98,11 +101,21 @@ pub(in crate::app) enum ServerRequestDelivery {
     },
 }
 
+#[derive(Clone, Debug)]
+pub(in crate::app) struct PromptReplyPublication {
+    pub(in crate::app) view: AppEventSender,
+    pub(in crate::app) history: PromptResolutionHistory,
+}
+
 impl ServerRequestDelivery {
-    async fn send(self) -> std::io::Result<()> {
+    async fn send(self) -> std::io::Result<Option<PromptReplyPublication>> {
         match self {
-            Self::Resolved { reply, result } => reply.resolve(result).await,
-            Self::Rejected { reply, error } => reply.reject(error).await,
+            Self::Resolved {
+                reply,
+                result,
+                history,
+            } => reply.resolve(result).await.map(|()| history),
+            Self::Rejected { reply, error } => reply.reject(error).await.map(|()| None),
         }
     }
 }
@@ -115,7 +128,8 @@ pub(in crate::app) enum OperationReceipt {
     StopAndExitCompleted,
     Renamed(String),
     Review {
-        response: api::ReviewStartResponse,
+        thread_id: String,
+        turn_id: String,
         previous_latest: Option<String>,
     },
     TerminalsCleaned,
@@ -131,7 +145,7 @@ pub(in crate::app) enum OperationReceipt {
     RealtimeSpeechAccepted,
     RealtimeDiscarded,
     RealtimeStopped,
-    ServerRequestDelivered,
+    ServerRequestDelivered(Option<PromptReplyPublication>),
     ModelDefaultsSaved(ConfigWriteResponse),
     Removal(removal::RemovalReceipt),
     TrustSaved,
@@ -242,14 +256,14 @@ pub(super) async fn send(
     let request_id = api::RequestId::String(format!("tui-operation-{id}"));
     match operation {
         ServerOperation::Response(delivery) => {
-            delivery
+            let history = delivery
                 .send()
                 .await
                 .map_err(|source| TypedRequestError::Transport {
                     method: "server-request response delivery".into(),
                     source,
                 })?;
-            return Ok(OperationReceipt::ServerRequestDelivered);
+            return Ok(OperationReceipt::ServerRequestDelivered(history));
         }
         ServerOperation::Connection(ConnectionMutation::Trust(operation)) => {
             return operation.send(handle, id).await;
@@ -325,7 +339,7 @@ pub(super) async fn send(
             ThreadMutation::Review(target) => {
                 let previous_latest = store.lock().await.latest_turn_id.clone();
                 let response = handle
-                    .request_typed(ClientRequest::ReviewStart {
+                    .request_typed::<api::ReviewStartResponse>(ClientRequest::ReviewStart {
                         request_id,
                         params: api::ReviewStartParams {
                             thread_id: thread,
@@ -335,7 +349,8 @@ pub(super) async fn send(
                     })
                     .await?;
                 Ok(OperationReceipt::Review {
-                    response,
+                    thread_id: response.review_thread_id,
+                    turn_id: response.turn.id,
                     previous_latest,
                 })
             }
@@ -481,20 +496,21 @@ impl App {
                 self.cancel_thread_name_suggestions(thread_id);
             }
             OperationReceipt::Review {
-                response,
+                thread_id: review_thread_id,
+                turn_id,
                 previous_latest,
             } => {
-                let review_thread_id = ThreadId::from_string(&response.review_thread_id)
+                let review_thread_id = ThreadId::from_string(&review_thread_id)
                     .wrap_err("review/start returned invalid review thread id")?;
                 let store = Arc::clone(&self.ensure_thread_channel(review_thread_id).store);
                 let mut store = store.lock().await;
                 // A completed turn can precede its acknowledgement.
                 if store.latest_turn_id == previous_latest {
-                    store.set_active_turn_id(response.turn.id.clone());
-                } else if store.latest_turn_id.as_deref() != Some(response.turn.id.as_str()) {
+                    store.set_active_turn_id(turn_id.clone());
+                } else if store.latest_turn_id.as_deref() != Some(turn_id.as_str()) {
                     return Ok(());
                 }
-                let completed = store.latest_turn_id.as_deref() == Some(response.turn.id.as_str())
+                let completed = store.latest_turn_id.as_deref() == Some(turn_id.as_str())
                     && store.active_turn_id().is_none();
                 drop(store);
                 if !completed && self.chat_widget.thread_id() == Some(thread_id) {
@@ -503,9 +519,11 @@ impl App {
             }
             OperationReceipt::Skills(response) => {
                 if let ServerOperation::Catalog(CatalogRequest::Skills { cwd, .. }) = operation
+                    && self.chat_widget.thread_id() == Some(thread_id)
                     && self.chat_widget.session_cwd() == cwd
                 {
                     self.handle_skills_list_result(Ok(response), "failed to refresh skills");
+                    self.skill_load_warnings.startup_complete = true;
                 }
             }
             OperationReceipt::SettingsUpdated => {
@@ -530,7 +548,12 @@ impl App {
             OperationReceipt::VoicePreference(_) => {
                 unreachable!("voice preferences have connection origin")
             }
-            OperationReceipt::ServerRequestDelivered
+            OperationReceipt::ServerRequestDelivered(Some(publication)) => {
+                publication
+                    .view
+                    .send(AppEvent::InsertHistoryCell(publication.history.into_cell()));
+            }
+            OperationReceipt::ServerRequestDelivered(None)
             | OperationReceipt::UiRequestApplied
             | OperationReceipt::Removal(_)
             | OperationReceipt::RealtimeStarted

@@ -17,8 +17,8 @@ mod host_roots;
 mod host_service;
 mod host_snapshot;
 mod invocation;
-mod native_imagegen;
 mod loader;
+mod native_imagegen;
 mod preparation;
 pub mod provider;
 mod render;
@@ -60,6 +60,12 @@ pub use telemetry::record_plugin_turn_usage;
 pub use tool_gate_trust::TrustedToolGateSkill;
 pub use tool_gate_trust::retain_trusted_tool_gate_skills;
 pub use tool_gate_trust::trusted_tool_gate_skill;
+
+/// Allows the step's host catalog to abbreviate exactly reconstructible file paths.
+pub struct CompressSkillPaths;
+
+/// This step exposes both tools used by the bundled settings skill.
+pub struct ShowSettingsSkill;
 
 /// Selected environments whose discovery can use a turn-scoped filesystem grant.
 pub struct TurnSkillFilesystemGrants {

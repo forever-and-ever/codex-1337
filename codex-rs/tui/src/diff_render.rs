@@ -429,61 +429,27 @@ fn render_change(
 ) {
     let style_context = current_diff_render_style_context();
     match change {
-        FileChange::Add { content } => {
-            // Pre-highlight the entire file content as a whole.
-            let syntax_lines = lang.and_then(|l| highlight_code_to_styled_spans(content, l));
-            let line_number_width = line_number_width(content.lines().count());
+        FileChange::Add { content } | FileChange::Delete { content } => {
+            let kind = if matches!(change, FileChange::Add { .. }) {
+                DiffLineType::Insert
+            } else {
+                DiffLineType::Delete
+            };
+            let line_count = content.lines().count();
+            let syntax_lines =
+                lang.and_then(|language| highlight_code_to_styled_spans(content, language));
+            let line_number_width = line_number_width(line_count);
             for (i, raw) in content.lines().enumerate() {
-                let syn = syntax_lines.as_ref().and_then(|sl| sl.get(i));
-                if let Some(spans) = syn {
-                    out.extend(render_wrapped_diff_line(
-                        i + 1,
-                        DiffLineType::Insert,
-                        raw,
-                        width,
-                        line_number_width,
-                        Some(spans),
-                        style_context,
-                    ));
-                } else {
-                    out.extend(render_wrapped_diff_line(
-                        i + 1,
-                        DiffLineType::Insert,
-                        raw,
-                        width,
-                        line_number_width,
-                        /*syntax_spans*/ None,
-                        style_context,
-                    ));
-                }
-            }
-        }
-        FileChange::Delete { content } => {
-            let syntax_lines = lang.and_then(|l| highlight_code_to_styled_spans(content, l));
-            let line_number_width = line_number_width(content.lines().count());
-            for (i, raw) in content.lines().enumerate() {
-                let syn = syntax_lines.as_ref().and_then(|sl| sl.get(i));
-                if let Some(spans) = syn {
-                    out.extend(render_wrapped_diff_line(
-                        i + 1,
-                        DiffLineType::Delete,
-                        raw,
-                        width,
-                        line_number_width,
-                        Some(spans),
-                        style_context,
-                    ));
-                } else {
-                    out.extend(render_wrapped_diff_line(
-                        i + 1,
-                        DiffLineType::Delete,
-                        raw,
-                        width,
-                        line_number_width,
-                        /*syntax_spans*/ None,
-                        style_context,
-                    ));
-                }
+                let syn = syntax_lines.as_ref().and_then(|lines| lines.get(i));
+                out.extend(render_wrapped_diff_line(
+                    i + 1,
+                    kind,
+                    raw,
+                    width,
+                    line_number_width,
+                    syn.map(Vec::as_slice),
+                    style_context,
+                ));
             }
         }
         FileChange::Update { unified_diff, .. } => {
@@ -558,8 +524,11 @@ fn render_change(
                                 | diffy::Line::Context(text) => *text,
                             })
                             .collect();
-                        let syntax_lines = highlight_code_to_styled_spans(&hunk_text, language)?;
-                        (syntax_lines.len() == h.lines().len()).then_some(syntax_lines)
+                        // A missing newline can join two diff lines and misalign their styles.
+                        if hunk_text.lines().count() != h.lines().len() {
+                            return None;
+                        }
+                        highlight_code_to_styled_spans(&hunk_text, language)
                     });
 
                     let mut old_ln = h.old_range().start();
@@ -1172,6 +1141,7 @@ fn style_gutter_dim() -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::highlight::highlight_code_to_styled_spans;
     use insta::assert_debug_snapshot;
     use insta::assert_snapshot;
     use pretty_assertions::assert_eq;

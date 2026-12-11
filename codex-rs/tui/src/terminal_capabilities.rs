@@ -168,13 +168,37 @@ impl ClipboardCapabilities {
                 }
             } else if tmux {
                 ClipboardCopyMode::ClientBuffer
-            } else if ssh || std::env::var("HERDR_ENV").is_ok_and(|value| value == "1") {
+            } else if ssh
+                || std::env::var("HERDR_ENV").is_ok_and(|value| value == "1")
+                || std::env::var_os("HC_TERMINAL_ID").is_some_and(|value| !value.is_empty())
+            {
+                // An hc viewer can attach after local startup, so forward copies from the start.
                 ClipboardCopyMode::Osc52
             } else {
                 ClipboardCopyMode::for_terminal(terminal.name)
             },
             forwarded_x11: ssh && std::env::var("DISPLAY").is_ok_and(|display| !display.is_empty()),
         }
+    }
+}
+
+/// Prefer Alt+V if Windows-hosted VS Code might consume Ctrl+Alt+V as AltGr.
+pub(crate) fn image_paste_shortcut() -> crate::key_hint::KeyBinding {
+    image_paste_shortcut_for(is_wsl_session().then(keyboard_modes::detect_vscode_terminal))
+}
+
+fn image_paste_shortcut_for(
+    wsl_host: Option<keyboard_modes::VscodeDetection>,
+) -> crate::key_hint::KeyBinding {
+    use crate::key_hint;
+    use crossterm::event::KeyCode;
+    use keyboard_modes::VscodeDetection;
+
+    let key = KeyCode::Char('v');
+    match wsl_host {
+        None => key_hint::ctrl(key),
+        Some(VscodeDetection::Other) => key_hint::ctrl_alt(key),
+        Some(VscodeDetection::VsCode | VscodeDetection::Unknown) => key_hint::alt(key),
     }
 }
 

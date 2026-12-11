@@ -89,6 +89,7 @@ impl ChatWidget {
         self.account = crate::app_server_session::BootstrapAccount::AwaitingResume;
         self.active_account_label = None;
         self.rate_limit_snapshots_by_limit_id.clear();
+        self.provider_turn_rate_limits.clear();
         let catalog = Arc::make_mut(&mut self.model_catalog);
         catalog.clear_models();
         catalog.select_provider(choice.provider.id.clone());

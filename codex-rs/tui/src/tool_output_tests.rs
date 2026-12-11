@@ -178,3 +178,37 @@ fn command_preview_matches_streamed_and_completed_output() {
             .join("\n"),
     ));
 }
+
+#[test]
+fn command_preview_links_every_fragment_of_a_bare_url() {
+    let url = "https://example.test/reports/alpha-bravo-charlie-delta-echo-foxtrot";
+    let rows =
+        tool_output_hyperlink_preview([Line::from(url)], /*width*/ 40, /*total_lines*/ 1);
+    let mut fragments = Vec::new();
+    for row in rows {
+        for link in row.hyperlinks {
+            assert_eq!(link.terminal_destination().as_deref(), Some(url));
+            fragments.push(
+                row.line
+                    .to_string()
+                    .chars()
+                    .skip(link.columns.start)
+                    .take(link.columns.len())
+                    .collect::<String>(),
+            );
+        }
+    }
+    assert!(fragments.len() > 1);
+    assert_eq!(fragments.concat(), url);
+}
+
+#[test]
+fn bounded_preview_does_not_invent_a_destination_for_a_partial_url() {
+    let text = format!("https://example.test/{}", "a".repeat(200));
+    let rows = tool_output_hyperlink_preview(
+        [Line::from(text)],
+        /*width*/ 40,
+        /*total_lines*/ 1,
+    );
+    assert!(rows.iter().all(|row| row.hyperlinks.is_empty()));
+}

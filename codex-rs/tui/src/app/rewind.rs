@@ -1036,7 +1036,7 @@ impl App {
         let cells = crate::thread_transcript::branch_turns_to_transcript_cells(
             thread_id,
             self.chat_widget.config_ref().cwd.as_path(),
-            data,
+            data.into_iter().map(|entry| entry.turn).collect(),
             if self.config.show_raw_agent_reasoning {
                 crate::thread_transcript::RawReasoningVisibility::Visible
             } else {
@@ -1096,7 +1096,7 @@ fn picker_cells(
 fn final_responses(page: &ThreadTurnsListResponse) -> Vec<String> {
     page.data
         .iter()
-        .filter_map(crate::transcript_view::dialogue::final_response)
+        .filter_map(|entry| crate::transcript_view::dialogue::final_response(&entry.turn))
         .map(str::to_owned)
         .collect()
 }

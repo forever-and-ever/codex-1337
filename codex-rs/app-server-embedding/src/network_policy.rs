@@ -1,6 +1,7 @@
 //! Network policy that an embedder shares with the app-server it starts in-process.
 
 use codex_config::ApplicationRequirementsToml;
+use codex_config::CloudRequirementsTomlBundle;
 use codex_config::NetworkDomainPermissionToml;
 use codex_core::config::Config;
 use codex_http_client::DestinationPolicy;
@@ -18,22 +19,32 @@ impl EmbeddedNetworkPolicy {
     /// Loads the local rules for cloud bootstrap; all other traffic starts unavailable.
     pub async fn load(overrides: &codex_config::LoaderOverrides) -> Self {
         let policy = Self::default();
-        let local = async {
-            codex_config::loader::load_local_application_requirements(
-                codex_exec_server::LOCAL_FS.as_ref(),
-                overrides,
-            )
-            .await?
-            .compose(codex_config::CloudRequirementsTomlBundle::default())
-        }
-        .await;
-        if let Ok(application) = local {
-            policy.local.publish(
-                policy.local.policy().revision(),
-                destination_policy(application.as_ref()),
-            );
-        }
+        let _ = policy.refresh_local(overrides).await;
         policy
+    }
+
+    /// Updates bootstrap clients with the current local administrator network rules.
+    pub async fn refresh_local(
+        &self,
+        overrides: &codex_config::LoaderOverrides,
+    ) -> std::io::Result<()> {
+        let revision = self.local.policy().revision();
+        let application = codex_config::loader::load_local_application_requirements(
+            codex_exec_server::LOCAL_FS.as_ref(),
+            overrides,
+        )
+        .await
+        .and_then(|sources| sources.compose(CloudRequirementsTomlBundle::default()))
+        .inspect_err(|_| self.local.unavailable(revision))?;
+        if !self
+            .local
+            .publish(revision, destination_policy(application.as_ref()))
+        {
+            return Err(std::io::Error::other(
+                codex_http_client::NetworkPolicyDenied::Revoked,
+            ));
+        }
+        Ok(())
     }
 
     /// Attaches the live application policy before an environment can start connecting.

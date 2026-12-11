@@ -400,11 +400,12 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
         .and_then(|line| line.strip_prefix("- `"))
         .and_then(|line| line.split_once("` = ").map(|(alias, _)| alias))
         .expect("skill catalog should alias the advertised discovery root");
-    let advertised_path = format!("({discovery_root_alias}/linked-demo/SKILL.md)");
+    let advertised_skill = format!("- linked-demo [{discovery_root_alias}]: Linked demo skill");
     assert!(
         developer_texts
             .iter()
-            .any(|text| text.contains(&advertised_path)),
+            .flat_map(|text| text.lines())
+            .any(|line| line == advertised_skill),
         "expected symlink discovery path in the skill catalog, got {developer_texts:?}"
     );
 

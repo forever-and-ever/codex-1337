@@ -43,6 +43,12 @@ impl From<&Config> for LocalSettings {
 }
 
 impl LocalSettings {
+    pub(crate) fn conversation_width(&self, available_width: u16) -> u16 {
+        self.tui
+            .max_conversation_width
+            .map_or(available_width, |max_width| available_width.min(max_width))
+    }
+
     pub(crate) fn workspace_enabled(&self, config: &Config) -> bool {
         self.transcript_mode.is_owned()
             && config
@@ -64,7 +70,6 @@ impl LocalSettings {
             tui: Tui {
                 ssh_backends: Vec::new(),
                 default_hosts: Default::default(),
-                default_cloud_environments: Default::default(),
                 notification_settings: config.tui_notifications.clone(),
                 animations: config.animations,
                 screen_reader_detection_done: None,
@@ -79,12 +84,20 @@ impl LocalSettings {
                 raw_output_mode: config.tui_raw_output_mode,
                 fullscreen_transcript: config.tui_fullscreen_transcript,
                 sidebar_width_percent: config.tui_sidebar_width_percent,
+                max_conversation_width: config
+                    .config_layer_stack
+                    .effective_config()
+                    .get("tui")
+                    .and_then(|tui| tui.get("max_conversation_width"))
+                    .and_then(toml::Value::as_integer)
+                    .and_then(|width| u16::try_from(width).ok()),
                 mouse_scroll_speed: config.tui_mouse_scroll_speed,
                 copy_on_select: config.tui_copy_on_select,
                 copy_on_select_clear_selection: config.tui_copy_on_select_clear_selection,
                 right_click_paste: config.tui_right_click_paste,
                 alternate_screen: config.tui_alternate_screen,
                 status_line: config.tui_status_line.clone(),
+                status_line_provider: None,
                 status_line_use_colors: config.tui_status_line_use_colors,
                 terminal_title: config.tui_terminal_title.clone(),
                 theme: config.tui_theme.clone(),

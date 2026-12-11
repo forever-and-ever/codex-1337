@@ -2400,7 +2400,7 @@ async fn browser_resume_confirms_explicit_preset_on_the_selected_thread_only() -
             Vec::new(),
             None,
             Some(crate::resume_permissions::DeferredResumePreset {
-                preset: crate::ResumeApprovalPreset {
+                preset: crate::InitialApprovalPreset {
                     config: codex_utils_cli::CliConfigOverrides {
                         raw_overrides: vec![
                             "approval_policy='on-request'".into(),

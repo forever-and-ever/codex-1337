@@ -3,6 +3,7 @@ use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
+use codex_history::RetainedContextEntry;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
@@ -315,15 +316,14 @@ async fn freeform_async_message_follows_tool_mode(mode: ToolMode, direct_only: b
         .build_with_auto_env(&server)
         .await?;
     // Attempt the direct send even when it is absent from the model's tool list.
-    let args = r#"{"message":"direct"}"#;
+    let args = r#"{"message":"  direct  "}"#;
     let mut calls = vec![
         ev_function_call_with_namespace("direct", "functions", TOOL, args),
         // Other tools remain callable directly even when CodeModeOnly hides them.
         ev_function_call_with_namespace("other", "functions", "test_sync_tool", "{}"),
     ];
     if mode != ToolMode::Direct {
-        let js =
-            "text(await tools.send_message_to_user_async?.({message: 'nested'}) ?? 'unavailable')";
+        let js = "text(await tools.send_message_to_user_async?.({message: '  nested  '}) ?? 'unavailable')";
         calls.push(ev_custom_tool_call("nested", "exec", js));
     }
     calls.push(ev_completed("resp-1"));
@@ -397,15 +397,37 @@ async fn freeform_async_message_follows_tool_mode(mode: ToolMode, direct_only: b
         .collect::<Vec<_>>();
     actual_messages.sort_unstable();
     assert_eq!(actual_messages, expected_messages);
+
+    let history = test.codex.conversation_history_snapshot().await;
+    let mut retained_messages = history
+        .retained_context()
+        .expect("retained context")
+        .ordered_entries()
+        .filter_map(|(_, entry)| match entry {
+            RetainedContextEntry::AssistantMessage(message) => Some(message.text.as_str()),
+            RetainedContextEntry::UserMessage(_) | RetainedContextEntry::VerifiedAnswer(_) => None,
+        })
+        .collect::<Vec<_>>();
+    retained_messages.sort_unstable();
+    assert_eq!(retained_messages, expected_messages);
     Ok(())
 }
 
-#[test_case(Some("send_message_to_user_async"), &[]; "catalog_opt_in")]
-#[test_case(None, &[Feature::SendMessageToUserAsync]; "feature_opt_in")]
+const FREEFORM_PARAMETERS: &str = r#"{
+    "type": "object",
+    "properties": {"message": {"type": "string", "description": "Update text."}},
+    "required": ["message"],
+    "additionalProperties": false
+}"#;
+
+#[test_case(Some("send_message_to_user_async"), &[], None; "catalog_opt_in")]
+#[test_case(None, &[Feature::SendMessageToUserAsync], Some(("Updates only.", FREEFORM_PARAMETERS)); "feature_opt_in_with_overrides")]
+#[test_case(Some("send_message_to_user_async"), &[], Some(("", "invalid JSON")); "empty_description_and_invalid_parameters")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn freeform_async_message_emits_an_item_without_ending_the_turn(
     catalog_tool: Option<&'static str>,
     enabled_features: &'static [Feature],
+    overrides: Option<(&'static str, &'static str)>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -456,6 +478,12 @@ async fn freeform_async_message_emits_an_item_without_ending_the_turn(
                 .as_mut()
                 .expect("model instruction metadata")
                 .tools = Some(ToolMessages {
+                send_message_to_user_async: overrides.map(|(description, parameters)| {
+                    ToolMessage {
+                        description: Some(description.into()),
+                        parameters: Some(parameters.into()),
+                    }
+                }),
                 send_user_message_async: Some(ToolMessage {
                     description: Some("Questions only.".into()),
                     ..Default::default()
@@ -521,13 +549,30 @@ async fn freeform_async_message_emits_an_item_without_ending_the_turn(
         .iter()
         .find(|tool| tool["name"] == "send_message_to_user_async")
         .expect("freeform tool is directly available");
-    assert_eq!(freeform_tool["parameters"]["required"], json!(["message"]));
-    assert!(
-        freeform_tool["description"]
-            .as_str()
-            .expect("description")
-            .contains("report a critical blocker")
-    );
+    if let Some((description, _)) = overrides {
+        assert_eq!(freeform_tool["description"], description);
+    } else {
+        assert!(
+            freeform_tool["description"]
+                .as_str()
+                .expect("description")
+                .contains("report a critical blocker")
+        );
+    }
+    let expected_parameters = if matches!(overrides, Some((_, FREEFORM_PARAMETERS))) {
+        serde_json::from_str(FREEFORM_PARAMETERS)?
+    } else {
+        json!({
+            "type": "object",
+            "properties": {"message": {
+                "type": "string",
+                "description": "The concise question or update to send to the user."
+            }},
+            "required": ["message"],
+            "additionalProperties": false
+        })
+    };
+    assert_eq!(freeform_tool["parameters"], expected_parameters);
     let question_tool = tools
         .iter()
         .find(|tool| tool["name"] == "request_user_input")

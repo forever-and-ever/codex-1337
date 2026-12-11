@@ -31,6 +31,8 @@ use crate::outgoing_message::ThreadScopedOutgoingMessageSender;
 use crate::thread_state::ThreadListenerCommand;
 use crate::thread_state::ThreadStateManager;
 
+mod audio_transcripts;
+
 pub(crate) struct ThreadExtensionDependencies {
     pub(crate) sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     pub(crate) event_sink: Arc<dyn ExtensionEventSink>,
@@ -83,7 +85,10 @@ pub(crate) fn thread_extensions(
     if let Some(alarms) = alarms {
         crate::alarms::install(&mut builder, alarms);
     }
+    builder.context_only_input_source("automation_run");
     builder.thread_lifecycle_contributor(Arc::new(thread_state_manager));
+    // A thread can override the server's feature defaults in either direction.
+    builder.thread_lifecycle_contributor(Arc::new(audio_transcripts::LocalAudioTranscripts));
     if config
         .features
         .enabled(codex_features::Feature::MultiEnvCopyFile)
@@ -108,6 +113,9 @@ pub(crate) fn thread_extensions(
             goal_service,
             |config: &Config| GoalExtensionConfig {
                 enabled: config.features.enabled(codex_features::Feature::Goals),
+                deferred: config
+                    .features
+                    .enabled(codex_features::Feature::DeferGoalTools),
                 max_goal_token_budget: config.max_goal_token_budget,
                 update_plan_enabled: config.update_plan_enabled,
             },

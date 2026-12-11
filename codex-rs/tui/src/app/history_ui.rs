@@ -10,6 +10,14 @@ use super::*;
 const DESKTOP_THREAD_OPENED_MESSAGE: &str = "Opened this session in the Desktop app.";
 
 impl App {
+    pub(super) fn open_warnings(&mut self) {
+        self.chat_widget.open_warnings(&self.transcript_cells);
+    }
+
+    pub(super) fn retain_native_history(&mut self) {
+        self.native_history.retain(&self.transcript_cells);
+    }
+
     pub(super) fn insert_history_cell(&mut self, tui: &mut tui::Tui, cell: Box<dyn HistoryCell>) {
         self.insert_retained_history_cell(tui, cell.into());
     }
@@ -189,7 +197,7 @@ impl App {
             tui.frame_requester().schedule_frame();
             return;
         }
-        let width = tui.terminal.last_known_screen_size.width.max(1);
+        let width = self.native_history_wrap_width(tui.terminal.last_known_screen_size.width);
         if self.initial_history_replay_buffer.is_some() {
             self.insert_history_cell_lines_with_initial_replay_buffer(tui, cell.as_ref(), width);
         } else {

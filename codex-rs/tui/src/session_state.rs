@@ -132,9 +132,14 @@ pub(crate) struct EnvironmentCwd {
     pub(crate) path: String,
     pub(crate) environment_id: String,
     pub(crate) cwd_is_only_root: bool,
+    sole_environment: bool,
 }
 
 impl EnvironmentCwd {
+    pub(crate) fn is_sole_environment(&self) -> bool {
+        self.sole_environment
+    }
+
     pub(crate) fn is_server_local(&self) -> bool {
         self.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
     }
@@ -147,6 +152,7 @@ pub(crate) fn primary_environment_cwd(
         path: primary.cwd.render_for_ui(),
         cwd_is_only_root: primary.runtime_workspace_roots == std::slice::from_ref(&primary.cwd),
         environment_id: primary.environment_id.clone(),
+        sole_environment: environments.len() == 1,
     })
 }
 

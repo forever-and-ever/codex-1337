@@ -92,6 +92,7 @@ async fn slash_rename_generates_editable_title_through_embedded_app_server()
         .turns
         .push(Turn {
             id: "existing-turn".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             items: vec![ThreadItem::untimed(title_user_message(
                 "user-message",
@@ -132,7 +133,9 @@ async fn slash_rename_generates_editable_title_through_embedded_app_server()
         loop {
             tokio::select! {
                 Some(event) = event_rx.recv() => {
-                    let finished = matches!(event, AppEvent::ThreadNameSuggestionFinished { .. });
+                    let finished = matches!(&event,
+                        AppEvent::BackendCompletion { event, .. }
+                            if matches!(event.as_ref(), AppEvent::ThreadNameSuggestionFinished { .. }));
                     app.handle_event(&mut tui, &mut app_server, event).await?;
                     if finished {
                         break;

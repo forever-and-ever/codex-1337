@@ -45,7 +45,17 @@ async fn retained_tool_output_survives_compaction_and_resume() -> Result<()> {
             .with_config(configure)
             .build_with_auto_env(&server)
             .await?;
-        let details = "Investigate the failing tests carefully. ".repeat(7_000);
+        const DETAIL: &str = "Investigate the failing tests carefully. ";
+        const SAMPLE_REPEATS: usize = 256;
+        let sample_tokens =
+            codex_utils_string::estimate_text_tokens(&DETAIL.repeat(SAMPLE_REPEATS));
+        let details = DETAIL.repeat(80_000 * SAMPLE_REPEATS / sample_tokens);
+        let details_tokens = codex_utils_string::estimate_text_tokens(&details);
+        // Cross the 64 Ki-token retention budget without hitting ingestion truncation.
+        assert!(
+            (66_000..95_000).contains(&details_tokens),
+            "task details must isolate compaction retention; estimated {details_tokens} tokens"
+        );
         let latest_instruction = "Report your findings without changing files.";
         for (name, output) in [
             (

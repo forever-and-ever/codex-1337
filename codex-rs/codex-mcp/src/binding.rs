@@ -409,11 +409,7 @@ impl PreparedMcpCall {
         self.config
             .mcp_server_catalog
             .server(self.server_key())
-            .is_some_and(|registration| {
-                registration
-                    .source()
-                    .is_host_owned_apps(self.server_name(), registration.config())
-            })
+            .is_some_and(crate::catalog::ResolvedMcpServer::is_host_owned_apps)
     }
 
     pub fn server_origin(&self) -> Option<&str> {
@@ -602,10 +598,20 @@ impl PreparedMcpCall {
                                         anyhow::bail!("extension MCP lease revoked");
                                     }
                                     let meta = policy_meta(capabilities)?;
-                                    admit()?;
                                     Ok(meta)
                                 },
                                 remaining_timeout,
+                                || {
+                                    self.check_tool_list_revision(tool_list_revision)?;
+                                    if self
+                                        .lease_guard
+                                        .as_ref()
+                                        .is_some_and(|guard| !guard.is_valid(self.server_key()))
+                                    {
+                                        anyhow::bail!("extension MCP lease revoked");
+                                    }
+                                    admit()
+                                },
                             )
                             .await
                             .with_context(|| {

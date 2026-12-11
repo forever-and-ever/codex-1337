@@ -74,7 +74,6 @@ use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::PluginMetricsSidecar;
 use codex_core_plugins::strip_output_env;
 use codex_exec_server::ExecStartOptions;
-use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
@@ -339,11 +338,7 @@ async fn finish_deferred_network_approval_after_process_exit(
     if let Some(approval) = &deferred {
         let network_cancelled = approval.cancellation_token();
         // Finishing below unregisters the call before we report the outcome.
-        tokio::select! {
-            biased;
-            _ = approval.remote_decisions_drained() => {}
-            _ = wait_for_late_network_denial(&network_cancelled) => {}
-        }
+        let _ = wait_for_late_network_denial(&network_cancelled).await;
     }
     finish_network_approval(deferred)
 }
@@ -555,8 +550,8 @@ impl UnifiedExecProcessManager {
         let mut stop_if_cancelled = || {
             if resumable
                 && !stopped
-                && context.cancellation_token.is_cancelled()
-                && !process.exit_reported()
+                && (self.lifetimes.is_closing()
+                    || (context.cancellation_token.is_cancelled() && !process.exit_reported()))
             {
                 stopped = true;
                 process.abandon_start();
@@ -650,8 +645,12 @@ impl UnifiedExecProcessManager {
             metrics_sidecar,
             collection_finished: process.output_handles().collection_finished.clone(),
         };
-        let mut store = if !stop_if_cancelled() && process_stored {
-            Some(self.process_store.lock().await)
+        let mut store = if process_stored {
+            tokio::select! {
+                biased;
+                true = stop_on_cancel(), if resumable => None,
+                store = self.process_store.lock() => Some(store),
+            }
         } else {
             None
         };
@@ -688,6 +687,14 @@ impl UnifiedExecProcessManager {
             if stopped {
                 return Err(UnifiedExecError::Cancelled);
             }
+            if resumable && context.cancellation_token.is_cancelled() && process.exit_reported() {
+                // Only replay remains. Release the shared proxy after the normal
+                // denial grace period, even if remote output is still open.
+                let _ =
+                    finish_deferred_network_approval_after_process_exit(deferred_network_approval)
+                        .await;
+                return Err(UnifiedExecError::Cancelled);
+            }
         }
 
         // For the initial exec_command call, we both stream output to events
@@ -704,7 +711,7 @@ impl UnifiedExecProcessManager {
             process.output_handles(),
             (!attribution_interrupted).then(|| elicitations.tool_results.subscribe()),
             deadline,
-            completion.is_none().then_some(&context.cancellation_token),
+            (resumable && process_stored).then_some(&context.cancellation_token),
         );
         let collected_output = if let Some(completion) = completion.as_mut() {
             // Pausing delivery does not suspend the one-shot's own execution deadline.
@@ -727,7 +734,11 @@ impl UnifiedExecProcessManager {
                 None => collect.await,
             }
         } else {
-            collect.await
+            let output = collect.await;
+            if process_stored && context.cancellation_token.is_cancelled() {
+                return Err(UnifiedExecError::Cancelled);
+            }
+            output
         };
         let wall_time = Instant::now().saturating_duration_since(start);
 
@@ -863,9 +874,11 @@ impl UnifiedExecProcessManager {
             }
             let exit_code = process.exit_code();
             let exit = exit_code.unwrap_or(-1);
-            initial_exec_command_guard
-                .finish_plugin_metrics(context, exit)
-                .await;
+            tokio::select! {
+                biased;
+                _ = context.cancellation_token.cancelled(), if resumable => {}
+                () = initial_exec_command_guard.finish_plugin_metrics(context, exit) => {}
+            }
             emit_exec_end_for_unified_exec(
                 process.sandbox_type(),
                 Arc::clone(&context.session),
@@ -1093,23 +1106,14 @@ impl UnifiedExecProcessManager {
                 } else {
                     return Err(UnifiedExecError::StdinClosed);
                 }
-            } else {
-                match process.write(request.input.as_bytes()).await {
-                    Ok(()) => {
-                        // Give the remote process a brief window to react so that we are
-                        // more likely to capture its output in the poll below.
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                    Err(err) => {
-                        if !process.has_exited() {
-                            if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
-                                process.terminate();
-                                self.release_process(process_id, Some(locked_process)).await;
-                            }
-                            return Err(err);
-                        }
-                    }
+            } else if let Err(err) = process.write(request.input.as_bytes()).await
+                && !process.has_exited()
+            {
+                if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
+                    process.terminate();
+                    self.release_process(process_id, Some(locked_process)).await;
                 }
+                return Err(err);
             }
         }
 
@@ -1182,6 +1186,7 @@ impl UnifiedExecProcessManager {
             }
             ProcessStatus::Unknown => {
                 if process.has_exited() {
+                    process.wait_for_graceful_termination().await;
                     (None, process.exit_code())
                 } else {
                     return Err(UnifiedExecError::UnknownProcessId { process_id });
@@ -1380,11 +1385,9 @@ impl UnifiedExecProcessManager {
         );
         let owner = Arc::clone(&manager.lifetimes);
         let owned_process = Arc::clone(&process);
-        let startup = stopped.then(|| manager.startup_publications.token());
         manager.lifetimes.spawn_finalizer(
             process,
             async move {
-                let _startup = startup;
                 if let Some(begin) = pending_begin {
                     begin.await;
                 }
@@ -1414,17 +1417,11 @@ impl UnifiedExecProcessManager {
         process_id: i32,
         tool_ctx: &ToolCtx,
         mut request: ExecRequest,
-        network: Option<&NetworkProxy>,
         exec_server_env_config: Option<ExecServerEnvConfig>,
         shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
         windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
         prepared: &PreparedExecCommand,
     ) -> Result<Arc<UnifiedExecProcess>, ToolError> {
-        let network_policy_decider = request
-            .exec_server_network_proxy
-            .as_ref()
-            .filter(|launch| launch.policy_decision_timeout_ms.is_some())
-            .and_then(|launch| network?.remote_policy_decider(launch.proxy.allow_local_binding));
         request.exec_server_env_config = exec_server_env_config;
         request.exec_server_shell_snapshot = shell_snapshot;
         self.open_session_with_prepared_exec_env(
@@ -1433,7 +1430,7 @@ impl UnifiedExecProcessManager {
             Some(tool_ctx),
             windows_sandbox_proxy_settings_mode,
             ExecStartOptions {
-                network_policy_decider,
+                network_policy_decider: None,
                 cancel_before_start: prepared
                     .completion_timeout
                     .is_none()
@@ -1777,7 +1774,7 @@ impl UnifiedExecProcessManager {
             .map(|(process_id, _, _)| process_id)
     }
 
-    pub(crate) async fn terminate_all_processes(&self) {
+    pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
             let entries: Vec<ProcessEntry> = processes
@@ -1789,11 +1786,15 @@ impl UnifiedExecProcessManager {
             entries
         };
 
-        for entry in entries {
+        let stop_entries = futures::future::join_all(entries.into_iter().map(|entry| async move {
             unregister_network_approval_for_entry(&entry);
-            entry.process.terminate();
-        }
-        self.lifetimes.terminate_current().await;
+            if graceful {
+                entry.process.terminate_gracefully().await;
+            } else {
+                entry.process.terminate();
+            }
+        }));
+        tokio::join!(self.lifetimes.terminate_current(graceful), stop_entries);
     }
 
     pub(crate) async fn resolve_terminal(

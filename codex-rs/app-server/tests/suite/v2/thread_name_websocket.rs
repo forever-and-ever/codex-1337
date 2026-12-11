@@ -1,4 +1,3 @@
-use codex_app_server_protocol::ThreadStartResponse;
 use super::connection_handling_websocket::DEFAULT_READ_TIMEOUT;
 use super::connection_handling_websocket::WsClient;
 use super::connection_handling_websocket::assert_no_message;
@@ -25,6 +24,7 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadSetNameParams;
 use codex_app_server_protocol::ThreadSetNameResponse;
+use codex_app_server_protocol::ThreadStartResponse;
 use codex_core::find_thread_name_by_id;
 use codex_protocol::ThreadId;
 use pretty_assertions::assert_eq;

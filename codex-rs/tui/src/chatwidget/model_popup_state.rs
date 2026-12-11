@@ -83,6 +83,7 @@ impl ChatWidget {
 
     pub(super) fn set_model_provider(&mut self, provider: &str) {
         if self.config.model_provider_id != provider {
+            self.provider_turn_rate_limits.clear();
             self.config.model_provider_id = provider.to_owned();
             if let Some(info) = self.config.model_providers.get(provider) {
                 self.config.model_provider = info.clone();
@@ -112,6 +113,7 @@ impl ChatWidget {
 
     pub(crate) fn clear_account_models(&mut self) {
         Arc::make_mut(&mut self.model_catalog).clear_models();
+        self.sync_service_tier_commands();
     }
 
     pub(super) fn refresh_account_scoped_models(&mut self) {

@@ -27,6 +27,7 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
                 .to_string(),
             omit_update_plan_instructions: true,
             max_concurrency: 2,
+            config_tools_enabled: false,
             wait_agent_enabled: true,
             agent_tools_in_code_mode,
             expose_model_overrides: true,

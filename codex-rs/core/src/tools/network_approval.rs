@@ -33,7 +33,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::WarningEvent;
 use codex_tools::ToolName;
-use codex_utils_path_uri::Platform;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -41,8 +40,6 @@ use std::io;
 use std::sync::Arc;
 use std::sync::Mutex as SyncMutex;
 use std::sync::OnceLock as SyncOnceLock;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::sync::OwnedSemaphorePermit;
@@ -67,14 +64,6 @@ pub(crate) struct NetworkApprovalSpec {
     pub environment_id: String,
     pub permission_profile: PermissionProfile,
     pub network_policy: Option<EnvironmentNetworkPolicy>,
-}
-
-#[derive(Clone, Debug)]
-struct NetworkApprovalProxy {
-    proxy: NetworkProxy,
-    // Only an executor-owned remote proxy can drain its decisions. A shared listener
-    // can also attribute untagged traffic to this execution, even after a config refresh.
-    shared_ingress_for_remote: Option<Arc<AtomicBool>>,
 }
 
 /// Owns the service entry from registration through command completion.
@@ -109,7 +98,7 @@ impl Drop for NetworkApprovalRegistration {
 pub(crate) struct DeferredNetworkApproval {
     registration: Arc<NetworkApprovalRegistration>,
     cancellation_token: CancellationToken,
-    _execution_proxy: Option<NetworkApprovalProxy>,
+    _execution_proxy: Option<NetworkProxy>,
 }
 
 impl DeferredNetworkApproval {
@@ -119,19 +108,6 @@ impl DeferredNetworkApproval {
 
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancellation_token.is_cancelled()
-    }
-
-    pub(crate) async fn remote_decisions_drained(&self) {
-        if let Some(NetworkApprovalProxy {
-            shared_ingress_for_remote: Some(shared_ingress),
-            ..
-        }) = &self._execution_proxy
-        {
-            if !shared_ingress.load(Ordering::Acquire) {
-                return;
-            }
-        }
-        std::future::pending().await
     }
 
     pub(crate) fn finish(&self) -> Result<(), ToolError> {
@@ -148,7 +124,7 @@ impl DeferredNetworkApproval {
 pub(crate) struct ActiveNetworkApproval {
     registration: NetworkApprovalRegistration,
     cancellation_token: CancellationToken,
-    execution_proxy: NetworkApprovalProxy,
+    execution_proxy: NetworkProxy,
 }
 
 impl ActiveNetworkApproval {
@@ -157,7 +133,7 @@ impl ActiveNetworkApproval {
     }
 
     pub(crate) fn execution_proxy(&self) -> &NetworkProxy {
-        &self.execution_proxy.proxy
+        &self.execution_proxy
     }
 
     pub(crate) fn into_deferred(self) -> DeferredNetworkApproval {
@@ -320,7 +296,6 @@ struct PendingNetworkApprovals {
 }
 
 pub(crate) struct NetworkApprovalService {
-    shared_ingress_registered: Arc<AtomicBool>,
     // Pending-request cleanup must publish a tool outcome synchronously before cancelling it.
     calls: Arc<SyncMutex<NetworkApprovalCallState>>,
     // Owner cleanup runs from Drop, so this lock cannot require an async task.
@@ -503,7 +478,6 @@ impl Drop for PendingHostApprovalOwner<'_> {
 impl Default for NetworkApprovalService {
     fn default() -> Self {
         Self {
-            shared_ingress_registered: Arc::default(),
             calls: Arc::default(),
             pending_host_approvals: SyncMutex::default(),
             session_policy_commit_lock: Mutex::new(()),
@@ -748,7 +722,7 @@ impl NetworkApprovalService {
         let Some(environment_id) = active_environment_id.or_else(|| {
             active_turn
                 .as_ref()
-                .and_then(|(_, _, environments, _)| environments.primary())
+                .and_then(|(_, _, environments, _)| environments.resolve_env(/*target*/ None).ok())
                 .map(|environment| environment.selection.environment_id.clone())
         }) else {
             return NetworkDecision::deny(REASON_NOT_ALLOWED);
@@ -1181,7 +1155,7 @@ pub(crate) fn build_network_policy_decider(
     })
 }
 
-pub(crate) async fn begin_network_approval(
+pub(crate) fn begin_network_approval(
     session: &Arc<Session>,
     turn: &TurnContext,
     environments: &TurnEnvironmentSnapshot,
@@ -1214,9 +1188,6 @@ pub(crate) async fn begin_network_approval(
     let environment = environments
         .turn_environments()
         .find(|environment| environment.selection.environment_id == environment_id);
-    let executor_owns_proxy = network_policy.is_some()
-        && turn.config.permissions.network.is_none()
-        && environment.is_some_and(|environment| environment.environment().is_remote());
     let Some(proxy) = execution_network_proxy(
         session,
         turn,
@@ -1227,8 +1198,7 @@ pub(crate) async fn begin_network_approval(
         network_policy.as_ref(),
         &registration_id,
         fallback_policy_decider,
-    )
-    .await?
+    )?
     else {
         return Ok(None);
     };
@@ -1237,7 +1207,7 @@ pub(crate) async fn begin_network_approval(
         .services
         .network_approval
         .register_call(ActiveNetworkApprovalCall {
-            registration_id: registration_id.clone(),
+            registration_id,
             turn_id: turn.sub_id.clone(),
             root_turn_id: turn.turn_metadata_state.root_turn_id(),
             trigger,
@@ -1252,18 +1222,14 @@ pub(crate) async fn begin_network_approval(
     Ok(Some(ActiveNetworkApproval {
         registration,
         cancellation_token,
-        execution_proxy: NetworkApprovalProxy {
-            proxy,
-            shared_ingress_for_remote: executor_owns_proxy
-                .then(|| Arc::clone(&session.services.network_approval.shared_ingress_registered)),
-        },
+        execution_proxy: proxy,
     }))
 }
 
 /// Resolve the issuing environment's network policy under controller requirements and
 /// return a proxy with unique execution attribution. Does not register an approval flow.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn execution_network_proxy(
+pub(crate) fn execution_network_proxy(
     session: &Session,
     turn: &TurnContext,
     environment: Option<&TurnEnvironment>,
@@ -1317,31 +1283,9 @@ pub(crate) async fn execution_network_proxy(
                     )
                 })?
         } else {
-            // This carrier never listens: the executor starts the real per-command proxy.
-            let executor_os = Platform::from_platform_os(
-                environment.and_then(|environment| environment.executor_platform_os.as_deref()),
-            );
-            let state = owner_spec
-                .build_state_with_audit_metadata(
-                    session.services.network_proxy_audit_metadata.clone(),
-                    executor_os,
-                    codex_network_proxy::LocalBindingPolicy::DefaultFalse,
-                )
-                .map_err(|error| {
-                    ToolError::Rejected(format!(
-                        "failed to build environment network policy: {error}"
-                    ))
-                })?;
-            NetworkProxy::builder()
-                .state(Arc::new(state))
-                .managed_by_codex(/*managed_by_codex*/ false)
-                .build()
-                .await
-                .map_err(|error| {
-                    ToolError::Rejected(format!(
-                        "failed to build execution-scoped network proxy: {error}"
-                    ))
-                })?
+            return Err(ToolError::Rejected(
+                "this host cannot enforce an executor-owned network proxy".to_owned(),
+            ));
         }
     } else if let Some(network) = network {
         network

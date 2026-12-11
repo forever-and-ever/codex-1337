@@ -101,7 +101,7 @@ async fn internal_grants_do_not_require_review_or_hide_agent_grants() -> anyhow:
     let (_session, turn) = make_session_and_context().await;
     let mut environment = turn
         .initial_environments
-        .primary()
+        .resolve_env(/*target*/ None)
         .expect("environment")
         .clone();
     environment.config_mut().permission_profile =
@@ -158,7 +158,7 @@ async fn readable_snapshot_does_not_require_stdin_approval() -> anyhow::Result<(
     let (_session, turn) = make_session_and_context().await;
     let mut environment = turn
         .initial_environments
-        .primary()
+        .resolve_env(/*target*/ None)
         .expect("environment")
         .clone();
     environment.config_mut().permission_profile =
@@ -197,7 +197,7 @@ async fn enabling_windows_sandbox_respects_the_launch_backend(
     let (_session, turn) = make_session_and_context().await;
     let mut environment = turn
         .initial_environments
-        .primary()
+        .resolve_env(/*target*/ None)
         .expect("environment")
         .clone();
     environment.selection.cwd = PathUri::parse("file:///C:/workspace")?;

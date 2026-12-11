@@ -48,7 +48,6 @@ use super::approval_request::guardian_request_turn_id;
 use super::approval_request::guardian_reviewed_action;
 use super::review_session::GuardianReviewSessionParams;
 use super::review_session::build_guardian_review_session_config;
-use codex_guardian_reviewer::guardian_output_schema;
 
 const GUARDIAN_PLUGIN_ATTRIBUTION_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -107,6 +106,7 @@ pub(super) struct GuardianReviewSessionConfig {
     pub(super) spawn_config: crate::config::Config,
     pub(super) node_repl_policy: GuardianNodeReplPolicy,
     review_model: ReviewModel,
+    deny_threshold_basis_points: Option<u16>,
     default_reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
 }
 
@@ -153,20 +153,33 @@ pub(super) async fn guardian_review_session_config_for_route(
             route.resolve_chatgpt_model(context).await?
         }
     };
+    if context.encrypted_mcp_call.is_some() {
+        anyhow::ensure!(
+            matches!(route, super::reviewer_route::ReviewerRoute::ParentProvider)
+                && turn.provider.info().is_openai(),
+            "encrypted MCP review requires the issuing OpenAI provider",
+        );
+    }
     let reviewer_config = session
         .services
         .thread_extension_data
         .get::<codex_guardian_reviewer::ReviewerConfig<crate::config::Config>>()
         .ok_or_else(|| anyhow::anyhow!("Guardian reviewer configuration is not installed"))?;
     let model_messages = ResolvedModelMessages::from_model(&guardian_model_info);
+    let reviewer_config = (reviewer_config.0)(turn.config.as_ref())?;
+    let deny_threshold_basis_points = model_messages
+        .auto_review()
+        .deny_threshold_basis_points
+        .filter(|_| reviewer_config.allows_guardian_threshold(guardian_model_info.origin));
     let mut spawn_config = build_guardian_review_session_config(
-        (reviewer_config.0)(turn.config.as_ref())?,
+        reviewer_config,
         live_network_config,
         review_model.model.as_str(),
         review_model.reasoning_effort.clone(),
         context.reasoning_summary,
         context.personality,
         model_messages,
+        deny_threshold_basis_points,
         retrieval,
     )?;
     route.apply(&mut spawn_config);
@@ -188,6 +201,7 @@ pub(super) async fn guardian_review_session_config_for_route(
         reviewer_route: route.clone(),
         spawn_config,
         node_repl_policy: GuardianNodeReplPolicy::from_messages(model_messages),
+        deny_threshold_basis_points,
         review_model,
         default_reasoning_effort: guardian_model_info.default_reasoning_level.clone(),
     })
@@ -226,7 +240,7 @@ impl ReviewInput {
             category,
             reasons: self.reasons,
             authorization: options.authorization,
-            schema: guardian_output_schema(),
+            deny_threshold_basis_points: config.deny_threshold_basis_points,
             review_model: config.review_model,
             external_cancel: options.external_cancel,
             deadline: options.deadline,

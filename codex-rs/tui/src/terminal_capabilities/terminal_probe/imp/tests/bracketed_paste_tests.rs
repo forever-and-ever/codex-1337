@@ -52,7 +52,7 @@ pub(super) fn batched_terminal_responses() {
         ));
         let typed = format!("before{reply}after");
         assert_eq!(
-            parse_startup_input(typed.as_bytes(), false).0,
+            parse_startup_input(typed.as_bytes(), /*probe_bidi*/ false).replay,
             b"beforeafter"
         );
     }

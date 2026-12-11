@@ -785,8 +785,11 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
         );
         if key == KeyCode::Enter {
             let rename = rx.try_recv().unwrap();
-            assert!(
-                matches!(&rename, AppEvent::RenameAgentsOverviewThread { thread_id, name } if *thread_id == id && name == "Target!")
+            // The single-line field stores the newline as a word boundary, so cw changes only Tar.
+            assert_matches!(
+                &rename,
+                AppEvent::RenameAgentsOverviewThread { thread_id, name }
+                    if *thread_id == id && name == "Target! get"
             );
             app.agents_overview.threads = threads
                 .iter()
@@ -810,7 +813,7 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
                 id
             );
             retry.handle_key_event(KeyCode::Enter.into());
-            assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event, AppEvent::RenameAgentsOverviewThread { thread_id, name } if thread_id == id && name == "Target!")));
+            assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event, AppEvent::RenameAgentsOverviewThread { thread_id, name } if thread_id == id && name == "Target! get")));
             server.shutdown().await?;
         } else {
             assert!(rx.try_recv().is_err());

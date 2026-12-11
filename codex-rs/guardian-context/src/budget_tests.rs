@@ -154,6 +154,7 @@ fn section_estimate_bounds_the_delivered_message() {
         for (text, max_count) in [
             ("x".to_owned(), 40),
             ("quoted \"text\"".to_owned(), 40),
+            ("é🙂 ".repeat(12_000), 1),
             ("é🙂\n\0\\".repeat(20_000), 1),
         ] {
             let mut record = crate::TranscriptRecord::new(
@@ -196,7 +197,19 @@ fn section_estimate_bounds_the_delivered_message() {
                     )]
                 );
                 let estimate = context.estimated_tokens();
-                assert!(estimate >= estimate_input_tokens(&context.into_messages()[0]));
+                let messages = context.into_messages();
+                let ResponseItem::Message { content, .. } = &messages[0] else {
+                    panic!("expected the delivered transcript message");
+                };
+                let visible_tokens = content
+                    .iter()
+                    .map(|item| match item {
+                        ContentItem::InputText { text } => estimate_text_tokens(text),
+                        _ => unreachable!("the fixture only contains text"),
+                    })
+                    .sum::<usize>();
+                assert!(estimate_input_tokens(&messages[0]) >= visible_tokens);
+                assert!(estimate >= estimate_input_tokens(&messages[0]));
             }
         }
     }
@@ -206,7 +219,7 @@ fn section_estimate_bounds_the_delivered_message() {
 fn elastic_section_config_validates_entry_limits() {
     let mut policy = complete_minimum_budget(ElasticBudgetConfig::default());
     assert_eq!(policy.validate(), Ok(()));
-    const RESERVATION: usize = 2_000;
+    const RESERVATION: usize = 1;
     let mut with_selected_exec = policy.clone();
     with_selected_exec.sections.insert(
         ElasticSection::TranscriptSelectedExecResults,
@@ -218,28 +231,21 @@ fn elastic_section_config_validates_entry_limits() {
     );
     let section = ElasticSection::TrustedSkills;
     let limits = policy.section_limits(section);
-    const BELOW_MINIMUM: isize = -1;
-    for adjustment in [BELOW_MINIMUM, 1] {
-        policy.sections.insert(
-            section,
-            ElasticSectionLimits::new(
-                limits
-                    .min_total_section_tokens()
-                    .checked_add_signed(adjustment)
-                    .unwrap(),
-                limits.max_section_entry_tokens(),
-            )
-            .unwrap(),
-        );
-        assert_eq!(
-            policy.validate(),
-            Err(crate::SectionError::SectionMinimumTotalMismatch {
-                total: (DEFAULT_MAX_INPUT_TOKENS as u128)
-                    .checked_add_signed(adjustment as i128)
-                    .unwrap(),
-            })
-        );
-    }
+    policy.sections.insert(
+        section,
+        ElasticSectionLimits::new(
+            limits.min_total_section_tokens() - 1,
+            limits.max_section_entry_tokens(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(policy.validate(), Ok(()));
+    assert_eq!(
+        with_selected_exec.validate(),
+        Err(crate::SectionError::SectionMinimumTotalExceeded {
+            total: DEFAULT_MAX_INPUT_TOKENS as u128 + RESERVATION as u128,
+        })
+    );
     let cap = crate::composition::MAX_TEXT_PART_ESTIMATED_TOKENS;
     let config = serde_json::json!({
         "sections": {"transcript_tools": {
@@ -249,7 +255,7 @@ fn elastic_section_config_validates_entry_limits() {
     });
     let parsed = serde_json::from_value::<ElasticBudgetConfig>(config.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), config);
-    for (minimum, entry_cap) in [(0, cap), (cap, 0), (cap - 1, cap), (cap + 1, cap + 1)] {
+    for (minimum, entry_cap) in [(0, cap), (cap, 0), (cap - 1, cap)] {
         let mut invalid = config.clone();
         invalid["sections"]["transcript_tools"]["min_total_section_tokens"] = minimum.into();
         invalid["sections"]["transcript_tools"]["max_section_entry_tokens"] = entry_cap.into();

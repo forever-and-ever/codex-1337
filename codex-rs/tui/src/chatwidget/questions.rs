@@ -189,16 +189,20 @@ impl ChatWidget {
                     }
                 } else if self.bottom_pane.composer_draft_snapshot() != main {
                     let cursor = main.cursor;
-                    self.restore_composer_state(ThreadComposerState {
-                        text: main.text,
-                        shell_mode: Some(main.shell_mode.unwrap_or(false)),
-                        disconnected_command: None,
-                        text_elements: main.text_elements,
-                        local_images: main.local_images,
-                        remote_image_urls: main.remote_image_urls,
-                        mention_bindings: main.mention_bindings,
-                        pending_pastes: main.pending_pastes,
-                    });
+                    self.restore_composer_state_with_prefix(
+                        ThreadComposerState {
+                            shell_mode: None,
+                            text: main.text,
+                            disconnected_command: None,
+                            text_elements: main.text_elements,
+                            local_images: main.local_images,
+                            remote_image_urls: main.remote_image_urls,
+                            mention_bindings: main.mention_bindings,
+                            pending_pastes: main.pending_pastes,
+                        },
+                        main.command_prefix
+                            .unwrap_or(crate::bottom_pane::CommandPrefixHandling::NO_SHELL),
+                    );
                     self.bottom_pane.set_composer_cursor(cursor);
                 }
             }

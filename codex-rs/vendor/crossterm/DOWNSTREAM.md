@@ -1,7 +1,7 @@
 # SGR thumb mouse buttons
 
 This is crossterm 0.29.0 from the OpenAI fork at
-[37ca4a27a9424ec5dbe6451f48c339d7b45f8d63](https://github.com/openai-oss-forks/crossterm/tree/37ca4a27a9424ec5dbe6451f48c339d7b45f8d63),
+[dba8a0c326f197ff20ad2653cbecd736eb8374d0](https://github.com/openai-oss-forks/crossterm/tree/dba8a0c326f197ff20ad2653cbecd736eb8374d0),
 the revision previously pinned by Codex. The MIT license is retained.
 Release automation and standalone documentation assets are omitted. The
 repository formatter skips these sources to preserve the upstream bytes.

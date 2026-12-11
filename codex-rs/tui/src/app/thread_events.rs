@@ -8,6 +8,7 @@
 mod work_connection;
 use super::*;
 use std::borrow::Cow;
+use std::sync::atomic::Ordering;
 pub(super) use work_connection::ConnectionEpoch;
 
 #[derive(Debug, Clone)]
@@ -25,11 +26,34 @@ pub(super) enum ThreadBufferedEvent {
     Notification(Box<ServerNotification>),
     Request(Box<ServerRequest>),
     HistoryEntryResponse(HistoryLookupResponse),
+    InterruptFailure(Arc<ThreadInterruptFailure>),
     // Local receipt position only: no task creation or durable server state.
     FarmReceipt {
         thread_id: ThreadId,
         request_id: String,
     },
+}
+
+/// A snapshot can display this warning before the app loop receives its live copy.
+/// Only replaying the event consumes live delivery, not inspecting a snapshot.
+#[derive(Debug)]
+pub(crate) struct ThreadInterruptFailure {
+    pub(super) key: crate::backend_id::ThreadKey,
+    pub(super) source: std::sync::Weak<Mutex<ThreadEventStore>>,
+    pub(super) warning: codex_app_server_protocol::WarningNotification,
+    pub(super) displayed: AtomicBool,
+}
+
+impl ThreadInterruptFailure {
+    pub(super) fn display(&self, widget: &mut ChatWidget, replay: Option<ReplayKind>) {
+        // A replay rebuilds the transcript. Live delivery can arrive on either side of it.
+        if !self.displayed.swap(true, Ordering::Relaxed) || replay.is_some() {
+            widget.handle_server_notification(
+                ServerNotification::Warning(self.warning.clone()),
+                replay,
+            );
+        }
+    }
 }
 
 pub(super) fn confirmed_user_message_ids<'a>(
@@ -114,6 +138,8 @@ pub(super) struct ThreadEventStore {
     pub(super) pending_interrupt_turn_id: Option<String>,
     pub(super) input_state: Option<ThreadInputState>,
     pub(super) capacity: usize,
+    pub(super) buffer_truncated: bool,
+    pub(super) deferred_history_page: Option<super::history_pagination::DeferredHistoryPage>,
     pub(super) active: bool,
     /// Output received since deactivation can change the transcript rebuilt on replay.
     pub(super) replay_may_have_output: bool,
@@ -147,6 +173,9 @@ impl ThreadEventStore {
                     | ServerNotification::McpServerStatusUpdated(_)
                     | ServerNotification::McpServerOauthLoginCompleted(_)
             ),
+            ThreadBufferedEvent::InterruptFailure(failure) => {
+                !failure.displayed.load(Ordering::Relaxed)
+            }
             ThreadBufferedEvent::HistoryEntryResponse(_)
             | ThreadBufferedEvent::FarmReceipt { .. } => false,
         }
@@ -167,6 +196,8 @@ impl ThreadEventStore {
             pending_interrupt_turn_id: None,
             input_state: None,
             capacity,
+            buffer_truncated: false,
+            deferred_history_page: None,
             active: false,
             replay_may_have_output: false,
             buffered_agent_message_delta_bytes: 0,
@@ -195,6 +226,7 @@ impl ThreadEventStore {
     }
 
     pub(super) fn rebase_buffer_after_session_refresh(&mut self) {
+        self.buffer_truncated = false;
         let tail = self
             .attachment_prefix
             .take()
@@ -462,6 +494,7 @@ impl ThreadEventStore {
                         .should_replay_snapshot_request(request.as_ref()),
                     ThreadBufferedEvent::Notification(_)
                     | ThreadBufferedEvent::HistoryEntryResponse(_)
+                    | ThreadBufferedEvent::InterruptFailure(_)
                     | ThreadBufferedEvent::FarmReceipt { .. } => true,
                 })
                 .cloned()
@@ -835,6 +868,7 @@ mod tests {
     fn test_turn(turn_id: &str, status: TurnStatus, items: Vec<ThreadItemPayload>) -> Turn {
         Turn {
             id: turn_id.to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             items_view: codex_app_server_protocol::TurnItemsView::Full,
             items: items.into_iter().map(ThreadItem::untimed).collect(),

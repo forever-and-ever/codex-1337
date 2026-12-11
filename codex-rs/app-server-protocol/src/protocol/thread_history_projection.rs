@@ -44,6 +44,7 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             changed_turns: vec![ThreadHistoryTurnMetadata {
                 turn_id: event.turn_id.clone(),
                 root_turn_id: event.root_turn_id.clone(),
+                client_turn_id: event.client_turn_id.clone(),
                 status: TurnStatus::InProgress,
                 error: None,
                 started_at: event.started_at,
@@ -59,6 +60,7 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             changed_turns: vec![ThreadHistoryTurnMetadata {
                 turn_id: event.turn_id.clone(),
                 root_turn_id: event.root_turn_id.clone(),
+                client_turn_id: event.client_turn_id.clone(),
                 status: if event.error.is_some() {
                     TurnStatus::Failed
                 } else {
@@ -82,6 +84,7 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
                 changed_turns: vec![ThreadHistoryTurnMetadata {
                     turn_id: turn_id.clone(),
                     root_turn_id: event.root_turn_id.clone(),
+                    client_turn_id: event.client_turn_id.clone(),
                     status: TurnStatus::Interrupted,
                     error: event.error.clone().map(TurnError::from),
                     started_at: event.started_at,

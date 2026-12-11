@@ -235,8 +235,16 @@ async fn misalignment_continuation_requires_current_review_and_submits_once() ->
         app.continue_misalignment(&mut server, Arc::clone(&review))
             .await;
         app.settle_turn_submissions(&mut server).await?;
-        assert!(!app.chat_widget.has_misalignment_policy_violation());
         let params = recorded_params(&requests, "turn/start");
+        if daybreak && !rollout_enabled {
+            assert!(params.is_empty());
+            assert!(app.chat_widget.daybreak_enabled);
+            assert!(app.chat_widget.has_misalignment_policy_violation());
+            server.shutdown().await?;
+            proxy.await??;
+            continue;
+        }
+        assert!(!app.chat_widget.has_misalignment_policy_violation());
         let [params] = params.as_slice() else {
             panic!("expected one turn/start: {params:?}")
         };
@@ -253,10 +261,6 @@ async fn misalignment_continuation_requires_current_review_and_submits_once() ->
             params,
             codex_app_server_protocol::TurnStartParams {
                 thread_id: thread_id.to_string(),
-                cwd: Some(config.cwd.to_path_buf()),
-                runtime_workspace_roots: Some(
-                    config.permissions.user_visible_workspace_roots().to_vec()
-                ),
                 approval_policy: Some(AskForApproval::OnRequest),
                 approvals_reviewer: None,
                 sandbox_policy: if preserve {

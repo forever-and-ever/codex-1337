@@ -160,7 +160,9 @@ impl SideCompanion {
                             *source,
                             aggregated_output.clone(),
                         ),
-                        Duration::from_millis(duration_ms.unwrap_or_default().max(0) as u64),
+                        Duration::from_millis(
+                            duration_ms.unwrap_or_default().max(0).cast_unsigned(),
+                        ),
                     )
                 {
                     return false;

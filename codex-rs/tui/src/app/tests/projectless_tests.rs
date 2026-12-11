@@ -158,11 +158,9 @@ sandbox = "unelevated"
                     /*limit*/ 1,
                 )
                 .await?;
-            if page
-                .data
-                .first()
-                .is_some_and(|turn| turn.status == codex_app_server_protocol::TurnStatus::Completed)
-            {
+            if page.data.first().is_some_and(|entry| {
+                entry.turn.status == codex_app_server_protocol::TurnStatus::Completed
+            }) {
                 return Ok::<_, color_eyre::Report>(());
             }
             tokio::time::sleep(Duration::from_millis(/*millis*/ 10)).await;
@@ -380,7 +378,10 @@ async fn local_projectless_defaults_respect_trust_scope_and_explicit_settings() 
         )
         .await?;
         if expected_approval.is_some() {
-            assert_eq!(startup.approval_policy, None);
+            assert!(matches!(
+                startup.approval_policy,
+                Some(Approval::Granular(_))
+            ));
         }
         assert_eq!(
             startup.prompt_windows_sandbox,

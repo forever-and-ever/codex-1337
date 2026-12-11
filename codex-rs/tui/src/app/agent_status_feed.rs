@@ -95,7 +95,8 @@ impl AgentStatusThreadPreview {
                 }
                 ThreadBufferedEvent::Request(_)
                 | ThreadBufferedEvent::HistoryEntryResponse(_)
-                | ThreadBufferedEvent::FarmReceipt { .. } => continue,
+                | ThreadBufferedEvent::FarmReceipt { .. }
+                | ThreadBufferedEvent::InterruptFailure(_) => continue,
             };
             if !seen_item_ids.insert(item.id().to_string()) {
                 continue;

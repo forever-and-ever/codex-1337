@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1467
 expression: "context_snapshot::format_context_snapshot(\"Astra uses the harness question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Astra uses the harness question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
@@ -67,7 +68,7 @@ Scenario: Astra uses the harness question schema to ask who a launch update is f
     Replace permissions instructions in full:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+    Approval policy is currently never.
     </permissions instructions>
     </instruction_diff>
 14:message/user:

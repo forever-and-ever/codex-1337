@@ -153,6 +153,7 @@ pub(crate) async fn approve_extension_tool(
         Arc::clone(&call.step_context),
         &call.cancellation_token,
         /*environment_permissions*/ None,
+        /*encrypted_mcp_call*/ None,
     );
     let mcp_config = config
         .to_mcp_config(&call.session.services.plugins_manager)
@@ -232,13 +233,8 @@ pub(crate) async fn approve_extension_tool(
                 &call.session,
                 &call.turn,
                 &decision,
-                session_mcp_tool_approval_key(
-                    &server_key,
-                    &invocation,
-                    Some(&metadata),
-                    policy.mode,
-                ),
-                persistent_mcp_tool_approval_key(&invocation, Some(&metadata), policy.mode),
+                session_mcp_tool_approval_key(&server_key, &invocation, Some(&metadata), mode),
+                persistent_mcp_tool_approval_key(&invocation, Some(&metadata), mode),
             ))
             .await;
             Ok(())

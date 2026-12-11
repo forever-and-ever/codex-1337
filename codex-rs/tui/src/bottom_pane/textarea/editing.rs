@@ -9,7 +9,7 @@ use super::*;
 /// Vim Replace without a selection computes its overwrite span as it inserts each grapheme.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EditTarget {
-    range: Range<usize>,
+    pub(super) range: Range<usize>,
 }
 
 impl EditTarget {
@@ -23,6 +23,18 @@ impl EditTarget {
 }
 
 impl TextArea {
+    pub(super) fn edit_literal_slash(&mut self, range: Range<usize>, inserted: usize) {
+        self.literal_slash = self.literal_slash.and_then(|slash| {
+            if slash < range.start {
+                Some(slash)
+            } else if slash >= range.end {
+                Some(slash.saturating_add_signed(inserted as isize - range.len() as isize))
+            } else {
+                None
+            }
+        });
+    }
+
     pub(crate) fn edit_target(&self) -> EditTarget {
         let range = self.mouse_selection_range().map_or_else(
             || {
@@ -35,6 +47,9 @@ impl TextArea {
     }
 
     pub fn insert_str(&mut self, text: &str) {
+        if !text.is_empty() && self.keymap_context() == KeymapContext::VimNormal {
+            self.cancel_vim_count();
+        }
         self.insert_str_at_target(self.edit_target(), text);
     }
 

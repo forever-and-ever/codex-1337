@@ -36,7 +36,6 @@ use rand::Rng;
 use rand::rng;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -165,7 +164,6 @@ pub(crate) struct ProcessStore {
 
 pub(crate) struct UnifiedExecProcessManager {
     lifetimes: Arc<runtime_hold::ProcessLifetimes>,
-    pub(crate) startup_publications: TaskTracker,
     process_store: Mutex<ProcessStore>,
     max_write_stdin_yield_time_ms: u64,
 }
@@ -174,7 +172,6 @@ impl UnifiedExecProcessManager {
     pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
         Self {
             lifetimes: Arc::default(),
-            startup_publications: TaskTracker::new(),
             process_store: Mutex::new(ProcessStore::default()),
             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                 .max(MIN_EMPTY_YIELD_TIME_MS),

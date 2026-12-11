@@ -93,6 +93,7 @@ pub(crate) fn assert_wait_history_retains_completion(wait: &codex_protocol::item
             EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: turn_id.into(),
+                client_turn_id: None,
                 root_turn_id: None,
                 trace_id: None,
                 started_at: None,

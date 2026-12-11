@@ -39,6 +39,7 @@ impl ThreadEventStore {
     pub(in crate::app) fn at_connection_epoch(&mut self, epoch: ConnectionEpoch) -> &mut Self {
         if self.connection_epoch != epoch {
             self.operations.reap_connection();
+            self.deferred_history_page = None;
             self.connection_epoch = epoch;
         }
         self

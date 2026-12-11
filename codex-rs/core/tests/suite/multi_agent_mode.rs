@@ -241,13 +241,21 @@ async fn mode_hints_override_reasoning_effort(
             assert!(count_containing(texts, expected_hint) > 0);
             assert_eq!(
                 (
+                    count_containing(texts, "read the full multi-agent skill"),
                     count_containing(texts, NO_SPAWN_TEXT),
                     count_containing(texts, PROACTIVE_TEXT),
                     count_containing(texts, "using multi-agent tools"),
                     count_containing(texts, "using collaboration tools"),
                     count_containing(texts, CATALOG_PROACTIVE_TEXT),
                 ),
-                (usize::from(hosted_default), proactive, proactive, 0, 0)
+                (
+                    usize::from(hosted_default) + proactive,
+                    usize::from(hosted_default),
+                    proactive,
+                    proactive,
+                    0,
+                    0
+                )
             );
             assert_eq!(count_containing(texts, suppressed_hint), 0);
         }
@@ -410,10 +418,14 @@ async fn model_switch_refreshes_catalog_role_and_mode(
     .await
 }
 
-#[test_case(ReasoningEffort::High; "explicit mode")]
-#[test_case(ReasoningEffort::Ultra; "proactive mode")]
+#[test_case(ReasoningEffort::High, false; "explicit mode")]
+#[test_case(ReasoningEffort::Ultra, false; "proactive mode")]
+#[test_case(ReasoningEffort::Ultra, true; "hosted mode hint suppressed")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn empty_configured_mode_hint_emits_no_mode_message(effort: ReasoningEffort) -> Result<()> {
+async fn empty_configured_mode_hint_suppresses_delegation_policy(
+    effort: ReasoningEffort,
+    hosted: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -433,8 +445,9 @@ async fn empty_configured_mode_hint_emits_no_mode_message(effort: ReasoningEffor
                 /*root_role*/ None,
             );
         })
-        .with_config(|config| {
+        .with_config(move |config| {
             configure_multi_agent_v2(config);
+            config.multi_agent_v2.disable_native_tools = hosted;
             config.multi_agent_v2.multi_agent_mode_hint_text = Some(String::new());
         })
         .build_with_auto_env(&server)
@@ -447,10 +460,11 @@ async fn empty_configured_mode_hint_emits_no_mode_message(effort: ReasoningEffor
     assert_eq!(
         (
             count_containing(&texts, MULTI_AGENT_MODE_OPEN_TAG),
+            count_containing(&texts, "read the full multi-agent skill"),
             count_containing(&texts, NO_SPAWN_TEXT),
             count_containing(&texts, PROACTIVE_TEXT),
         ),
-        (0, 0, 0)
+        (0, 0, 0, 0)
     );
 
     Ok(())

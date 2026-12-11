@@ -248,6 +248,7 @@ async fn remote_code_mode_only_selector_fails_closed_when_host_is_disabled() -> 
     .await?;
 
     let tools = tool_names(&response.body);
+    assert!(!tools.iter().any(|name| name == "message_user"));
     assert!(
         tools
             .iter()

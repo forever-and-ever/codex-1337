@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1259
 expression: "context_snapshot::format_request_history_snapshot(\"Code Mode forwards MCP text and image blocks to the model in their original order.\",\n&core_test_support::responses::received_responses_requests(&server).await,\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Code Mode forwards MCP text and image blocks to the model in their original order.
@@ -26,6 +27,7 @@ Scenario: Code Mode forwards MCP text and image blocks to the model in their ori
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>

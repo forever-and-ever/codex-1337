@@ -60,6 +60,7 @@ pub(super) async fn completed_history_app(
         let mut events = vec![EventMsg::TurnStarted(TurnStartedEvent {
             turn_attribution: None,
             turn_id: turn_id.clone(),
+            client_turn_id: None,
             root_turn_id: None,
             trace_id: None,
             started_at: Some(finished - 125),
@@ -99,6 +100,7 @@ pub(super) async fn completed_history_app(
             })
         }));
         events.push(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             root_turn_id: None,
             turn_id,
             last_agent_message: Some(format!("{name} answer")),
@@ -267,11 +269,15 @@ async fn older_pagination_completion_footers_follow_answers_without_overlap_dupl
         } else {
             overlapping_answer = page.data.first().cloned();
         }
+        let owner = app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment");
         app.handle_older_history_page(
             &mut tui,
             &mut app_server,
             thread_id,
             &cursor,
+            &owner,
             Ok(HistoryPage::Items(page)),
         )
         .await?;
@@ -408,11 +414,15 @@ async fn older_pagination_completion_footers_follow_answers_without_overlap_dupl
             page.data.insert(0, item);
         }
         overlapping = page.data.last().cloned();
+        let owner = app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment");
         app.handle_older_history_page(
             &mut tui,
             &mut app_server,
             thread_id,
             &cursor,
+            &owner,
             Ok(HistoryPage::Items(page)),
         )
         .await?;
@@ -591,11 +601,15 @@ async fn beginning_navigation_holds_the_view_until_the_last_page_arrives() -> Re
             (render(&mut app, &mut tui)?, app.transcript_view.history),
             (before.clone(), TranscriptHistoryState::LoadingBeginning),
         );
+        let owner = app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment");
         app.handle_older_history_page(
             &mut tui,
             &mut app_server,
             thread_id,
             &cursor,
+            &owner,
             Ok(HistoryPage::Items(first_page)),
         )
         .await?;
@@ -707,8 +721,18 @@ async fn returning_to_latest_retains_pending_pages_without_continuing_to_the_beg
             KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL),
             &app.transcript_cells,
         );
-        app.handle_older_history_page(&mut tui, &mut app_server, thread_id, &cursor, Ok(page))
-            .await?;
+        let owner = app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment");
+        app.handle_older_history_page(
+            &mut tui,
+            &mut app_server,
+            thread_id,
+            &cursor,
+            &owner,
+            Ok(page),
+        )
+        .await?;
         assert!(
             app.transcript_cells.len() > before,
             "received history is retained"
@@ -767,11 +791,15 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
         )
         .await?;
     for result in [Ok(page.clone()), Err("obsolete request failed".to_string())] {
+        let owner = app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment");
         app.handle_older_history_page(
             &mut tui,
             &mut app_server,
             thread_id,
             &HistoryPage::Items("obsolete-cursor".to_string()),
+            &owner,
             result,
         )
         .await?;
@@ -787,6 +815,9 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
     let failure = AppEvent::OlderThreadHistoryLoaded {
         thread_id,
         cursor: cursor.clone(),
+        owner: app
+            .history_page_owner(&app_server, thread_id)
+            .expect("history attachment"),
         result: Err("current request failed".to_string()),
     };
     Box::pin(app.handle_event(&mut tui, &mut app_server, failure)).await?;
@@ -825,8 +856,18 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
     };
     let next_cursor =
         HistoryPage::Items(item_page.next_cursor.clone().expect("another older page"));
-    app.handle_older_history_page(&mut tui, &mut app_server, thread_id, &cursor, Ok(page))
-        .await?;
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
+    app.handle_older_history_page(
+        &mut tui,
+        &mut app_server,
+        thread_id,
+        &cursor,
+        &owner,
+        Ok(page),
+    )
+    .await?;
     assert_eq!(app.transcript_view.history, TranscriptHistoryState::Partial);
     assert!(!app.transcript_cells.is_empty());
     // The received page must be searched before another page can start, even near the top.
@@ -850,11 +891,15 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
         app_server.begin_older_history_page(thread_id),
         Some(next_cursor.clone())
     );
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
     app.handle_older_history_page(
         &mut tui,
         &mut app_server,
         thread_id,
         &cursor,
+        &owner,
         Err("previous page failed late".to_string()),
     )
     .await?;
@@ -865,11 +910,15 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
         ThreadId::new(),
         app.config.cwd.to_path_buf(),
     ));
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
     app.handle_older_history_page(
         &mut tui,
         &mut app_server,
         thread_id,
         &next_cursor,
+        &owner,
         Err("previous thread failed late".to_string()),
     )
     .await?;

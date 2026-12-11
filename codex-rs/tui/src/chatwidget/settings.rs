@@ -2,18 +2,21 @@
 
 use super::*;
 use crate::app_event::AppEvent;
+use crate::branch_summary::PullRequestLookup;
 use crate::chatwidget::rate_limits::RATE_LIMIT_SWITCH_PROMPT_VIEW_ID;
 
 impl ChatWidget {
     pub(crate) fn set_daybreak_enabled(&mut self, enabled: bool) {
-        self.daybreak_enabled = enabled && self.daybreak_feature_enabled();
+        self.daybreak_enabled = enabled;
+        self.sync_daybreak_command();
+    }
+
+    fn sync_daybreak_command(&mut self) {
         self.bottom_pane
             .set_daybreak_command_description(self.daybreak_command_description());
     }
 
     fn daybreak_feature_enabled(&self) -> bool {
-        // Preserve a resumed preference while account state is still unknown. Once an API-key
-        // account is known, both flags must be enabled before using that preference.
         self.config.features.enabled(Feature::CliDaybreak)
             && (self.has_chatgpt_account()
                 || !matches!(
@@ -43,11 +46,58 @@ impl ChatWidget {
                 ))
     }
 
+    pub(crate) fn catalog_requires_daybreak(&self, model: &str) -> bool {
+        self.model_catalog
+            .models()
+            .iter()
+            .find(|entry| entry.model == model)
+            .and_then(|entry| entry.available_access_programs.as_ref())
+            .is_some_and(|programs| programs.standard().is_none() && programs.daybreak().is_some())
+    }
+
+    pub(crate) fn daybreak_turn_enabled(&self) -> bool {
+        self.daybreak_enabled
+            && !self.side_conversation_active()
+            && self
+                .daybreak_program_for_model(self.current_model(), /*side_chat*/ false)
+                .is_ok_and(|program| program.is_some())
+    }
+
+    pub(crate) fn missing_daybreak_opt_in(&self, model: &str) -> bool {
+        self.catalog_requires_daybreak(model)
+            && (!self.daybreak_enabled || self.side_conversation_active())
+    }
+
+    pub(crate) fn daybreak_program_for_model(
+        &self,
+        model: &str,
+        side_chat: bool,
+    ) -> Result<Option<codex_protocol::turn_input::CyberAccessProgram>, String> {
+        let enabled = self.daybreak_enabled && !side_chat;
+        if self.catalog_requires_daybreak(model) && !enabled {
+            let instruction = if side_chat {
+                "Side chats need a model with Standard access."
+            } else {
+                "Enable it with /daybreak, or choose a model with Standard access."
+            };
+            return Err(format!("{model} requires Daybreak. {instruction}"));
+        }
+        crate::daybreak::program_for_turn(
+            self.model_catalog.models(),
+            model,
+            self.daybreak_account_eligible(),
+            enabled,
+        )
+    }
+
     pub(super) fn daybreak_command_description(&self) -> Option<&'static str> {
+        let model = self.selected_model();
         if self.daybreak_enabled {
             Some("Disable broader access for cybersecurity work")
         } else if !self.daybreak_account_eligible() {
             None
+        } else if self.catalog_requires_daybreak(model) {
+            Some("Enable Daybreak for this model")
         } else {
             match crate::daybreak::availability(self.model_catalog.models()) {
                 Some(true) => Some("Enable broader access for cybersecurity work"),
@@ -311,10 +361,21 @@ impl ChatWidget {
         self.backend_authority.has_codex_backend_auth()
     }
 
-    pub(crate) fn update_account_state(
-        &mut self,
-        account: crate::app_server_session::SessionAccount,
-    ) {
+    pub(crate) fn invalidate_plugin_inventory(&mut self) {
+        self.invalidate_connector_scope();
+        self.bottom_pane.set_plugin_mentions(None);
+        self.plugins_cache = PluginsCacheState::Uninitialized;
+        self.plugins_fetch_state = PluginListFetchState::default();
+        self.plugin_remote_sections_loading = false;
+        self.plugin_remote_sections_loaded = false;
+        self.plugin_remote_section_errors.clear();
+        self.plugin_install_auth_flow = None;
+        self.plugin_install_apps_needing_auth.clear();
+        self.bottom_pane
+            .dismiss_view_by_id(super::plugins::PLUGINS_SELECTION_VIEW_ID);
+    }
+
+    pub(crate) fn invalidate_account_state(&mut self) {
         // Account-update notifications are the identity boundary. The visible account fields can
         // be identical across two accounts, so always invalidate account-scoped requests and data.
         self.bottom_pane
@@ -322,11 +383,12 @@ impl ChatWidget {
         self.dismiss_stale_model_picker();
         self.invalidate_permission_discovery();
         self.permission_discovery = None;
-        self.invalidate_connector_scope();
+        self.invalidate_plugin_inventory();
         self.clear_pending_rate_limit_reset_requests();
         self.clear_backend_banner();
         self.claude_quota = Default::default();
         self.rate_limit_snapshots_by_limit_id.clear();
+        self.provider_turn_rate_limits.clear();
         self.available_rate_limit_reset_credits = None;
         self.luna_reserve_notice_account_id = None;
         self.automatic_model_switch_state = backend_banners::AutomaticModelSwitchState::default();
@@ -347,8 +409,15 @@ impl ChatWidget {
         self.status_line_workspace_messages_disabled = false;
         self.clear_thread_usage_state();
         self.quota_plan = None;
-        self.account = crate::app_server_session::BootstrapAccount::Loaded(account);
         self.clear_account_models();
+    }
+
+    pub(crate) fn update_account_state(
+        &mut self,
+        account: crate::app_server_session::SessionAccount,
+    ) {
+        self.invalidate_account_state();
+        self.account = crate::app_server_session::BootstrapAccount::Loaded(account);
         self.refresh_account_scoped_models();
         self.set_daybreak_enabled(self.daybreak_enabled);
         self.bottom_pane
@@ -362,7 +431,6 @@ impl ChatWidget {
     /// Set the model in the widget's config copy and stored collaboration mode.
     pub(crate) fn set_model(&mut self, model: &str) {
         if model != self.current_model() {
-            self.queue_unavailable_daybreak_disable(model);
             if self.current_model() == crate::model_catalog::LUNA_RESERVE_MODEL {
                 self.clear_reserve_return();
             } else {
@@ -382,26 +450,6 @@ impl ChatWidget {
         }
         self.refresh_effective_service_tier();
         self.refresh_model_dependent_surfaces();
-    }
-
-    pub(super) fn queue_unavailable_daybreak_disable(&self, model: &str) {
-        if let Some(thread_id) = self.thread_id
-            && self.should_disable_daybreak(model)
-        {
-            self.app_event_tx
-                .send(AppEvent::DisableUnavailableDaybreak {
-                    thread_id,
-                    model: model.to_owned(),
-                });
-        }
-    }
-
-    pub(crate) fn should_disable_daybreak(&self, model: &str) -> bool {
-        self.daybreak_enabled
-            && self.model_catalog.models().iter().any(|entry| {
-                entry.model == model
-                    && crate::daybreak::availability(std::slice::from_ref(entry)) == Some(false)
-            })
     }
 
     pub(crate) fn current_model(&self) -> &str {
@@ -531,6 +579,8 @@ impl ChatWidget {
         self.bottom_pane
             .stop_ineligible_sparkle(effective.model(), &self.local_settings.tui);
         self.session_header.set_model(effective.model());
+        self.bottom_pane
+            .set_daybreak_command_description(self.daybreak_command_description());
         // Keep composer paste affordances aligned with the currently effective model.
         self.sync_image_paste_enabled();
         self.sync_service_tier_commands();
@@ -549,6 +599,7 @@ impl ChatWidget {
     /// header/title (`refresh_model_display`) but forget the footer status line
     /// (`refresh_status_line`).
     pub(super) fn refresh_model_dependent_surfaces(&mut self) {
+        self.sync_daybreak_command();
         self.sync_backend_banner_view();
         self.refresh_model_display();
         self.refresh_status_line();
@@ -627,7 +678,6 @@ impl ChatWidget {
         self.current_cwd = cwd;
         self.set_model_provider(&settings.model_provider);
         self.set_daybreak_enabled(self.daybreak_enabled);
-        self.set_service_tier(settings.service_tier.clone());
         if let Err(err) = self
             .config
             .permissions
@@ -638,7 +688,6 @@ impl ChatWidget {
             self.config.permissions.approval_policy =
                 Constrained::allow_only(settings.approval_policy.to_core());
         }
-        self.set_approvals_reviewer(settings.approvals_reviewer.to_core());
 
         let permission_snapshot = PermissionProfileSnapshot::from_session_snapshot(
             crate::session_state::display_profile_for_roots(
@@ -647,6 +696,13 @@ impl ChatWidget {
             ),
             settings.active_permission_profile.take().map(Into::into),
         );
+        // Reselecting an edited profile can change permissions without changing its ID.
+        if let Some((_, _, PullRequestLookup::Profile(_))) = &self.status_line_git_summary_context
+            && self.config.permissions.permission_profile()
+                != permission_snapshot.permission_profile()
+        {
+            self.status_line_git_summary_context = None;
+        }
         if let Err(err) = self
             .config
             .permissions
@@ -665,9 +721,11 @@ impl ChatWidget {
             }
         }
 
-        if self.current_model() != settings.model {
-            self.queue_unavailable_daybreak_disable(&settings.model);
-        }
+        self.thread_settings_confirmed = true;
+        // These setters refresh the footer. Install the new workspace and its
+        // permissions together before they can start any background commands.
+        self.set_service_tier(settings.service_tier.clone());
+        self.set_approvals_reviewer(settings.approvals_reviewer.to_core());
         settings.collaboration_mode.settings.model = settings.model;
         // A thread switch replays earlier effort changes after restoring the session.
         // Establish each replayed tier before refreshing the composer so only live changes animate.
@@ -676,7 +734,6 @@ impl ChatWidget {
                 .set_active_reasoning_effort_baseline(settings.effort.as_ref());
         }
         settings.collaboration_mode.settings.reasoning_effort = settings.effort;
-        self.thread_settings_confirmed = true;
         self.set_effective_collaboration_mode(settings.collaboration_mode);
         self.refresh_effective_service_tier();
         self.refresh_status_surfaces();
@@ -720,7 +777,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn model_display_name(&self) -> &str {
-        let model = self.current_model();
+        self.model_display_name_for(self.current_model())
+    }
+
+    pub(super) fn model_display_name_for<'a>(&'a self, model: &'a str) -> &'a str {
         if model.is_empty() {
             DEFAULT_MODEL_DISPLAY_NAME
         } else {
@@ -839,9 +899,6 @@ impl ChatWidget {
         }
         self.active_collaboration_mask = Some(mask);
         self.update_collaboration_mode_indicator();
-        if previous_model != self.current_model() {
-            self.queue_unavailable_daybreak_disable(self.current_model());
-        }
         self.refresh_model_dependent_surfaces();
         let next_mode = self.active_mode_kind();
         let next_model = self.current_model();

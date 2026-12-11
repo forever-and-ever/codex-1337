@@ -76,6 +76,7 @@ pub(crate) fn empty_mcp_projection(
     config.apps_enabled = false;
     Some(McpRuntimeProjection {
         config,
+        ready_selected_capability_roots: Vec::new(),
         plugins_available: false,
         selected_plugins: SelectedPluginSnapshot::default(),
     })

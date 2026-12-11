@@ -2,8 +2,6 @@
 
 use super::*;
 use crate::app_server_session::turn_permissions_overrides;
-use crate::chatwidget::ThreadInputState;
-use crate::chatwidget::ThreadInputStateRestoreMode;
 use crate::chatwidget::UserMessage;
 
 pub(super) struct SafetyBufferedRetry {
@@ -39,10 +37,8 @@ impl App {
         }
 
         let retry_config = self.chat_widget.config_ref().clone();
-        let input_state = self.chat_widget.capture_thread_input_state();
         if self.pending_server_profiles.contains_key(&thread_id) {
-            self.fail_safety_buffered_branch(
-                input_state,
+            self.reject_safety_retry_preflight(
                 prompt,
                 color_eyre::eyre::eyre!("Wait for permissions to update before forking."),
             );
@@ -75,17 +71,8 @@ impl App {
                 .add_error_message(format!("Failed to retry with a faster model: {err}"));
             return;
         }
-        let daybreak_enabled = self.chat_widget.daybreak_enabled
-            && !self.chat_widget.side_conversation_active()
-            && !self.side_threads.contains_key(&thread_id);
-        let eligible_account = self.chat_widget.daybreak_account_eligible();
-        if let Err(message) = crate::daybreak::program_for_turn(
-            self.chat_widget.model_catalog().models(),
-            &model,
-            eligible_account,
-            daybreak_enabled,
-        ) {
-            self.chat_widget.add_error_message(message);
+        if let Err(message) = self.daybreak_program_for_turn(thread_id, &model) {
+            self.reject_safety_retry_preflight(prompt, message);
             return;
         }
         *turn_model = model.clone();
@@ -115,19 +102,8 @@ impl App {
             .expect("safety fork settles");
     }
 
-    fn fail_safety_buffered_branch(
-        &mut self,
-        input_state: Option<ThreadInputState>,
-        prompt: UserMessage,
-        err: impl std::fmt::Display,
-    ) {
-        self.chat_widget.restore_thread_input_state(
-            input_state,
-            ThreadInputStateRestoreMode {
-                preserve_in_flight_turn: false,
-            },
-        );
-        self.chat_widget.cancel_safety_buffered_retry_submission();
+    fn reject_safety_retry_preflight(&mut self, prompt: UserMessage, err: impl std::fmt::Display) {
+        // No retry was admitted; the source turn still owns its live input and retry state.
         self.chat_widget.restore_user_message_to_composer(prompt);
         self.chat_widget
             .add_error_message(format!("Failed to retry with a faster model: {err}"));

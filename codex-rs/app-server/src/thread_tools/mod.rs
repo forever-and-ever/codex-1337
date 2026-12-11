@@ -189,7 +189,7 @@ impl CoordinationTool {
                 Ok(queries::list(service, &self.function.name, arguments).await?)
             }
             "read_thread" => Ok(queries::read(service, arguments).await?),
-            "wait_threads" => Ok(queries::wait(service, &caller, arguments).await?),
+            "wait_threads" => Ok(Box::pin(queries::wait(service, &caller, arguments)).await?),
             "send_message_to_thread" => {
                 let args: SendArguments = parse(arguments)?;
                 if args.model.as_deref().is_some_and(str::is_empty) {
@@ -233,10 +233,10 @@ impl CoordinationTool {
                 }
                 let output =
                     delegated_output(service, &caller, &self.function.name, args.prompt).await?;
-                let (started, _runtime_lease) = service
-                    .create(self.caller, args.model, args.title)
-                    .await
-                    .map_err(error)?;
+                let (started, _runtime_lease) =
+                    Box::pin(service.create(self.caller, args.model, args.title))
+                        .await
+                        .map_err(error)?;
                 let thread_id = started.thread.id;
                 Box::pin(service.send(&thread_id, output, /*model*/ None))
                     .await

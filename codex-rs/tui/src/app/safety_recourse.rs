@@ -60,14 +60,13 @@ pub(super) async fn validate_source(
     let history = turns(handle, source, 2).await?;
     ensure!(
         !metadata.thread.ephemeral
-            && history
-                .data
-                .first()
-                .is_some_and(|turn| turn.id == failed_turn && turn.status == TurnStatus::Failed)
+            && history.data.first().is_some_and(
+                |turn| turn.turn.id == failed_turn && turn.turn.status == TurnStatus::Failed
+            )
             && (history.data.len() > 1 || history.next_cursor.is_none()),
         "the blocked turn is no longer the latest durable turn"
     );
-    Ok(history.data.get(1).map(|turn| turn.id.clone()))
+    Ok(history.data.get(1).map(|turn| turn.turn.id.clone()))
 }
 
 pub(super) async fn verify_fork(
@@ -84,12 +83,10 @@ pub(super) async fn verify_fork(
     let fork = turns(handle, started.session.thread_id, 1).await?;
     let latest = turns(handle, source, 1).await?;
     ensure!(
-        latest
-            .data
-            .first()
-            .is_some_and(|turn| turn.id == failed_turn && turn.status == TurnStatus::Failed)
-            && (!fork.data.is_empty() || fork.next_cursor.is_none())
-            && fork.data.first().map(|turn| turn.id.as_str()) == previous,
+        latest.data.first().is_some_and(
+            |turn| turn.turn.id == failed_turn && turn.turn.status == TurnStatus::Failed
+        ) && (!fork.data.is_empty() || fork.next_cursor.is_none())
+            && fork.data.first().map(|turn| turn.turn.id.as_str()) == previous,
         "the recourse fork boundary could not be verified"
     );
     Ok(())

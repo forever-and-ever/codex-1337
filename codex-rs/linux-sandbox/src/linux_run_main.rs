@@ -102,6 +102,18 @@ pub struct LinuxSandboxCommand {
     #[arg(long = "apply-seccomp-then-exec", hide = true, default_value_t = false)]
     pub apply_seccomp_then_exec: bool,
 
+    /// Pin the inner helper when possible. The executor supplies its startup path for fallback.
+    #[arg(
+        long,
+        value_name = "PATH",
+        hide = true,
+        conflicts_with = "apply_seccomp_then_exec"
+    )]
+    pin_inner_helper_with_fallback: Option<PathBuf>,
+
+    #[arg(long, hide = true, requires = "apply_seccomp_then_exec", value_parser = clap::value_parser!(i32).range(3..))]
+    inner_exe_fd: Option<i32>,
+
     /// Effective managed-network policy prepared for this command launch.
     #[arg(
         long,
@@ -152,11 +164,16 @@ pub fn run_main() -> ! {
         apply_seccomp_then_exec,
         managed_network,
         proxy_route_spec,
+        pin_inner_helper_with_fallback,
+        inner_exe_fd,
         verify_fd_mounts,
         no_proc,
         inherit_pid_namespace,
         command,
     } = LinuxSandboxCommand::parse();
+    if let Some(fd) = inner_exe_fd {
+        close_fd_or_panic(fd, "close inner sandbox executable");
+    }
     // Check the directory we actually entered, both on helper startup and
     // after bubblewrap switches mounts. A rename can keep the inode but
     // change where ".." leads, while a replacement can keep the same name.
@@ -225,6 +242,11 @@ pub fn run_main() -> ! {
             panic!("error applying Linux sandbox restrictions: {e:?}");
         }
 
+        if inner_exe_fd.is_some() {
+            // Keep the supervisor private through /proc/<pid>.
+            codex_process_hardening::disable_process_dumping()
+                .unwrap_or_else(|err| panic!("failed to protect the sandbox supervisor: {err}"));
+        }
         let signal_mask = ForwardedSignalMask::block();
         let command_pid = unsafe { libc::fork() };
         if command_pid < 0 {
@@ -303,7 +325,13 @@ pub fn run_main() -> ! {
             crate::wslg::ensure_supported_path(&executable)
                 .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
         }
+        let pin_helper = pin_inner_helper_with_fallback.is_some();
+        let program = pin_inner_helper_with_fallback.unwrap_or_else(|| {
+            std::env::current_exe()
+                .unwrap_or_else(|err| panic!("failed to resolve current executable path: {err}"))
+        });
         let mut inner = build_inner_seccomp_command(InnerSeccompCommandArgs {
+            program: &program,
             sandbox_policy_cwd: &sandbox_policy_cwd,
             command_cwd: command_cwd.as_deref(),
             permission_profile: &permission_profile,
@@ -320,7 +348,10 @@ pub fn run_main() -> ! {
             command_cwd.as_deref(),
             &file_system_sandbox_policy,
             options,
-            inner,
+            InnerLaunch {
+                command: inner,
+                pin_helper,
+            },
             proxy_bridges,
         );
     }
@@ -397,13 +428,18 @@ fn ensure_legacy_landlock_mode_supports_policy(
     }
 }
 
+struct InnerLaunch {
+    command: Vec<String>,
+    pin_helper: bool,
+}
+
 fn run_bwrap_with_proc_fallback(
     caller_pid: libc::pid_t,
     sandbox_policy_cwd: &Path,
     command_cwd: Option<&Path>,
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     mut options: BwrapOptions,
-    inner: Vec<String>,
+    inner: InnerLaunch,
     proxy_bridges: Vec<HostProxyBridge>,
 ) -> ! {
     let command_cwd = command_cwd.unwrap_or(sandbox_policy_cwd);
@@ -429,7 +465,7 @@ fn run_bwrap_with_proc_fallback(
     }
 
     let bwrap_args = build_bwrap_argv(
-        inner,
+        inner.command,
         file_system_sandbox_policy,
         sandbox_policy_cwd,
         command_cwd,
@@ -444,7 +480,12 @@ fn run_bwrap_with_proc_fallback(
         kill_on_parent_death(caller_pid);
     }
     let mut bwrap_args = start_bwrap_supervisors(bwrap_args, proxy_bridges);
-    apply_inner_command_argv0(&mut bwrap_args.args);
+    let pinned = inner.pin_helper
+        && crate::inner_exe::pin_if_visible(&mut bwrap_args)
+            .unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()));
+    if !pinned {
+        apply_inner_command_argv0(&mut bwrap_args.args);
+    }
     exec_bwrap(bwrap_args.args, bwrap_args.preserved_files);
 }
 
@@ -480,8 +521,7 @@ fn build_bwrap_argv(
     argv.extend(bwrap_args.args);
     Ok(crate::bwrap::BwrapArgs {
         args: argv,
-        preserved_files: bwrap_args.preserved_files,
-        synthetic_mount_targets: bwrap_args.synthetic_mount_targets,
+        ..bwrap_args
     })
 }
 
@@ -1097,6 +1137,7 @@ fn run_bwrap_in_child_capture_stderr(bwrap_args: crate::bwrap::BwrapArgs) -> Str
         args,
         preserved_files,
         synthetic_mount_targets,
+        ..
     } = bwrap_args;
     let setup_signal_mask = ForwardedSignalMask::block();
     let synthetic_mount_registrations = register_synthetic_mount_targets(&synthetic_mount_targets);
@@ -1189,6 +1230,7 @@ fn is_proc_mount_failure(stderr: &str) -> bool {
 }
 
 struct InnerSeccompCommandArgs<'a> {
+    program: &'a Path,
     sandbox_policy_cwd: &'a Path,
     command_cwd: Option<&'a Path>,
     permission_profile: &'a PermissionProfile,
@@ -1200,6 +1242,7 @@ struct InnerSeccompCommandArgs<'a> {
 /// Build the inner command that applies seccomp after bubblewrap.
 fn build_inner_seccomp_command(args: InnerSeccompCommandArgs<'_>) -> Vec<String> {
     let InnerSeccompCommandArgs {
+        program,
         sandbox_policy_cwd,
         command_cwd,
         permission_profile,
@@ -1207,17 +1250,13 @@ fn build_inner_seccomp_command(args: InnerSeccompCommandArgs<'_>) -> Vec<String>
         proxy_route_spec,
         command,
     } = args;
-    let current_exe = match std::env::current_exe() {
-        Ok(path) => path,
-        Err(err) => panic!("failed to resolve current executable path: {err}"),
-    };
     let permission_profile_json = match serde_json::to_string(permission_profile) {
         Ok(json) => json,
         Err(err) => panic!("failed to serialize permission profile: {err}"),
     };
 
     let mut inner = vec![
-        current_exe.to_string_lossy().to_string(),
+        program.to_string_lossy().into_owned(),
         "--sandbox-policy-cwd".to_string(),
         sandbox_policy_cwd.to_string_lossy().to_string(),
     ];

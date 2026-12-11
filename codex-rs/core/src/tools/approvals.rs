@@ -472,7 +472,7 @@ pub(crate) struct ApprovalResolution {
 }
 
 impl ApprovalResolution {
-    pub(super) fn user(decision: ReviewDecision) -> Self {
+    pub(crate) fn user(decision: ReviewDecision) -> Self {
         Self {
             decision,
             source: ApprovalResolutionSource::User,
@@ -553,7 +553,7 @@ impl Session {
         .await
     }
 
-    pub(super) async fn request_approval_with_user_prompt(
+    pub(crate) async fn request_approval_with_user_prompt(
         self: &Arc<Self>,
         action: &ApprovalAction,
         ctx: &ApprovalContext,
@@ -592,6 +592,8 @@ impl Session {
 
         // Hook denials always win. Managed checkpoints require a person even
         // when a hook allows the action or the session uses automatic review.
+        let needs_verdict = ctx.requires_human_approval()
+            || (ctx.strict_auto_review && ctx.review_context.encrypted_mcp_call.is_some());
         let mut resolution = match run_permission_request_hooks(
             self,
             &ctx.review_context,
@@ -601,13 +603,11 @@ impl Session {
         )
         .await
         {
-            Some(PermissionRequestDecision::Allow) if !ctx.requires_human_approval() => {
-                ApprovalResolution {
-                    decision: ReviewDecision::Approved,
-                    source: ApprovalResolutionSource::Hook,
-                    cancellation_reason: None,
-                }
-            }
+            Some(PermissionRequestDecision::Allow) if !needs_verdict => ApprovalResolution {
+                decision: ReviewDecision::Approved,
+                source: ApprovalResolutionSource::Hook,
+                cancellation_reason: None,
+            },
             Some(PermissionRequestDecision::Deny { message }) => ApprovalResolution {
                 decision: ReviewDecision::denied(message),
                 source: ApprovalResolutionSource::Hook,
@@ -725,7 +725,7 @@ impl Session {
             plugin_attribution_override: None,
             approval_request_source: GuardianApprovalRequestSource::MainTurn,
             external_cancel: ctx.cancellation_token.clone(),
-            require_synchronous_review: false,
+            require_synchronous_review: context.encrypted_mcp_call.is_some(),
         };
         if ctx.cancellation_token.is_some() {
             spawn_approval_decision(
@@ -941,6 +941,7 @@ impl Session {
                     ctx.review_context.turn(),
                     &ctx.call_id,
                     action,
+                    /*allow_conversation_grant*/ false,
                 )
                 .await;
             }

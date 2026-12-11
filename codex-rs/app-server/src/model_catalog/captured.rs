@@ -14,13 +14,40 @@ pub(super) struct AdmittedCatalog {
 }
 
 impl ModelCatalog {
+    pub(crate) async fn global_config_for_provider(
+        &self,
+        provider_id: &str,
+    ) -> Option<Arc<Config>> {
+        if self.state.lock().await.config.model_provider_id != provider_id {
+            return None;
+        }
+        // A failed default reload must not prevent resolving an explicitly selected provider.
+        let config = Box::pin(self.global_config()).await.ok()?;
+        (config.model_provider_id == provider_id).then_some(config)
+    }
+
     /// Reload effective discovery routing without replacing unchanged captured catalog state.
     pub(crate) async fn global_config(&self) -> std::io::Result<Arc<Config>> {
-        let latest = self
-            .config_manager
-            .load_latest_config(self.startup_cwd.clone())
-            .await?;
         let (config, _) = self.current().await?;
+        if config.model_catalog.is_some() {
+            // Recheck live configuration and requirements without opening the retained catalog
+            // file. Explicit invalidation (including login/logout) reloads it via current().
+            let cwd = self.startup_cwd.as_ref().map(|_| config.cwd.clone());
+            let latest_layers = Box::pin(self.config_manager.load_config_layers(cwd)).await?;
+            let previous_layers = &config.config_layer_stack;
+            if latest_layers.requirements_toml() == previous_layers.requirements_toml()
+                && latest_layers
+                    .layers_low_to_high()
+                    .eq(previous_layers.layers_low_to_high())
+            {
+                return Ok(config);
+            }
+        }
+        let latest = Box::pin(
+            self.config_manager
+                .load_latest_config(self.startup_cwd.clone()),
+        )
+        .await?;
         let previous = config.config_layer_stack.requirements_toml();
         let current = latest.config_layer_stack.requirements_toml();
         if latest.model_provider_id != config.model_provider_id

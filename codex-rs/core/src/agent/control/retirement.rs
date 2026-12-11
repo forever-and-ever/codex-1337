@@ -179,7 +179,7 @@ impl LocalAgentControl {
         }
         for id in &ids {
             self.runtime.registry.release_spawned_thread(*id);
-            self.forget_v2_residency(*id);
+            self.runtime.forget_v2_residency(*id);
         }
         // Seal admission before releasing the idle-turn guards. No background registrar
         // can publish new work while the shutdown submission is being processed.

@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1670
 expression: snapshot
 ---
-Scenario: Astra sees two environments with different permissions. Only the second environment's workspace and permissions change for the next step; the original defaults return on the next turn.
+Scenario: Astra sees two environments with different permissions. One workspace changes for a step. Reordering the restored selection keeps its context and tool definitions.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=2cfcab2fde7a79f2):
-        - namespace/functions; hash=322ae6ecfac1c3a0
+00:additional_tools/developer (2; hash=a9796e1f9de1b37e):
+        - namespace/functions; hash=e0124579bce6a5f8
           - custom/exec
           - function/wait
           - custom/python
@@ -26,7 +27,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -82,9 +83,9 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -111,13 +112,13 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 05:message/user:
     <environment_context>
       <environments>
-        <environment id="environment-a" primary="true">
+        <environment id="environment-a">
           <cwd><CWD></cwd>
           <shell><HOST_SHELL></shell>
           <network access="restricted" />
           <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed...ntry></file_system></permission_profile></filesystem> [hash=63cf3068a193704d]
         </environment>
-        <environment id="environment-b" primary="false">
+        <environment id="environment-b">
           <cwd><CWD 2></cwd>
           <shell><HOST_SHELL></shell>
           <network access="enabled" />
@@ -146,7 +147,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 11:message/user:
     <environment_context>
       <environments>
-        <environment id="environment-b" primary="false">
+        <environment id="environment-b">
           <cwd><CWD 2>/other-workspace</cwd>
           <shell><HOST_SHELL></shell>
           <network access="restricted" />
@@ -172,7 +173,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 14:message/user:
     <environment_context>
       <environments>
-        <environment id="environment-b" primary="false">
+        <environment id="environment-b">
           <cwd><CWD 2></cwd>
           <shell><HOST_SHELL></shell>
           <network access="enabled" />
@@ -184,3 +185,8 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     </environment_context>
 15:message/user:
     Which workspace are you using now?
+-- request 4 (turn) --
+16:message/assistant:
+    I am back in the original workspace.
+17:message/user:
+    Check the same workspaces again.

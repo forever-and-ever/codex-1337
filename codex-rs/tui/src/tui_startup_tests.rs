@@ -212,6 +212,7 @@ async fn startup_typeahead_pty_child() {
             welcome_enabled: true,
             keymap: crate::keymap::RuntimeKeymap::defaults(),
             disable_paste_burst: false,
+            max_conversation_width: None,
         },
     )
     .expect("initialize the real startup composer");
@@ -290,6 +291,10 @@ async fn startup_typeahead_pty_child() {
     assert!(draft.local_images.is_empty());
 
     tui.draw(u16::MAX, |_| {}).expect("draw actionable screen");
+    // This fixture does not answer the startup color queries. Complete them before
+    // checking ordinary Escape timing, then arm a separate short budget below.
+    crossterm::event::buffer_input(b"\x1b]10;unsupported\x07\x1b]11;unsupported\x07")
+        .expect("complete the initial startup color replies");
     crossterm::event::buffer_input(b"\x1b").expect("buffer a standalone escape");
     let escape_started_at = Instant::now();
     assert!(
@@ -346,8 +351,10 @@ async fn startup_typeahead_pty_child() {
     );
     std::fs::write(signals.join("boundary-ready"), []).expect("signal paste-boundary readiness");
     wait_for_unread_input(PASTE_BOUNDARY);
+    // Allow both Unix readers to consume the queued boundary before the next action.
     assert!(
-        !crossterm::event::poll(Duration::ZERO).expect("poll a completed paste with unread input")
+        !crossterm::event::poll(Duration::from_millis(/*millis*/ 50))
+            .expect("poll a completed paste with unread input")
     );
     assert_eq!(
         crossterm::event::discard_buffered_input().expect("discard completed paste boundary"),

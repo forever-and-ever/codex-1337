@@ -38,6 +38,7 @@ mod background_task_defaults_tests;
 mod buffered_replay;
 #[path = "tests/connector_policy.rs"]
 mod connector_policy;
+mod conversation_width_tests;
 #[path = "tests/disconnect_tests.rs"]
 pub(super) mod disconnect;
 #[path = "tests/external_writer_fork_tests.rs"]
@@ -778,6 +779,7 @@ async fn handle_mcp_inventory_result_respects_origin_thread() {
             runtime_status: None,
             plugin_id: None,
             http_origin: None,
+            http_url: None,
             server_info: None,
             tools: HashMap::new(),
             resources: Vec::new(),
@@ -3345,6 +3347,24 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         .await?;
         app.enqueue_primary_thread_session(root.session, root.turns)
             .await?;
+        app.submit_active_thread_op(&mut app_server, Op::set_thread_name("Review changes".into()))
+            .await?;
+        app.settle_turn_submissions(&mut app_server).await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = app_server.next_event().await {
+                let renamed = matches!(
+                    &event.event,
+                    codex_app_server_client::AppServerEvent::ServerNotification(notification)
+                        if matches!(notification.as_ref(), ServerNotification::ThreadNameUpdated(update)
+                            if update.thread_id == root_thread_id.to_string())
+                );
+                app.handle_backend_event(&app_server, event).await;
+                if renamed {
+                    return Ok(());
+                }
+            }
+            color_eyre::eyre::bail!("server event stream ended before root rename");
+        }).await??;
         app.refresh_family_theme(&app_server);
         let mut tui = crate::tui::test_support::make_test_tui()?;
         settle_theme(&mut app, &mut tui, &mut app_server).await?;
@@ -3371,9 +3391,16 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
                 app.agent_navigation.is_parent_owned(child_thread_id),
                 multi_agent_version == MultiAgentVersion::V2
             );
+            let composer = normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80));
+            let exit = app
+                .exit_info(ExitReason::UserRequested)
+                .format_exit_messages(/*color_enabled*/ false)
+                .join("\n")
+                .replace(&root_thread_id.to_string(), "ROOT_ID")
+                .replace(&child_thread_id.to_string(), "CHILD_ID");
             assert_app_snapshot!(
                 format!("selected_unloaded_subagent_{multi_agent_version:?}"),
-                normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80))
+                format!("{composer}\n\n{exit}")
             );
             let saved_message = format!("Saved work from child-{index}");
             while let Ok(event) = app_event_rx.try_recv() {
@@ -3547,6 +3574,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         )
         .await?;
         while app_event_rx.try_recv().is_ok() {}
+        assert_eq!(app.exit_info(ExitReason::UserRequested).resume_hint, None);
         app.chat_widget
             .restore_user_message_to_composer("direct resume accepts plain text".into());
         app.chat_widget
@@ -3584,7 +3612,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
             }
         }).expect("selected V2 child accepts its synchronous question");
         let AppCommand::UserInputAnswer { id, response } = &answer else { unreachable!() };
-        assert_eq!(id, "child-question-turn");
+        assert_eq!(id, &AppServerRequestId::Integer(2));
         assert_eq!(response.answers["choice"].answers, vec!["Child answer"]);
         let resolution = app.pending_app_server_requests.take_resolution(&child_thread_ids[1].to_string(), answer).expect("question answer serializes")
             .expect("child server request resolution");
@@ -9992,11 +10020,15 @@ async fn ctrl_l_preserves_the_transcript_and_draft_after_clearing_the_screen() -
     )
     .await?;
     app.render_owned_transcript(&mut tui, size)?;
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
     app.handle_older_history_page(
         &mut tui,
         &mut app_server,
         thread_id,
         &cursor,
+        &owner,
         Ok(page.clone()),
     )
     .await?;
@@ -10040,8 +10072,18 @@ async fn ctrl_l_preserves_the_transcript_and_draft_after_clearing_the_screen() -
     assert!(app_server.is_older_history_page_pending(thread_id, &cursor));
     app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Key(ctrl_t))
         .await?;
-    app.handle_older_history_page(&mut tui, &mut app_server, thread_id, &cursor, Ok(page))
-        .await?;
+    let owner = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
+    app.handle_older_history_page(
+        &mut tui,
+        &mut app_server,
+        thread_id,
+        &cursor,
+        &owner,
+        Ok(page),
+    )
+    .await?;
     for event in [TuiEvent::Draw, TuiEvent::Key(home)] {
         app.handle_tui_event(&mut tui, &mut app_server, event)
             .await?;
@@ -10183,6 +10225,7 @@ async fn make_test_app() -> Box<App> {
         pending_thread_links: HashMap::new(),
         abandoned_side_threads: HashSet::new(),
         active_thread_id: None,
+        backend_event_generations: HashMap::new(),
         active_thread_rx: None,
         primary_thread_id: None,
         last_subagent_backfill_attempt: None,
@@ -10325,6 +10368,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             pending_thread_links: HashMap::new(),
             abandoned_side_threads: HashSet::new(),
             active_thread_id: None,
+            backend_event_generations: HashMap::new(),
             active_thread_rx: None,
             primary_thread_id: None,
             last_subagent_backfill_attempt: None,
@@ -10352,6 +10396,31 @@ pub(super) async fn make_test_app_with_channels() -> (
         rx,
         op_rx,
     )
+}
+
+#[tokio::test]
+async fn thread_goal_pause_and_resume_without_a_goal_explain_how_to_create_one() -> Result<()> {
+    use codex_app_server_protocol::ThreadGoalStatus;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let started = server.start_thread(&app.config).await?;
+    let thread_id = started.session.thread_id;
+    app.enqueue_primary_thread_session(started.session, started.turns)
+        .await?;
+    while events.try_recv().is_ok() {}
+    for status in [ThreadGoalStatus::Paused, ThreadGoalStatus::Active] {
+        app.set_thread_goal_status(&mut server, thread_id, status)
+            .await;
+        app.settle_server_ui_requests(&mut tui, &mut server).await?;
+        assert_eq!(
+            next_history_message(&mut events),
+            "■ No goal is set. Use `/goal <objective>` to create one."
+        );
+    }
+    server.shutdown().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -11325,6 +11394,7 @@ async fn resizing_empty_transcript_schedules_settled_size_recheck() {
 pub(super) fn test_turn(turn_id: &str, status: TurnStatus, items: Vec<ThreadItemPayload>) -> Turn {
     Turn {
         id: turn_id.to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         items_view: codex_app_server_protocol::TurnItemsView::Full,
         items: items.into_iter().map(ThreadItem::untimed).collect(),
@@ -11453,6 +11523,16 @@ fn request_user_input_request(thread_id: ThreadId, turn_id: &str, item_id: &str)
             is_blocking: true,
             auto_resolution_ms: None,
         },
+    }
+}
+
+/// Inspect the payload for test assertions; actual dispatch always receives the scoped envelope.
+fn observed_app_event(event: &AppEvent) -> &AppEvent {
+    match event {
+        AppEvent::ThreadViewEvent { event, .. } | AppEvent::BackendCompletion { event, .. } => {
+            observed_app_event(event)
+        }
+        event => event,
     }
 }
 
@@ -12380,6 +12460,7 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
                 turn_attribution: None,
                 turn_id: turn_id.to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 trace_id: None,
                 started_at: None,
@@ -12400,6 +12481,7 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
                 completed_at_ms: 0,
             })),
             RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_id: turn_id.to_string(),
                 last_agent_message: None,
@@ -12601,11 +12683,15 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
             1,
         )
         .await?;
+    let owner = app
+        .history_page_owner(&app_server, source_thread_id)
+        .expect("history attachment");
     app.handle_older_history_page(
         &mut tui,
         &mut app_server,
         source_thread_id,
         &cursor,
+        &owner,
         Ok(page),
     )
     .await?;
@@ -12811,6 +12897,7 @@ async fn replay_thread_snapshot_replays_turn_history_in_order() {
             turns: vec![
                 Turn {
                     id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
@@ -12830,6 +12917,7 @@ async fn replay_thread_snapshot_replays_turn_history_in_order() {
                 },
                 Turn {
                     id: "turn-2".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: vec![

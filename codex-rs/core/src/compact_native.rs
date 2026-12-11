@@ -243,14 +243,14 @@ pub(crate) async fn run_native_compaction(
             .await;
         return Ok(());
     }
-    install_reset(
+    Box::pin(install_reset(
         sess,
         turn_context,
         replacement_step_context,
         world_state,
         source,
         &audio_durations,
-    )
+    ))
     .await?;
     let message = format!(
         "Claude could not compact this conversation ({}). It was reset to your recent messages, Claude's last reply, and retained context; unpinned earlier tool results and work are gone.",
@@ -389,14 +389,16 @@ async fn install_checkpoint(
         analytics_details.cache_write_input_tokens = Some(token_usage.cache_write_input_tokens);
     }
     analytics_details.retained_image_count = Some(0);
-    let retained = retained_client_items(
+    let history_snapshot = sess.clone_history().await;
+    let active = crate::context::world_state::ActiveInputContext::from_history(&history_snapshot);
+    let mut retained = retained_client_items(
         &source,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
         /*window_features*/ None,
-    )
-    .into_values()
-    .collect();
+    );
+    active.retain(&source, &mut retained);
+    let retained = retained.into_values().collect();
     let (initial_context, world_state_baseline) = Box::pin(build_compaction_replacement_history(
         sess.as_ref(),
         replacement_step_context,
@@ -410,7 +412,7 @@ async fn install_checkpoint(
     let history = std::iter::once(ResponseItemEnvelope::new(item))
         .chain(initial_context)
         .collect();
-    sess.replace_compacted_history(
+    Box::pin(sess.replace_compacted_history(
         history,
         replacement_step_context.to_turn_context_item(),
         world_state_baseline,
@@ -426,7 +428,7 @@ async fn install_checkpoint(
             compaction_model_hash: turn_context.model_info().comp_hash.clone(),
             reviewer_compaction_hash: None,
         },
-    )
+    ))
     .await?;
     if let Some(input_history) = trace_input_history.as_deref() {
         let replacement_history = sess
@@ -457,7 +459,9 @@ async fn install_reset(
     audio_durations: &FileAudioDurations,
 ) -> CodexResult<()> {
     let summary = reset_summary(&source);
-    let history = build_compacted_history_from_items(&source, &summary, audio_durations);
+    let history_snapshot = sess.clone_history().await;
+    let active = crate::context::world_state::ActiveInputContext::from_history(&history_snapshot);
+    let history = build_compacted_history_from_items(&active, &source, &summary, audio_durations);
     let (history, world_state_baseline) = Box::pin(build_compaction_replacement_history(
         sess.as_ref(),
         replacement_step_context,
@@ -466,7 +470,7 @@ async fn install_reset(
         CompactionContinuation::capture(source.iter().map(|envelope| &envelope.item))?,
     ))
     .await;
-    sess.replace_compacted_history(
+    Box::pin(sess.replace_compacted_history(
         history,
         replacement_step_context.to_turn_context_item(),
         world_state_baseline,
@@ -482,7 +486,7 @@ async fn install_reset(
             compaction_model_hash: turn_context.model_info().comp_hash.clone(),
             reviewer_compaction_hash: None,
         },
-    )
+    ))
     .await?;
     sess.recompute_token_usage(turn_context).await;
     Ok(())

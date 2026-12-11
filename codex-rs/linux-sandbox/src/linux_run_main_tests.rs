@@ -496,6 +496,7 @@ fn managed_proxy_inner_command_includes_route_spec() {
         },
     ] {
         let args = build_inner_seccomp_command(InnerSeccompCommandArgs {
+            program: Path::new("/codex"),
             sandbox_policy_cwd: Path::new("/tmp"),
             command_cwd: Some(Path::new("/tmp/link")),
             permission_profile: &permission_profile,
@@ -549,6 +550,7 @@ fn malformed_managed_network_policy_is_rejected() {
 fn inner_command_includes_permission_profile_flag() {
     let permission_profile = read_only_permission_profile();
     let args = build_inner_seccomp_command(InnerSeccompCommandArgs {
+        program: Path::new("/codex"),
         sandbox_policy_cwd: Path::new("/tmp"),
         command_cwd: Some(Path::new("/tmp/link")),
         permission_profile: &permission_profile,
@@ -568,6 +570,7 @@ fn inner_command_includes_permission_profile_flag() {
 fn non_managed_inner_command_omits_route_spec() {
     let permission_profile = read_only_permission_profile();
     let args = build_inner_seccomp_command(InnerSeccompCommandArgs {
+        program: Path::new("/codex"),
         sandbox_policy_cwd: Path::new("/tmp"),
         command_cwd: Some(Path::new("/tmp/link")),
         permission_profile: &permission_profile,
@@ -587,6 +590,7 @@ fn managed_proxy_inner_command_requires_route_spec() {
     let result = std::panic::catch_unwind(|| {
         let permission_profile = read_only_permission_profile();
         build_inner_seccomp_command(InnerSeccompCommandArgs {
+            program: Path::new("/codex"),
             sandbox_policy_cwd: Path::new("/tmp"),
             command_cwd: Some(Path::new("/tmp/link")),
             permission_profile: &permission_profile,

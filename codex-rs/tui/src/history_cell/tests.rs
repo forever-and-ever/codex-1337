@@ -853,6 +853,7 @@ fn mcp_tools_output_from_statuses_renders_status_only_servers() {
         runtime_status: None,
         plugin_id: None,
         http_origin: None,
+        http_url: None,
         server_info: None,
         tools: HashMap::from([(
             "lookup".to_string(),
@@ -890,6 +891,7 @@ fn mcp_tools_output_from_statuses_renders_verbose_inventory() {
         runtime_status: None,
         plugin_id: None,
         http_origin: None,
+        http_url: None,
         server_info: None,
         tools: HashMap::from([(
             "lookup".to_string(),

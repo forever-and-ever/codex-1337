@@ -479,7 +479,11 @@ impl TranscriptView {
                     .as_deref()
                     .and_then(plan::completed_source)
                     .and_then(|previous| {
-                        plan::diff_body(previous, plan::completed_source(cell.as_ref())?, selected_plan_view)
+                        plan::diff_body(
+                            previous,
+                            plan::completed_source(cell.as_ref())?,
+                            selected_plan_view,
+                        )
                     });
                 let plan_view = plan_base.as_ref().map(|_| {
                     if diff_body.is_some() {

@@ -319,7 +319,8 @@ impl ForkPreparation {
                 params.base_instructions = None;
                 params.developer_instructions = None;
             }
-            if (child_fork || mode == ThreadParamsMode::Remote)
+            // A saved-thread launch has no current session permissions to forward.
+            if (!from_session || child_fork || mode == ThreadParamsMode::Remote)
                 && matches!(permissions, ForkPermissions::InheritSaved)
             {
                 params.approval_policy = None;

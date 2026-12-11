@@ -1,16 +1,46 @@
+use crate::JsonSchema;
 use crate::ResponsesApiNamespaceTool;
 use crate::ToolName;
 use crate::ToolOutputSchema;
 use crate::ToolSpec;
 use codex_code_mode::CodeModeToolKind;
+use codex_code_mode::SchemaComposition;
 use codex_code_mode::ToolDefinition as CodeModeToolDefinition;
+use serde_json::Value as JsonValue;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeModeSchemaOptions {
+    pub composition: SchemaComposition,
+}
+
+impl CodeModeSchemaOptions {
+    fn input_schema(self, parameters: &JsonSchema) -> Option<JsonValue> {
+        let mut schema = serde_json::to_value(parameters).ok()?;
+        if self.composition == SchemaComposition::IntersectSiblings {
+            // Responses infers `type: object` from `properties`. In a composition,
+            // that would incorrectly exclude null and every other non-object value.
+            for path in &parameters.inferred_type_paths {
+                if let Some(node) = schema
+                    .pointer_mut(path.as_str())
+                    .and_then(JsonValue::as_object_mut)
+                {
+                    node.remove("type");
+                }
+            }
+        }
+        Some(schema)
+    }
+}
 
 /// Augment tool descriptions with code-mode-specific exec samples.
-pub fn augment_tool_spec_for_code_mode(spec: ToolSpec) -> ToolSpec {
+pub fn augment_tool_spec_for_code_mode(
+    spec: ToolSpec,
+    schema_options: CodeModeSchemaOptions,
+) -> ToolSpec {
     match spec {
         ToolSpec::Function(mut tool) => {
             let Some(description) =
-                augmented_description_for_spec(&ToolSpec::Function(tool.clone()))
+                augmented_description_for_spec(&ToolSpec::Function(tool.clone()), schema_options)
             else {
                 return ToolSpec::Function(tool);
             };
@@ -19,7 +49,7 @@ pub fn augment_tool_spec_for_code_mode(spec: ToolSpec) -> ToolSpec {
         }
         ToolSpec::Freeform(mut tool) => {
             let Some(description) =
-                augmented_description_for_spec(&ToolSpec::Freeform(tool.clone()))
+                augmented_description_for_spec(&ToolSpec::Freeform(tool.clone()), schema_options)
             else {
                 return ToolSpec::Freeform(tool);
             };
@@ -38,7 +68,7 @@ pub fn augment_tool_spec_for_code_mode(spec: ToolSpec) -> ToolSpec {
                             tool_name,
                             description: tool.description.clone(),
                             kind: CodeModeToolKind::Function,
-                            input_schema: serde_json::to_value(&tool.parameters).ok(),
+                            input_schema: schema_options.input_schema(&tool.parameters),
                             output_schema: tool
                                 .output_schema
                                 .as_ref()
@@ -73,18 +103,19 @@ pub fn augment_tool_spec_for_code_mode(spec: ToolSpec) -> ToolSpec {
 /// Convert a supported nested tool spec into the code-mode runtime shape,
 /// including the code-mode-specific description sample.
 pub fn tool_spec_to_code_mode_tool_definition(spec: &ToolSpec) -> Option<CodeModeToolDefinition> {
-    let definition = code_mode_tool_definition_for_spec(spec)?;
+    let definition = code_mode_tool_definition_for_spec(spec, CodeModeSchemaOptions::default())?;
     codex_code_mode::is_code_mode_nested_tool(&definition.name)
         .then(|| codex_code_mode::augment_tool_definition(definition))
 }
 
 pub fn collect_code_mode_tool_definitions<'a>(
     specs: impl IntoIterator<Item = &'a ToolSpec>,
+    schema_options: CodeModeSchemaOptions,
 ) -> Vec<CodeModeToolDefinition> {
     let mut tool_definitions = specs
         .into_iter()
         .flat_map(|spec| {
-            let mut definitions = code_mode_tool_definitions_for_spec(spec)
+            let mut definitions = code_mode_tool_definitions_for_spec(spec, schema_options)
                 .into_iter()
                 .map(codex_code_mode::augment_tool_definition)
                 .collect::<Vec<_>>();
@@ -108,10 +139,11 @@ pub fn collect_code_mode_tool_definitions<'a>(
 
 pub fn collect_code_mode_exec_prompt_tool_definitions<'a>(
     specs: impl IntoIterator<Item = &'a ToolSpec>,
+    schema_options: CodeModeSchemaOptions,
 ) -> Vec<CodeModeToolDefinition> {
     let mut tool_definitions = specs
         .into_iter()
-        .flat_map(code_mode_tool_definitions_for_spec)
+        .flat_map(|spec| code_mode_tool_definitions_for_spec(spec, schema_options))
         .filter(|definition| codex_code_mode::is_code_mode_nested_tool(&definition.name))
         .collect::<Vec<_>>();
     tool_definitions.sort_by(|left, right| left.name.cmp(&right.name));
@@ -119,17 +151,28 @@ pub fn collect_code_mode_exec_prompt_tool_definitions<'a>(
     tool_definitions
 }
 
-fn augmented_description_for_spec(spec: &ToolSpec) -> Option<String> {
-    code_mode_tool_definition_for_spec(spec)
+fn augmented_description_for_spec(
+    spec: &ToolSpec,
+    schema_options: CodeModeSchemaOptions,
+) -> Option<String> {
+    code_mode_tool_definition_for_spec(spec, schema_options)
         .map(codex_code_mode::augment_tool_definition)
         .map(|definition| definition.description)
 }
 
-fn code_mode_tool_definition_for_spec(spec: &ToolSpec) -> Option<CodeModeToolDefinition> {
-    code_mode_tool_definitions_for_spec(spec).into_iter().next()
+fn code_mode_tool_definition_for_spec(
+    spec: &ToolSpec,
+    schema_options: CodeModeSchemaOptions,
+) -> Option<CodeModeToolDefinition> {
+    code_mode_tool_definitions_for_spec(spec, schema_options)
+        .into_iter()
+        .next()
 }
 
-fn code_mode_tool_definitions_for_spec(spec: &ToolSpec) -> Vec<CodeModeToolDefinition> {
+fn code_mode_tool_definitions_for_spec(
+    spec: &ToolSpec,
+    schema_options: CodeModeSchemaOptions,
+) -> Vec<CodeModeToolDefinition> {
     match spec {
         ToolSpec::Function(tool) => {
             let name = tool.name.clone();
@@ -139,7 +182,7 @@ fn code_mode_tool_definitions_for_spec(spec: &ToolSpec) -> Vec<CodeModeToolDefin
                 name,
                 description: tool.description.clone(),
                 kind: CodeModeToolKind::Function,
-                input_schema: serde_json::to_value(&tool.parameters).ok(),
+                input_schema: schema_options.input_schema(&tool.parameters),
                 output_schema: tool.output_schema.as_ref().map(ToolOutputSchema::to_value),
             }]
         }
@@ -167,7 +210,7 @@ fn code_mode_tool_definitions_for_spec(spec: &ToolSpec) -> Vec<CodeModeToolDefin
                         tool_name,
                         description: tool.description.clone(),
                         kind: CodeModeToolKind::Function,
-                        input_schema: serde_json::to_value(&tool.parameters).ok(),
+                        input_schema: schema_options.input_schema(&tool.parameters),
                         output_schema: tool.output_schema.as_ref().map(ToolOutputSchema::to_value),
                     }
                 }
@@ -193,7 +236,7 @@ fn code_mode_tool_definitions_for_spec(spec: &ToolSpec) -> Vec<CodeModeToolDefin
                 name,
                 description: codex_code_mode::TOOL_SEARCH_GUIDANCE.to_string(),
                 kind: CodeModeToolKind::Function,
-                input_schema: serde_json::to_value(parameters).ok(),
+                input_schema: schema_options.input_schema(parameters),
                 output_schema: Some(serde_json::json!({
                     "type": "object",
                     "properties": {

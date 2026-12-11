@@ -67,6 +67,7 @@ pub(super) async fn load(
     let keymap = RuntimeKeymap::from_config(&settings.keymap).map_err(io::Error::other)?;
     let disable_paste_burst = settings.disable_paste_burst.unwrap_or(false);
     let welcome_enabled = settings.effects.welcome;
+    let max_conversation_width = settings.max_conversation_width;
     Ok(StartupPresentation {
         bootstrap_config,
         config_cwd,
@@ -77,6 +78,7 @@ pub(super) async fn load(
             welcome_enabled,
             keymap,
             disable_paste_burst,
+            max_conversation_width,
         },
     })
 }

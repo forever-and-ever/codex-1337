@@ -42,6 +42,8 @@ impl McpServerContributor<Config> for AppsServer {
             vec![McpServerContribution::HostedApps {
                 config: Box::new(config),
                 protocol_mode: None,
+                request_hook: None,
+                auth_provider: None,
             }]
         })
     }
@@ -222,17 +224,16 @@ pub(super) async fn connector_exposure_requests(
             .and_then(|tool| tool["description"].as_str())
             .unwrap_or_default();
         let roster = core_test_support::nested_tools::fragments(&requests[0].input()).concat();
-        // Code Mode Only names an MCP tool in the roster and never declares it in `exec`.
+        // A deferred or exec-only MCP tool is rostered instead of declared.
+        assert!(!exec_description.contains(&format!("{namespace}__lookup(")));
+        let expect_rostered = match case.mode {
+            ToolMode::Direct => false,
+            ToolMode::CodeMode => !case.expect_direct,
+            ToolMode::CodeModeOnly => case.expect_exec,
+        };
         assert_eq!(
-            (
-                exec_description.contains(&format!("{namespace}__lookup(")),
-                roster.contains(&format!("(tools.{namespace}__lookup):")),
-            ),
-            (
-                false,
-                case.mode == ToolMode::CodeModeOnly && case.expect_exec
-                    || case.mode == ToolMode::CodeMode && !case.expect_direct && !case.expect_exec
-            )
+            roster.contains(&format!("(tools.{namespace}__lookup):")),
+            expect_rostered,
         );
         // Deferred tools remain discoverable; omission hides declarations, not capability.
         assert_eq!(

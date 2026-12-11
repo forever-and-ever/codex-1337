@@ -449,7 +449,7 @@ impl App {
                                             },
                                         )
                                         .await
-                                    && let Some(turn) = turns.data.first()
+                                    && let Some(turn) = turns.data.first().map(|entry| &entry.turn)
                                 {
                                     if let Some(ThreadItemPayload::UserMessage {
                                         content, ..

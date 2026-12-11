@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1781
 expression: "context_snapshot::format_request_history_snapshot(\"Astra plans a kickoff with local and plugin skills, remotely compacts, and checks an image brief.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Astra plans a kickoff with local and plugin skills, remotely compacts, and checks an image brief.
@@ -36,7 +37,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -48,15 +49,15 @@ Settings:
 02:message/developer[4]:
     [01] <skills_instructions>
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<PLUGINS_CACHE>/test`
         ### Available skills
         - calendar:agenda: Plan a team agenda (r1/calendar/local/skills/agenda/SKILL.md)
-        - final-check: Review a final brief (r0/final-check/SKILL.md)
+        - final-check [r0]: Review a final brief
         - notes:summarize: Summarize team notes (r1/notes/local/skills/summarize/SKILL.md)
-        - outline: Draft a project outline (r0/outline/SKILL.md)
+        - outline [r0]: Draft a project outline
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -94,9 +95,9 @@ Settings:
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -213,7 +214,7 @@ Settings: same as window 1
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -227,15 +228,15 @@ Settings: same as window 1
 03:message/developer[4]:
     [01] <skills_instructions>
         ## Skills
-        A skill is a `SKILL.md` file of local instructions to follow. Entries give each skill's name, descriptio...; expand the path's alias from the skill roots table. [hash=9b09cf46082eaea7]
+        For `name [r0]` or `plugin:name [r0]`, read `r0/name/SKILL.md`. Otherwise, use the listed path. Expand each root alias using the skill roots table.
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
         - `r1` = `<PLUGINS_CACHE>/test`
         ### Available skills
         - calendar:agenda: Plan a team agenda (r1/calendar/local/skills/agenda/SKILL.md)
-        - final-check: Review a final brief (r0/final-check/SKILL.md)
+        - final-check [r0]: Review a final brief
         - notes:summarize: Summarize team notes (r1/notes/local/skills/summarize/SKILL.md)
-        - outline: Draft a project outline (r0/outline/SKILL.md)
+        - outline [r0]: Draft a project outline
         </skills_instructions>
     [02] <nested_tools>
         Nested tools, each called inside `exec` by its `tools` member:
@@ -273,9 +274,9 @@ Settings: same as window 1
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>

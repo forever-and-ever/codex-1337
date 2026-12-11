@@ -9,14 +9,12 @@ use codex_network_proxy::NetworkProxy;
 use codex_network_proxy::NetworkProxyAuditMetadata;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_network_proxy::NetworkProxyConstraints;
-use codex_network_proxy::NetworkProxyState;
 use codex_network_proxy::environment_policy_from_config;
 use codex_network_proxy::host_and_port_from_network_addr;
 #[cfg(any(target_os = "windows", test))]
 use codex_network_proxy::managed_proxy_ports;
 use codex_network_proxy::validate_policy_against_constraints;
 use codex_protocol::models::PermissionProfile;
-use codex_utils_path_uri::Platform;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,16 +201,6 @@ impl NetworkProxySpec {
             exec_policy,
             local_binding_policy,
         );
-        Err(codex_network_proxy::unsupported_error())
-    }
-
-    pub(crate) fn build_state_with_audit_metadata(
-        &self,
-        audit_metadata: NetworkProxyAuditMetadata,
-        executor_os: Platform,
-        local_binding_policy: LocalBindingPolicy,
-    ) -> std::io::Result<NetworkProxyState> {
-        let _ = (audit_metadata, executor_os, local_binding_policy);
         Err(codex_network_proxy::unsupported_error())
     }
 }

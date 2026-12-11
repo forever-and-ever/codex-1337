@@ -356,7 +356,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             let mut retained = Vec::new();
             let mut saw_warning = false;
             while let Ok(event) = events.try_recv() {
-                if let AppEvent::InsertHistoryCell(cell) = &event {
+                if let AppEvent::InsertHistoryCell(cell) = observed_app_event(&event) {
                     let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 100));
                     if rendered.contains("Windows sandbox setup was interrupted") {
                         insta::assert_snapshot!(rendered, @"■ Windows sandbox setup was interrupted. Restart Codex before using Agent mode.");
@@ -614,7 +614,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                         .await?;
                 }
                 assert!(std::iter::from_fn(|| events.try_recv().ok())
-                    .any(|event| matches!(event, AppEvent::RunningTaskExit { action: RunningTaskExitAction::CancelTask, thread_id } if thread_id == id)));
+                    .any(|event| matches!(observed_app_event(&event), AppEvent::RunningTaskExit { action: RunningTaskExitAction::CancelTask, thread_id } if *thread_id == id)));
                 app.handle_app_server_event(
                     &session,
                     codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
@@ -635,7 +635,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             while !events.is_empty() || !app.server_operations.is_empty() {
                 while let Ok(event) = events.try_recv() {
                     if matches!(
-                        &event,
+                        observed_app_event(&event),
                         AppEvent::SubmitThreadOp {
                             op: AppCommand::UserTurn { .. },
                             ..

@@ -1,4 +1,4 @@
-# zip [![crates.io version](https://img.shields.io/crates/v/zip)](https://crates.io/crates/zip) ![crates.io downloads](https://img.shields.io/crates/d/zip) [![docs.rs](https://img.shields.io/docsrs/zip)](https://docs.rs/zip) [![Build Status](https://github.com/zip-rs/zip2/actions/workflows/ci.yaml/badge.svg)](https://github.com/zip-rs/zip2/actions?query=branch%3Amaster+workflow%3ACI) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11847/badge)](https://www.bestpractices.dev/projects/11847)
+# zip [![crates.io version](https://img.shields.io/crates/v/zip)](https://crates.io/crates/zip) ![crates.io downloads](https://img.shields.io/crates/d/zip) [![docs.rs](https://img.shields.io/docsrs/zip)](https://docs.rs/zip) [![Build Status](https://github.com/zip-rs/zip2/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/zip-rs/zip2/actions/workflows/ci.yml?query=event%3Amerge_group) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11847/badge)](https://www.bestpractices.dev/projects/11847)
 
 A zip library for rust which supports reading and writing of simple ZIP files. Currently hosted at
 <https://github.com/zip-rs/zip2>.
@@ -43,7 +43,8 @@ The features available are:
 - `ppmd`: Enables the `PPMd` compression algorithm.
 - `time`: Enables features using the [time](https://github.com/time-rs/time) crate.
 - `chrono`: Enables converting last-modified [`zip::DateTime`](https://docs.rs/zip/latest/zip/struct.DateTime.html) to and from `chrono::NaiveDateTime`.
-- `jiff-02`: Enables converting last-modified [`zip::DateTime`](https://docs.rs/zip/latest/zip/struct.DateTime.html) to and from `jiff::civil::DateTime`.
+- `jiff-1`: Enables converting last-modified [`zip::DateTime`](https://docs.rs/zip/latest/zip/struct.DateTime.html) to and from `jiff::civil::DateTime` (jiff 1.x).
+- `jiff-02`: Enables converting last-modified [`zip::DateTime`](https://docs.rs/zip/latest/zip/struct.DateTime.html) to and from `jiff::civil::DateTime` (jiff 0.2.x).
 - `nt-time`: Enables returning timestamps stored in the NTFS extra field as `nt_time::FileTime`.
 - `xz`: Enables the `XZ` compression algorithm.
 - `zstd`: Enables the `Zstandard` compression algorithm.
@@ -53,8 +54,10 @@ By default `aes-crypto`, `bzip2`, `deflate`, `deflate64`, `lzma`, `ppmd`, `time`
 ## Library usage
 
 Reading:
-- [`ZipArchive::new()`](https://docs.rs/zip/latest/zip/read/struct.ZipArchive.html#method.new)
-- [`read_zipfile_from_stream_*`](https://docs.rs/zip/latest/zip/read/)
+- [`ZipArchive::new()`](https://docs.rs/zip/latest/zip/read/struct.ZipArchive.html#method.new): this struct contains all the files internally (expect duplicates). It needs `Read` and `Seek` traits
+- [`ZipIterable`](https://docs.rs/zip/latest/zip/unstable/read/struct.ZipIterable.html): files available through an iterable `files()` method. Files are not owned internally
+- [`read_zipfile_from_stream_*`](https://docs.rs/zip/latest/zip/read/): method to read a zip from the local header
+- [`ZipStreamReader`](https://docs.rs/zip/latest/zip/unstable/stream/struct.ZipStreamReader.html): method to read a zip with a `Read` trait
 
 Writing:
 - [`ZipWriter::new()`](https://docs.rs/zip/latest/zip/write/struct.ZipWriter.html#method.new) - to create a new archive
@@ -67,10 +70,20 @@ See the [examples directory](https://github.com/zip-rs/zip2/tree/master/examples
 
 - How to [write a file to a zip](https://github.com/zip-rs/zip2/tree/master/examples/write_sample.rs).
 - How to [write a directory of files to a zip](https://github.com/zip-rs/zip2/tree/master/examples/write_dir.rs) (using [walkdir](https://github.com/BurntSushi/walkdir)).
-- How to [extract a zip file](https://github.com/zip-rs/zip2/tree/master/examples/extract.rs).
+- How to [extract manually a zip file](https://github.com/zip-rs/zip2/tree/master/examples/extract.rs).
 - How to [extract a single file from a zip](https://github.com/zip-rs/zip2/tree/master/examples/extract_lorem.rs).
 - How to [read a zip from the standard input](https://github.com/zip-rs/zip2/tree/master/examples/stdin_info.rs).
 - How to [append a directory to an existing archive](https://github.com/zip-rs/zip2/tree/master/examples/append.rs)
+- How to [stream ZIP output to an async runtime](https://github.com/zip-rs/zip2/tree/master/examples/async_bridge.rs) through a bounded channel.
+
+## Using zip2 in async runtimes
+
+zip2 is synchronous. In an async application there are two ways to use it without blocking the executor:
+
+- For a seekable archive, move the file handle and the zip work into `tokio::task::spawn_blocking` (or the equivalent in your runtime).
+- For streaming output, run `ZipWriter::new_stream` on a dedicated thread and connect it to the async writer through a bounded channel. The channel bound applies backpressure, so the archive payload is not buffered in memory as a whole. See [`examples/async_bridge.rs`](https://github.com/zip-rs/zip2/tree/master/examples/async_bridge.rs).
+
+Native async I/O isn't yet implemented. You can try [`async_zip`](https://crates.io/crates/async_zip) for reading and writing, or [`async-deflate-zip`](https://crates.io/crates/async-deflate-zip) for a streaming writer, but note that they're still in beta and may not be as secure or support as many compression methods.
 
 ## Wasm
 
@@ -80,8 +93,8 @@ This library can work in a Wasm environment but you may need to disable certain 
 # change to latest version
 zip = { version = "latest", default-features = false, features = [
     # "aes-crypto",
-    # "bzip2",
     # "xz",
+    "bzip2",
     "deflate64",
     "deflate",
     "lzma",
@@ -92,7 +105,7 @@ zip = { version = "latest", default-features = false, features = [
 
 ## MSRV
 
-Our current Minimum Supported Rust Version is **1.88**. When adding features,
+Our current Minimum Supported Rust Version is **1.89**. When adding features,
 we will follow these guidelines:
 
 - We will always support a minor Rust version that has been stable for at least 6 months.

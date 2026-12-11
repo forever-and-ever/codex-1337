@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools.rs
+assertion_line: 466
 expression: "context_snapshot::format_request_history_snapshot(if\nsuppress_model_change_announcements == Some(true)\n{\n    \"Model-ID notices are suppressed while changed tools and a base-instructions amendment append without rewriting history.\"\n} else if incremental_tools\n{\n    \"Tool definitions precede the initial base instructions. A model switch appends a tools notice, changed tools, a base-instructions amendment, and an identity-only model notice without rewriting the prefix; the next unchanged turn appends only user input.\"\n} else\n{\n    \"Regular Responses requests carry the full current tool catalog without an incremental notice; changed execution instructions replace the catalog on subsequent requests.\"\n}, &requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Model-ID notices are suppressed while changed tools and a base-instructions amendment append without rewriting history.
@@ -40,6 +41,7 @@ Settings:
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -80,6 +82,7 @@ Settings: relative to window 1
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -133,6 +136,7 @@ Settings: same as window 2
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>
@@ -187,6 +191,7 @@ Settings: same as window 2
         - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
         - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
         - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.
         - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
         </nested_tools>

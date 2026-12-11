@@ -310,7 +310,7 @@ impl McpConnectionSet {
 
         let required = self.required_servers.binary_search(server_name).is_ok();
         // Keep the catalog that lets us skip startup even if it expires during the wait.
-        let cached_tools = view.cached_startup_tools(/*fallback*/ None);
+        let cached_tools = view.cached_startup_tools(/*fallback*/ None).await;
         let has_cached_tools = cached_tools.is_some();
         let must_wait_for_startup = (required
             && (!view.allows_cached_startup() || !has_cached_tools))
@@ -645,7 +645,8 @@ impl McpConnectionSet {
                 view.connection
                     .client
                     .codex_apps_tools_cache_context
-                    .is_none()
+                    .as_ref()
+                    .is_none_or(|context| !context.shares_account_snapshot())
             })
             .and_then(|view| view.connection.client.ready_client())
         else {

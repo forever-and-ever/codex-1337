@@ -14,6 +14,7 @@ use test_case::test_case;
 
 fn required_context(text: String) -> ComposedContext {
     let action = PlannedAction {
+        arguments_truncated: false,
         tool_descriptions: None,
         kind: PlannedActionKind::Command { json: text },
         reason: None,
@@ -74,6 +75,7 @@ async fn cancelled_startup_does_not_record_unselected_review_evidence() {
                 tokio::spawn(std::future::pending()),
                 std::time::Instant::now(),
                 crate::client::WEBSOCKET_CONNECT_TIMEOUT,
+                /*producer_span_link*/ None,
             ),
         )
         .await;

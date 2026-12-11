@@ -35,8 +35,11 @@ use super::MAX_HARNESS_KEY_AUTHORIZATION_BYTES;
 use super::NOISE_HANDSHAKE_FAILURE_COOLDOWN;
 use super::RendezvousDisconnectReason;
 use super::run_multiplexed_environment;
+use crate::ExecServerClient;
+use crate::ExecServerClientConnectOptions;
 use crate::ExecServerError;
 use crate::ExecServerRuntimeOptions;
+use crate::connection::JsonRpcConnection;
 use crate::connection::JsonRpcConnectionEvent;
 use crate::noise_channel::InitiatorHandshake;
 use crate::noise_channel::NoiseChannelIdentity;
@@ -53,6 +56,7 @@ use crate::relay::RelayFrameBodyKind;
 use crate::relay::decode_relay_message_frame;
 use crate::relay::encode_relay_message_frame;
 use crate::relay_proto::RelayMessageFrame;
+use crate::rpc::SESSION_ALREADY_ATTACHED_ERROR_CODE;
 use crate::server::ConnectionProcessor;
 
 const ENVIRONMENT_ID: &str = "environment-1";
@@ -343,6 +347,83 @@ async fn processor_exit_resets_noise_harness_stream() -> Result<()> {
     environment_task.abort();
     let _ = environment_task.await;
     Ok(())
+}
+
+#[tokio::test]
+async fn relay_reconnect_does_not_replace_a_live_attachment() -> Result<()> {
+    let processor = ConnectionProcessor::new(ExecServerRuntimeOptions::new(
+        std::env::current_exe()?,
+        /*codex_linux_sandbox_exe*/ None,
+    )?);
+    let executor = NoiseChannelIdentity::generate()?;
+    let harness = NoiseChannelIdentity::generate()?;
+    let options = ExecServerClientConnectOptions {
+        initialize_timeout: Duration::from_secs(1),
+        ..ExecServerClientConnectOptions::default()
+    };
+
+    let (original, _original_relay) =
+        open_relay_noise_test_connection(&processor, &executor, harness.clone()).await?;
+    let original = ExecServerClient::connect(original, options.clone()).await?;
+    let resume = ExecServerClientConnectOptions {
+        resume_session_id: original.session_id(),
+        ..options
+    };
+
+    for contender in [harness, NoiseChannelIdentity::generate()?] {
+        let (connection, _relay) =
+            open_relay_noise_test_connection(&processor, &executor, contender).await?;
+        assert!(matches!(
+            ExecServerClient::connect(connection, resume.clone()).await,
+            Err(ExecServerError::Server {
+                code: SESSION_ALREADY_ATTACHED_ERROR_CODE,
+                ..
+            })
+        ));
+    }
+    original.force_environment_info().await?;
+    Ok(())
+}
+
+async fn open_relay_noise_test_connection(
+    processor: &ConnectionProcessor,
+    executor: &NoiseChannelIdentity,
+    harness: NoiseChannelIdentity,
+) -> Result<(
+    JsonRpcConnection,
+    AbortOnDropHandle<RendezvousDisconnectReason>,
+)> {
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let ((harness_websocket, _), executor_websocket) = tokio::try_join!(
+        tokio_tungstenite::client_async("ws://localhost", client),
+        accept_async(server),
+    )?;
+    let release = Arc::new(Notify::new());
+    release.notify_one();
+    let relay = AbortOnDropHandle::new(tokio::spawn(run_multiplexed_environment(
+        executor_websocket,
+        processor.clone(),
+        ENVIRONMENT_ID.to_string(),
+        EXECUTOR_REGISTRATION_ID.to_string(),
+        executor.clone(),
+        BlockingValidator {
+            calls: Arc::new(AtomicUsize::new(0)),
+            release,
+        },
+    )));
+    let connection = noise_harness_connection_from_websocket_with_readiness(
+        harness_websocket,
+        NoiseHarnessConnectionArgs {
+            connection_label: "relay Noise test".to_string(),
+            environment_id: ENVIRONMENT_ID.to_string(),
+            executor_registration_id: EXECUTOR_REGISTRATION_ID.to_string(),
+            identity: harness,
+            responder_public_key: executor.public_key(),
+            harness_key_authorization: "authorization".to_string(),
+        },
+    );
+    timeout(Duration::from_secs(1), connection.handshake_ready).await???;
+    Ok((connection.connection, relay))
 }
 
 #[tokio::test]

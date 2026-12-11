@@ -7,6 +7,44 @@ pub use crate::guardian::PreparedGuardianContext;
 pub use crate::guardian::prepare_review_prewarm;
 pub use crate::mcp_tool_call::conversation_history::conversation_history_tools;
 
+use crate::session::session::Session;
+use codex_history::RolloutItem;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::GuardianResponseAttribution;
+use codex_protocol::protocol::RawResponseCompletedEvent;
+use codex_protocol::protocol::TokenUsage;
+use std::sync::Weak;
+
+/// Reviewers are pooled across turns, so only the requesting thread is bound here.
+pub(crate) struct GuardianParent(pub(crate) Weak<Session>);
+
+impl crate::CodexThread {
+    /// Save a classifier response on the requesting turn, even after that turn ends.
+    pub async fn record_guardian_usage(
+        &self,
+        attribution: GuardianResponseAttribution,
+        response_id: String,
+        usage: TokenUsage,
+    ) {
+        let item = guardian_usage_item(attribution, response_id, usage);
+        self.session.persist_rollout_items(&[item]).await;
+    }
+}
+
+pub(crate) fn guardian_usage_item(
+    attribution: GuardianResponseAttribution,
+    response_id: String,
+    usage: TokenUsage,
+) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::RawResponseCompleted(RawResponseCompletedEvent {
+        response_id,
+        guardian: Some(attribution),
+        token_usage: Some(usage),
+        usage_metadata: None,
+        thought: None,
+    }))
+}
+
 /// Opts a root into session-owned evidence saves that survive turn cancellation.
 /// Install at thread startup. Reviewers do not wait for these writes.
 pub struct PreserveReviewWrites;
@@ -97,7 +135,9 @@ pub trait AttachedReviewer: Send + Sync {
 /// Dropping an interrupted reservation discards its partially admitted conversation.
 pub trait PreparedAssessment: Send + Sync {
     fn runtime(&self) -> &GuardianReviewSession;
-    /// Whether this reservation opened a reviewer or continued a retained one.
+    /// How the reviewer was acquired for this request.
     fn session_kind(&self) -> codex_analytics::GuardianReviewSessionKind;
+    /// A fork can start either cold or with a prior completed review.
+    fn has_prior_review_context(&self) -> bool;
     fn finish(self: Box<Self>, disposition: codex_guardian_reviewer::SessionDisposition);
 }

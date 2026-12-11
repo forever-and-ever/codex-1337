@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 3357
 expression: "context_snapshot::format_request_history_snapshot(scenario, &requests,\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Ranked search prints a deferred tool declaration before a later code cell invokes it, yields, and completes through wait.
@@ -36,7 +37,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 151 LINES; ~4711 TOKENS; hash=ef231593d2f69428>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -65,7 +66,7 @@ Settings:
         </nested_tools>
     [02] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is currently never.
         </permissions instructions>
     [03] <collaboration_mode># Collaboration Mode: Default
 
@@ -77,9 +78,9 @@ Settings:
 
         Use the `request_user_input` tool only when it is listed in the available tools for this turn.
 
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
+        For optional questions that would materially improve the work, omit `blocking` or set it to `false`.
 
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
+        A nonblocking call does not return answers. Continue useful work while waiting; if no optional answer arrives, proceed with a stated assumption.
 
         Never use the `request_user_input` tool for permission requests or permission-related escalations.
         </collaboration_mode>
@@ -118,13 +119,34 @@ Settings:
 07:custom_tool_call/exec:const result = await tools.tool_search({query: "calendar_timezone_option_99", limit: 1});
     store("calendarToolName", result.tools[0].name);
     text(result.tools[0].name);
-    text(result.tools[0].description);
+    text(describe_tool(result.tools[0].name));
 08:custom_tool_call_output:Script completed
     Output:
-     | mcp__codex_apps__calendar_timezone_option_99 | Read timezone option 99.
+     | mcp__codex_apps__calendar_timezone_option_99 | Call: await tools.mcp__codex_apps__calendar_timezone_option_99(args).
+    Parameters: object
+      filter (optional): value
+        at least one, variant 1: null
+        at least one, variant 2: object
+        all, variant 1: object
+          name (optional): string
+      objectFilter (optional): value
+        at least one, variant 1: null
+        at least one, variant 2: object
+        all, variant 1: object
+          name (optional): string
+      timezone (optional): object
+        name (required): string
+        at least one, variant 1: string
+        at least one, variant 2: object
+      Other fields forbidden.
+    Returns: MCP result: content blocks; optional structuredContent, isError and _meta. Inspect isError; use..., {detail: "output"}) for the declared result fields. [hash=989be42a5cd293a4]
+
+    Read timezone option 99.
+
+    Plan events and manage your calendar.
 -- request 3 (turn) --
 09:custom_tool_call/exec:const name = load("calendarToolName");
-    text((await tools[name]({ timezone: "UTC" })).content[0].text);
+    text((await tools[name]({ timezone: "UTC", filter: null, objectFilter: {} })).content[0].text);
     text('started'); yield_control(); text('finished');
 10:custom_tool_call_output:Script running with cell ID 2
     Output:

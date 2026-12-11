@@ -9,6 +9,8 @@ use codex_protocol::turn_input::CyberAccessProgram;
 use std::sync::Arc;
 
 pub use crate::session::turn_context::ContinuationCyberAccessProgram;
+pub use crate::session::turn_context::prepare_prediction;
+pub(crate) use crate::session::turn_context::record_prediction_source;
 
 /// Host requirement for every model request issued by this thread.
 ///
@@ -52,6 +54,15 @@ impl ApiKeyCyberAccessPrograms {
             Self::Disabled
         }
     }
+
+    pub(crate) fn validate_provider(self, program: Option<CyberAccessProgram>) -> Result<()> {
+        if program.is_some() && matches!(self, Self::UnsupportedProvider) {
+            return Err(CodexErr::InvalidRequest(
+                "The selected provider does not support explicit access programs.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn for_provider(
@@ -74,20 +85,22 @@ pub fn for_auth(
     let Some(program) = program else {
         return Ok(None);
     };
-    let Some(auth) = auth else {
-        return Ok(None);
-    };
+    policy.validate_provider(Some(program))?;
+    let auth = auth.ok_or_else(|| {
+        CodexErr::InvalidRequest("An explicit access program requires authentication.".into())
+    })?;
     if auth.is_chatgpt_auth() || matches!(auth, CodexAuth::Headers(_)) {
         return Ok(Some(program.into()));
     }
     if !auth.is_api_key_auth() {
-        return Ok(None);
+        return Err(CodexErr::InvalidRequest(
+            "Explicit access programs are not supported by this account's credentials.".into(),
+        ));
     }
-    match policy {
-        ApiKeyCyberAccessPrograms::UnsupportedProvider => Ok(None),
-        ApiKeyCyberAccessPrograms::Disabled => Err(CodexErr::InvalidRequest(
-            "Cyber access programs are disabled for this API-key session.".to_owned(),
-        )),
-        ApiKeyCyberAccessPrograms::Enabled => Ok(Some(program.into())),
+    if matches!(policy, ApiKeyCyberAccessPrograms::Disabled) {
+        return Err(CodexErr::InvalidRequest(
+            "Cyber access programs are disabled for this API-key session.".into(),
+        ));
     }
+    Ok(Some(program.into()))
 }

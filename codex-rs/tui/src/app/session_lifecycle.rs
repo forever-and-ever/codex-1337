@@ -678,6 +678,9 @@ impl App {
                         server_request_thread_id(request) == Some(thread_id)
                     }
                     ThreadBufferedEvent::HistoryEntryResponse(_) => true,
+                    ThreadBufferedEvent::InterruptFailure(failure) => {
+                        failure.key == app_server.backend_id().thread(thread_id)
+                    }
                     ThreadBufferedEvent::FarmReceipt {
                         thread_id: origin, ..
                     } => *origin == thread_id,

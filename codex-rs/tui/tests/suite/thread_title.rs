@@ -7,7 +7,6 @@ use core_test_support::responses;
 use std::io::Write;
 use std::time::Duration;
 use std::time::Instant;
-use unicode_width::UnicodeWidthStr;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn automatic_title_after_continue_anyway() -> Result<()> {
@@ -103,19 +102,16 @@ status_line = ['thread-title']",
     }
     assert_eq!(foreground.requests().len(), 1);
 
-    // The fork presents answered requests as collapsed command results.
-    let screen = terminal.screen_contents();
-    let (column, row) = screen
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("Command"))
-        .find_map(|(row, line)| {
-            let (before, _) = line.split_once("[out]")?;
-            Some((before.width() + 1, row + 1))
-        })
-        .ok_or_else(|| anyhow::anyhow!("missing command result control; screen:\n{screen}"))?;
-    terminal.write_input(format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes())?;
+    // The acknowledged answer is a question result, not command output.
+    terminal.wait_for_screen("Questions 1/1 answered")?;
     terminal.wait_for_screen("answer: Continue anyway")?;
+    assert_eq!(
+        terminal
+            .screen_contents()
+            .matches("answer: Continue anyway")
+            .count(),
+        1
+    );
     assert!(
         !terminal.screen_contains("temporary structured threads cannot request"),
         "{}",

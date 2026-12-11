@@ -149,9 +149,10 @@ async fn approval_keys_include_environment_id() {
 }
 
 #[tokio::test]
-async fn sandbox_cwd_uses_patch_action_cwd() {
+async fn sandbox_cwd_uses_environment_cwd() {
     let runtime = ApplyPatchRuntime::new();
     let path = std::env::temp_dir()
+        .join("nested")
         .join("apply-patch-runtime-sandbox-cwd.txt")
         .abs();
     let req = ApplyPatchRequest {
@@ -170,7 +171,7 @@ async fn sandbox_cwd_uses_patch_action_cwd() {
         permissions_preapproved: false,
     };
 
-    assert_eq!(runtime.sandbox_cwd(&req), Some(&req.action.cwd));
+    assert_eq!(runtime.sandbox_cwd(&req), Some(req.turn_environment.cwd()));
 }
 
 #[tokio::test]

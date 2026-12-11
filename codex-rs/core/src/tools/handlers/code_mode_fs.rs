@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::apply_granted_turn_permissions;
-use super::resolve_tool_environment;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
@@ -68,7 +67,7 @@ impl ToolExecutor<ToolInvocation> for FileSystemHandler {
                 [
                     ("operation", JsonSchema::string_enum(vec!["read".into(), "write".into()], /*description*/ None)),
                     ("path", JsonSchema::string(None)),
-                    ("environment_id", JsonSchema::string(None)),
+                    ("environment_id", JsonSchema::string(Some(super::ENVIRONMENT_ID_DESCRIPTION.into()))),
                     ("encoding", JsonSchema::string_enum(vec!["utf8".into()], /*description*/ None)),
                     ("data", JsonSchema::any_of(vec![
                         JsonSchema::string(None),
@@ -106,10 +105,10 @@ impl ToolExecutor<ToolInvocation> for FileSystemHandler {
                     ..
                 } => (path, environment_id),
             };
-            let environment = resolve_tool_environment(
-                &invocation.step_context.environments,
-                environment_id.as_deref(),
-            )?;
+            let environment = invocation
+                .step_context
+                .environments
+                .resolve_env(environment_id.as_deref())?;
             let path = environment.cwd().join(path).map_err(fault)?;
             let grants = apply_granted_turn_permissions(
                 &invocation.step_context,

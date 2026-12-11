@@ -99,7 +99,9 @@ fn window_display(
     clock_format: ClockFormat,
 ) -> RateLimitWindowDisplay {
     RateLimitWindowDisplay {
+        captured_at: captured_at.unwrap_or(now),
         used_percent: (100.0 - window.remaining_percent).clamp(0.0, 100.0),
+        resets_at_unix: window.resets_at,
         resets_at: window
             .resets_at
             .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))

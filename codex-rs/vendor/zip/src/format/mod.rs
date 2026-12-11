@@ -37,10 +37,10 @@ pub(crate) use find_central_directory::find_central_directory_end;
 ///```
 /// # fn main() -> Result<(), zip::result::ZipError> {
 /// # #[cfg(target_pointer_width = "64")]
-/// # #[cfg(all(target_endian = "little", not(miri)))] // too long to run on miri
+/// # #[cfg(not(miri))] // too long to run on miri
 /// # {
 /// use std::io::{self, Cursor, Write};
-/// use std::error::Error;
+/// use core::error::Error;
 /// use zip::{ZipWriter, write::SimpleFileOptions};
 ///
 /// let mut zip = ZipWriter::new(Cursor::new(Vec::new()));

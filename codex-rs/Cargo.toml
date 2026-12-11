@@ -59,6 +59,7 @@ members = [
     "http-client",
     "http-headers-helper",
     "secrets",
+    "environment-id",
     "exec",
     "file-system",
     "exec-server-protocol",
@@ -176,7 +177,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.174.0"
+version = "0.177.1"
 # Track the edition for all workspace crates in one place. Individual
 # crates can still override this value, but keeping it here means new
 # crates created with `cargo new -w ...` automatically inherit the 2024
@@ -237,6 +238,7 @@ codex-core-plugin-common = { path = "core-plugin-common" }
 codex-core-plugins = { path = "core-plugins" }
 codex-diagnostics = { path = "diagnostics" }
 codex-direct-tool-timing = { path = "direct-tool-timing" }
+codex-environment-id = { path = "environment-id" }
 codex-exec = { path = "exec" }
 codex-file-system = { path = "file-system" }
 codex-exec-server-protocol = { path = "exec-server-protocol" }
@@ -355,7 +357,7 @@ core_test_support = { path = "core/tests/common" }
 age = "0.12.1"
 ansi-to-tui = "8.0.1"
 anyhow = "1"
-arboard = "3"
+arboard = "3.7"
 arc-swap = "1.9.0"
 assert_cmd = "2"
 assert_matches = "1.5.0"
@@ -467,6 +469,7 @@ ratatui = { version = "0.30.2", default-features = false, features = [
     "underline-color",
 ] }
 ratatui-macros = "0.7.2"
+rayon-core = "1.13.0"
 # Tests sign with ring, as rtc does in shipped builds; aws_lc_rs would take precedence.
 rcgen = { version = "0.14.7", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = "1.12.3"
@@ -488,7 +491,7 @@ seccompiler = "0.5.0"
 semver = "1.0"
 serde = { version = "1", features = ["rc"] }
 serde_ignored = "0.1.14"
-serde_json = "1"
+serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
 serde_with = "3.17"
 serde_yaml = "0.9"
@@ -507,6 +510,7 @@ symphonia = { version = "0.6.0", default-features = false, features = [
     "ogg",
     "wav",
 ] }
+symphonia-common = "0.6.0"
 # Keep SQLx versions in sync; when bumping, audit the SQLite constructor deny list in clippy.toml.
 sqlx = { version = "=0.9.0", default-features = false, features = [
     "chrono",
@@ -565,6 +569,7 @@ uds_windows = "1.1.0"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"
 unicode-normalization = "0.1.25"
+unicode-general-category = "1.1"
 unicode-segmentation = "1.12.0"
 unicode-width = "0.2"
 url = "2.5.9"
@@ -583,7 +588,7 @@ windows-sys = "0.61.2"
 winreg = "0.55.0"
 # Keep the zip 2.x feature set. In zip 9, `bzip2-rs` selects the bzip2-sys
 # backend we already build; the default selects libbz2-rs-sys instead.
-zip = { version = "9.0.5", default-features = false, features = [
+zip = { version = "9.9.0", default-features = false, features = [
     "aes-crypto",
     "bzip2-rs",
     "deflate",

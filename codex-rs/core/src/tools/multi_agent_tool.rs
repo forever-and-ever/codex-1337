@@ -30,6 +30,25 @@ pub(super) fn multi_agent_v2_handler(
         if let ToolSpec::Function(tool) = handler.spec()
             && let Some(properties) = &tool.parameters.properties
         {
+            if tool.name == "spawn_agent"
+                && let Some(catalog) = parameters.properties.as_mut()
+            {
+                // The harness alone grants the selector; a catalog cannot widen or require it.
+                for name in ["environment_ids", "service_tier"] {
+                    if let Some(schema) = properties.get(name) {
+                        catalog.insert(name.to_owned(), schema.clone());
+                    } else {
+                        catalog.remove(name);
+                    }
+                }
+                if let Some(required) = parameters.required.take() {
+                    let mut required = required.into_vec();
+                    required.retain(|name| {
+                        !matches!(name.as_str(), "environment_ids" | "service_tier")
+                    });
+                    parameters.required = Some(required.into());
+                }
+            }
             if properties.contains_key("plaintext_message") {
                 // Catalog customization cannot change the work-order transport contract.
                 if parameters.required != tool.parameters.required

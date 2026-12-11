@@ -45,6 +45,10 @@ impl TryFrom<ConfigServerInput> for ConfigServer {
 }
 
 impl ConfigServer {
+    pub fn explicit_oauth(&self) -> Option<&ConfigServerOAuth> {
+        self.oauth.as_deref()
+    }
+
     /// Validates the trusted settings and returns the normalized base URL.
     pub fn validated_base_url(&self) -> Result<String, String> {
         let validate_https_url = |value: &str| {

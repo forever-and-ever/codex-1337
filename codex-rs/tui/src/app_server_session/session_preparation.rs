@@ -434,7 +434,7 @@ impl ViewPreparation {
                         sort_direction: Some(SortDirection::Desc), items_view: Some(TurnItemsView::Summary),
                     },
                 }).await?;
-                thread.turns = page.data.into_iter().rev().collect();
+                thread.turns = page.data.into_iter().rev().map(|entry| entry.turn).collect();
                 observations.history = HistoryPaginationUpdate::Summary(thread_id);
                 history_notice = Some("Showing up to 100 recent prompts and final replies. Intermediate messages and tool activity are unavailable.");
             }

@@ -248,6 +248,7 @@ pub(super) fn hint_area(area: Rect) -> Rect {
 
 impl ChatComposer {
     pub(super) fn passive_hints(&self, options: ComposerRenderOptions<'_>) -> Option<Hints> {
+        let mut hints = Hints::default();
         let mode = self.footer_mode();
         if self.footer.local_shell_notice.is_some()
             || options.footer.is_some()
@@ -259,7 +260,6 @@ impl ChatComposer {
         {
             return None;
         }
-        let mut hints = Hints::default();
         hints.add(Shell, self.shell_mode_footer_line());
         // TELOS(fullscreen-only): native mode indicators live in the ruled status section.
         let native_modes = options.separate_status_line

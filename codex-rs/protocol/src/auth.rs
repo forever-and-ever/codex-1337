@@ -74,6 +74,9 @@ impl PlanType {
             }
             "business" => Self::Known(KnownPlan::Business),
             "ent26" => Self::Known(KnownPlan::Ent26),
+            "hc_consumption" => Self::Known(KnownPlan::HcConsumption),
+            "law" => Self::Known(KnownPlan::Law),
+            "finserv" => Self::Known(KnownPlan::FinServ),
             "enterprise_cbp_automation" => Self::Known(KnownPlan::EnterpriseCbpAutomation),
             "enterprise_cbp_usage_based" => Self::Known(KnownPlan::EnterpriseCbpUsageBased),
             "enterprise" | "hc" => Self::Known(KnownPlan::Enterprise),
@@ -103,6 +106,10 @@ pub enum KnownPlan {
     SelfServeBusinessUsageBased,
     Business,
     Ent26,
+    #[serde(rename = "hc_consumption")]
+    HcConsumption,
+    Law,
+    FinServ,
     #[serde(rename = "enterprise_cbp_automation")]
     EnterpriseCbpAutomation,
     #[serde(rename = "enterprise_cbp_usage_based")]
@@ -136,7 +143,7 @@ impl KnownPlan {
             Self::Ent26 => "Enterprise",
             Self::EnterpriseCbpAutomation => "Enterprise (Automation)",
             Self::EnterpriseCbpUsageBased => "Enterprise CBP Usage Based",
-            Self::Enterprise => "Enterprise",
+            Self::Enterprise | Self::HcConsumption | Self::Law | Self::FinServ => "Enterprise",
             Self::Edu => "Edu",
             Self::EduPlus => "Edu Plus",
             Self::EduPro => "Edu Pro",
@@ -158,6 +165,9 @@ impl KnownPlan {
             Self::SelfServeBusinessUsageBased => "self_serve_business_usage_based",
             Self::Business => "business",
             Self::Ent26 => "ent26",
+            Self::HcConsumption => "hc_consumption",
+            Self::Law => "law",
+            Self::FinServ => "finserv",
             Self::EnterpriseCbpAutomation => "enterprise_cbp_automation",
             Self::EnterpriseCbpUsageBased => "enterprise_cbp_usage_based",
             Self::Enterprise => "enterprise",
@@ -177,6 +187,9 @@ impl KnownPlan {
                 | Self::SelfServeBusinessUsageBased
                 | Self::Business
                 | Self::Ent26
+                | Self::HcConsumption
+                | Self::Law
+                | Self::FinServ
                 | Self::EnterpriseCbpAutomation
                 | Self::EnterpriseCbpUsageBased
                 | Self::Enterprise
@@ -237,6 +250,9 @@ mod tests {
         );
         for (raw, known) in [
             ("promax", KnownPlan::ProMax),
+            ("hc_consumption", KnownPlan::HcConsumption),
+            ("law", KnownPlan::Law),
+            ("finserv", KnownPlan::FinServ),
             ("edu_plus", KnownPlan::EduPlus),
             ("edu_pro", KnownPlan::EduPro),
             ("sci", KnownPlan::Sci),

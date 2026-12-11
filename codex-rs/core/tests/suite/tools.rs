@@ -109,6 +109,7 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
                             "properties": {},
                             "additionalProperties": false,
                         }),
+                        output_schema: None,
                         defer_loading: false,
                     },
                 )],
@@ -124,6 +125,7 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
                 "properties": {},
                 "additionalProperties": false,
             }),
+            output_schema: None,
             defer_loading: false,
         })]
     };

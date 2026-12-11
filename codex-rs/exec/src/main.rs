@@ -43,7 +43,11 @@ fn main() -> anyhow::Result<()> {
             .config_overrides
             .prepend_root_overrides(top_cli.config_overrides);
 
-        run_main(inner, arg0_paths).await?;
+        if let Err(err) = run_main(inner, arg0_paths).await {
+            // A timed-out filesystem read can keep the runtime from shutting down.
+            eprintln!("Error: {err:?}");
+            std::process::exit(1);
+        }
         Ok(())
     })
 }

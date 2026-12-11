@@ -529,6 +529,7 @@ mod tests {
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Legacy,
             history_base: None,
+            last_inherited_turn_id: None,
             inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
@@ -745,6 +746,7 @@ mod tests {
                 TurnStartedEvent {
                     turn_attribution: None,
                     turn_id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     trace_id: None,
                     started_at: None,
@@ -773,6 +775,7 @@ mod tests {
                 thread_settings: ThreadSettingsSnapshot {
                     openrouter_transport: Default::default(),
                     account_id: None,
+                    spawn_environment_ids: None,
                     disabled_plugin_ids: Vec::new(),
                     guardian_retention: None,
                     model: "gpt-5.2-codex".to_string(),

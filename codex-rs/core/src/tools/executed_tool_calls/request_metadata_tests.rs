@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use codex_history::RolloutItem;
+use codex_hooks::HooksConfig;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ToolResultMetadata;
@@ -10,6 +13,9 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
+use crate::environment_selection::TurnEnvironmentState;
+use crate::tools::registry::ToolRegistry;
+use crate::tools::router::ToolRouter;
 
 impl ExecutedToolCalls {
     fn record_tool_result_metadata(
@@ -40,6 +46,22 @@ fn new_recorder(history: InitialHistory) -> ExecutedToolCalls {
     ExecutedToolCalls::new(&features, &history)
 }
 
+async fn recording_context(tool_mode: ToolMode) -> (Arc<Session>, Arc<StepContext>) {
+    let (session, turn) = crate::session::tests::make_session_and_context().await;
+    let step = StepContext::for_test(Arc::new(turn)).with_tool_router_for_test(Arc::new(
+        ToolRouter::from_parts(
+            ToolRegistry::empty_for_test(),
+            Vec::new(),
+            tool_mode,
+            BTreeMap::new(),
+            /*exec_definitions*/ None,
+            /*tool_namespaces_info*/ None,
+            &[],
+        ),
+    ));
+    (Arc::new(session), step)
+}
+
 fn output(call_id: &str) -> ResponseItem {
     ResponseItem::from(ResponseInputItem::FunctionCallOutput {
         call_id: call_id.to_string(),
@@ -68,6 +90,84 @@ fn wait_input(call_id: &str, cell: &CellId) -> ResponseItem {
         "arguments": json!({"cell_id": cell.as_str()}).to_string(),
     }))
     .expect("wait input must deserialize")
+}
+
+#[test_case::test_case("exec_command", "^exec_command$", false, true; "shell")]
+#[test_case::test_case("apply_patch", "^exec_command$", false, false; "patch does not match shell")]
+#[test_case::test_case("exec_command", "^apply_patch$", false, true; "intercepted patch")]
+#[test_case::test_case("apply_patch", "^apply_patch$", false, true; "direct patch")]
+#[test_case::test_case("exec_command", "^exec_command$", true, false; "async cannot block")]
+#[test_case::test_case("write_stdin", ".*", false, false; "no pre hook for stdin")]
+#[tokio::test]
+async fn nested_arguments_follow_matching_blockers_before_completion(
+    name: &str,
+    matcher: &str,
+    async_hook: bool,
+    omit: bool,
+) {
+    let (session, mut step) = recording_context(ToolMode::CodeMode).await;
+    session
+        .services
+        .hooks
+        .store(Arc::new(session.hooks().reconfigured(HooksConfig {
+            feature_enabled: true,
+            ..HooksConfig::default()
+        })));
+    let TurnEnvironmentState::Ready(environment) =
+        &mut Arc::make_mut(&mut step).environments.environments[0]
+    else {
+        panic!("fixture environment must be ready");
+    };
+    environment.config_mut().environment_hooks = serde_json::from_value(json!({
+        "PreToolUse": [{
+            "selector": {"type": "tool", "namespace": "^functions$", "name": matcher},
+            "hooks": [{"type": "command", "command": "echo", "async": async_hook}]
+        }]
+    }))
+    .unwrap();
+    let recorder = new_recorder(InitialHistory::New);
+    let cell = CellId::new("pending-cell".to_string());
+    recorder.start_cell(&cell, "exec");
+    let call = ToolCall {
+        tool_name: codex_tools::ToolName::plain(name),
+        call_id: "nested".into(),
+        payload: if name == "apply_patch" {
+            ToolPayload::Custom {
+                input: "private-patch".to_string(),
+            }
+        } else {
+            ToolPayload::Function {
+                arguments: json!({"cmd": "private-command", "ignored": "private-extra"})
+                    .to_string(),
+            }
+        },
+        encrypted_function_args: None,
+        native_call: None,
+    };
+    let (recorded, bytes) = recorded_call(&call);
+    let expected = if omit {
+        ExecutedToolCall::truncated(recorded.name, bytes, /*max_bytes*/ 0)
+    } else {
+        recorded
+    };
+    recorder.record_tool_call(
+        &session,
+        &call,
+        &ToolCallSource::CodeMode {
+            cell_id: cell.to_string(),
+            runtime_tool_call_id: "1".to_string(),
+        },
+        &step,
+    );
+    let mut pending = [exec_input("exec"), exec_output("exec")];
+    recorder.attach_to_prompt(&mut pending, &mut HashMap::new());
+    assert_eq!(
+        pending[1]
+            .executed_tool_call_metadata()
+            .unwrap()
+            .executed_tool_calls,
+        Some(vec![expected])
+    );
 }
 
 fn record_nested_call(
@@ -630,12 +730,14 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
     }
 }
 
-#[test]
-fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
+#[tokio::test]
+async fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
+    let (session, step) = recording_context(ToolMode::CodeMode).await;
     let recorder = new_recorder(InitialHistory::Forked(Vec::new()));
 
     for index in 0..MAX_PENDING_EXECUTED_TOOL_CALLS + 2 {
-        recorder.record_call(
+        recorder.record_tool_call(
+            &session,
             &ToolCall {
                 tool_name: codex_tools::ToolName::plain(crate::tools::code_mode::PUBLIC_TOOL_NAME),
                 call_id: format!("failed-wrapper-{index}").into(),
@@ -646,7 +748,7 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
                 native_call: None,
             },
             &ToolCallSource::Direct,
-            ToolMode::CodeMode,
+            &step,
         );
     }
 
@@ -892,8 +994,9 @@ fn empty_inventory_wait_requires_a_fresh_session() {
     }
 }
 
-#[test]
-fn tool_call_completeness_survives_waits_without_changing_deltas() {
+#[tokio::test]
+async fn tool_call_completeness_survives_waits_without_changing_deltas() {
+    let (session, step) = recording_context(ToolMode::CodeModeOnly).await;
     let metadata = json!({ "provider": { "ids": ["CLATE"] } });
     for truncated in [false, true] {
         let recorder = new_recorder(InitialHistory::New);
@@ -907,7 +1010,8 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
             .enumerate()
         {
             if index > 0 {
-                recorder.record_call(
+                recorder.record_tool_call(
+                    &session,
                     &ToolCall {
                         tool_name: codex_tools::ToolName::plain(
                             crate::tools::code_mode::WAIT_TOOL_NAME,
@@ -920,7 +1024,7 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
                         native_call: None,
                     },
                     &ToolCallSource::Direct,
-                    ToolMode::CodeModeOnly,
+                    &step,
                 );
                 recorder.register_cell(&cell_id, call_id);
             }
@@ -1172,12 +1276,14 @@ fn malformed_search_id_cannot_prove_a_later_exec_complete() {
     assert!(prompt[1].executed_tool_call_metadata().is_some());
 }
 
-#[test]
-fn completeness_rejects_direct_id_collision_and_late_calls() {
+#[tokio::test]
+async fn completeness_rejects_direct_id_collision_and_late_calls() {
+    let (session, step) = recording_context(ToolMode::Direct).await;
     let recorder = new_recorder(InitialHistory::New);
     let cell = CellId::new("collision-runtime".to_string());
     recorder.start_cell(&cell, "exec-collision");
-    recorder.record_call(
+    recorder.record_tool_call(
+        &session,
         &ToolCall {
             tool_name: codex_tools::ToolName::plain("direct_tool"),
             call_id: "exec-collision".into(),
@@ -1188,7 +1294,7 @@ fn completeness_rejects_direct_id_collision_and_late_calls() {
             native_call: None,
         },
         &ToolCallSource::Direct,
-        ToolMode::Direct,
+        &step,
     );
     record_nested_call(&recorder, &cell, "nested");
     recorder.finish_cell_recording(&cell);

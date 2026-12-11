@@ -54,6 +54,7 @@
 //!             #[cfg(feature = "bracketed-paste")]
 //!             Event::Paste(data) => println!("{:?}", data),
 //!             Event::Resize(width, height) => println!("New size {}x{}", width, height),
+//!             Event::CellSize(width, height) => println!("Cell pixels {}x{}", width, height),
 //!         }
 //!     }
 //!     execute!(
@@ -100,6 +101,7 @@
 //!                 #[cfg(feature = "bracketed-paste")]
 //!                 Event::Paste(data) => println!("Pasted {:?}", data),
 //!                 Event::Resize(width, height) => println!("New size {}x{}", width, height),
+//!                 Event::CellSize(width, height) => println!("Cell pixels {}x{}", width, height),
 //!             }
 //!         } else {
 //!             // Timeout expired and no `Event` is available
@@ -129,8 +131,10 @@ pub(crate) mod timeout;
 
 #[cfg(feature = "derive-more")]
 use derive_more::derive::IsVariant;
+#[cfg(all(unix, feature = "event-stream"))]
+pub use stream::ColorReportHandoff;
 #[cfg(feature = "event-stream")]
-pub use stream::EventStream;
+pub use stream::{EventStream, TerminalEvent, TerminalEventStream};
 
 use crate::{
     Command, csi,
@@ -229,7 +233,6 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 pub fn read() -> std::io::Result<Event> {
     match internal::read(&EventFilter)? {
         InternalEvent::Event(event) => Ok(event),
-        #[cfg(unix)]
         _ => unreachable!(),
     }
 }
@@ -252,11 +255,99 @@ pub fn buffer_input(input: &[u8]) -> std::io::Result<()> {
     internal::lock_event_reader().buffer_input(input)
 }
 
-/// Whether discarding buffered input encountered an incomplete control sequence.
+/// The mutable Win32 keyboard reporting mode before a framed paste session.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win32InputMode {
+    /// Win32 keyboard reporting was already enabled.
+    Enabled,
+    /// Win32 keyboard reporting was disabled.
+    Disabled,
+}
+
+/// Prepare the Windows event reader for bracketed paste with Win32 key reports.
+///
+/// Call after enabling bracketed paste, in native console record mode with event
+/// streams paused. Checks the terminal's bracketed paste and Win32 keyboard
+/// reporting modes via DECRQM. Unrelated events stay in the shared reader.
+///
+/// On success, the caller can enable private mode 9001 and the
+/// ENABLE_VIRTUAL_TERMINAL_INPUT console flag. Restore both on handoff.
+/// With no confirmation, keep using native input. The function does not
+/// change either mode itself.
+#[cfg(windows)]
+pub fn prepare_windows_framed_paste(timeout: Duration) -> std::io::Result<Option<Win32InputMode>> {
+    if !cfg!(feature = "bracketed-paste") || timeout.is_zero() {
+        return Ok(None);
+    }
+    let start = std::time::Instant::now();
+    match internal::try_lock_event_reader_for(timeout) {
+        Some(mut reader) => {
+            reader.prepare_windows_framed_paste(timeout.saturating_sub(start.elapsed()))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Wait for a complete Windows input boundary before handing the console to another reader.
+///
+/// Pause all event streams first and leave the console in its current input mode. Decoded
+/// events and partial frames are retained, including when the deadline expires. A successful
+/// result observes a complete parser boundary and an empty console queue; it cannot prevent
+/// new input from arriving after the call returns. Only change console modes after success.
+#[cfg(windows)]
+pub fn prepare_windows_input_handoff(timeout: Duration) -> std::io::Result<bool> {
+    let start = std::time::Instant::now();
+    match internal::try_lock_event_reader_for(timeout) {
+        Some(mut reader) => {
+            reader.prepare_windows_input_handoff(timeout.saturating_sub(start.elapsed()))
+        }
+        None => Ok(false),
+    }
+}
+
+/// Default-color replies still outstanding when an external terminal probe stops reading.
 #[cfg(unix)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PendingColorReplies {
+    /// An OSC 10 reply has not completed.
+    pub foreground: bool,
+    /// An OSC 11 reply has not completed.
+    pub background: bool,
+}
+
+/// Replay probe input and retain ownership of outstanding default-color replies.
+///
+/// Pause all event streams first, as for [`buffer_input`]. `timeout` is the remaining
+/// reply budget, capped at two seconds. Incoming keys do not renew it. Matching
+/// replies retire their slots immediately.
+///
+/// While a reply is outstanding, an ambiguous Escape or Alt+] may wait until the
+/// budget expires. Once the reader observes the normal keyboard timeout, it delivers
+/// the key as soon as the next bytes rule out an OSC reply. A numeric selector
+/// followed by a semicolon identifies a reply.
+///
+/// This also arms the reader when `input` is empty, for replies that have not started yet.
+#[cfg(unix)]
+pub fn buffer_input_with_pending_color_replies(
+    input: &[u8],
+    pending: PendingColorReplies,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    let start = std::time::Instant::now();
+    let mut reader = internal::lock_event_reader();
+    reader.buffer_input_with_pending_color_replies(
+        input,
+        pending,
+        timeout.saturating_sub(start.elapsed()),
+    )
+}
+
+/// Whether discarding buffered input encountered an incomplete control sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputDiscardStatus {
-    /// Buffered events and incomplete input sequences were fully discarded.
+    /// Buffered user-input events and incomplete input sequences were fully discarded.
+    /// Decoded cell-size reports remain available for their outstanding query owners.
     Complete,
     /// A bracketed paste started before the discard and has not finished yet.
     BracketedPasteInProgress,
@@ -264,7 +355,11 @@ pub enum InputDiscardStatus {
     ControlSequenceInProgress,
 }
 
-/// Discard decoded events while preserving incomplete escape-sequence boundaries.
+/// Discard decoded user-input events while preserving incomplete escape-sequence boundaries.
+///
+/// Decoded [`Event::CellSize`] reports are retained so their owners can retire outstanding queries.
+/// A false [`poll`] result may only mean it timed out acquiring the reader lock; a shutting-down
+/// event worker can still enqueue a reply before this operation acquires that lock.
 ///
 /// This does not flush the operating system's terminal input queue. Callers that need a clean
 /// input boundary should drain it through the event reader. If an incomplete bracketed paste or
@@ -274,9 +369,20 @@ pub enum InputDiscardStatus {
 /// Drop or pause all active `EventStream`s and other blocking event-reader users before calling this
 /// function. Event readers share a global lock, so a concurrently blocked reader can prevent it from
 /// returning.
-#[cfg(unix)]
 pub fn discard_buffered_input() -> std::io::Result<InputDiscardStatus> {
     internal::lock_event_reader().discard_buffered_input()
+}
+
+/// Discard input after polling and draining decoded events at a screen transition.
+///
+/// While an ambiguous Escape can still resolve as a key, return
+/// [`InputDiscardStatus::ControlSequenceInProgress`] without discarding input.
+/// Continue draining events with [`poll`] and [`read`] before retrying. Otherwise
+/// this has the same semantics as [`discard_buffered_input`]. Use that function
+/// directly when incomplete input must be quarantined immediately.
+#[cfg(unix)]
+pub fn discard_buffered_input_after_poll() -> std::io::Result<InputDiscardStatus> {
+    internal::lock_event_reader().discard_buffered_input_after_poll()
 }
 
 /// Attempts to read a single [`Event`] without blocking the thread.
@@ -304,7 +410,6 @@ pub fn try_read() -> Option<Event> {
     match internal::try_read(&EventFilter) {
         Some(InternalEvent::Event(event)) => Some(event),
         None => None,
-        #[cfg(unix)]
         _ => unreachable!(),
     }
 }
@@ -591,6 +696,9 @@ pub enum Event {
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),
+    /// A response to CSI 16 t: the terminal cell width and height in pixels.
+    /// Zero dimensions mean that the terminal could not supply a usable size.
+    CellSize(u16, u16),
 }
 
 impl Event {
@@ -980,7 +1088,7 @@ bitflags! {
 
 /// Represents a key event.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, PartialOrd, Ord, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct KeyEvent {
     /// The key itself.
     pub code: KeyCode,
@@ -997,16 +1105,23 @@ pub struct KeyEvent {
     /// Only set if [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] has been enabled with
     /// [`PushKeyboardEnhancementFlags`].
     pub state: KeyEventState,
+    #[cfg(feature = "base-layout-key")]
+    /// The base layout character and its modifiers, when reported by the terminal.
+    ///
+    /// With Kitty's [`KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS`], a Russian
+    /// Ctrl+с can report `('c', KeyModifiers::CONTROL)` here. The modifiers
+    /// include Shift even when the active layout's shifted character in
+    /// [`code`](Self::code) consumes it. Comparisons and hashing use the active key.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub base_layout: Option<(char, KeyModifiers)>,
 }
 
 impl KeyEvent {
     pub const fn new(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
-        KeyEvent {
-            code,
-            modifiers,
-            kind: KeyEventKind::Press,
-            state: KeyEventState::empty(),
-        }
+        Self::new_with_kind(code, modifiers, KeyEventKind::Press)
     }
 
     pub const fn new_with_kind(
@@ -1014,12 +1129,7 @@ impl KeyEvent {
         modifiers: KeyModifiers,
         kind: KeyEventKind,
     ) -> KeyEvent {
-        KeyEvent {
-            code,
-            modifiers,
-            kind,
-            state: KeyEventState::empty(),
-        }
+        Self::new_with_kind_and_state(code, modifiers, kind, KeyEventState::empty())
     }
 
     pub const fn new_with_kind_and_state(
@@ -1033,7 +1143,13 @@ impl KeyEvent {
             modifiers,
             kind,
             state,
+            #[cfg(feature = "base-layout-key")]
+            base_layout: None,
         }
+    }
+
+    fn parts(self) -> (KeyCode, KeyModifiers, KeyEventKind, KeyEventState) {
+        (self.code, self.modifiers, self.kind, self.state)
     }
 
     // modifies the KeyEvent,
@@ -1071,33 +1187,13 @@ impl KeyEvent {
 
 impl From<KeyCode> for KeyEvent {
     fn from(code: KeyCode) -> Self {
-        KeyEvent {
-            code,
-            modifiers: KeyModifiers::empty(),
-            kind: KeyEventKind::Press,
-            state: KeyEventState::empty(),
-        }
+        Self::new(code, KeyModifiers::empty())
     }
 }
 
 impl PartialEq for KeyEvent {
     fn eq(&self, other: &KeyEvent) -> bool {
-        let KeyEvent {
-            code: lhs_code,
-            modifiers: lhs_modifiers,
-            kind: lhs_kind,
-            state: lhs_state,
-        } = self.normalize_case();
-        let KeyEvent {
-            code: rhs_code,
-            modifiers: rhs_modifiers,
-            kind: rhs_kind,
-            state: rhs_state,
-        } = other.normalize_case();
-        (lhs_code == rhs_code)
-            && (lhs_modifiers == rhs_modifiers)
-            && (lhs_kind == rhs_kind)
-            && (lhs_state == rhs_state)
+        self.normalize_case().parts() == other.normalize_case().parts()
     }
 }
 
@@ -1105,16 +1201,19 @@ impl Eq for KeyEvent {}
 
 impl Hash for KeyEvent {
     fn hash<H: Hasher>(&self, hash_state: &mut H) {
-        let KeyEvent {
-            code,
-            modifiers,
-            kind,
-            state,
-        } = self.normalize_case();
-        code.hash(hash_state);
-        modifiers.hash(hash_state);
-        kind.hash(hash_state);
-        state.hash(hash_state);
+        self.normalize_case().parts().hash(hash_state);
+    }
+}
+
+impl PartialOrd for KeyEvent {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for KeyEvent {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.parts().cmp(&other.parts())
     }
 }
 

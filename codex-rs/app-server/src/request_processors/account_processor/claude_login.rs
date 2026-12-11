@@ -52,7 +52,7 @@ impl AccountRequestProcessor {
             let store = AccountStore::new(processor.config.codex_home.to_path_buf());
             let (success, error) = match attempt.complete(&store).await {
                 Ok(id) => {
-                    let saved = async {
+                    let saved = Box::pin(async {
                         let _lock = codex_config::lock_account_preferences(
                             processor.config.codex_home.as_path(),
                         )
@@ -69,7 +69,7 @@ impl AccountRequestProcessor {
                             }])
                             .apply()
                             .await
-                    }
+                    })
                     .await;
                     (true, saved.err().map(|error| format!("Claude account saved, but the new-conversation default could not be saved: {error}")))
                 }

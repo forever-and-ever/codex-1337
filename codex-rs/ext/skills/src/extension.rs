@@ -373,7 +373,13 @@ where
                     &turn_catalog,
                     include_usage,
                     SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
-                        .with_omitted_descriptions(config.omit_descriptions),
+                        .with_omitted_descriptions(config.omit_descriptions)
+                        .with_host_path_compression(
+                            input
+                                .step_store
+                                .get::<crate::CompressSkillPaths>()
+                                .is_some(),
+                        ),
                     metadata_budget,
                 );
                 if let Some(message) = rendered.warning_message {

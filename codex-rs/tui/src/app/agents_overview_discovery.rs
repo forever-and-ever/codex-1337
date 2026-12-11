@@ -14,8 +14,10 @@ use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadListResponse;
 use codex_app_server_protocol::ThreadSortKey;
 use codex_app_server_protocol::ThreadSourceKind;
+use codex_protocol::ThreadId;
 use codex_protocol::protocol::SubAgentSource;
 use codex_state::PINNED_THREAD_SECTION_ID;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::sync::PoisonError;
 use tokio_util::task::AbortOnDropHandle;
@@ -44,6 +46,7 @@ pub(crate) async fn list_pinned_threads(
         vec![ThreadSourceKind::Exec, ThreadSourceKind::AppServer],
     ] {
         let mut cursor = None;
+        let mut seen_cursors = HashSet::new();
         loop {
             let result = handle
                 .request_typed::<ThreadListResponse>(ClientRequest::ThreadList {
@@ -81,6 +84,9 @@ pub(crate) async fn list_pinned_threads(
                     let Some(next_cursor) = next_cursor else {
                         break;
                     };
+                    if !seen_cursors.insert(next_cursor.clone()) {
+                        return Err("Pinned history returned a repeated cursor".to_string());
+                    }
                     cursor = Some(next_cursor);
                 }
                 Err(TypedRequestError::Server { source, .. })
@@ -345,7 +351,7 @@ impl App {
         &mut self,
         id: Uuid,
         rows: Vec<(Thread, bool)>,
-        cursor: AgentsOverviewDiscovery,
+        mut cursor: AgentsOverviewDiscovery,
         ok: bool,
     ) {
         let overview = &mut self.agents_overview;
@@ -371,6 +377,17 @@ impl App {
                     overview.unread.remove(&id);
                 }
             }
+        }
+        // Cached tasks already occupy dashboard slots and cannot add search matches.
+        for source in &mut cursor.sources {
+            while source
+                .rows
+                .pop_front_if(|(thread, _)| {
+                    ThreadId::from_string(&thread.id)
+                        .is_ok_and(|id| overview.threads.get(&id).is_some_and(Option::is_some))
+                })
+                .is_some()
+            {}
         }
         search.cursor = cursor;
         search.loading = false;

@@ -200,6 +200,7 @@ fn model_provider_from_proto(
         name: provider.name,
         base_url: provider.base_url,
         model_catalog_url: provider.model_catalog_url.map(Into::into),
+        usage_url: provider.usage_url.map(Into::into),
         env_key: provider.env_key,
         env_key_instructions: provider.env_key_instructions,
         experimental_bearer_token: provider.experimental_bearer_token.map(Into::into),
@@ -240,6 +241,7 @@ fn model_provider_to_proto(
         name,
         base_url,
         model_catalog_url,
+        usage_url,
         env_key,
         env_key_instructions,
         experimental_bearer_token,
@@ -277,6 +279,7 @@ fn model_provider_to_proto(
         name,
         base_url,
         model_catalog_url: model_catalog_url.map(RedactedString::into_inner),
+        usage_url: usage_url.map(RedactedString::into_inner),
         env_key,
         env_key_instructions,
         experimental_bearer_token: experimental_bearer_token.map(RedactedString::into_inner),
@@ -522,9 +525,10 @@ mod tests {
     }
 
     #[test]
-    fn model_provider_proto_defaults_standalone_web_search_to_false() {
+    fn model_provider_proto_defaults_missing_fields() {
         let expected = ModelProviderInfo {
             supports_standalone_web_search: false,
+            usage_url: None,
             ..expected_provider()
         };
         let proto = model_provider_to_proto("local", expected.clone());
@@ -550,6 +554,7 @@ mod tests {
                             model_catalog_url: Some(
                                 "http://127.0.0.1:8061/api/codex/models".to_string(),
                             ),
+                            usage_url: Some("http://127.0.0.1:8061/api/codex/usage/me".to_string()),
                             capabilities: Some(proto::ModelProviderCapabilities {
                                 cyber_access_programs: Some(true),
                             }),
@@ -625,6 +630,7 @@ mod tests {
             name: "Local".to_string(),
             base_url: Some("http://127.0.0.1:8061/api/codex".to_string()),
             model_catalog_url: Some("http://127.0.0.1:8061/api/codex/models".into()),
+            usage_url: Some("http://127.0.0.1:8061/api/codex/usage/me".into()),
             env_key: None,
             env_key_instructions: None,
             experimental_bearer_token: None,

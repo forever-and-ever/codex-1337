@@ -9,6 +9,42 @@ use crate::history_cell::ForkedThreadHistoryCell;
 use crate::style::accent_color;
 
 impl ChatWidget {
+    /// Voice transcripts, renames and goals can save a thread without a live turn.
+    pub(crate) fn has_persistable_activity(&self) -> bool {
+        self.is_agent_turn_running()
+            || self.last_turn_id().is_some()
+            || self.may_receive_realtime_transcripts()
+            || self.thread_display_name.is_some()
+            || self.current_goal_status.is_some()
+    }
+
+    /// A parked widget continues the session it originally received. Read-only
+    /// snapshots need reattachment, and voice uses its own background owner.
+    pub(crate) fn has_retainable_thread(&self, thread_id: ThreadId) -> bool {
+        self.thread_id == Some(thread_id)
+            && self.bottom_pane.thread_view_id() == self.view_id()
+            && !self.has_undispatched_input()
+            && self.thread_settings_confirmed
+            && !self.read_only_history
+            && !self.is_read_only_view()
+            && !self.has_provider_error()
+            && !self.has_realtime_handoff()
+    }
+
+    /// Reconcile this task with retained account state before sending its initial or queued prompt.
+    pub(crate) fn schedule_backend_banner_fallback(&mut self, thread_id: ThreadId) -> bool {
+        if !self.should_prefetch_rate_limits()
+            || (self.current_model() != crate::model_catalog::LUNA_RESERVE_MODEL
+                && self.backend_banner_fallback().is_none())
+        {
+            return false;
+        }
+        self.hold_rate_limit_recovery();
+        self.app_event_tx
+            .send(AppEvent::ApplyBackendBannerFallback { thread_id });
+        true
+    }
+
     pub(crate) fn accept_startup_approval_policy(
         &mut self,
         app_policy: &mut Constrained<codex_protocol::protocol::AskForApproval>,
@@ -92,6 +128,7 @@ impl ChatWidget {
         self.session_network_proxy = session.network_proxy.clone();
         let previous_thread_id = self.thread_id;
         if previous_thread_id != Some(session.thread_id) {
+            self.provider_turn_rate_limits.clear();
             self.dismiss_status_view();
             self.pending_status_quota.clear();
             self.dismiss_stale_model_picker();
@@ -105,8 +142,7 @@ impl ChatWidget {
         self.thread_settings_confirmed = session.thread_settings_confirmed;
         self.confirmed_permissions = session.confirmed_permissions.clone();
         self.sync_context_window_visibility();
-        self.daybreak_enabled = self.config.features.enabled(Feature::CliDaybreak)
-            && session.daybreak_enabled
+        self.daybreak_enabled = session.daybreak_enabled
             && !matches!(display, SessionConfiguredDisplay::SideConversation);
         self.session_draft = None;
         self.input_queue_frontend.server_messages.clear();
@@ -253,18 +289,8 @@ impl ChatWidget {
         self.reset_openrouter_status(previous_thread_id != self.thread_id);
         self.refresh_model_display();
         self.refresh_status_surfaces();
-        if previous_thread_id != self.thread_id
-            && self.should_prefetch_rate_limits()
-            && (self.current_model() == crate::model_catalog::LUNA_RESERVE_MODEL
-                || self.backend_banner_fallback().is_some())
-        {
-            // Reconcile this task with retained account state before sending its initial/queued
-            // prompt. Do not wait for the next usage poll after /new, /resume or a thread switch.
-            self.hold_rate_limit_recovery();
-            self.app_event_tx
-                .send(AppEvent::ApplyBackendBannerFallback {
-                    thread_id: session.thread_id,
-                });
+        if previous_thread_id != self.thread_id {
+            self.schedule_backend_banner_fallback(session.thread_id);
         }
         self.sync_service_tier_commands();
         self.sync_plugins_command_enabled();
@@ -298,7 +324,10 @@ impl ChatWidget {
             self.bump_active_cell_revision();
         }
         // Emit notices after replacing or removing the placeholder header.
-        if self.daybreak_enabled && previous_thread_id != self.thread_id {
+        if previous_thread_id != self.thread_id
+            && !matches!(display, SessionConfiguredDisplay::SideConversation)
+            && self.daybreak_turn_enabled()
+        {
             self.add_info_message("Daybreak is on for new turns.".into(), /*hint*/ None);
         }
         self.transcript.saw_copy_source_this_turn = false;

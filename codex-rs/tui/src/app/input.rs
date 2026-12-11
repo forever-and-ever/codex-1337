@@ -12,6 +12,21 @@ use crate::keymap::keymap_action_ids;
 mod select_mode;
 
 impl App {
+    pub(super) fn update_chat_keymap(&mut self, config: codex_config::types::TuiKeymap) {
+        self.chat_widget.apply_keymap_update(config, &self.keymap);
+    }
+
+    pub(super) fn resolve_key_layout(&self, tui: &tui::Tui, key: KeyEvent) -> KeyEvent {
+        self.keymap
+            .resolve_layout(key, &self.key_chord_matcher, || {
+                self.key_chord_contexts(tui)
+            })
+    }
+
+    pub(super) fn overlay_owns_input(&self) -> bool {
+        self.overlay.is_some()
+    }
+
     pub(super) fn should_recover_vim_insert_escape(
         &self,
         tui: &tui::Tui,
@@ -83,9 +98,7 @@ impl App {
         key_event: KeyEvent,
     ) -> Option<KeyEvent> {
         self.routed_key_activation = None;
-        if self.chat_widget.take_key_chord_reset() {
-            self.cancel_pending_key_chord();
-        }
+        self.expire_pending_key_chord(tui);
         if self
             .chat_widget
             .consume_view_transition_key_event(key_event)
@@ -205,6 +218,18 @@ impl App {
         if pending != was_pending {
             self.chat_widget.set_key_chord_pending(pending);
         }
+        if was_pending
+            && matches!(
+                matched,
+                crate::keymap::KeyChordMatch::PassThrough
+                    | crate::keymap::KeyChordMatch::Pending(_)
+                    | crate::keymap::KeyChordMatch::Cancelled
+            )
+            && (contexts.contains(crate::keymap::KeymapContext::VimNormal)
+                || contexts.contains(crate::keymap::KeymapContext::VimOperator))
+        {
+            self.cancel_focused_vim_count();
+        }
         match matched {
             crate::keymap::KeyChordMatch::PassThrough => {
                 if was_pending {
@@ -238,16 +263,27 @@ impl App {
             self.cancel_pending_key_chord();
         }
         let contexts = self.key_chord_contexts(tui);
-        if self.key_chord_matcher.expire(contexts) {
-            self.chat_widget.set_key_chord_pending(false);
+        if let Some(expired_contexts) = self.key_chord_matcher.expire(contexts) {
+            self.chat_widget.set_key_chord_pending(/*pending*/ false);
             self.chat_widget.request_redraw();
+            if expired_contexts == contexts
+                && (contexts.contains(crate::keymap::KeymapContext::VimNormal)
+                    || contexts.contains(crate::keymap::KeymapContext::VimOperator))
+            {
+                self.cancel_focused_vim_count();
+            }
         }
+    }
+
+    pub(super) fn cancel_focused_vim_count(&mut self) {
+        self.chat_widget.cancel_vim_count();
     }
 
     pub(super) fn cancel_pending_key_chord(&mut self) {
         self.chat_widget.cancel_quick_dial_menu();
         if self.key_chord_matcher.cancel() {
-            self.chat_widget.set_key_chord_pending(false);
+            self.cancel_focused_vim_count();
+            self.chat_widget.set_key_chord_pending(/*pending*/ false);
             self.chat_widget.request_redraw();
         }
     }
@@ -338,6 +374,11 @@ impl App {
                 .with(KeymapContext::Chat);
             let contexts = if self.transcript_view.is_detailed() {
                 contexts.with_transcript_close()
+            } else if self.local_settings.transcript_mode.is_owned()
+                && !self.transcript_view.has_active_interaction()
+                && !contexts.contains(KeymapContext::List)
+            {
+                contexts.with_chat_scroll()
             } else {
                 contexts
             };
@@ -413,6 +454,14 @@ impl App {
             }
         }
         tui.frame_requester().schedule_frame();
+    }
+
+    /// Windows can decode Enter alongside Ctrl+G. Keep it queued until the
+    /// editor accepts or rejects the handoff, while still servicing redraws.
+    pub(super) fn defer_input_for_editor(&self) -> bool {
+        cfg!(windows)
+            && self.overlay.is_none()
+            && self.chat_widget.external_editor_state() != ExternalEditorState::Closed
     }
 
     pub(super) fn request_external_editor_launch(&mut self, tui: &mut tui::Tui) {

@@ -251,11 +251,6 @@ async fn cyber_access_program_custom_provider_requires_capability(
             "Bearer Access Token"
         };
         let server = responses::start_mock_server().await;
-        let request = responses::mount_sse_once(
-            &server,
-            responses::sse(vec![responses::ev_completed("resp-1")]),
-        )
-        .await;
         let test = test_codex()
             .with_auth(auth)
             .with_config(move |config| {
@@ -273,19 +268,42 @@ async fn cyber_access_program_custom_provider_requires_capability(
             })
             .build_with_auto_env(&server)
             .await?;
-        submit(&test, Some(CyberAccessProgram::DaybreakRed), "hello").await?;
-        assert_eq!(
-            request.single_request().header("authorization").as_deref(),
-            Some(expected_authorization)
-        );
-        assert_eq!(
-            request
-                .single_request()
-                .body_json()
-                .get("access_programs")
-                .cloned(),
-            (capability == Some(true)).then(|| json!({"cyber": "daybreak_red"}))
-        );
+        if capability == Some(true) {
+            let request = responses::mount_sse_once(
+                &server,
+                responses::sse(vec![responses::ev_completed("resp-1")]),
+            )
+            .await;
+            submit(&test, Some(CyberAccessProgram::DaybreakRed), "hello").await?;
+            assert_eq!(
+                request.single_request().header("authorization").as_deref(),
+                Some(expected_authorization)
+            );
+            assert_eq!(
+                request.single_request().body_json()["access_programs"],
+                json!({"cyber": "daybreak_red"})
+            );
+        } else {
+            let error = submit(&test, Some(CyberAccessProgram::DaybreakRed), "hello")
+                .await
+                .expect_err("an unsupported explicit program must not silently continue");
+            assert!(
+                error
+                    .to_string()
+                    .contains("The selected provider does not support explicit access programs."),
+                "{error:#}"
+            );
+            assert!(
+                server
+                    .received_requests()
+                    .await
+                    .expect("recorded requests")
+                    .iter()
+                    .all(|request| !request.url.path().ends_with("/responses")),
+                "unsupported explicit requests must not reach inference"
+            );
+        }
+        test.codex.shutdown_and_wait().await?;
     }
     Ok(())
 }
@@ -1106,50 +1124,46 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
     let summary = json!({"type": "response.output_item.done", "item": {
         "type": "compaction", "encrypted_content": "CHILD_SUMMARY"
     }});
-    let requests = responses::mount_sse_sequence(
-        &server,
-        vec![
-            responses::sse(vec![
-                responses::ev_function_call("before-compact", "test_tool", "{}"),
-                responses::ev_completed_with_tokens("child-first", /*total_tokens*/ 500_000),
-            ]),
-            responses::sse(vec![
-                summary.clone(),
-                responses::ev_completed_with_tokens("compact", /*total_tokens*/ 10),
-            ]),
-            responses::sse(vec![responses::ev_completed_with_tokens(
-                "child-done",
-                /*total_tokens*/ 80,
-            )]),
-            responses::sse(vec![
-                summary.clone(),
-                responses::ev_completed_with_tokens("old-model-compact", /*total_tokens*/ 10),
-            ]),
-            responses::sse(vec![
-                responses::ev_function_call("before-derived-compact", "test_tool", "{}"),
-                responses::ev_completed_with_tokens(
-                    "new-model-first",
-                    /*total_tokens*/ 500_000,
-                ),
-            ]),
-            responses::sse(vec![
-                summary,
-                responses::ev_completed_with_tokens(
-                    "derived-program-compact",
-                    /*total_tokens*/ 10,
-                ),
-            ]),
-            responses::sse(vec![responses::ev_completed_with_tokens(
-                "new-model-done",
-                /*total_tokens*/ 80,
-            )]),
-            responses::sse(vec![responses::ev_completed_with_tokens(
-                "explicit-done",
-                /*total_tokens*/ 80,
-            )]),
-        ],
-    )
-    .await;
+    let mut child_responses = vec![
+        responses::sse(vec![
+            responses::ev_function_call("before-compact", "test_tool", "{}"),
+            responses::ev_completed_with_tokens("child-first", /*total_tokens*/ 500_000),
+        ]),
+        responses::sse(vec![
+            summary.clone(),
+            responses::ev_completed_with_tokens("compact", /*total_tokens*/ 10),
+        ]),
+        responses::sse(vec![responses::ev_completed_with_tokens(
+            "child-done",
+            /*total_tokens*/ 80,
+        )]),
+        responses::sse(vec![
+            summary.clone(),
+            responses::ev_completed_with_tokens("old-model-compact", /*total_tokens*/ 10),
+        ]),
+        responses::sse(vec![
+            responses::ev_function_call("before-derived-compact", "test_tool", "{}"),
+            responses::ev_completed_with_tokens("new-model-first", /*total_tokens*/ 500_000),
+        ]),
+        responses::sse(vec![
+            summary,
+            responses::ev_completed_with_tokens(
+                "derived-program-compact",
+                /*total_tokens*/ 10,
+            ),
+        ]),
+        responses::sse(vec![responses::ev_completed_with_tokens(
+            "new-model-done",
+            /*total_tokens*/ 80,
+        )]),
+    ];
+    if provider_programs {
+        child_responses.push(responses::sse(vec![responses::ev_completed_with_tokens(
+            "explicit-done",
+            /*total_tokens*/ 80,
+        )]));
+    }
+    let requests = responses::mount_sse_sequence(&server, child_responses).await;
     let version = if is_v2 {
         MultiAgentVersion::V2
     } else {
@@ -1169,7 +1183,8 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
         .with_model_info_override(child_model, move |model| {
             // An enabled choice must work even when this model only accepts Red or Blue.
             model.available_access_programs = Some(ModelAccessPrograms {
-                cyber: if saved_choice == Some(false)
+                cyber: if !provider_programs
+                    || saved_choice == Some(false)
                     || parent_program == CyberAccessProgram::Standard
                 {
                     vec![child_program, CyberAccessProgram::Standard]
@@ -1254,7 +1269,8 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
             .await?;
     }
     let mut created_threads = test.thread_manager.subscribe_thread_created();
-    submit(&test, Some(parent_program), "hello").await?;
+    // On an opted-out provider, ordinary turns still work without a program.
+    submit(&test, provider_programs.then_some(parent_program), "hello").await?;
     let child = test
         .thread_manager
         .get_thread(created_threads.recv().await?)
@@ -1297,7 +1313,21 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
             }),
         )
         .await?;
-    wait_for_successful_turn(&child).await;
+    let explicit = wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    if provider_programs {
+        assert!(
+            matches!(&explicit, EventMsg::TurnComplete(turn) if turn.error.is_none()),
+            "explicit turn failed: {explicit:?}"
+        );
+    } else {
+        assert!(
+            matches!(&explicit, EventMsg::TurnComplete(turn)
+            if turn.error.as_ref().is_some_and(|error| error.message.contains(
+                "The selected provider does not support explicit access programs."
+            ))),
+            "explicit requests cannot fall back on providers that opt out: {explicit:?}"
+        );
+    }
     child.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;
 
@@ -1318,6 +1348,21 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
             .map(|program| json!({"cyber": program}))
             .unwrap_or(json!(null))
     };
+    let mut expected_requests = vec![
+        json!([child_model, program_json(initial)]),
+        json!([child_model, program_json(initial)]),
+        json!([child_model, program_json(initial)]),
+        json!([child_model, program_json(initial)]),
+        json!([parent_model, program_json(next)]),
+        json!([parent_model, program_json(next)]),
+        json!([parent_model, program_json(next)]),
+    ];
+    if provider_programs {
+        expected_requests.push(json!([
+            parent_model,
+            program_json(Some(CyberAccessProgram::Standard))
+        ]));
+    }
     let requests = requests.requests();
     assert_eq!(
         requests
@@ -1327,19 +1372,7 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
                 json!([body["model"], body["access_programs"]])
             })
             .collect::<Vec<_>>(),
-        vec![
-            json!([child_model, program_json(initial)]),
-            json!([child_model, program_json(initial)]),
-            json!([child_model, program_json(initial)]),
-            json!([child_model, program_json(initial)]),
-            json!([parent_model, program_json(next)]),
-            json!([parent_model, program_json(next)]),
-            json!([parent_model, program_json(next)]),
-            json!([
-                parent_model,
-                program_json(provider_programs.then_some(CyberAccessProgram::Standard))
-            ]),
-        ]
+        expected_requests
     );
     assert_eq!(requests[1].inputs_of_type("compaction_trigger").len(), 1);
     assert_eq!(requests[3].inputs_of_type("compaction_trigger").len(), 1);

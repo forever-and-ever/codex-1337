@@ -1,0 +1,140 @@
+---
+source: core/tests/suite/scenarios_agent_eviction_tests.rs
+assertion_line: 548
+expression: "context_snapshot::format_request_history_snapshot(\"An encrypted message wakes an evicted V3 worker, which reports to the idle root and stops.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+---
+Scenario: An encrypted message wakes an evicted V3 worker, which reports to the idle root and stops.
+
+## Window 1
+-- request 1 (turn) --
+00:additional_tools/developer (2; hash=3bcab76ae05991e3):
+        - namespace/functions; hash=96c1495268f20a8f
+          - custom/exec
+          - function/wait
+          - function/request_user_input
+          - function/fence
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <nested_tools>
+        Nested tools, each called inside `exec` by its `tools` member:
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.retire_agent: Retire a stopped descendant and its stopped descendants from the persistent family roster.
+        - tools.set_agent_service_tier: Change a descendant agent's routing tier without interrupting it, sending a message, or starting a turn.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
+        - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
+        - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
+        - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]
+        - wrangler_agents.list_agents (tools.wrangler_agents__list_agents): List retained agents in the current ...tree, including unloaded agents (agent_status: null). [hash=e7c3805d318aabbc]
+        - wrangler_agents.send_message (tools.wrangler_agents__send_message): Send a message to an existing agent.
+        - wrangler_agents.spawn_agent (tools.wrangler_agents__spawn_agent): Spawns an agent to work on the specified task.
+        - wrangler_agents.stop_agent (tools.wrangler_agents__stop_agent): Stop a worker's current turn and release its slot.
+        </nested_tools>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
+    Run spawn_agent for the API migration.
+-- request 2 (turn) --
+07:function_call/wrangler_agents.spawn_agent:{"fork_turns":"none","message":"Check who owns the API migration.","task_name":"worker"}
+08:function_call_output:{"task_name":"/root/worker"}
+-- request 3 (turn) --
+09:message/user:
+    Run list_agents for the API migration.
+-- request 4 (turn) --
+10:function_call/wrangler_agents.list_agents:{"path_prefix":"/root/worker"}
+11:function_call_output:{"agents":[{"agent_name":"/root/worker","agent_status":{"completed":"Mira owns the API migration."},"service_tier":"inherit","effective_service_tier":null}]}
+-- request 5 (turn) --
+12:message/user:
+    Run send_message for the API migration.
+-- request 6 (turn) --
+13:function_call/wrangler_agents.send_message:{"message":"Continue the API migration.","target":"worker"}
+14:function_call_output:
+
+## Window 2 (after request 6: input diverged at item 03)
+-- request 7 (turn) --
+00:additional_tools/developer (2; hash=3bcab76ae05991e3):
+        - namespace/functions; hash=96c1495268f20a8f
+          - custom/exec
+          - function/wait
+          - function/request_user_input
+          - function/fence
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <nested_tools>
+        Nested tools, each called inside `exec` by its `tools` member:
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.retire_agent: Retire a stopped descendant and its stopped descendants from the persistent family roster.
+        - tools.set_agent_service_tier: Change a descendant agent's routing tier without interrupting it, sending a message, or starting a turn.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
+        - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
+        - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
+        - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]
+        - wrangler_agents.list_agents (tools.wrangler_agents__list_agents): List retained agents in the current ...tree, including unloaded agents (agent_status: null). [hash=e7c3805d318aabbc]
+        - wrangler_agents.send_message (tools.wrangler_agents__send_message): Send a message to an existing agent.
+        - wrangler_agents.spawn_agent (tools.wrangler_agents__spawn_agent): Spawns an agent to work on the specified task.
+        - wrangler_agents.stop_agent (tools.wrangler_agents__stop_agent): Stop a worker's current turn and release its slot.
+        </nested_tools>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:agent_message
+-- request 8 (turn) --
+07:function_call/client_echo:{"message":"Mira owns the API migration."}
+08:function_call_output:Mira owns the API migration.
+09:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+10:additional_tools/developer (1; hash=ac212911b57d5146):
+        - namespace/functions; hash=a076b926abe7ab6c
+          - custom/exec
+11:message/developer:
+    <nested_tools>
+    Added or changed:
+    - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
+    </nested_tools>
+12:message/user:
+    <ENVIRONMENT_CONTEXT>
+-- request 9 (turn) --
+13:message/assistant:
+    Mira owns the API migration.
+14:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+15:additional_tools/developer (1; hash=b9f4fc073b886e9f):
+        - namespace/functions; hash=87c3e0dde65e432b
+          - custom/exec
+16:message/developer:
+    <nested_tools>
+    Removed:
+    - tools.fs
+    </nested_tools>
+17:message/user:
+    <ENVIRONMENT_CONTEXT>
+18:agent_message
+-- request 10 (turn) --
+19:function_call/client_echo:{"message":"I will continue with Mira using the new API."}
+20:function_call_output:I will continue with Mira using the new API.
+21:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+22:additional_tools/developer (1; hash=ac212911b57d5146):
+        - namespace/functions; hash=a076b926abe7ab6c
+          - custom/exec
+23:message/developer:
+    <nested_tools>
+    Added or changed:
+    - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
+    </nested_tools>
+24:message/user:
+    <ENVIRONMENT_CONTEXT>

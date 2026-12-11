@@ -343,6 +343,8 @@ fn restore_common(
     handoff: TerminalHandoff,
 ) -> Result<()> {
     let mut first_error = output::begin_restoration(ensure_virtual_terminal_processing);
+    #[cfg(unix)]
+    let mouse_was_active = ALTERNATE_SCREEN.is_mouse_active();
     // TELOS(warpaint): the terminal gets its own default colors back with the screen.
     if matches!(handoff, TerminalHandoff::Restore)
         && let Err(err) = crate::warpaint::revoke(&mut stdout())
@@ -370,7 +372,7 @@ fn restore_common(
     let _ = execute!(stdout(), DisableFocusChange);
     if raw_mode_restore == RawModeRestore::DrainAndDisable {
         #[cfg(unix)]
-        if let Err(err) = crate::terminal_probe::wait_for_exit_reports() {
+        if let Err(err) = crate::terminal_probe::wait_for_exit_reports(mouse_was_active) {
             tracing::debug!(%err, "failed to drain outstanding terminal reports");
         }
         flush_terminal_input_buffer();
@@ -1154,6 +1156,21 @@ impl Tui {
     }
 
     pub fn event_stream(&self) -> Pin<Box<dyn Stream<Item = TuiEvent> + Send + 'static>> {
+        Box::pin(self.input_stream())
+    }
+
+    pub(crate) fn prompt_event_stream(&self) -> impl Stream<Item = TuiEvent> + Send + use<> {
+        tokio_stream::StreamExt::map(self.input_stream(), |mut event| {
+            if let TuiEvent::Key(key) = &mut event
+                && let Some(fallback) = crate::key_hint::base_layout_shortcut(*key)
+            {
+                *key = fallback;
+            }
+            event
+        })
+    }
+
+    fn input_stream(&self) -> TuiEventStream {
         #[cfg(unix)]
         let stream = TuiEventStream::new(
             self.event_broker.clone(),
@@ -1168,7 +1185,7 @@ impl Tui {
             self.draw_tx.subscribe(),
             self.terminal_focused.clone(),
         );
-        Box::pin(stream)
+        stream
     }
 
     /// Enter alternate screen and expand the viewport to full terminal size, saving the current

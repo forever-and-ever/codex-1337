@@ -5,6 +5,230 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [9.9.0](https://github.com/zip-rs/zip2/compare/v9.8.2...v9.9.0) - 2026-11-27
+
+### <!-- 0 -->🚀 Features
+
+- add jiff-1 feature for jiff 1.x DateTime conversions ([#1334](https://github.com/zip-rs/zip2/pull/1334))
+
+## [9.8.2](https://github.com/zip-rs/zip2/compare/v9.8.1...v9.8.2) - 2026-11-23
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(read)* validate EOCD candidates inside ZipIterable::try_new fallback loop ([#1347](https://github.com/zip-rs/zip2/pull/1347))
+- *(read)* reject multi-disk EOCD outside ZipArchive fallback loop ([#1350](https://github.com/zip-rs/zip2/pull/1350))
+- raw_copy_file wrote two ZIP64 extra fields when the copy needed its own ([#1349](https://github.com/zip-rs/zip2/pull/1349))
+
+## [9.8.1](https://github.com/zip-rs/zip2/compare/v9.8.0...v9.8.1) - 2026-11-20
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- file-header length check in central directory neglected file comment, and in local header was too stringent by one byte ([#1340](https://github.com/zip-rs/zip2/pull/1340))
+
+## [9.8.0](https://github.com/zip-rs/zip2/compare/v9.7.3...v9.8.0) - 2026-11-19
+
+### <!-- 0 -->🚀 Features
+
+- Add zstd-rs feature, which enables zstd support on more architectures via zstd/rust-backend (new in zstd 0.14.4) ([#1329](https://github.com/zip-rs/zip2/pull/1329))
+
+## [9.7.3](https://github.com/zip-rs/zip2/compare/v9.7.2...v9.7.3) - 2026-11-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(extract)* normalize stat.st_mode to libc::mode_t for 32-bit Android ([#1328](https://github.com/zip-rs/zip2/pull/1328))
+
+## [9.7.2](https://github.com/zip-rs/zip2/compare/v9.7.1...v9.7.2) - 2026-11-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(write)* write ExtendedTimestamp access and creation times only to local headers ([#1324](https://github.com/zip-rs/zip2/pull/1324))
+- *(extract)* resolve typos check and Linux unreachable-code clippy warnings ([#1325](https://github.com/zip-rs/zip2/pull/1325))
+
+## [9.7.1](https://github.com/zip-rs/zip2/compare/v9.7.0...v9.7.1) - 2026-11-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(write)* preserve extended modification timestamps in raw copies ([#1291](https://github.com/zip-rs/zip2/pull/1291))
+
+### Fix
+
+- central_directory_start() was incorrect after finish_into_readable() if central directory had been relocated ([#1320](https://github.com/zip-rs/zip2/pull/1320))
+
+## [9.7.0](https://github.com/zip-rs/zip2/compare/v9.6.1...v9.7.0) - 2026-11-17
+
+### <!-- 0 -->🚀 Features
+
+- expose safe fixed-header parse methods ([#1314](https://github.com/zip-rs/zip2/pull/1314))
+
+## [9.6.1](https://github.com/zip-rs/zip2/compare/v9.6.0...v9.6.1) - 2026-11-16
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- extended timestamp in central header refers to the local header ([#1310](https://github.com/zip-rs/zip2/pull/1310))
+
+## [9.6.0](https://github.com/zip-rs/zip2/compare/v9.5.1...v9.6.0) - 2026-11-15
+
+### <!-- 0 -->🚀 Features
+
+- *(extra_fields)* add type-safe constructors and FileOptions builders for ExtendedTimestamp and NTFS ([#1296](https://github.com/zip-rs/zip2/pull/1296))
+- add `ZipFile::comment_raw`, and raw copies keep the comment as stored ([#1289](https://github.com/zip-rs/zip2/pull/1289))
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- keep extended timestamp and NTFS extra fields in raw copies ([#1293](https://github.com/zip-rs/zip2/pull/1293))
+- *(write)* seek to existing central directory start in ZipWriter::new_append ([#1302](https://github.com/zip-rs/zip2/pull/1302))
+
+## [9.5.1](https://github.com/zip-rs/zip2/compare/v9.5.0...v9.5.1) - 2026-11-10
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(write)* raw_copy_file corrupted ZipCrypto metadata ([#1288](https://github.com/zip-rs/zip2/pull/1288))
+
+## [9.5.0](https://github.com/zip-rs/zip2/compare/v9.4.2...v9.5.0) - 2026-11-08
+
+### <!-- 0 -->🚀 Features
+
+- `ExtractOptions` root_dir filter ([#1279](https://github.com/zip-rs/zip2/pull/1279))
+
+## [9.4.2](https://github.com/zip-rs/zip2/compare/v9.4.1...v9.4.2) - 2026-11-07
+
+### <!-- 2 -->🚜 Refactor
+
+- Replace std::num and std::cmp with core::num and core::cmp ([#1276](https://github.com/zip-rs/zip2/pull/1276))
+
+## [9.4.1](https://github.com/zip-rs/zip2/compare/v9.4.0...v9.4.1) - 2026-11-06
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Add an `OwnedZipFileEntry` for #177 ([#1270](https://github.com/zip-rs/zip2/pull/1270))
+
+### <!-- 2 -->🚜 Refactor
+
+- Use boxed slices instead of Vec when growability isn't needed ([#1271](https://github.com/zip-rs/zip2/pull/1271))
+
+## [9.4.0](https://github.com/zip-rs/zip2/compare/v9.3.0...v9.4.0) - 2026-11-05
+
+### <!-- 0 -->🚀 Features
+
+- Implement `ZipIterable::files_with_reader` ([#1267](https://github.com/zip-rs/zip2/pull/1267))
+
+## [9.3.0](https://github.com/zip-rs/zip2/compare/v9.2.3...v9.3.0) - 2026-11-03
+
+### <!-- 0 -->🚀 Features
+
+- *(write)* implement `TryFrom<ZipFileBuilder>` for PreparedZipFile ([#1258](https://github.com/zip-rs/zip2/pull/1258))
+
+## [9.2.3](https://github.com/zip-rs/zip2/compare/v9.2.2...v9.2.3) - 2026-11-03
+
+### <!-- 2 -->🚜 Refactor
+
+- Replace most equivalent uses of std:: with core:: ([#1253](https://github.com/zip-rs/zip2/pull/1253))
+
+## [9.2.2](https://github.com/zip-rs/zip2/compare/v9.2.0...v9.2.2) - 2026-11-01
+
+### <!-- 2 -->🚜 Refactor
+
+- Eliminate use of a `Box<dyn FnOnce<_>>` when starting and finishing an entry ([#1235](https://github.com/zip-rs/zip2/pull/1235))
+
+## [9.2.0](https://github.com/zip-rs/zip2/compare/v9.1.3...v9.2.0) - 2026-10-31
+
+### <!-- 0 -->🚀 Features
+
+- *(write)* add parallel compression and batch appending for ZipWriter with Rayon ([#1225](https://github.com/zip-rs/zip2/pull/1225))
+- add index_for_name_raw ([#1210](https://github.com/zip-rs/zip2/pull/1210))
+- *(extract)* multi-threaded parallel extraction engine and safe extent pre-allocation ([#1207](https://github.com/zip-rs/zip2/pull/1207))
+- *(read)* add `ZipIterable`, an iterable ZIP reader that doesn't store the archive directory in memory ([#1218](https://github.com/zip-rs/zip2/pull/1218))
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- `by_name().get_metadata()` and `by_index().get_metadata()` now succeed even when compression method is unsupported ([#1228](https://github.com/zip-rs/zip2/pull/1228))
+
+### <!-- 4 -->⚡ Performance
+
+- *(read)* eliminate redundant pre-scan I/O and atomic contention in par_extract ([#1227](https://github.com/zip-rs/zip2/pull/1227))
+- *(read)* eliminate redundant clone and heap allocations in safe_prepare_path ([#1224](https://github.com/zip-rs/zip2/pull/1224))
+
+## [9.1.3](https://github.com/zip-rs/zip2/compare/v9.1.2...v9.1.3) - 2026-10-27
+
+### <!-- 0 -->🚀 Features
+
+- *(extra_fields)* support 0xd935 Android ZIP alignment extra field ([#928](https://github.com/zip-rs/zip2/pull/928)) ([#1198](https://github.com/zip-rs/zip2/pull/1198))
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- *(format)* record correct 32-bit EOCD offset in ZIP64 archives ([#1205](https://github.com/zip-rs/zip2/pull/1205))
+- *(aes)* wipe AES round keys when the cipher is dropped ([#1204](https://github.com/zip-rs/zip2/pull/1204))
+- *(fuzz)* treat a comment change in a merged sub-writer as non-streamable ([#1188](https://github.com/zip-rs/zip2/pull/1188))
+- *(aes)* zeroize AesCtrZipKeyStream buffer and counter on drop ([#1196](https://github.com/zip-rs/zip2/pull/1196))
+- *(extract)* prevent symlink-follow truncation via FILE_FLAG_OPEN_REPARSE_POINT ([#1195](https://github.com/zip-rs/zip2/pull/1195))
+- *(write)* drop a stale Unicode Path extra field when copying an entry ([#1187](https://github.com/zip-rs/zip2/pull/1187))
+- *(write)* don't leave a stale tail that completes a fake EOCD in the comment ([#1186](https://github.com/zip-rs/zip2/pull/1186))
+- *(write)* reject deflate levels below 10 when only zopfli is enabled ([#1182](https://github.com/zip-rs/zip2/pull/1182))
+
+### <!-- 4 -->⚡ Performance
+
+- *(read)* accelerate extraction with 64 KiB reusable buffer ([#1206](https://github.com/zip-rs/zip2/pull/1206))
+- *(aes)* encrypt AES-CTR counter blocks in batches ([#1203](https://github.com/zip-rs/zip2/pull/1203))
+- *(read)* eliminate double allocation by populating IndexMap directly ([#1200](https://github.com/zip-rs/zip2/pull/1200))
+- *(read)* preallocate files vector in read_central_header ([#1199](https://github.com/zip-rs/zip2/pull/1199))
+
+## [9.1.2](https://github.com/zip-rs/zip2/compare/v9.1.1...v9.1.2) - 2026-10-26
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- preserve the file kind (normal/directory/symlink) in raw_copy_file_touch ([#1179](https://github.com/zip-rs/zip2/pull/1179))
+- *(write)* reject a Unicode Path extra field that would rename the entry ([#1177](https://github.com/zip-rs/zip2/pull/1177))
+- *(extract)* prevent following symbolic links during file creation ([#1116](https://github.com/zip-rs/zip2/pull/1116))
+
+## [9.1.1](https://github.com/zip-rs/zip2/compare/v9.1.0...v9.1.1) - 2026-10-25
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- store the raw count instead of a bool ([#1174](https://github.com/zip-rs/zip2/pull/1174))
+- preserve extra fields in raw_copy_file_touch ([#1172](https://github.com/zip-rs/zip2/pull/1172))
+- *(write)* flag a non-ASCII file comment as UTF-8 when writing it ([#1160](https://github.com/zip-rs/zip2/pull/1160))
+- *(write)* reject duplicate names in merge_archive, blank stale footers, and add opt-in extra-field validation ([#1159](https://github.com/zip-rs/zip2/pull/1159))
+
+## [9.1.0](https://github.com/zip-rs/zip2/compare/v9.0.5...v9.1.0) - 2026-10-24
+
+### <!-- 0 -->🚀 Features
+
+- *(read)* enforce header consistency on extract_with_options and expose duplicate name detection ([#1109](https://github.com/zip-rs/zip2/pull/1109))
+- Add borrowing `inner` method to reader wrappers ([#1050](https://github.com/zip-rs/zip2/pull/1050))
+- add with_size_limit to ExtractOptions to limit total declared uncompressed size ([#1019](https://github.com/zip-rs/zip2/pull/1019))
+- add file_names_raw iterator ([#1082](https://github.com/zip-rs/zip2/pull/1082))
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- raw_copy_file keeps an entry's name bytes and UTF-8 flag as stored ([#1124](https://github.com/zip-rs/zip2/pull/1124))
+- *(write)* prevent seek panic on streaming writer with comment ([#1151](https://github.com/zip-rs/zip2/pull/1151))
+- Accept bounded central directory digital signature record when enforcing header consistency in ZipStreamReader ([#1134](https://github.com/zip-rs/zip2/pull/1134))
+- apply unix permissions at creation ([#1104](https://github.com/zip-rs/zip2/pull/1104))
+- raw_copy_file should work with any extra fields ([#1120](https://github.com/zip-rs/zip2/pull/1120))
+- *(read)* avoid full-file forward scans and redundant allocations in central directory ([#1142](https://github.com/zip-rs/zip2/pull/1142))
+- don't enable typed-path's default std feature ([#1112](https://github.com/zip-rs/zip2/pull/1112))
+- ZIP64 size fields were being deep-copied incorrectly (via Copilot gpt-6-luna) ([#1107](https://github.com/zip-rs/zip2/pull/1107))
+- resolve decoded CP437 member names ([#1080](https://github.com/zip-rs/zip2/pull/1080)) ([#1085](https://github.com/zip-rs/zip2/pull/1085))
+- Debug assertion doesn't account for length of archive comment ([#1097](https://github.com/zip-rs/zip2/pull/1097))
+
+### <!-- 2 -->🚜 Refactor
+
+- Lazy instantiation for all decompressors ([#1046](https://github.com/zip-rs/zip2/pull/1046)) ([#1047](https://github.com/zip-rs/zip2/pull/1047))
+
+### <!-- 4 -->⚡ Performance
+
+- *(write)* reuse the DEFLATE compressor across entries ([#1119](https://github.com/zip-rs/zip2/pull/1119))
+
+### <!-- 7 -->⚙️ Miscellaneous Tasks
+
+- Fix reference to nonexistent variable on #[cfg(not(any(unix, windows)))] ([#1138](https://github.com/zip-rs/zip2/pull/1138))
+- target lzma-rust2 v0.23 ([#1096](https://github.com/zip-rs/zip2/pull/1096))
+
+### Benchmarks
+
+- add Criterion benchmarks ([#754](https://github.com/zip-rs/zip2/pull/754))
+- add deflate_many_small_files bench for #633 ([#964](https://github.com/zip-rs/zip2/pull/964))
+
 ## [9.0.5](https://github.com/zip-rs/zip2/compare/v9.0.4...v9.0.5) - 2026-10-17
 
 ### <!-- 1 -->🐛 Bug Fixes
@@ -63,14 +287,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - add comment and test for ZipStreamReader and symlinks ([#985](https://github.com/zip-rs/zip2/pull/985))
 - *(write)* add `ZipWriter::hide_file` for in-place entry deletion ([#924](https://github.com/zip-rs/zip2/pull/924))
 - add compression ([#948](https://github.com/zip-rs/zip2/pull/948))
-- add test to in place modification ([#945](https://github.com/zip-rs/zip2/pull/945))
-- move CustomExtraField to own file ([#941](https://github.com/zip-rs/zip2/pull/941))
-- add a test on enum size ([#939](https://github.com/zip-rs/zip2/pull/939))
 - use ZipFileEntry instead of ZipStreamFileMetadata ([#935](https://github.com/zip-rs/zip2/pull/935))
 - add ZipFileEntry with no Reader ([#933](https://github.com/zip-rs/zip2/pull/933))
 - change `aes_mode` to `aes_settings()` in ZipFileData ([#925](https://github.com/zip-rs/zip2/pull/925))
-- cleanup and harmonize extra fields ([#923](https://github.com/zip-rs/zip2/pull/923))
-- Rewrite zip64 extra ([#913](https://github.com/zip-rs/zip2/pull/913))
 
 ### <!-- 1 -->🐛 Bug Fixes
 

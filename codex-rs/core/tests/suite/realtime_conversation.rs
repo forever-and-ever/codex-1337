@@ -26,6 +26,7 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::AnthropicModelCapabilities;
 use codex_protocol::openai_models::AnthropicThinkingMode;
 use codex_protocol::protocol::CodexErrorInfo;
+use codex_protocol::protocol::CodexResponseHandoffMode;
 use codex_protocol::protocol::ConversationAudioParams;
 use codex_protocol::protocol::ConversationStartParams;
 use codex_protocol::protocol::ConversationStartTransport;
@@ -258,6 +259,30 @@ async fn wait_for_websocket_request(
     })
 }
 
+fn start_params() -> ConversationStartParams {
+    ConversationStartParams {
+        client_managed_handoffs: false,
+        delegation_ack_filler: None,
+        flush_transcript_tail_on_session_end: false,
+        codex_responses_as_items: false,
+        codex_response_item_prefix: None,
+        codex_response_handoff_mode: CodexResponseHandoffMode::Thinking,
+        backend_reasoning_status: false,
+        codex_response_handoff_channel_prefixes: None,
+        model: None,
+        output_modality: RealtimeOutputModality::Audio,
+        include_startup_context: true,
+        initial_items: Vec::new(),
+        realtime_start_instructions: None,
+        realtime_end_instructions: None,
+        prompt: Some(Some("backend prompt".to_string())),
+        realtime_session_id: None,
+        voice_session_id: None,
+        transport: None,
+        version: None,
+    }
+}
+
 fn expected_realtime_backend_prompt() -> String {
     REALTIME_BACKEND_PROMPT
         .trim_end()
@@ -409,28 +434,7 @@ async fn conversation_start_audio_text_close_round_trip() -> Result<()> {
     let test = builder.build_with_auto_env(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let started = wait_for_event_match(&test.codex, |msg| match msg {
@@ -600,26 +604,9 @@ async fn conversation_records_history_without_an_event_observer(
         let first_item = expected.len();
         test.codex
             .submit(Op::RealtimeConversationStart(ConversationStartParams {
-                client_managed_handoffs: false,
-                delegation_ack_filler: None,
-                flush_transcript_tail_on_session_end: false,
-                codex_responses_as_items: false,
-                codex_response_item_prefix: None,
-                codex_response_handoff_mode:
-                    codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-                backend_reasoning_status: false,
-                codex_response_handoff_channel_prefixes: None,
-                model: None,
-                output_modality: RealtimeOutputModality::Audio,
                 include_startup_context: false,
-                initial_items: Vec::new(),
-                realtime_start_instructions: None,
-                realtime_end_instructions: None,
                 prompt: Some(Some("fixture".to_string())),
-                realtime_session_id: None,
-                voice_session_id: None,
-                transport: None,
-                version: None,
+                ..start_params()
             }))
             .await?;
         let items = timeout(Duration::from_secs(10), async {
@@ -725,26 +712,9 @@ async fn conversation_start_defaults_to_v2_and_gpt_realtime_1_5() -> Result<()> 
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
             model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
             version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -820,26 +790,11 @@ async fn conversation_websocket_transports_send_codex_headers_without_creating_a
 
     codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: false,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: None,
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(transport.clone()),
             version: Some(RealtimeConversationVersion::V3),
+            ..start_params()
         }))
         .await?;
 
@@ -989,31 +944,19 @@ async fn conversation_webrtc_frameless_chatgpt_sends_codex_headers_to_backend(
 
     codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
             model: model.map(str::to_string),
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: false,
             initial_items: vec![ConversationTextParams {
                 text: "private voice transcript".to_string(),
                 role: ConversationTextRole::User,
             }],
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
             realtime_session_id: Some(requested_realtime_session_id.clone()),
             voice_session_id: Some(voice_session_id.clone()),
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
             version: Some(RealtimeConversationVersion::V3),
+            ..start_params()
         }))
         .await?;
 
@@ -1157,28 +1100,12 @@ async fn conversation_webrtc_start_posts_generated_session() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
             model: Some("session-override-model".to_string()),
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
             version: Some(RealtimeConversationVersion::V1),
+            ..start_params()
         }))
         .await?;
 
@@ -1522,30 +1449,16 @@ async fn conversation_webrtc_live_reconnects_sideband_after_unclean_disconnect(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: !attaches_existing_call,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: if attaches_existing_call {
                 None
             } else {
                 Some(Some("backend prompt".to_string()))
             },
             realtime_session_id: attaches_existing_call.then(|| "sess_client_owned".to_string()),
-            voice_session_id: None,
             transport: Some(transport),
             version: Some(RealtimeConversationVersion::V3),
+            ..start_params()
         }))
         .await?;
     timeout(Duration::from_secs(5), inbound_flood_started_rx)
@@ -1678,28 +1591,10 @@ async fn conversation_webrtc_start_uses_avas_query() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -1783,28 +1678,10 @@ async fn conversation_webrtc_default_v1_uses_cove() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -1880,28 +1757,10 @@ async fn conversation_webrtc_start_uses_configured_call_base_url_for_avas() -> R
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -1972,29 +1831,14 @@ async fn conversation_existing_call_stop_closes_only_observer_transport(
     let test = builder.build_with_auto_env(&server).await?;
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: false,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: None,
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::ExistingCall {
                 call_id: "rtc_frontend_owned".to_string(),
                 sideband_base_url: None,
             }),
             version: Some(version),
+            ..start_params()
         }))
         .await?;
     wait_for_event(&test.codex, |event| {
@@ -2068,28 +1912,10 @@ async fn conversation_webrtc_close_while_sideband_connecting_drops_pending_join(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -2176,28 +2002,10 @@ async fn conversation_webrtc_sideband_connect_failure_closes_with_error() -> Res
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
             transport: Some(ConversationStartTransport::Webrtc {
                 sdp: "v=offer\r\n".to_string(),
             }),
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -2283,28 +2091,7 @@ async fn conversation_start_uses_openai_env_key_fallback_with_chatgpt_auth() -> 
     );
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let started = wait_for_event_match(&test.codex, |msg| match msg {
@@ -2380,29 +2167,15 @@ async fn two_existing_calls_on_one_thread_keep_distinct_openings_and_saved_tails
     for (call_id, _) in calls {
         test.codex
             .submit(Op::RealtimeConversationStart(ConversationStartParams {
-                client_managed_handoffs: false,
-                delegation_ack_filler: None,
                 flush_transcript_tail_on_session_end: true,
-                codex_responses_as_items: false,
-                codex_response_item_prefix: None,
-                codex_response_handoff_mode:
-                    codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-                backend_reasoning_status: false,
-                codex_response_handoff_channel_prefixes: None,
-                model: None,
-                output_modality: RealtimeOutputModality::Audio,
                 include_startup_context: false,
-                initial_items: Vec::new(),
-                realtime_start_instructions: None,
-                realtime_end_instructions: None,
                 prompt: None,
-                realtime_session_id: None,
-                voice_session_id: None,
                 transport: Some(ConversationStartTransport::ExistingCall {
                     call_id: call_id.to_string(),
                     sideband_base_url: None,
                 }),
                 version: Some(RealtimeConversationVersion::V3),
+                ..start_params()
             }))
             .await?;
         let started = wait_for_event_match(&test.codex, |msg| match msg {
@@ -2510,26 +2283,8 @@ async fn assert_transport_close_tail_flush(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
             flush_transcript_tail_on_session_end,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -2664,28 +2419,7 @@ async fn conversation_start_preflight_failure_emits_realtime_error_only() -> Res
     let test = builder.build_with_websocket_server(&server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let err = wait_for_event_match(&test.codex, |msg| match msg {
@@ -2723,28 +2457,7 @@ async fn conversation_start_connect_failure_emits_realtime_error_only() -> Resul
     let test = builder.build_with_websocket_server(&server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let err = wait_for_event_match(&test.codex, |msg| match msg {
@@ -2837,26 +2550,9 @@ async fn conversation_second_start_replaces_runtime() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: Some(Some("old".to_string())),
             realtime_session_id: Some("conv_old".to_string()),
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
     wait_for_event_match(&test.codex, |msg| match msg {
@@ -2875,26 +2571,9 @@ async fn conversation_second_start_replaces_runtime() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: Some(Some("new".to_string())),
             realtime_session_id: Some("conv_new".to_string()),
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
     wait_for_event_match(&test.codex, |msg| match msg {
@@ -2984,28 +2663,7 @@ async fn conversation_uses_experimental_realtime_ws_base_url_override() -> Resul
     );
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let session_updated = wait_for_event_match(&test.codex, |msg| match msg {
@@ -3065,26 +2723,8 @@ async fn conversation_uses_default_realtime_backend_prompt() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: None,
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3156,26 +2796,8 @@ async fn conversation_uses_empty_instructions_for_null_or_empty_prompt() -> Resu
     ] {
         test.codex
             .submit(Op::RealtimeConversationStart(ConversationStartParams {
-                client_managed_handoffs: false,
-                delegation_ack_filler: None,
-                flush_transcript_tail_on_session_end: false,
-                codex_responses_as_items: false,
-                codex_response_item_prefix: None,
-                codex_response_handoff_mode:
-                    codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-                backend_reasoning_status: false,
-                codex_response_handoff_channel_prefixes: None,
-                model: None,
-                output_modality: RealtimeOutputModality::Audio,
-                include_startup_context: true,
-                initial_items: Vec::new(),
-                realtime_start_instructions: None,
-                realtime_end_instructions: None,
                 prompt,
-                realtime_session_id: None,
-                voice_session_id: None,
-                transport: None,
-                version: None,
+                ..start_params()
             }))
             .await?;
 
@@ -3240,26 +2862,8 @@ async fn conversation_uses_default_realtime_voice() -> Result<()> {
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
             version: Some(RealtimeConversationVersion::V3),
+            ..start_params()
         }))
         .await?;
 
@@ -3317,26 +2921,8 @@ async fn conversation_uses_experimental_realtime_ws_backend_prompt_override() ->
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: Some(Some("prompt from op".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3403,26 +2989,9 @@ async fn conversation_uses_experimental_realtime_ws_startup_context_override() -
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: Some(Some("prompt from op".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3482,26 +3051,9 @@ async fn conversation_disables_realtime_startup_context_with_empty_override() ->
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: Some(Some("prompt from op".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3554,26 +3106,8 @@ async fn conversation_start_injects_startup_context_from_thread_history() -> Res
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3688,26 +3222,8 @@ async fn conversation_startup_context_current_thread_selects_many_turns_by_budge
 
     codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3808,26 +3324,8 @@ async fn conversation_startup_context_falls_back_to_workspace_map() -> Result<()
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3880,26 +3378,8 @@ async fn conversation_startup_context_is_truncated_and_sent_once_per_start() -> 
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -3984,28 +3464,7 @@ async fn conversation_user_text_turn_is_not_sent_to_realtime(ephemeral: bool) ->
     let test = builder.build_with_auto_env(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let session_updated = wait_for_event_match(&test.codex, |msg| match msg {
@@ -4170,28 +3629,7 @@ async fn realtime_v2_noop_tool_call_returns_empty_function_output_without_respon
     let test = builder.build(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -4288,28 +3726,7 @@ async fn conversation_mirrors_assistant_message_text_to_realtime_handoff(
     let test = builder.build_with_auto_env(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let session_updated = wait_for_event_match(&test.codex, |msg| match msg {
@@ -4426,27 +3843,12 @@ async fn conversation_relays_only_public_reasoning_as_quiet_status(enabled: bool
     let test = builder.build_with_streaming_server(&api_server).await?;
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
             // The generic default omits its wire channel; quiet status must override it.
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
+            codex_response_handoff_mode: CodexResponseHandoffMode::Thinking,
             backend_reasoning_status: enabled,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
             include_startup_context: false,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
             prompt: None,
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
     wait_for_event(&test.codex, |event| {
@@ -4613,14 +4015,7 @@ async fn conversation_routes_assistant_messages_for_v3_handoff(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::BemTags,
-            backend_reasoning_status: false,
+            codex_response_handoff_mode: CodexResponseHandoffMode::BemTags,
             codex_response_handoff_channel_prefixes: Some(BTreeMap::from([
                 (
                     "commentary".to_string(),
@@ -4628,17 +4023,7 @@ async fn conversation_routes_assistant_messages_for_v3_handoff(
                 ),
                 ("final".to_string(), vec!["[DONE]".to_string()]),
             ])),
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -4813,26 +4198,8 @@ async fn conversation_handoff_persists_across_item_done_until_turn_complete(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::BemTags,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            codex_response_handoff_mode: CodexResponseHandoffMode::BemTags,
+            ..start_params()
         }))
         .await?;
 
@@ -5035,26 +4402,9 @@ async fn realtime_handoff_history_scenario_inner(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
             flush_transcript_tail_on_session_end: block_prompt,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
             realtime_session_id: Some("sess_inbound".to_owned()),
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -5294,6 +4644,7 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
                     codex_protocol::protocol::TurnStartedEvent {
                         turn_attribution: None,
                         turn_id: turn_id.to_string(),
+                        client_turn_id: None,
                         root_turn_id: Some(turn_id.to_string()),
                         trace_id: None,
                         started_at: None,
@@ -5381,26 +4732,9 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
         for call_id in ["first-call", "second-call"] {
             resumed
                 .submit(Op::RealtimeConversationStart(ConversationStartParams {
-                    client_managed_handoffs: false,
-                    delegation_ack_filler: None,
-                    flush_transcript_tail_on_session_end: false,
-                    codex_responses_as_items: false,
-                    codex_response_item_prefix: None,
-                    codex_response_handoff_mode:
-                        codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-                    backend_reasoning_status: false,
-                    codex_response_handoff_channel_prefixes: None,
-                    model: None,
-                    output_modality: RealtimeOutputModality::Audio,
-                    include_startup_context: true,
-                    initial_items: Vec::new(),
-                    realtime_start_instructions: None,
-                    realtime_end_instructions: None,
                     prompt: None,
                     realtime_session_id: Some(call_id.to_string()),
-                    voice_session_id: None,
-                    transport: None,
-                    version: None,
+                    ..start_params()
                 }))
                 .await?;
             let observed_at_ms = wait_for_event_match(&resumed, |msg| match msg {
@@ -5480,28 +4814,7 @@ async fn inbound_handoff_request_uses_active_transcript() -> Result<()> {
     let test = builder.build(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -5596,28 +4909,7 @@ async fn inbound_handoff_request_sends_transcript_delta_after_each_handoff() -> 
     let test = builder.build(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -5741,26 +5033,8 @@ async fn conversation_close_routes_only_remaining_transcript_tail_once() -> Resu
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
             flush_transcript_tail_on_session_end: true,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
 
@@ -5850,28 +5124,7 @@ async fn inbound_conversation_item_does_not_start_turn_and_still_forwards_audio(
     let test = builder.build(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -5985,28 +5238,7 @@ async fn delegated_turn_user_role_echo_does_not_redelegate_and_still_forwards_au
     let test = builder.build_with_streaming_server(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -6150,28 +5382,7 @@ async fn inbound_handoff_request_does_not_block_realtime_event_forwarding() -> R
     let test = builder.build_with_streaming_server(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -6342,26 +5553,10 @@ async fn inbound_handoff_request_updates_realtime_state_during_active_turn(
 
     test.codex
         .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
             flush_transcript_tail_on_session_end,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
             realtime_start_instructions: Some("Give frequent spoken progress updates.".to_string()),
             realtime_end_instructions: Some("Return to normal text updates.".to_string()),
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
+            ..start_params()
         }))
         .await?;
     let _ = wait_for_event_match(&test.codex, |msg| match msg {
@@ -6613,28 +5808,7 @@ async fn inbound_handoff_request_starts_turn_and_does_not_block_realtime_audio()
     let test = builder.build_with_streaming_server(&api_server).await?;
 
     test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: RealtimeOutputModality::Audio,
-            include_startup_context: true,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-        }))
+        .submit(Op::RealtimeConversationStart(start_params()))
         .await?;
 
     let _ = wait_for_event_match(&test.codex, |msg| match msg {

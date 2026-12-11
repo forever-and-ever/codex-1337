@@ -87,7 +87,7 @@ impl MutableCatalog {
         connections.insert_test_client(
             "docs".to_string(),
             AsyncManagedClient {
-                ema_authority: None,
+                ema_auth: None,
                 client: futures::future::ready(Ok(managed_client)).boxed().shared(),
                 is_codex_apps_mcp_server: false,
                 server_capabilities: Arc::new(std::sync::Mutex::new(None)),

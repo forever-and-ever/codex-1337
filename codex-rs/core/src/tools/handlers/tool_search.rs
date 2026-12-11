@@ -1,4 +1,5 @@
 use crate::function_tool::FunctionCallError;
+use crate::tools::code_mode::code_mode_schema_options;
 use crate::tools::code_mode::prepare_code_mode_tool_definitions;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolInvocation;
@@ -9,6 +10,7 @@ use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::tool_search_spec::create_tool_search_tool;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
 use bm25::Embedder;
@@ -16,6 +18,7 @@ use bm25::EmbedderBuilder;
 use bm25::Language;
 use bm25::Scorer;
 use codex_prompts::ResolvedModelMessages;
+use codex_tools::CodeModeSchemaOptions;
 use codex_tools::JsonToolOutput;
 use codex_tools::LoadableToolSpec;
 use codex_tools::TOOL_SEARCH_DEFAULT_LIMIT;
@@ -255,14 +258,19 @@ impl ToolSearchHandler {
 
         if nested {
             let tools = self
-                .search_code_mode(query, limit.min(20), &step_context.tool_router)
+                .search_code_mode(
+                    query,
+                    limit.min(20),
+                    &step_context.tool_router,
+                    code_mode_schema_options(&step_context.turn.config),
+                )
                 .await?;
             return Ok(boxed_tool_output(JsonToolOutput::new(serde_json::json!({
                 "tools": tools,
             }))));
         }
 
-        let mut tools = self.search(query, limit).await?;
+        let mut tools = self.search(query, limit, |_| true).await?;
         let model_messages = ResolvedModelMessages::from_model(&step_context.settings.model_info);
         step_context
             .tool_router
@@ -282,6 +290,7 @@ impl ToolSearchHandler {
         query: &str,
         limit: usize,
         router: &ToolRouter,
+        schema_options: CodeModeSchemaOptions,
     ) -> Result<Vec<CodeModeSearchResult>, FunctionCallError> {
         let mut tools = Vec::new();
         // Apply the exact step's nested-tool policy before limiting ranked results.
@@ -307,6 +316,7 @@ impl ToolSearchHandler {
                 let definitions = prepare_code_mode_tool_definitions(
                     tool.cached_runtime().map(Arc::as_ref),
                     || Cow::Owned(Arc::unwrap_or_clone(tool.spec())),
+                    schema_options,
                 );
                 let Some(definition) = definitions.iter().find(|definition| {
                     definition.tool_name.clone().with_default_namespace() == candidate_name
@@ -329,10 +339,12 @@ impl ToolSearchHandler {
         &self,
         query: &str,
         limit: usize,
+        mut include: impl FnMut(&ToolSearchEntry) -> bool,
     ) -> Result<Vec<LoadableToolSpec>, FunctionCallError> {
         Ok(coalesce_loadable_tool_specs(
             self.search_entries(query)
                 .await?
+                .filter(|entry| include(entry))
                 .take(limit)
                 .map(ToolSearchEntry::to_loadable_spec),
         ))
@@ -387,7 +399,6 @@ mod tests {
     use super::*;
     use crate::tools::handlers::DynamicToolHandler;
     use crate::tools::handlers::McpHandler;
-    use crate::tools::registry::ToolExposure;
     use codex_mcp::ToolInfo;
     use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
     use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
@@ -416,8 +427,8 @@ mod tests {
             "tool planning must defer indexing"
         );
         let (first_results, second_results) = tokio::try_join!(
-            first.search("Create events", /*limit*/ 1),
-            second.search("Create events", /*limit*/ 1),
+            first.search("Create events", /*limit*/ 1, |_| true),
+            second.search("Create events", /*limit*/ 1, |_| true),
         )
         .expect("both initial searches should succeed");
         assert_eq!(first_results, second_results);
@@ -451,14 +462,23 @@ mod tests {
         };
         tool.description = format!("Guidance.\n\n{}", tool.description);
         assert_eq!(
-            prefixed.search("Create events", /*limit*/ 1).await.unwrap(),
+            prefixed
+                .search("Create events", /*limit*/ 1, |_| true)
+                .await
+                .unwrap(),
             expected
         );
         registry.apply_functions_namespace_function_prefixes(/*prefixes*/ None);
         let cleared = cache.get_or_build(&registry, ToolSearchSourceListing::Include);
         assert_eq!(
-            cleared.search("Create events", /*limit*/ 1).await.unwrap(),
-            first.search("Create events", /*limit*/ 1).await.unwrap()
+            cleared
+                .search("Create events", /*limit*/ 1, |_| true)
+                .await
+                .unwrap(),
+            first
+                .search("Create events", /*limit*/ 1, |_| true)
+                .await
+                .unwrap()
         );
 
         let mut disabled_registry = ToolRegistry::default();
@@ -479,6 +499,7 @@ mod tests {
             name: "lookup".to_string(),
             description: "Search current records".to_string(),
             input_schema: serde_json::json!({"type": "object", "properties": {}}),
+            output_schema: None,
             defer_loading: true,
         };
 
@@ -536,6 +557,7 @@ mod tests {
                 "required": ["mode"],
                 "additionalProperties": false,
             }),
+            output_schema: None,
             defer_loading: true,
         }];
         let mcp_tools = [

@@ -138,6 +138,37 @@ async fn api_key_discovery_respects_provider_routing() {
             endpoint.provider_info.clone(),
             Some(auth.clone()),
         );
+        let normalize = endpoint.model_info_normalizer();
+        let mut discovered = model_info_from_slug("test-model");
+        let prose = "Provider preface.\nWhen available, you can use the `functions.request_user_input_async` tool to ask the user questions.\nProvider suffix.";
+        discovered
+            .model_messages
+            .get_or_insert_default()
+            .instructions_template = Some(prose.into());
+        let provider_model = normalize(
+            discovered.clone(),
+            codex_models_manager::ModelOrigin::Provider,
+        );
+        let instructions = provider_model
+            .model_messages
+            .and_then(|messages| messages.instructions_template)
+            .expect("discovered guidance");
+        if models_url.is_some() {
+            assert!(instructions.starts_with("Provider preface.\n"));
+            assert!(instructions.ends_with("\nProvider suffix."));
+            assert!(instructions.contains("`blocking`"));
+            assert!(!instructions.contains("request_user_input_async"));
+        } else {
+            assert_eq!(instructions.as_str(), prose);
+        }
+        assert_eq!(
+            normalize(
+                discovered.clone(),
+                codex_models_manager::ModelOrigin::ExplicitConfig
+            ),
+            discovered
+        );
+
         let manager = OpenAiModelsManager::new_without_cache(endpoint, Some(auth));
         manager.set_api_key_model_discovery_enabled(/*enabled*/ true);
         manager
@@ -311,14 +342,11 @@ async fn model_request_uses_request_time_proxy_policy_and_exact_url() {
     let observed_request = Arc::new(Mutex::new(None));
     let endpoint = OpenAiModelsEndpoint {
         provider_info: ModelProviderInfo {
-            http_headers: Some(std::collections::HashMap::from([(
+            http_headers: Some(HashMap::from([(
                 "x-config-proof".into(),
                 "private-configured-value".into(),
             )])),
-            env_http_headers: Some(std::collections::HashMap::from([(
-                "x-config-env".into(),
-                "PATH".into(),
-            )])),
+            env_http_headers: Some(HashMap::from([("x-config-env".into(), "PATH".into())])),
             ..ModelProviderInfo::create_openai_provider(Some(server.uri()))
         },
         auth_manager: None,
@@ -374,7 +402,7 @@ async fn model_discovery_enforces_managed_residency_over_provider_headers() {
         .await;
 
     let mut provider_info = ModelProviderInfo::create_openai_provider(Some(server.uri()));
-    provider_info.http_headers = Some(std::collections::HashMap::from([(
+    provider_info.http_headers = Some(HashMap::from([(
         RESIDENCY_HEADER_NAME.to_string(),
         "eu".into(),
     )]));
@@ -457,7 +485,7 @@ async fn command_auth_refresh_fetches_a_catalog_for_the_current_credentials() {
     let mut provider = provider_info_with_command_auth();
     provider.base_url = Some(server.uri());
     // Keep this test independent of the residency override exercised in parallel.
-    provider.http_headers = Some(std::collections::HashMap::from([(
+    provider.http_headers = Some(HashMap::from([(
         RESIDENCY_HEADER_NAME.to_string(),
         "us".into(),
     )]));
@@ -560,11 +588,11 @@ async fn explicit_catalog_reuses_auth_headers_and_query_parameters() {
         // The parallel residency test must not change this catalog's cache identity.
         let provider = ModelProviderInfo {
             model_catalog_url: Some(format!("{}/codex/models?deployment=one", server.uri()).into()),
-            query_params: Some(std::collections::HashMap::from([(
+            query_params: Some(HashMap::from([(
                 "api-version".to_string(),
                 "2026-09".into(),
             )])),
-            http_headers: Some(std::collections::HashMap::from([
+            http_headers: Some(HashMap::from([
                 ("x-provider-header".to_string(), "preserved".into()),
                 (RESIDENCY_HEADER_NAME.to_string(), "us".into()),
             ])),

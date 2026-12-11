@@ -193,6 +193,39 @@ impl App {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn scroll_transcript(&mut self, rows: isize) {
+        self.transcript_view.scroll(&self.transcript_cells, rows);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn jump_to_transcript_entry(&mut self, index: usize) {
+        self.transcript_view
+            .jump_to_entry(&self.transcript_cells, index);
+    }
+
+    pub(super) fn transcript_bookmark(&mut self) -> crate::transcript_view::TranscriptBookmark {
+        self.transcript_view.bookmark(&self.transcript_cells)
+    }
+
+    pub(super) fn transcript_needs_history(&mut self) -> bool {
+        self.transcript_view.needs_history(&self.transcript_cells)
+    }
+
+    pub(super) fn begin_transcript_selection(&mut self) -> bool {
+        self.transcript_view
+            .begin_select_mode(&self.transcript_cells)
+    }
+
+    pub(super) fn end_transcript_selection(&mut self) {
+        self.transcript_view.end_selection(&self.transcript_cells);
+    }
+
+    #[cfg(test)]
+    pub(super) fn tick_transcript_selection(&mut self) -> bool {
+        self.transcript_view.tick_selection(&self.transcript_cells)
+    }
+
     pub(super) fn sync_owned_transcript(&mut self, width: u16) -> bool {
         self.sync_rewind();
         if self.is_rewind_preview_visible() {
@@ -923,9 +956,14 @@ impl App {
     }
 
     pub(super) fn conversation_area(&self, viewport: Rect) -> Rect {
-        self.conversation_frame
+        let mut area = self
+            .conversation_frame
             .inset
-            .map_or(viewport, |area| area.intersection(viewport))
+            .map_or(viewport, |area| area.intersection(viewport));
+        if !self.agents_overview_present() {
+            area.width = self.local_settings.conversation_width(area.width);
+        }
+        area
     }
 
     pub(super) fn refresh_owned_transcript(&mut self, tui: &mut tui::Tui) -> Result<()> {
@@ -1181,6 +1219,12 @@ impl App {
             self.close_transcript_overlay(tui);
             return Ok(true);
         }
+        let chat_scroll = match event {
+            TuiEvent::Key(key) if self.keymap.chat.scroll_up.is_pressed(*key) => Some(-1),
+            TuiEvent::Key(key) if self.keymap.chat.scroll_down.is_pressed(*key) => Some(1),
+            _ => None,
+        }
+        .filter(|_| self.active_keymap_contexts().allows_chat_scroll());
         let empty_enter_returns_to_latest = matches!(
             event,
             TuiEvent::Key(KeyEvent {
@@ -1193,6 +1237,7 @@ impl App {
             && self.transcript_view.can_return_to_latest();
         if let TuiEvent::Key(key) = event
             && !self.transcript_view.has_active_interaction()
+            && chat_scroll.is_none()
             && keymap_action_ids().any(|action| {
                 action.context != KeymapContext::Pager
                     && !matches!(action.action, "find_transcript" | "focus_activity")
@@ -1218,6 +1263,10 @@ impl App {
         let was_select_mode = self.transcript_view.is_select_mode();
         let select_exit_key = Self::transcript_select_exit_key(event);
         let action = match event {
+            TuiEvent::Key(_) if let Some(rows) = chat_scroll => {
+                self.transcript_view.scroll(&cells, rows);
+                Some(ViewAction::Changed)
+            }
             TuiEvent::Key(key) if was_select_mode && !self.transcript_view.is_search_editing() => {
                 if let Some(action) = self
                     .transcript_view

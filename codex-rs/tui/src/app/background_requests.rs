@@ -134,6 +134,8 @@ impl App {
                 .then(|| app_server.draft_account_params(self.chat_widget.config_ref())),
             supports_luna_reserve: true,
             exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,
+            // Only the explicit /status surface renders individual provider spend.
+            include_provider_spend: matches!(origin, RateLimitRefreshOrigin::StatusCommand { .. }),
         };
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
@@ -254,7 +256,7 @@ impl App {
                 .then(|| app_server.new_thread_account_params(&self.config)),
         };
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.backend_completion_sender(app_server.backend_id());
         tokio::spawn(async move {
             let result = tokio::time::timeout(
                 WORKSPACE_HEADLINE_FETCH_TIMEOUT,
@@ -292,7 +294,7 @@ impl App {
     /// retain the synchronous command path so subsequent actions observe the refreshed state.
     pub(super) fn refresh_skills(&mut self, app_server: &AppServerSession) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         if app_server.uses_remote_workspace() && self.chat_widget.thread_id().is_none() {
             self.skill_load_warnings.startup_complete = true;
             return;
@@ -642,7 +644,7 @@ impl App {
     pub(super) fn refresh_plugin_mentions(&mut self, app_server: &AppServerSession) {
         let cwd = self.config.cwd.to_path_buf();
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         if !self.config.features.enabled(Feature::Plugins) {
             app_event_tx.send(AppEvent::PluginMentionsLoaded { cwd, plugins: None });
             return;

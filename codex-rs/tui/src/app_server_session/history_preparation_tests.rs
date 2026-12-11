@@ -20,6 +20,7 @@ fn item(turn_id: &str, id: &str) -> ThreadItemEntry {
 fn metadata(id: &str) -> Turn {
     Turn {
         id: id.to_owned(),
+        client_turn_id: None,
         root_turn_id: None,
         items: Vec::new(),
         items_view: TurnItemsView::NotLoaded,
@@ -49,7 +50,7 @@ async fn history_pages_keep_turn_scoped_ids_and_retry_after_partial_admission() 
     );
     let turn_page = |id, next: Option<&str>| {
         Ok(ThreadTurnsListResponse {
-            data: vec![metadata(id)],
+            data: vec![metadata(id).into()],
             next_cursor: next.map(str::to_owned),
             backwards_cursor: None,
         })

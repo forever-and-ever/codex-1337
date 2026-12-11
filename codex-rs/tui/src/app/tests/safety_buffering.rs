@@ -23,6 +23,7 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_response_created;
+use core_test_support::startup::STARTUP_TIMEOUT;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -114,6 +115,13 @@ fn drain_active_thread_events(app: &mut App) {
     {
         app.handle_thread_event_now(event);
     }
+}
+
+// The model responses are gated so the turn stays active while app-server events wait.
+async fn wait_for_first_model_request(server: &StreamingSseServer) {
+    tokio::time::timeout(STARTUP_TIMEOUT, server.wait_for_request_count(/*count*/ 1))
+        .await
+        .expect("the first turn should reach the model");
 }
 
 async fn next_turn_started(
@@ -353,6 +361,7 @@ async fn embedded_session_switch_routes_background_approval_and_restores_draft()
     submit_prompt(&mut app, "Run the command");
     app.submit_thread_op(&mut server, first, next_user_turn_event(&mut events, first))
         .await?;
+    wait_for_first_model_request(&model).await;
     next_turn_started(&mut app, &mut server, first).await;
 
     app.open_agents_overview(&server);
@@ -509,13 +518,9 @@ stream_max_retries = 0
     app.submit_thread_op(&mut app_server, thread_id, turn)
         .await?;
     app.settle_turn_submissions(&mut app_server).await?;
+    wait_for_first_model_request(&server).await;
+    // Consume only through turn/started: the original message's completion must stay queued.
     let turn_id = next_turn_started(&mut app, &mut app_server, thread_id).await;
-    // Leave the original message's completion queued until after submitting the identical steer.
-    tokio::time::timeout(
-        std::time::Duration::from_secs(/*secs*/ 5),
-        server.wait_for_request_count(/*count*/ 1),
-    )
-    .await?;
 
     let acknowledged_input = app.chat_widget.capture_thread_input_state();
     submit_prompt(&mut app, COMMITTED_STEER);
@@ -1173,7 +1178,12 @@ goals = true
             .expect("unsupported Daybreak model should be added to history");
         insta::assert_snapshot!(
             lines_to_single_string(&error_cell.display_lines(/*width*/ 200)),
-            @"■ Daybreak support for model gpt-5.6-luna could not be confirmed by the connected server. Use /daybreak to turn it off, or choose a compatible model and server."
+            @"■ Failed to retry with a faster model: Daybreak support for model gpt-5.6-luna could not be confirmed by the connected server. Use /daybreak to turn it off, or choose a compatible model and server."
+        );
+        assert_eq!(app.chat_widget.composer_text_with_pending(), RETRY_PROMPT);
+        assert!(
+            app.chat_widget
+                .can_retry_safety_buffered_turn(&active_turn_id)
         );
         app.chat_widget.set_daybreak_enabled(/*enabled*/ false);
 

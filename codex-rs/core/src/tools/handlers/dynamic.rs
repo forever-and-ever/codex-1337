@@ -1,5 +1,4 @@
 use crate::function_tool::FunctionCallError;
-use crate::hook_environment_executor::with_tool_environment_hooks;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::FunctionToolOutput;
@@ -9,10 +8,8 @@ use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
-use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolExposure;
-use crate::tools::registry::function_post_tool_use_payload;
 use codex_async_utils::OrCancelExt;
 use codex_code_mode::CodeModeToolResult;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
@@ -238,14 +235,14 @@ impl codex_tools::HookToolOutput for DynamicToolOutput {
     fn post_tool_use_payload(
         &self,
         tool_name: &ToolName,
-        call_id: &str,
+        tool_use_id: &str,
         tool_input: Value,
-    ) -> Option<PostToolUsePayload> {
+    ) -> Option<codex_tools::PostToolUsePayload> {
         match self {
             Self::ContentItems(_) => None,
-            Self::StructuredContent(value) => Some(PostToolUsePayload::new(
+            Self::StructuredContent(value) => Some(codex_tools::PostToolUsePayload::new(
                 tool_name,
-                call_id,
+                tool_use_id,
                 tool_input,
                 value.clone(),
             )),
@@ -297,26 +294,6 @@ impl ToolOutput for DynamicToolOutput {
 }
 
 impl CoreToolRuntime for DynamicToolHandler {
-    fn post_tool_use_payload(
-        &self,
-        invocation: &ToolInvocation,
-        result: &dyn ToolOutput,
-    ) -> Option<PostToolUsePayload> {
-        if !result.success_for_logging() {
-            return None;
-        }
-        let hooks = with_tool_environment_hooks(
-            &invocation.session,
-            &invocation.turn,
-            &invocation.step_context.environments,
-            &invocation.environments.hook_ids(),
-        );
-        if !hooks.has_post_tool_use_match(&invocation.tool_name) {
-            return None;
-        }
-        function_post_tool_use_payload(invocation, result)
-    }
-
     fn finishes_on_cancellation(&self) -> bool {
         true
     }

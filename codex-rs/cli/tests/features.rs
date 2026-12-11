@@ -102,7 +102,7 @@ fn interactive_validates_config_before_requiring_terminal() -> Result<()> {
             &["--strict-config", "-c", "tui.status_line_provider=42"],
             "config.toml",
             "",
-            "unknown configuration field `tui.status_line_provider`",
+            "in `tui.status_line_provider`",
         ),
         (
             &["--profile", "work"],

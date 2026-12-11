@@ -24,10 +24,10 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::ThreadUnarchiveParams;
 use codex_app_server_protocol::ThreadUnarchivedNotification;
 use codex_app_server_protocol::TurnToolOutput;
+use codex_app_server_protocol::TurnsPage;
 use codex_core::CodexThread;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -134,8 +134,11 @@ impl ThreadCoordinationService {
     pub(crate) async fn turns(
         &self,
         params: ThreadTurnsListParams,
-    ) -> Result<ThreadTurnsListResponse, JSONRPCErrorError> {
-        self.threads.thread_turns_list_response_inner(params).await
+    ) -> Result<TurnsPage, JSONRPCErrorError> {
+        self.threads
+            .thread_turns_list_response_inner(params, /*experimental_api_enabled*/ false)
+            .await
+            .map(Into::into)
     }
 
     pub(crate) async fn items(

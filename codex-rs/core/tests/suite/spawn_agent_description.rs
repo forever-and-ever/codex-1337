@@ -94,6 +94,7 @@ fn test_model_info(
         supported_in_api: true,
         input_modalities: default_input_modalities(),
         supports_search_tool: false,
+        deferred_message_user_tools: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -106,6 +107,8 @@ fn test_model_info(
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
         multi_agent_tools_in_code_mode: None,
+        code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers,
@@ -155,15 +158,15 @@ async fn wait_for_model_available(manager: &SharedModelsManager, slug: &str) {
     }
 }
 
-#[test_case(MultiAgentVersion::V1, false; "v1_default")]
-#[test_case(MultiAgentVersion::V2, false; "v2_default")]
+#[test_case(MultiAgentVersion::V1, false; "v1_description")]
+#[test_case(MultiAgentVersion::V2, false; "v2_description")]
 #[test_case(MultiAgentVersion::V2, true; "v2_context")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_flag_controls_refresh(
     multi_agent_version: MultiAgentVersion,
     model_catalog_in_context: bool,
 ) -> Result<()> {
-    // The V1 opt-in case also snapshots the full request history in scenarios.rs.
+    // The V1 context case also snapshots the full request history in scenarios.rs.
     model_catalog_refresh_requests(multi_agent_version, model_catalog_in_context).await?;
     Ok(())
 }
@@ -288,6 +291,51 @@ async fn spawn_model_catalog_and_error_list_all_eligible_models(
     Ok(())
 }
 
+fn spawn_model_catalog() -> ModelsResponse {
+    ModelsResponse {
+        models: vec![
+            test_model_info(
+                "visible-model",
+                "Visible Model",
+                "Fast and capable",
+                ModelVisibility::List,
+                ReasoningEffort::Medium,
+                vec![
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::Low,
+                        description: "Quick scan".to_string(),
+                    },
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::Medium,
+                        description: "Balanced".to_string(),
+                    },
+                    ReasoningEffortPreset {
+                        effort: ReasoningEffort::High,
+                        description: "Deep dive".to_string(),
+                    },
+                ],
+                vec![ModelServiceTier {
+                    id: "priority".to_string(),
+                    name: "Fast".to_string(),
+                    description: "1.5x speed, increased usage".to_string(),
+                }],
+            ),
+            test_model_info(
+                "hidden-model",
+                "Hidden Model",
+                "Should not be shown",
+                ModelVisibility::Hide,
+                ReasoningEffort::Low,
+                vec![ReasoningEffortPreset {
+                    effort: ReasoningEffort::Low,
+                    description: "Not visible".to_string(),
+                }],
+                Vec::new(),
+            ),
+        ],
+    }
+}
+
 pub(super) async fn model_catalog_refresh_requests(
     multi_agent_version: MultiAgentVersion,
     model_catalog_in_context: bool,
@@ -312,46 +360,7 @@ pub(super) async fn model_catalog_refresh_requests(
                         Vec::new(),
                     )
                 })
-                .chain(vec![
-                    test_model_info(
-                        "visible-model",
-                        "Visible Model",
-                        "Fast and capable",
-                        ModelVisibility::List,
-                        ReasoningEffort::Medium,
-                        vec![
-                            ReasoningEffortPreset {
-                                effort: ReasoningEffort::Low,
-                                description: "Quick scan".to_string(),
-                            },
-                            ReasoningEffortPreset {
-                                effort: ReasoningEffort::Medium,
-                                description: "Balanced".to_string(),
-                            },
-                            ReasoningEffortPreset {
-                                effort: ReasoningEffort::High,
-                                description: "Deep dive".to_string(),
-                            },
-                        ],
-                        vec![ModelServiceTier {
-                            id: "priority".to_string(),
-                            name: "Fast".to_string(),
-                            description: "1.5x speed, increased usage".to_string(),
-                        }],
-                    ),
-                    test_model_info(
-                        "hidden-model",
-                        "Hidden Model",
-                        "Should not be shown",
-                        ModelVisibility::Hide,
-                        ReasoningEffort::Low,
-                        vec![ReasoningEffortPreset {
-                            effort: ReasoningEffort::Low,
-                            description: "Not visible".to_string(),
-                        }],
-                        Vec::new(),
-                    ),
-                ])
+                .chain(spawn_model_catalog().models)
                 .collect(),
         },
     )
@@ -377,12 +386,18 @@ pub(super) async fn model_catalog_refresh_requests(
                     multi_agent_version == MultiAgentVersion::V2,
                 )
                 .expect("set multi-agent version");
-            if model_catalog_in_context {
-                config
-                    .features
-                    .enable(Feature::ModelCatalogInContext)
-                    .expect("enable context catalogs");
-            }
+            config
+                .features
+                .disable(Feature::ModelCatalogLookup)
+                .expect("disable model lookup");
+            config
+                .features
+                .disable(Feature::HideModelCatalogInContext)
+                .expect("show the inline catalog");
+            config
+                .features
+                .set_enabled(Feature::ModelCatalogInContext, model_catalog_in_context)
+                .expect("set inline catalog placement");
             config.multi_agent_v2.hide_spawn_agent_metadata = false;
             config.base_instructions = Some("Test model instructions.".to_string());
             config.include_environment_context = false;

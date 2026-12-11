@@ -32,11 +32,18 @@ impl CatalogRequestProcessor {
             }
             None => None,
         };
+        let retained_named = match (params.model_provider.as_deref(), thread.as_ref()) {
+            (Some(provider), None) => {
+                Box::pin(self.model_catalog.global_config_for_provider(provider)).await
+            }
+            _ => None,
+        };
         let config = match (params.model_provider.as_ref(), thread.as_ref()) {
             (None, Some(thread)) => thread.config().await,
             (None, None) => Box::pin(self.model_catalog.global_config())
                 .await
                 .map_err(|error| config_load_error(&error))?,
+            (Some(_), None) if let Some(config) = retained_named => config,
             (provider, _) => Arc::new(
                 self.config_manager
                     .load_for_resume(

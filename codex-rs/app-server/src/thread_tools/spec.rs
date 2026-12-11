@@ -119,6 +119,7 @@ pub(crate) fn tool_specs() -> Vec<DynamicToolSpec> {
                         }
                         schema
                     },
+                    output_schema: None,
                     defer_loading: true,
                 })
             })

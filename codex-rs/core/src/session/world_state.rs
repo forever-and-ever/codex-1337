@@ -14,6 +14,7 @@ use crate::context::world_state::AppsInstructionsState;
 use crate::context::world_state::BaseInstructionsState;
 use crate::context::world_state::CollaborationModeState;
 use crate::context::world_state::ContextWindowGuidanceState;
+use crate::context::world_state::EnvironmentContextMode;
 use crate::context::world_state::EnvironmentsInstructionsState;
 use crate::context::world_state::EnvironmentsState;
 use crate::context::world_state::ManagedDeveloperInstructionsState;
@@ -22,14 +23,17 @@ use crate::context::world_state::ModelIdentityState;
 use crate::context::world_state::ModelInstructionsState;
 use crate::context::world_state::MultiAgentModeState;
 use crate::context::world_state::MultiAgentUsageHintState;
+use crate::context::world_state::NamespaceFormat;
 use crate::context::world_state::PermissionDescription;
 use crate::context::world_state::PermissionsState;
 use crate::context::world_state::PersistentModeState;
+use crate::context::world_state::PersistentTurnBudgetState;
 use crate::context::world_state::PluginsInstructionsState;
 use crate::context::world_state::RealtimeState;
 use crate::context::world_state::ToolsState;
 use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldState;
+use crate::context::world_state::WorldStateSection;
 use crate::context::world_state::format_agent_paths;
 use crate::tools::effective_tool_mode;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
@@ -214,18 +218,27 @@ impl Session {
             String::new()
         };
         let mut world_state = WorldState::default();
-        let mut sessions =
-            crate::unified_exec::command_sessions_state(&self.services.unified_exec_manager).await;
-        if step_context
-            .tool_router
-            .exposes_tool(&ToolName::plain("write_stdin"))
+        if turn_context
+            .config
+            .features
+            .enabled(Feature::CommandSessionsWorldState)
         {
-            world_state.add_section(sessions);
+            let mut sessions =
+                crate::unified_exec::command_sessions_state(&self.services.unified_exec_manager)
+                    .await;
+            if step_context
+                .tool_router
+                .exposes_tool(&ToolName::plain("write_stdin"))
+            {
+                world_state.add_section(sessions);
+            } else {
+                sessions.polling_unavailable = true;
+                world_state.add_section(crate::context::world_state::DisabledCommandSessionsState(
+                    sessions,
+                ));
+            }
         } else {
-            sessions.polling_unavailable = true;
-            world_state.add_section(crate::context::world_state::DisabledCommandSessionsState(
-                sessions,
-            ));
+            world_state.add_section(crate::context::world_state::CommandSessionsState::default());
         }
         let extension_metrics = super::extension_metrics::from_session_telemetry(
             step_context.session_telemetry.clone(),
@@ -345,8 +358,13 @@ impl Session {
                     .map(Some)
                     .collect::<Vec<_>>()
             } else {
-                vec![step_context.environments.primary()]
+                // TODO(anp): Include each environment's effective policy in the shared instructions.
+                vec![EnvironmentsState::legacy_display_environment(
+                    &step_context.environments,
+                )]
             };
+            // Until a computer is ready, describe the thread defaults without assigning
+            // those permissions to a computer whose configuration is still unknown.
             if environments.is_empty() {
                 environments.push(None);
             }
@@ -436,7 +454,18 @@ impl Session {
         }
         if turn_context.config.include_environment_context {
             world_state.host_roster_reader = self.host_roster_reader(turn_context).cloned();
-            let current_date = if turn_context.config.include_environment_context_time {
+            let mode = if turn_context
+                .config
+                .features
+                .enabled(Feature::DeferEnvironmentContext)
+            {
+                EnvironmentContextMode::Roster
+            } else {
+                EnvironmentContextMode::Inline
+            };
+            let current_date = if mode == EnvironmentContextMode::Inline
+                && turn_context.config.include_environment_context_time
+            {
                 self.read_clock_for_context(turn_context, "environment_date")
                     .await?
                     .map(|current_time| {
@@ -461,8 +490,10 @@ impl Session {
                     turn_context,
                     &step_context.environments,
                     current_date,
+                    /*mapping*/ None,
+                    mode,
                 )
-                .await
+                .await?
                 .with_subagents(environment_subagents),
             );
         }
@@ -514,16 +545,28 @@ impl Session {
             .config
             .features
             .enabled(Feature::DeferredToolWorldState)
+            && !preserve_parent_tool_declarations
         {
+            let format = if turn_context
+                .config
+                .features
+                .enabled(Feature::OmitToolNamespaceDescriptions)
+            {
+                NamespaceFormat::NamesOnly
+            } else {
+                NamespaceFormat::WithDescriptions
+            };
             world_state.add_section(ToolsState::new(
                 step_context.tool_router.deferred_tool_namespaces(),
+                format,
                 Arc::clone(&extension_metrics),
             ));
         }
-        let environments = step_context.environments.to_selections();
+        let environments = step_context.environments.all_selections();
         let previous_world_state = self.state.lock().await.history.world_state_checkpoint();
         for contributor in self.services.extensions.context_contributors() {
-            for section in contributor
+            let started = std::time::Instant::now();
+            let sections = contributor
                 .contribute_world_state(WorldStateContributionInput {
                     thread_id: self.thread_id(),
                     turn_id: turn_context.sub_id.as_str(),
@@ -536,8 +579,11 @@ impl Session {
                     step_store: &step_context.extension_data,
                     previous_world_state: previous_world_state.as_ref().map(|state| &state.state),
                 })
-                .await
-            {
+                .await;
+            turn_context
+                .turn_timing_state
+                .add_world_state_wait(contributor.trace_name(), started.elapsed());
+            for section in sections {
                 world_state.add_extension_section(section);
             }
         }
@@ -556,7 +602,10 @@ impl Session {
             super::multi_agents::effective_multi_agent_mode(step_context),
         )
         .with_namespace(v2_namespace.clone());
-        if let Some(usage_hint_text) = super::multi_agents::usage_hint_text(step_context) {
+        if let Some(usage_hint_text) = super::multi_agents::usage_hint_text(
+            step_context,
+            self.services.local_agent_runtime.subagent_limit_override(),
+        ) {
             let usage_hint =
                 MultiAgentUsageHintState::new(usage_hint_text).with_namespace(v2_namespace.clone());
             multi_agent_mode = multi_agent_mode.with_usage_hint(&usage_hint);
@@ -611,6 +660,25 @@ impl Session {
                     .additional_developer_instructions
                     .as_ref(),
             ));
+        }
+        // A child can see the root's budget through forked history.
+        if !turn_context.root_capabilities_restricted
+            && !turn_context.session_source.is_non_root_agent()
+        {
+            if let Some(budget) = step_context.persistent_turn_budget()
+                && let Some(deadline) = self.persistent_deadline(turn_context, budget).await?
+            {
+                world_state.add_section(PersistentTurnBudgetState::new(
+                    &turn_context.sub_id,
+                    budget,
+                    &deadline,
+                ));
+            } else if previous_world_state
+                .as_ref()
+                .is_some_and(|previous| previous.state.contains_key(PersistentTurnBudgetState::ID))
+            {
+                world_state.add_section(PersistentTurnBudgetState::default());
+            }
         }
         Ok(world_state)
     }

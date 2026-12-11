@@ -1,7 +1,11 @@
-//! Best-effort handoff windows plus recent root context, without saved handoff state.
+//! Best-effort handoff windows plus recent root context.
 //! History position approximates dispatch order; absent calls leave the existing context unchanged.
 //! User inputs bypass relevance filtering; only assistant context is narrowed.
 
+use crate::agent::host::GuardianMcpHandoffRecipient;
+use crate::session::session::Session;
+use crate::session::step_context::StepContext;
+use codex_history::GuardianMcpHandoff;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RetainedContextOrder;
 use codex_protocol::AgentPath;
@@ -71,6 +75,19 @@ pub(super) fn handoffs(
         let Some(boundary) = preceding_order else {
             continue;
         };
+        if let Some(handoff) = envelope
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.guardian_mcp_handoff.as_ref())
+        {
+            if let Some(recipient) = &handoff.recipient {
+                handoffs.push(RootHandoff {
+                    recipient: recipient.clone(),
+                    boundary,
+                });
+            }
+            continue;
+        }
         let canonical = |name: &str| {
             recorded_handoff_names
                 .iter()
@@ -131,13 +148,81 @@ pub(super) fn handoff_boundaries(
 }
 
 fn recipient(name: &str, args: &serde_json::Value) -> Option<AgentPath> {
-    let field = match name {
-        "spawn_agent" => "task_name",
-        "send_message" | "followup_task" => "target",
-        _ => return None,
-    };
+    let field = handoff_argument(name)?;
     args[field]
         .as_str()
         .and_then(|target| AgentPath::root().resolve(target).ok())
         .filter(|path| !path.is_root())
+}
+
+fn handoff_argument(name: &str) -> Option<&'static str> {
+    match name {
+        "spawn_agent" => Some("task_name"),
+        "send_message" | "followup_task" => Some("target"),
+        _ => None,
+    }
+}
+
+/// Record proposed direct calls using the same immutable tool plan that routes them.
+pub(crate) fn guardian_mcp_handoff(
+    sess: &Session,
+    step: &StepContext,
+    item: &ResponseItem,
+) -> Option<GuardianMcpHandoff> {
+    let ResponseItem::FunctionCall {
+        name,
+        namespace,
+        arguments,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    let opt_in = sess
+        .services
+        .thread_extension_data
+        .get::<GuardianMcpHandoffRecipient>();
+    if opt_in.is_none() && !step.turn.config.multi_agent_v2.disable_native_tools {
+        return None;
+    }
+    let native_name = [
+        step.turn.config.multi_agent_v2.tool_namespace.as_deref(),
+        Some("wrangler_agents"),
+        Some("collaboration"),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|namespace| {
+        let suffix = name.strip_prefix(namespace)?;
+        suffix
+            .strip_prefix('.')
+            .or_else(|| suffix.strip_prefix("__"))
+    })
+    .unwrap_or(name);
+    let info = step
+        .tool_router
+        .registered_tool(&ToolName::new(namespace.clone(), name.clone()))
+        .and_then(|tool| tool.runtime.mcp_tool_info());
+    if handoff_argument(native_name).is_none()
+        && info.is_none_or(|info| handoff_argument(&info.tool.name).is_none())
+    {
+        return None;
+    }
+    let args = serde_json::from_str(arguments).ok()?;
+    let Some(info) = info else {
+        return (step.turn.config.multi_agent_v2.disable_native_tools
+            && recipient(native_name, &args).is_some())
+        .then_some(GuardianMcpHandoff { recipient: None });
+    };
+    let target = recipient(&info.tool.name, &args);
+    if target.is_none() && recipient(native_name, &args).is_none() {
+        return None;
+    }
+    Some(GuardianMcpHandoff {
+        recipient: target.filter(|_| {
+            opt_in.is_some_and(|opt_in| {
+                opt_in.matches(info.server_key(), &step.mcp.config().mcp_server_catalog)
+            })
+        }),
+    })
 }

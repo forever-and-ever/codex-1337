@@ -76,7 +76,6 @@ pub(crate) fn mark_url_hyperlink(buf: &mut Buffer, area: Rect, url: &str) {
 use super::onboarding_screen::StepState;
 
 mod headless_chatgpt_login;
-pub(super) use headless_chatgpt_login::render_device_code_prompt;
 
 #[derive(Clone)]
 pub(crate) enum SignInState {

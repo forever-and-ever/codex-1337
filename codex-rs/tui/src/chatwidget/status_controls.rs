@@ -209,18 +209,21 @@ impl ChatWidget {
         self.refresh_status_surfaces();
     }
 
-    /// Stores async Git summary lookup results for the current status-line cwd.
     pub(crate) fn set_status_line_git_summary(
         &mut self,
-        cwd: PathBuf,
+        task: tokio::task::Id,
         summary: StatusLineGitSummary,
     ) {
-        if self.status_line_git_summary_cwd.as_ref() != Some(&cwd) {
-            self.status_line_git_summary_pending = false;
+        if self
+            .status_line_git_summary_pending
+            .as_ref()
+            .map(|pending| pending.abort_handle().id())
+            != Some(task)
+        {
             return;
         }
         self.status_line_git_summary = Some(summary);
-        self.status_line_git_summary_pending = false;
+        self.status_line_git_summary_pending = None;
         self.status_line_git_summary_lookup_complete = true;
         self.refresh_status_surfaces();
     }
@@ -245,12 +248,13 @@ impl ChatWidget {
                 .or(configured_reasoning_effort)
                 .or(model_default_reasoning_effort),
         );
-        let rate_limit_snapshots: Vec<RateLimitSnapshotDisplay> = self
-            .rate_limit_snapshots_by_limit_id
-            .values()
-            .filter(|_| self.uses_account_quota())
-            .cloned()
-            .collect();
+        let rate_limit_cache = if self.reports_provider_turn_rate_limits() {
+            &self.provider_turn_rate_limits
+        } else {
+            &self.rate_limit_snapshots_by_limit_id
+        };
+        let rate_limit_snapshots: Vec<RateLimitSnapshotDisplay> =
+            rate_limit_cache.values().cloned().collect();
         let agents_summary =
             crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
         let report = Arc::new(StatusReport::new(

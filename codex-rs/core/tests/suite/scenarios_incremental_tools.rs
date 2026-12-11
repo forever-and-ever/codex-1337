@@ -47,8 +47,10 @@ async fn prediction_fork_keeps_inherited_tools(preserve_parent_tools: bool) -> R
     skip_if_no_network!(Ok(()));
     let server = core_test_support::responses::start_mock_server().await;
     core_test_support::mock_server::run(&[&server], async {
+        let command = remote_aware_stdio_server_bin()?;
         let mcp = serde_json::from_value(json!({
-            "command": remote_aware_stdio_server_bin()?,
+            "command": command,
+            "cwd": std::path::Path::new(&command).parent(),
             "environment_id": remote_aware_environment_id(),
             "enabled_tools": ["echo"],
             "required": true,
@@ -574,6 +576,7 @@ async fn tool_removal_appends_a_standalone_notice_without_rewriting_history(
     let server_config = |enabled_tools: &[&str], instructions: &str| {
         serde_json::from_value(json!({
             "command": command,
+            "cwd": std::path::Path::new(&command).parent(),
             "environment_id": environment_id,
             "env": {"MCP_TEST_SERVER_INSTRUCTIONS": instructions},
             "enabled_tools": enabled_tools,

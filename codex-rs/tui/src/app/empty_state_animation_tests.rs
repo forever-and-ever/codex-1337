@@ -336,7 +336,7 @@ async fn empty_state_animation_survives_plain_transcript_clicks() -> Result<()> 
             .selected_text(&app.transcript_cells)
             .is_some()
     );
-    app.transcript_view.end_selection(&app.transcript_cells);
+    app.end_transcript_selection();
     draw(&mut app, &mut tui, size)?;
     assert!(!has_landing_page(&tui));
     app.transcript_view.jump_to_latest();

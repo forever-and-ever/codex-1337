@@ -19,9 +19,9 @@ use super::UserInput;
 use super::UserMessage;
 use super::UserMessageSource;
 use super::input_queue;
-use super::mention_bindings_from_user_inputs;
 use super::merge_user_messages;
 use super::user_message_for_restore;
+use super::user_messages::recalled_mentions_display;
 use crate::app::turn_submissions::DraftDisposition;
 use crate::app::turn_submissions::DraftOrigin;
 use crate::app::turn_submissions::SubmissionDraft;
@@ -229,7 +229,7 @@ impl ChatWidget {
         input: &[UserInput],
         source: UserMessageSource,
     ) -> SubmissionDraft {
-        let mut display = Self::user_message_display_from_inputs(input);
+        let (mention_bindings, mut display) = recalled_mentions_display(input);
         // The readable projection cannot reconstruct question identity after rejected delivery.
         if source == UserMessageSource::QuestionAnswer {
             display.message = input
@@ -244,7 +244,6 @@ impl ChatWidget {
                 .collect();
             display.text_elements.clear();
         }
-        let mention_bindings = mention_bindings_from_user_inputs(input, &display.message);
         SubmissionDraft {
             client_id,
             origin: DraftOrigin::Message { source },
@@ -293,8 +292,8 @@ impl ChatWidget {
         }
         let draft = self.bottom_pane.composer_draft_snapshot();
         let composer = ThreadComposerState {
+            shell_mode: Some(draft.shell_mode().unwrap_or(false)),
             text: draft.text,
-            shell_mode: Some(draft.shell_mode.unwrap_or(false)),
             disconnected_command: None,
             text_elements: draft.text_elements,
             local_images: draft.local_images,

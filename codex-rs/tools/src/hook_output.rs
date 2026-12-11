@@ -8,6 +8,7 @@ pub struct PostToolUsePayload {
     pub tool_cwd: Option<PathUri>,
     pub tool_name: ToolName,
     pub tool_use_id: String,
+    pub parent_tool_use_id: Option<String>,
     pub tool_input: Value,
     pub tool_response: Value,
 }
@@ -23,6 +24,7 @@ impl PostToolUsePayload {
             tool_cwd: None,
             tool_name: tool_name.clone(),
             tool_use_id: tool_use_id.to_string(),
+            parent_tool_use_id: None,
             tool_input,
             tool_response,
         }

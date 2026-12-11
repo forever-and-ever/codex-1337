@@ -419,21 +419,25 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         vec![
             1, // Initial catalog.
             1, // Disabling before any delta keeps the existing declaration.
-            2, // Enabling initializes a full catalog and its comparison state.
-            2, // Added and removed entries use developer messages.
-            2, // Disabling keeps those messages without a forced declaration.
-            3, // Hybrid mode uses ordinary declarations even with the flag enabled.
-            4, // Returning with the flag disabled uses a whole declaration.
-            4, // Fork adds planning by amending the roster, declaring nothing.
-            4, // Resume adds planning by the same amendment.
-            4, // Compaction samples the retained history.
+            1, // Enabling reuses the unchanged exec declaration.
+            1, // Added and removed entries use developer messages.
+            1, // Disabling keeps those messages without a forced declaration.
+            2, // Hybrid mode uses ordinary declarations even with the flag enabled.
+            3, // Returning with the flag disabled uses a whole declaration.
+            3, // Fork adds planning by amending the roster, declaring nothing.
+            3, // Resume adds planning by the same amendment.
+            3, // Compaction samples the retained history.
             1, // Full replacement uses the current disabled flag.
-            2, // Enabling initializes a full catalog before further deltas.
-            2, // Resume adds planning in a developer message.
+            1, // Removing planning changes only the roster, not the exec declaration.
+            1, // Resume restores planning in a developer message.
         ]
     );
-    for (before, after) in [(0, 1), (3, 4)] {
+    for (before, after) in [(0, 1), (1, 2), (3, 4)] {
         assert_eq!(declarations[before], declarations[after]);
+        assert_eq!(
+            requests[before].message_input_texts("developer"),
+            requests[after].message_input_texts("developer")
+        );
         assert!(
             requests[after]
                 .input()
@@ -452,18 +456,20 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     );
     // Planning is a rostered tool: it comes and goes as a roster amendment, whatever the
     // declaration mode. Compaction keeps the retained roster; the new window restates it.
-    let roster = |index: usize| {
-        core_test_support::nested_tools::fragments(&requests[index].input())
-    };
-    let planned =
-        "<nested_tools>\nAdded or changed:\n- tools.update_plan: Updates the task plan.\n</nested_tools>";
+    let roster =
+        |index: usize| core_test_support::nested_tools::fragments(&requests[index].input());
+    let planned = "<nested_tools>\nAdded or changed:\n- tools.update_plan: Updates the task plan.\n</nested_tools>";
     assert_eq!(
         roster(3).last().map(String::as_str),
         Some(
             "<nested_tools>\nAdded or changed:\n- tools.update_plan: Updates the task plan.\nRemoved:\n- tools.write_stdin\n</nested_tools>"
         )
     );
-    assert_eq!(roster(4), roster(3), "disabling granular updates repeats nothing");
+    assert_eq!(
+        roster(4),
+        roster(3),
+        "disabling granular updates repeats nothing"
+    );
     for index in [7, 8, 12] {
         assert_eq!(roster(index).last().map(String::as_str), Some(planned));
     }
@@ -480,7 +486,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         declarations[8].last(),
         "compaction while disabled preserves the complete current catalog"
     );
-    assert_eq!(declarations[11].last(), declarations[0].last());
+    assert_eq!(declarations[11], declarations[10]);
     assert_eq!(declarations[12], declarations[11]);
     // The only eager contract this history changes is the shell's, which leaves once.
     let removal_notices = requests

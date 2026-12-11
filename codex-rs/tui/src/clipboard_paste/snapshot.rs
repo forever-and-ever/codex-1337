@@ -83,14 +83,14 @@ impl Source {
         let destination =
             attachment_dir(codex_home).join(format!("{PREFIX}{}.{}", lease.id, self.extension));
         let path = destination.clone();
-        let events = events.app_event_tx.clone();
+        let events = events.clone();
         runtime.spawn_blocking(move || {
             let result = self.publish(&path);
             let id = lease.id;
             drop(lease);
             if let Err(error) = result {
                 // Error payloads contain no source path or image contents.
-                let _ = events.send(AppEvent::ImagePasteFailed { id, error });
+                events.send(AppEvent::ImagePasteFailed { id, error });
             }
         });
         Ok(destination)

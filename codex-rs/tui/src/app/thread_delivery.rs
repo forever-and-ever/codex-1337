@@ -217,6 +217,9 @@ impl App {
                 self.enqueue_thread_history_entry_response(thread_id, event)
                     .await?;
             }
+            ThreadBufferedEvent::InterruptFailure(failure) => {
+                self.report_interrupt_failure(failure);
+            }
             ThreadBufferedEvent::FarmReceipt {
                 thread_id,
                 request_id,

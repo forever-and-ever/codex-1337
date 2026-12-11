@@ -177,7 +177,7 @@ fn extension_uses_the_full_width_after_resize() {
     for fullscreen in [false, true] {
         for (width, mode, expected_rows) in [
             (16, None, 1),
-            (15, None, if fullscreen { 2 } else { 1 }),
+            (15, None, if fullscreen { 3 } else { 1 }),
             (16, None, 1),
             (27, Some(CollaborationModeIndicator::Plan), 1),
             (19, Some(CollaborationModeIndicator::Plan), 1),
@@ -191,6 +191,10 @@ fn extension_uses_the_full_width_after_resize() {
             let height = composer.desired_height_with_options(width, options);
             let (buffer, rows) = render_status(&composer, Rect::new(0, 0, width, height), options);
             assert_eq!(rows.len(), expected_rows);
+            if expected_rows == 3 {
+                assert_eq!(rows[1], "");
+                assert!(rows[2].contains(&linked_number));
+            }
             for row in &rows {
                 assert_eq!(*row, strip_osc8(row).replace("12345", &linked_number));
             }
@@ -204,7 +208,17 @@ fn extension_uses_the_full_width_after_resize() {
 #[test]
 fn provider_status_and_hints_use_separate_rows() {
     let mut composer = composer();
-    let tree: crate::ui_tree::UiTree = r#"{"type":"row","props":{"wrap":"wrap","gap":2},"children":[{"type":"bold","children":["codex-internal"]},"feat/statusline","Build 1042","128 tests passed","Deploy ready"]}"#.parse().unwrap();
+    let tree: crate::ui_tree::UiTree = r#"{
+        "type":"row", "props":{"wrap":"wrap","gap":2}, "children":[
+            {"type":"bold","children":["codex-internal"]},
+            {"type":"text","children":["feat/statusline"]},
+            {"type":"text","children":["Build 1042"]},
+            {"type":"text","children":["128 tests passed"]},
+            {"type":"text","children":["Deploy ready"]}
+        ]
+    }"#
+    .parse()
+    .unwrap();
     composer.set_status_line(Some(tree.into()));
     composer.set_collaboration_modes_enabled(/*enabled*/ true);
     composer.set_collaboration_mode_indicator(Some(CollaborationModeIndicator::Plan));
@@ -855,12 +869,15 @@ fn oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled() {
 fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
     let mut composer = composer();
     composer.handle_key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
-    for (width, height, snapshot) in [
-        (130, None, Some("shortcut_help_above_wide")),
-        (80, None, None),
-        (40, None, Some("shortcut_help_above_narrow")),
-        (80, Some(12), None),
+    for (width, height, extra_prompt_rows, snapshot) in [
+        (130, None, 0, Some("shortcut_help_above_wide")),
+        (40, None, 0, Some("shortcut_help_above_narrow")),
+        (80, Some(24), 1, Some("shortcut_help_above_80x24")),
+        (80, Some(12), 0, None),
     ] {
+        if height == Some(24) {
+            assert!(composer.handle_shortcut_view_key(KeyCode::Tab.into()));
+        }
         let (text, cursor) = render_with_height(&composer, width, /*footer*/ None, height);
         let rows: Vec<_> = text.lines().collect();
         let help_row = rows
@@ -891,7 +908,7 @@ fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
             ),
         );
         assert_eq!(rows[rows.len() - 3], "─".repeat(usize::from(width)));
-        assert_eq!(prompt_row + 4, rows.len() - 1);
+        assert_eq!(prompt_row + 4 + extra_prompt_rows, rows.len() - 1, "{text}");
         if let Some(name) = snapshot {
             insta::assert_snapshot!(name, text);
         }

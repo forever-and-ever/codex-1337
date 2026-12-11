@@ -6,6 +6,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use chrono::SecondsFormat;
 use codex_protocol::RolloutId;
@@ -150,15 +152,17 @@ enum RolloutCmd {
 struct RolloutWriterTask {
     // The task, not just its caller, owns the lock until queued file writes finish.
     _writer_lock: Arc<crate::WriterLockGuard>,
+    /// Only the recorder that creates the rollout can publish its first metadata line.
+    creation_meta_flushed: Option<AtomicBool>,
     handle: Mutex<Option<JoinHandle<()>>>,
     terminal_failure: Mutex<Option<Arc<IoError>>>,
 }
 
 impl RolloutWriterTask {
-    /// Create task observability state before spawning the writer.
-    fn new(writer_lock: Arc<crate::WriterLockGuard>) -> Self {
+    fn new(writer_lock: Arc<crate::WriterLockGuard>, creating: bool) -> Self {
         Self {
             _writer_lock: writer_lock,
+            creation_meta_flushed: creating.then(|| AtomicBool::new(false)),
             handle: Mutex::new(None),
             terminal_failure: Mutex::new(None),
         }
@@ -927,7 +931,7 @@ impl RolloutRecorder {
     ) -> std::io::Result<Self> {
         // Clone the cwd for the spawned task to collect git info asynchronously.
         let cwd = config.cwd().to_path_buf();
-        let state = match params {
+        let mut state = match params {
             RolloutRecorderParams::Create {
                 session_id,
                 conversation_id,
@@ -972,7 +976,7 @@ impl RolloutRecorder {
                         .filter(|_| forked_from_id.is_some()),
                     parent_thread_id,
                     timestamp,
-                    cwd: cwd.clone(),
+                    cwd,
                     runtime_workspace_roots,
                     originator,
                     account_scoped,
@@ -1000,25 +1004,16 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                let ordinal_state = RolloutOrdinalState::for_new_rollout(&session_meta);
-                RolloutWriterState {
-                    writer: None,
-                    deferred_creation: true,
-                    pending_items: Vec::new(),
-                    input_sync_pending: false,
-                    #[cfg(unix)]
-                    directories_to_sync: Vec::new(),
-                    meta: Some(session_meta),
-                    cwd: cwd.clone(),
-                    rollout_path: path,
-                    ordinal_state,
-                    last_logged_error: None,
-                }
+                RolloutWriterState::deferred(path, session_meta, writer_lock)
             }
             RolloutRecorderParams::Resume { path } => {
                 let (path, sink, ordinal_state) =
                     open_rollout_for_append(path.as_path(), writer_lock.clone()).await?;
                 RolloutWriterState {
+                    writer_task: Arc::new(RolloutWriterTask::new(
+                        writer_lock,
+                        /*creating*/ false,
+                    )),
                     writer: Some(JsonlWriter::new(sink)),
                     deferred_creation: false,
                     pending_items: Vec::new(),
@@ -1027,7 +1022,7 @@ impl RolloutRecorder {
                     #[cfg(unix)]
                     directories_to_sync: path.parent().into_iter().map(Path::to_path_buf).collect(),
                     meta: None,
-                    cwd: cwd.clone(),
+                    cwd,
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
@@ -1035,6 +1030,7 @@ impl RolloutRecorder {
             }
         };
         let rollout_path = state.rollout_path.clone();
+        let writer_task = Arc::clone(&state.writer_task);
 
         // A reasonably-sized bounded channel. If the buffer fills up the send
         // future will yield, which is fine – we only need to ensure we do not
@@ -1043,21 +1039,18 @@ impl RolloutRecorder {
         // Spawn a Tokio task that owns the file handle and performs async
         // writes. Using `tokio::fs::File` keeps everything on the async I/O
         // driver instead of blocking the runtime.
-        let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
-        let writer_task_for_spawn = Arc::clone(&writer_task);
-        let rollout_path_for_spawn = rollout_path.clone();
         let handle = tokio::task::spawn(async move {
-            let result = rollout_writer(state, rx).await;
+            let result = rollout_writer(&mut state, rx).await;
             if let Err(err) = result {
                 // This is the terminal background-task failure path. Normal I/O failures stay inside
                 // `rollout_writer`, are reported through command acks, and leave items buffered for retry.
                 error!(
                     "rollout writer task failed for {}: {err}; error_kind={:?}; raw_os_error={:?}",
-                    rollout_path_for_spawn.display(),
+                    state.rollout_path.display(),
                     err.kind(),
                     err.raw_os_error()
                 );
-                writer_task_for_spawn.mark_failed(&err);
+                state.writer_task.mark_failed(&err);
             }
         });
         writer_task.set_handle(handle);
@@ -1073,11 +1066,24 @@ impl RolloutRecorder {
         self.rollout_path.as_path()
     }
 
+    /// Whether this recorder created the rollout and flushed its first metadata line.
+    pub fn has_flushed_creation_meta(&self) -> bool {
+        self.writer_task
+            .creation_meta_flushed
+            .as_ref()
+            .is_some_and(|flushed| flushed.load(Ordering::Acquire))
+    }
+
     /// Reads the creation metadata while this writer still defers its rollout file.
     ///
     /// The writer orders this read with persistence. Resumed or already materialized rollouts
     /// return `None`, so callers must keep using their durable metadata.
     pub async fn unpersisted_session_meta(&self) -> std::io::Result<Option<SessionMeta>> {
+        // File creation precedes the first flushed line. Only bypass the writer once
+        // readers can access that line without queuing behind later transcript writes.
+        if self.writer_task.creation_meta_flushed.is_none() || self.has_flushed_creation_meta() {
+            return Ok(None);
+        }
         let (ack, result) = oneshot::channel();
         self.tx
             .send(RolloutCmd::ReadUnpersistedSessionMeta { ack })
@@ -1711,6 +1717,7 @@ fn open_log_file(path: &Path) -> std::io::Result<RolloutSink> {
 /// queue only after it is written successfully. I/O failures drop the file handle but keep the
 /// unwritten suffix so the next barrier can reopen the file and retry.
 struct RolloutWriterState {
+    writer_task: Arc<RolloutWriterTask>,
     writer: Option<JsonlWriter>,
     /// True until a newly created rollout is first materialized.
     deferred_creation: bool,
@@ -1728,6 +1735,27 @@ struct RolloutWriterState {
 }
 
 impl RolloutWriterState {
+    fn deferred(
+        rollout_path: PathBuf,
+        meta: SessionMeta,
+        writer_lock: Arc<crate::WriterLockGuard>,
+    ) -> Self {
+        Self {
+            writer_task: Arc::new(RolloutWriterTask::new(writer_lock, /*creating*/ true)),
+            writer: None,
+            deferred_creation: true,
+            pending_items: Vec::new(),
+            input_sync_pending: false,
+            #[cfg(unix)]
+            directories_to_sync: Vec::new(),
+            cwd: meta.cwd.clone(),
+            ordinal_state: RolloutOrdinalState::for_new_rollout(&meta),
+            meta: Some(meta),
+            rollout_path,
+            last_logged_error: None,
+        }
+    }
+
     /// Ends the open frame of a framed rollout; a failure drops the writer like a failed write.
     async fn close_frame(&mut self) {
         let Some(writer) = self.writer.as_mut() else {
@@ -1880,6 +1908,9 @@ impl RolloutWriterState {
         )
         .await?;
         self.meta = None;
+        if let Some(flushed) = &self.writer_task.creation_meta_flushed {
+            flushed.store(true, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -1928,7 +1959,7 @@ impl RolloutWriterState {
 }
 
 async fn rollout_writer(
-    mut state: RolloutWriterState,
+    state: &mut RolloutWriterState,
     mut rx: mpsc::Receiver<RolloutCmd>,
 ) -> std::io::Result<()> {
     loop {
@@ -1957,12 +1988,7 @@ async fn rollout_writer(
                 let _ = ack.send(state.observe_append_witness().await);
             }
             RolloutCmd::ReadUnpersistedSessionMeta { ack } => {
-                let metadata = if state.is_deferred() {
-                    state.meta.clone()
-                } else {
-                    None
-                };
-                let _ = ack.send(metadata);
+                let _ = ack.send(state.meta.clone());
             }
             RolloutCmd::AddItems(items) => {
                 state.add_items(items);

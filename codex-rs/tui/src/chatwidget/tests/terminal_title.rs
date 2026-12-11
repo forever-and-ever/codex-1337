@@ -5,31 +5,77 @@ use crate::bottom_pane::goal_status_indicator_line;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
-async fn daybreak_status_surfaces_follow_the_thread_preference() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+async fn daybreak_status_surfaces_follow_the_model_and_thread_preference() {
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    set_chatgpt_auth(&mut chat);
+    chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
     chat.local_settings.tui.terminal_title = Some(vec!["daybreak".into()]);
-    let mut values = Vec::new();
-    for enabled in [false, true] {
-        chat.daybreak_enabled = enabled;
-        chat.refresh_terminal_title();
-        values.push(format!(
+    let mut required = crate::test_support::TEST_MODEL_PRESETS[0].clone();
+    required.model = "daybreak-only".into();
+    required.available_access_programs = Some(codex_protocol::openai_models::ModelAccessPrograms {
+        daybreak_availability: Default::default(),
+        cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
+    });
+    let mut dual_access = required.clone();
+    dual_access.model = "either-program".into();
+    dual_access
+        .available_access_programs
+        .as_mut()
+        .unwrap()
+        .cyber
+        .push(codex_protocol::turn_input::CyberAccessProgram::Standard);
+    let mut standard = dual_access.clone();
+    standard.model = "standard-only".into();
+    standard.available_access_programs.as_mut().unwrap().cyber =
+        vec![codex_protocol::turn_input::CyberAccessProgram::Standard];
+    set_test_model_catalog(&mut chat, vec![dual_access, required, standard]);
+    chat.set_model("either-program");
+    let status = |chat: &mut ChatWidget| {
+        format!(
             "{} | {}",
             chat.status_line_value_for_item(StatusLineItem::Daybreak)
                 .unwrap(),
             chat.last_terminal_title.as_deref().unwrap()
-        ));
+        )
+    };
+    let mut values = Vec::new();
+    for enabled in [false, true] {
+        chat.set_daybreak_enabled(enabled);
+        chat.refresh_terminal_title();
+        values.push(status(&mut chat));
     }
     chat.set_side_conversation_active(/*active*/ true);
     chat.refresh_terminal_title();
-    values.push(format!(
-        "{} | {}",
-        chat.status_line_value_for_item(StatusLineItem::Daybreak)
-            .unwrap(),
-        chat.last_terminal_title.as_deref().unwrap()
-    ));
+    values.push(status(&mut chat));
+    chat.set_side_conversation_active(/*active*/ false);
+    chat.set_daybreak_enabled(/*enabled*/ false);
+    chat.set_model("daybreak-only");
+    values.push(status(&mut chat));
+
+    chat.thread_id = Some(ThreadId::new());
+    chat.submit_user_message(UserMessage::from("Unsent prompt"));
+    assert_eq!(chat.composer_text_with_pending(), "Unsent prompt");
+    assert!(op_rx.try_recv().is_err());
+
+    chat.set_daybreak_enabled(/*enabled*/ true);
+    chat.set_model("standard-only");
+    assert!(chat.daybreak_enabled);
+    assert_eq!(chat.composer_text_with_pending(), "Unsent prompt");
+    values.push(status(&mut chat));
+    chat.submit_user_message(UserMessage::from("Also unsent"));
+    assert!(chat.composer_text_with_pending().contains("Also unsent"));
+    assert!(chat.composer_text_with_pending().contains("Unsent prompt"));
+    assert!(op_rx.try_recv().is_err());
+
+    chat.set_daybreak_enabled(/*enabled*/ false);
+    chat.refresh_terminal_title();
+    values.push(status(&mut chat));
     insta::assert_snapshot!(values.join("\n"), @r"
     Daybreak off | Daybreak off
     Daybreak on | Daybreak on
+    Daybreak off | Daybreak off
+    Daybreak required | Daybreak required
+    Daybreak unavailable | Daybreak unavailable
     Daybreak off | Daybreak off
     ");
 }

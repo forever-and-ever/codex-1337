@@ -1,10 +1,14 @@
 //! Snapshots a worker's retained history and unread mail across idle eviction and follow-up.
 
 use super::*;
+use crate::suite::turn_input_submission::RecoveryLifecycleBarrier;
+use crate::suite::turn_input_submission::TestAdmission;
+use anyhow::Context;
 use codex_core::ThreadEvictionOutcome;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_history::InitialHistory;
 use codex_history::ResumedHistory;
+use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnSettingsUpdate;
@@ -14,21 +18,38 @@ use core_test_support::ThreadIdle;
 use core_test_support::responses;
 use core_test_support::submit_thread_settings;
 use pretty_assertions::assert_eq;
+use std::sync::atomic::Ordering;
 
-#[test_case::test_case(false; "evicted_worker")]
-#[test_case::test_case(true; "hot_root_and_loaded_worker")]
+#[test_case::test_case(MultiAgentVersion::V2, false; "evicted_worker")]
+#[test_case::test_case(MultiAgentVersion::V2, true; "hot_root_and_loaded_worker")]
+#[test_case::test_case(MultiAgentVersion::V3, false; "v3_encrypted_send_message")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) -> Result<()> {
+async fn idle_eviction_preserves_worker_context_for_followup(
+    version: MultiAgentVersion,
+    rewind_root: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
+    mock_server::run(&[&server], async {
+    let wake = Arc::new(RecoveryLifecycleBarrier::default());
+    let admission = Arc::new(TestAdmission::default());
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.turn_start_admission(admission.clone());
     extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+    extensions.turn_lifecycle_contributor(wake.clone());
     let mut test = test_codex()
         .with_model("gpt-5.6-sol")
         .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| {
+        .with_config(move |config| {
             configure_scenario_catalog(config);
+            config
+                .features
+                .set_enabled(
+                    Feature::WakeOnAgentMessages,
+                    version == MultiAgentVersion::V3,
+                )
+                .expect("configure message wake");
             // This scenario uses client_echo; omit platform-specific shell schemas.
             config
                 .features
@@ -52,6 +73,9 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                 .expect("enable worker access to client_echo");
             config.multi_agent_v2.max_concurrent_threads_per_session = 2;
         })
+        .with_model_info_override("gpt-5.6-sol", move |model| {
+            model.multi_agent_version = Some(version);
+        })
         .build_with_auto_env(&server)
         .await?;
     // Reuse the client-tool flow to hold each worker result until the parent is idle.
@@ -67,6 +91,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                     "type": "object", "properties": {"message": {"type": "string"}},
                     "required": ["message"], "additionalProperties": false,
                 }),
+                output_schema: None,
                 defer_loading: false,
             })],
             environments: Some(Vec::new()),
@@ -95,21 +120,25 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
     let mut child_id = None;
     let mut retained_worker = None;
 
-    for (tool, arguments, answer) in [
-        (
-            "spawn_agent",
-            json!({
-                "task_name": "worker", "fork_turns": "none",
-                "message": "Check who owns the API migration."
-            }),
-            "Mira owns the API migration.",
-        ),
-        (
-            "followup_task",
-            json!({"target": "worker", "message": "Continue the API migration."}),
-            "I will continue with Mira using the new API.",
-        ),
-    ] {
+    let v3 = version == MultiAgentVersion::V3;
+    let wake_tool = if v3 { "send_message" } else { "followup_task" };
+    let mut steps = vec![(
+        "spawn_agent",
+        json!({
+            "task_name": "worker", "fork_turns": "none",
+            "message": "Check who owns the API migration."
+        }),
+        "Mira owns the API migration.",
+    )];
+    if v3 {
+        steps.push(("list_agents", json!({"path_prefix": "/root/worker"}), ""));
+    }
+    steps.push((
+        wake_tool,
+        json!({"target": "worker", "message": "Continue the API migration."}),
+        "I will continue with Mira using the new API.",
+    ));
+    for (tool, arguments, answer) in steps {
         let call_id = format!("eviction-{tool}");
         responses::mount_sse_once_match(
             &server,
@@ -138,7 +167,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
             sse(vec![ev_completed("parent-done")]),
         )
         .await;
-        {
+        if tool != "list_agents" {
             let parent_id = parent_id.clone();
             responses::mount_sse_once_match(
                 &server,
@@ -162,6 +191,28 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
         test.submit_text_turn(&format!("Run {tool} for the API migration."))
             .await?;
         ThreadIdle::wait(&test.codex).await;
+
+        if tool == "list_agents" {
+            let id = child_id.expect("spawned child");
+            let child = test.thread_manager.get_thread(id).await?;
+            assert_eq!(child.environment_selections().await, configured);
+            submit_thread_settings(&child, ThreadSettingsOverrides::default()).await?;
+            assert_eq!(
+                test.thread_manager.try_evict_v2_thread(child).await?,
+                ThreadEvictionOutcome::Evicted,
+            );
+            assert!(test.thread_manager.get_thread(id).await.is_err());
+            assert_eq!(
+                responses::received_responses_requests(&server)
+                    .await
+                    .iter()
+                    .filter(|request| request.header("thread-id").as_deref() != Some(parent_id.as_str()))
+                    .count(),
+                2,
+                "the idle inspection and eviction must not start another worker turn",
+            );
+            continue;
+        }
 
         {
             let id = if let (true, Some(child_id)) = (rewind_root, child_id) {
@@ -224,15 +275,38 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                 })
                 .await?;
             assert_eq!(outcome.await?, TurnSettingsUpdateOutcome::Applied);
+            let events = if v3 && tool == wake_tool {
+                // Drain while the worker is still running and the root is idle.
+                admission.0.store(true, Ordering::SeqCst);
+                wake.block_next.store(true, Ordering::SeqCst);
+                vec![
+                    ev_function_call_with_namespace(
+                        "report",
+                        "wrangler_agents",
+                        "send_message",
+                        &json!({"target": "/root", "message": answer}).to_string(),
+                    ),
+                    ev_function_call_with_namespace(
+                        "stop",
+                        "wrangler_agents",
+                        "stop_agent",
+                        r#"{"target":"/root/worker"}"#,
+                    ),
+                    ev_completed("worker-stopped"),
+                ]
+            } else {
+                vec![
+                    ev_assistant_message("worker-result", answer),
+                    ev_completed("worker-done"),
+                ]
+            };
             responses::mount_sse_once_match(
                 &server,
                 wiremock::matchers::header("thread-id", id.to_string()),
-                sse(vec![
-                    ev_assistant_message("worker-result", answer),
-                    ev_completed("worker-done"),
-                ]),
+                sse(events),
             )
             .await;
+            if !v3 {
             // The worker's completion mail wakes the idle parent for a turn of its own.
             let expected_parent = parent_id.clone();
             responses::mount_sse_once_match(
@@ -250,6 +324,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                 ]),
             )
             .await;
+            }
             child
                 .submit(Op::DynamicToolResponse {
                     id: call.call_id,
@@ -262,12 +337,14 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                 })
                 .await?;
             wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+            if !v3 {
             // Settle the mail-woken turn, so the next user message starts its own turn.
             wait_for_event(&test.codex, |event| {
                 matches!(event, EventMsg::TurnComplete(_))
             })
             .await;
             ThreadIdle::wait(&test.codex).await;
+            }
             ThreadIdle::wait(&child).await;
             // Idle lifecycle delivery still precedes actual task settlement.
             for thread in [&test.codex, &child] {
@@ -282,6 +359,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                 )
                 .await??;
             }
+            if !v3 {
             let runtime = test.codex.runtime_holds();
             let viewer = runtime.acquire_viewer().expect("attach passive viewer");
             let work = runtime.acquire().expect("hold background work");
@@ -374,10 +452,62 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
                     .expect("an unloaded retained worker must not veto a branch cutover");
                 drop(reservations);
             }
+            }
             submit_thread_settings(&test.codex, ThreadSettingsOverrides::default()).await?;
         }
     }
 
+    if v3 {
+        // The settings update fences delivery. Only reopening admission may wake the root.
+        assert!(!test.codex.has_active_turn().await);
+        admission.0.store(false, Ordering::SeqCst);
+        admission.1.send_replace(());
+        wake.entered.notified().await;
+        // Interrupt the admitted wake before the root samples another request.
+        test.codex.submit(Op::Interrupt).await?;
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnAborted(_))
+        })
+        .await;
+        // Explicit interrupt bypasses the normal turn-completion idle hook.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            test.codex.runtime_holds().subscribe().wait_for(|activity| {
+                matches!(activity, codex_core::runtime_holds::RuntimeActivity::Quiet { .. })
+            }),
+        )
+        .await??;
+        assert!(!test.codex.has_active_turn().await);
+        test.codex.flush_rollout().await?;
+        // Interrupting the wake before admission leaves its accepted report in the inbox,
+        // not in model history.
+        let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
+            &test.codex.rollout_path().expect("root rollout"),
+        )
+        .await?;
+        assert!(!history.iter().any(|item| matches!(
+            item,
+            RolloutItem::ResponseItem(item) if matches!(&item.item, ResponseItem::AgentMessage { .. })
+        )));
+        let db = test.codex.state_db().context("durable agent inbox")?;
+        let pending = db
+            .thread_queue()
+            .pending_agent_mail(test.session_configured.thread_id)
+            .await?;
+        let [report] = pending.as_slice() else {
+            anyhow::bail!("expected exactly one pending worker report, got {}", pending.len());
+        };
+        assert_eq!(Some(report.sender), child_id);
+        let codex_state::AgentMailState::Pending(payload) = &report.state else {
+            anyhow::bail!("worker report was already admitted");
+        };
+        let report: InterAgentCommunication = serde_json::from_str(payload)?;
+        assert_eq!(
+            report.encrypted_content.as_deref(),
+            Some("I will continue with Mira using the new API.")
+        );
+        assert!(report.content.is_empty());
+    }
     let mut requests = responses::received_responses_requests(&server).await;
     // Preserve each stream's complete history while removing parent/child scheduling order.
     requests
@@ -414,6 +544,50 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
         );
         return Ok(());
     }
+    if v3 {
+        let worker = child_id.expect("reloaded worker").to_string();
+        let last_worker_request = requests
+            .iter()
+            .rev()
+            .find(|request| request.header("thread-id").as_deref() == Some(worker.as_str()))
+            .context("reloaded worker's final request")?;
+        let messages = last_worker_request.inputs_of_type("agent_message");
+        let [initial, wake] = messages.as_slice() else {
+            anyhow::bail!("expected exactly two ordered inbound messages, got {}", messages.len());
+        };
+        for (message, kind, ciphertext) in [
+            (initial, "NEW_TASK", "Check who owns the API migration."),
+            (wake, "MESSAGE", "Continue the API migration."),
+        ] {
+            assert_eq!(message["author"], "/root");
+            assert_eq!(message["recipient"], "/root/worker");
+            assert_eq!(
+                message["content"],
+                json!([
+                    {
+                        "type": "input_text",
+                        "text": format!("Message Type: {kind}\nTask name: /root/worker\nSender: /root\nPayload:\n"),
+                    },
+                    {
+                        "type": "encrypted_content",
+                        "encrypted_content": ciphertext,
+                    }
+                ])
+            );
+        }
+        insta::assert_snapshot!(
+            "idle_eviction_v3_send_message",
+            context_snapshot::format_request_history_snapshot(
+                "An encrypted message wakes an evicted V3 worker, which reports to the idle root and stops.",
+                &requests,
+                &ContextSnapshotOptions::default().rewrite_known_segments(),
+            )
+        );
+        test.thread_manager
+            .shutdown_all_threads_bounded(Duration::from_secs(5))
+            .await;
+        return Ok(());
+    }
     let history = context_snapshot::format_request_history_snapshot(
         "A parent with no configured environment delegates an API migration and follows up after idle eviction. Each worker result wakes the parent for a turn of its own. The worker temporarily attaches a workspace, then resumes with no environment and its earlier answer. Complete model streams are grouped as parent, then worker.",
         &requests,
@@ -439,4 +613,6 @@ async fn idle_eviction_preserves_worker_context_for_followup(rewind_root: bool) 
         .shutdown_all_threads_bounded(Duration::from_secs(5))
         .await;
     Ok(())
+    })
+    .await
 }

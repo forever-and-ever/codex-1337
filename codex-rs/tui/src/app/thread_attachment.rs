@@ -348,6 +348,7 @@ impl App {
         match read_only {
             Some(ReadOnlyThread::Archived) => channel.mark_archived(),
             Some(ReadOnlyThread::ExternalWriter) => channel.mark_external_writer(),
+            Some(ReadOnlyThread::Unarchived) => channel.mark_replay_only(),
             None => {}
         }
         {

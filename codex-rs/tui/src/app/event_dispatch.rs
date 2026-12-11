@@ -29,7 +29,15 @@ impl App {
         app_server: &'a mut AppServerSession,
         event: AppEvent,
     ) -> futures::future::LocalBoxFuture<'a, Result<AppRunControl>> {
-        Box::pin(self.dispatch_event(tui, app_server, event))
+        let Some(event) = self.accept_backend_completion(app_server, event) else {
+            return Box::pin(async { Ok(AppRunControl::Continue) });
+        };
+        Box::pin(async move {
+            let Some(event) = self.route_thread_view_event(app_server, event).await else {
+                return Ok(AppRunControl::Continue);
+            };
+            self.dispatch_event(tui, app_server, event).await
+        })
     }
 
     #[rustfmt::skip]
@@ -79,6 +87,7 @@ impl App {
                     | AppEvent::OpenWarnings
                     | AppEvent::Queue(_)
                     | AppEvent::Submission(_)
+                    | AppEvent::ThreadInterruptFailed(_)
                     | AppEvent::StatusLineSetup { .. }
                     | AppEvent::StatusLineSetupCancelled
                     | AppEvent::TerminalTitleSetup { .. }
@@ -259,6 +268,10 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         match event {
+            AppEvent::BackendCompletion { .. } | AppEvent::ThreadViewEvent { .. } => unreachable!("completion scope checked before dispatch"),
+            AppEvent::ThreadInterruptFailed(failure) => {
+                self.report_interrupt_failure(failure);
+            }
             AppEvent::OpenBackendThread { backend, thread_id } => {
                 self.request_backend_thread(backend, thread_id);
             }
@@ -294,6 +307,9 @@ impl App {
                 self.continue_misalignment(app_server, review).await;
             }
             AppEvent::CloseMisalignmentReview => self.chat_widget.show_misalignment_policy_precaution(),
+            // An explicit refresh can settle before the startup catalogue request.
+            AppEvent::SkillsListLoaded { .. }
+                if self.skill_load_warnings.startup_complete => {}
             AppEvent::SkillsListLoaded { ref cwd, .. }
                 if cwd != self.chat_widget.session_cwd() =>
             {
@@ -395,28 +411,11 @@ impl App {
                     self.request_older_history_page(app_server, thread_id);
                 }
             }
-            AppEvent::OlderThreadHistoryLoaded {
-                thread_id,
-                cursor,
-                result,
-            } => {
-                if let Err(err) = self
-                    .handle_older_history_page(tui, app_server, thread_id, &cursor, result)
-                    .await
-                {
-                    app_server.cancel_older_history_page(thread_id, &cursor);
-                    if self.chat_widget.thread_id() == Some(thread_id) {
-                        self.transcript_view.history = TranscriptHistoryState::Failed;
-                        if let Some(Overlay::Transcript(overlay)) = self.overlay.as_mut() {
-                            overlay.set_history_state(TranscriptHistoryState::Failed);
-                        }
-                        tui.frame_requester().schedule_frame();
-                    }
-                    if let Some(pane) = self.side_companions.get_mut(&thread_id) {
-                        pane.view.history = TranscriptHistoryState::Failed;
-                        tui.frame_requester().schedule_frame();
-                    }
-                    tracing::warn!(%thread_id, error = %err, "failed to load older transcript history");
+            AppEvent::OlderThreadHistoryLoaded { thread_id, cursor, owner, result } => {
+                if let Err(error) = self.handle_older_history_page(
+                    tui, app_server, thread_id, &cursor, &owner, result,
+                ).await {
+                    tracing::warn!(%thread_id, %error, "failed to load older transcript history");
                 }
             }
             AppEvent::OpenWarnings => self.chat_widget.open_warnings(&self.transcript_cells),
@@ -638,6 +637,9 @@ impl App {
                 // Keys typed against the old frame must not answer the newly revealed modal.
                 self.startup_protected_input_boundary |=
                     finished_current_replay && self.chat_widget.has_active_modal();
+                if finished_current_replay {
+                    self.resume_visible_history(app_server, id);
+                }
                 if finished_current_replay && let Some(companion) = self.side_companions.remove(&id)
                 {
                     let replay_may_have_output = match self.thread_event_channels.get(&id) {
@@ -770,6 +772,9 @@ impl App {
                     self.transcript_view.history = if self.scrollback_has_older_history { TranscriptHistoryState::Partial } else { TranscriptHistoryState::Complete };
                 }
                 self.finish_initial_history_replay_buffer(tui);
+                if let Some(thread_id) = self.current_displayed_thread_id() {
+                    self.resume_visible_history(app_server, thread_id);
+                }
             }
             AppEvent::DiscardStreamItems(item_ids) => {
                 self.discard_stream_items(tui, &item_ids);
@@ -895,6 +900,9 @@ impl App {
             AppEvent::ImagePasteFailed { id, error } => {
                 self.chat_widget.note_image_paste_failure(id, error);
             }
+            // Opening a conversation loads its own catalogue; never refresh the launch pane.
+            AppEvent::CodexOp(AppCommand::ListSkills { .. })
+                if self.active_thread_id.is_none() => {}
             AppEvent::CodexOp(AppCommand::ListSkills { cwd, force_reload: true })
                 if self.awaiting_side_replay(tui)
                     && let Some(thread_id) = self.active_thread_id
@@ -2423,21 +2431,6 @@ impl App {
             AppEvent::PersistDaybreakSelection { thread_id, enabled } => {
                 Box::pin(self.persist_daybreak_selection(app_server, thread_id, enabled)).await;
             }
-            AppEvent::DisableUnavailableDaybreak { thread_id, model } => {
-                if self.chat_widget.current_model() == model
-                    && self.chat_widget.should_disable_daybreak(&model)
-                    && self.active_thread_id == Some(thread_id)
-                {
-                    self.persist_daybreak_selection_continuation(app_server, thread_id, false, move |app| {
-                        if app.active_thread_id == Some(thread_id) && app.chat_widget.current_model() == model {
-                            app.chat_widget.add_info_message(
-                                format!("Daybreak has been turned off for new turns because it is not available for {model} with your current account and server. Prior cybersecurity context in this thread may cause a refusal. You can switch back to a model where you have Daybreak access and use /daybreak to re-enable it."),
-                                /*hint*/ None,
-                            );
-                        }
-                    });
-                }
-            }
             AppEvent::SelectSessionModel { model, effort, service_tier, transport } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
                 self.select_session_model(app_server, model, effort, service_tier, transport, sparkle_model.take()).await;
@@ -3229,8 +3222,8 @@ impl App {
                 self.chat_widget.set_status_line_branch(cwd, branch);
                 self.refresh_status_line();
             }
-            AppEvent::StatusLineGitSummaryUpdated { cwd, summary } => {
-                self.chat_widget.set_status_line_git_summary(cwd, summary);
+            AppEvent::StatusLineGitSummaryUpdated { task, summary } => {
+                self.chat_widget.set_status_line_git_summary(task, summary);
                 self.refresh_status_line();
             }
             AppEvent::StatusLineWorkspaceHeadlineUpdated { request_id, result } => {

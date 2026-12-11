@@ -69,7 +69,7 @@ impl CliConfigOverrides {
                 // Attempt to parse as TOML. If that fails, treat it as a raw
                 // string. This allows convenient usage such as
                 // `-c model=o3` without the quotes.
-                let value: Value = match parse_toml_value(value_str) {
+                let mut value: Value = match parse_toml_value(value_str) {
                     Ok(v) => v,
                     Err(_) => {
                         // Strip leading/trailing quotes if present
@@ -78,10 +78,56 @@ impl CliConfigOverrides {
                     }
                 };
 
+                name_guardian_housekeeper_positions(key, &mut value)?;
                 Ok((canonicalize_override_key(key), value))
             })
             .collect()
     }
+}
+
+// Old CLI arrays predate the insertion of batch_limit before batch_timeout_ms.
+fn name_guardian_housekeeper_positions(path: &str, value: &mut Value) -> Result<(), String> {
+    let path = match path.strip_prefix("profiles.") {
+        Some(profile) => profile.split_once('.').map_or("", |(_, key)| key),
+        None => path,
+    };
+    match (path, value) {
+        ("features.guardianv3.housekeeper", value @ Value::Array(_)) => {
+            let items = std::mem::replace(value, Value::Table(toml::Table::new()));
+            let Value::Array(items) = items else {
+                unreachable!()
+            };
+            let fields = ["route", "batch_timeout_ms"];
+            if items.len() > fields.len() {
+                return Err(format!(
+                    "too many positional fields for `{path}` in -c/--config"
+                ));
+            }
+            *value = Value::Table(fields.into_iter().map(str::to_owned).zip(items).collect());
+        }
+        ("features.guardianv3", Value::Array(items)) => {
+            if let Some(housekeeper) = items.get_mut(4) {
+                name_guardian_housekeeper_positions(
+                    "features.guardianv3.housekeeper",
+                    housekeeper,
+                )?;
+            }
+        }
+        (path, Value::Table(table)) => {
+            for (name, child) in table {
+                let child_path = match (path, name.as_str()) {
+                    ("profiles", _) => "",
+                    ("", "features") => "features",
+                    ("features", "guardianv3") => "features.guardianv3",
+                    ("features.guardianv3", "housekeeper") => "features.guardianv3.housekeeper",
+                    _ => continue,
+                };
+                name_guardian_housekeeper_positions(child_path, child)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn canonicalize_override_key(key: &str) -> String {

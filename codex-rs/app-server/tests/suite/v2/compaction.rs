@@ -180,7 +180,7 @@ async fn prediction_forks_do_not_auto_compact(
         })))
     };
     assert_eq!(comparable(1), comparable(4));
-    assert!(requests[1].body_contains_text("Retain this skill metadata"));
+    assert!(requests[1].body_contains_text("Retain this skill metadata across prediction forks."));
     assert!(requests[2].body_contains_text("Remember the original context."));
     assert!(requests[3].body_contains_text("Remember the original context."));
     assert!(requests[5].body_contains_text(COMPACT_PROMPT));

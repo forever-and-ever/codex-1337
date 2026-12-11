@@ -2941,15 +2941,22 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
     .await
 }
 
+#[test_case::test_case(false; "direct")]
+#[test_case::test_case(true; "shell_snapshot")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
+async fn unified_exec_interrupt_preserves_long_running_session(shell_snapshot: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
     skip_if_host_windows!(Ok(()));
 
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
-        let mut builder = test_codex();
+        let mut builder = test_codex().with_config(move |config| {
+            config
+                .features
+                .set_enabled(Feature::ShellSnapshotV2, shell_snapshot)
+                .expect("configure shell snapshots");
+        });
         let TestCodex {
             codex,
             cwd,
@@ -2962,7 +2969,17 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
         let pid_path_str = pid_path.to_string_lossy();
 
         let call_id = "uexec-long-running-interrupt";
-        let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
+        // The outer shell exits on TERM. Its worker must get time to record the
+        // signal and must still be killed even though the group leader has exited.
+        let command = format!(
+            r#"sh <<'SH' &
+pid_file='{pid_path_str}'
+trap 'echo stopped > "$pid_file"; exec sleep 3000' TERM
+printf '%s' $$ > "$pid_file"
+sleep 3000 & wait
+SH
+wait"#
+        );
         let args = json!({
             "cmd": command,
             "yield_time_ms": 30000,
@@ -3004,7 +3021,7 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
             )
             .await?;
 
-        let _begin_event = wait_for_event_match(&codex, |msg| match msg {
+        let begin_event = wait_for_event_match(&codex, |msg| match msg {
             EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
             _ => None,
         })
@@ -3016,6 +3033,24 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
             "expected numeric pid, got {pid:?}"
         );
 
+        // Begin can be published before the live process enters the terminal store.
+        // Once registered, interrupt must stop the turn without stopping the terminal.
+        let process_id = begin_event
+            .process_id
+            .as_deref()
+            .context("terminal process ID")?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !codex
+                .list_background_terminals()
+                .await
+                .iter()
+                .any(|terminal| terminal.process_id == process_id)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .context("register running terminal before interrupt")?;
         codex.submit(Op::Interrupt).await?;
         wait_for_event(&codex, |event| matches!(event, EventMsg::TurnAborted(_))).await;
 
@@ -3027,6 +3062,7 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
         for marker in ["AFTER_LIVE_CLEANUP", "AFTER_EMPTY_CLEANUP"] {
             codex.submit(Op::CleanBackgroundTerminals).await?;
             wait_for_process_exit(&pid).await?;
+            assert_eq!(fs::read_to_string(&pid_path)?, "stopped\n");
             let args = json!({"cmd": format!("printf %s {marker}"), "yield_time_ms": 1000});
             mount_sse_sequence(
                 &server,
@@ -3064,7 +3100,7 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
+async fn unified_exec_reuses_session_via_stdin_without_world_state_updates() -> Result<()> {
     // TODO(anp): Remove after unified-exec interactive fixtures support Windows/ConPTY.
     skip_if_target_windows!(Ok(()), "uses POSIX interactive-process and EOF semantics");
     skip_if_no_network!(Ok(()));
@@ -3072,7 +3108,12 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
 
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
-        let mut builder = test_codex();
+        let mut builder = test_codex().with_config(|config| {
+            config
+                .features
+                .disable(Feature::CommandSessionsWorldState)
+                .expect("disable command session updates");
+        });
         let test = builder.build_with_auto_env(&server).await?;
 
         let first_call_id = "uexec-start";
@@ -3123,7 +3164,12 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
         .await;
 
         let requests = request_log.requests();
-        assert!(!requests.is_empty(), "expected at least one POST request");
+        assert!(requests.iter().all(|request| {
+            request
+                .message_input_texts("developer")
+                .iter()
+                .all(|text| !text.contains("<command_sessions>"))
+        }));
         let bodies = requests
             .into_iter()
             .map(|request| request.body_json())

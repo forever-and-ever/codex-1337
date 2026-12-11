@@ -984,7 +984,28 @@ impl App {
                             .await;
                     }
                     if applicable {
-                        if operation.ui_request().is_none() {
+                        if matches!(
+                            &**operation,
+                            ServerOperation::Control(ControlOperation::Interrupt { .. })
+                        ) {
+                            let (thread_id, store) = origin.thread();
+                            let warning = Arc::new(crate::app::ThreadInterruptFailure {
+                                key: server.backend_id().thread(thread_id),
+                                source: Arc::downgrade(store),
+                                warning: codex_app_server_protocol::WarningNotification {
+                                    thread_id: Some(thread_id.to_string()),
+                                    message: format!("Failed to interrupt turn: {failure}"),
+                                },
+                                displayed: std::sync::atomic::AtomicBool::default(),
+                            });
+                            store.lock().await.push_buffered_event(
+                                crate::app::ThreadBufferedEvent::InterruptFailure(Arc::clone(
+                                    &warning,
+                                )),
+                            );
+                            self.app_event_tx
+                                .send(AppEvent::ThreadInterruptFailed(warning));
+                        } else if operation.ui_request().is_none() {
                             self.reject_server_operation(&origin, operation, &failure);
                         }
                         if matches!(

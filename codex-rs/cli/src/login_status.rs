@@ -3,6 +3,7 @@ use super::load_config_or_exit;
 use super::safe_format_key;
 use codex_core::config::Config;
 use codex_login::AuthManager;
+use codex_login::WorkloadIdentityAccount;
 use codex_login::is_workload_identity_selected;
 use codex_protocol::auth::AuthMode;
 use codex_utils_cli::CliConfigOverrides;
@@ -43,8 +44,12 @@ pub(super) async fn run_openai(overrides: CliConfigOverrides) -> ! {
 
 async fn print_openai(config: &Config) -> anyhow::Result<bool> {
     if is_workload_identity_selected() {
-        AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ false).await?;
-        eprintln!("Logged in using workload identity");
+        let manager =
+            AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ false).await?;
+        eprintln!(
+            "{}",
+            workload_identity_status(manager.workload_identity_account())
+        );
         return Ok(true);
     }
     let Some(auth) = config
@@ -71,3 +76,33 @@ async fn print_openai(config: &Config) -> anyhow::Result<bool> {
     }
     Ok(true)
 }
+
+fn workload_identity_status(account: Option<WorkloadIdentityAccount>) -> String {
+    let mut lines = vec!["Logged in using workload identity".to_string()];
+    match account {
+        Some(WorkloadIdentityAccount::Chatgpt {
+            principal_id,
+            workspace_id,
+            email,
+        }) => {
+            lines.push(format!("ChatGPT principal ID: {principal_id}"));
+            lines.push(format!("Workspace ID: {workspace_id}"));
+            if let Some(email) = email {
+                lines.push(format!("Account email: {email}"));
+            }
+        }
+        Some(WorkloadIdentityAccount::Api {
+            service_account_id,
+            project_id,
+        }) => {
+            lines.push(format!("API service account ID: {service_account_id}"));
+            lines.push(format!("API project ID: {project_id}"));
+        }
+        None => {}
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+#[path = "login_status_tests.rs"]
+mod tests;

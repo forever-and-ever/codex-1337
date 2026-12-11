@@ -562,6 +562,10 @@ impl AgentsOverviewView {
 }
 
 impl BottomPaneView for AgentsOverviewView {
+    fn cancel_vim_count(&mut self) {
+        self.state().input.cancel_vim_count();
+    }
+
     fn view_id(&self) -> Option<&'static str> {
         Some(AGENTS_OVERVIEW_VIEW_ID)
     }

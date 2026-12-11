@@ -47,9 +47,21 @@ pub(crate) fn is_local_literal(host: &str) -> bool {
     host == "localhost" || unscoped.parse::<IpAddr>().is_ok_and(is_non_public_ip)
 }
 
+/// Use the embedded IPv4 destination for restrictions. Grants and routing retain the original IP.
+fn canonical_ip_for_restrictions(ip: IpAddr) -> IpAddr {
+    // RFC 6052's well-known 64:ff9b::/96 prefix embeds IPv4 in the last 32 bits.
+    if let IpAddr::V6(v6) = ip
+        && v6.segments().starts_with(&[0x64, 0xff9b, 0, 0, 0, 0])
+    {
+        let [.., a, b, c, d] = v6.octets();
+        return IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+    }
+    ip.to_canonical()
+}
+
 /// Classifies IP literals excluded from public network destinations; does not resolve DNS.
 pub fn is_non_public_ip(ip: IpAddr) -> bool {
-    match ip {
+    match canonical_ip_for_restrictions(ip) {
         IpAddr::V4(ip) => is_non_public_ipv4(ip),
         IpAddr::V6(ip) => is_non_public_ipv6(ip),
     }
@@ -89,6 +101,10 @@ fn ipv4_in_cidr(ip: Ipv4Addr, base: [u8; 4], prefix: u8) -> bool {
 fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4() {
         return is_non_public_ipv4(v4) || ip.is_loopback();
+    }
+    // RFC 8215 reserves 64:ff9b:1::/48 for local use without fixing the IPv4 layout.
+    if ip.segments().starts_with(&[0x64, 0xff9b, 1]) {
+        return true;
     }
     // Treat anything that isn't globally routable as "local" for SSRF prevention. In particular:
     //  - `::1` loopback
@@ -326,5 +342,35 @@ mod tests {
         assert!(is_loopback_host(&Host::parse("127.0.0.1").unwrap()));
         assert!(is_loopback_host(&Host::parse("::1").unwrap()));
         assert!(!is_loopback_host(&Host::parse("1.2.3.4").unwrap()));
+    }
+
+    #[test]
+    fn is_non_public_ip_rejects_private_and_loopback_ranges() {
+        assert!(is_non_public_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("10.0.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("192.168.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("100.64.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("192.0.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("192.0.2.1".parse().unwrap()));
+        assert!(is_non_public_ip("198.18.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("198.51.100.1".parse().unwrap()));
+        assert!(is_non_public_ip("203.0.113.1".parse().unwrap()));
+        assert!(is_non_public_ip("240.0.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("0.1.2.3".parse().unwrap()));
+        assert!(!is_non_public_ip("8.8.8.8".parse().unwrap()));
+
+        assert!(is_non_public_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(is_non_public_ip("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(!is_non_public_ip("::ffff:8.8.8.8".parse().unwrap()));
+
+        assert!(is_non_public_ip("64:ff9b:1::8.8.8.8".parse().unwrap()));
+        assert!(is_non_public_ip(
+            "64:ff9b::169.254.169.254".parse().unwrap()
+        ));
+        assert!(!is_non_public_ip("64:ff9b::8.8.8.8".parse().unwrap()));
+
+        assert!(is_non_public_ip("::1".parse().unwrap()));
+        assert!(is_non_public_ip("fe80::1".parse().unwrap()));
+        assert!(is_non_public_ip("fc00::1".parse().unwrap()));
     }
 }

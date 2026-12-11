@@ -24,6 +24,17 @@ fn could_not_parse_event_error() -> io::Error {
     io::Error::other("Could not parse an event.")
 }
 
+fn raw_mode_enabled() -> bool {
+    #[cfg(unix)]
+    {
+        crate::terminal::sys::is_raw_mode_enabled()
+    }
+    #[cfg(windows)]
+    {
+        crate::terminal::is_raw_mode_enabled().unwrap_or(false)
+    }
+}
+
 fn parse_osc(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     debug_assert!(buffer.starts_with(b"\x1B]"));
 
@@ -147,9 +158,9 @@ pub(crate) fn parse_event(
         // newlines as input is because the terminal converts \r into \n for us. When we
         // enter raw mode, we disable that, so \n no longer has any meaning - it's better to
         // use Ctrl+J. Waiting to handle it here means it gets picked up later
-        b'\n' if !crate::terminal::sys::is_raw_mode_enabled() => Ok(Some(InternalEvent::Event(
-            Event::Key(KeyCode::Enter.into()),
-        ))),
+        b'\n' if !raw_mode_enabled() => Ok(Some(InternalEvent::Event(Event::Key(
+            KeyCode::Enter.into(),
+        )))),
         b'\t' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Tab.into())))),
         b'\x7F' => Ok(Some(InternalEvent::Event(Event::Key(
             KeyCode::Backspace.into(),
@@ -232,6 +243,22 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         // parser consumes completed, unhandled CSI replies without producing keys.
         b'>' => None,
         b'?' => match buffer[buffer.len() - 1] {
+            b'y' if buffer.starts_with(b"\x1b[?2031;")
+                && matches!(&buffer[8..], [b'0'..=b'4', b'$', b'y']) =>
+            {
+                return Ok(Some(InternalEvent::ColorSchemeReporting(buffer[8] - b'0')));
+            }
+            #[cfg(feature = "event-stream")]
+            b'y' if buffer.len() == 12 && buffer.ends_with(b";0$y") => {
+                let mode = std::str::from_utf8(&buffer[3..8])
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|mode| crate::event::internal::HANDOFF_MODES.contains(mode));
+                return Ok(mode.map(InternalEvent::ColorHandoffMarker));
+            }
+            b'n' if matches!(buffer, b"\x1b[?997;1n" | b"\x1b[?997;2n") => {
+                return Ok(Some(InternalEvent::ColorSchemeChanged));
+            }
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
             _ => None,
@@ -256,6 +283,17 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        b't' if buffer.starts_with(b"\x1b[6;") => {
+                            let fields = std::str::from_utf8(&buffer[4..buffer.len() - 1])
+                                .ok()
+                                .and_then(|fields| fields.split_once(';'))
+                                .and_then(|(height, width)| {
+                                    Some((width.parse::<u16>().ok()?, height.parse::<u16>().ok()?))
+                                });
+                            return Ok(fields.map(|(width, height)| {
+                                InternalEvent::Event(Event::CellSize(width, height))
+                            }));
+                        }
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -265,6 +303,52 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     };
 
     Ok(input_event.map(InternalEvent::Event))
+}
+
+/// Recognize bounded SGR coordinates, including xterm.js NaN fragments.
+pub(crate) fn matches_sgr_parameters(params: &[u8], complete: bool) -> bool {
+    fn decimal(field: &[u8], digits: usize) -> bool {
+        !field.is_empty() && field.len() <= digits && field.iter().all(u8::is_ascii_digit)
+    }
+
+    let mut fields = params.split(|&b| b == b';').peekable();
+    if !decimal(fields.next().unwrap(), 3) {
+        return false;
+    }
+    for _ in 0..2 {
+        let Some(coord) = fields.next() else {
+            return !complete;
+        };
+        if !complete && fields.peek().is_none() && b"NaN".starts_with(coord) {
+            return true;
+        }
+        if coord != b"NaN" && !decimal(coord, 5) {
+            return false;
+        }
+    }
+    // The mouse parser also accepts a trailing separator before M/m.
+    fields.next().is_none_or(<[u8]>::is_empty) && fields.next().is_none()
+}
+
+/// A truncated cell report must not absorb the start of another input sequence or a key.
+/// Keep the ambiguous modified PageDown prefix (CSI 6; modifier ~) on its normal path.
+pub(crate) fn interrupted_cell_size_report(buffer: &[u8], next: u8) -> bool {
+    if buffer != b"\x1b[6" && !buffer.starts_with(b"\x1b[6;") {
+        return false;
+    }
+    // Before the first semicolon, 6 can be xterm's Ctrl+Shift modifier.
+    if buffer == b"\x1b[6" && modified_key_code(next).is_some() {
+        return false;
+    }
+    if buffer.len() >= 64 {
+        return true;
+    }
+    let cell_fields = buffer.get(4..).is_some_and(|fields| fields.contains(&b';'));
+    !next.is_ascii_digit()
+        && next != b';'
+        && next != b't'
+        // A cursor report (row 6), modified PageDown, and CSI-u still use their normal parser.
+        && (cell_fields || !b":~uR".contains(&next))
 }
 
 pub(crate) fn next_parsed<T>(iter: &mut dyn Iterator<Item = &str>) -> io::Result<T>
@@ -425,9 +509,16 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         } else {
             (KeyModifiers::NONE, KeyEventKind::Press)
         };
-    let key = buffer[buffer.len() - 1];
+    let keycode =
+        modified_key_code(buffer[buffer.len() - 1]).ok_or_else(could_not_parse_event_error)?;
+    let input_event = Event::Key(KeyEvent::new_with_kind(keycode, modifiers, kind));
 
-    let keycode = match key {
+    Ok(Some(InternalEvent::Event(input_event)))
+}
+
+/// Identifies modified cursor and function keys by the final byte of a CSI sequence.
+fn modified_key_code(final_byte: u8) -> Option<KeyCode> {
+    Some(match final_byte {
         b'A' => KeyCode::Up,
         b'B' => KeyCode::Down,
         b'C' => KeyCode::Right,
@@ -438,12 +529,8 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         b'Q' => KeyCode::F(2),
         b'R' => KeyCode::F(3),
         b'S' => KeyCode::F(4),
-        _ => return Err(could_not_parse_event_error()),
-    };
-
-    let input_event = Event::Key(KeyEvent::new_with_kind(keycode, modifiers, kind));
-
-    Ok(Some(InternalEvent::Event(input_event)))
+        _ => return None,
+    })
 }
 
 fn translate_functional_key_code(codepoint: u32) -> Option<(KeyCode, KeyEventState)> {
@@ -602,7 +689,7 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
                     // newlines as input is because the terminal converts \r into \n for us. When we
                     // enter raw mode, we disable that, so \n no longer has any meaning - it's better to
                     // use Ctrl+J. Waiting to handle it here means it gets picked up later
-                    '\n' if !crate::terminal::sys::is_raw_mode_enabled() => KeyCode::Enter,
+                    '\n' if !raw_mode_enabled() => KeyCode::Enter,
                     '\t' => {
                         if modifiers.contains(KeyModifiers::SHIFT) {
                             KeyCode::BackTab
@@ -644,27 +731,27 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
         }
     }
 
-    // When the "report alternate keys" flag is enabled in the Kitty Keyboard Protocol
-    // and the terminal sends a keyboard event containing shift, the sequence will
-    // contain an additional codepoint separated by a ':' character which contains
-    // the shifted character according to the keyboard layout.
+    // Kitty reports the shifted character and the base layout key in separate
+    // slots. An empty shifted slot (`1089::99`) still precedes the base key.
+    let mut alternate = || char::from_u32(codepoints.next()?.parse().ok()?);
+    let shifted = alternate();
+    #[cfg(feature = "base-layout-key")]
+    let base_layout = alternate().map(|ch| (ch, modifiers));
     if modifiers.contains(KeyModifiers::SHIFT) {
-        if let Some(shifted_c) = codepoints
-            .next()
-            .and_then(|codepoint| codepoint.parse::<u32>().ok())
-            .and_then(char::from_u32)
-        {
-            keycode = KeyCode::Char(shifted_c);
+        if let Some(ch) = shifted {
+            keycode = KeyCode::Char(ch);
             modifiers.set(KeyModifiers::SHIFT, false);
         }
     }
 
-    let input_event = Event::Key(KeyEvent::new_with_kind_and_state(
-        keycode,
+    let input_event = Event::Key(KeyEvent {
+        code: keycode,
         modifiers,
         kind,
-        state_from_keycode | state_from_modifiers,
-    ));
+        state: state_from_keycode | state_from_modifiers,
+        #[cfg(feature = "base-layout-key")]
+        base_layout,
+    });
 
     Ok(Some(InternalEvent::Event(input_event)))
 }
@@ -679,6 +766,24 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
 
     // This CSI sequence can be a list of semicolon-separated numbers.
     let first = next_parsed::<u8>(&mut split)?;
+
+    // xterm's modifyOtherKeys reports a key as `CSI 27 ; modifiers ; codepoint ~`. It carries the
+    // same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that form.
+    if first == 27 {
+        // Both protocols encode modifiers as 1 + a bitmask. xterm uses 8 for
+        // Meta, while Kitty uses 8 for Super and 32 for Meta.
+        let modifier_mask = match next_parsed::<u8>(&mut split)? {
+            mask @ 9..=16 => mask - 8 + 32,
+            mask => mask,
+        };
+        let codepoint = next_parsed::<u32>(&mut split)?;
+        if split.next().is_some() {
+            return Err(could_not_parse_event_error());
+        }
+        return parse_csi_u_encoded_key_code(
+            format!("\x1B[{codepoint};{modifier_mask}u").as_bytes(),
+        );
+    }
 
     let (modifiers, kind, state) =
         if let Ok((modifier_mask, kind_code)) = modifier_and_kind_parsed(&mut split) {
@@ -922,9 +1027,26 @@ pub(crate) fn parse_utf8_char(buffer: &[u8]) -> io::Result<Option<char>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "base-layout-key")]
+    use std::collections::hash_map::DefaultHasher;
+    #[cfg(feature = "base-layout-key")]
+    use std::hash::{Hash, Hasher};
+
     use crate::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};
 
     use super::*;
+
+    #[cfg(feature = "base-layout-key")]
+    /// Parses a sequence that is expected to yield exactly one key event.
+    ///
+    /// Needed where a field is asserted directly instead of through
+    /// `assert_eq!` on the whole event, which compares by key identity only.
+    fn key_event(bytes: &[u8]) -> KeyEvent {
+        match parse_event(bytes, false).unwrap() {
+            Some(InternalEvent::Event(Event::Key(key))) => key,
+            other => panic!("expected a key event, got {:?}", other),
+        }
+    }
 
     #[test]
     fn test_esc_key() {
@@ -1136,6 +1258,30 @@ mod tests {
             parse_csi(b"\x1B[O").unwrap(),
             Some(InternalEvent::Event(Event::FocusLost))
         );
+        for status in 0..=4 {
+            let report = format!("\x1b[?2031;{status}$y");
+            for end in 2..report.len() {
+                assert_eq!(parse_csi(&report.as_bytes()[..end]).unwrap(), None);
+            }
+            assert_eq!(
+                parse_csi(report.as_bytes()).unwrap(),
+                Some(InternalEvent::ColorSchemeReporting(status))
+            );
+        }
+        #[cfg(feature = "event-stream")]
+        assert_eq!(
+            parse_csi(b"\x1b[?30001;0$y").unwrap(),
+            Some(InternalEvent::ColorHandoffMarker(30001))
+        );
+        for notification in [b"\x1b[?997;1n", b"\x1b[?997;2n"] {
+            for end in 2..notification.len() {
+                assert_eq!(parse_csi(&notification[..end]).unwrap(), None);
+            }
+            assert_eq!(
+                parse_csi(notification).unwrap(),
+                Some(InternalEvent::ColorSchemeChanged)
+            );
+        }
     }
 
     #[test]
@@ -1638,6 +1784,53 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "base-layout-key")]
+    #[test]
+    fn test_parse_csi_u_with_base_layout_key() {
+        use KeyEventKind::{Press, Release, Repeat};
+        let ctrl = KeyModifiers::CONTROL;
+        for (sequence, active, kind, base) in [
+            ("\x1b[1089::99;5u", 'с', Press, Some(('c', ctrl))),
+            ("\x1b[1074::100;5:1u", 'в', Press, Some(('d', ctrl))),
+            ("\x1b[1089::99;5:2u", 'с', Repeat, Some(('c', ctrl))),
+            ("\x1b[1074::100;5:3u", 'в', Release, Some(('d', ctrl))),
+            (
+                "\x1b[1089:1057:99;6u",
+                'С',
+                Press,
+                Some(('c', ctrl | KeyModifiers::SHIFT)),
+            ),
+            ("\x1b[1089;5u", 'с', Press, None),
+            ("\x1b[1089:1057;5u", 'с', Press, None),
+            ("\x1b[1089::bad;5u", 'с', Press, None),
+            ("\x1b[1089::1114112;5u", 'с', Press, None),
+        ] {
+            let event = key_event(sequence.as_bytes());
+            assert_eq!(
+                (event, event.base_layout),
+                (
+                    KeyEvent::new_with_kind(KeyCode::Char(active), ctrl, kind),
+                    base
+                ),
+                "{sequence:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "base-layout-key")]
+    #[test]
+    fn test_base_layout_key_does_not_affect_equality() {
+        let reported = key_event(b"\x1b[1089::99;5u");
+        let primary = KeyEvent::new(KeyCode::Char('с'), KeyModifiers::CONTROL);
+        assert_eq!(reported, primary);
+        assert_eq!(reported.cmp(&primary), std::cmp::Ordering::Equal);
+        let mut with_base = DefaultHasher::new();
+        reported.hash(&mut with_base);
+        let mut without_base = DefaultHasher::new();
+        primary.hash(&mut without_base);
+        assert_eq!(with_base.finish(), without_base.finish());
+    }
+
     #[test]
     fn test_parse_csi_special_key_code_with_types() {
         assert_eq!(
@@ -1676,6 +1869,107 @@ mod tests {
                 KeyEventKind::Release,
             )))),
         );
+    }
+
+    #[test]
+    fn test_parse_csi_modify_other_keys() {
+        // xterm modifyOtherKeys: CSI 27 ; modifiers ; codepoint ~
+        assert_eq!(
+            parse_event(b"\x1B[27;2;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::SHIFT,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;3;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::ALT,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;5;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::CONTROL,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;5;127~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Backspace,
+                KeyModifiers::CONTROL,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;2;9~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::BackTab,
+                KeyModifiers::SHIFT,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;6;65~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('A'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            )))),
+        );
+    }
+
+    #[test]
+    fn test_modify_other_keys_enter_matches_csi_u_and_preserves_plain_enter() {
+        for (modify_other_keys, csi_u) in [
+            (b"\x1B[27;2;13~".as_slice(), b"\x1B[13;2u".as_slice()),
+            (b"\x1B[27;3;233~".as_slice(), b"\x1B[233;3u".as_slice()),
+            (b"\x1B[27;9;120~".as_slice(), b"\x1B[120;33u".as_slice()),
+            (b"\x1B[27;16;88~".as_slice(), b"\x1B[88;40u".as_slice()),
+        ] {
+            assert_eq!(
+                parse_event(modify_other_keys, false).unwrap(),
+                parse_event(csi_u, false).unwrap(),
+            );
+        }
+        assert_eq!(
+            parse_event(b"\r", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            )))),
+        );
+    }
+
+    #[test]
+    fn test_modify_other_keys_waits_for_complete_sequence() {
+        let sequence = b"\x1B[27;2;13~";
+        for end in 1..sequence.len() {
+            assert_eq!(parse_event(&sequence[..end], true).unwrap(), None);
+        }
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::SHIFT,
+            )))),
+        );
+    }
+
+    #[test]
+    fn test_modify_other_keys_rejects_malformed_sequences() {
+        for sequence in [
+            b"\x1B[27~".as_slice(),
+            b"\x1B[27;2~",
+            b"\x1B[27;;13~",
+            b"\x1B[27;2;~",
+            b"\x1B[27;256;13~",
+            b"\x1B[27;2;55296~",
+            b"\x1B[27;2;1114112~",
+            b"\x1B[27;2;13;1~",
+            b"\x1B[27;2;13;~",
+        ] {
+            assert!(parse_event(sequence, false).is_err(), "{sequence:?}");
+        }
     }
 
     #[test]

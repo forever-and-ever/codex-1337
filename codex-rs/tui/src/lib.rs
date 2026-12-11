@@ -308,7 +308,7 @@ use crate::startup_hooks_review::load_startup_hooks_review_entry;
 use crate::startup_hooks_review::maybe_run_startup_hooks_review;
 use crate::tui::Tui;
 pub use cli::Cli;
-pub use cli::ResumeApprovalPreset;
+pub use cli::InitialApprovalPreset;
 use codex_arg0::Arg0DispatchPaths;
 pub use markdown_render::render_markdown_text;
 // (tests access modules directly within the crate)
@@ -1228,7 +1228,7 @@ async fn run_ratatui_app(
     let should_show_trust_screen_flag = false;
     #[cfg(target_os = "windows")]
     let mut trust_decision_was_made = false;
-    let mut startup_model_provider = initial_config.model_provider_id.clone();
+    let startup_model_provider = initial_config.model_provider_id.clone();
     let (login_status, startup_account) = if workload_identity_selected {
         (LoginStatus::AuthMode(AuthMode::Chatgpt), None)
     } else {
@@ -1266,24 +1266,9 @@ async fn run_ratatui_app(
             return Err(err.into());
         }
         let show_login_screen = should_show_login_screen(login_status, requires_openai_auth);
-        let show_wizard = |feature| {
-            should_show_provider_setup_wizard(
-                login_status,
-                requires_openai_auth,
-                &initial_config,
-                &app_server_target,
-                feature,
-            )
-        };
         let onboarding_result = run_onboarding_app(
             OnboardingScreenArgs {
                 show_login_screen,
-                gateway_setup_enabled: show_wizard(Feature::GatewaySetupWizard)
-                    && app_server.as_ref().is_some_and(|server| {
-                        server
-                            .client_provider_override_for_new_chats(&initial_config)
-                            .is_none()
-                    }),
                 show_trust_screen: should_show_trust_screen_flag,
                 remote_project_trust: None,
                 login_status,
@@ -1328,55 +1313,6 @@ async fn run_ratatui_app(
         {
             trust_decision_was_made =
                 !uses_remote_workspace && onboarding_result.directory_trust_persisted;
-        }
-        if let Some(selected_id) = onboarding_result.selected_gateway {
-            // Account state belongs to the provider captured by the embedded server at startup.
-            let mut selected = startup_draft
-                .run_until(
-                    &mut tui,
-                    load_config_or_exit_with_fallback_cwd(
-                        cli_kv_overrides.clone(),
-                        overrides.clone(),
-                        loader_overrides.clone(),
-                        cloud_config_bundle.clone(),
-                        strict_config,
-                        /*fallback_cwd*/ None,
-                    ),
-                )
-                .await?;
-            color_eyre::eyre::ensure!(
-                selected.model_provider_id == selected_id,
-                "The current configuration selects {} instead of {selected_id}.",
-                selected.model_provider_id
-            );
-            embedded_network_policy.bind_config(&mut selected);
-            shutdown_app_server_if_present(app_server.take()).await;
-            let client = startup_draft
-                .run_until(
-                    &mut tui,
-                    connect(
-                        &mut app_server_target,
-                        &selected,
-                        &cloud_config_bundle,
-                        &mut state_db,
-                    ),
-                )
-                .await??;
-            let mut server =
-                AppServerSession::new(backend_id, client, app_server_target.thread_params_mode())
-                    .with_remote_cwd_override(remote_cwd_override.clone());
-            if let Err(err) = boxed_future!(onboarding::authenticate_gateway(
-                &mut tui,
-                &mut server,
-                &selected
-            ))
-            .await
-            {
-                shutdown_startup_session(Some(server), &mut terminal_restore_guard).await;
-                return Err(err);
-            }
-            startup_model_provider = selected_id;
-            app_server = Some(server);
         }
         let reloaded_config = startup_draft
             .run_until(&mut tui, async {
@@ -1901,7 +1837,7 @@ async fn run_ratatui_app(
     #[cfg(not(target_os = "windows"))]
     let should_prompt_windows_sandbox_nux_at_startup = false;
 
-    let initial_resume_preset = if let Some(preset) = &cli.resume_approval_preset
+    let initial_resume_preset = if let Some(preset) = &cli.initial_approval_preset
         && matches!(
             history_browser.and_then(app::thread_browser::BrowserEntry::history_action),
             Some(app::thread_browser::HistoryAction::Resume)
@@ -1912,18 +1848,11 @@ async fn run_ratatui_app(
                 strict_config,
             },
         ))
-    } else if let Some(preset) = &cli.resume_approval_preset {
+    } else if let Some(preset) = &cli.initial_approval_preset {
         let load = async {
             color_eyre::eyre::ensure!(
-                matches!(
-                    session_selection,
-                    resume_picker::SessionSelection::Resume(_)
-                ),
-                "--approve-for-me requires an initial saved conversation; select it by ID, name, or --last."
-            );
-            color_eyre::eyre::ensure!(
                 !app_server.uses_remote_workspace(),
-                "Permission overrides are not supported when resuming a remote task."
+                "The initial permission preset requires a local app server."
             );
             let mut scoped_overrides = overrides.clone();
             if preset.overrides_root_permissions {
@@ -1957,7 +1886,12 @@ async fn run_ratatui_app(
             Ok::<_, color_eyre::Report>(Box::new(scoped))
         };
         match startup_draft.run_until(&mut tui, load).await {
-            Ok(Ok(scoped)) => Some(resume_permissions::InitialResumePreset::Direct(scoped)),
+            Ok(Ok(scoped)) => Some(match &session_selection {
+                resume_picker::SessionSelection::Resume(_) => {
+                    resume_permissions::InitialResumePreset::Direct(scoped)
+                }
+                _ => resume_permissions::InitialResumePreset::Launch(scoped),
+            }),
             Ok(Err(error)) => {
                 shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
                 return Err(error);
@@ -1988,36 +1922,6 @@ async fn run_ratatui_app(
         &session_selection,
         &loader_overrides,
     );
-    let gateway_sign_in = async {
-        if history_browser.is_none()
-            && !uses_remote_workspace
-            && let Some(prompt) = startup_draft
-                .run_until(
-                    &mut tui,
-                    device_login::start_if_needed(
-                        &mut app_server,
-                        &session_selection,
-                        &config,
-                        device_login::prefer_device_login(),
-                    ),
-                )
-                .await??
-        {
-            startup_draft.flush_pending_events(&mut tui).await?;
-            onboarding::onboarding_screen::run_gateway_device_login(
-                &mut tui,
-                &mut app_server,
-                prompt,
-            )
-            .await?;
-        }
-        Ok::<_, color_eyre::Report>(())
-    }
-    .await;
-    if let Err(err) = gateway_sign_in {
-        shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
-        return Err(err);
-    }
     let startup_prefetch_started_at = Instant::now();
     // TELOS(pinned-accounts): saved sessions discover only after resume captures their account.
     if history_browser.is_none()
@@ -2302,32 +2206,6 @@ fn should_show_login_screen(login_status: LoginStatus, requires_openai_auth: boo
     }
 
     login_status == LoginStatus::NotAuthenticated
-}
-
-fn should_show_provider_setup_wizard(
-    login_status: LoginStatus,
-    requires_openai_auth: bool,
-    config: &Config,
-    app_server_target: &AppServerTarget,
-    feature: Feature,
-) -> bool {
-    let supported_target = match app_server_target {
-        AppServerTarget::Embedded => true,
-        AppServerTarget::LocalDaemon { .. } => false,
-        AppServerTarget::Remote { .. } => false,
-    };
-    supported_target
-        && should_show_login_screen(login_status, requires_openai_auth)
-        && config.features.enabled(feature)
-        && (feature != Feature::GatewaySetupWizard
-            || config
-                .config_layer_stack
-                .required_model_provider()
-                .is_none())
-        && config.model_provider_id == "openai"
-        && config
-            .auth_config()
-            .is_login_method_allowed(codex_protocol::config_types::ForcedLoginMethod::Api)
 }
 
 mod daemon_recovery;

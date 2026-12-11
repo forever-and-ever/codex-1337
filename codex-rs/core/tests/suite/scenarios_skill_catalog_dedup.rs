@@ -237,6 +237,11 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
             .with_config(|config| {
                 super::configure_scenario_catalog(config);
                 config.workspace_roots = vec![config.cwd.clone()];
+                // This scenario tracks description edits and the budget they consume.
+                config
+                    .features
+                    .disable(Feature::OmitSkillDescriptions)
+                    .expect("include skill descriptions");
                 config
                     .features
                     .enable(Feature::SkillCatalogDeltas)
@@ -307,8 +312,9 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
                 .features
                 .enable(Feature::SkillCatalogDeltas)
                 .expect("enable skill catalog deltas");
-            // Fork root aliases make each catalog row shorter than upstream locators.
-            config.skill_max_context_tokens = NonZeroUsize::new(145);
+            // The compact root table and the first six rows fit, but the
+            // seventh row (translation) does not.
+            config.skill_max_context_tokens = NonZeroUsize::new(100);
         })
         .restart_with_auto_env(&server, &resumed)
         .await?;
@@ -434,26 +440,36 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
         injections,
         vec![1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1]
     );
+    let contains_skill = |text: &str, name: &str| {
+        text.lines()
+            .filter_map(super::super::skills_extension::listed_skill_summary)
+            .any(|(listed, _)| listed == name)
+    };
     let exhausted = requests[16].message_input_texts("developer").join("\n");
-    assert!(!exhausted.contains("- translation:"), "{exhausted}");
-    assert!(!exhausted.contains("- documentation:"), "{exhausted}");
+    assert!(!contains_skill(&exhausted, "translation"), "{exhausted}");
+    assert!(!contains_skill(&exhausted, "documentation"), "{exhausted}");
     let rebuilt = requests[18].message_input_texts("developer").join("\n");
-    assert!(rebuilt.contains("- documentation:"), "{rebuilt}");
-    assert!(!rebuilt.contains("- release-notes:"), "{rebuilt}");
-    assert!(!rebuilt.contains("- code-review:"), "{rebuilt}");
+    assert!(contains_skill(&rebuilt, "documentation"), "{rebuilt}");
+    assert!(!contains_skill(&rebuilt, "release-notes"), "{rebuilt}");
+    assert!(!contains_skill(&rebuilt, "code-review"), "{rebuilt}");
     let skill_versions = requests
         .iter()
         .take(8)
         .map(|request| {
             let developer = request.message_input_texts("developer").join("\n");
             [
-                "- code-review: Review code changes for correctness.",
-                "- release-notes: Draft release notes from recent commits.",
-                "- release-notes: Draft release notes grouped by feature and bug fix.",
-                "- incident-summary: Summarize incidents and follow-up actions.",
-                "- browser-testing: Run browser tests for web applications.",
+                ("code-review", "Review code changes for correctness."),
+                ("release-notes", "Draft release notes from recent commits."),
+                ("release-notes", "Draft release notes grouped by feature and bug fix."),
+                ("incident-summary", "Summarize incidents and follow-up actions."),
+                ("browser-testing", "Run browser tests for web applications."),
             ]
-            .map(|entry| developer.matches(entry).count())
+            .map(|entry| {
+                developer.lines()
+                    .filter_map(super::super::skills_extension::listed_skill_summary)
+                    .filter(|&summary| summary == entry)
+                    .count()
+            })
         })
         .collect::<Vec<_>>();
     assert_eq!(

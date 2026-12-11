@@ -20,6 +20,7 @@ use codex_features::Feature;
 use codex_features::Features;
 use codex_history::InitialHistory;
 use codex_protocol::ResponseItemId;
+use codex_protocol::ToolName;
 use codex_protocol::models::ExecutedToolCall;
 use codex_protocol::models::ExecutedToolCallArguments;
 use codex_protocol::models::ResponseItem;
@@ -31,6 +32,8 @@ use codex_tool_call_id::ToolCallId;
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 
+use crate::hook_environment_executor::with_environment_hooks;
+use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolOutput;
@@ -351,15 +354,6 @@ impl ExecutedToolCalls {
         features.enabled(Feature::ExecutedToolCallMetadata)
     }
 
-    pub(crate) fn record_tool_call(
-        &self,
-        call: &ToolCall,
-        source: &ToolCallSource,
-        step_context: &StepContext,
-    ) {
-        self.record_call(call, source, step_context.tool_router.tool_mode());
-    }
-
     /// Keep a Direct record with its invocation so it can be attached to that invocation's output.
     pub(crate) fn prepare_direct_call(
         &self,
@@ -472,7 +466,13 @@ impl ExecutedToolCalls {
         self.record_result_metadata(source, call_id, result.tool_result_metadata());
     }
 
-    fn record_call(&self, call: &ToolCall, source: &ToolCallSource, tool_mode: ToolMode) {
+    pub(crate) fn record_tool_call(
+        &self,
+        session: &Arc<Session>,
+        call: &ToolCall,
+        source: &ToolCallSource,
+        step_context: &StepContext,
+    ) {
         if self.lock_state().is_none() {
             return;
         }
@@ -487,14 +487,38 @@ impl ExecutedToolCalls {
                     state.invalidate_origin(&call.call_id);
                 }
                 if fresh
-                    && is_code_mode_wrapper(call, source, tool_mode)
+                    && is_code_mode_wrapper(call, source, step_context.tool_router.tool_mode())
                     && state.pending_wrapper_origins.len() < MAX_PENDING_EXECUTED_TOOL_CALLS
                 {
                     state.pending_wrapper_origins.insert(call.call_id.clone());
                 }
             }
             ToolCallSource::CodeMode { cell_id, .. } => {
-                let (recorded_call, original_bytes) = recorded_call(call);
+                let (mut recorded_call, original_bytes) = recorded_call(call);
+                if call.tool_name.is_default_namespace()
+                    && matches!(call.tool_name.name.as_str(), "exec_command" | "apply_patch")
+                {
+                    // exec_command can also reach a patch hook after shell interception.
+                    let patch = ToolName::plain("apply_patch");
+                    let shell = ToolName::plain("exec_command");
+                    let mut names = vec![&patch];
+                    if call.tool_name.name == "exec_command" {
+                        names.push(&shell);
+                    }
+                    if with_environment_hooks(
+                        session,
+                        &step_context.turn,
+                        &step_context.environments,
+                    )
+                    .has_blocking_pre_tool_use(&names)
+                    {
+                        recorded_call = ExecutedToolCall::truncated(
+                            recorded_call.name,
+                            original_bytes,
+                            /*max_bytes*/ 0,
+                        );
+                    }
+                }
                 self.record_nested_tool_call(
                     CellId::new(cell_id.clone()),
                     call.call_id.clone(),

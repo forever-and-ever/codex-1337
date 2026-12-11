@@ -123,6 +123,11 @@ impl ModelClient {
         if !self.uses_openrouter() {
             return Ok(None);
         }
+        if request.access_programs.is_some() {
+            return Err(CodexErr::InvalidRequest(
+                "OpenRouter does not support explicit access programs.".into(),
+            ));
+        }
         let slug = request
             .model
             .parse::<ModelSlug>()
@@ -145,10 +150,8 @@ impl ModelClient {
                 ))
             }
         };
-        // OpenRouter's Responses API is stateless; hosted tools and access programs
-        // belong to OpenAI, regardless of configured or inherited model metadata.
+        // OpenRouter's Responses API is stateless.
         request.store = false;
-        request.access_programs = None;
         let projection = tools::Projection::request(request, &prompt.tools)?;
         // Google and other routed hosts reject assistant-prefilled requests.
         // A failed stream can leave completed model items but no completed response.

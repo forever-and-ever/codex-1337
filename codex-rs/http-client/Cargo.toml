@@ -12,6 +12,7 @@ http = { workspace = true }
 http-body = "1.0.1"
 httpdate = { workspace = true }
 native-tls = "0.2"
+ref-cast = "1.0.25"
 reqwest = { workspace = true, features = ["gzip", "json", "rustls-tls", "rustls-tls-native-roots", "stream", "zstd"] }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }

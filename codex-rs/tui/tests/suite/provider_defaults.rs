@@ -156,9 +156,13 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                     terminal.wait_for_screen("Agent command center")?;
                     terminal.write_input(b"\x1b")?;
                     terminal.wait_for_screen(draft)?;
+                    terminal.wait_for_screen(source).with_context(|| {
+                        format!("{args:?}: Esc did not restore the selected thread and draft")
+                    })?;
                     ensure!(
-                        terminal.screen_contains(source),
-                        "Esc left the selected thread"
+                        terminal.screen_contains(draft),
+                        "{args:?}: restoring {source} lost its draft; screen:\n{}",
+                        terminal.screen_contents()
                     );
                 }
             }

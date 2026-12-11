@@ -23,6 +23,7 @@ impl ThreadRequestProcessor {
                         .entry(id)
                         .or_insert_with(|| InterruptedTurn {
                             turn_id: turn,
+                            client_turn_id: None,
                             prompt_cache_ttl: owner.prompt_cache_ttl,
                             output_schema: None,
                             service_tier: None,
@@ -100,6 +101,7 @@ impl ThreadRequestProcessor {
                     InterruptedTurn {
                         prompt_cache_ttl: options.prompt_cache_ttl,
                         turn_id,
+                        client_turn_id: options.client_turn_id,
                         output_schema: options.final_output_json_schema,
                         service_tier: options.service_tier,
                         cyber_access_program: options.cyber_access_program,

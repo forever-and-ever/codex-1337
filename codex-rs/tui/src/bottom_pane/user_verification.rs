@@ -356,12 +356,14 @@ impl super::BottomPane {
                         request_id: request_id.clone(),
                     });
                 }
-                UserVerificationDecision::Cancel => app_event_tx.resolve_user_verification(
-                    thread_id,
-                    server_name.clone(),
-                    request_id.clone(),
-                    crate::app_command::UserVerificationResponse::Cancel,
-                ),
+                UserVerificationDecision::Cancel => {
+                    app_event_tx.resolve_user_verification(
+                        thread_id,
+                        server_name.clone(),
+                        request_id.clone(),
+                        crate::app_command::UserVerificationResponse::Cancel,
+                    );
+                }
             }),
         );
         self.pause_status_timer_for_modal();

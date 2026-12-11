@@ -17,7 +17,7 @@ pub(crate) enum ThreadResumeTarget {
 
 pub(crate) enum ServerResume {
     Coordination,
-    DaemonRecovery(Option<InterruptedTurn>),
+    DaemonRecovery(Option<Box<InterruptedTurn>>),
 }
 
 impl ServerResume {
@@ -40,7 +40,7 @@ impl ServerResume {
             } else {
                 if let Self::DaemonRecovery(Some(saved)) = self {
                     processor
-                        .continue_daemon_turn(thread_id, saved.clone())
+                        .continue_daemon_turn(thread_id, saved.as_ref().clone())
                         .await;
                 }
                 return Ok(ControlFlow::Break(()));
@@ -66,7 +66,7 @@ impl ServerResume {
             .await;
         if let Self::DaemonRecovery(Some(saved)) = self {
             processor
-                .continue_daemon_turn(&thread_id.to_string(), saved.clone())
+                .continue_daemon_turn(&thread_id.to_string(), saved.as_ref().clone())
                 .await;
         }
         let state = processor.thread_state_manager.thread_state(thread_id).await;

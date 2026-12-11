@@ -276,6 +276,19 @@ impl UnifiedExecProcess {
         }
     }
 
+    pub(super) async fn terminate_gracefully(self: &Arc<Self>) {
+        if let Err(error) = termination::graceful(self).await {
+            tracing::warn!(%error, "graceful terminal termination failed");
+        }
+    }
+
+    pub(super) async fn wait_for_graceful_termination(&self) {
+        // Exec-server waits before publishing the exit.
+        if let ProcessHandle::Local(handle) = &self.process_handle {
+            handle.wait_for_graceful_termination().await;
+        }
+    }
+
     pub(super) fn terminate(&self) {
         termination::terminate(self);
     }

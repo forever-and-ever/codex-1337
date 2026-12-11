@@ -120,8 +120,8 @@ async fn blocking_question_preserves_only_verified_answers(
     assert!(request_event.is_blocking);
 
     session
-        .notify_user_input_response(
-            &request_event.turn_id,
+        .answer_question(
+            request_event.reply_id.unwrap(),
             RequestUserInputResponse {
                 answers: answer
                     .iter()
@@ -230,8 +230,8 @@ async fn request_user_input_blocks_when_requested_in_plan() {
     assert!(request_event.is_blocking);
 
     session
-        .notify_user_input_response(
-            &request_event.turn_id,
+        .answer_question(
+            request_event.reply_id.unwrap(),
             RequestUserInputResponse {
                 answers: HashMap::new(),
             },

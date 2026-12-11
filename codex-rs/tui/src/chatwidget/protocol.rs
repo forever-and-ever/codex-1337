@@ -490,6 +490,7 @@ impl ChatWidget {
             | ServerNotification::CommandExecOutputDelta(_)
             | ServerNotification::ProcessOutputDelta(_)
             | ServerNotification::ProcessExited(_)
+            | ServerNotification::ThreadSampleTextDelta(_)
             | ServerNotification::McpServerEventStream(_)
             | ServerNotification::FileChangePatchUpdated(_)
             | ServerNotification::McpToolCallProgress(_)
@@ -554,6 +555,19 @@ impl ChatWidget {
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
         self.thread_usage.replaying_turn_completion = replay_kind.is_some();
+        // A transport gap can omit item/completed for a command already on screen.
+        // Finish its existing row before processing the turn's final answer.
+        if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
+            for item in &notification.turn.items {
+                if let ThreadItemPayload::CommandExecution { id, status, .. } = &item.payload
+                    && *status != codex_app_server_protocol::CommandExecutionStatus::InProgress
+                    && self.running_commands.contains_key(id)
+                    && !self.interrupts.has_item_completion(id)
+                {
+                    self.on_command_execution_completed(item.clone());
+                }
+            }
+        }
         match notification.turn.status {
             TurnStatus::Completed => {
                 let last_agent_message = final_agent_message(

@@ -1,16 +1,20 @@
 //! Write Options
 
+use crate::extra_fields::ExtendedTimestamp;
+use crate::extra_fields::Ntfs;
 use core::fmt::Debug;
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::CompressionMethod;
 use crate::datetime::DateTime;
 use crate::extra_fields::CustomExtraField;
+use crate::format::extra_fields::ExtraFieldId;
 use crate::format::ffi;
 use crate::format::system::System;
 use crate::result::ZipResult;
 use crate::result::invalid;
+use crate::write::FileOptionExtension;
 use crate::zipcrypto::ZipCryptoKeys;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -59,6 +63,7 @@ pub struct FileOptions<'k, 'n, T: sealed::FileOptionExtension> {
     pub(crate) encrypt_with: Option<EncryptWith<'k>>,
     pub(crate) extended_options: T,
     pub(crate) alignment: u16,
+    pub(crate) alignment_header_id: u16,
     #[cfg(feature = "deflate-zopfli")]
     pub(super) zopfli_buffer_size: Option<usize>,
     pub(crate) system: Option<System>,
@@ -88,6 +93,10 @@ pub(crate) mod sealed {
         fn file_comment(&self) -> Option<&str>;
         /// Take File Comment (moves ownership)
         fn take_file_comment(&mut self) -> Option<Box<str>>;
+        /// Whether to check the extra fields with the reader's parser before writing
+        fn validate_extra_fields(&self) -> bool {
+            false
+        }
     }
     impl Sealed for () {}
     impl FileOptionExtension for () {
@@ -113,6 +122,9 @@ pub(crate) mod sealed {
         fn take_file_comment(&mut self) -> Option<Box<str>> {
             self.file_comment.take()
         }
+        fn validate_extra_fields(&self) -> bool {
+            self.validate_extra_fields
+        }
     }
 }
 
@@ -124,6 +136,7 @@ pub type FullFileOptions<'k, 'n> = FileOptions<'k, 'n, ExtendedFileOptions>;
 pub struct ExtendedFileOptions {
     pub(crate) extra_fields: Arc<Vec<CustomExtraField>>,
     pub(crate) file_comment: Option<Box<str>>,
+    pub(crate) validate_extra_fields: bool,
 }
 
 impl ExtendedFileOptions {
@@ -159,6 +172,35 @@ impl ExtendedFileOptions {
     ) -> ZipResult<()> {
         self.add_extra_field(header_id, data, central_only)
     }
+    /// Whether the reader's own extra-field parser accepts this field in every header it will be
+    /// written to (local and central, or central only).
+    pub(crate) fn extra_field_parses(header_id: u16, data: &[u8], central_only: bool) -> bool {
+        use crate::extra_fields::ExtraField;
+        use crate::extra_fields::UsedExtraField;
+        use crate::format::blocks::Pod;
+        use crate::format::blocks::ZipLocalEntryBlock;
+        use std::io::Cursor;
+
+        if header_id == UsedExtraField::Zip64ExtendedInfo.as_u16() {
+            return false;
+        }
+        let Ok(size) = u16::try_from(data.len()) else {
+            return false;
+        };
+        let mut serialized = Vec::with_capacity(data.len() + 4);
+        serialized.extend_from_slice(&header_id.to_le_bytes());
+        serialized.extend_from_slice(&size.to_le_bytes());
+        serialized.extend_from_slice(data);
+        let block = ZipLocalEntryBlock::zeroed();
+        if ExtraField::parse(&mut Cursor::new(&serialized), &block, false).is_err() {
+            return false;
+        }
+        // Only extended timestamps interpret their payload differently in local and central headers.
+        central_only
+            || header_id != UsedExtraField::ExtendedTimestamp.as_u16()
+            || ExtendedTimestamp::try_from_reader(&mut Cursor::new(data), size, true).is_ok()
+    }
+
     /// Adds an extra field, unless we detect that it's invalid.
     ///
     /// # Parameters
@@ -179,9 +221,13 @@ impl ExtendedFileOptions {
     ///     directory, depending on how the ZIP is written.
     ///
     /// The combined size of all extra data (local + central) must not exceed
-    /// `u16::MAX`. If adding this field would exceed that limit or produce an
-    /// invalid extra data structure, an error is returned and no data is
-    /// added.
+    /// `u16::MAX`; if adding this field would exceed that limit, an error is
+    /// returned and no data is added.
+    ///
+    /// By default `data` is otherwise stored verbatim, even for a header ID
+    /// that this crate's reader interprets (such as `0x7075`, Info-ZIP Unicode
+    /// Path) and would reject when the archive is read back. Opt in to
+    /// checking it with [`FileOptions::validate_extra_fields`].
     pub fn add_extra_field<D: AsRef<[u8]>>(
         &mut self,
         header_id: u16,
@@ -189,10 +235,25 @@ impl ExtendedFileOptions {
         central_only: bool,
     ) -> ZipResult<()> {
         let data = data.as_ref();
-        let len = data.len() + 4;
-        let extra_fields_len: usize = self.extra_fields.iter().map(|x| x.full_size(false)).sum();
-        if extra_fields_len + len > u16::MAX as usize {
+        let len = data
+            .len()
+            .checked_add(4)
+            .ok_or_else(|| invalid!("Extra data field would be longer than allowed"))?;
+        let extra_fields_len: usize = self
+            .extra_fields
+            .iter()
+            .map(|x| x.full_size(true).max(x.full_size(false)))
+            .sum();
+        if extra_fields_len.saturating_add(len) > u16::MAX as usize {
             Err(invalid!("Extra data field would be longer than allowed"))
+        } else if self.validate_extra_fields
+            && !Self::extra_field_parses(header_id, data, central_only)
+        {
+            // Otherwise the archive is written, but `ZipArchive` (and `ZipWriter::new_append`)
+            // reject it, e.g. an Info-ZIP Unicode Path field shorter than its 5-byte header.
+            Err(invalid!(
+                "Extra field {header_id:#06x} would not be readable: malformed data"
+            ))
         } else {
             Arc::make_mut(&mut self.extra_fields).push(CustomExtraField::new(
                 central_only,
@@ -202,6 +263,86 @@ impl ExtendedFileOptions {
             Ok(())
         }
     }
+
+    /// Adds an Extended Timestamp extra field (0x5455).
+    ///
+    /// If `modified` is provided, it will be written to both the local file header and central directory.
+    /// `accessed` and `created` will only be stored in the local header.
+    pub fn add_extended_timestamp(
+        &mut self,
+        modified: Option<u32>,
+        accessed: Option<u32>,
+        created: Option<u32>,
+    ) -> ZipResult<()> {
+        let ts = ExtendedTimestamp::new(modified, accessed, created);
+        let mut local_buf = Vec::with_capacity(ts.full_size(true));
+        ts.write(&mut local_buf, true)?;
+        let mut central_buf = Vec::with_capacity(ts.full_size(false));
+        ts.write(&mut central_buf, false)?;
+        let header_id = crate::extra_fields::UsedExtraField::ExtendedTimestamp.as_u16();
+        if local_buf == central_buf {
+            if let Some(payload) = local_buf.get(4..) {
+                self.add_extra_field(header_id, payload, false)
+            } else {
+                Ok(())
+            }
+        } else if let (Some(local_payload), Some(central_payload)) =
+            (local_buf.get(4..), central_buf.get(4..))
+        {
+            let extra_fields_len: usize = self
+                .extra_fields
+                .iter()
+                .map(|x| x.full_size(true).max(x.full_size(false)))
+                .sum();
+            let field_len = local_buf.len().max(central_buf.len());
+            if extra_fields_len.saturating_add(field_len) > u16::MAX as usize {
+                return Err(invalid!("Extra data field would be longer than allowed"));
+            }
+            if self.validate_extra_fields
+                && (!Self::extra_field_parses(header_id, local_payload, false)
+                    || !Self::extra_field_parses(header_id, central_payload, true))
+            {
+                return Err(invalid!(
+                    "Extra field {header_id:#06x} would not be readable: malformed data"
+                ));
+            }
+            Arc::make_mut(&mut self.extra_fields).push(CustomExtraField::new_with_central_data(
+                header_id,
+                local_payload.to_vec().into_boxed_slice(),
+                central_payload.to_vec().into_boxed_slice(),
+            ));
+            Ok(())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Adds an NTFS extra field (0x000a) with Windows file times (100-nanosecond intervals since 1601-01-01).
+    pub fn add_ntfs_times(&mut self, mtime: u64, atime: u64, ctime: u64) -> ZipResult<()> {
+        let ntfs = Ntfs::new(mtime, atime, ctime);
+        let mut buf = Vec::new();
+        ntfs.write(&mut buf)?;
+        if buf.len() >= 4 {
+            self.add_extra_field(
+                crate::extra_fields::UsedExtraField::Ntfs.as_u16(),
+                &buf[4..],
+                false,
+            )
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "nt-time")]
+    /// Adds an NTFS extra field (0x000a) using [`nt_time::FileTime`] timestamps.
+    pub fn add_ntfs_file_times(
+        &mut self,
+        mtime: nt_time::FileTime,
+        atime: nt_time::FileTime,
+        ctime: nt_time::FileTime,
+    ) -> ZipResult<()> {
+        self.add_ntfs_times(mtime.to_raw(), atime.to_raw(), ctime.to_raw())
+    }
 }
 
 impl Debug for ExtendedFileOptions {
@@ -209,6 +350,7 @@ impl Debug for ExtendedFileOptions {
         f.debug_struct("ExtendedFileOptions")
             .field("extra_fields", &self.extra_fields)
             .field("file_comment", &self.file_comment)
+            .field("validate_extra_fields", &self.validate_extra_fields)
             .finish()
     }
 }
@@ -216,7 +358,10 @@ impl Debug for ExtendedFileOptions {
 #[cfg(feature = "_arbitrary")]
 impl<'k, 'n, 'a: 'k + 'n> arbitrary::Arbitrary<'a> for FileOptions<'k, 'n, ExtendedFileOptions> {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
-        use crate::write::ZipWriter;
+        use crate::extra_fields::EXTRA_FIELD_MAPPING;
+        use crate::extra_fields::UsedExtraField;
+        use crate::format::blocks::ZipLocalEntryBlock;
+        use crate::format::magic::Magic;
 
         let mut options = FullFileOptions {
             compression_method: CompressionMethod::arbitrary(u)?,
@@ -240,20 +385,31 @@ impl<'k, 'n, 'a: 'k + 'n> arbitrary::Arbitrary<'a> for FileOptions<'k, 'n, Exten
                 Some(if bool::arbitrary(u)? { 2 } else { 3 } << u.int_in_range(8..=20)?);
         }
         u.arbitrary_loop(Some(0), Some(10), |u| {
+            let header_id = u.int_in_range(2..=u16::MAX)?;
+            if UsedExtraField::try_from(header_id).is_err()
+                && EXTRA_FIELD_MAPPING.contains(&header_id)
+            {
+                return Err(arbitrary::Error::IncorrectFormat);
+            }
+            let data = Box::<[u8]>::arbitrary(u)?;
             options
-                .add_extra_field(
-                    u.int_in_range(2..=u16::MAX)?,
-                    Box::<[u8]>::arbitrary(u)?,
-                    bool::arbitrary(u)?,
-                )
+                .add_extra_field(header_id, data, bool::arbitrary(u)?)
                 .map_err(|_| arbitrary::Error::IncorrectFormat)?;
             Ok(core::ops::ControlFlow::Continue(()))
         })?;
-        let len = u.arbitrary_len::<u8>()?;
+        let entry_len: usize = size_of::<Magic>()
+            + size_of::<ZipLocalEntryBlock>()
+            + options
+                .extended_options
+                .extra_fields
+                .iter()
+                .map(|x| x.full_size(true))
+                .sum::<usize>();
+        let Some(max_name_len) = (u16::MAX as usize).checked_sub(entry_len) else {
+            return Err(arbitrary::Error::IncorrectFormat);
+        };
+        let len = u.arbitrary_len::<u8>()?.min(max_name_len);
         options.name = Some(u.bytes(len)?);
-        ZipWriter::new(std::io::Cursor::new(Vec::new()))
-            .start_file("", options.clone())
-            .map_err(|_| arbitrary::Error::IncorrectFormat)?;
         Ok(options)
     }
 }
@@ -268,6 +424,15 @@ impl<'k, 'n, T: sealed::FileOptionExtension> FileOptions<'k, 'n, T> {
             && (*perms & !0o777 == 0)
         {
             *perms |= ffi::S_IFREG;
+        }
+    }
+
+    /// Set the raw name for the new file. The name need not be UTF-8.
+    #[must_use]
+    pub fn name<'name>(self, name: &'name [u8]) -> FileOptions<'k, 'name, T> {
+        FileOptions {
+            name: Some(name),
+            ..self
         }
     }
 
@@ -301,9 +466,9 @@ impl<'k, 'n, T: sealed::FileOptionExtension> FileOptions<'k, 'n, T> {
     /// `None` value specifies default compression level.
     ///
     /// Range of values depends on compression method:
-    /// * `Deflated`: 10 - 264 for Zopfli, 0 - 9 for other encoders. Default is 24 if Zopfli is the
+    /// * `Deflated`: 10 - 264 for Zopfli, 1 - 9 for other encoders. Default is 24 if Zopfli is the
     ///   only encoder, or 6 otherwise.
-    /// * `Bzip2`: 0 - 9. Default is 6
+    /// * `Bzip2`: 1 - 9. Default is 6
     /// * `Zstd`: -7 - 22, with zero being mapped to default level. Default is 3
     /// * others: only `None` is allowed
     #[must_use]
@@ -372,6 +537,13 @@ impl<'k, 'n, T: sealed::FileOptionExtension> FileOptions<'k, 'n, T> {
     /// The `salt` must be at least 8 bytes long for AES-128, and at least 16 bytes long for AES-256.
     /// This method is not recommended, since having a fixed salt is not secure.
     /// Consider using `with_aes_encryption` instead, which uses a random salt and is more secure.
+    ///
+    /// # Security Warning
+    /// Reusing a fixed salt across multiple files (or cloning a [`FileOptions`] configured with a fixed salt)
+    /// causes keystream reuse in AES-CTR mode, enabling two-time pad / crib-dragging attacks if plaintexts
+    /// share common prefixes or predictable headers. Note that because ZIP archives compress each file
+    /// independently without sharing a dictionary across entries, the pseudorandomness of compressed data
+    /// cannot be relied upon to prevent keystream correlation attacks across multiple files.
     #[cfg(feature = "aes-crypto")]
     pub fn with_aes_encryption_and_salt(
         self,
@@ -432,14 +604,66 @@ impl<'k, 'n, T: sealed::FileOptionExtension> FileOptions<'k, 'n, T> {
     pub const fn get_compression_level(&self) -> Option<i64> {
         self.compression_level
     }
-    /// Sets the alignment to the given number of bytes.
+
+    /// Sets the alignment to the given number of bytes using the default header ID (`0xa11e`).
     #[must_use]
     pub const fn with_alignment(mut self, alignment: u16) -> Self {
         self.alignment = alignment;
+        self.alignment_header_id = ExtraFieldId::DataStreamAlignment.as_u16();
         self
+    }
+
+    /// Sets the alignment to the given number of bytes using Android's alignment extra field header ID (`0xd935`).
+    #[must_use]
+    pub const fn with_android_alignment(mut self, alignment: u16) -> Self {
+        self.alignment = alignment;
+        self.alignment_header_id = ExtraFieldId::AndroidZipAlignment.as_u16();
+        self
+    }
+
+    /// Sets the alignment to the given number of bytes with a specified extra field header ID.
+    #[must_use]
+    pub const fn with_alignment_and_header_id(mut self, alignment: u16, header_id: u16) -> Self {
+        self.alignment = alignment;
+        self.alignment_header_id = header_id;
+        self
+    }
+
+    /// Returns the alignment multiple.
+    #[must_use]
+    pub const fn alignment(&self) -> u16 {
+        self.alignment
+    }
+
+    /// Returns the alignment extra field header ID.
+    #[must_use]
+    pub const fn alignment_header_id(&self) -> u16 {
+        self.alignment_header_id
     }
 }
 impl FileOptions<'_, '_, ExtendedFileOptions> {
+    /// Check every extra field with this crate's own extra-field parser, and
+    /// return an error instead of writing a field that [`ZipArchive`] would
+    /// reject (for example an Info-ZIP Unicode Path field `0x7075` shorter than
+    /// its 5-byte version and CRC-32 header).
+    ///
+    /// Opt-in and off by default, so fields are written verbatim as before:
+    /// the parser rejects some fields that other software may accept. This
+    /// is likely to become the default in 10.0.0.
+    ///
+    /// When enabled, [`Self::add_extra_field`] rejects a malformed field
+    /// immediately, and starting an entry (for example with
+    /// [`ZipWriter::start_file`]) rejects any malformed field added before
+    /// this was enabled.
+    ///
+    /// [`ZipArchive`]: crate::ZipArchive
+    /// [`ZipWriter::start_file`]: crate::ZipWriter::start_file
+    #[must_use]
+    pub fn validate_extra_fields(mut self, validate: bool) -> Self {
+        self.extended_options.validate_extra_fields = validate;
+        self
+    }
+
     /// Set the file comment.
     #[must_use]
     pub fn with_file_comment<S: Into<Box<str>>>(mut self, comment: S) -> Self {
@@ -458,7 +682,8 @@ impl FileOptions<'_, '_, ExtendedFileOptions> {
         self.add_extra_field(header_id, data, central_only)
     }
 
-    /// Adds an extra field.
+    /// Adds an extra field; see [`ExtendedFileOptions::add_extra_field`] for
+    /// what is checked.
     pub fn add_extra_field<D: AsRef<[u8]>>(
         &mut self,
         header_id: u16,
@@ -484,7 +709,56 @@ impl FileOptions<'_, '_, ExtendedFileOptions> {
         }
         self
     }
+
+    /// Returns the custom extra fields added to this entry's options.
+    #[must_use]
+    pub fn extra_fields(&self) -> &[CustomExtraField] {
+        &self.extended_options.extra_fields
+    }
+
+    /// Adds an Extended Timestamp extra field (0x5455) to this entry's options.
+    ///
+    /// The timestamps are specified as UNIX epoch seconds. If `modified` is provided,
+    /// it will be written to both the local file header and the central directory.
+    /// `accessed` and `created` will only be stored in the local header.
+    pub fn with_extended_timestamp(
+        mut self,
+        modified: Option<u32>,
+        accessed: Option<u32>,
+        created: Option<u32>,
+    ) -> ZipResult<Self> {
+        self.extended_options
+            .add_extended_timestamp(modified, accessed, created)?;
+        Ok(self)
+    }
+
+    /// Adds an NTFS extra field (0x000a) with Windows file times (100-nanosecond intervals since 1601-01-01).
+    pub fn with_ntfs_times(mut self, mtime: u64, atime: u64, ctime: u64) -> ZipResult<Self> {
+        self.extended_options.add_ntfs_times(mtime, atime, ctime)?;
+        Ok(self)
+    }
+
+    #[cfg(feature = "nt-time")]
+    /// Adds an NTFS extra field (0x000a) using [`nt_time::FileTime`] timestamps.
+    pub fn with_ntfs_file_times(
+        mut self,
+        mtime: nt_time::FileTime,
+        atime: nt_time::FileTime,
+        ctime: nt_time::FileTime,
+    ) -> ZipResult<Self> {
+        self.extended_options
+            .add_ntfs_file_times(mtime, atime, ctime)?;
+        Ok(self)
+    }
 }
+
+impl<T: FileOptionExtension> FileOptions<'_, '_, T> {
+    /// Returns the file comment if one is set.
+    pub fn file_comment(&self) -> Option<&str> {
+        self.extended_options.file_comment()
+    }
+}
+
 impl FileOptions<'static, 'static, ()> {
     /// Constructs a const `FileOptions` object.
     ///
@@ -500,6 +774,7 @@ impl FileOptions<'static, 'static, ()> {
         encrypt_with: None,
         extended_options: (),
         alignment: 1,
+        alignment_header_id: ExtraFieldId::DataStreamAlignment.as_u16(),
         #[cfg(feature = "deflate-zopfli")]
         zopfli_buffer_size: Some(1 << 15),
         system: None,
@@ -521,12 +796,47 @@ impl<'k, 'n> FileOptions<'k, 'n, ()> {
             encrypt_with: self.encrypt_with,
             extended_options: ExtendedFileOptions::default(),
             alignment: self.alignment,
+            alignment_header_id: self.alignment_header_id,
             #[cfg(feature = "deflate-zopfli")]
             zopfli_buffer_size: self.zopfli_buffer_size,
             system: self.system,
             name: self.name,
             external_attributes: self.external_attributes,
         }
+    }
+
+    /// Converts to [`FullFileOptions`] and adds an Extended Timestamp extra field (0x5455).
+    pub fn with_extended_timestamp(
+        self,
+        modified: Option<u32>,
+        accessed: Option<u32>,
+        created: Option<u32>,
+    ) -> ZipResult<FullFileOptions<'k, 'n>> {
+        self.into_full_options()
+            .with_extended_timestamp(modified, accessed, created)
+    }
+
+    /// Converts to [`FullFileOptions`] and adds an NTFS extra field (0x000a).
+    pub fn with_ntfs_times(
+        self,
+        mtime: u64,
+        atime: u64,
+        ctime: u64,
+    ) -> ZipResult<FullFileOptions<'k, 'n>> {
+        self.into_full_options()
+            .with_ntfs_times(mtime, atime, ctime)
+    }
+
+    #[cfg(feature = "nt-time")]
+    /// Converts to [`FullFileOptions`] and adds an NTFS extra field (0x000a) using [`nt_time::FileTime`].
+    pub fn with_ntfs_file_times(
+        self,
+        mtime: nt_time::FileTime,
+        atime: nt_time::FileTime,
+        ctime: nt_time::FileTime,
+    ) -> ZipResult<FullFileOptions<'k, 'n>> {
+        self.into_full_options()
+            .with_ntfs_file_times(mtime, atime, ctime)
     }
 }
 
@@ -542,6 +852,7 @@ impl<T: sealed::FileOptionExtension> Default for FileOptions<'_, '_, T> {
             encrypt_with: None,
             extended_options: T::default(),
             alignment: 1,
+            alignment_header_id: ExtraFieldId::DataStreamAlignment.as_u16(),
             #[cfg(feature = "deflate-zopfli")]
             zopfli_buffer_size: Some(1 << 15),
             system: None,

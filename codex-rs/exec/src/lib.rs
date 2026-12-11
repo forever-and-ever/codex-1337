@@ -28,6 +28,8 @@ use codex_app_server_client::InProcessClientStartArgs;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ConfigWarningNotification;
+use codex_app_server_protocol::GetAuthStatusParams;
+use codex_app_server_protocol::GetAuthStatusResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::McpServerElicitationAction;
 use codex_app_server_protocol::McpServerElicitationRequest;
@@ -43,6 +45,7 @@ use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListCursor;
 use codex_app_server_protocol::ThreadItemsListParams;
 use codex_app_server_protocol::ThreadItemsListResponse;
@@ -59,6 +62,8 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
+use codex_app_server_protocol::Turn;
+use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -99,6 +104,7 @@ use codex_login::enforce_login_restrictions;
 use codex_login::is_workload_identity_selected;
 use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
+use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_otel::set_parent_from_context;
 use codex_otel::traceparent_context_from_env;
 use codex_protocol::SessionId;
@@ -294,6 +300,11 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         output_schema: output_schema_path,
         mut config_overrides,
     } = cli;
+    if output_schema_path.is_some() && matches!(command, ExecCommand::Review(_)) {
+        anyhow::bail!(
+            "--output-schema is not supported with `codex exec review`. Use `codex exec run --output-schema` with a review prompt instead."
+        );
+    }
     if cyber_access_program.is_some() {
         match &command {
             ExecCommand::Review(_) => {
@@ -480,6 +491,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     };
 
     let overrides = ConfigOverrides {
+        use_search_mcp: None,
         model,
         review_model: None,
         approval_policy: dangerously_bypass_approvals_and_sandbox.then_some(AskForApproval::Never),
@@ -758,12 +770,14 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 
     let mut event_processor: Box<dyn EventProcessor> = match json_mode {
         true => Box::new(EventProcessorWithJsonOutput::new(last_message_file.clone())),
-        _ => Box::new(EventProcessorWithHumanOutput::create_with_ansi(
+        false => Box::new(EventProcessorWithHumanOutput::create_with_ansi(
             stderr_with_ansi,
             Some(&config),
             last_message_file.clone(),
         )),
     };
+    #[cfg(unix)]
+    let interrupt_output = event_processor.output().enable_interrupts()?;
     if oss {
         // We're in the oss section, so provider_id should be Some
         // Let's handle None case gracefully though just in case
@@ -776,9 +790,14 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 ));
             }
         };
-        ensure_oss_provider_ready(provider_id, &config)
-            .await
-            .map_err(|e| anyhow::anyhow!("OSS setup failed: {e}"))?;
+        ensure_oss_provider_ready(
+            provider_id,
+            config.model_providers.get(provider_id),
+            config.model.as_deref(),
+            config.http_client_factory(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("OSS setup failed: {e}"))?;
     }
 
     let default_cwd = config.cwd.to_path_buf();
@@ -899,6 +918,28 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 anyhow::anyhow!("failed to initialize in-process app-server client: {err}")
             })?,
     );
+
+    // An overridden endpoint may supply credentials upstream. Only reject a
+    // confirmed missing login for the built-in provider's default endpoint.
+    if !matches!(initial_operation, InitialOperation::ForkOnly)
+        && config.model_provider_id == OPENAI_PROVIDER_ID
+        && config.model_provider.base_url.is_none()
+        && !is_workload_identity_selected()
+        && let Ok(status) = client
+            .request_typed::<GetAuthStatusResponse>(ClientRequest::GetAuthStatus {
+                request_id: request_ids.next(),
+                params: GetAuthStatusParams {
+                    include_token: Some(false),
+                    refresh_token: Some(false),
+                },
+            })
+            .await
+        && status.requires_openai_auth == Some(true)
+        && status.auth_method.is_none()
+    {
+        let message = "Not logged in. Run `codex login` or set CODEX_API_KEY.";
+        anyhow::bail!(message);
+    }
 
     let mut daybreak_enabled = config.daybreak_enabled;
     let mut resumed_workspace_roots = None;
@@ -1089,14 +1130,24 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     info!("Codex initialized with event: {session_configured:?}");
 
     let (interrupt_tx, interrupt_rx) = mpsc::unbounded_channel::<()>();
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            tracing::debug!("Keyboard interrupt");
-            let _ = interrupt_tx.send(());
+        #[cfg(unix)]
+        tokio::select! {
+            Ok(()) = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
         }
+        #[cfg(not(unix))]
+        if tokio::signal::ctrl_c().await.is_err() {
+            return;
+        }
+        let _ = interrupt_tx.send(());
+        #[cfg(unix)]
+        let _ = interrupt_output.send(event_processor::WriteStatus::Interrupted);
     });
 
-    let task_id = match initial_operation {
+    let (task_id, pending_review) = match initial_operation {
         InitialOperation::ForkOnly => {
             request_shutdown(&client, &mut request_ids, &primary_thread_id_for_span)
                 .await
@@ -1106,6 +1157,9 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .await
                 .map_err(|err| anyhow::anyhow!("in-process app-server shutdown failed: {err}"))?;
             event_processor.print_final_output(bound_output)?;
+            if event_processor.output().truncated() {
+                std::process::exit(1);
+            }
             return Ok(());
         }
         InitialOperation::UserTurn {
@@ -1187,7 +1241,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             }
             let task_id = response.turn.id;
             info!("Sent prompt with event ID: {task_id}");
-            task_id
+            (task_id, None)
         }
         InitialOperation::Review { review_request } => {
             let response: ReviewStartResponse = send_request_with_response(
@@ -1210,9 +1264,9 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     turn: response.turn.clone(),
                 },
             ));
-            let task_id = response.turn.id;
+            let task_id = response.turn.id.clone();
             info!("Sent review request with event ID: {task_id}");
-            task_id
+            (task_id, Some(response.turn))
         }
     };
     exec_span.record("turn.id", task_id.as_str());
@@ -1223,6 +1277,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         ExecTurn {
             thread_id: primary_thread_id.to_string(),
             turn_id: task_id,
+            pending_review,
             ephemeral: config.ephemeral,
             history_mode,
         },
@@ -1236,6 +1291,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 struct ExecTurn {
     thread_id: String,
     turn_id: String,
+    pending_review: Option<Turn>,
     ephemeral: bool,
     history_mode: ThreadHistoryMode,
 }
@@ -1251,6 +1307,7 @@ async fn finish_turn(
     let ExecTurn {
         thread_id,
         turn_id: task_id,
+        mut pending_review,
         ephemeral: thread_ephemeral,
         history_mode,
     } = turn;
@@ -1273,7 +1330,9 @@ async fn finish_turn(
                         request_id: request_ids.next(),
                         params: TurnInterruptParams {
                             thread_id: primary_thread_id_for_requests.clone(),
-                            turn_id: task_id.clone(),
+                            // Local exec owns the thread. An untargeted interrupt also
+                            // works before the server announces the turn as active.
+                            turn_id: String::new(),
                         },
                     },
                     "turn/interrupt",
@@ -1288,9 +1347,6 @@ async fn finish_turn(
         };
 
         let Some(server_event) = server_event else {
-            if matches!(client, AppServerClient::Remote(_)) {
-                anyhow::bail!("app-server disconnected before turn completion");
-            }
             break;
         };
 
@@ -1324,14 +1380,39 @@ async fn finish_turn(
                     &primary_thread_id_for_requests,
                     &task_id,
                 ) {
-                    maybe_backfill_turn_completed_items(
+                    if let Err(err) = maybe_backfill_turn_completed_items(
                         thread_ephemeral,
                         history_mode,
                         &client,
                         &mut request_ids,
                         &mut notification,
                     )
-                    .await;
+                    .await
+                    {
+                        warn!("{err}");
+                    }
+
+                    // Exec announces the review before Git resolves its target. If setup
+                    // fails, no task exists to send the matching completion.
+                    if let ServerNotification::ItemCompleted(item) = &notification
+                        && matches!(
+                            item.item.payload,
+                            ThreadItemPayload::EnteredReviewMode { .. }
+                        )
+                    {
+                        pending_review = None;
+                    } else if let ServerNotification::Error(error) = &notification
+                        && !error.will_retry
+                        && let Some(mut turn) = pending_review.take()
+                    {
+                        let _ = event_processor.process_server_notification(notification);
+                        turn.status = codex_app_server_protocol::TurnStatus::Failed;
+                        notification =
+                            ServerNotification::TurnCompleted(TurnCompletedNotification {
+                                thread_id: primary_thread_id_for_requests.clone(),
+                                turn,
+                            });
+                    }
 
                     match event_processor.process_server_notification(notification) {
                         CodexStatus::Running => {}
@@ -1364,8 +1445,12 @@ async fn finish_turn(
     if let Err(err) = client.shutdown().await {
         warn!("in-process app-server shutdown failed: {err}");
     }
-    event_processor.print_final_output(bound_output)?;
-    if error_seen {
+    // An interrupt may have cut off a completed turn's last event. Do not
+    // report success or overwrite the last-message file in that case.
+    if !event_processor.output().truncated() {
+        event_processor.print_final_output(bound_output)?;
+    }
+    if error_seen || event_processor.output().truncated() {
         std::process::exit(1);
     }
 
@@ -1801,15 +1886,15 @@ async fn maybe_backfill_turn_completed_items(
     client: &AppServerClient,
     request_ids: &mut RequestIdSequencer,
     notification: &mut ServerNotification,
-) {
+) -> anyhow::Result<()> {
     // In-process delivery may drop non-terminal item notifications under backpressure while still
     // guaranteeing `turn/completed`. Recover the completed turn's items before shutdown.
     if !should_backfill_turn_completed_items(thread_ephemeral, notification) {
-        return;
+        return Ok(());
     }
 
     let ServerNotification::TurnCompleted(payload) = notification else {
-        return;
+        return Ok(());
     };
 
     if history_mode == ThreadHistoryMode::Paginated {
@@ -1834,25 +1919,24 @@ async fn maybe_backfill_turn_completed_items(
             {
                 Ok(page) => page,
                 Err(err) => {
-                    warn!("thread/items/list failed during turn completion: {err}");
-                    return;
+                    anyhow::bail!("thread/items/list failed during turn completion: {err}");
                 }
             };
             for entry in page.data {
                 match ThreadItem::try_from(entry) {
                     Ok(item) => items.push(item),
                     Err(err) => {
-                        warn!(
+                        anyhow::bail!(
                             "thread/items/list returned an incomplete item during turn completion: {err}"
                         );
-                        return;
                     }
                 }
             }
             let Some(next) = page.next_cursor else { break };
             if !seen_cursors.insert(next.clone()) {
-                warn!("thread/items/list returned a repeated cursor during turn completion");
-                return;
+                anyhow::bail!(
+                    "thread/items/list returned a repeated cursor during turn completion"
+                );
             }
             cursor = Some(ThreadItemsListCursor::Opaque(next));
         }
@@ -1867,7 +1951,7 @@ async fn maybe_backfill_turn_completed_items(
             }
         }
         payload.turn.items = items;
-        return;
+        return Ok(());
     }
 
     let response = send_request_with_response::<ThreadReadResponse>(
@@ -1893,6 +1977,7 @@ async fn maybe_backfill_turn_completed_items(
             warn!("thread/read failed while backfilling turn items for turn completion: {err}");
         }
     }
+    Ok(())
 }
 
 /// Returns true only when `exec` can safely recover missing turn items from

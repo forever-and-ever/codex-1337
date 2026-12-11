@@ -49,8 +49,6 @@ use codex_protocol::protocol::ReviewRequest;
 use codex_protocol::protocol::ThreadMemoryMode;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::WarningEvent;
-use codex_protocol::request_permissions::RequestPermissionsResponse;
-use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::turn_input::TurnInputSubmission;
 use codex_thread_store::PersistContext;
 
@@ -370,23 +368,6 @@ async fn cancel_patch_approval(sess: &Arc<Session>, id: &str, expected_turn_id: 
     pending.reply(ReviewDecision::Abort);
 }
 
-pub async fn request_user_input_response(
-    sess: &Arc<Session>,
-    id: String,
-    response: RequestUserInputResponse,
-) {
-    sess.notify_user_input_response(&id, response).await;
-}
-
-pub async fn request_permissions_response(
-    sess: &Arc<Session>,
-    id: String,
-    response: RequestPermissionsResponse,
-) {
-    sess.notify_request_permissions_response(&id, response)
-        .await;
-}
-
 pub async fn dynamic_tool_response(
     sess: &Arc<Session>,
     id: String,
@@ -479,7 +460,7 @@ pub async fn set_thread_memory_mode(sess: &Arc<Session>, sub_id: String, mode: T
 }
 
 pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
-    sess.command_approval_publications.close();
+    sess.approval_publications.close();
     if let Some(reporting) = &sess.outcome_reporting {
         reporting.handoffs.close();
     }
@@ -531,12 +512,8 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     sess.services.mcp_runtime.shutdown().await;
 
     sess.drain_code_mode_messages().await;
-    // Cancelled prompts can still be appending their terminal items.
-    sess.command_approval_publications.wait().await;
-
-    let writes = &sess.services.unified_exec_manager.startup_publications;
-    writes.close();
-    writes.wait().await;
+    // Interrupted turns can still be recording approval results or saving approved settings.
+    sess.approval_publications.wait().await;
 
     crate::hook_runtime::run_session_end_hooks(sess).await;
     emit_thread_stop_lifecycle(sess).await;
@@ -748,6 +725,7 @@ pub(super) async fn submission_loop(
         let dispatch_span = submission_dispatch_span(&sub);
         let should_exit = async {
             let op = match sub.op {
+                SubmissionOp::Answer(reply) => {reply.dispatch(&sess).await;return false;}
                 SubmissionOp::TurnInput {
                     request,
                     mode,
@@ -758,13 +736,22 @@ pub(super) async fn submission_loop(
                         request: *request,
                         turn_extension_init: sub.turn_extension_init,
                     };
-                    let result = match queued_input {
-                        Some(queued_input) => {
-                            turn_input::handle_queued(&sess, request, sub.id.clone(), queued_input).await
-                        }
-                        None => turn_input::handle(&sess, request, mode, sub.id.clone()).await,
-                    };
+                    // Keep the link on the dispatch even when trace-level input spans are enabled.
+                    let result = turn_input::admit(
+                        &sess,
+                        &dispatch_span,
+                        request,
+                        mode,
+                        sub.id.clone(),
+                        /*realtime_admission*/ None,
+                        queued_input,
+                    )
+                    .await;
                     let _ = reply.send(result);
+                    return false;
+                }
+                SubmissionOp::AttachEnvironment(request) => {
+                    request.apply(&sess, sub.id).await;
                     return false;
                 }
                 SubmissionOp::StopWorker(reply) => {
@@ -996,14 +983,6 @@ pub(super) async fn submission_loop(
                     sess.notify_approval(&id, decision).await;
                     false
                 }
-                Op::UserInputAnswer { id, response } => {
-                    request_user_input_response(&sess, id, response).await;
-                    false
-                }
-                Op::RequestPermissionsResponse { id, response } => {
-                    request_permissions_response(&sess, id, response).await;
-                    false
-                }
                 Op::DynamicToolResponse { id, response } => {
                     dynamic_tool_response(&sess, id, DynamicToolCallResult::ContentItems(response)).await;
                     false
@@ -1082,7 +1061,7 @@ pub(super) async fn submission_loop(
                 _ => false, // Ignore unknown ops; enum is non_exhaustive to allow extensions.
             }
         }
-        .instrument(dispatch_span)
+        .instrument(dispatch_span.clone())
         .await;
         drop(sub.residency_guard);
         if should_exit {

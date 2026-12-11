@@ -140,10 +140,7 @@ fn print_callback(
 }
 
 /// One `Promise.allSettled` entry; `None` when its value is no native result.
-fn settle(
-    scope: &mut v8::PinScope<'_, '_>,
-    call: v8::Local<'_, v8::Value>,
-) -> Option<SettledCall> {
+fn settle(scope: &mut v8::PinScope<'_, '_>, call: v8::Local<'_, v8::Value>) -> Option<SettledCall> {
     let call = v8::Local::<v8::Object>::try_from(call).ok()?;
     let status = v8::String::new(scope, "status")?;
     let fulfilled = call.get(scope, status.into())?.to_rust_string_lossy(scope) == "fulfilled";
@@ -152,9 +149,7 @@ fn settle(
     if fulfilled {
         native_result(scope, field).map(SettledCall::Execution)
     } else {
-        Some(SettledCall::Rejected(value_to_error_text(
-            scope, field,
-        )))
+        Some(SettledCall::Rejected(value_to_error_text(scope, field)))
     }
 }
 

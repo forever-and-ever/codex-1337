@@ -13,14 +13,13 @@ use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::UnifiedExecProcess;
 use codex_protocol::protocol::ExecCommandSource;
 use std::sync::Arc;
-use tracing::Instrument;
 
 pub(super) async fn with_launch_failure_events(
-    result: Result<std::sync::Arc<UnifiedExecProcess>, ToolError>,
+    result: Result<Arc<UnifiedExecProcess>, ToolError>,
     req: &PreparedExecCommand,
     ctx: &ToolCtx,
     command_approval: &mut CommandApproval,
-) -> Result<std::sync::Arc<UnifiedExecProcess>, ToolError> {
+) -> Result<Arc<UnifiedExecProcess>, ToolError> {
     let Err(ToolError::Rejected(message)) = &result else {
         return result;
     };
@@ -40,16 +39,6 @@ pub(super) async fn with_launch_failure_events(
                 .plugin_attribution_for_command(&req.command, &cwd)
         })
     };
-    // Register before checking closure so shutdown waits for every admitted write.
-    let writes = &ctx
-        .session
-        .services
-        .unified_exec_manager
-        .startup_publications;
-    let write = writes.token();
-    if writes.is_closed() {
-        return result;
-    }
     let emitter = ToolEmitter::unified_exec(
         &req.command,
         req.cwd.clone(),
@@ -57,35 +46,24 @@ pub(super) async fn with_launch_failure_events(
         /*process_id*/ None,
         plugin_attribution,
     );
-    let session = Arc::clone(&ctx.session);
-    let step_context = Arc::clone(&ctx.step_context);
-    let call_id = ctx.call_id.clone();
-    let message = message.clone();
-    // The failure write is registered, so the proposal can release its shutdown token.
-    let (proposal_started_at_ms, _) = command_approval.handoff().unzip();
-    // Dropping the join handle on cancellation leaves both lifecycle events running.
-    let publish = async move {
-        let model_context = step_context.model_context();
-        let mut event_ctx = ToolEventCtx::new(
-            session.as_ref(),
-            step_context.turn.as_ref(),
-            &step_context.settings.model_info,
-            &call_id,
-            /*turn_diff_tracker*/ None,
-        );
-        event_ctx.proposal_started_at_ms = proposal_started_at_ms;
-        event_ctx.model_context = Some(&model_context);
-        emitter.emit(event_ctx, ToolEventStage::Begin).await;
-        emitter
-            .emit(
-                event_ctx,
-                ToolEventStage::Failure(ToolEventFailure::Message(message)),
-            )
-            .await;
-        drop(write);
-    };
-    if let Err(err) = tokio::spawn(publish.in_current_span()).await {
-        tracing::warn!(%err, "failed to publish unified exec launch failure");
-    }
+    // Process custody owns this launch through both publications, even if the caller leaves.
+    let (proposal_started_at_ms, _publication) = command_approval.handoff().unzip();
+    let model_context = ctx.step_context.model_context();
+    let mut event_ctx = ToolEventCtx::new(
+        ctx.session.as_ref(),
+        ctx.step_context.turn.as_ref(),
+        &ctx.step_context.settings.model_info,
+        &ctx.call_id,
+        /*turn_diff_tracker*/ None,
+    );
+    event_ctx.proposal_started_at_ms = proposal_started_at_ms;
+    event_ctx.model_context = Some(&model_context);
+    emitter.emit(event_ctx, ToolEventStage::Begin).await;
+    emitter
+        .emit(
+            event_ctx,
+            ToolEventStage::Failure(ToolEventFailure::Message(message.clone())),
+        )
+        .await;
     result
 }

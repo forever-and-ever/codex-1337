@@ -264,11 +264,13 @@ impl App {
         use crate::ui_latency::enter;
         let startup_stage = enter(Stage::Startup);
         use crate::resume_permissions::InitialResumePreset;
-        let (initial_resume_config, browser_resume_preset) = match initial_resume_preset {
-            Some(InitialResumePreset::Direct(config)) => (Some(config), None),
-            Some(InitialResumePreset::Browser(preset)) => (None, Some(preset)),
-            None => (None, None),
-        };
+        let (initial_resume_config, initial_launch_config, browser_resume_preset) =
+            match initial_resume_preset {
+                Some(InitialResumePreset::Direct(config)) => (Some(config), None, None),
+                Some(InitialResumePreset::Launch(config)) => (None, Some(config), None),
+                Some(InitialResumePreset::Browser(preset)) => (None, None, Some(preset)),
+                None => (None, None, None),
+            };
         let confirm_resume_preset = initial_resume_config.is_some();
 
         async fn shutdown_startup_sessions(sessions: impl IntoIterator<Item = AppServerSession>) {
@@ -316,7 +318,7 @@ impl App {
             startup_try!(target.ensure_backend(app_server.backend_id()));
         }
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
-        let app_event_tx = AppEventSender::new(app_event_tx);
+        let app_event_tx = AppEventSender::for_app(app_event_tx);
         if let Some(message) = project_config_warning(&config) {
             app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::StartupWarningsCell::new(vec![message]),
@@ -546,6 +548,7 @@ impl App {
         );
         let enhanced_keys_supported = tui.enhanced_keys_supported();
         let draft_session = matches!(&session_selection, SessionSelection::StartFresh)
+            && initial_launch_config.is_none()
             && initial_prompt.is_none()
             && initial_images.is_empty()
             && harness_overrides.model.is_none()
@@ -598,11 +601,19 @@ impl App {
             | SessionSelection::Exit
             | SessionSelection::AgentsOverview => {
                 if pending_startup_thread_start {
+                    let mut startup_choices = launch_choices.clone();
+                    let startup_config = initial_launch_config.map_or_else(
+                        || config.clone(),
+                        |preset| {
+                            startup_choices.set_initial_permission_preset(&preset);
+                            crate::resume_permissions::scope_permissions(&config, *preset)
+                        },
+                    );
                     spawn_startup_thread_start(
                         &app_server,
                         local_settings.clone(),
-                        config.clone(),
-                        launch_choices.clone(),
+                        startup_config,
+                        startup_choices,
                         app_event_tx.clone(),
                         app_server.explicit_model_provider(&config),
                     );
@@ -829,8 +840,8 @@ impl App {
                 (ChatWidget::new_with_app_event(init), resumed)
             }
             SessionSelection::Fork(target_session) => {
-                let explicit_permission_override =
-                    config_persistence::has_explicit_resume_permission_override(
+                let explicit_permission_override = initial_launch_config.is_some()
+                    || config_persistence::has_explicit_resume_permission_override(
                         &config,
                         &harness_overrides,
                     );
@@ -856,12 +867,15 @@ impl App {
                     /*inc*/ 1,
                     &[("source", "cli_subcommand")],
                 );
+                let scoped = initial_launch_config
+                    .map(|preset| crate::resume_permissions::scope_permissions(&config, *preset));
+                let fork_config = scoped.as_ref().unwrap_or(&config);
                 let forked = match startup_draft
                     .run_until(
                         tui,
                         app_server.fork_thread_with_permission_mode(
                             &local_settings,
-                            config.clone(),
+                            fork_config.clone(),
                             target_session.thread_id,
                             permission_mode,
                         ),
@@ -877,7 +891,7 @@ impl App {
                 let forked = complete_session_start(
                     &mut app_server,
                     SessionStartConfig {
-                        config: &config,
+                        config: fork_config,
                         local_settings: &local_settings,
                     },
                     &target_session,
@@ -1037,6 +1051,7 @@ See the Codex keymap documentation for supported actions and examples."
             session_telemetry: session_telemetry.clone(),
             terminal_size_tags: tui.terminal_size_tags.clone(),
             app_event_tx,
+            backend_event_generations: HashMap::new(),
             chat_widget,
             workspace_command_runner: Some(workspace_command_runner),
             config,

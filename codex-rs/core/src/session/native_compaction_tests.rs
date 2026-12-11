@@ -109,16 +109,15 @@ async fn native_checkpoint_swap_retains_concurrent_tail_and_rejects_stale_prefix
     let replacement = std::iter::once(ResponseItemEnvelope::new(checkpoint.clone()))
         .chain(initial_context)
         .collect::<Vec<_>>();
-    session
-        .replace_compacted_history(
-            replacement.clone(),
-            context.to_turn_context_item(),
-            baseline,
-            /*rejected_audio_file_ids*/ BTreeSet::default(),
-            metadata(),
-        )
-        .await
-        .unwrap();
+    Box::pin(session.replace_compacted_history(
+        replacement.clone(),
+        context.to_turn_context_item(),
+        baseline,
+        /*rejected_audio_file_ids*/ BTreeSet::default(),
+        metadata(),
+    ))
+    .await
+    .unwrap();
     let installed = session.clone_history().await;
     // Refreshed context receives fresh IDs; the concurrent tail keeps its exact identities.
     assert_eq!(
@@ -153,16 +152,15 @@ async fn native_checkpoint_swap_retains_concurrent_tail_and_rejects_stale_prefix
     // Reusing the old captured prefix after a successful swap must not install
     // another checkpoint, advance the window, or discard its concurrent tail.
     assert!(
-        session
-            .replace_compacted_history(
-                vec![ResponseItemEnvelope::new(checkpoint)],
-                context.to_turn_context_item(),
-                world_state.render_full().0,
-                /*rejected_audio_file_ids*/ BTreeSet::default(),
-                metadata()
-            )
-            .await
-            .is_err()
+        Box::pin(session.replace_compacted_history(
+            vec![ResponseItemEnvelope::new(checkpoint)],
+            context.to_turn_context_item(),
+            world_state.render_full().0,
+            /*rejected_audio_file_ids*/ BTreeSet::default(),
+            metadata(),
+        ))
+        .await
+        .is_err()
     );
     assert_eq!(
         session.clone_history().await.annotated_items(),

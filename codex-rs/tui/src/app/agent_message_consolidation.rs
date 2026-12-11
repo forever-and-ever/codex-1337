@@ -96,8 +96,7 @@ impl App {
             && retained.iter().any(|cell| {
                 !cell
                     .display_hyperlink_lines_for_mode(
-                        self.chat_widget
-                            .history_wrap_width(tui.terminal.last_known_screen_size.width),
+                        self.native_history_wrap_width(tui.terminal.last_known_screen_size.width),
                         self.chat_widget.history_render_mode(),
                     )
                     .is_empty()

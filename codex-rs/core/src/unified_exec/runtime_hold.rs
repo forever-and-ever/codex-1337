@@ -424,6 +424,10 @@ impl ProcessLifetimes {
         });
     }
 
+    pub(super) fn is_closing(&self) -> bool {
+        self.closing.is_cancelled()
+    }
+
     pub(super) fn close(&self) {
         let _registration = self
             .processes
@@ -446,7 +450,7 @@ impl ProcessLifetimes {
     /// Snapshot admitted launches under registration exclusion. A launch whose
     /// backend is not published yet observes its stop request in register; launches
     /// admitted after this snapshot remain executable. Only close seals admission.
-    pub(super) async fn terminate_current(&self) {
+    pub(super) async fn terminate_current(&self, graceful: bool) {
         let processes = {
             let entries = self
                 .processes
@@ -456,22 +460,30 @@ impl ProcessLifetimes {
                 .launches
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for launch in launches
-                .values()
-                .chain(entries.values().map(|entry| &entry.launch))
-            {
-                launch.stop.cancel();
+            for launch in launches.values() {
+                // Published processes have their own termination owner; cancelling
+                // their launch first would bypass that owner's graceful stop.
+                if !graceful
+                    || !entries
+                        .values()
+                        .any(|entry| Arc::ptr_eq(&entry.launch, launch))
+                {
+                    launch.stop.cancel();
+                }
             }
             entries
                 .values()
                 .map(|entry| Arc::clone(&entry.process))
                 .collect::<Vec<_>>()
         };
-        for process in processes {
-            if let Err(error) = process.terminate_confirmed().await {
+        futures::future::join_all(processes.into_iter().map(|process| async move {
+            if graceful {
+                process.terminate_gracefully().await;
+            } else if let Err(error) = process.terminate_confirmed().await {
                 tracing::error!(%error, "background process termination failed; retaining custody");
             }
-        }
+        }))
+        .await;
     }
 
     pub(super) async fn drain(&self) {
@@ -490,7 +502,7 @@ impl super::UnifiedExecProcessManager {
 
     pub(crate) async fn shutdown_processes(&self) {
         self.begin_shutdown_processes();
-        self.terminate_all_processes().await;
+        self.terminate_all_processes(/*graceful*/ false).await;
         self.lifetimes.drain().await;
     }
 }

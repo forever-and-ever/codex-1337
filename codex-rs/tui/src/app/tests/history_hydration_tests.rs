@@ -59,6 +59,7 @@ async fn history_fixture(
         let mut events = vec![EventMsg::TurnStarted(TurnStartedEvent {
             turn_attribution: None,
             turn_id: turn_id.clone(),
+            client_turn_id: None,
             root_turn_id: None,
             trace_id: None,
             started_at: None,
@@ -86,6 +87,7 @@ async fn history_fixture(
             }));
         }
         events.push(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             root_turn_id: None,
             turn_id,
             last_agent_message: None,
@@ -228,6 +230,10 @@ async fn history_hydration_metadata_tracks_missing_turns_and_stale_completions_k
     assert_ne!(old_cursor, cursor);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     // The response is stale even when its thread is no longer displayed. Ignore its error first.
+    app.ensure_thread_channel(target.thread_id);
+    let owner = app
+        .history_page_owner(&server, target.thread_id)
+        .expect("history attachment");
     app.transcript_view.history = TranscriptHistoryState::LoadingOlder;
     for result in [
         Err("obsolete transport failure".to_string()),
@@ -243,6 +249,7 @@ async fn history_hydration_metadata_tracks_missing_turns_and_stale_completions_k
             AppEvent::OlderThreadHistoryLoaded {
                 thread_id: target.thread_id,
                 cursor: old_cursor.clone(),
+                owner: owner.clone(),
                 result,
             },
         ))
@@ -466,6 +473,7 @@ async fn complete_transcript_includes_error_from_an_older_zero_item_turn() -> Re
     use crate::thread_transcript::load_session_transcript;
     use codex_app_server_protocol::ThreadItemsListCursor::Opaque;
     use codex_app_server_protocol::ThreadStatus::Idle;
+    use codex_app_server_protocol::ThreadTurnsListTurn;
     use serde_json::json;
 
     let id = ThreadId::new();
@@ -476,7 +484,7 @@ async fn complete_transcript_includes_error_from_an_older_zero_item_turn() -> Re
         "id": "recent", "status": "failed", "itemsView": "notLoaded", "items": [],
         "error": {"message": "recent failure"}
     });
-    let middle = test_turn("middle", TurnStatus::Completed, vec![]);
+    let middle = ThreadTurnsListTurn::from(test_turn("middle", TurnStatus::Completed, vec![]));
     let prior = json!({"type": "agentMessage", "id": "prior", "text": "older answer"});
     let answer = json!({"type": "agentMessage", "id": "item", "text": "exported answer"});
     let failed = json!({

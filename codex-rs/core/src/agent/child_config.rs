@@ -24,6 +24,7 @@ use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
+use codex_protocol::openai_models::ensure_reasoning_effort_supported;
 use codex_protocol::protocol::MultiAgentVersion;
 
 pub(crate) fn model_supports_multi_agent_backend(
@@ -328,6 +329,9 @@ fn apply_spawn_agent_runtime_overrides(
         .set(turn.approval_policy())
         .map_err(|err| format!("approval_policy is invalid: {err}"))?;
     config.approvals_reviewer = turn.config.approvals_reviewer;
+    config
+        .spawn_environment_ids
+        .clone_from(&turn.config.spawn_environment_ids);
     #[allow(deprecated)]
     let turn_cwd = turn.cwd.clone();
     config.cwd = turn_cwd;
@@ -476,10 +480,21 @@ async fn apply_spawn_agent_role(
         return Ok(());
     }
 
-    validate_spawn_agent_reasoning_effort(
-        &model,
-        &model_info.supported_reasoning_levels,
-        &reasoning_effort,
+    ensure_spawn_agent_effort_supported(&model, &model_info, &reasoning_effort)
+}
+
+fn ensure_spawn_agent_effort_supported(
+    model: &str,
+    model_info: &ModelInfo,
+    requested: &ReasoningEffort,
+) -> Result<(), String> {
+    ensure_reasoning_effort_supported(
+        model,
+        model_info
+            .supported_reasoning_levels
+            .iter()
+            .map(|preset| &preset.effort),
+        requested,
     )
 }
 
@@ -547,21 +562,13 @@ fn validate_spawn_agent_reasoning_effort(
     supported_reasoning_levels: &[ReasoningEffortPreset],
     requested_reasoning_effort: &ReasoningEffort,
 ) -> Result<(), String> {
-    if supported_reasoning_levels
-        .iter()
-        .any(|preset| &preset.effort == requested_reasoning_effort)
-    {
-        return Ok(());
-    }
-
-    let supported = supported_reasoning_levels
-        .iter()
-        .map(|preset| preset.effort.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(format!(
-        "Reasoning effort `{requested_reasoning_effort}` is not supported for model `{model}`. Supported reasoning efforts: {supported}"
-    ))
+    ensure_reasoning_effort_supported(
+        model,
+        supported_reasoning_levels
+            .iter()
+            .map(|preset| &preset.effort),
+        requested_reasoning_effort,
+    )
 }
 
 /// Applies the same provider boundary to standalone children and internal reviewers.

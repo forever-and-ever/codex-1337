@@ -799,8 +799,13 @@ pub(super) async fn drive(
             Some(event) = app.saved_openings.next_event(app_event_rx) => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::AppEvent);
+                let focused_event = match &event {
+                    AppEvent::ThreadViewEvent { view_id, event }
+                        if app.chat_widget.view_id() == view_id => event.as_ref(),
+                    _ => &event,
+                };
                 let is_initial_session_header = matches!(
-                    &event,
+                    focused_event,
                     AppEvent::InsertHistoryCell(cell)
                         if cell.as_any().is::<history_cell::SessionInfoCell>()
                 );

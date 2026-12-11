@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_catalog_approval_instructions_tests.rs
+assertion_line: 142
 expression: "context_snapshot::format_request_history_snapshot(\"Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.
@@ -16,17 +17,18 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b2efba0f7ce64cad):
-        - namespace/functions; hash=76cbee24771a846d
+00:additional_tools/developer (3; hash=c550f63f2e8bd4bc):
+        - namespace/functions; hash=bad8ab675355adc9
           - custom/python
           - custom/bash
           - function/exec_command
           - function/write_stdin
           - function/update_work_status
           - function/request_user_input
-          - function/request_permissions
           - function/view_image
           - function/fence
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=1f93191a9a14c2d4
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=039136430e14a9ff
           - function/close_agent
           - function/resume_agent
@@ -68,17 +70,18 @@ Settings:
 Settings: relative to window 1
   model: "catalog-approval-headings-b"
 -- request 2 (turn) --
-00:additional_tools/developer (2; hash=b2efba0f7ce64cad):
-        - namespace/functions; hash=76cbee24771a846d
+00:additional_tools/developer (3; hash=c550f63f2e8bd4bc):
+        - namespace/functions; hash=bad8ab675355adc9
           - custom/python
           - custom/bash
           - function/exec_command
           - function/write_stdin
           - function/update_work_status
           - function/request_user_input
-          - function/request_permissions
           - function/view_image
           - function/fence
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=1f93191a9a14c2d4
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=039136430e14a9ff
           - function/close_agent
           - function/resume_agent

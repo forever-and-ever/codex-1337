@@ -61,6 +61,8 @@ pub struct ElicitationReviewRequest {
     pub server_name: String,
     pub request_id: RequestId,
     pub elicitation: Elicitation,
+    /// W3C parent carried by the callback, kept separate from the approval payload.
+    pub traceparent: Option<String>,
 }
 
 pub trait ElicitationReviewer: Send + Sync {
@@ -440,13 +442,14 @@ impl ElicitationRequestManager {
             .is_some_and(Value::is_object);
         let router = self.router.clone();
         let authority = self.authority.clone();
-        Box::new(move |id, elicitation| {
+        Box::new(move |id, mut elicitation| {
             let router = router.clone();
             let tx_event = tx_event.clone();
             let server_name = server_name.clone();
             let server_key = server_key.clone();
             let authority = authority.clone();
             async move {
+                let traceparent = elicitation.take_traceparent();
                 let authority = authority
                     .lock()
                     .ok()
@@ -516,6 +519,7 @@ impl ElicitationRequestManager {
                         server_name: server_name.clone(),
                         request_id: id.clone(),
                         elicitation: elicitation.clone(),
+                        traceparent,
                     },
                 )
                 .await;

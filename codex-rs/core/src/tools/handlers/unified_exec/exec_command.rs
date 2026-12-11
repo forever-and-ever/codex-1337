@@ -8,6 +8,7 @@ use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
+use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::ToolEnvironmentArgs;
@@ -29,15 +30,19 @@ use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::output::CapturedStream;
+use codex_code_mode::CodeModeToolResult;
 use codex_features::Feature;
 use codex_otel::SessionTelemetry;
 use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
+use codex_protocol::models::ResponseInputItem;
+use codex_tools::HookToolOutput;
 use codex_tools::JsonSchema;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_utils_output_truncation::approx_token_count;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::truncate_middle_chars;
+use serde_json::Value;
 
 use super::super::shell_spec::create_exec_command_tool;
 use super::ExecCommandArgs;
@@ -55,7 +60,7 @@ const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
 pub(crate) struct ExecCommandHandlerOptions {
     pub(crate) allow_tty: bool,
     pub(crate) exec_permission_approvals_enabled: bool,
-    pub(crate) include_environment_id: bool,
+    pub(crate) environment_id_description: Option<&'static str>,
     pub(crate) include_windows_shell_guidance: bool,
     pub(crate) has_powershell: bool,
 }
@@ -63,6 +68,53 @@ pub(crate) struct ExecCommandHandlerOptions {
 pub struct ExecCommandHandler {
     options: ExecCommandHandlerOptions,
     lifetime: ExecCommandLifetime,
+}
+
+struct InterceptedApplyPatchOutput {
+    output: ExecCommandToolOutput,
+    hook_use_id: String,
+    tool_input: Value,
+}
+
+impl ToolOutput for InterceptedApplyPatchOutput {
+    fn log_output(&self) -> String {
+        self.output.log_output()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        self.output.success_for_logging()
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        self.output.to_response_item(call_id, payload)
+    }
+
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
+        self.output.code_mode_result(payload)
+    }
+
+    fn committed_tool_name(&self) -> Option<ToolName> {
+        Some(ToolName::plain("apply_patch"))
+    }
+}
+
+impl HookToolOutput for InterceptedApplyPatchOutput {
+    fn post_tool_use_payload(
+        &self,
+        _tool_name: &ToolName,
+        tool_use_id: &str,
+        _tool_input: Value,
+    ) -> Option<PostToolUsePayload> {
+        let mut hook = PostToolUsePayload::new(
+            &ToolName::plain("apply_patch"),
+            &self.hook_use_id,
+            self.tool_input.clone(),
+            Value::String(self.output.raw_output.text.clone()),
+        );
+        hook.tool_cwd.clone_from(&self.output.tool_cwd);
+        hook.parent_tool_use_id = Some(tool_use_id.to_owned());
+        Some(hook)
+    }
 }
 
 impl Default for ExecCommandHandler {
@@ -190,12 +242,17 @@ impl ExecCommandHandler {
         };
         let prepared = parsed.prepare(self.lifetime, prepared, initial_wait)?;
         let max_output_tokens = prepared.max_output_tokens;
+        let aborted = || {
+            boxed_tool_output(AbortedToolOutput::exec_command(
+                started.elapsed().as_secs_f32().max(0.1),
+            ))
+        };
         let fs = prepared.turn_environment.environment().get_filesystem();
+
         let intercepted_patch = if prepared.execution.shell().is_some() {
             intercept_apply_patch(
                 &prepared.command,
                 &prepared.cwd,
-                fs.as_ref(),
                 &prepared.turn_environment,
                 context.session.clone(),
                 Arc::clone(&context.step_context),
@@ -204,26 +261,37 @@ impl ExecCommandHandler {
                 &context.call_id,
                 "exec_command",
             )
-            .await?
+            .await
         } else {
-            None
+            Ok(None)
+        };
+        let intercepted_patch = match intercepted_patch {
+            Err(FunctionCallError::Blocked(_)) if context.cancellation_token.is_cancelled() => {
+                return Ok(aborted());
+            }
+            result => result?,
         };
         if let Some(output) = intercepted_patch {
-            return Ok(boxed_tool_output(ExecCommandToolOutput {
-                event_call_id: String::new(),
-                chunk_id: String::new(),
-                wall_time: std::time::Duration::ZERO,
-                raw_output: CapturedStream {
-                    text: output.into_text(),
-                    omitted_bytes: 0,
+            return Ok(boxed_tool_output(InterceptedApplyPatchOutput {
+                tool_input: serde_json::json!({ "command": output.patch }),
+                hook_use_id: output.hook_use_id,
+                output: ExecCommandToolOutput {
+                    event_call_id: String::new(),
+                    chunk_id: String::new(),
+                    wall_time: std::time::Duration::ZERO,
+                    raw_output: CapturedStream {
+                        text: output.content,
+                        omitted_bytes: 0,
+                    },
+                    truncation_policy: step_context.settings.model_info.truncation_policy.into(),
+                    max_output_tokens,
+                    process_id: None,
+                    exit_code: None,
+                    original_token_count: None,
+                    hook_context: None,
+                    tool_cwd: (!prepared.turn_environment.environment().is_remote())
+                        .then_some(output.cwd),
                 },
-                truncation_policy: step_context.settings.model_info.truncation_policy.into(),
-                max_output_tokens,
-                process_id: None,
-                exit_code: None,
-                original_token_count: None,
-                hook_context: None,
-                tool_cwd: None,
             }));
         }
 
@@ -238,11 +306,6 @@ impl ExecCommandHandler {
         )
         .await;
         // Preparation can be cancelled. Reserve a process only once it is done.
-        let aborted = || {
-            boxed_tool_output(AbortedToolOutput::exec_command(
-                started.elapsed().as_secs_f32().max(0.1),
-            ))
-        };
         if prepared.completion_timeout.is_none() && context.cancellation_token.is_cancelled() {
             return Ok(aborted());
         }
@@ -251,9 +314,13 @@ impl ExecCommandHandler {
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
         let request = ExecCommandRequest {
+            network: context
+                .step_context
+                .turn
+                .network_for(prepared.turn_environment.permission_profile())
+                .cloned(),
             prepared,
             process_id,
-            network: context.step_context.turn.network.clone(),
         };
         let result = match request.prepared.completion_timeout {
             Some(timeout) => {

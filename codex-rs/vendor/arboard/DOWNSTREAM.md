@@ -1,10 +1,10 @@
 # X11 clipboard handoff compatibility
 
-This is arboard 3.6.1, copied from the crates.io archive:
+This is arboard 3.7.0, copied from the crates.io archive:
 
 - Source: https://github.com/1Password/arboard
-- Upstream commit: `a3750c79a5d63f3987317e03c412b7d9dffdc2af`
-- Archive SHA-256: `0348a1c054491f4bfe6ab86a7b6ab1e44e45d899005de92f58b3df180b36ddaf`
+- Upstream commit: `5f5c8637911ba219edee619105a19b4f74e66a9f`
+- Archive SHA-256: `aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917`
 - License: MIT OR Apache-2.0; both license files are retained.
 
 The workspace patches crates.io arboard to this path and excludes it from
@@ -15,7 +15,7 @@ implementations and features are retained. Cargo's local cache marker is omitted
 
 `src/platform/linux/x11.rs` supports ICCCM `MULTIPLE` selection conversion,
 which the installed Xfce clipboard manager uses during `SAVE_TARGETS` handoff.
-Upstream arboard 3.6.1 does not support it, so even normal text/HTML copies
+Upstream arboard 3.7.0 does not support it, so even normal text/HTML copies
 otherwise disappear on orderly application exit with this manager.
 
 Pair lists must have type `ATOM_PAIR`, format 32, an even atom count and at most

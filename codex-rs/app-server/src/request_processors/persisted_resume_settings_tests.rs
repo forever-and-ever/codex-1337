@@ -35,6 +35,7 @@ fn settings_item(
             thread_settings: ThreadSettingsSnapshot {
                 openrouter_transport: Default::default(),
                 account_id: None,
+                spawn_environment_ids: None,
                 disabled_plugin_ids: Vec::new(),
                 guardian_retention: None,
                 model: "gpt-5".to_string(),

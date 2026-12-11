@@ -1545,6 +1545,11 @@ async fn lineage_reads_page_across_parent_and_child_segments() {
     );
     assert!(second_backward_updated_page.next_cursor.is_none());
 
+    // An older writer omitted the item type when it saved this inherited answer.
+    sqlx::query("UPDATE thread_items SET item_type = '' WHERE item_id = 'root-agent'")
+        .execute(db)
+        .await
+        .expect("set legacy item type");
     let first_occurrences = store
         .search_thread_occurrences(SearchThreadOccurrencesParams {
             thread_id: child_id,
@@ -2096,6 +2101,7 @@ fn append_dialogue(
     let started = EventMsg::TurnStarted(TurnStartedEvent {
         turn_attribution: None,
         turn_id: turn_id.clone(),
+        client_turn_id: None,
         root_turn_id: None,
         trace_id: None,
         started_at: None,
@@ -2116,6 +2122,7 @@ fn append_dialogue(
     let complete = EventMsg::TurnComplete(TurnCompleteEvent {
         root_turn_id: None,
         turn_id: turn_id.clone(),
+        client_turn_id: None,
         last_agent_message: None,
         error: None,
         started_at: None,

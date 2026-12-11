@@ -1,6 +1,7 @@
 use codex_protocol::config_types::ModeKind;
 
 pub const REQUEST_USER_INPUT_TOOL_NAME: &str = "request_user_input";
+pub(crate) const SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME: &str = "send_message_to_user_async";
 
 pub fn request_user_input_unavailable_message(
     mode: ModeKind,

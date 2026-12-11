@@ -1,4 +1,3 @@
-use super::augment_tool_spec_for_code_mode;
 use super::code_mode_name_for_tool_name;
 use super::tool_spec_to_code_mode_tool_definition;
 use crate::AdditionalProperties;
@@ -13,6 +12,10 @@ use crate::ToolSpec;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::collections::BTreeMap;
+
+fn augment_tool_spec_for_code_mode(spec: ToolSpec) -> ToolSpec {
+    super::augment_tool_spec_for_code_mode(spec, Default::default())
+}
 
 #[test]
 fn code_mode_materializes_mcp_output_schemas() {
@@ -34,9 +37,54 @@ fn code_mode_materializes_mcp_output_schemas() {
         ..parsed.clone()
     };
     assert_eq!(
-        super::collect_code_mode_tool_definitions([&ToolSpec::Function(parsed)],),
-        super::collect_code_mode_tool_definitions([&ToolSpec::Function(eager)],),
+        super::collect_code_mode_tool_definitions(
+            [&ToolSpec::Function(parsed)],
+            Default::default(),
+        ),
+        super::collect_code_mode_tool_definitions([&ToolSpec::Function(eager)], Default::default(),),
     );
+}
+
+#[test]
+fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
+    use codex_code_mode::SchemaComposition;
+
+    let source = json!({
+        "type": "object",
+        "properties": {"a/~": {"allOf": [{"properties": {}}, {"type": "object", "properties": {}}]}}
+    });
+    let options = super::CodeModeSchemaOptions {
+        composition: SchemaComposition::IntersectSiblings,
+    };
+    let parse =
+        |budget| crate::json_schema::parse_external_tool_input_schema(&source, budget).unwrap();
+    let schema = parse(/*budget*/ None);
+    assert_eq!(options.input_schema(&schema), Some(source.clone()));
+
+    let dynamic =
+        crate::parse_dynamic_tool(&codex_protocol::dynamic_tools::DynamicToolFunctionSpec {
+            name: "sample".into(),
+            description: "Read sample data.".into(),
+            input_schema: source.clone(),
+            output_schema: None,
+            defer_loading: true,
+        })
+        .unwrap();
+    assert_eq!(
+        options.input_schema(&dynamic.input_schema),
+        Some(source.clone())
+    );
+
+    // Responses and flag-off Code Mode still get the normalized schema.
+    let responses = serde_json::to_value(crate::parse_tool_input_schema(&source).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(&schema).unwrap(), responses);
+    assert_eq!(
+        super::CodeModeSchemaOptions::default().input_schema(&schema),
+        Some(responses)
+    );
+
+    let compacted = parse(Some(1));
+    assert!(compacted.inferred_type_paths.is_empty());
 }
 
 #[test]
@@ -214,7 +262,7 @@ Apply a patch"#
             output_schema: None,
         })
     );
-    let definitions = super::collect_code_mode_tool_definitions([&spec]);
+    let definitions = super::collect_code_mode_tool_definitions([&spec], Default::default());
     let [definition] = definitions.as_slice() else {
         panic!("expected the namespaced custom tool");
     };

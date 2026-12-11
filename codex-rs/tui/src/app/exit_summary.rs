@@ -1,5 +1,5 @@
 //! Exit output distinguishes a disconnected client from a stopped embedded server.
-//! Persisted sessions offer a direct UUID command and an optional named picker hint.
+//! After embedded shutdown, a parent-owned sub-agent can only be reopened through its root.
 
 use super::*;
 use crate::RemoteAppServerEndpoint;
@@ -18,18 +18,39 @@ pub struct ResumableThread {
 pub struct DisconnectInfo {
     /// CLI arguments identifying the server, without credential values.
     pub command: Vec<String>,
-    pub stop_hint: String,
+    /// Present only when a turn may still be running after disconnect.
+    pub stop_hint: Option<String>,
 }
 
 impl App {
     pub(super) fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
-        let thread_id = match exit_reason {
-            ExitReason::UserRequested | ExitReason::TurnInterrupted | ExitReason::Fatal(_) => {
-                self.chat_widget.thread_id().or(self.primary_thread_id)
-            }
-        };
+        let displayed_thread_id = self.chat_widget.thread_id();
+        let thread_id = displayed_thread_id.or(self.primary_thread_id);
         let resume_hint = if self.app_server_target.uses_remote_workspace() {
             None
+        } else if matches!(self.app_server_target, AppServerTarget::Embedded)
+            && thread_id.is_some_and(|id| self.agent_navigation.is_parent_owned(id))
+        {
+            // The root can have been renamed since startup; prefer its current event store.
+            let store = self
+                .primary_thread_id
+                .and_then(|id| self.thread_event_channels.get(&id))
+                .and_then(|channel| channel.store.try_lock().ok());
+            store
+                .as_ref()
+                .and_then(|store| store.session.as_ref())
+                .or(self.primary_session_configured.as_ref())
+                .filter(|session| {
+                    Some(session.thread_id) == self.primary_thread_id
+                        && !self.agent_navigation.is_parent_owned(session.thread_id)
+                })
+                .and_then(|root| {
+                    resumable_thread(
+                        Some(root.thread_id),
+                        root.thread_name.clone(),
+                        root.rollout_path.as_deref(),
+                    )
+                })
         } else {
             resumable_thread(
                 thread_id,
@@ -44,7 +65,7 @@ impl App {
                 || resume_hint.is_some()
                 || self.chat_widget.is_user_turn_pending_or_running()
         });
-        let disconnect_info = thread_id.and_then(|_| {
+        let disconnect_info = thread_id.and_then(|thread_id| {
             let command = match &self.app_server_target {
                 AppServerTarget::Embedded => return None,
                 AppServerTarget::LocalDaemon { .. } => vec!["codex".to_string()],
@@ -70,14 +91,32 @@ impl App {
                     vec!["codex".to_string(), "--remote".to_string(), address]
                 }
             };
-            let stop_hint = self
-                .keymap
-                .agents
-                .primary_hint("stop", &self.keymap.agents.stop)
-                .map_or_else(
-                    || "use the configured stop shortcut".to_string(),
-                    |key| format!("press {}", key.display_label()),
-                );
+            let turn_may_be_running = match exit_reason {
+                // Only a live view of this thread can confirm that it is idle.
+                ExitReason::UserRequested => {
+                    displayed_thread_id.is_none()
+                        || self.is_offline()
+                        || self.chat_widget.read_only_history
+                        || self.chat_widget.is_user_turn_pending_or_running()
+                        // A server-initiated turn can be queued before the widget sees it.
+                        || self.thread_event_channels.get(&thread_id).is_some_and(|channel| {
+                            channel.store.try_lock().map_or(/*default*/ true, |store| {
+                                store.active_turn_id().is_some()
+                            })
+                        })
+                }
+                ExitReason::Fatal(_) => true,
+                ExitReason::TurnInterrupted => false,
+            };
+            let stop_hint = turn_may_be_running.then(|| {
+                self.keymap
+                    .agents
+                    .primary_hint("stop", &self.keymap.agents.stop)
+                    .map_or_else(
+                        || "use the configured stop shortcut".to_string(),
+                        |key| format!("press {}", key.display_label()),
+                    )
+            });
             Some(DisconnectInfo { command, stop_hint })
         });
         AppExitInfo {
@@ -115,8 +154,10 @@ impl AppExitInfo {
         if let Some(disconnect) = self.disconnect_info
             && let Some(thread_id) = self.thread_id
         {
-            let turn_interrupted = matches!(self.exit_reason, ExitReason::TurnInterrupted);
             let message = match self.exit_reason {
+                ExitReason::UserRequested if disconnect.stop_hint.is_none() => {
+                    "Disconnected. No turn is running."
+                }
                 ExitReason::UserRequested => {
                     "Disconnected from this task. Any running work continues."
                 }
@@ -133,18 +174,17 @@ impl AppExitInfo {
                 "  {}",
                 color_command(escape_command(&resume_command)),
             ));
-            if !turn_interrupted {
+            if let Some(stop_hint) = &disconnect.stop_hint {
                 let mut agents_command = disconnect.command;
                 agents_command.push("agents".to_string());
                 lines.push(format!(
-                    "Stop the current turn: run {}, select this task, and {}.",
+                    "Stop the current turn: run {}, select this task, and {stop_hint}.",
                     color_command(escape_command(&agents_command)),
-                    disconnect.stop_hint,
                 ));
             }
             if !self.token_usage.is_zero() {
                 let usage = self.token_usage.to_string();
-                lines.push(if turn_interrupted {
+                lines.push(if disconnect.stop_hint.is_none() {
                     usage
                 } else {
                     usage.replacen("Token usage:", "Token usage so far:", /*count*/ 1)
@@ -153,9 +193,6 @@ impl AppExitInfo {
             return lines;
         }
 
-        match self.exit_reason {
-            _ => {}
-        }
         if !self.token_usage.is_zero() {
             lines.push(self.token_usage.to_string());
         }
@@ -168,7 +205,7 @@ impl AppExitInfo {
             if let Some(thread_name) = thread.thread_name.filter(|name| !name.is_empty()) {
                 lines.push(format!(
                     "Or run {} and select {}.",
-                    color_command("codex resume".to_string()),
+                    color_command("codex resume --all".to_string()),
                     color_command(thread_name),
                 ));
             }

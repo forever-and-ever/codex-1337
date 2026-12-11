@@ -2,6 +2,7 @@
 
 mod agent_message_board_notification;
 mod apps_instructions;
+mod audio_transcript_provider;
 mod available_plugins_instructions;
 mod base_instructions;
 mod compaction_continuation;
@@ -59,6 +60,9 @@ pub(crate) mod world_state;
 pub(crate) use agent_message_board_notification::AgentMessageBoardNotification;
 pub(crate) use apps_instructions::AppsInstructions;
 pub(crate) use apps_instructions::CatalogAppsInstructions;
+pub use audio_transcript_provider::AudioTranscriber;
+pub use audio_transcript_provider::AudioTranscriptContext;
+pub use audio_transcript_provider::AudioTranscriptProvider;
 pub(crate) use available_plugins_instructions::AvailablePluginsInstructions;
 pub(crate) use base_instructions::BaseInstructionsFragment;
 pub use codex_context_fragments::AnsweredQuestion;

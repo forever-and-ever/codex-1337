@@ -39,6 +39,15 @@ impl ChatWidget {
         }
     }
 
+    /// Shutdown can arrive without a final turn event. Keep the last visible
+    /// transcript while stopping the running indicator and sleep inhibition.
+    pub(crate) fn finish_closed_turn(&mut self) {
+        self.turn_lifecycle.finish();
+        self.turn_lifecycle.admitted_turn_id = None;
+        self.update_task_running_state();
+        self.request_redraw();
+    }
+
     /// Synchronize the bottom-pane "task running" indicator with the current lifecycles.
     ///
     /// The bottom pane only has one running flag, but this module treats it as a derived state of
@@ -210,10 +219,7 @@ impl ChatWidget {
         self.rest_after_turn(crate::bottom_pane::Rest::Finished);
         self.clear_safety_buffering();
         self.update_task_running_state();
-        self.running_commands.clear();
-        self.suppressed_exec_calls.clear();
-        self.last_unified_wait = None;
-        self.unified_exec_wait_streak = None;
+        self.clear_turn_command_state();
         self.request_redraw();
 
         let had_pending_steer = self.input_queue.pending_steer.is_some();
@@ -229,18 +235,8 @@ impl ChatWidget {
         }
         if !from_replay {
             // Emit a notification only when the live agent is waiting for the user.
-            let follow_up_started = self.maybe_send_next_queued_input();
-            let active_goal_continuing = self
-                .current_goal_status
-                .as_ref()
-                .is_some_and(GoalStatusState::is_active);
-            if !follow_up_started
-                && !active_goal_continuing
-                && !self
-                    .turn_lifecycle
-                    .last_turn_id
-                    .as_deref()
-                    .is_some_and(|turn_id| self.should_hide_realtime_delegation(turn_id))
+            if !self.maybe_send_next_queued_input()
+                && self.can_notify_turn_complete(self.last_turn_id())
             {
                 self.notify(Notification::AgentTurnComplete {
                     response: notification_response,
@@ -248,6 +244,14 @@ impl ChatWidget {
             }
             self.maybe_show_pending_rate_limit_prompt();
         }
+    }
+
+    fn can_notify_turn_complete(&self, turn_id: Option<&str>) -> bool {
+        !self
+            .current_goal_status
+            .as_ref()
+            .is_some_and(GoalStatusState::is_active)
+            && !turn_id.is_some_and(|id| self.should_hide_realtime_delegation(id))
     }
 
     pub(super) fn maybe_prompt_plan_implementation(&mut self) {
@@ -320,6 +324,7 @@ impl ChatWidget {
 
     pub(crate) fn has_unsent_input(&self) -> bool {
         !self.composer_is_empty()
+            || self.has_pending_submission()
             || self.pending_image_submission.is_some()
             || self.has_queued_follow_up_messages()
     }
@@ -377,10 +382,7 @@ impl ChatWidget {
         };
         self.rest_after_turn(crate::bottom_pane::Rest::Failed);
         self.update_task_running_state();
-        self.running_commands.clear();
-        self.suppressed_exec_calls.clear();
-        self.last_unified_wait = None;
-        self.unified_exec_wait_streak = None;
+        self.clear_turn_command_state();
         self.adaptive_chunking.reset();
         self.stream_controller = None;
         self.plan_stream_controller = None;
@@ -390,6 +392,13 @@ impl ChatWidget {
         self.request_status_line_git_summary_refresh();
         self.refresh_thread_usage_after_turn();
         self.maybe_show_pending_rate_limit_prompt();
+    }
+
+    fn clear_turn_command_state(&mut self) {
+        self.running_commands.clear();
+        self.suppressed_exec_calls.clear();
+        self.last_unified_wait = None;
+        self.unified_exec_wait_streak = None;
     }
 
     pub(super) fn on_server_overloaded_error(&mut self, message: String) {
@@ -433,10 +442,11 @@ impl ChatWidget {
     pub(super) fn cyber_policy_notice(&self) -> crate::daybreak::Notice {
         let can_enable_daybreak =
             self.daybreak_account_eligible() && !self.side_conversation_active();
+        let model = self.selected_model();
         crate::daybreak::notice_for_setting(
             self.model_catalog.models(),
-            self.current_model(),
-            self.daybreak_enabled && can_enable_daybreak,
+            model,
+            self.daybreak_turn_enabled() && can_enable_daybreak,
             can_enable_daybreak,
         )
     }

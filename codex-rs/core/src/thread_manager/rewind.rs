@@ -136,7 +136,7 @@ impl ThreadManager {
                     .into(),
             ));
         }
-        self.resume_thread_with_history_using(
+        Box::pin(self.resume_thread_with_history_using(
             config,
             initial_history,
             auth_manager,
@@ -146,7 +146,7 @@ impl ThreadManager {
                 control: Arc::clone(&session.services.agent_control),
                 runtime: session.services.local_agent_runtime.clone(),
             },
-        )
+        ))
         .await
     }
 

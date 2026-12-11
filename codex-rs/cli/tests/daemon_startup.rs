@@ -22,6 +22,13 @@ async fn agents_show_status_without_a_competing_daemon_restart() -> Result<()> {
 
 #[tokio::test]
 #[cfg(unix)]
+async fn signed_out_custom_oss_skips_shared_daemon_selection() -> Result<()> {
+    daemon_startup("oss-custom-cli").await?;
+    daemon_startup("oss-custom-config").await
+}
+
+#[tokio::test]
+#[cfg(unix)]
 async fn agents_defers_launch_directory_trust_until_starting_a_task() -> Result<()> {
     daemon_startup("agents-untrusted").await
 }
@@ -144,6 +151,8 @@ async fn daemon_startup(command: &str) -> Result<()> {
     let elevated = false;
     let elevated_launch = command.starts_with("elevated");
     let quit_history = command == "fork-quit";
+    let custom_oss = command.starts_with("oss-custom-");
+    let mismatch = command.starts_with("mismatch-");
     let codex = codex_utils_cargo_bin::cargo_bin("codex")?.canonicalize()?;
     let workspace = tempfile::tempdir()?;
     let workspace_path = workspace.path().canonicalize()?;
@@ -171,6 +180,21 @@ async fn daemon_startup(command: &str) -> Result<()> {
          {}\n[projects.{}]\ntrust_level = \"{}\"\n",
             if command == "discovered" {
                 "tui.status_line=[\"model\",\"thread-id\",\"thread-name\"]\nfeatures.daemon_auto_start=false"
+            } else if mismatch && command != "mismatch-cancel" {
+                "tui.status_line=['model','thread-id','thread-name']"
+            } else if command == "start" {
+                "tui.status_line=['model','thread-id']"
+            } else if command == "oss-custom-config" {
+                "tui.status_line=['provider']\n\
+                 oss_provider = 'local'\n\
+                 model_providers.local.name = 'Local'\n\
+                 model_providers.local.base_url = 'http://127.0.0.1:9/v1'\n\
+                 model_providers.local.requires_openai_auth = false"
+            } else if custom_oss {
+                "tui.status_line=['provider']\n\
+                 model_providers.local.name = 'Local'\n\
+                 model_providers.local.base_url = 'http://127.0.0.1:9/v1'\n\
+                 model_providers.local.requires_openai_auth = false"
             } else {
                 ""
             },
@@ -182,14 +206,15 @@ async fn daemon_startup(command: &str) -> Result<()> {
             },
         ),
     )?;
-    let mismatch = command.starts_with("mismatch-");
     let persisted = command == "mismatch-disable-persisted";
     let disabling = matches!(command, "mismatch-disable" | "mismatch-disable-persisted");
     let restart = command == "mismatch-restart" || disabling;
-    fs::write(
-        home.path().join("auth.json"),
-        r#"{"OPENAI_API_KEY":"daemon-startup-test","tokens":null,"last_refresh":null}"#,
-    )?;
+    if !custom_oss {
+        fs::write(
+            home.path().join("auth.json"),
+            r#"{"OPENAI_API_KEY":"daemon-startup-test","tokens":null,"last_refresh":null}"#,
+        )?;
+    }
     let mut env = std::env::vars().collect::<std::collections::HashMap<_, _>>();
     for key in [
         "CODEX_EXEC_SERVER_URL",
@@ -208,10 +233,15 @@ async fn daemon_startup(command: &str) -> Result<()> {
         home.path().display().to_string(),
     );
     env.insert("TERM".into(), "xterm-256color".into());
+    env.insert(
+        "CODEX_SQLITE_HOME".into(),
+        home.path().display().to_string(),
+    );
     if matches!(
         command,
         "resume" | "fork" | "fork-quit" | "mismatch-embedded"
-    ) {
+    ) || custom_oss
+    {
         env.insert("CODEX_ALLOW_EMBEDDED_SERVER".into(), "1".into());
     }
     let mut args = Vec::new();
@@ -220,6 +250,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
         command,
         "start" | "agents" | "agents-untrusted" | "discovered" | "restrictive-job"
     ) || mismatch
+        || custom_oss
     {
         // A selected package with a stopped daemon avoids installing a release.
         let managed = home
@@ -249,7 +280,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
     let pid_file = home.path().join("app-server-daemon/daemon.pid");
     let result = async {
         // Discovery requires an already running daemon; auto-start is deliberately disabled.
-        let mut existing_daemon = if command == "discovered" || mismatch && !disabling {
+        let mut existing_daemon = if matches!(command, "discovered" | "oss-custom-cli") || mismatch && !disabling {
             let started = Command::new(&codex)
                 .env_clear()
                 .envs(&env)
@@ -267,9 +298,15 @@ async fn daemon_startup(command: &str) -> Result<()> {
         };
         let mut restarted_thread = None;
         let expected = if command == "start" {
-            // The draft header is visible before the session's command composer is ready.
+            args.extend(["--search".into(), "--approve-for-me".into()]);
             steps.push_back(("GPT-5.6-Terra", b"/status\r"));
             "Server:Localbackgroundserver"
+        } else if custom_oss {
+            args.extend(["--oss".into(), "-m".into(), "gpt-5.6-terra".into()]);
+            if command == "oss-custom-cli" {
+                args.extend(["--local-provider".into(), "local".into()]);
+            }
+            "provider:local"
         } else if command == "agents" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
@@ -323,7 +360,9 @@ async fn daemon_startup(command: &str) -> Result<()> {
             if command == "mismatch-cancel" {
                 "--no-daemon"
             } else {
-                steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+                // A blank draft has no thread ID. Name it before waiting for attachment.
+                steps.push_back(("GPT-5.6-Terra", b"/rename daemon-mode-test\r"));
+                steps.push_back(("·daemon-mode-test", b"/status\r"));
                 if restart { "Server:Localbackgroundserver" } else { "Model:" }
             }
         } else if quit_history {
@@ -444,6 +483,15 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 if let Some((ready, input)) = steps.front()
                     && text.contains(ready)
                 {
+                    if (command == "start" || mismatch)
+                        && *input == b"/status\r"
+                        && !screen.screen().contents().split_whitespace().any(|part| {
+                            codex_protocol::ThreadId::from_string(part).is_ok()
+                        })
+                    {
+                        waiting_on = "attached_thread_id";
+                        continue;
+                    }
                     if command == "discovered" {
                         if input.is_empty() {
                             let Some(thread_id) = screen
@@ -550,6 +598,8 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     } else if command == "start" {
                         ensure!(text.contains("Server:Localbackgroundserver"));
                         ensure!(home.path().join("app-server-daemon/daemon.pid").exists());
+                    } else if command == "oss-custom-config" {
+                        ensure!(!pid_file.exists(), "custom provider started a daemon");
                     } else if command == "discovered" {
                         let previous_pid = existing_daemon.as_ref().context("missing original daemon PID")?;
                         ensure!(fs::read(&pid_file)? != *previous_pid);

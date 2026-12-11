@@ -1,7 +1,7 @@
 //! Tracks direct launch permission choices separately from configuration defaults.
 //! Omitted choices let app-server restore the destination task's saved settings.
 
-use crate::ResumeApprovalPreset;
+use crate::InitialApprovalPreset;
 use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigOverrides;
 use codex_app_server_protocol::SandboxPolicy;
@@ -67,12 +67,13 @@ impl ResumePermissions {
 
 pub(crate) enum InitialResumePreset {
     Direct(Box<Config>),
+    Launch(Box<Config>),
     Browser(DeferredResumePreset),
 }
 
 #[derive(Clone)]
 pub(crate) struct DeferredResumePreset {
-    pub(crate) preset: ResumeApprovalPreset,
+    pub(crate) preset: InitialApprovalPreset,
     pub(crate) strict_config: bool,
 }
 
@@ -80,6 +81,7 @@ pub(crate) fn scope_permissions(config: &Config, preset: Config) -> Config {
     let mut scoped = config.clone();
     scoped.permissions = preset.permissions;
     scoped.approvals_reviewer = preset.approvals_reviewer;
+    scoped.requested_approvals_reviewer = preset.requested_approvals_reviewer;
     scoped.workspace_roots = preset.workspace_roots;
     scoped
 }

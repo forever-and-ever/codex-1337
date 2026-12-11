@@ -78,22 +78,19 @@ impl ChatWidget {
     }
 
     pub(super) fn submit_user_message(&mut self, user_message: UserMessage) {
-        let _accepted = self.submit_user_message_with_history_record(
-            user_message,
-            UserMessageHistoryRecord::UserMessageText,
-        );
+        let _accepted = self.submit_prompt(user_message, UserMessageSource::Prompt);
     }
 
-    pub(super) fn submit_user_message_with_history_record(
+    pub(super) fn submit_prompt(
         &mut self,
         user_message: UserMessage,
-        history_record: UserMessageHistoryRecord,
+        source: UserMessageSource,
     ) -> bool {
         self.submit_user_message_with_history_and_shell_escape_policy(
             user_message,
-            history_record,
+            UserMessageHistoryRecord::UserMessageText,
             ShellEscapePolicy::Allow,
-            UserMessageSource::Prompt,
+            source,
         )
         .0
     }
@@ -224,6 +221,21 @@ impl ChatWidget {
         {
             return (false, None);
         }
+        let model_prompt = shell_escape_policy == ShellEscapePolicy::Disallow
+            || !user_message.text.starts_with('!');
+        if model_prompt
+            && let Err(message) = self
+                .daybreak_program_for_model(self.current_model(), self.side_conversation_active())
+        {
+            if dispatch != UserTurnDispatch::Prepared {
+                self.restore_user_message_to_composer(user_message_for_restore(
+                    user_message,
+                    &history_record,
+                ));
+                self.add_error_message(message);
+            }
+            return (false, None);
+        }
         if (!user_message.local_images.is_empty() || !user_message.remote_image_urls.is_empty())
             && !self.current_model_supports_images()
         {
@@ -304,8 +316,8 @@ impl ChatWidget {
 
         if !text.is_empty() {
             items.push(UserInput::Text {
-                text: text.clone(),
                 text_elements: app_server_text_elements(&text, &text_elements),
+                text: text.clone(),
             });
         }
 
@@ -599,6 +611,7 @@ impl ChatWidget {
                 text,
                 &encoded_mentions,
                 elements,
+                crate::mention_codec::HistoryMentionMode::Standard,
             ));
         }
 

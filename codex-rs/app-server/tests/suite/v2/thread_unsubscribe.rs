@@ -173,14 +173,8 @@ async fn thread_unsubscribe_keeps_thread_loaded_until_idle_timeout(work: &str) -
         .await?;
     assert_eq!(unsubscribe.status, ThreadUnsubscribeStatus::Unsubscribed);
 
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+        .await?;
 
     let ThreadLoadedListResponse { data, next_cursor } = mcp
         .request(|request_id| ClientRequest::ThreadLoadedList {
@@ -203,14 +197,8 @@ async fn thread_unsubscribe_keeps_thread_loaded_until_idle_timeout(work: &str) -
     assert_eq!(resume.thread.id, thread_id);
 
     // Resubscribing cancels the pending unload, even after the original deadline.
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(2200),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(2200))
+        .await?;
     let _: ThreadUnsubscribeResponse = mcp
         .request(|request_id| ClientRequest::ThreadUnsubscribe {
             request_id,
@@ -220,14 +208,8 @@ async fn thread_unsubscribe_keeps_thread_loaded_until_idle_timeout(work: &str) -
         })
         .await?;
     // Losing the last subscriber starts a fresh countdown.
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+        .await?;
 
     let released = if work == "process" {
         // No new turn and no write_stdin: natural backend exit must release custody.
@@ -408,6 +390,7 @@ async fn thread_unsubscribe_during_turn_keeps_turn_running(
                     "properties": {},
                     "additionalProperties": false,
                 }),
+                output_schema: None,
                 defer_loading: false,
             })]),
             ..thread_params
@@ -416,14 +399,8 @@ async fn thread_unsubscribe_during_turn_keeps_turn_running(
     let thread_id = thread.id;
 
     // A subscribed, idle thread stays loaded even with no unload delay.
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+        .await?;
 
     let _: TurnStartResponse = mcp
         .request(|request_id| ClientRequest::TurnStart {
@@ -488,12 +465,8 @@ async fn thread_unsubscribe_during_turn_keeps_turn_running(
         .await?;
     assert_eq!(unsubscribe.status, ThreadUnsubscribeStatus::Unsubscribed);
 
-    let closed_while_tool_call_blocked = timeout(
-        std::time::Duration::from_millis(1200),
-        mcp.read_stream_until_notification_message("thread/closed"),
-    );
-    let closed_while_tool_call_blocked = closed_while_tool_call_blocked.await;
-    assert!(closed_while_tool_call_blocked.is_err());
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(1200))
+        .await?;
 
     let response = DynamicToolCallResponse {
         content_items: vec![DynamicToolCallOutputContentItem::InputText {
@@ -512,14 +485,8 @@ async fn thread_unsubscribe_during_turn_keeps_turn_running(
     timeout(DEFAULT_READ_TIMEOUT, final_response_completed).await??;
     if expected_delay_secs > 0 {
         // Once the turn finishes, inactivity starts a fresh countdown.
-        assert!(
-            timeout(
-                std::time::Duration::from_millis(250),
-                mcp.read_stream_until_notification_message("thread/closed"),
-            )
-            .await
-            .is_err()
-        );
+        mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+            .await?;
     }
     let closed: ThreadClosedNotification =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("thread/closed")).await??;
@@ -549,14 +516,8 @@ async fn thread_unsubscribe_during_turn_keeps_turn_running(
                 params: ThreadUnsubscribeParams { thread_id },
             })
             .await?;
-        assert!(
-            timeout(
-                std::time::Duration::from_millis(250),
-                mcp.read_stream_until_notification_message("thread/closed"),
-            )
-            .await
-            .is_err()
-        );
+        mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+            .await?;
     }
     server.shutdown().await;
 
@@ -629,14 +590,8 @@ async fn thread_unsubscribe_preserves_cached_status_before_idle_unload() -> Resu
         })
         .await?;
     assert_eq!(unsubscribe.status, ThreadUnsubscribeStatus::Unsubscribed);
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+        .await?;
 
     let resume: ThreadResumeResponse = mcp
         .request(|request_id| ClientRequest::ThreadResume {
@@ -711,14 +666,8 @@ async fn thread_unsubscribe_reports_not_subscribed_before_idle_unload(
         second_unsubscribe.status,
         ThreadUnsubscribeStatus::NotSubscribed
     );
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
+    mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
+        .await?;
 
     Ok(())
 }

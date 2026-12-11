@@ -299,6 +299,10 @@ async fn external_writer_view_respects_remapped_left() -> Result<()> {
 async fn daemon_disconnect_exit_summary_includes_reconnect_and_stop_instructions() -> Result<()> {
     let (mut app, _, _) = make_test_app_with_channels().await;
     let thread_id = prepare_local_daemon_thread(&mut app)?;
+    let rollout = tempfile::NamedTempFile::new_in(&app.config.codex_home)?;
+    let mut session = test_thread_session(thread_id, test_path_buf("/tmp/project"));
+    session.rollout_path = Some(rollout.path().to_path_buf());
+    app.chat_widget.handle_thread_session(session);
     // Allocating a task is not saving it: the empty task's ID cannot be resumed.
     assert_snapshot!(
         app.exit_info(ExitReason::UserRequested)
@@ -323,6 +327,33 @@ async fn daemon_disconnect_exit_summary_includes_reconnect_and_stop_instructions
         .join("\n")
         .replace(&thread_id.to_string(), "THREAD_ID");
     assert_snapshot!("daemon_disconnect_exit", output);
+
+    // A materialized, idle task remains resumable without suggesting an interruption.
+    std::fs::write(rollout.path(), b"{}\n")?;
+    app.chat_widget.handle_server_notification(
+        turn_completed_notification(thread_id, "turn-1", TurnStatus::Completed),
+        /*replay_kind*/ None,
+    );
+    let completed = app.exit_info(ExitReason::UserRequested);
+    let lines = completed.format_exit_messages(/*color_enabled*/ false);
+    assert_eq!(
+        lines.first().map(String::as_str),
+        Some("Disconnected. No turn is running.")
+    );
+    assert!(lines.contains(&format!("  codex resume {thread_id}")));
+
+    // A server-started turn may already be queued when the user disconnects.
+    app.ensure_thread_channel(thread_id);
+    app.set_thread_active(thread_id, /*active*/ true).await;
+    app.enqueue_thread_notification(thread_id, turn_started_notification(thread_id, "turn-2"))
+        .await?;
+    let next = app.exit_info(ExitReason::UserRequested);
+    assert_eq!(
+        next.disconnect_info
+            .and_then(|info| info.stop_hint)
+            .as_deref(),
+        Some("press f10")
+    );
     Ok(())
 }
 

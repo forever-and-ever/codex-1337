@@ -19,7 +19,6 @@ use crate::chatwidget::ChatWidget;
 use crate::chatwidget::UserMessage;
 use crate::chatwidget::create_initial_user_message;
 use crate::history_cell::StartupWarningsCell;
-use crate::legacy_core::config::Config;
 use crate::model_catalog::ModelCatalog;
 use crate::onboarding::DirectoryTrustOptions;
 use crate::onboarding::onboarding_screen::check_directory_trust;
@@ -378,8 +377,6 @@ impl App {
                     .0;
             }
         }
-        Self::authenticate_history_start(tui, server, &config, &SessionSelection::StartFresh)
-            .await?;
         let defaults = prepare_fresh_startup_config(
             &mut config,
             server,
@@ -397,25 +394,5 @@ impl App {
                 .await?;
         self.install_refreshed_config(config)?;
         Ok(Some((hooks, defaults)))
-    }
-    pub(in crate::app) async fn authenticate_history_start(
-        tui: &mut Tui,
-        server: &mut AppServerSession,
-        config: &Config,
-        selection: &SessionSelection,
-    ) -> Result<()> {
-        if !server.uses_remote_workspace()
-            && let Some(prompt) = crate::device_login::start_if_needed(
-                server,
-                selection,
-                config,
-                crate::device_login::prefer_device_login(),
-            )
-            .await?
-        {
-            crate::onboarding::onboarding_screen::run_gateway_device_login(tui, server, prompt)
-                .await?;
-        }
-        Ok(())
     }
 }

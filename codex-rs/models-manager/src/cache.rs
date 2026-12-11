@@ -15,6 +15,11 @@ use std::time::Duration;
 use tokio::fs;
 use tracing::info;
 
+pub use crate::lookup::CacheLayer;
+
+pub type SourcedCacheLoad<'a> =
+    ModelsCacheFuture<'a, Result<Option<(ModelsCacheEntry, CacheLayer)>, ModelsCacheError>>;
+
 /// Asynchronous storage for model catalog snapshots used by the models manager.
 ///
 /// Implementations own cache freshness and lookup partitioning. [`ModelsCache::load`] must not
@@ -45,6 +50,16 @@ pub trait ModelsCache: fmt::Debug + Send + Sync {
         &'a self,
         client_version: &'a str,
     ) -> ModelsCacheFuture<'a, Result<Option<ModelsCacheEntry>, ModelsCacheError>>;
+
+    /// Load once and identify the layer that supplied the candidate for this request.
+    fn load_with_source<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        Box::pin(async move {
+            Ok(self
+                .load(client_version)
+                .await?
+                .map(|entry| (entry, CacheLayer::Other)))
+        })
+    }
 
     /// Stores `entry`, replacing the snapshot for this cache implementation's lookup identity.
     ///
@@ -159,6 +174,15 @@ impl ModelsCache for FileModelsCache {
             self.cache_path.with_file_name(file_name),
             self.cache_ttl,
         )))
+    }
+
+    fn load_with_source<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        Box::pin(async move {
+            Ok(self
+                .load(client_version)
+                .await?
+                .map(|entry| (entry, CacheLayer::Disk)))
+        })
     }
 
     fn for_originator(&self, originator: ModelCatalogOriginator) -> Option<Arc<dyn ModelsCache>> {

@@ -170,7 +170,7 @@ filters narrow: workspace feature unification stabilizes dependencies without
 building or running the whole workspace. Shared compiler cache and Cargo targets
 are disposable; durable release bundles and evidence belong outside them.
 
-The workspace vendors arboard 3.6.1 for standard X11 `MULTIPLE` clipboard-manager
+The workspace vendors arboard 3.7.0 for standard X11 `MULTIPLE` clipboard-manager
 handoff and advertised UTF-8 aliases. Provenance, local changes, validation and
 removal condition live in `codex-rs/vendor/arboard/DOWNSTREAM.md`. Do not replace
 this patch with build-time edits to Cargo's shared registry cache.
@@ -179,7 +179,7 @@ The workspace vendors the pinned crossterm fork so Codex receives distinct Back 
 Forward mouse events over SGR. See `codex-rs/vendor/crossterm/DOWNSTREAM.md` for
 the upstream revision, wire codes and removal condition.
 
-The workspace vendors zip 9.0.5 for one dependency-feature forwarding fix,
+The workspace vendors zip 9.9.0 for one dependency-feature forwarding fix,
 retaining its C bzip2 backend without compiling the unused Rust backend.
 Provenance, the exact metadata delta and removal condition live in
 `codex-rs/vendor/zip/DOWNSTREAM.md`; the library has no functional changes.
@@ -302,6 +302,11 @@ Default and Plan each have one built-in prompt, shared by all stock models:
 catalog refresh cannot change them. A custom catalog or explicitly supplied
 mode instructions can. Starting in ordinary Default adds no mode reminder;
 switching back from Plan does.
+
+Persistent reasoning is separate from Plan mode. For a root turn using
+Persistent reasoning, the model catalog may supply instructions and a UTC
+deadline, and may renew that deadline. It guides the model; it does not stop
+the turn or change the saved Default or Plan prompt.
 
 In Plan mode, questions posted together are answered together. **Save & next**
 holds a response locally; answering or explicitly skipping the last question
@@ -597,6 +602,10 @@ resource exhaustion and total CPU starvation can prevent a reply.
 
 ## Skill-gated MCP tools
 
+The model sees each available skill's name, description and file location.
+Repeated path prefixes can be shown once as named roots; this shortens the
+catalog without dropping the description that tells the model when to use a skill.
+
 A fresh conversation normally receives every otherwise-enabled MCP method. To keep a specialist family out of unrelated conversations, put a gate in operator configuration (for example, the backend's `$CODEX_HOME/config.toml`):
 
 ```toml
@@ -632,6 +641,16 @@ chose, as a conversation's model or a subagent's. Work Codex starts on its own
 (approval review, web search, memories, titles, scoring) never runs on
 OpenRouter: it runs on the ChatGPT login, natively on the Claude subscription
 where Codex has that path, or not at all.
+
+For a custom provider with a configured `usage_url`, opening `/status`
+requests spend from that provider. Periodic refreshes and reconnects do not.
+If that endpoint is unavailable, Codex does not substitute another account's
+usage.
+
+Selecting a Daybreak-only model is not consent to use OpenAI's Daybreak
+access program. Enable it explicitly with `/daybreak` on an eligible main
+chat, or choose a model with Standard access. If the requested program is
+unavailable, Codex does not silently send the turn under different terms.
 
 A new durable TUI chat asks its owning server to name it from the first
 committed user text, even if the client disconnects. The title request contains

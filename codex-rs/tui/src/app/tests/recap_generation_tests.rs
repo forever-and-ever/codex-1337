@@ -19,6 +19,15 @@ use serde_json::Value;
 const MODEL: &str = "gpt-5.2";
 const MODEL_PROVIDER_ID: &str = "recap-generation-test";
 
+fn recap_completion<'a>(server: &AppServerSession, event: &'a AppEvent) -> Option<&'a AppEvent> {
+    match event {
+        AppEvent::BackendCompletion {
+            backend_id, event, ..
+        } if *backend_id == server.backend_id() => Some(event),
+        _ => None,
+    }
+}
+
 fn render_chat_widget(app: &App) -> String {
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 24,
@@ -162,7 +171,10 @@ stream_max_retries = 0
     let started_event = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), app_event_rx.recv())
         .await?
         .expect("recap start event");
-    assert!(matches!(started_event, AppEvent::RecapStarted { .. }));
+    assert!(matches!(
+        recap_completion(&app_server, &started_event),
+        Some(AppEvent::RecapStarted { .. })
+    ));
     app.handle_event(&mut tui, &mut app_server, started_event)
         .await?;
 
@@ -171,7 +183,7 @@ stream_max_retries = 0
             tokio::select! {
                 event = app_event_rx.recv() => {
                     let event = event.expect("app event stream");
-                    if matches!(event, AppEvent::RecapGenerated { .. }) {
+                    if matches!(recap_completion(&app_server, &event), Some(AppEvent::RecapGenerated { .. })) {
                         break Ok::<_, color_eyre::Report>(event);
                     }
                     app.handle_event(&mut tui, &mut app_server, event).await?;
@@ -287,8 +299,8 @@ async fn manual_recap_works_when_auto_recap_disabled() -> Result<()> {
     let started_event = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), app_event_rx.recv())
         .await?
         .expect("manual recap start event");
-    let (request, temporary_thread_id) = match &started_event {
-        AppEvent::RecapStarted {
+    let (request, temporary_thread_id) = match recap_completion(&app_server, &started_event) {
+        Some(AppEvent::RecapStarted {
             thread_id: requested_thread_id,
             request_id,
             trigger,
@@ -296,7 +308,7 @@ async fn manual_recap_works_when_auto_recap_disabled() -> Result<()> {
             turn_revision,
             result: Ok(temporary_thread_id),
             ..
-        } if *requested_thread_id == thread_id && *trigger == RecapTrigger::Manual => (
+        }) if *requested_thread_id == thread_id && *trigger == RecapTrigger::Manual => (
             recap::RecapRequest {
                 thread_id: *requested_thread_id,
                 request_id: *request_id,
@@ -347,7 +359,10 @@ async fn manual_recap_works_when_auto_recap_disabled() -> Result<()> {
     let stale = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), app_event_rx.recv())
         .await?
         .expect("recap completion before disconnect");
-    assert!(matches!(stale, AppEvent::RecapStarted { .. }));
+    assert!(matches!(
+        recap_completion(&app_server, &stale),
+        Some(AppEvent::RecapStarted { .. })
+    ));
     assert!(app.begin_reconnect());
     app.handle_event(&mut tui, &mut app_server, stale).await?;
     while app_event_rx.try_recv().is_ok() {}
@@ -355,7 +370,11 @@ async fn manual_recap_works_when_auto_recap_disabled() -> Result<()> {
     app.request_recap(&app_server, thread_id, RecapTrigger::Manual);
     let next = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), app_event_rx.recv()).await?;
     assert!(
-        matches!(next, Some(AppEvent::RecapStarted { .. })),
+        matches!(
+            next.as_ref()
+                .and_then(|event| recap_completion(&app_server, event)),
+            Some(AppEvent::RecapStarted { .. })
+        ),
         "{next:?}"
     );
 
@@ -398,7 +417,10 @@ async fn auto_recap_opt_out_blocks_requests_and_cleans_up_pending_start() -> Res
     let started_event = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), app_event_rx.recv())
         .await?
         .expect("recap start event");
-    assert!(matches!(started_event, AppEvent::RecapStarted { .. }));
+    assert!(matches!(
+        recap_completion(&app_server, &started_event),
+        Some(AppEvent::RecapStarted { .. })
+    ));
     app.local_settings.tui.auto_recap = false;
     app.handle_event(&mut tui, &mut app_server, started_event)
         .await?;

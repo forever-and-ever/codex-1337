@@ -75,5 +75,13 @@ pub use session::StartedCell;
 pub use session::ToolInvocationFuture;
 pub use sh::is_exec_command;
 
+/// Whether Code Mode restores source schemas before Responses-only constraints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SchemaComposition {
+    #[default]
+    Legacy,
+    IntersectSiblings,
+}
+
 pub const PUBLIC_TOOL_NAME: &str = "exec";
 pub const WAIT_TOOL_NAME: &str = "wait";

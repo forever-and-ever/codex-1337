@@ -219,10 +219,7 @@ impl ChatWidget {
         }
 
         self.prepend_provider_choices(&mut items, &mut model_ids);
-        let header = self.model_menu_header(
-            "Select Model",
-            MODEL_SLOTS_HINT,
-        );
+        let header = self.model_menu_header("Select Model", MODEL_SLOTS_HINT);
         self.show_model_selection_view(
             model_ids,
             SelectionViewParams {

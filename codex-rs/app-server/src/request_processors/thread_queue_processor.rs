@@ -36,6 +36,7 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::turn_input::AnnotatedResponseItem;
+use codex_queue_extension::EnqueueRequest;
 use codex_queue_extension::QueueServiceError;
 use codex_queue_extension::QueuedItem;
 use codex_queue_extension::QueuedItemService;
@@ -113,7 +114,10 @@ impl ThreadQueueRequestProcessor {
         };
         let queued_item = self
             .service()?
-            .enqueue_with_metadata(thread_id, input, params.responsesapi_client_metadata)
+            .enqueue_item(
+                EnqueueRequest::new(thread_id, input)
+                    .with_responses_metadata(params.responsesapi_client_metadata),
+            )
             .await
             .map_err(queue_error)?;
         Ok(ThreadQueueAddResponse {
@@ -265,6 +269,7 @@ impl ThreadQueueRequestProcessor {
         Ok(ThreadQueueStartResponse {
             turn: Turn {
                 id: turn_id,
+                client_turn_id: None,
                 root_turn_id: Some(root_turn_id),
                 items: vec![],
                 items_view: TurnItemsView::NotLoaded,

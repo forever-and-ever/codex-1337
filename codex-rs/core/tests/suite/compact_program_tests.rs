@@ -265,16 +265,22 @@ async fn model_switch_program_pair(
                 Arc::clone(&resumed.codex)
             }
         };
-        if matches!(history, History::ApiKeyResume) {
-            // Resuming a ChatGPT turn cannot bypass an explicit API-key opt-out.
+        // A resumed selection does not give the new provider or account authority
+        // to run an explicit program, even for pre-turn compaction.
+        let refused = match history {
+            History::ApiKeyResume => {
+                Some("Cyber access programs are disabled for this API-key session.")
+            }
+            History::ApiKeyCustomProviderResume => {
+                Some("The selected provider does not support explicit access programs.")
+            }
+            _ => None,
+        };
+        if let Some(reason) = refused {
             let error = submit_pair(&thread, next_model, Some(CyberAccessProgram::DaybreakRed))
                 .await
-                .expect_err("API-key selections require the rollout features");
-            assert!(
-                error
-                    .to_string()
-                    .contains("Cyber access programs are disabled for this API-key session.")
-            );
+                .expect_err("the new account or provider cannot use the requested program");
+            assert!(error.to_string().contains(reason), "{error}");
             thread.shutdown_and_wait().await?;
             assert_eq!(
                 server
@@ -314,10 +320,7 @@ async fn model_switch_program_pair(
         submit_pair(&thread, next_model, Some(CyberAccessProgram::DaybreakRed)).await?;
         thread.shutdown_and_wait().await?;
         let requests = requests.requests();
-        if matches!(
-            history,
-            History::ApiKeyEnabledResume | History::ApiKeyCustomProviderResume
-        ) {
+        if matches!(history, History::ApiKeyEnabledResume) {
             for request in &requests {
                 assert_eq!(
                     request.header("authorization").as_deref(),
@@ -325,14 +328,7 @@ async fn model_switch_program_pair(
                 );
             }
         }
-        let (old_program, new_program) = if matches!(history, History::ApiKeyCustomProviderResume) {
-            for request in &requests {
-                assert_eq!(request.body_json().get("access_programs"), None);
-            }
-            (Value::Null, Value::Null)
-        } else {
-            (expected_program, json!({"cyber": "daybreak_red"}))
-        };
+        let new_program = json!({"cyber": "daybreak_red"});
         let actual = requests
             .iter()
             .map(|request| {
@@ -347,7 +343,7 @@ async fn model_switch_program_pair(
         }
         following.push(json!([next_model, new_program]));
         assert_eq!(&actual[1..], following.as_slice());
-        assert_eq!(actual[0], json!([previous_model, old_program]));
+        assert_eq!(actual[0], json!([previous_model, expected_program]));
         if !local {
             assert_eq!(requests[0].inputs_of_type("compaction_trigger").len(), 1);
         }

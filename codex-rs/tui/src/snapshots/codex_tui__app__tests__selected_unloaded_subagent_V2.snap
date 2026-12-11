@@ -1,6 +1,6 @@
 ---
 source: tui/src/app/tests.rs
-expression: "normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, 80))"
+expression: "format!(\"{composer}\\n\\n{exit}\")"
 ---
   • Ready
 
@@ -10,3 +10,7 @@ expression: "normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, 80))
                                                                               󰜗
   GPT-6.2-Sol default · /tmp/project · child-1 [worker]
   ← for agents · ? for shortcuts
+
+To continue this session, run:
+  codex resume ROOT_ID
+Or run codex resume --all and select Review changes.

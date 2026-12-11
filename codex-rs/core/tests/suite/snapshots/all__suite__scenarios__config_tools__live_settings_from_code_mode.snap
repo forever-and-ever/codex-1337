@@ -1,0 +1,96 @@
+---
+source: core/tests/suite/scenarios_config_tools_tests.rs
+assertion_line: 214
+expression: "context_snapshot::format_request_history_snapshot(\"One approval changes both settings for this turn and later turns in the session.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+---
+Scenario: One approval changes both settings for this turn and later turns in the session.
+
+## Window 1
+-- request 1 (turn) --
+00:additional_tools/developer (2; hash=95cda90ad14f08eb):
+        - namespace/functions; hash=e90ed14f15408387
+          - custom/exec
+          - function/wait
+          - custom/python
+          - custom/bash
+          - function/write_stdin
+          - function/request_user_input
+          - function/fence
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/developer[4]:
+    [01] <SKILLS_INSTRUCTIONS>
+    [02] <nested_tools>
+        Nested tools, each called inside `exec` by its `tools` member:
+        - clock.curr_time (tools.clock__curr_time): Return the current time in UTC.
+        - clock.sleep (tools.clock__sleep): Pause execution for a specified duration.
+        - codex_settings.list (tools.codex_settings__list): Read current settings, supported reasoning levels and which fields can change.
+        - codex_settings.update (tools.codex_settings__update): Propose one or more settings together.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.retire_agent: Retire a stopped descendant and its stopped descendants from the persistent family roster.
+        - tools.set_agent_service_tier: Change a descendant agent's routing tier without interrupting it, sending a message, or starting a turn.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
+        - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
+        - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
+        - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
+        - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]
+        - wrangler_agents.interrupt_agent (tools.wrangler_agents__interrupt_agent): Interrupt an agent's current turn, if any, and return its previous status.
+        - wrangler_agents.list_agents (tools.wrangler_agents__list_agents): List retained agents in the current ...tree, including unloaded agents (agent_status: null). [hash=e7c3805d318aabbc]
+        - wrangler_agents.send_message (tools.wrangler_agents__send_message): Send a message to an existing agent.
+        - wrangler_agents.spawn_agent (tools.wrangler_agents__spawn_agent): Spawns an agent to work on the specified task.
+        </nested_tools>
+    [03] <PERMISSIONS_INSTRUCTIONS>
+    [04] <COLLABORATION_MODE>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
+    Use high effort and allow eight helpers for this session.
+07:configuration_update:reasoning={"effort":"medium"}
+-- request 2 (turn) --
+08:custom_tool_call/exec:text(ALL_TOOLS.filter(t => t.name.startsWith("codex_settings__")).map(t => t.name));
+    const {supported_reasoning_efforts, ...before} = await tools.codex_settings__list({});
+    function sortKeys(value) {
+      if (Array.isArray(value)) return value.map(sortKeys);
+      if (value === null || typeof value !== "object") return value;
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])]));
+    }
+    text(sortKeys(before));
+    text(supported_reasoning_efforts.map(level => level.effort));
+    text(sortKeys(await tools.codex_settings__update({reasoning_effort: "high", max_concurrent_subagents: 8})));
+    const {reasoning_effort, max_concurrent_subagents} = await tools.codex_settings__list({});
+    text({reasoning_effort, max_concurrent_subagents});
+09:custom_tool_call_output:Script completed
+    Output:
+     | ["codex_settings__list","codex_settings__update"] | {"max_concurrent_subagents":3,"reasoning_effort":"medium","updatable":["reasoning_effort","max_concurrent_subagents"]} | ["low","medium","high","xhigh","max","ultra"] | {"saved_as_default":false,"scope":"This session, including later turns until the chat unloads.","updated...x_concurrent_subagents":8,"reasoning_effort":"high"}} [hash=a24fc0a3b9709d23] | {"reasoning_effort":"high","max_concurrent_subagents":8}
+10:message/developer:
+    <instruction_diff>
+    Apply this update to the previously supplied multi_agent_usage_hint instructions; unchanged instructions remain in force.
+    --- multi_agent_usage_hint/8e66a91a3be53236c150c5a1431356d3053f8ed0
+    +++ multi_agent_usage_hint/e85e5ba9c68d63a07239f1df39dc3045780aa99d
+    @@ -25,6 +25,6 @@
+
+     Let `wait_agent` block; do not poll.
+
+    -4 available concurrency slots, including yours. The limit is configurable; consult the match-settings-to-the-task skill if the task needs more slots.
+    +9 available concurrency slots, including yours. The limit is configurable; consult the match-settings-to-the-task skill if the task needs more slots.
+
+     Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and ... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=b4186d7a072cf78e]
+    \\ No newline at end of file
+    </instruction_diff>
+11:configuration_update:reasoning={"effort":"high"}
+-- request 3 (turn) --
+12:message/user:
+    Which settings are active now?
+-- request 4 (turn) --
+13:custom_tool_call/exec:const {reasoning_effort, max_concurrent_subagents} = await tools.codex_settings__list({});
+    text({reasoning_effort, max_concurrent_subagents});
+14:custom_tool_call_output:Script completed
+    Output:
+     | {"reasoning_effort":"high","max_concurrent_subagents":8}

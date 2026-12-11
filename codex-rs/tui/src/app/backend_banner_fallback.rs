@@ -3,7 +3,6 @@
 mod continuations;
 
 use super::App;
-use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::chatwidget::AutomaticModelSwitchReason;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
@@ -28,7 +27,8 @@ impl App {
         {
             return;
         }
-        self.app_event_tx.send(AppEvent::FollowTranscript);
+        self.app_event_tx
+            .send(crate::app_event::AppEvent::FollowTranscript);
         let mut mode = self.chat_widget.effective_collaboration_mode();
         mode.settings.reasoning_effort = effort.clone();
         let params = ThreadSettingsUpdateParams {
@@ -57,6 +57,15 @@ impl App {
         let Some(switch) = self.chat_widget.backend_banner_fallback() else {
             return;
         };
+        if self
+            .daybreak_program_for_turn(thread_id, self.chat_widget.current_model())
+            .is_err()
+            || self
+                .daybreak_program_for_turn(thread_id, &switch.model.model)
+                .is_err()
+        {
+            return;
+        }
         if self.chat_widget.hold_automatic_model_switch() {
             return;
         }

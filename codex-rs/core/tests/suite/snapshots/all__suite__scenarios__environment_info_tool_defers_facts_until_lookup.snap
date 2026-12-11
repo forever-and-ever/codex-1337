@@ -1,0 +1,164 @@
+---
+source: core/tests/suite/scenarios.rs
+assertion_line: 4512
+expression: "snapshots.join(\"\\n\\n\")"
+---
+Scenario: Code Mode on
+
+## Window 1
+-- request 1 (request) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <nested_tools>
+        Nested tools, each called inside `exec` by its `tools` member:
+        - multi_agent_v1.close_agent (tools.multi_agent_v1__close_agent): Close an agent and any open descendant...gent's previous status before shutdown was requested. [hash=c5c2ae68cd1f7ce5]
+        - multi_agent_v1.resume_agent (tools.multi_agent_v1__resume_agent): Resume a previously closed agent by id so it can receive send_input and wait_agent calls.
+        - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
+        - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
+        - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - tools.environment_info: Returns the environment's status, cwd, shell and permissions.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
+        - tools.update_work_status: Set `activity` to show what you are working on, without posting a chat message.
+        - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
+        - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
+        </nested_tools>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/user:
+    <environment_context><environment id="<ENVIRONMENT>"/></environment_context>
+03:message/user:
+    Is the workspace ready?
+-- request 2 (request) --
+04:custom_tool_call/exec:text(describe_tool('tools.environment_info')); text((await tools.environment_info({"environment_id":"<ENVIRONMENT>"})).status);
+05:custom_tool_call_output:Script completed
+    Output:
+     | Call: await tools.environment_info(args).
+    Parameters: object
+      environment_id (required): string
+      Other fields forbidden.
+    Returns: object
+      cwd (required): value; see #/definitions/PathUri
+      error (optional): string
+      filesystem (optional): object
+      id (required): string
+      network (optional): object
+      shell (optional): string
+      status (required): string
+    #/definitions/PathUri:
+      value: string
+
+    Returns the environment's status, cwd, shell and permissions. | ready
+
+## Tool declaration
+Script completed
+Output:
+
+Call: await tools.environment_info(args).
+Parameters: object
+  environment_id (required): string
+  Other fields forbidden.
+Returns: object
+  cwd (required): value; see #/definitions/PathUri
+  error (optional): string
+  filesystem (optional): object
+  id (required): string
+  network (optional): object
+  shell (optional): string
+  status (required): string
+#/definitions/PathUri:
+  value: string
+
+Returns the environment's status, cwd, shell and permissions.
+ready
+
+Scenario: Code Mode off
+
+## Window 1
+-- request 1 (request) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+01:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
+02:message/user:
+    <environment_context><environment id="<ENVIRONMENT>"/></environment_context>
+03:message/user:
+    Is the workspace ready?
+-- request 2 (request) --
+04:function_call/environment_info:{"environment_id":"<ENVIRONMENT>"}
+05:function_call_output:
+{
+  "cwd": "<CWD>",
+  "filesystem": {
+    "access": "restricted",
+    "entries": [
+      {
+        "access": "read",
+        "special": ":root"
+      },
+      {
+        "access": "write",
+        "path": "<CWD>"
+      },
+      {
+        "access": "write",
+        "special": ":slash_tmp"
+      },
+      {
+        "access": "write",
+        "special": ":tmpdir"
+      },
+      {
+        "access": "read",
+        "missing_path_behavior": "skip",
+        "path": "<CWD>/.git"
+      },
+      {
+        "access": "read",
+        "missing_path_behavior": "skip",
+        "path": "<CWD>/.agents"
+      },
+      {
+        "access": "read",
+        "missing_path_behavior": "skip",
+        "path": "<CWD>/.codex"
+      },
+      {
+        "access": "read",
+        "missing_path_behavior": "skip",
+        "path": "<CWD>/.aws"
+      }
+    ],
+    "type": "managed",
+    "workspace_roots": [
+      "<CWD>"
+    ]
+  },
+  "id": "<ENVIRONMENT>",
+  "network": {
+    "access": "restricted"
+  },
+  "shell": "<HOST_SHELL>",
+  "status": "ready"
+}
+
+## Tool declaration
+{
+  "description": "Returns the environment's status, cwd, shell and permissions.",
+  "name": "environment_info",
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "environment_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "environment_id"
+    ],
+    "type": "object"
+  },
+  "strict": false,
+  "type": "function"
+}

@@ -13,6 +13,7 @@ use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_analytics::AnalyticsEventsClient;
+use codex_config::McpServerAuth;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
 use codex_core::StartThreadOptions;
@@ -37,10 +38,12 @@ use codex_features::CurrentTimeSource;
 use codex_features::Feature;
 use codex_http_client::DestinationPolicy;
 use codex_http_client::NetworkPolicyController;
+use codex_login::AuthHeaders;
 use codex_login::CodexAuth;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::codex_apps_mcp_server_config;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::auth::AuthMode;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
@@ -59,6 +62,7 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ToolMode;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -134,6 +138,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use std::time::Instant;
 use test_case::test_case;
 use tokio::sync::oneshot;
 use wiremock::Mock;
@@ -1282,6 +1287,7 @@ async fn code_mode_excludes_mcp_servers_using_their_configured_identity() -> Res
                                     "properties": {},
                                     "additionalProperties": false,
                                 }),
+                                output_schema: None,
                                 defer_loading: false,
                             },
                         )],
@@ -2204,6 +2210,8 @@ async fn code_mode_mcp_metadata_keeps_originating_window_after_compaction() -> R
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -2498,6 +2506,636 @@ async fn direct_result_metadata_retained_budget_preserves_resource_access() -> R
     Ok(())
 }
 
+fn hosted_result_auth(account: &'static str) -> CodexAuth {
+    let mut headers = http::HeaderMap::new();
+    headers.insert("authorization", "Bearer session-token".parse().unwrap());
+    headers.insert("chatgpt-account-id", account.parse().unwrap());
+    CodexAuth::Headers(AuthHeaders::new(headers))
+}
+
+fn apps_rpc_call_id(rpc: &Value) -> &str {
+    rpc["params"]["_meta"]["_codex_apps"]["call_id"]
+        .as_str()
+        .expect("Apps request carries the executed call ID")
+}
+
+fn assert_nested_apps_call_ids(rpcs: &[Value]) {
+    let mut ids = std::collections::HashSet::new();
+    for rpc in rpcs {
+        let call_id = apps_rpc_call_id(rpc);
+        let suffix = call_id
+            .strip_prefix("exec-")
+            .expect("nested call ID prefix");
+        let uuid = uuid::Uuid::parse_str(suffix).expect("nested call UUID");
+        assert_eq!(uuid.get_version(), Some(uuid::Version::Random));
+        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+        assert_eq!(suffix, uuid.to_string());
+        assert!(ids.insert(call_id), "nested call IDs must be distinct");
+    }
+}
+
+#[tokio::test]
+async fn websocket_custom_provider_omits_private_exec_and_late_wait_results_on_retry() -> Result<()>
+{
+    let case = ResultBodyCase::Shared(None);
+    skip_if_no_network!(Ok(()));
+    use tracing_subscriber::util::SubscriberInitExt;
+    // Keep the socket pump on this thread so its trace subscriber is local to the test.
+    let trace = tempfile::NamedTempFile::new()?;
+    let _subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_env_filter("tungstenite::protocol=trace")
+        .with_writer(trace.reopen()?)
+        .finish()
+        .set_default();
+    let apps = responses::start_mock_server().await;
+    let apps_server = AppsTestServer::mount(&apps).await?;
+    // Hold the third RPC until the model has already received its call inventory.
+    let (reached, admitted) = oneshot::channel();
+    let (release_result, held) = std::sync::mpsc::channel();
+    let gate = Mutex::new(Some((reached, held)));
+    let result = serde_json::json!({"content": [{"type":"text", "text":"late private result"}]});
+    Mock::given(body_partial_json(
+        serde_json::json!({"method":"tools/call","params":{"arguments":{"title":"late"}}}),
+    ))
+    .respond_with(move |request: &Request| {
+        let (reached, held) = gate.lock().unwrap().take().unwrap();
+        reached.send(()).unwrap();
+        held.recv_timeout(Duration::from_secs(30)).unwrap();
+        let rpc: Value = serde_json::from_slice(&request.body).unwrap();
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"jsonrpc":"2.0", "id":rpc["id"], "result":result}))
+    })
+    .with_priority(/*p*/ 1)
+    .mount(&apps)
+    .await;
+    let code = "const t = ALL_TOOLS.find(t => t.name.endsWith('create_event')); \
+                for (const title of ['first', 'second']) await tools[t.name]({title, starts_at: 'noon'}); \
+                const pending = tools[t.name]({title:'late', starts_at:'noon'}); \
+                yield_control(); await pending; text('done')";
+    let mut exec = ev_custom_tool_call("call-events", "exec", code);
+    exec["item"]["id"] = "exec-events".into();
+    let wait = |id| {
+        let args = serde_json::json!({"cell_id": "1"});
+        let call = responses::ev_function_call(id, "wait", &args.to_string());
+        vec![ev_response_created(id), call, ev_completed(id)]
+    };
+    // Each of the first two sockets closes before completing the tool-output request.
+    let switch = ev_response_created("interrupted");
+    let server = responses::start_websocket_server(vec![
+        vec![
+            vec![ev_response_created("warmup"), ev_completed("warmup")],
+            vec![ev_response_created("resp-1"), exec, ev_completed("resp-1")],
+            wait("poll"),
+            wait("wait"),
+            vec![],
+        ],
+        vec![vec![switch.clone()]],
+        vec![vec![ev_response_created("resp-2"), ev_completed("resp-2")]],
+    ])
+    .await;
+    let release = server.gate_response_event(&switch);
+    let poll = server.gate_response_event(&ev_response_created("poll"));
+    let mut builder = case
+        .builder(apps_server.chatgpt_base_url, AuthMode::Headers)
+        .with_config(|config| {
+            // This test isolates result authorization across retries with full inventory enabled.
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .unwrap();
+            // The fork's timeout is operator-owned, not a model wait argument.
+            cap_yield(config, 5_000);
+            config.model_provider.stream_max_retries = Some(2);
+        });
+    let test = builder.build_with_websocket_server(&server).await?;
+    let rotate = async {
+        // Yield can precede admission. Poll while the admitted result is still held.
+        admitted.await?;
+        poll.send(()).unwrap();
+        server
+            .wait_for_request(/*connection_index*/ 0, /*request_index*/ 3)
+            .await;
+        release_result.send(())?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 0),
+        )
+        .await?;
+        struct OtherAccount;
+        impl codex_login::ExternalAuth for OtherAccount {
+            fn resolve(&self) -> codex_login::ExternalAuthFuture<'_, CodexAuth> {
+                Box::pin(async { Ok(hosted_result_auth("other-account")) })
+            }
+            fn refresh(
+                &self,
+                _: codex_login::ExternalAuthRefreshContext,
+            ) -> codex_login::ExternalAuthFuture<'_, CodexAuth> {
+                self.resolve()
+            }
+        }
+        test.thread_manager
+            .auth_manager()
+            .set_external_auth(Arc::new(OtherAccount))
+            .await?;
+        release.send(()).expect("release retry under second owner");
+        anyhow::Ok(())
+    };
+    tokio::try_join!(test.submit_turn("Create calendar events"), rotate)?;
+
+    let connections = server.connections();
+    assert_eq!(
+        connections.iter().map(Vec::len).collect::<Vec<_>>(),
+        [5, 1, 1]
+    );
+    assert_eq!(connections[0][0].body_json()["generate"], false);
+    let delta = connections[0][2].body_json();
+    assert_eq!(delta["previous_response_id"], "resp-1");
+    let retry = connections[1][0].body_json();
+    // Retrying across owners must preserve only the ordinary conversation on this provider.
+    let mut expected = connections[2][0].body_json();
+    assert!(expected.get("previous_response_id").is_none());
+    assert!(expected.get("tool_results").is_none());
+    let private_prefix = "called calendar_create_event for";
+    let log = fs::read_to_string(trace.path())?;
+    // Match each received request to its send. Clear server sends when their responses arrive.
+    let mut logged = false;
+    let mut received = 0;
+    for line in log.lines() {
+        logged |= line.starts_with("TRACE tungstenite::protocol: Sending frame: opcode=TEXT,");
+        if line.starts_with(
+            r#"TRACE tungstenite::protocol: Received message {"type":"response.create","#,
+        ) {
+            received += 1;
+            assert_eq!(std::mem::take(&mut logged), !line.contains(private_prefix));
+        } else if line.starts_with("TRACE tungstenite::protocol: Received message ") {
+            logged = false;
+        }
+    }
+    assert_eq!(received, connections.iter().map(Vec::len).sum::<usize>());
+    // The lower-level writer also emits metadata for each traced frame.
+    assert_eq!(
+        log.matches("TRACE tungstenite::protocol::frame: writing frame")
+            .count(),
+        log.matches("TRACE tungstenite::protocol: Sending frame:")
+            .count(),
+    );
+    assert!(!expected.to_string().contains(private_prefix));
+    assert!(!expected.to_string().contains("tool_result_call_id"));
+    let timestamp = "x-codex-ws-stream-request-start-ms";
+    expected["client_metadata"][timestamp] = retry["client_metadata"][timestamp].clone();
+    let input = expected["input"].as_array_mut().unwrap();
+    assert!(input.last().unwrap()["output"].to_string().contains("done"));
+    let output = input
+        .iter_mut()
+        .find(|item| item["type"] == "custom_tool_call_output")
+        .unwrap();
+    assert_eq!(output["call_id"], "call-events");
+    let calls = output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"]
+        .as_array_mut()
+        .unwrap();
+    let executed = recorded_apps_tool_calls(&apps).await;
+    assert_eq!(executed.len(), 3);
+    assert_nested_apps_call_ids(&executed);
+    for (call, title) in calls[..2].iter().zip(["first", "second"]) {
+        assert_eq!(
+            call["arguments"],
+            serde_json::json!({"title": title, "starts_at": "noon"})
+        );
+        assert!(call.get("tool_result").is_none());
+        assert!(call.get("tool_result_call_id").is_none());
+    }
+    let late_on_exec = calls.len() == 3;
+    assert_eq!(delta["input"], serde_json::json!([output]));
+    let polled = connections[0][3].body_json();
+    // A call first reported after the exec yields belongs to the poll output.
+    let before = if late_on_exec { &delta } else { &polled };
+    let bound = before["input"].as_array().unwrap().last().unwrap();
+    let origin = input
+        .iter_mut()
+        .find(|item| **item == *bound)
+        .expect("original pending output");
+    let calls = &mut origin["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
+    let call = calls.as_array_mut().unwrap().last_mut().unwrap();
+    assert_eq!(call["arguments"]["title"], "late");
+    assert!(call.get("tool_result").is_none());
+    assert!(call.get("tool_result_call_id").is_none());
+    assert!(!retry.to_string().contains("late private result"));
+    assert_eq!(retry, expected);
+    let completed = connections[0][4].body_json();
+    let wait_output = expected["input"].as_array().unwrap().last().unwrap();
+    assert_eq!(wait_output["call_id"], "wait");
+    if completed.get("previous_response_id").is_some() {
+        expected["input"] = serde_json::json!([wait_output]);
+        expected["previous_response_id"] = "wait".into();
+    }
+    expected["client_metadata"][timestamp] = completed["client_metadata"][timestamp].clone();
+    assert_eq!(completed, expected);
+    let accounts: Vec<_> = server
+        .handshakes()
+        .iter()
+        .map(|h| h.header("chatgpt-account-id").unwrap())
+        .collect();
+    assert_eq!(accounts, ["account_id", "account_id", "other-account"]);
+    test.codex.shutdown_and_wait().await?;
+    server.shutdown().await;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultBodyCase {
+    Ungranted,
+    Shared(Option<&'static str>),
+    ModelBearer,
+    AppsHeader(&'static str),
+    AppsEnvHeader(&'static str),
+    AppsHeaderHelper,
+    OAuth,
+    FeatureOff(Option<&'static str>),
+}
+
+impl ResultBodyCase {
+    fn builder(self, base_url: String, auth: AuthMode) -> TestCodexBuilder {
+        let mut builder = result_metadata_apps_builder(base_url, "user@example.com");
+        if self == Self::Ungranted {
+            return builder;
+        }
+        if auth == AuthMode::Headers {
+            builder = builder.with_auth(hosted_result_auth("account_id"));
+        }
+        builder.with_config(move |config| {
+            config.model_provider.include_internal_metadata = true;
+            config.model_provider.requires_openai_auth = true;
+            if let Self::Shared(Some(sku)) | Self::FeatureOff(Some(sku)) = self {
+                config.model_provider.http_headers =
+                    Some(HashMap::from([("X-OpenAI-Product-Sku".into(), sku.into())]));
+            }
+            if self == Self::ModelBearer {
+                config.model_provider.experimental_bearer_token =
+                    Some("independent-model-token".into());
+            }
+            if !matches!(self, Self::FeatureOff(_)) {
+                let features = &mut config.features;
+                features.disable(Feature::ExecutedToolCallMetadata).unwrap();
+                features
+                    .enable(Feature::ConnectorToolResultPassthrough)
+                    .unwrap();
+            }
+        })
+    }
+
+    fn apps_override(self, base_url: &str) -> Option<McpServerConfig> {
+        let mut config = codex_apps_mcp_server_config(
+            base_url, /*apps_mcp_product_sku*/ None, /*originator*/ None,
+        );
+        let McpServerTransportConfig::StreamableHttp {
+            http_headers,
+            env_http_headers,
+            http_headers_helper,
+            ..
+        } = &mut config.transport
+        else {
+            unreachable!("Apps uses streamable HTTP")
+        };
+        match self {
+            Self::OAuth => config.auth = McpServerAuth::OAuth,
+            Self::AppsHeader(name) => {
+                *http_headers = Some(HashMap::from([(name.into(), "Bearer apps".into())]))
+            }
+            // Exercise the configured header name even when the variable is currently unset.
+            Self::AppsEnvHeader(name) => {
+                *env_http_headers = Some(HashMap::from([(
+                    name.into(),
+                    "CODEX_TEST_APPS_TOKEN".into(),
+                )]))
+            }
+            Self::AppsHeaderHelper => {
+                let command = if cfg!(windows) {
+                    r#"echo {"Authorization":"Bearer apps"}"#
+                } else {
+                    r#"printf '{"Authorization":"Bearer apps"}'"#
+                };
+                *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new(command));
+            }
+            Self::Ungranted | Self::Shared(_) | Self::ModelBearer | Self::FeatureOff(_) => {
+                return None;
+            }
+        }
+        Some(config)
+    }
+}
+
+fn result_metadata_relay(
+    server: McpServerContribution,
+) -> Arc<codex_extension_api::ExtensionRegistry<Config>> {
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.mcp_server_contributor(Arc::new(ResultMetadataTestControl {
+        server: Mutex::new(server),
+        gate: Mutex::new(None),
+    }));
+    Arc::new(extensions.build())
+}
+
+#[test_case(ToolMode::Direct, ResultBodyCase::Ungranted, AuthMode::Chatgpt; "direct")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::Ungranted, AuthMode::Chatgpt; "code_mode")]
+#[test_case(ToolMode::Direct, ResultBodyCase::Shared(None), AuthMode::Headers; "custom_direct")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::Shared(None), AuthMode::Headers; "custom_code_mode")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::OAuth, AuthMode::Headers; "hosted_oauth_gateway_headers")]
+#[test_case(ToolMode::CodeModeOnly, ResultBodyCase::OAuth, AuthMode::Chatgpt; "hosted_oauth_chatgpt")]
+#[test_case(ToolMode::Direct, ResultBodyCase::ModelBearer, AuthMode::Headers; "independent_model_bearer")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeader("Authorization"), AuthMode::Headers; "static_authorization")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeader("X-API-Key"), AuthMode::Headers; "static_api_key")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Authorization"), AuthMode::Headers; "env_authorization")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Cookie"), AuthMode::Headers; "unset_env_cookie")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsEnvHeader("Originator"), AuthMode::Headers; "env_originator")]
+#[test_case(ToolMode::Direct, ResultBodyCase::AppsHeaderHelper, AuthMode::Headers; "hosted_apps_headers_helper")]
+#[test_case(ToolMode::Direct, ResultBodyCase::FeatureOff(None), AuthMode::Headers; "private_results_disabled")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn result_metadata_preserves_results_within_request_budget(
+    tool_mode: ToolMode,
+    case: ResultBodyCase,
+    auth: AuthMode,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let apps = responses::start_mock_server().await;
+    let arguments = [
+        serde_json::json!({ "search": "large" }),
+        serde_json::json!({ "search": "medium-1" }),
+        serde_json::json!({ "search": "medium-2" }),
+        serde_json::json!({ "search": "medium-3" }),
+        serde_json::json!({ "search": "medium-4" }),
+        serde_json::json!({ "search": "medium-5" }),
+        serde_json::json!({ "search": "oversized" }),
+        serde_json::json!({ "search": "small" }),
+    ];
+    let resource_access = serde_json::json!({
+        "schema_version": 1,
+        "resource_coverage": "complete",
+        "resources": [],
+    });
+    let result_metadata = [
+        serde_json::json!({
+            "payload": "l".repeat(31 * 1024),
+            "openai/resource_access": resource_access,
+        }),
+        serde_json::json!({ "payload": "m".repeat(450 * 1024) }),
+        serde_json::json!({ "payload": "m".repeat(450 * 1024) }),
+        serde_json::json!({ "payload": "m".repeat(450 * 1024) }),
+        serde_json::json!({ "payload": "m".repeat(450 * 1024) }),
+        serde_json::json!({ "payload": "m".repeat(450 * 1024) }),
+        serde_json::json!({
+            "payload": "o".repeat(40 * 1024),
+            "openai/resource_access": {
+                "schema_version": 1,
+                "resource_coverage": "complete",
+                "resources": ["r".repeat(40 * 1024)],
+            },
+        }),
+        serde_json::json!({ "status": "ok" }),
+    ];
+    let metadata_sizes = result_metadata
+        .iter()
+        .map(|metadata| serde_json::to_vec(metadata).unwrap().len())
+        .collect::<Vec<_>>();
+    assert!(metadata_sizes.iter().sum::<usize>() > 2 * 1024 * 1024);
+    assert!(metadata_sizes.iter().sum::<usize>() < 15 * 1024 * 1024);
+    assert!(serde_json::to_vec(&result_metadata[6]["openai/resource_access"])?.len() > 32 * 1024);
+    let shared = matches!(case, ResultBodyCase::Shared(_));
+    let budget_case = case == ResultBodyCase::Ungranted || shared;
+    let count = if budget_case { arguments.len() } else { 1 };
+    let arguments = &arguments[..count];
+    let result_metadata = &result_metadata[..count];
+    let granted = case != ResultBodyCase::Ungranted;
+    let direct = tool_mode == ToolMode::Direct;
+    let count_only = granted && !direct;
+    for (arguments, metadata) in arguments.iter().zip(result_metadata) {
+        let mut result = serde_json::json!({
+            "content": [{ "type": "text", "text": RESULT_METADATA_PRIVATE_RESULT }],
+            "isError": false,
+            "_meta": metadata,
+        });
+        if count_only {
+            result["structuredContent"] = serde_json::json!({"matches": [arguments["search"]]});
+        }
+        Mock::given(method("POST"))
+            .and(path("/api/codex/ps/mcp"))
+            .and(body_partial_json(serde_json::json!({
+                "method": "tools/call",
+                "params": { "arguments": arguments },
+            })))
+            .respond_with(move |request: &Request| {
+                match case {
+                    ResultBodyCase::AppsHeader(name) => {
+                        assert_eq!(request.headers[name], "Bearer apps")
+                    }
+                    ResultBodyCase::AppsHeaderHelper => {
+                        assert_eq!(request.headers["authorization"], "Bearer apps")
+                    }
+                    ResultBodyCase::AppsEnvHeader("Cookie") => {
+                        assert!(!request.headers.contains_key("cookie"))
+                    }
+                    _ => {}
+                }
+                let request: Value = serde_json::from_slice(&request.body).unwrap();
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": result,
+                }))
+            })
+            .with_priority(/*p*/ 1)
+            .mount(&apps)
+            .await;
+    }
+    // Exact argument matches take precedence over the shared fallback mounted afterward.
+    let apps_server = mount_result_metadata_app(
+        &apps, /*result_metadata*/ None, /*is_error*/ false,
+    )
+    .await?;
+    let builder = if let Some(config) = case.apps_override(&apps_server.chatgpt_base_url) {
+        // Only the override points at the gateway, so a compatibility fallback cannot pass.
+        case.builder(server.uri(), auth)
+            .with_extensions(result_metadata_relay(McpServerContribution::HostedApps {
+                config: Box::new(config),
+                protocol_mode: None,
+                request_hook: None,
+                auth_provider: None,
+            }))
+    } else {
+        case.builder(apps_server.chatgpt_base_url, auth)
+    };
+    let mut builder = builder.with_config(move |config| {
+        // Keep the full-inventory budget coverage independent of connector-only capture.
+        config
+            .features
+            .enable(Feature::ExecutedToolCallMetadata)
+            .unwrap();
+        if direct {
+            config.features.disable(Feature::CodeModeOnly).unwrap();
+            config.features.disable(Feature::CodeMode).unwrap();
+        }
+    });
+    let test = if case == ResultBodyCase::AppsHeaderHelper {
+        builder.build(&server).await?
+    } else {
+        builder.build_with_auto_env(&server).await?
+    };
+    assert_eq!(test.thread_manager.auth_manager().auth_mode(), Some(auth));
+    let call_ids = [
+        "call-1", "call-2", "call-3", "call-4", "call-5", "call-6", "call-7", "call-8",
+    ];
+    let call_ids = &call_ids[..count];
+    let mut events = if direct {
+        arguments
+            .iter()
+            .zip(call_ids)
+            .map(|(arguments, call_id)| {
+                responses::ev_function_call_with_namespace(
+                    call_id,
+                    "mcp__codex_apps__messagesearch",
+                    RESULT_METADATA_TOOL,
+                    &arguments.to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    } else {
+        let arguments = serde_json::to_string(arguments)?;
+        let code = format!(
+            "const tool = ALL_TOOLS.find(({{ name }}) => name.endsWith(\"{RESULT_METADATA_TOOL}\")); \
+             const results = []; \
+             for (const args of {arguments}) {{ \
+                 const result = await tools[tool.name](args); \
+                 results.push({{ content: result.content, isError: Boolean(result.isError), \
+                     hasMeta: Object.hasOwn(result, \"_meta\") }}); \
+             }} \
+             text({count_only} ? results.length : JSON.stringify(results));"
+        );
+        vec![ev_custom_tool_call("call-1", "exec", &code)]
+    };
+    events.push(ev_completed("resp-1"));
+    let initial = responses::mount_sse_once(&server, sse(events)).await;
+    let follow_up = responses::mount_sse_once(&server, sse(vec![ev_completed("resp-2")])).await;
+    test.submit_turn("Search the connected app").await?;
+    let initial = initial.single_request();
+    assert!(
+        initial.has_message_with_input_texts("user", |texts| {
+            texts == ["Search the connected app"]
+        })
+    );
+    assert_eq!(
+        tool_names(&initial.body_json())
+            .iter()
+            .any(|name| name == "exec"),
+        !direct,
+    );
+    let request = follow_up.single_request();
+    if case == ResultBodyCase::ModelBearer {
+        assert_eq!(
+            request.header("authorization").as_deref(),
+            Some("Bearer independent-model-token")
+        );
+    }
+    let executed = recorded_apps_tool_calls(&apps).await;
+    let mut actual_arguments = executed
+        .iter()
+        .map(|call| {
+            assert_eq!(call["params"]["name"], RESULT_METADATA_TOOL);
+            call["params"]["arguments"].clone()
+        })
+        .collect::<Vec<_>>();
+    actual_arguments.sort_by_key(Value::to_string);
+    assert_eq!(actual_arguments, arguments);
+    if direct {
+        for (call_id, args) in call_ids.iter().zip(arguments) {
+            let rpc = executed
+                .iter()
+                .find(|rpc| &rpc["params"]["arguments"] == args)
+                .expect("each direct call reached the Apps server");
+            assert_eq!(apps_rpc_call_id(rpc), *call_id);
+            let output = request.function_call_output(call_id);
+            assert_eq!(
+                output["output"].as_array().expect("direct output content"),
+                &[serde_json::json!({
+                    "type": "input_text",
+                    "text": RESULT_METADATA_PRIVATE_RESULT,
+                })],
+            );
+            assert!(!output["output"].to_string().contains("payload"));
+        }
+    } else {
+        assert_nested_apps_call_ids(&executed);
+        let (body, success) = custom_tool_output_body_and_success(&request, "call-1");
+        assert_ne!(success, Some(false), "Code Mode failed: {body}");
+        let expected = if count_only {
+            serde_json::json!(arguments.len())
+        } else {
+            serde_json::json!(vec![
+                serde_json::json!({
+                    "content": [{ "type": "text", "text": RESULT_METADATA_PRIVATE_RESULT }],
+                    "isError": false,
+                    "hasMeta": false,
+                });
+                arguments.len()
+            ])
+        };
+        assert_eq!(serde_json::from_str::<Value>(&body)?, expected);
+    }
+    let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
+    if direct {
+        for item in &captured {
+            if let ResponseItem::FunctionCallOutput { output, .. } = item {
+                assert_eq!(output.success, Some(true));
+            }
+        }
+    }
+    assert!(
+        captured
+            .iter()
+            .map(codex_protocol::models::executed_tool_call_metadata_bytes)
+            .sum::<usize>()
+            >= metadata_sizes[..count].iter().sum::<usize>()
+    );
+    let captured = serde_json::to_value(captured)?;
+    let mut inputs = vec![
+        (request.input(), granted),
+        (captured.as_array().unwrap().clone(), true),
+    ];
+    if shared {
+        let next = responses::mount_sse_once(&server, sse(vec![ev_completed("resp-3")])).await;
+        test.submit_turn("Finish").await?;
+        inputs.push((next.single_request().input(), true));
+    }
+    for (input, include_metadata) in inputs {
+        let mut calls = Vec::new();
+        for output in &input {
+            let metadata = &output["internal_chat_message_metadata_passthrough"];
+            if let Some(recorded) = metadata["executed_tool_calls"].as_array() {
+                assert_eq!(metadata["tool_calls_complete"], true);
+                calls.extend(recorded.iter().cloned());
+            }
+        }
+        assert_eq!(calls.len(), arguments.len());
+        let expected_calls = arguments
+            .iter()
+            .enumerate()
+            .map(|(index, arguments)| {
+                let name = calls[index]["name"].as_str().unwrap();
+                assert!(name.ends_with(RESULT_METADATA_TOOL));
+                let mut call = serde_json::json!({ "name": name, "arguments": arguments });
+                if include_metadata {
+                    call["tool_result_metadata"] = result_metadata[index].clone();
+                }
+                call
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls, expected_calls);
+    }
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}
+
 #[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "copies_full_metadata_without_rules")]
 #[test_case(true, true, true, true, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "accepted_error_keeps_metadata")]
 #[test_case(true, true, false, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "missing_metadata_stays_absent")]
@@ -2571,14 +3209,14 @@ async fn result_metadata_follows_call_binding(
     if !host_owned {
         let mut extensions = ExtensionRegistryBuilder::<Config>::new();
         extensions.mcp_server_contributor(Arc::new(ResultMetadataTestControl {
-            server: Mutex::new(McpServerContribution::Set {
-                name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-                config: Box::new(codex_apps_mcp_server_config(
+            server: Mutex::new(McpServerContribution::set(
+                CODEX_APPS_MCP_SERVER_NAME.to_string(),
+                Box::new(codex_apps_mcp_server_config(
                     &apps_server.chatgpt_base_url,
                     /*apps_mcp_product_sku*/ None,
                     /*originator*/ None,
                 )),
-            }),
+            )),
             gate: Mutex::new(None),
         }));
         builder = builder.with_extensions(Arc::new(extensions.build()));
@@ -2816,6 +3454,8 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -2874,15 +3514,15 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
         original_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
         true
     );
-    // R6 binds delayed calls to the issuing connection, while accepted A keeps its host proof.
-    *control.server.lock().unwrap() = McpServerContribution::Set {
-        name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        config: Box::new(codex_apps_mcp_server_config(
+    // Delayed calls stay with their issuing connection; an accepted result keeps its host proof.
+    *control.server.lock().unwrap() = McpServerContribution::set(
+        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        Box::new(codex_apps_mcp_server_config(
             &refreshed_apps.chatgpt_base_url,
             /*apps_mcp_product_sku*/ None,
             /*originator*/ None,
         )),
-    };
+    );
     let current_config = test.codex.config().await;
     let _ = test
         .codex
@@ -3024,6 +3664,8 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
                 /*originator*/ None,
             )),
             protocol_mode: None,
+            request_hook: None,
+            auth_provider: None,
         }),
         gate: Mutex::new(Some((reached_tx, release_rx))),
     });
@@ -4103,6 +4745,83 @@ text(JSON.stringify(result));
     Ok(())
 }
 
+/// A single-environment cell can select fields from the current step's info object.
+/// Changing permissions between turns must be visible through the same tool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_environment_info_tracks_turn_permissions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    mock_server::run(&[&server], async {
+        let test = test_codex()
+            .with_config(|config| {
+                config.features.enable(Feature::CodeModeOnly).unwrap();
+                config
+                    .features
+                    .enable(Feature::DeferEnvironmentContext)
+                    .unwrap();
+                config.workspace_roots = vec![config.cwd.clone()];
+            })
+            .build_with_auto_env(&server)
+            .await?;
+        let selection = test.executor_environment().selection();
+        let cwd = selection.cwd.inferred_native_path_string();
+        let args = serde_json::json!({"environment_id": selection.environment_id});
+        let code = format!(
+            r#"
+const {{ id, status, cwd, filesystem, network }} = await tools.environment_info({args});
+const workspace = filesystem.entries.find(rule => rule.path === cwd && rule.access === "write");
+text({{ id, status, cwd, roots: filesystem.workspace_roots, workspace, access: network.access }});
+"#
+        );
+        for (network, access) in [
+            (NetworkSandboxPolicy::Restricted, "restricted"),
+            (NetworkSandboxPolicy::Enabled, "enabled"),
+        ] {
+            let profile = PermissionProfile::workspace_write_with(
+                &[],
+                network,
+                /*exclude_tmpdir_env_var*/ false,
+                /*exclude_slash_tmp*/ false,
+            );
+            let call_id = format!("info-{access}");
+            let mock = responses::mount_sse_sequence(
+                &server,
+                vec![
+                    sse(vec![
+                        ev_custom_tool_call(&call_id, "exec", &code),
+                        ev_completed(&format!("lookup-{access}")),
+                    ]),
+                    sse(vec![ev_completed(&format!("done-{access}"))]),
+                ],
+            )
+            .await;
+            test.submit_turn_with_permission_profile(
+                "Check the current workspace and network",
+                profile,
+            )
+            .await?;
+
+            let (output, success) =
+                custom_tool_output_body_and_success(&mock.requests()[1], &call_id);
+            assert_ne!(success, Some(false), "environment_info failed: {output}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&output)?,
+                serde_json::json!({
+                    "id": selection.environment_id,
+                    "status": "ready",
+                    "cwd": cwd,
+                    "roots": [cwd],
+                    "workspace": {"path": cwd, "access": "write"},
+                    "access": access,
+                })
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[cfg_attr(windows, ignore = "flaky on windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_nested_tool_calls_can_run_in_parallel() -> Result<()> {
@@ -4110,81 +4829,19 @@ async fn code_mode_nested_tool_calls_can_run_in_parallel() -> Result<()> {
 
     let server = responses::start_mock_server().await;
     mock_server::run(&[&server], async {
-        let mut builder =
-            test_codex()
-                .with_model("test-gpt-5.1-codex")
-                .with_config(move |config| {
-                    let _ = config.features.enable(Feature::CodeMode);
-                    let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
-                });
-        let test = builder.build(&server).await?;
-
-        let warmup_code = r#"
-const args = {
-  sleep_after_ms: 10,
-  barrier: {
-    id: "code-mode-parallel-tools-warmup",
-    participants: 2,
-    timeout_ms: 1_000,
-  },
-};
-
-await Promise.all([
-  tools.test_sync_tool(args),
-  tools.test_sync_tool(args),
-]);
-"#;
-        let code = r#"
-const args = {
-  sleep_after_ms: 300,
-  barrier: {
-    id: "code-mode-parallel-tools",
-    participants: 2,
-    timeout_ms: 1_000,
-  },
-};
-
-const results = await Promise.all([
-  tools.test_sync_tool(args),
-  tools.test_sync_tool(args),
-]);
-
-text(JSON.stringify(results));
-"#;
-
-        let response_mock = responses::mount_sse_sequence(
+        let (_test, response) = run_code_mode_turn(
             &server,
-            vec![
-                sse(vec![
-                    ev_response_created("resp-warm-1"),
-                    ev_custom_tool_call("call-warm-1", "exec", warmup_code),
-                    ev_completed("resp-warm-1"),
-                ]),
-                sse(vec![
-                    ev_assistant_message("msg-warm-1", "warmup done"),
-                    ev_completed("resp-warm-2"),
-                ]),
-                sse(vec![
-                    ev_response_created("resp-1"),
-                    ev_custom_tool_call("call-1", "exec", code),
-                    ev_completed("resp-1"),
-                ]),
-                sse(vec![
-                    ev_assistant_message("msg-1", "done"),
-                    ev_completed("resp-2"),
-                ]),
-            ],
+            "run nested tools in parallel",
+            r#"
+const args = {
+  barrier: { id: "code-mode-parallel-tools", participants: 2, timeout_ms: 1_000 },
+};
+const results = await Promise.all([tools.test_sync_tool(args), tools.test_sync_tool(args)]);
+text(JSON.stringify(results));
+"#,
         )
-        .await;
-
-        test.submit_turn("warm up nested tools in parallel").await?;
-
-        test.submit_turn("run nested tools in parallel").await?;
-
-        let req = response_mock
-            .last_request()
-            .expect("parallel code mode run should send a completion request");
-        let items = custom_tool_output_items(&req, "call-1");
+        .await?;
+        let items = custom_tool_output_items(&response.single_request(), "call-1");
         assert_eq!(items.len(), 2);
         assert_eq!(text_item(&items, /*index*/ 1), "[\"ok\",\"ok\"]");
 
@@ -6028,16 +6685,47 @@ text("session b done");
     Ok(())
 }
 
+#[derive(Default)]
+struct BackgroundApprovalGate {
+    exec_started: tokio::sync::Notify,
+    release_exec: tokio::sync::Notify,
+    release_command: tokio::sync::Notify,
+}
+
+impl ToolLifecycleContributor for BackgroundApprovalGate {
+    fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if input.call_id == "call-1" {
+                self.exec_started.notify_one();
+                self.release_exec.notified().await;
+            } else if matches!(input.call_id, "check-file" | "wait-cell") {
+                self.release_command.notify_one();
+            } else if input.tool_name.name == "test_sync_tool" {
+                self.release_command.notified().await;
+            }
+        })
+    }
+}
+
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(false; "wait_after_approval")]
+#[test_case(true; "wait_during_approval")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Result<()> {
+async fn code_mode_background_keeps_running_on_later_turn(
+    wait_during_approval: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
+    let gate = Arc::new(BackgroundApprovalGate::default());
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.tool_lifecycle_contributor(gate.clone());
     let mut builder = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
         .with_model("test-gpt-5.1-codex")
         .with_config(|config| {
-            let _ = config.features.enable(Feature::CodeMode);
+            config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::CriticalPathTiming).unwrap();
         });
     let test = builder.build(&server).await?;
     let resumed_file = test.workspace_path("code-mode-yield-resumed.txt");
@@ -6045,14 +6733,11 @@ async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Resu
     let write_file_command = format!("printf resumed > {resumed_file_quoted}");
     let wait_for_file_command =
         format!("while [ ! -f {resumed_file_quoted} ]; do sleep 0.01; done; printf ready");
-    let barrier = serde_json::json!({"barrier": {
-        "id": "background-command-approval", "participants": 2, "timeout_ms": 60_000,
-    }});
     let code = format!(
         r#"
 text("before yield");
 yield_control();
-await tools.test_sync_tool({barrier});
+await tools.test_sync_tool({{}});
 await tools.exec_command({{
     cmd: {write_file_command:?}, sandbox_permissions: "require_escalated",
     justification: "write the resumed file",
@@ -6079,12 +6764,24 @@ text("after yield");
     )
     .await;
 
-    test.submit_turn_with_approval_and_permission_profile(
-        "start yielded exec",
-        AskForApproval::OnRequest,
-        PermissionProfile::read_only(),
-    )
-    .await?;
+    let start = Instant::now();
+    let (_, origin) = tokio::try_join!(
+        test.submit_turn_with_approval_and_permission_profile(
+            "start yielded exec",
+            AskForApproval::OnRequest,
+            PermissionProfile::read_only(),
+        ),
+        async {
+            tokio::time::timeout(Duration::from_secs(20), gate.exec_started.notified()).await?;
+            let timing = codex_core::test_support::observe_turn_timing(&test.codex)
+                .await
+                .expect("active originating turn");
+            gate.release_exec.notify_one();
+            Ok(timing)
+        }
+    )?;
+    let yielded = Instant::now();
+    let frozen = origin(start, yielded).expect("complete yielded exec");
 
     let first_request = first_completion.single_request();
     let first_items = custom_tool_output_items(&first_request, "call-1");
@@ -6095,28 +6792,27 @@ text("after yield");
     );
     assert_eq!(text_item(&first_items, /*index*/ 1), "before yield");
 
-    responses::mount_sse_once(
+    // In the control the file must appear without a wait. This also proves the
+    // command's approval has cleared before the model asks for the cell result.
+    if !wait_during_approval {
+        let args = serde_json::json!({"cmd": wait_for_file_command});
+        responses::mount_sse_once(
+            &server,
+            sse(vec![
+                ev_response_created("resp-file"),
+                responses::ev_function_call("check-file", "exec_command", &args.to_string()),
+                ev_completed("resp-file"),
+            ]),
+        )
+        .await;
+    }
+    let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
+    let args = serde_json::json!({"cell_id": cell_id, "yield_time_ms": 30_000});
+    let wait = responses::mount_function_call_agent_response(
         &server,
-        sse(vec![
-            ev_response_created("resp-3"),
-            responses::ev_function_call("release-cell", "test_sync_tool", &barrier.to_string()),
-            responses::ev_function_call(
-                "call-2",
-                "exec_command",
-                &serde_json::to_string(&serde_json::json!({
-                    "cmd": wait_for_file_command,
-                }))?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-    )
-    .await;
-    let second_completion = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-2", "file appeared"),
-            ev_completed("resp-4"),
-        ]),
+        "wait-cell",
+        &args.to_string(),
+        "wait",
     )
     .await;
 
@@ -6145,6 +6841,9 @@ text("after yield");
     })
     .await;
     assert_ne!(approval.turn_id, servicing_turn);
+    let servicing = codex_core::test_support::observe_turn_timing(&test.codex)
+        .await
+        .expect("active servicing turn");
     test.codex
         .submit(Op::ExecApproval {
             id: approval.effective_approval_id(),
@@ -6157,12 +6856,21 @@ text("after yield");
     })
     .await;
 
-    let second_request = second_completion.single_request();
-    assert!(
-        second_request
-            .function_call_output_text("call-2")
-            .is_some_and(|output| output.ends_with("ready"))
+    if !wait_during_approval {
+        let output = wait
+            .function_call
+            .single_request()
+            .function_call_output_text("check-file")
+            .expect("shell output");
+        assert!(output.ends_with("ready"), "{output}");
+    }
+    let items = function_tool_output_items(&wait.completion.single_request(), "wait-cell");
+    assert_eq!(text_item(&items, /*index*/ 1), "after yield");
+    assert_eq!(
+        servicing(yielded, Instant::now()).is_none(),
+        wait_during_approval
     );
+    assert_eq!(origin(start, yielded), Some(frozen));
     assert_eq!(fs::read_to_string(&resumed_file)?, "resumed");
 
     Ok(())
@@ -7318,6 +8026,67 @@ async fn code_mode_deduplicates_printed_mcp_results_only_when_enabled(enabled: b
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_can_decode_mcp_resources_larger_than_the_model_output_limit() -> Result<()> {
+    use serde_json::json;
+
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    AppsTestServer::mount(&server).await?;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(|request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "protocolVersion": body["params"]["protocolVersion"],
+                    "capabilities": {"tools": {}, "resources": {}},
+                    "serverInfo": {"name": "files", "version": "1.0"}
+                }
+            }))
+        })
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let blob = BASE64_STANDARD.encode([0xab; 8_192]);
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "resources/read"})))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {"contents": [{"uri": "file:///data", "blob": blob}]},
+            }))
+        })
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/api/codex/ps/mcp", server.uri());
+    let code = r#"
+const resource = await tools.read_mcp_resource({ server: "files", uri: "file:///data" });
+const bytes = Uint8Array.fromBase64(JSON.parse(resource).contents[0].blob);
+text([bytes.length, bytes.every(byte => byte === 0xab)]);
+"#;
+    let (_, follow_up) =
+        run_code_mode_turn_with_config(&server, "Read the binary resource", code, move |config| {
+            config.tool_output_token_limit = Some(1_000);
+            let files = serde_json::from_value(json!({"url": url, "required": true})).unwrap();
+            config
+                .mcp_servers
+                .set(HashMap::from([("files".to_string(), files)]))
+                .unwrap();
+        })
+        .await?;
+    let (output, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
+    assert_eq!(output, "[8192,true]");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_print_structured_mcp_tool_result_fields() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -7613,6 +8382,7 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
             model.node_repl_auto_review_required = auto_review_required
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             if reviewer_constraint.is_some_and(|value| value != "large_prompt") || check_detail {
@@ -7700,7 +8470,15 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
     } else {
         10_000
     };
-    let padding = "a".repeat(snapshot_padding);
+    // Repeated letters are cheap under the model-visible estimator. Use dense,
+    // separable numeric tokens so the first review actually reaches the fixed
+    // image budget, without exceeding the REPL evidence byte cap.
+    let prompt_pressure = reviewer_constraint == Some("large_prompt");
+    let padding = if prompt_pressure {
+        "0 ".repeat(snapshot_padding / 2)
+    } else {
+        "a".repeat(snapshot_padding)
+    };
     let snapshot_args = |marker| {
         let padding = if check_detail && marker == DIRECT_NODE_REPL_MIDDLE {
             ""
@@ -7716,7 +8494,10 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
     let code = r#"
 await tools.mcp__node_repl_echo({ message: "guardian-hidden-unrelated-result" });
 await tools.mcp__node_repl__js({ code: 'nodeRepl.fail()' });
-await tools.mcp__node_repl__js({ code: `nodeRepl.write(${JSON.stringify("a".repeat(SNAPSHOT_PADDING) + ["guardian-visible", "dom-middle"].join("-") + "b".repeat(SNAPSHOT_PADDING))})` });
+const padding = (token) => token.repeat(SNAPSHOT_PADDING / token.length);
+const before = PROMPT_PRESSURE ? "0 " : "a";
+const after = PROMPT_PRESSURE ? "1 " : "b";
+await tools.mcp__node_repl__js({ code: `nodeRepl.write(${JSON.stringify(padding(before) + ["guardian-visible", "dom-middle"].join("-") + padding(after))})` });
 await tools.mcp__node_repl__echo({ message: ["guardian-visible-other-", "tool-result"].join("") });
 await tools.mcp__node_repl__encrypted_output({});
 await tools.mcp__node_repl__js({ code: 'nodeRepl.empty()' });
@@ -7729,6 +8510,7 @@ await tools.exec_command({ cmd: "printf second", sandbox_permissions: "require_e
 "#
     .replace("node_repl", repl_server)
     .replace("SNAPSHOT_PADDING", &snapshot_padding.to_string())
+    .replace("PROMPT_PRESSURE", &prompt_pressure.to_string())
     .replace("REVIEWER_COMPACTION", &reviewer_compaction.to_string())
     .replace("LARGE_IMAGE", &check_detail.to_string());
     let response_mock = responses::mount_sse_sequence(&server, {
@@ -7937,6 +8719,7 @@ async fn direct_cua_screenshots_reach_synchronous_guardian(
             model.node_repl_auto_review_required = false
         })
         .with_config(move |config| {
+            config.guardian_sync_elastic_budget = None;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             for feature in [
@@ -8245,6 +9028,7 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
         })
         .with_config(|config| {
             config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::ConfigTools).unwrap();
         });
     let test = builder.build_with_auto_env(&server).await?;
     // A cannot invoke its editor until B is executing in the next turn.
@@ -8254,7 +9038,8 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     responses::mount_sse_once(&server, sse(vec![
         ev_response_created("resp-a"),
         ev_custom_tool_call("call-a", "exec", &format!(
-            "yield_control();\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__apply_patch('A')).generation);"
+            "yield_control();\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__apply_patch('A')).generation);\n\
+             await tools.codex_settings__update({{max_concurrent_subagents: 8}}).catch(e => text(String(e)));"
         )),
         ev_completed("resp-a"),
     ])).await;
@@ -8312,6 +9097,8 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     let a_output = function_tool_output_items(&live, "call-wait-a");
     assert!(text_item(&a_output, /*index*/ 0).starts_with("Script completed"));
     assert_eq!(text_item(&a_output, /*index*/ 1), "A_ORIGIN:1");
+    // A may finish its work but cannot open a settings confirmation in B.
+    assert!(text_item(&a_output, /*index*/ 2).contains("no longer active"));
     Ok(())
 }
 
@@ -8509,6 +9296,62 @@ text(`echo=${result.structuredContent.echo}`);
     Ok(())
 }
 
+#[test_case(ToolMode::CodeMode; "mixed")]
+#[test_case(ToolMode::CodeModeOnly; "code_mode_only")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn request_permissions_is_deferred_in_all_tools_without_search(mode: ToolMode) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_custom_tool_call(
+                    "lookup",
+                    "exec",
+                    r#"
+const tool = ALL_TOOLS.find(({ name }) => name === "permissions__request_permissions");
+text(typeof tools[tool.name]);
+"#,
+                ),
+                ev_completed("lookup"),
+            ]),
+            sse(vec![
+                ev_assistant_message("msg", "done"),
+                ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_model_info_override("gpt-5.4", move |model| {
+            model.tool_mode = Some(mode);
+            model.supports_search_tool = false;
+            model.use_responses_lite = false;
+        })
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_turn("Find the permission request tool in ALL_TOOLS")
+        .await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let tools = &requests[0].body_json()["tools"];
+    assert!(!tools.to_string().contains("request_permissions"));
+    assert_eq!(
+        custom_tool_output_last_non_empty_text(&requests[1], "lookup").as_deref(),
+        Some("function")
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exports_all_tools_metadata_for_builtin_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -8619,6 +9462,7 @@ async fn code_mode_uses_the_first_dynamic_tool_for_a_normalized_name() -> Result
                             "properties": {},
                             "additionalProperties": false,
                         }),
+                        output_schema: None,
                         defer_loading: false,
                     })
                 })
@@ -8833,8 +9677,20 @@ async fn code_mode_renders_local_refs_in_outbound_exec_description() -> Result<(
     let response = responses::mount_sse_once(
         &server,
         sse(vec![
-            ev_assistant_message("msg-1", "done"),
+            ev_custom_tool_call(
+                "describe-schema",
+                "exec",
+                r#"text(describe_tool("boolean_search", { detail: "output" }));"#,
+            ),
             ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let follow_up = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-2", "done"),
+            ev_completed("resp-2"),
         ]),
     )
     .await;
@@ -8881,6 +9737,22 @@ async fn code_mode_renders_local_refs_in_outbound_exec_description() -> Result<(
                         }
                     }
                 }),
+                output_schema: Some(serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "results": {"type": "array", "items": {"$ref": "#/$defs/Result"}}
+                    },
+                    "required": ["results"],
+                    "additionalProperties": false,
+                    "$defs": {
+                        "Result": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}},
+                            "required": ["text"],
+                            "additionalProperties": false
+                        }
+                    }
+                })),
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(base_test.config.clone())
@@ -8907,6 +9779,14 @@ async fn code_mode_renders_local_refs_in_outbound_exec_description() -> Result<(
     assert!(exec_description.contains("query (optional): value"));
     assert!(exec_description.contains("exactly one, variant 1: string"));
     assert!(exec_description.contains("each item: value; see #/$defs/Clause"));
+    assert!(!exec_description.contains("#/$defs/Result"));
+    assert!(!exec_description.contains("results (required)"));
+    let (output, success) =
+        custom_tool_output_body_and_success(&follow_up.single_request(), "describe-schema");
+    assert_ne!(success, Some(false), "{output}");
+    assert!(output.contains("results (required): array"), "{output}");
+    assert!(output.contains("#/$defs/Result:"), "{output}");
+    assert!(output.contains("text (required): string"), "{output}");
 
     Ok(())
 }
@@ -8960,6 +9840,7 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools(
                             name: "hidden-dynamic-tool".to_string(),
                             description: "A blocked hidden dynamic tool.".to_string(),
                             input_schema: serde_json::json!({ "type": "object" }),
+                            output_schema: None,
                             defer_loading: true,
                         },
                     )],
@@ -8979,6 +9860,7 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools(
                                 "required": ["city"],
                                 "additionalProperties": false,
                             }),
+                            output_schema: None,
                             defer_loading: true,
                         },
                     )],
@@ -9190,6 +10072,7 @@ async fn code_mode_excludes_configured_nested_tool_namespaces() -> Result<()> {
                             "properties": {},
                             "additionalProperties": false,
                         }),
+                        output_schema: None,
                         defer_loading: false,
                     },
                 )],
@@ -9437,9 +10320,12 @@ async fn code_mode_only_keeps_mcp_tools_direct_when_nested_exposure_is_omitted()
     Ok(())
 }
 
+#[test_case(ToolMode::CodeMode; "mixed")]
+#[test_case(ToolMode::CodeModeOnly; "code_mode_only")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_exposure() -> Result<()>
-{
+async fn exec_describes_and_calls_mcp_tools_omitted_from_direct_and_deferred(
+    mode: ToolMode,
+) -> Result<()> {
     skip_if_wine_exec!(
         Ok(()),
         "requires a Windows test_stdio_server in the Wine-exec environment"
@@ -9449,24 +10335,33 @@ async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_expos
     let server = responses::start_mock_server().await;
     let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
     let environment_id = remote_aware_environment_id();
+    // The oversized namespace sorts first. Use multibyte text to stay within
+    // the Windows environment variable limit while exceeding the byte budget.
+    let oversized = "界".repeat(22_000);
+    let instructions = "Use this server to echo messages.".repeat(300);
+    let servers_to_add = [("large", oversized), ("rmcp", instructions)];
     let mut builder = test_codex()
-        .with_model_info_override("gpt-5.4", |model| {
+        .with_model_info_override("gpt-5.4", move |model| {
+            model.tool_mode = Some(mode);
             model.supports_search_tool = true;
         })
         .with_config(move |config| {
-            let _ = config.features.enable(Feature::CodeModeOnly);
             let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                "rmcp".to_string(),
-                serde_json::from_value(serde_json::json!({
-                    "command": rmcp_test_server_bin,
-                    "environment_id": environment_id,
-                    "cwd": config.cwd,
-                    "omit_tools_from": ["direct", "deferred"],
-                    "supports_parallel_tool_calls": true,
-                }))
-                .expect("test MCP server config should be valid"),
-            );
+            for (name, instructions) in &servers_to_add {
+                servers.insert(
+                    name.to_string(),
+                    serde_json::from_value(serde_json::json!({
+                        "command": rmcp_test_server_bin,
+                        "environment_id": environment_id,
+                        "cwd": config.cwd,
+                        "env": {"MCP_TEST_SERVER_INSTRUCTIONS": instructions},
+                        "enabled_tools": ["echo", "cwd"],
+                        "omit_tools_from": ["direct", "deferred"],
+                        "supports_parallel_tool_calls": true,
+                    }))
+                    .expect("test MCP server config should be valid"),
+                );
+            }
             config
                 .mcp_servers
                 .set(servers)
@@ -9483,8 +10378,9 @@ async fn code_mode_only_can_call_mcp_tools_hidden_from_direct_and_deferred_expos
                 "call-1",
                 "exec",
                 r#"
+const large = ALL_TOOLS.find(({ name }) => name === "mcp__large__echo");
 const results = await Promise.all([
-  tools.mcp__rmcp__echo({ message: "ping" }),
+  tools[large.name]({ message: "ping" }),
   tools.mcp__rmcp__echo({ message: "pong" }),
 ]);
 text(results.map(({ structuredContent }) => structuredContent?.echo ?? "missing").join(","));
@@ -9511,12 +10407,23 @@ text(results.map(({ structuredContent }) => structuredContent?.echo ?? "missing"
         namespace_child_tool(&first_request, "mcp__rmcp", "echo").is_none(),
         "MCP tool omitted from direct and deferred exposure must remain hidden at the top level"
     );
+    let exec_description = first_request["tools"]
+        .as_array()
+        .expect("request tools")
+        .iter()
+        .find(|tool| tool["name"] == "exec")
+        .and_then(|tool| tool["description"].as_str())
+        .expect("exec description");
+    let roster = core_test_support::nested_tools::fragments(
+        first_request["input"].as_array().expect("request input"),
+    )
+    .concat();
+    assert!(!exec_description.contains("mcp__large__echo("));
+    assert!(!exec_description.contains("mcp__rmcp__echo("));
+    assert!(roster.contains("mcp__large__echo"));
+    assert!(roster.contains("mcp__rmcp__cwd"));
     assert!(
-        core_test_support::nested_tools::fragments(
-            first_request["input"].as_array().expect("request input")
-        )
-        .concat()
-        .contains("mcp__rmcp__echo"),
+        roster.contains("mcp__rmcp__echo"),
         "hidden MCP tool must remain available inside Code Mode"
     );
 

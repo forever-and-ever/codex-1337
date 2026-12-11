@@ -116,7 +116,7 @@ async fn exec_command_with_tty(
             codex_exec_server::ExecStartOptions::default(),
             tty,
             turn.initial_environments
-                .primary()
+                .resolve_env(/*target*/ None)
                 .expect("turn environment")
                 .environment()
                 .as_ref(),
@@ -147,7 +147,7 @@ async fn exec_command_with_tty(
             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
             permissions: TerminalPermissions::for_launch(
                 turn.initial_environments
-                    .primary()
+                    .resolve_env(/*target*/ None)
                     .expect("turn environment"),
                 turn,
                 TerminalSandboxSource::Native,
@@ -700,7 +700,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
             permissions: TerminalPermissions::for_launch(
                 turn.initial_environments
-                    .primary()
+                    .resolve_env(/*target*/ None)
                     .expect("turn environment"),
                 &turn,
                 TerminalSandboxSource::Native,
@@ -765,7 +765,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
     let (session, turn) = test_session_and_turn().await;
     let manager = &session.services.unified_exec_manager;
     let process_id = manager.allocate_process_id().await;
-    let (terminate_started_tx, _terminate_started_rx) = watch::channel(false);
+    let (terminate_started_tx, mut terminate_started_rx) = watch::channel(false);
     let allow_terminate = Arc::new(Notify::new());
     let process = blocking_terminate_unified_process(
         process_id,
@@ -793,7 +793,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
             permissions: TerminalPermissions::for_launch(
                 turn.initial_environments
-                    .primary()
+                    .resolve_env(/*target*/ None)
                     .expect("turn environment"),
                 &turn,
                 TerminalSandboxSource::Native,
@@ -849,13 +849,26 @@ async fn terminating_during_stdin_poll_returns_exited_response(
     } else {
         manager.release_process_id(process_id).await;
     }
+    // The remote stop waits for the acknowledgement supplied by this test.
+    let terminate_task = tokio::spawn({
+        let process = Arc::clone(&process);
+        async move { process.terminate_gracefully().await }
+    });
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        terminate_started_rx.wait_for(|started| *started),
+    )
+    .await??;
+    assert!(!process.cancellation_token().is_cancelled());
     allow_terminate.notify_one();
-    process.terminate_confirmed().await?;
 
-    let output = tokio::time::timeout(Duration::from_secs(2), poll_task)
-        .await
-        .expect("poll should finish")
-        .expect("poll task should not panic")?;
+    let (terminated, output) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(terminate_task, poll_task)
+    })
+    .await
+    .expect("termination and poll should finish after acknowledgement");
+    terminated.expect("termination task should not panic");
+    let output = output.expect("poll task should not panic")?;
     assert_eq!(
         (output.process_id, output.event_call_id.as_str()),
         (None, "call")
@@ -1080,7 +1093,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
         let entry = store.processes.get_mut(&process_id).unwrap();
         entry.permissions = TerminalPermissions::for_launch(
             turn.initial_environments
-                .primary()
+                .resolve_env(/*target*/ None)
                 .expect("turn environment"),
             &turn,
             TerminalSandboxSource::Native,
@@ -1151,7 +1164,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
         .unwrap()
         .environment_id = turn
         .initial_environments
-        .primary()
+        .resolve_env(/*target*/ None)
         .unwrap()
         .selection
         .environment_id

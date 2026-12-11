@@ -297,8 +297,8 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     assert_eq!(app.reconnect.connection_epoch, local_epoch);
     assert!(
         app.app_event_tx
-            .app_event_tx
-            .same_channel(&local_sender.app_event_tx)
+            .channel()
+            .same_channel(&local_sender.channel())
     );
     assert!(!app.backend_handoffs.can_reuse(home_id));
 

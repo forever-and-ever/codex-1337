@@ -79,6 +79,16 @@ impl App {
     ) -> Result<(Config, crate::local_settings::LocalSettings)> {
         let (mut config, local_settings) = projected;
         if let Some(defaults) = defaults.as_ref() {
+            if app_server.uses_remote_workspace()
+                && let Some(reviewer) = defaults.config.approvals_reviewer
+                && self.harness_overrides.approvals_reviewer.is_none()
+                && !config
+                    .config_layer_stack
+                    .layers_high_to_low()
+                    .any(|layer| layer.config.get("approvals_reviewer").is_some())
+            {
+                config.approvals_reviewer = reviewer.to_core();
+            }
             crate::projectless::apply_defaults(
                 &mut config,
                 &self.harness_overrides,

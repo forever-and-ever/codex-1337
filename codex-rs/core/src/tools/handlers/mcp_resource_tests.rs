@@ -190,7 +190,7 @@ fn serialize_function_output_preserves_small_payload() {
 
     let output = serialize_function_output(payload, TruncationPolicy::Bytes(1_024))
         .expect("serialize function output")
-        .into_text();
+        .log_output();
 
     assert_eq!(output, expected);
 }
@@ -213,9 +213,25 @@ fn serialize_function_output_caps_read_resource_payload() {
     let expected = truncate_text(&serialized, truncation_policy * 1.2);
 
     let output = serialize_function_output(payload, truncation_policy)
-        .expect("serialize bounded function output")
-        .into_text();
+        .expect("serialize bounded function output");
+    let args = ToolPayload::Function {
+        arguments: "{}".to_string(),
+    };
 
-    assert_ne!(output, serialized);
-    assert_eq!(output, expected);
+    assert_ne!(expected, serialized);
+    assert_eq!(output.log_output(), expected);
+    assert_eq!(
+        output.to_response_item("read", &args),
+        FunctionToolOutput::from_text(expected, Some(true)).to_response_item("read", &args)
+    );
+    assert_eq!(
+        codex_tools::HookToolOutput::post_tool_use_payload(
+            &output,
+            &codex_tools::ToolName::plain("read_mcp_resource"),
+            "read",
+            Value::Null,
+        )
+        .map(|payload| payload.tool_response),
+        Some(Value::String(serialized))
+    );
 }

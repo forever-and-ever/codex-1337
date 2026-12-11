@@ -92,6 +92,7 @@ use codex_thread_store::LoadThreadHistoryParams;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::approx_token_count;
+use core_test_support::AnswerPrompt;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::apps_enabled_builder;
 use core_test_support::context_snapshot;
@@ -264,11 +265,11 @@ impl SkillProvider for CatalogSkillProvider {
 }
 
 const FULL_CATALOG_CONTEXT_WINDOW: i64 = 40_000;
-const SHORTENING_CONTEXT_WINDOW: i64 = 11_000;
+const SHORTENING_CONTEXT_WINDOW: i64 = 10_000;
 const EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
-const HOST_OMITTING_CONTEXT_WINDOW: i64 = 1_800;
+const HOST_OMITTING_CONTEXT_WINDOW: i64 = 900;
 const MIXED_EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
-const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 5_700;
+const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 4_750;
 const HOST_CATALOG: [(&str, &str); 4] = [
     (
         "host-alpha",
@@ -436,24 +437,43 @@ fn skill_lines<'a>(catalog_text: &'a str, name_prefix: &str) -> Vec<&'a str> {
         .collect()
 }
 
+pub(super) fn listed_skill_summary(line: &str) -> Option<(&str, &str)> {
+    let entry = line.strip_prefix("- ")?;
+    let (label, remainder) = entry.split_once(": ").unwrap_or((entry, ""));
+    if let Some((name, root)) = label.rsplit_once(" [r")
+        && let Some(index) = root.strip_suffix(']')
+        && !index.is_empty()
+        && index.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Some((name, remainder));
+    }
+    let description = remainder
+        .rsplit_once(" (")
+        .map_or("", |(description, _)| description);
+    Some((label, description))
+}
+
+fn has_listed_skill(text: &str, name: &str) -> bool {
+    text.lines()
+        .filter_map(listed_skill_summary)
+        .any(|(listed, _)| listed == name)
+}
+
 fn skill_names<'a>(skill_lines: &[&'a str]) -> Vec<&'a str> {
     skill_lines
         .iter()
         .map(|line| {
-            line.strip_prefix("- ")
-                .and_then(|line| line.split_once(": ").map(|(name, _)| name))
-                .unwrap_or_else(|| panic!("skill line should contain a name separator: {line}"))
+            listed_skill_summary(line)
+                .unwrap_or_else(|| panic!("expected a skill row: {line}"))
+                .0
         })
         .collect()
 }
 
 fn rendered_description(skill_line: &str) -> &str {
-    let (_, after_name) = skill_line
-        .split_once(": ")
-        .unwrap_or_else(|| panic!("skill line should contain a name separator: {skill_line}"));
-    after_name
-        .split_once(" (")
-        .map_or("", |(description, _)| description)
+    listed_skill_summary(skill_line)
+        .unwrap_or_else(|| panic!("expected a skill row: {skill_line}"))
+        .1
 }
 
 fn assert_full_descriptions(skill_lines: &[&str], expected: &[(&str, &str)]) {
@@ -808,17 +828,21 @@ async fn capability_sections_render_in_order_with_host_repo_and_plugin_skills(
         developer_text.contains("sample:sample-search: inspect sample data"),
         "expected namespaced plugin skill summary in developer message: {developer_messages:?}"
     );
+    for expected in [
+        ("repo-search", "inspect repo data"),
+        ("host-search", "inspect host data"),
+    ] {
+        assert!(
+            developer_text
+                .lines()
+                .filter_map(listed_skill_summary)
+                .any(|summary| summary == expected),
+            "expected {expected:?} in developer message: {developer_messages:?}"
+        );
+    }
     assert!(
-        developer_text.contains("repo-search: inspect repo data"),
-        "expected repo skill summary in developer message: {developer_messages:?}"
-    );
-    assert!(
-        !developer_text.contains("outer-search:"),
+        !has_listed_skill(&developer_text, "outer-search"),
         "hidden project markers must not expose containing-repository skills: {developer_messages:?}"
-    );
-    assert!(
-        developer_text.contains("host-search: inspect host data"),
-        "expected host skill summary in developer message: {developer_messages:?}"
     );
 
     let user_text = request.message_input_texts("user").join("\n");
@@ -1099,7 +1123,7 @@ async fn repository_skill_cache_cannot_read_inaccessible_files(
     assert_eq!(requests.len(), 3);
     let first_developer_texts = requests[0].message_input_texts("developer");
     let first_catalog = catalog_text(&first_developer_texts, "repo");
-    assert!(first_catalog.contains("- repo-revoked:"));
+    assert!(has_listed_skill(first_catalog, "repo-revoked"));
 
     let second_developer_texts = requests[1].message_input_texts("developer");
     assert!(
@@ -1179,7 +1203,7 @@ pub(super) async fn repository_skill_grant_history(
     let (extensions, _events) =
         catalog_extensions(SkillCatalog::default(), /*include_host_provider*/ true);
     let harness = TestCodexHarness::with_auto_env_builder(
-        test_codex()
+        super::current_time_reminder::test_codex_with_fixed_clock()
             .with_extensions(extensions)
             .with_model_info_override("gpt-5.5", |model| {
                 model.include_skills_usage_instructions = false
@@ -1295,14 +1319,14 @@ pub(super) async fn repository_skill_grant_history(
                 harness.write_file("nested/.git", "").await?;
             }
             test.codex
-                .submit(Op::RequestPermissionsResponse {
-                    id: request.call_id,
-                    response: RequestPermissionsResponse {
+                .answer_permissions(
+                    &request,
+                    RequestPermissionsResponse {
                         permissions: permissions.clone(),
                         scope,
                         strict_auto_review: false,
                     },
-                })
+                )
                 .await?;
         }
         wait_for_event(&test.codex, |event| {
@@ -1316,8 +1340,8 @@ pub(super) async fn repository_skill_grant_history(
         .map(|request| {
             request
                 .message_input_texts("developer")
-                .join("\n")
-                .contains("- approved-skill:")
+                .iter()
+                .any(|text| has_listed_skill(text, "approved-skill"))
         })
         .collect::<Vec<_>>();
     // Earlier catalog entries remain in the request history after access expires.
@@ -2219,14 +2243,14 @@ async fn executor_skill_tool_reads_references_under_current_permissions(
         };
         thread
             .thread
-            .submit(Op::RequestPermissionsResponse {
-                id: request.call_id,
-                response: RequestPermissionsResponse {
+            .answer_permissions(
+                &request,
+                RequestPermissionsResponse {
                     permissions: requested_permissions,
                     scope: PermissionGrantScope::Turn,
                     strict_auto_review: false,
                 },
-            })
+            )
             .await?;
     }
     wait_for_event(&thread.thread, |event| {
@@ -2700,17 +2724,20 @@ async fn production_turn_aliases_catalogs_with_separate_cloud_budget() -> Result
             "model request should include the {alias} skill root: {developer_text}"
         );
     }
-    for (marker, alias, prefix, suffix) in [
-        ("executor package: ", "e0", "executor", ""),
-        ("cloud package: ", "c0", "cloud", ""),
-        ("", "r0", "host", "/SKILL.md"),
+    for (marker, alias, prefix) in [
+        ("executor package: ", "e0", "executor"),
+        ("cloud package: ", "c0", "cloud"),
     ] {
         for name in ["search", "review", "summarize"] {
             assert!(
-                developer_text.contains(&format!("({marker}{alias}/{prefix}-{name}{suffix})")),
+                developer_text.contains(&format!("({marker}{alias}/{prefix}-{name})")),
                 "model request should retain the aliased {prefix}-{name} skill: {developer_text}"
             );
         }
+    }
+
+    for name in ["search", "review", "summarize"] {
+        assert!(developer_text.contains(&format!("- host-{name} [r0]: ")));
     }
 
     Ok(())
@@ -2937,7 +2964,7 @@ async fn production_turn_shortens_host_only_catalog_with_the_full_budget() -> Re
     let host_lines = skill_lines(catalog_text(&developer_texts, "host"), "host");
 
     assert_shortened_descriptions(&host_lines, &HOST_CATALOG);
-    assert!(metadata_cost(&host_lines) <= 240);
+    assert!(metadata_cost(&host_lines) <= 200);
 
     Ok(())
 }
@@ -2949,7 +2976,7 @@ async fn production_turn_shortens_executor_only_catalog_with_the_full_budget() -
     let executor_lines = skill_lines(catalog_text(&developer_texts, "exec"), "exec");
 
     assert_shortened_descriptions(&executor_lines, &EXECUTOR_CATALOG);
-    assert!(metadata_cost(&executor_lines) <= 240);
+    assert!(metadata_cost(&executor_lines) <= 200);
 
     Ok(())
 }
@@ -2968,7 +2995,7 @@ async fn production_turn_shares_catalog_budget_across_host_and_executor_sections
 
     assert_shortened_descriptions(&host_lines, &HOST_CATALOG);
     assert_shortened_descriptions(&executor_lines, &EXECUTOR_CATALOG);
-    assert!(metadata_cost(&combined_lines) <= 220);
+    assert!(metadata_cost(&combined_lines) <= 200);
 
     Ok(())
 }
@@ -3029,7 +3056,7 @@ async fn production_turn_keeps_full_host_only_catalog_when_it_fits() -> Result<(
 
     assert_full_descriptions(&host_lines, &HOST_CATALOG);
     assert!(host_catalog.contains("### Skill roots"));
-    assert!(host_catalog.contains("(r0/host-alpha/SKILL.md)"));
+    assert!(host_catalog.contains("- host-alpha [r0]:"));
 
     Ok(())
 }
@@ -3128,8 +3155,8 @@ async fn production_turn_keeps_host_aliases_and_amends_catalog_changes() -> Resu
         ),
     ];
     let expected_skill_lines = vec![
-        "- a-second-00: d (r1/a-second-00/SKILL.md)".to_string(),
-        "- z-first-00: d (r0/z-first-00/SKILL.md)".to_string(),
+        "- a-second-00 [r1]: d".to_string(),
+        "- z-first-00 [r0]: d".to_string(),
     ];
     let actual = response
         .requests()
@@ -3144,7 +3171,7 @@ async fn production_turn_keeps_host_aliases_and_amends_catalog_changes() -> Resu
             let skill_lines = developer_text
                 .lines()
                 .filter(|line| {
-                    line.starts_with("- a-second-00:") || line.starts_with("- z-first-00:")
+                    line.starts_with("- a-second-00 [") || line.starts_with("- z-first-00 [")
                 })
                 .map(str::to_string)
                 .collect::<Vec<_>>();
@@ -3228,8 +3255,8 @@ async fn production_turn_keeps_host_aliases_and_amends_catalog_changes() -> Resu
             1,
             "one materialized skill catalog per context: {catalog:?}"
         );
-        assert!(catalog[0].contains("- z-first-01: changed "));
-        assert!(catalog[0].contains("- z-first-06: d "));
+        assert!(catalog[0].contains("- z-first-01 [r0]: changed"));
+        assert!(catalog[0].contains("- z-first-06 [r0]: d"));
         assert!(!catalog[0].contains("a-second-05"));
         assert!(!catalog[0].contains("### Changed skills"));
     }
@@ -4024,7 +4051,7 @@ async fn production_turn_preserves_empty_core_compatible_host_fragment() -> Resu
         "Host-only skill.",
     )];
     let (developer_texts, warning_messages) =
-        rendered_catalogs(&host_skills, &[], /*context_window*/ 1_000).await?;
+        rendered_catalogs(&host_skills, &[], /*context_window*/ 500).await?;
     let host_fragment = developer_texts
         .iter()
         .find(|text| text.contains("## Skills"))
@@ -4034,7 +4061,7 @@ async fn production_turn_preserves_empty_core_compatible_host_fragment() -> Resu
             )
         });
 
-    assert!(!host_fragment.contains(&format!("- {}:", host_skills[0].0)));
+    assert!(!has_listed_skill(host_fragment, host_skills[0].0));
     assert!(!host_fragment.contains("## Host skills update"));
     assert_eq!(
         warning_messages,

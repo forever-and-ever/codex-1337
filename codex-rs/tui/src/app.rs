@@ -238,14 +238,15 @@ pub(crate) mod plan_review_selection;
 pub(crate) use farm::FarmFailure;
 mod file_change_approvals;
 mod history_pagination;
+pub(crate) use history_pagination::HistoryPageOwner;
 mod history_ui;
-mod question_history;
 mod idle_restart;
 mod input;
 mod link_hover;
 mod loaded_threads;
 mod misalignment_policy;
 mod model_defaults;
+mod question_history;
 pub(crate) mod thread_link_handoff;
 pub(crate) use turn_submissions::ui_requests::UiReply;
 mod navigation_config;
@@ -333,6 +334,7 @@ pub(crate) mod transcript_export;
 mod user_verification;
 mod user_verification_errors;
 mod user_verification_requests;
+mod view_routing;
 mod voice_owner;
 mod warming;
 #[cfg(test)]
@@ -358,6 +360,7 @@ use self::side::SideParentStatusChange;
 use self::side::SideThreadState;
 use self::side_companion::SideCompanion;
 use self::startup_prompts::*;
+pub(crate) use self::thread_events::ThreadInterruptFailure;
 use self::thread_events::*;
 
 const EXTERNAL_EDITOR_HINT: &str = "Save and close external editor to continue.";
@@ -571,7 +574,7 @@ fn resumable_thread(
 fn rollout_path_is_resumable(rollout_path: &Path) -> bool {
     // The logical `.jsonl` name may be backed by its framed `.jsonl.zst` file.
     codex_rollout::existing_rollout_with_metadata_sync(rollout_path)
-        .is_some_and(|(_, metadata)| metadata.len() > 0)
+        .is_some_and(|(_, metadata)| metadata.is_file() && metadata.len() > 0)
 }
 
 #[derive(Debug, Default)]
@@ -595,6 +598,7 @@ pub(crate) struct App {
     pub(crate) session_telemetry: SessionTelemetry,
     terminal_size_tags: crate::terminal_size_telemetry::LaunchTags,
     pub(crate) app_event_tx: AppEventSender,
+    backend_event_generations: HashMap<crate::backend_id::BackendId, Uuid>,
     pub(crate) chat_widget: ChatWidget,
     workspace_command_runner: Option<WorkspaceCommandRunner>,
     /// Legacy bootstrap and server-setting inputs; local preferences live in `local_settings`.
@@ -889,8 +893,11 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
-        event: TuiEvent,
+        mut event: TuiEvent,
     ) -> Result<AppRunControl> {
+        if let TuiEvent::Key(key) = &mut event {
+            *key = self.resolve_key_layout(tui, *key);
+        }
         if matches!(
             &event,
             TuiEvent::Key(_) | TuiEvent::Mouse(_) | TuiEvent::Paste(_)
@@ -928,8 +935,11 @@ impl App {
         let scheduled_draw = matches!(event, TuiEvent::Draw);
         self.transcript_view
             .sync_patch_approval(self.chat_widget.current_patch_approval());
-        // A chooser action must never decide a modal that has not been painted yet.
-        if (self.conversation_frame.chooser_area().is_some()
+        // Input for a chooser or previous prompt cannot decide an unseen request.
+        let queued_prompt_needs_draw =
+            self.overlay.is_none() && self.chat_widget.queued_prompt_needs_draw();
+        if (queued_prompt_needs_draw
+            || self.conversation_frame.chooser_area().is_some()
             || self.sidebar().is_some_and(|pane| pane.close.is_some()))
             && self.chat_widget.has_active_modal()
             && matches!(
@@ -1123,10 +1133,14 @@ impl App {
 
         let mut event = if let TuiEvent::Key(mut key_event) = event {
             if let Some(slot) = crate::chatwidget::ModelSlotKey::from_key(key_event)
-                && self.chat_widget.keymap_contexts() != crate::keymap::KeymapContextSet::raw_key_capture()
+                && self.chat_widget.keymap_contexts()
+                    != crate::keymap::KeymapContextSet::raw_key_capture()
             {
                 if key_event.kind == KeyEventKind::Press {
-                    let unavailable = self.reconnect.offline || self.current_displayed_thread_id().is_some_and(|id| self.thread_unavailable(id));
+                    let unavailable = self.reconnect.offline
+                        || self
+                            .current_displayed_thread_id()
+                            .is_some_and(|id| self.thread_unavailable(id));
                     self.chat_widget.handle_model_slot(slot, unavailable);
                 }
                 self.cancel_pending_key_chord();
@@ -1440,7 +1454,16 @@ impl App {
                         .chat_widget
                         .handle_paste_burst_tick(tui.frame_requester())
                     {
-                        tui.defer_screen_size(screen_size);
+                        if !cfg!(windows)
+                            && matches!(event, TuiEvent::Draw)
+                            && self.chat_widget.prepare_typing_preview()
+                        {
+                            let drawn = self.render_chat_widget_frame(tui, screen_size);
+                            self.chat_widget.finish_typing_preview();
+                            drawn?;
+                        } else {
+                            tui.defer_screen_size(screen_size);
+                        }
                         return Ok(AppRunControl::Continue);
                     }
                     // Allow widgets to process any pending timers before rendering.
@@ -1456,7 +1479,12 @@ impl App {
                     if self.spare_full_frame(tui, &event, screen_size)? {
                         return Ok(AppRunControl::Continue);
                     }
+                    let drain_previous_prompt =
+                        queued_prompt_needs_draw || self.chat_widget.queued_prompt_needs_draw();
                     self.render_chat_widget_frame(tui, screen_size)?;
+                    if drain_previous_prompt {
+                        tui.discard_pending_input_before_interactive_screen()?;
+                    }
                     if tui.is_owned_screen()
                         && self.transcript_view.history
                             != crate::pager_overlay::TranscriptHistoryState::Failed
@@ -1569,14 +1597,17 @@ impl App {
         // Rebuild it once when returning to a content-height chat viewport.
         let restoring_inline_viewport = !tui.is_alt_screen_active()
             && tui.terminal.viewport_area.height == screen_size.height
-            && self.with_chat_widget_frame(screen_size.width, |height, _| height)
-                < screen_size.height;
+            && self.with_chat_widget_frame(
+                self.inline_backdrop_width(screen_size.width),
+                |height, _| height,
+            ) < screen_size.height;
         if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
             self.schedule_immediate_resize_reflow(tui);
             self.maybe_run_resize_reflow(tui, screen_size)?;
         }
         let hud = self.workspace_hud(tui, screen_size.into());
-        self.with_chat_widget_frame(screen_size.width, |desired_height, chat_widget| {
+        let width = self.inline_backdrop_width(screen_size.width);
+        self.with_chat_widget_frame(width, |desired_height, chat_widget| {
             let desired_height = if dashboard_visible {
                 screen_size.height
             } else {
@@ -1584,7 +1615,10 @@ impl App {
             };
             let mut rendered_area = Rect::default();
             tui.draw_with_resize_reflow(desired_height, screen_size, hud, |frame| {
-                let area = frame.area();
+                let area = Rect {
+                    width: frame.area().width.min(width),
+                    ..frame.area()
+                };
                 rendered_area = area;
                 chat_widget.render(area, frame.buffer);
                 self.chat_widget.note_rendered_width(area.width);
@@ -1595,6 +1629,19 @@ impl App {
             })?;
             Ok(rendered_area)
         })
+    }
+
+    fn inline_backdrop_width(&self, viewport_width: u16) -> u16 {
+        if self.chat_widget.centered_dialog().is_some()
+            || self
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_some()
+        {
+            viewport_width
+        } else {
+            self.local_settings.conversation_width(viewport_width)
+        }
     }
 
     fn with_chat_widget_frame<T>(

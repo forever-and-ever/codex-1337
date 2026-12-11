@@ -255,6 +255,8 @@ impl SessionTelemetry {
         }
     }
 
+    pub fn record_world_state_wait(&self, _contributor: &'static str, _duration: Duration) {}
+
     pub fn record_duration(&self, name: &str, duration: Duration, tags: &[(&str, &str)]) {
         let res: MetricsResult<()> = (|| {
             let Some(metrics) = &self.metrics else {

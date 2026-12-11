@@ -122,9 +122,6 @@ impl ShellSnapshotSandbox {
             &self.sandbox_exe,
             self.use_legacy_landlock,
             self.windows_sandbox_level,
-            self.network
-                .as_ref()
-                .map(|network| (network.http_addr(), network.socks_addr())),
             &self.environment_id,
             &self.additional_permissions,
         ))
