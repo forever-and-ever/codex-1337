@@ -467,6 +467,8 @@ impl App {
                 self.refresh_owned_transcript(tui)?;
                 if !self.transcript_view.begin_copy_mode(&self.transcript_cells, Some(guard)) {
                     self.chat_widget.add_info_message("Nothing to copy".into(), /*hint*/ None);
+                } else {
+                    self.refresh_transcript_reference_preview(app_server);
                 }
                 tui.frame_requester().schedule_frame();
             }

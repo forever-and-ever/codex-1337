@@ -2,6 +2,7 @@
 //! Targets retain their original payloads and leave surrounding context when revealed.
 
 use super::*;
+use crate::clipboard_copy::CopyFormat;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::ProposedPlanCell;
 use crate::history_cell::UserHistoryCell;
@@ -14,7 +15,8 @@ pub(super) struct CopyMode {
     _guard: Option<Arc<crate::copy_input_guard::CopyInputGuard>>,
     pub(super) response: Option<(EntryKey, Arc<str>)>,
     pub(super) whole: bool,
-    pub(super) source: Option<String>,
+    pub(super) source: Option<(String, CopyFormat)>,
+    pub(super) reference_preview: Option<Result<String, &'static str>>,
     pub(super) label: &'static str,
 }
 
@@ -31,23 +33,12 @@ impl TranscriptView {
             _guard: guard,
             response: latest.and_then(|index| {
                 let cell = &cells[index];
-                let text = if cell.as_any().is::<AgentMarkdownCell>() {
-                    // Raw lines retain this cell's visible Markdown after hidden directives
-                    // were removed during consolidation, independently of the latest cache.
-                    let markdown = cell
-                        .raw_lines()
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    crate::markdown_render::followup_labels(&markdown).into_owned()
-                } else {
-                    cell.copy_source()?.to_owned()
-                };
+                let text = response_copy_source(cell.as_ref())?;
                 Some((EntryKey::cell(cell), Arc::from(text)))
             }),
             whole: true,
             source: None,
+            reference_preview: None,
             label: "Whole response",
         });
         if !self.select_copy_response(cells) {
@@ -59,12 +50,39 @@ impl TranscriptView {
         self.copy_mode.is_some()
     }
 
+    pub(crate) fn copy_target_cell(&self) -> Option<&Arc<dyn HistoryCell>> {
+        self.copy_mode.as_ref()?;
+        let selection = self.selection.as_ref()?;
+        let cells = &selection.snapshot.cells;
+        let key = selection.start.key;
+        if let Some(cell) = cells.get(selection.start.index)
+            && EntryKey::cell(cell) == key
+        {
+            return Some(cell);
+        }
+        cells.iter().find(|cell| EntryKey::cell(cell) == key)
+    }
+
+    pub(crate) fn set_copy_reference_preview(
+        &mut self,
+        preview: Option<Result<String, &'static str>>,
+    ) {
+        if let Some(mode) = &mut self.copy_mode {
+            mode.reference_preview = preview;
+        }
+    }
+
     pub(super) fn handle_copy_mode_key(
         &mut self,
         key: KeyEvent,
         cells: &[Arc<dyn HistoryCell>],
     ) -> Option<ViewAction> {
         self.copy_mode.as_ref()?;
+        if key.kind == crossterm::event::KeyEventKind::Press
+            && crate::key_hint::plain(KeyCode::Char('r')).is_press(key)
+        {
+            return Some(ViewAction::CopyReference);
+        }
         let code = match crate::key_hint::normalize_key_parts(key.code, key.modifiers) {
             (KeyCode::Char('k'), KeyModifiers::NONE) => KeyCode::Up,
             (KeyCode::Char('j'), KeyModifiers::NONE) => KeyCode::Down,
@@ -95,8 +113,12 @@ impl TranscriptView {
         if direction == KeyCode::End && self.select_copy_response(cells) {
             return;
         }
-        let Some(mode) = &self.copy_mode else { return };
+        let Some(mode) = &mut self.copy_mode else {
+            return;
+        };
+        mode.reference_preview = None;
         let label = mode.label;
+        let latest = mode.response.as_ref().map(|(key, _)| *key);
         let edge = matches!(direction, KeyCode::Home | KeyCode::End);
         let older = matches!(direction, KeyCode::Up | KeyCode::End);
         if mode.whole && !older && !edge {
@@ -232,6 +254,14 @@ impl TranscriptView {
                     }
                 }
             }
+            if is_response(&cells[index]) && latest != Some(EntryKey::cell(&cells[index])) {
+                let range = layout.content_start()..layout.text().len();
+                if !range.is_empty()
+                    && let Some(source) = response_copy_source(cells[index].as_ref())
+                {
+                    ranges.insert(0, (range, "Response", Some(source)));
+                }
+            }
             let boundary =
                 current
                     .as_ref()
@@ -251,7 +281,14 @@ impl TranscriptView {
                 if let Some(mode) = &mut self.copy_mode {
                     mode.whole = false;
                     mode.label = label;
-                    mode.source = source.clone();
+                    mode.source = source.clone().map(|source| {
+                        let format = if *label == "Response" {
+                            CopyFormat::Markdown
+                        } else {
+                            CopyFormat::PlainText
+                        };
+                        (source, format)
+                    });
                 }
                 self.select_copy_range(cells, index, range);
                 return;
@@ -348,6 +385,7 @@ impl TranscriptView {
         };
         mode.whole = true;
         mode.source = None;
+        mode.reference_preview = None;
         mode.label = "Whole response";
         let Some(layout) = self.layout(cells, index) else {
             return false;
@@ -377,6 +415,20 @@ pub(super) fn normalized(text: &str) -> String {
 
 fn is_response(cell: &Arc<dyn HistoryCell>) -> bool {
     cell.as_any().is::<AgentMarkdownCell>() || cell.as_any().is::<ProposedPlanCell>()
+}
+
+fn response_copy_source(cell: &dyn HistoryCell) -> Option<String> {
+    if !cell.as_any().is::<AgentMarkdownCell>() {
+        return cell.copy_source().map(str::to_owned);
+    }
+    // Raw lines retain visible Markdown without hidden directives.
+    let markdown = cell
+        .raw_lines()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(crate::markdown_render::followup_labels(&markdown).into_owned())
 }
 
 fn literal_block_ranges(

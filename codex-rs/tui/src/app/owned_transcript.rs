@@ -1360,6 +1360,8 @@ impl App {
                 }
             } else {
                 match action {
+                    ViewAction::Changed => self.refresh_transcript_reference_preview(app_server),
+                    ViewAction::CopyReference => self.copy_transcript_reference(tui, app_server),
                     ViewAction::OpenThreadLink(thread_id) => {
                         self.request_thread_link(
                             app_server,

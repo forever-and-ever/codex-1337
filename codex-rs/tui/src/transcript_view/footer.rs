@@ -21,12 +21,29 @@ impl TranscriptView {
         latest_navigation: &str,
     ) -> Option<TranscriptFooter> {
         if let Some(mode) = &self.copy_mode {
-            return Some(TranscriptFooter {
-                text: vec![
-                    Line::from(format!("Copy {}", mode.label.to_lowercase())).bold(),
-                    navigation_line("↑/↓/j/k select · g/G ends · enter copy · esc close"),
+            let mut lines = vec![Line::from(format!("Copy {}", mode.label.to_lowercase())).bold()];
+            if let Some(preview) = &mode.reference_preview {
+                match preview {
+                    Ok(reference) => lines.extend(
+                        reference
+                            .lines()
+                            .map(|line| Line::from(line.to_owned()).dim()),
+                    ),
+                    Err(message) => lines.push(Line::from(*message).dim()),
+                }
+            }
+            lines.push(first_fitting_line(
+                [
+                    "↑/↓/j/k select · g/G ends · enter copy · r copy reference · esc close",
+                    "↑/↓ select · enter copy · r copy reference · esc",
+                    "enter copy · r copy reference",
+                    "r copy reference",
                 ]
-                .into(),
+                .map(navigation_line),
+                width,
+            ));
+            return Some(TranscriptFooter {
+                text: lines.into(),
                 cursor_column: None,
                 is_interactive: true,
             });
@@ -308,6 +325,7 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
             spans.push(" · ".dim());
         }
         let action = [
+            " copy reference",
             " copy & follow",
             " copy & latest",
             " clear selection",
