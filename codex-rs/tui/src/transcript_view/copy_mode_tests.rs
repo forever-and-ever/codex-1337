@@ -60,13 +60,13 @@ fn navigate_copy_resize_and_exit() {
         "> user quote\n",
         "User text\n\n> user quote\n\n```\nuser code\n```",
         "old code\n",
-        "old code\n",
+        "Old answer\n\n```\nold code\n```",
     ] {
         view.move_copy_target(&cells, KeyCode::Up);
         assert_eq!(payload(&mut view, &cells), expected);
         render(&mut view, &cells, /*width*/ 50, /*height*/ 8);
     }
-    for _ in 0..5 {
+    for _ in 0..6 {
         view.move_copy_target(&cells, KeyCode::Down);
     }
     let buffer = render(&mut view, &cells, /*width*/ 50, /*height*/ 8);
@@ -91,7 +91,7 @@ fn navigate_copy_resize_and_exit() {
             .text
             .to_string(), @"
     Copy code block
-    ↑/↓/j/k select · g/G ends · enter copy · esc close
+    ↑/↓ select · enter copy · r copy reference · esc
     "
     );
     render(
@@ -117,7 +117,7 @@ fn navigate_copy_resize_and_exit() {
     assert!(view.is_following());
     view.begin_copy_mode(&cells, /*guard*/ None);
     for (key, expected) in [
-        ('g', "old code\n"),
+        ('g', "Old answer\n\n```\nold code\n```"),
         (
             'G',
             "Latest **plan**\n\n> assistant quote\n\n```rust\nassistant code\n```",
@@ -191,7 +191,7 @@ fn user_messages_support_vim_navigation_without_an_assistant_response() {
         view.footer_with_navigation(/*width*/ 60, crate::motion::MotionMode::Reduced, "")
             .unwrap().text.to_string(), @"
     Copy user message
-    ↑/↓/j/k select · g/G ends · enter copy · esc close
+    ↑/↓ select · enter copy · r copy reference · esc
     "
     );
 }
@@ -215,7 +215,7 @@ fn marker_only_prompt_is_a_copy_target() {
         view.footer_with_navigation(/*width*/ 50, crate::motion::MotionMode::Reduced, "")
             .unwrap().text.to_string(), @"
     Copy user message
-    ↑/↓/j/k select · g/G ends · enter copy · esc close
+    ↑/↓ select · enter copy · r copy reference · esc
     "
     );
     let Some(ViewAction::CopyAndFollow(selection)) =
@@ -607,6 +607,23 @@ fn latest_partial_response_owns_its_payload() {
     render(&mut view, &cells, /*width*/ 60, /*height*/ 12);
     view.begin_copy_mode(&cells, /*guard*/ None);
     assert_eq!(payload(&mut view, &cells), "Interrupted **partial** answer");
+    view.move_copy_target(&cells, KeyCode::Up);
+    assert!(
+        view.copy_target_cell()
+            .is_some_and(|cell| Arc::ptr_eq(cell, &cells[0]))
+    );
+    assert!(matches!(
+        view.handle_copy_mode_key(
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &cells
+        ),
+        Some(ViewAction::CopyReference)
+    ));
+    assert!(matches!(
+        view.handle_copy_mode_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &cells),
+        Some(ViewAction::CopyAndFollow(_))
+    ));
+    assert_eq!(payload(&mut view, &cells), "Previous completed answer");
 }
 
 #[test]

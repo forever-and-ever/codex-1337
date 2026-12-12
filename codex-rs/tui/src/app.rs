@@ -272,6 +272,7 @@ mod presentation;
 mod prompt_badges;
 mod prompt_order;
 mod provider_models;
+mod transcript_reference;
 mod transcript_splice;
 mod visit_history_bar;
 pub(crate) use provider_models::ProviderModelChoice;

@@ -657,9 +657,7 @@ impl TranscriptView {
                     )
                 })
             } else {
-                mode.source
-                    .as_ref()
-                    .map(|text| (text.clone(), crate::clipboard_copy::CopyFormat::PlainText))
+                mode.source.clone()
             }
         });
         let (text, format) = override_payload.unwrap_or_else(|| {
@@ -744,7 +742,8 @@ impl TranscriptView {
             ViewAction::Changed
             | ViewAction::ExitSelectMode
             | ViewAction::OpenLink(_)
-            | ViewAction::OpenThreadLink(_) => return None,
+            | ViewAction::OpenThreadLink(_)
+            | ViewAction::CopyReference => return None,
         };
         let clear_selection = self.selection_copy(action).clear_selection();
         let result =
