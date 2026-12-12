@@ -90,5 +90,8 @@ class PullTest(unittest.TestCase):
             self.assertEqual(current.readlink().name, second.name)
             self.assertTrue((current.parent / first.name).is_dir())
             inode = current.lstat().st_ino
+            launcher = client / "bin/codex"
+            launcher.chmod(0o644)
             run(updater)
             self.assertEqual(current.lstat().st_ino, inode)
+            self.assertEqual(run(launcher).stdout.strip(), "codex-cli 1.2.3-1337")

@@ -174,7 +174,7 @@ def install() -> None:
                 pointer = Path(tmp) / "current"
                 pointer.symlink_to(source.name)
                 pointer.replace(current)
-        if previous != source.name or not launcher.exists():
+        if previous != source.name or not os.access(launcher, os.X_OK):
             integration("install-launcher", launcher)
         if previous != source.name:
             integration("prune-distributions", "--previous", previous)
