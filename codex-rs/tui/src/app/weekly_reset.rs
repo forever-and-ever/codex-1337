@@ -45,11 +45,16 @@ impl App {
 
     pub(super) fn weekly_reset_updated(&mut self, server: &AppServerSession, update: WeeklyReset) {
         let state = update.state;
+        let still_armed = state == WeeklyResetState::Armed && self.chat_widget.weekly_reset_armed();
         if !self.chat_widget.observe_weekly_reset(update) {
             return;
         }
         if state == WeeklyResetState::Redeemed {
+            self.rate_limit_refresh_state.invalidate_recovery();
             self.chat_widget.clear_backend_banner();
+            self.refresh_rate_limits(server, RateLimitRefreshOrigin::Recovery);
+        } else if still_armed {
+            // An expiring credit may have been used without consuming the named arm.
             self.refresh_rate_limits(server, RateLimitRefreshOrigin::Recovery);
         }
     }

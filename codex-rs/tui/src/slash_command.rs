@@ -67,6 +67,7 @@ pub enum SlashCommand {
     Cd,
     Pwd,
     Usage,
+    AutoReset,
     DebugConfig,
     Title,
     Statusline,
@@ -127,6 +128,7 @@ impl SlashCommand {
             SlashCommand::Cd => "change the current working directory",
             SlashCommand::Pwd => "show the current working directory",
             SlashCommand::Usage => "view account usage or use a usage limit reset",
+            SlashCommand::AutoReset => "arm the earliest-expiring reset for 100% weekly usage",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
             SlashCommand::Statusline => "configure which items appear in the status line",
@@ -225,6 +227,7 @@ impl SlashCommand {
                 | SlashCommand::Warnings
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
+                | SlashCommand::AutoReset
                 | SlashCommand::Pins
                 | SlashCommand::PlanReview
                 | SlashCommand::Rename
@@ -264,6 +267,7 @@ impl SlashCommand {
                 | SlashCommand::MultiAgents
                 | SlashCommand::Quit
                 | SlashCommand::Status
+                | SlashCommand::AutoReset
                 | SlashCommand::Warnings
                 | SlashCommand::DebugConfig
                 | SlashCommand::Pwd
@@ -321,6 +325,7 @@ impl SlashCommand {
             | SlashCommand::Warnings
             | SlashCommand::Pwd
             | SlashCommand::Usage
+            | SlashCommand::AutoReset
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop

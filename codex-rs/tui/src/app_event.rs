@@ -200,6 +200,8 @@ pub(crate) enum RateLimitRefreshOrigin {
     UsageMenu { request_id: u64 },
     /// User opened the reset-credit picker.
     ResetPicker { request_id: u64 },
+    /// Arm the first eligible credit from a fresh account read.
+    AutoReset { request_id: u64 },
     /// Refresh requested after a reset credit was successfully consumed.
     ResetConsume { request_id: u64 },
     /// Refresh backend recovery after an inference limit error.

@@ -145,6 +145,7 @@ impl App {
                 RateLimitRefreshOrigin::Recovery
                 | RateLimitRefreshOrigin::Periodic
                 | RateLimitRefreshOrigin::ResetConsume { .. }
+                | RateLimitRefreshOrigin::AutoReset { .. }
                 | RateLimitRefreshOrigin::ResetPicker { .. } => {
                     tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request)
                         .await

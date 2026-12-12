@@ -284,6 +284,7 @@ impl ChatWidget {
             SlashCommand::Account
                 | SlashCommand::Model
                 | SlashCommand::Usage
+                | SlashCommand::AutoReset
                 | SlashCommand::Logout
         ) && self.refuse_pending_account_operation()
         {
@@ -697,6 +698,7 @@ impl ChatWidget {
                 );
             }
             SlashCommand::Usage => self.show_usage(""),
+            SlashCommand::AutoReset => self.request_auto_reset(),
             SlashCommand::DebugConfig => {
                 self.add_debug_config_output();
             }
@@ -928,6 +930,7 @@ impl ChatWidget {
             SlashCommand::Account
                 | SlashCommand::Model
                 | SlashCommand::Usage
+                | SlashCommand::AutoReset
                 | SlashCommand::Logout
         ) && self.refuse_pending_account_operation()
         {
@@ -1379,6 +1382,7 @@ impl ChatWidget {
             | SlashCommand::Jira
             | SlashCommand::Pwd
             | SlashCommand::Usage
+            | SlashCommand::AutoReset
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop

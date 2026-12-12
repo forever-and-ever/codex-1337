@@ -160,6 +160,8 @@ pub struct FeatureToggleToml {
 pub struct WranglerConfig {
     /// Executor and additive child instructions for direct user delegation.
     pub farm: FarmConfig,
+    /// Redeem expiring resets for all saved ChatGPT accounts in the last five minutes.
+    pub reset_safe_expiry: bool,
     /// Selected native Claude subscription identity for new conversations.
     pub default_claude_account: Option<String>,
     /// Short names accepted by `/account`, mapped to saved account identities.

@@ -1720,6 +1720,8 @@ impl App {
                 };
                 match result {
                 Ok(mut response) => {
+                    let weekly = matches!(origin, RateLimitRefreshOrigin::AutoReset { .. })
+                        .then(|| response.weekly_reset.clone()).flatten();
                     let reset_credit_confirmation = response.reset_credit_confirmation.take();
                     let rate_limit_reset_credits = response.rate_limit_reset_credits.clone();
                     let snapshots = if accepted
@@ -1783,6 +1785,16 @@ impl App {
                                 }),
                             );
                         }
+                        RateLimitRefreshOrigin::AutoReset { request_id } => {
+                            if let Some(params) = self.chat_widget.finish_auto_reset(
+                                request_id,
+                                if accepted { Ok(rate_limit_reset_credits) } else { Err("Account data changed. Run /auto-reset again.".into()) },
+                                reset_credit_confirmation,
+                                weekly,
+                            ) {
+                                self.set_weekly_reset(app_server, params);
+                            }
+                        }
                         RateLimitRefreshOrigin::ResetPicker { request_id } => {
                             self.chat_widget.finish_rate_limit_reset_credits_refresh(
                                 request_id,
@@ -1831,6 +1843,9 @@ impl App {
                                 Vec::new(),
                                 Err(err),
                             );
+                        }
+                        RateLimitRefreshOrigin::AutoReset { request_id } => {
+                            self.chat_widget.finish_auto_reset(request_id, Err(err), None, None);
                         }
                         RateLimitRefreshOrigin::ResetPicker { request_id } => {
                             self.chat_widget.finish_rate_limit_reset_credits_refresh(

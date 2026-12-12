@@ -275,16 +275,28 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
 ## Usage resets
 
-Open `/status` → Overview → Redeem reset or `/usage` → Redeem reset. Select
-a credit to use it immediately or choose **Auto-redeem once** on a saved
-ChatGPT account. The managed server checks the account about once a minute
-while armed, even with no client attached. Only 100% weekly Codex usage
-triggers a reset. Exhausting the five-hour window alone does not. The credit
-determines which limits are restored.
+`/auto-reset` arms one reset on this chat’s saved ChatGPT account. It picks
+the available credit that expires first, with non-expiring credits last. If
+the server can't identify a usable credit, the command reports an error.
 
-The composer tray shows **↻ weekly reset** in chats on that account. Reopen
-Redeem reset to cancel. The selection survives server restarts. The server
-disarms before submitting the request and never retries an uncertain result.
+To choose the credit yourself, open `/status` → Overview → Redeem reset or
+`/usage` → Redeem reset. Choose **Auto-redeem once** for weekly exhaustion
+or use the credit immediately. The composer tray shows **↻ weekly reset**
+in chats on the armed account. Reopen Redeem reset to cancel the weekly arm.
+
+The managed server checks armed accounts about once a minute. Only 100%
+weekly Codex usage triggers the arm, not five-hour exhaustion alone. The
+selection survives restarts. The server disarms before sending the request.
+
+**Expiry protection is independent.** Set `reset_safe_expiry = true` under
+`[wrangler]` in `~/.codex/config.toml` to have the production daemon check
+**all saved ChatGPT accounts** every two minutes. It attempts each available
+reset with less than five minutes left, even without an arm, an open chat
+or an exhausted quota. Spending a different credit leaves a named arm intact.
+Only the user config at daemon startup controls this, not project settings.
+
+The server never retries an uncertain automatic spend. An offline server,
+missing expiry details or a provider refusal can still let a credit expire.
 
 ## Model slots
 

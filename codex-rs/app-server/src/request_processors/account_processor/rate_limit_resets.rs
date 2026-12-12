@@ -199,7 +199,9 @@ impl AccountRequestProcessor {
             return Err(invalid_request(RECONFIRM));
         }
         let (client, authority) = self.rate_limit_reset_backend_client(confirmation).await?;
-        self.check_manual_reset(&authority).await?;
+        let _admission = self
+            .check_manual_reset(&authority, params.credit_id.as_deref())
+            .await?;
         let outcome = Self::spend_reset(
             &client,
             &params.idempotency_key,

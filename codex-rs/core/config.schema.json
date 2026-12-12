@@ -8443,6 +8443,11 @@
             "key_files": {},
             "models": {}
           }
+        },
+        "reset_safe_expiry": {
+          "default": false,
+          "description": "Redeem expiring resets for all saved ChatGPT accounts in the last five minutes.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -9962,7 +9967,8 @@
           "default_key": null,
           "key_files": {},
           "models": {}
-        }
+        },
+        "reset_safe_expiry": false
       },
       "description": "Downstream conversation-account preferences."
     }

@@ -177,6 +177,7 @@ impl AccountRequestProcessor {
             weekly_resets: owner.map(|channel| {
                 Arc::new(weekly_reset::WeeklyResets::new(
                     channel.daemon_home(&config.codex_home),
+                    channel,
                 ))
             }),
             _gateway_notifications: Arc::new(gateway_notifications),

@@ -5,7 +5,9 @@ use super::RATE_LIMIT_RESET_VIEW_ID;
 use super::SelectionItem;
 use super::SelectionViewParams;
 use super::USAGE_MENU_VIEW_ID;
+use crate::app_event::RateLimitRefreshOrigin;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
+use codex_app_server_protocol::RateLimitResetCreditsSummary;
 use codex_app_server_protocol::ResetCreditConfirmation;
 use codex_app_server_protocol::SetWeeklyResetParams;
 use codex_app_server_protocol::WeeklyReset;
@@ -16,6 +18,67 @@ impl ChatWidget {
         self.weekly_reset
             .as_ref()
             .is_some_and(|reset| reset.state == WeeklyResetState::Armed)
+    }
+
+    pub(in crate::chatwidget) fn request_auto_reset(&mut self) {
+        if !self.has_codex_backend_auth() {
+            self.add_error_message("Sign in with ChatGPT to use /auto-reset.".into());
+            return;
+        }
+        let request_id = self.show_rate_limit_reset_loading_popup();
+        self.app_event_tx.send(AppEvent::RefreshRateLimits {
+            origin: RateLimitRefreshOrigin::AutoReset { request_id },
+        });
+    }
+
+    pub(crate) fn finish_auto_reset(
+        &mut self,
+        request_id: u64,
+        read: Result<Option<RateLimitResetCreditsSummary>, String>,
+        confirmation: Option<ResetCreditConfirmation>,
+        weekly: Option<WeeklyReset>,
+    ) -> Option<SetWeeklyResetParams> {
+        if self.pending_rate_limit_reset_request_id != Some(request_id) {
+            return None;
+        }
+        self.pending_rate_limit_reset_request_id = None;
+        if self.bottom_pane.active_view_id() != Some(RATE_LIMIT_RESET_VIEW_ID) {
+            return None;
+        }
+        self.bottom_pane
+            .dismiss_view_by_id(RATE_LIMIT_RESET_VIEW_ID);
+        let message = match (read, confirmation, weekly) {
+            (Err(error), _, _) => format!("Could not check usage resets: {error}"),
+            (Ok(None), _, _) => "No usage resets reported for this account.".into(),
+            (Ok(Some(credits)), _, _) if credits.available_count <= 0 => {
+                "No usage resets available for this account.".into()
+            }
+            (_, _, None) => {
+                "Auto-redeem requires a saved ChatGPT account and a compatible managed server."
+                    .into()
+            }
+            (_, _, Some(reset)) if reset.state == WeeklyResetState::Armed => {
+                "Weekly auto-redeem is already armed. Cancel in /status or /usage.".into()
+            }
+            (Ok(Some(credits)), Some(confirmation), Some(reset))
+                if self.weekly_reset.as_ref() == Some(&reset) =>
+            {
+                if let Some(credit) = credits
+                    .redeemable_resets(chrono::Utc::now().timestamp())
+                    .first()
+                {
+                    return Some(SetWeeklyResetParams::Arm {
+                        confirmation,
+                        credit_id: Some(credit.id.clone()),
+                        revision: reset.revision,
+                    });
+                }
+                "No eligible reset identified. Check /status for available credits.".into()
+            }
+            _ => "Reset availability changed. Run /auto-reset again.".into(),
+        };
+        self.add_error_message(message);
+        None
     }
 
     pub(super) fn reset_action(&self) -> (bool, String) {
@@ -67,7 +130,7 @@ impl ChatWidget {
         match update.state {
             WeeklyResetState::Redeemed => {
                 self.available_rate_limit_reset_credits = None;
-                self.add_info_message("Weekly limit reached. Used one reset.".into(), None);
+                self.add_info_message("Auto-redeemed one usage reset.".into(), None);
             }
             WeeklyResetState::Unavailable => {
                 self.add_warning_message("Auto-redeem stopped: the reset is unavailable.".into());
@@ -114,7 +177,7 @@ impl ChatWidget {
                     dismiss_on_select: true,
                     ..Default::default()
                 },
-                weekly_reset_action("Cancel auto-redeem", "Keep the reset for later", params),
+                weekly_reset_action("Cancel auto-redeem", "Stop redeeming at the weekly limit", params),
             ],
             initial_selected_idx: Some(0),
             ..SelectionViewParams::confirmation()

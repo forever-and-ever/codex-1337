@@ -91,29 +91,54 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
             })
             .mount(&api)
             .await;
+        let near_expiry = Arc::new(AtomicBool::new(false));
+        let near = near_expiry.clone();
         Mock::given(method("GET"))
             .and(path("/api/codex/rate-limit-reset-credits"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "available_count":1,
-                "credits":[{"id":"chosen","reset_type":"codex_rate_limits","status":"available",
-                    "granted_at":"2026-06-17T00:00:00Z","expires_at":null}]
-            })))
+            .respond_with(move |request: &wiremock::Request| {
+                let credit = |id: &str, seconds: i64| json!({
+                    "id":id,"reset_type":"codex_rate_limits","status":"available",
+                    "granted_at":"2026-06-17T00:00:00Z",
+                    "expires_at":(Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339()
+                });
+                let credits = if request.headers["chatgpt-account-id"] == "alice" {
+                    vec![credit("chosen", if near.load(Ordering::SeqCst) { 90 } else { 900 })]
+                } else {
+                    vec![credit("later", 600), credit("first", 90), credit("expired", -30), credit("second", 240)]
+                };
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "available_count":credits.len(), "credits":credits
+                }))
+            })
             .mount(&api)
             .await;
         let posted = Arc::new(Notify::new());
         let post = posted.clone();
+        let rescued = Arc::new(Notify::new());
+        let rescue = rescued.clone();
         Mock::given(method("POST"))
             .and(path("/api/codex/rate-limit-reset-credits/consume"))
             .respond_with(move |request: &wiremock::Request| {
-                assert_eq!(request.headers["chatgpt-account-id"], "alice");
-                assert_eq!(
-                    request.body_json::<serde_json::Value>().unwrap()["credit_id"],
-                    "chosen"
-                );
-                post.notify_one();
-                ResponseTemplate::new(500)
+                let body = request.body_json::<serde_json::Value>().unwrap();
+                match request.headers["chatgpt-account-id"].to_str().unwrap() {
+                    "alice" => {
+                        assert_eq!(body["credit_id"], "chosen");
+                        post.notify_one();
+                        ResponseTemplate::new(500)
+                    }
+                    "bob" => {
+                        assert_eq!(request.headers["authorization"], "Bearer access-bob");
+                        if body["credit_id"] == "second" {
+                            rescue.notify_one();
+                        } else {
+                            assert_eq!(body["credit_id"], "first");
+                        }
+                        ResponseTemplate::new(200).set_body_json(json!({"code":"reset","windows_reset":1}))
+                    }
+                    _ => panic!("unexpected payer"),
+                }
             })
-            .expect(1)
+            .expect(3)
             .mount(&api)
             .await;
 
@@ -154,11 +179,28 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         request_shutdown(&server, &socket).await?;
         wait_success(&mut server).await?;
 
+        // The provider still lists Alice's uncertain credit as it enters the expiry
+        // window. Only Bob's two unarmed credits should fire, with no TUI attached.
         login("alice")?;
+        near_expiry.store(true, Ordering::SeqCst);
+        exhausted.store(false, Ordering::SeqCst);
+        let config = home.path().join("config.toml");
+        let base = std::fs::read_to_string(&config)?;
+        std::fs::write(config, format!("{base}\n[wrangler]\nreset_safe_expiry = true\n"))?;
         let mut server = spawn_server(home.path(), &socket)?;
+        timeout(Duration::from_secs(15), rescued.notified()).await?;
         let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
         let after = request(&mut client, 2, read, params).await?;
         assert_eq!(after["weeklyReset"]["state"], "unconfirmed");
+        request_shutdown(&server, &socket).await?;
+        wait_success(&mut server).await?;
+
+        login("bob")?;
+        let mut server = spawn_server(home.path(), &socket)?;
+        let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
+        let after = request(&mut client, 2, read, json!({"supportsLunaReserve":true})).await?;
+        assert_eq!(after["weeklyReset"]["state"], "redeemed");
+        assert_eq!(after["weeklyReset"]["revision"], 4);
         request_shutdown(&server, &socket).await?;
         wait_success(&mut server).await?;
         Ok(())

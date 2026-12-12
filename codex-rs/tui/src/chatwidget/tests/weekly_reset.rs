@@ -15,6 +15,37 @@ async fn weekly_reset_uses_the_chosen_credit_and_rejects_stale_account_events() 
         state: WeeklyResetState::Off,
     };
     chat.weekly_reset = Some(state.clone());
+    let now = chrono::Utc::now().timestamp();
+    for count in [0, 4] {
+        chat.dispatch_command(SlashCommand::AutoReset);
+        let Ok(AppEvent::RefreshRateLimits {
+            origin: RateLimitRefreshOrigin::AutoReset { request_id },
+        }) = rx.try_recv()
+        else {
+            panic!("expected a fresh account read");
+        };
+        let credits = detailed_reset_credits(
+            count,
+            vec![
+                reset_credit("forever", None),
+                reset_credit("expired", Some(now - 1)),
+                reset_credit("later", Some(now + 900)),
+                reset_credit("first", Some(now + 600)),
+            ],
+        );
+        let arm = chat.finish_auto_reset(
+            request_id,
+            Ok(Some(credits)),
+            Some(reset_credit_confirmation()),
+            Some(state.clone()),
+        );
+        if count == 0 {
+            assert!(arm.is_none());
+            while rx.try_recv().is_ok() {}
+        } else {
+            assert_matches!(arm, Some(SetWeeklyResetParams::Arm { credit_id: Some(id), revision: 0, .. }) if id == "first");
+        }
+    }
     let id = chat.show_rate_limit_reset_loading_popup();
     assert!(chat.finish_rate_limit_reset_credits_refresh(
         id,
