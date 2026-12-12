@@ -1,25 +1,30 @@
 use super::*;
 use pretty_assertions::assert_eq;
+use std::fs;
 
 #[test]
-fn project_identity_matches_plain_linked_and_non_dot_git_store_layout() -> std::io::Result<()> {
+fn linked_scopes_follow_the_shared_git_directory() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = tempfile::tempdir()?;
-    let plain = fixture.path().join("plain");
-    fs::create_dir(&plain)?;
-    fs::create_dir(plain.join(".git"))?;
-    assert_eq!(project_identity(&plain)?, plain.canonicalize()?);
+    let state = fixture.path().join("state");
+    let root = |cwd: &Path| -> Result<PathBuf, String> {
+        Ok(scope::Scope::open(cwd, &state, /*expected*/ None)?
+            .store(/*project*/ None)?
+            .root)
+    };
     let primary = fixture.path().join("primary");
     let admin = primary.join(".git");
     let gitdir = admin.join("worktrees/linked");
     let linked = fixture.path().join("linked");
     fs::create_dir_all(&gitdir)?;
+    fs::write(admin.join("HEAD"), "ref: refs/heads/main\n")?;
+    fs::write(gitdir.join("HEAD"), "ref: refs/heads/linked\n")?;
     fs::create_dir(&linked)?;
     fs::write(
         linked.join(".git"),
         format!("gitdir: {}\n", gitdir.display()),
     )?;
     fs::write(gitdir.join("commondir"), "../..\n")?;
-    assert_eq!(project_identity(&linked)?, primary.canonicalize()?);
+    assert_eq!(root(&linked)?, root(&primary)?);
     let other_admin = fixture.path().join("administration");
     fs::rename(&admin, &other_admin)?;
     fs::write(
@@ -29,7 +34,7 @@ fn project_identity_matches_plain_linked_and_non_dot_git_store_layout() -> std::
             other_admin.join("worktrees/linked").display()
         ),
     )?;
-    assert_eq!(project_identity(&linked)?, other_admin.canonicalize()?);
+    assert_eq!(root(&linked)?, root(&other_admin)?);
     Ok(())
 }
 
@@ -69,6 +74,22 @@ fn mutations_preserve_epic_and_bytes_block_collisions_and_stale_revisions() -> R
         category: JiraCategory::Feature,
         slug: "fast-input".into(),
     };
+    let dependent = JiraKey {
+        project: None,
+        category: JiraCategory::Bug,
+        slug: "follow-up".into(),
+    };
+    store.execute(JiraAction::Save {
+        previous: None,
+        key: dependent.clone(),
+        body: "+++\ndepends_on = [\"bug/slow-input\"]\n+++\ncheck again".into(),
+    })?;
+    let cycle = store.execute(JiraAction::Save {
+        previous: Some(original.revision.clone()),
+        key: renamed.clone(),
+        body: "+++\ndepends_on = [\"bug/follow-up\"]\n+++\nwould cycle".into(),
+    });
+    assert!(cycle.unwrap_err().contains("cycle"));
     store.execute(JiraAction::Save {
         previous: Some(original.revision.clone()),
         key: renamed.clone(),
@@ -80,7 +101,11 @@ fn mutations_preserve_epic_and_bytes_block_collisions_and_stale_revisions() -> R
         (&original.body, Some("latency"))
     );
     assert!(!epic.join("slow-input.md").exists());
-    let path = store.path(&renamed, Some("latency"))?;
+    assert_eq!(
+        store.read(&dependent)?.body,
+        "+++\ndepends_on = [\"feature/fast-input\"]\n+++\ncheck again"
+    );
+    let path = store.root.join("feature/latency/fast-input.md");
     fs::write(&path, "external edit").map_err(|error| error.to_string())?;
     assert!(
         store
@@ -105,8 +130,8 @@ fn mutations_preserve_epic_and_bytes_block_collisions_and_stale_revisions() -> R
     store.execute(JiraAction::Delete {
         revision: current.revision,
     })?;
-    assert!(path.parent().is_some_and(Path::exists));
-    assert!(!path.exists());
+    assert!(!store.root.join("feature/latency").exists());
+    assert_eq!(store.read(&dependent)?.body, "check again");
     // Category-wide uniqueness includes root/epic entries, but not other categories.
     store.execute(JiraAction::Save {
         previous: None,
@@ -123,6 +148,7 @@ fn mutations_preserve_epic_and_bytes_block_collisions_and_stale_revisions() -> R
         key: other,
         body: body.into(),
     })?;
+    fs::create_dir_all(&epic).map_err(|error| error.to_string())?;
     fs::write(epic.join("slow-input.md"), "duplicate").map_err(|error| error.to_string())?;
     assert!(store.catalog().unwrap_err().contains("Ambiguous duplicate"));
     let other_project = fixture.path().join("other-project");

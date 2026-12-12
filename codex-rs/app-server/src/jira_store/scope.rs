@@ -1,18 +1,18 @@
 //! Browse stored namespaces, not checkout trees. A selector remains bound to the
 //! server cwd; neither a stale view nor a forged key may move a mutation outside it.
 
-use super::BTreeMap;
-use super::Digest;
 use super::JiraKey;
 use super::JiraResult;
 use super::LegacyAppPathString;
 use super::Path;
 use super::PathBuf;
-use super::Sha256;
 use super::Store;
-use super::checked;
-use super::fs;
-use super::project_identity;
+use jira_at_home_store::ProjectLayout;
+use jira_at_home_store::check_path;
+use sha2::Digest;
+use sha2::Sha256;
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Component;
 
 pub(super) struct Scope {
@@ -24,7 +24,9 @@ pub(super) struct Scope {
 
 impl Scope {
     pub(super) fn open(cwd: &Path, state: &Path, expected: Option<&str>) -> Result<Self, String> {
-        let default_project = project_identity(cwd).map_err(|error| error.to_string())?;
+        let default_project = ProjectLayout::resolve(cwd)
+            .map_err(|error| error.to_string())?
+            .state_identity;
         let cwd = cwd.canonicalize().map_err(|error| error.to_string())?;
         cwd.to_str().ok_or("Browsing directory is not UTF-8")?;
         let mut hash = Sha256::new();
@@ -93,13 +95,13 @@ impl Scope {
         let mut all: BTreeMap<String, JiraKey> = default
             .catalog()?
             .into_iter()
-            .map(|(name, location)| (format!("\0{name}"), location.key))
+            .map(|(name, key)| (format!("\0{name}"), key))
             .collect();
         if recursive {
             let prefix = self.namespace(&self.cwd);
             let mut pending = vec![prefix.clone()];
             while let Some(namespace) = pending.pop() {
-                checked(&namespace)?;
+                check_path(&namespace).map_err(|error| error.to_string())?;
                 let entries = match fs::read_dir(&namespace) {
                     Ok(entries) => entries,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -129,8 +131,8 @@ impl Scope {
                     path.to_str()
                         .ok_or("Stored project namespace is not UTF-8")?,
                 );
-                for (name, location) in self.store(Some(&project))?.catalog()? {
-                    all.insert(format!("{}\0{name}", project.as_str()), location.key);
+                for (name, key) in self.store(Some(&project))?.catalog()? {
+                    all.insert(format!("{}\0{name}", project.as_str()), key);
                 }
             }
         }

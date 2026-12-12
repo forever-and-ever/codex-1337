@@ -45,7 +45,7 @@ pub struct JiraIssue {
 pub struct JiraRevision {
     pub key: JiraKey,
     pub epic: Option<String>,
-    /// SHA-256 of the exact stored UTF-8 bytes; optimistic external-edit guard.
+    /// Opaque guard covering the key, epic and exact stored body. Return it unchanged.
     pub version: String,
 }
 

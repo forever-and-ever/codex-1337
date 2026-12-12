@@ -13357,7 +13357,7 @@
           "$ref": "#/definitions/JiraKey"
         },
         "version": {
-          "description": "SHA-256 of the exact stored UTF-8 bytes; optimistic external-edit guard.",
+          "description": "Opaque guard covering the key, epic and exact stored body. Return it unchanged.",
           "type": "string"
         }
       },

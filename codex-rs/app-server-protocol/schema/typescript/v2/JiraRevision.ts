@@ -5,6 +5,6 @@ import type { JiraKey } from "./JiraKey";
 
 export type JiraRevision = { key: JiraKey, epic: string | null,
 /**
- * SHA-256 of the exact stored UTF-8 bytes; optimistic external-edit guard.
+ * Opaque guard covering the key, epic and exact stored body. Return it unchanged.
  */
 version: string, };

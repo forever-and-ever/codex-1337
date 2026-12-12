@@ -108,6 +108,7 @@ chrono = { workspace = true }
 regex = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
+jira-at-home-store = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
