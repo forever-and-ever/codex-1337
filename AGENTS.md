@@ -40,5 +40,5 @@ codex-1337: downstream fork of openai/codex; Linux and fullscreen TUI only
 
 ## grants
 - Staging only on explicit user request: never deploy (`scripts/install-local --staging`), enable or start it autonomously
-- Auto-deploy validated, merged minor changes to production with `scripts/install-local`; major changes require explicit approval
+- Publish validated features to `gha/main` unless held; install these and merged minor fixes on MAIN via `scripts/install-local` with idle rollover only
 - Kaizen stops at upstream-owned files: edit only seams and what fork change breaks or falsifies; other defects → jira-at-home note
