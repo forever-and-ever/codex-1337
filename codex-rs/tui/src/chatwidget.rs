@@ -328,6 +328,7 @@ pub(crate) mod context_role;
 pub(crate) use context_role::ContextRoleCommand;
 mod alarms;
 mod prompt_cache;
+mod prompt_gate;
 mod skills;
 mod slash_command_args;
 mod slash_dispatch;

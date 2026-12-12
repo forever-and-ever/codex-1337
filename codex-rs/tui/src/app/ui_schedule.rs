@@ -1,5 +1,5 @@
-//! Admission gates hold application, never terminal receipt. A held draft cannot answer a
-//! startup modal first presented while it was held; that frame quarantines the held queue.
+//! Admission gates hold application, never terminal receipt. A decision prompt
+//! cannot use typeahead from before its first completed frame.
 //! Draw demand advances timers independently of the completed-frame paint cadence.
 
 use std::collections::VecDeque;
@@ -35,6 +35,7 @@ use super::mpsc;
 use super::reconnect;
 use super::select;
 use super::tui;
+use crate::bottom_pane::PromptGate;
 
 pub(in crate::app) const INPUT_BATCH: usize = 64;
 const EVENT_BATCH: usize = 64;
@@ -189,7 +190,73 @@ impl UiSchedule {
     }
 
     pub(in crate::app) fn quarantine(&mut self) {
-        self.input.clear();
+        self.input.retain(|(_, event)| {
+            !matches!(
+                event,
+                TuiEvent::Key(_) | TuiEvent::Paste(_) | TuiEvent::Mouse(_)
+            )
+        });
+    }
+
+    // Drop only input that can answer the prompt. Focus, resize and resume
+    // events must still reach the terminal, even while input is quarantined.
+    pub(in crate::app) fn guard_prompt(
+        &mut self,
+        app: &mut App,
+        tui: &mut tui::Tui,
+        drain: impl FnOnce(&mut tui::Tui) -> std::io::Result<()>,
+    ) -> Result<()> {
+        let Some(gate) = app.protected_prompt() else {
+            return Ok(());
+        };
+        if *gate == PromptGate::Open {
+            return Ok(());
+        }
+        let mut witness = None;
+        let mut held_key = None;
+        self.input.retain(|(_, event)| {
+            match event {
+                TuiEvent::Key(key) => {
+                    witness = Some(tui::Witness::Keyboard);
+                    held_key = (key.kind != KeyEventKind::Release).then_some(*key);
+                }
+                TuiEvent::Paste(_) => witness = Some(tui::Witness::Keyboard),
+                TuiEvent::Mouse(_) => {
+                    witness.get_or_insert(tui::Witness::Pointer);
+                }
+                _ => return true,
+            }
+            false
+        });
+        if *gate == PromptGate::Painted {
+            // The terminal drain includes the output barrier: submission to
+            // the writer alone is not evidence that the user saw the prompt.
+            match drain(tui) {
+                Ok(()) => {
+                    *gate = PromptGate::Open;
+                    app.startup_pending_protected_request = false;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    tracing::warn!(%error, "waiting for prompt input to settle");
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if let Some(key) = held_key {
+            app.chat_widget.suppress_current_view_key_until_release(
+                crate::key_hint::KeyBinding::from_event(key),
+                Instant::now(),
+                crate::activation_key_guard::ActivationKeySuppression::ReportedRepeats,
+            );
+        }
+        if let Some(witness) = witness {
+            // The input still wakes a frozen terminal. It just cannot decide.
+            let previous = tui.presentation_mode();
+            tui.note_terminal_input(witness);
+            app.apply_presentation_transition(tui, previous)?;
+            tui.frame_requester().schedule_interactive_frame();
+        }
+        Ok(())
     }
 
     pub(in crate::app) fn stream_closed(&self) -> bool {
@@ -347,6 +414,21 @@ pub(in crate::app) fn input_admitted(
 }
 
 impl App {
+    pub(super) fn protected_prompt(&mut self) -> Option<&mut PromptGate> {
+        if self.overlay.is_some() {
+            return None;
+        }
+        self.chat_widget.protected_prompt()
+    }
+
+    pub(in crate::app) fn mark_prompt_painted(&mut self, area: ratatui::layout::Rect) {
+        if !area.is_empty()
+            && let Some(gate @ PromptGate::Unseen) = self.protected_prompt()
+        {
+            *gate = PromptGate::Painted;
+        }
+    }
+
     pub(in crate::app) fn request_modal_frame(&mut self, requester: &tui::FrameRequester) {
         if self.startup_protected_input_boundary && self.chat_widget.has_active_modal() {
             self.startup_pending_protected_request = true;
@@ -497,6 +579,11 @@ pub(super) async fn drive(
         }
         schedule.drain_ready(tui_events).await;
         for _ in 0..INPUT_BATCH {
+            schedule.guard_prompt(
+                app,
+                tui,
+                tui::Tui::discard_pending_input_before_interactive_screen,
+            )?;
             let admitted = input_admitted(
                 app,
                 has_pending_ui_events(app, app_event_rx),
@@ -550,7 +637,8 @@ pub(super) async fn drive(
         let paint_due = schedule.frame_due();
         if paint_due || schedule.take_maintenance() {
             let _handler_stage = enter(Stage::TerminalEvent);
-            let protected = app.startup_pending_protected_request;
+            let protected = app.startup_protected_input_boundary
+                && (app.startup_pending_protected_request || !app.chat_widget.has_active_modal());
             let started_at = paint_due.then(|| schedule.frame_started());
             let requester = tui.frame_requester();
             requester.set_paint_admitted(paint_due);
@@ -561,9 +649,17 @@ pub(super) async fn drive(
             if let Some(started_at) = started_at {
                 schedule.frame_finished(started_at);
             }
-            if protected && !app.startup_pending_protected_request {
+            if protected
+                && !app.startup_pending_protected_request
+                && app.chat_widget.has_active_modal()
+            {
                 schedule.quarantine();
             }
+            schedule.guard_prompt(
+                app,
+                tui,
+                tui::Tui::discard_pending_input_before_interactive_screen,
+            )?;
             match result {
                 Ok(AppRunControl::Continue) => {}
                 Ok(AppRunControl::Exit(reason)) => break Ok(reason),

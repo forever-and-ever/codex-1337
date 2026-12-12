@@ -1479,12 +1479,8 @@ impl App {
                     if self.spare_full_frame(tui, &event, screen_size)? {
                         return Ok(AppRunControl::Continue);
                     }
-                    let drain_previous_prompt =
-                        queued_prompt_needs_draw || self.chat_widget.queued_prompt_needs_draw();
-                    self.render_chat_widget_frame(tui, screen_size)?;
-                    if drain_previous_prompt {
-                        tui.discard_pending_input_before_interactive_screen()?;
-                    }
+                    let area = self.render_chat_widget_frame(tui, screen_size)?;
+                    self.mark_prompt_painted(area);
                     if tui.is_owned_screen()
                         && self.transcript_view.history
                             != crate::pager_overlay::TranscriptHistoryState::Failed

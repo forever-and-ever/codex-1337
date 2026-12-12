@@ -178,7 +178,8 @@ impl App {
         }
         let screen_size = tui.prepare_draw_size()?;
         self.handle_draw_pre_render(tui, screen_size)?;
-        self.render_chat_widget_frame(tui, screen_size)?;
+        let area = self.render_chat_widget_frame(tui, screen_size)?;
+        self.mark_prompt_painted(area);
         if self.chat_widget.has_active_modal() && self.startup_protected_input_boundary {
             self.discard_startup_modal_input(tui)?;
         }
@@ -189,7 +190,14 @@ impl App {
     /// event retries the drain instead of acting on the modal; server events can continue meanwhile.
     pub(super) fn discard_startup_modal_input(&mut self, tui: &mut tui::Tui) -> Result<()> {
         match tui.discard_pending_input_before_interactive_screen() {
-            Ok(()) => self.startup_pending_protected_request = false,
+            Ok(()) => {
+                self.startup_pending_protected_request = false;
+                if let Some(gate @ crate::bottom_pane::PromptGate::Painted) =
+                    self.protected_prompt()
+                {
+                    *gate = crate::bottom_pane::PromptGate::Open;
+                }
+            }
             Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {
                 self.startup_pending_protected_request = true;
                 tracing::warn!(%err, "keeping startup modal input quarantined");

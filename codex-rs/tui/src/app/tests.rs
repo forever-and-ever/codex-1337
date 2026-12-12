@@ -1009,10 +1009,29 @@ async fn enqueue_primary_thread_session_replays_buffered_approval_after_attach()
     app.enqueue_thread_request(background_thread_id, background_request)
         .await?;
 
+    let mut schedule = super::startup::ui_schedule::UiSchedule::new();
+    let yes = || TuiEvent::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     for expected_thread_id in [thread_id, background_thread_id] {
         assert!(app.chat_widget.has_active_view());
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        // Both the replayed approval and its queued successor need their
+        // own completed frame. Neither may consume typeahead from the last.
+        schedule.receive(Some(TuiEvent::Paste("y".into())));
+        schedule.receive(Some(yes()));
+        schedule.guard_prompt(&mut app, &mut tui, |_| panic!("approval not drawn yet"))?;
+        assert!(schedule.next_input(true).is_none());
+        Box::pin(app.handle_tui_event(&mut tui, &mut app_server, TuiEvent::Draw)).await?;
+        schedule.receive(Some(yes()));
+        schedule.guard_prompt(&mut app, &mut tui, |_| {
+            Err(std::io::ErrorKind::TimedOut.into())
+        })?;
+        assert!(schedule.next_input(true).is_none());
+        schedule.receive(Some(yes()));
+        schedule.guard_prompt(&mut app, &mut tui, |_| Ok(()))?;
+        assert!(schedule.next_input(true).is_none());
+        schedule.receive(Some(yes()));
+        schedule.guard_prompt(&mut app, &mut tui, |_| panic!("already drained"))?;
+        let (_, answer) = schedule.next_input(true).expect("accept fresh input");
+        Box::pin(app.handle_tui_event(&mut tui, &mut app_server, answer)).await?;
         let (actual_thread_id, op) = std::iter::from_fn(|| app_event_rx.try_recv().ok())
             .find_map(|event| match event {
                 AppEvent::SubmitThreadOp { thread_id, op } => Some((thread_id, op)),

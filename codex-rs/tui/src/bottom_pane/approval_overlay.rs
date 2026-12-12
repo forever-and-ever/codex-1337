@@ -515,8 +515,7 @@ impl ApprovalOverlay {
 
     fn advance_queue(&mut self) {
         if let Some(next) = self.queue.pop() {
-            self.queued_prompt_needs_draw |=
-                matches!(self.current_request, Some(ApprovalRequest::Permissions(_)));
+            self.queued_prompt_needs_draw = true;
             self.set_current(next);
         } else {
             self.done = true;

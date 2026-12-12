@@ -144,6 +144,8 @@ pub(crate) use voice_strip::VoiceStripState;
 mod bottom_pane_view;
 mod composer_gap;
 mod effort_ignition;
+mod prompt_gate;
+pub(crate) use prompt_gate::PromptGate;
 mod view_stack;
 pub(crate) use view_stack::CenteredView;
 pub(crate) use view_stack::DialogOverlay;
@@ -317,6 +319,7 @@ pub(crate) struct BottomPane {
 
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
+    prompt_gate: PromptGate,
     pub(crate) key_chord_reset_requested: bool,
     pub(crate) key_chord_pending: bool,
     warnings_view: Option<warnings_view::WarningsView>,
@@ -431,6 +434,7 @@ impl BottomPane {
         Self {
             composer,
             view_stack: Vec::new(),
+            prompt_gate: PromptGate::default(),
             key_chord_reset_requested: false,
             key_chord_pending: false,
             warnings_view: None,
@@ -804,6 +808,7 @@ impl BottomPane {
             self.cancel_vim_count();
         }
         self.key_chord_reset_requested = true;
+        self.prompt_gate = PromptGate::Unseen;
         self.view_stack.push(view);
         self.schedule_active_view_frame();
         self.request_redraw();
@@ -833,6 +838,7 @@ impl BottomPane {
     }
 
     fn on_view_stack_depth_decreased(&mut self) {
+        self.prompt_gate = PromptGate::Unseen;
         self.key_chord_reset_requested = true;
         if self.view_stack.is_empty() {
             self.on_active_view_complete();
@@ -1238,6 +1244,9 @@ impl BottomPane {
         let Some(view) = self.view_stack.last_mut() else {
             return;
         };
+        if view.queued_prompt_needs_draw() {
+            self.prompt_gate = PromptGate::Unseen;
+        }
         let needs_redraw = view.pre_draw_tick(now);
         let view_complete = view.is_complete();
         if view_complete {

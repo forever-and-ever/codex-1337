@@ -732,6 +732,7 @@ pub(crate) struct McpServerElicitationOverlay {
     app_event_tx: AppEventSender,
     request: McpServerElicitationFormRequest,
     queue: VecDeque<McpServerElicitationFormRequest>,
+    queued_prompt_needs_draw: bool,
     composer: ChatComposer,
     answers: Vec<McpServerElicitationAnswerState>,
     current_idx: usize,
@@ -784,6 +785,7 @@ impl McpServerElicitationOverlay {
             app_event_tx,
             request,
             queue: VecDeque::new(),
+            queued_prompt_needs_draw: false,
             composer,
             answers: Vec::new(),
             current_idx: 0,
@@ -1233,6 +1235,7 @@ impl McpServerElicitationOverlay {
 
     fn advance_queue_or_complete(&mut self) {
         if let Some(next) = self.queue.pop_front() {
+            self.queued_prompt_needs_draw = true;
             self.request = next;
             self.reset_for_request();
             self.restore_current_draft();
@@ -1586,6 +1589,14 @@ impl Renderable for McpServerElicitationOverlay {
 }
 
 impl BottomPaneView for McpServerElicitationOverlay {
+    fn queued_prompt_needs_draw(&self) -> bool {
+        self.queued_prompt_needs_draw
+    }
+
+    fn pre_draw_tick(&mut self, _now: std::time::Instant) -> bool {
+        std::mem::take(&mut self.queued_prompt_needs_draw)
+    }
+
     fn next_frame_delay(&self) -> Option<std::time::Duration> {
         self.composer.footer_flash_delay()
     }
