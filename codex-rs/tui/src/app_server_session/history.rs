@@ -57,12 +57,18 @@ impl HistoryLoadBudget {
         local_settings: Option<&crate::local_settings::LocalSettings>,
         terminal_height: u16,
     ) -> Self {
+        if scope != HistoryHydrationScope::Initial {
+            // An explicit history read stops at its cursor or requested turn,
+            // never at the terminal's scrollback boundary.
+            return Self {
+                rows: None,
+                items: None,
+            };
+        }
         let transcript_mode = local_settings
             .map(|settings| settings.transcript_mode)
             .or_else(|| config.map(|config| LocalSettings::from(config).transcript_mode));
-        if scope == HistoryHydrationScope::Initial
-            && transcript_mode.is_some_and(crate::transcript_mode::TranscriptMode::is_owned)
-        {
+        if transcript_mode.is_some_and(crate::transcript_mode::TranscriptMode::is_owned) {
             // A few screenfuls cover the first viewport and nearby reading without coupling
             // owned history to terminal scrollback settings, including unlimited scrollback.
             return Self {
@@ -72,14 +78,10 @@ impl HistoryLoadBudget {
         }
         let rows = local_settings
             .and_then(|settings| resize_reflow_max_rows(settings.terminal_resize_reflow()));
-        let items = match (scope, config, rows) {
-            (HistoryHydrationScope::Complete | HistoryHydrationScope::FullTranscript, _, _)
-            | (HistoryHydrationScope::ThroughTurn(_), _, _)
-            | (HistoryHydrationScope::Initial, Some(_), None) => None,
-            (HistoryHydrationScope::Initial, Some(_), Some(max_rows)) => {
-                Some(max_rows.saturating_add(HISTORY_ITEM_SCAN_LIMIT))
-            }
-            (HistoryHydrationScope::Initial, None, _) => Some(HISTORY_ITEM_PAGE_LIMIT as usize),
+        let items = if config.is_some() {
+            rows.map(|max_rows| max_rows.saturating_add(HISTORY_ITEM_SCAN_LIMIT))
+        } else {
+            Some(HISTORY_ITEM_PAGE_LIMIT as usize)
         };
         Self { rows, items }
     }

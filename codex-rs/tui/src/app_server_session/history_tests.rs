@@ -66,7 +66,7 @@ async fn owned_initial_history_stops_after_viewport_or_scan_budget() {
     let complete = HistoryLoadBudget::new(
         HistoryHydrationScope::Complete,
         Some(&config),
-        /*local_settings*/ None,
+        Some(&local_settings),
         /*terminal_height*/ 10,
     );
     assert_eq!(

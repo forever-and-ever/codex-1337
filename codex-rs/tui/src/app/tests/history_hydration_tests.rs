@@ -371,6 +371,16 @@ async fn history_hydration_metadata_tracks_missing_turns_and_stale_completions_k
         )
         .await?;
     assert_eq!(thread.turns.first().unwrap(), &admitted[0]);
+    assert_eq!(
+        thread
+            .turns
+            .iter()
+            .filter(|turn| !turn.items.is_empty())
+            .map(|turn| turn.id.as_str())
+            .collect::<Vec<_>>(),
+        ["turn-1", "turn-2", "turn-3", "turn-5", "turn-12"]
+    );
+    assert!(!server.has_older_history(target.thread_id));
     server.shutdown().await?;
     proxy.await??;
     Ok(())

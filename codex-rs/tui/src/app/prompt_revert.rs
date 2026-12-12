@@ -143,7 +143,7 @@ impl App {
             move |handle| async move {
                 let mut prompt = prompt;
                 let through = loaded.iter().find(|(_, item)| item.is_some()).or(loaded.last()).map(|(turn, _)| turn.as_str());
-                let prepared = crate::app_server_session::history_job::load(&handle, thread_id, through, None, &|| {}, image_origin).await;
+                let prepared = crate::app_server_session::history_job::load(&handle, thread_id, through, &|| {}, image_origin).await;
                 let selection = prepared.result.map_err(|error| error.to_string()).and_then(|mut thread| {
                     if thread.turns.last().map(|turn| &turn.id) != latest.as_ref() {
                         return Err("thread history changed; reload the session before editing this prompt".into());

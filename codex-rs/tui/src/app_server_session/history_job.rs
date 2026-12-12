@@ -2,9 +2,7 @@
 
 use super::AppServerRequestHandle;
 use super::AppServerSession;
-use super::Config;
 use super::HistoryHydrationScope;
-use super::LocalSettings;
 use super::Result;
 use super::Thread;
 use super::ThreadId;
@@ -29,7 +27,6 @@ pub(crate) async fn load(
     handle: &AppServerRequestHandle,
     thread_id: ThreadId,
     through: Option<&str>,
-    tracking: Option<(&Config, &LocalSettings)>,
     progress: &(dyn Fn() + Send + Sync),
     image_origin: crate::history_cell::ImagePathOrigin,
 ) -> PreparedHistory {
@@ -44,8 +41,8 @@ pub(crate) async fn load(
                 &mut thread,
                 None,
                 None,
-                tracking.map(|(config, _)| config),
-                tracking.map(|(_, local)| local),
+                None,
+                None,
                 through.map_or(
                     HistoryHydrationScope::Complete,
                     HistoryHydrationScope::ThroughTurn,

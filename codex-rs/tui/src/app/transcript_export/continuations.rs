@@ -232,7 +232,6 @@ pub(super) async fn load_export_thread(
         handle,
         thread_id,
         None,
-        None,
         progress,
         image_origin,
     )
