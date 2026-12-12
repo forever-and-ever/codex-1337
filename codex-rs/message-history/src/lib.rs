@@ -38,6 +38,7 @@ use codex_config::types::History;
 use codex_config::types::HistoryPersistence;
 
 mod batch;
+mod durable_append;
 pub use batch::HistoryBatch;
 pub use batch::HistoryBatchCursor;
 pub use batch::HistoryBatchEntry;
@@ -165,9 +166,7 @@ pub async fn append_entry(
                     // While holding the exclusive lock, write the full line.
                     // We do not open the file with `append(true)` on Windows, so ensure the
                     // cursor is positioned at the end before writing.
-                    history_file.seek(SeekFrom::End(0))?;
-                    history_file.write_all(line.as_bytes())?;
-                    history_file.flush()?;
+                    durable_append::write_line(&mut history_file, line.as_bytes())?;
                     enforce_history_limit(&mut history_file, history_max_bytes)?;
                     return Ok(());
                 }
