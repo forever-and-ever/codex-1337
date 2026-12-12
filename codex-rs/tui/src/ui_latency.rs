@@ -356,7 +356,10 @@ pub(crate) fn admission(
 }
 pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
     let shared = Arc::new(Shared::new());
-    let _endpoint = match endpoint::Endpoint::start(Arc::clone(&shared)) {
+    let _endpoint = match endpoint::Endpoint::start(
+        Arc::clone(&shared),
+        crate::reload::worker::host_directory(),
+    ) {
         Ok(endpoint) => Some(endpoint),
         Err(error) => {
             tracing::warn!(%error, "UI latency endpoint unavailable; UI continues without remote diagnostics");
@@ -368,6 +371,7 @@ pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
         .await
 }
 
+pub(crate) use endpoint::HostedSocket;
 pub use endpoint::Report;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

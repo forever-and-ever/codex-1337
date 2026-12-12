@@ -22,6 +22,7 @@ pub(super) struct Worker {
     terminal: AsyncFd<OwnedFd>,
     pub(super) executable: PathBuf,
     child: Option<Child>,
+    _diagnostic: Option<crate::ui_latency::HostedSocket>,
     slot: Option<Slot>,
     reaper: Reaper,
 }
@@ -150,7 +151,7 @@ impl Launch {
         let mut command = Command::new(&executable);
         command
             .args(self.args)
-            .env("CODEX_UI_HOST", self.directory)
+            .env("CODEX_UI_HOST", &self.directory)
             .env("CODEX_UI_GENERATION", self.generation.to_string())
             .env("CODEX_UI_PARENT", std::process::id().to_string())
             .stdin(Stdio::from(slave.try_clone()?))
@@ -165,10 +166,13 @@ impl Launch {
                 Ok(())
             });
         }
+        let child = command.spawn()?;
         Ok(Worker {
             terminal,
             executable,
-            child: Some(command.spawn()?),
+            _diagnostic: crate::ui_latency::HostedSocket::for_worker(child.id(), &self.directory)
+                .ok(),
+            child: Some(child),
             slot: Some(self.slot),
             reaper: self.reaper,
         })

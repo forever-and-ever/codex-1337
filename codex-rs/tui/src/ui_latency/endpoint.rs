@@ -142,22 +142,69 @@ fn runtime() -> io::Result<PathBuf> {
     codex_uds::prepare_user_runtime_directory()
 }
 
+fn name(pid: u32, start: u64) -> String {
+    format!("ui-latency-{pid}-{start}.sock")
+}
+
+/// A worker binds inside the host's private directory. Its discoverable name
+/// is a hard link: the host can prove ownership even after SIGKILL, without
+/// relying on a dead PID, stale process lists, or another worker's files.
+pub(crate) struct HostedSocket {
+    bound: PathBuf,
+    published: PathBuf,
+}
+
+impl HostedSocket {
+    pub(crate) fn for_worker(pid: u32, directory: &Path) -> io::Result<Self> {
+        let filename = name(pid, start_ticks(pid)?);
+        Ok(Self {
+            bound: directory.join(&filename),
+            published: runtime()?.join(filename),
+        })
+    }
+}
+
+impl Drop for HostedSocket {
+    fn drop(&mut self) {
+        if let Ok(receipt) = fs::symlink_metadata(&self.bound)
+            && receipt.file_type().is_socket()
+        {
+            unlink_owned(&self.published, &receipt);
+            unlink_owned(&self.bound, &receipt);
+        }
+    }
+}
+
+fn unlink_owned(path: &Path, receipt: &fs::Metadata) {
+    if fs::symlink_metadata(path)
+        .is_ok_and(|other| (other.dev(), other.ino()) == (receipt.dev(), receipt.ino()))
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
 pub(crate) struct Endpoint {
     wake: UnixStream,
     thread: Option<JoinHandle<()>>,
     path: PathBuf,
-    inode: u64,
+    receipt: fs::Metadata,
+    published: Option<PathBuf>,
 }
 impl Endpoint {
-    pub(super) fn start(shared: Arc<Shared>) -> io::Result<Self> {
+    pub(super) fn start(shared: Arc<Shared>, host: Option<&Path>) -> io::Result<Self> {
         let pid = std::process::id();
         let start = start_ticks(pid)?;
-        let path = runtime()?.join(format!("ui-latency-{pid}-{start}.sock"));
+        let filename = name(pid, start);
+        let public = runtime()?.join(&filename);
+        let (path, published) = match host {
+            Some(directory) => (directory.join(filename), Some(public)),
+            None => (public, None),
+        };
         let (wake, receiver) = UnixStream::pair()?;
         let listener = UnixListener::bind(&path)?;
         // Custody begins immediately, including failures during initialization.
-        let inode = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata.ino(),
+        let receipt = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
             Err(error) => {
                 let _ = fs::remove_file(&path);
                 return Err(error);
@@ -167,7 +214,8 @@ impl Endpoint {
             wake,
             thread: None,
             path,
-            inode,
+            receipt,
+            published,
         };
         fs::set_permissions(&owner.path, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
@@ -202,6 +250,9 @@ impl Endpoint {
                 .stack_size(128 * 1024)
                 .spawn(move || listen(&listener, &receiver, &shared, &metadata))?,
         );
+        if let Some(public) = &owner.published {
+            fs::hard_link(&owner.path, public)?;
+        }
         Ok(owner)
     }
 }
@@ -212,9 +263,10 @@ impl Drop for Endpoint {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        if fs::symlink_metadata(&self.path).is_ok_and(|metadata| metadata.ino() == self.inode) {
-            let _ = fs::remove_file(&self.path);
+        if let Some(public) = &self.published {
+            unlink_owned(public, &self.receipt);
         }
+        unlink_owned(&self.path, &self.receipt);
     }
 }
 
@@ -388,7 +440,7 @@ pub async fn discover() -> io::Result<Discovery> {
 }
 pub async fn query(pid: u32, reset: bool) -> io::Result<Report> {
     let start = start_ticks(pid)?;
-    let path = runtime()?.join(format!("ui-latency-{pid}-{start}.sock"));
+    let path = runtime()?.join(name(pid, start));
     query_path(&path, pid, start, reset).await
 }
 async fn query_path(path: &Path, pid: u32, start: u64, reset: bool) -> io::Result<Report> {

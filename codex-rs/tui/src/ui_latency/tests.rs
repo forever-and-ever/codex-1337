@@ -8,7 +8,7 @@ use std::time::Duration;
 #[tokio::test(flavor = "current_thread")]
 async fn independent_dump_survives_blocked_and_suspended_dispatcher() {
     let shared = Arc::new(Shared::new());
-    let endpoint = endpoint::Endpoint::start(Arc::clone(&shared)).expect("listener");
+    let endpoint = endpoint::Endpoint::start(Arc::clone(&shared), None).expect("listener");
     let pid = std::process::id();
     let (entered, observer) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
@@ -98,6 +98,27 @@ async fn independent_dump_survives_blocked_and_suspended_dispatcher() {
         .expect("malformed client does not kill listener");
     drop(endpoint);
     assert!(!path.exists(), "normal exit unlinks only owned endpoint");
+
+    // SIGTERM to the host can retire a worker before its destructor runs.
+    // Exercise both names while the worker's listener is still live.
+    let directory =
+        tempfile::tempdir_in(codex_uds::prepare_shared_daemon_socket_directory().unwrap()).unwrap();
+    let host = HostedSocket::for_worker(pid, directory.path()).unwrap();
+    let worker =
+        endpoint::Endpoint::start(Arc::new(Shared::new()), Some(directory.path())).unwrap();
+    query(pid, false)
+        .await
+        .expect("discoverable hosted listener");
+    drop(host);
+    assert!(!path.exists(), "host retirement removes the worker's name");
+    let replacement = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    drop(worker);
+    assert!(
+        path.exists(),
+        "late worker cleanup must not unlink a replacement"
+    );
+    drop(replacement);
+    std::fs::remove_file(path).unwrap();
 }
 
 // An interrupted publisher and reset must never require writer progress.

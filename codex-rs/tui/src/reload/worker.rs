@@ -44,6 +44,10 @@ pub(crate) fn rejected_candidate() -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn host_directory() -> Option<&'static Path> {
+    WORKER.get().map(|worker| worker.directory.as_path())
+}
+
 pub fn is_hosted() -> bool {
     WORKER.get().is_some()
 }
