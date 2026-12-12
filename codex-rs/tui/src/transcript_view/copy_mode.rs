@@ -280,7 +280,9 @@ impl TranscriptView {
         };
         let first = layout.row_for_offset(start.offset);
         // Match block painting: whole-entry highlights include final padding.
-        let last = if start.offset == layout.content_start() && end.offset == layout.text().len() {
+        let whole_entry =
+            start.offset == layout.content_start() && end.offset == layout.text().len();
+        let last = if whole_entry {
             layout.content_end_row()
         } else {
             layout.row_for_offset(end.offset.saturating_sub(1))
@@ -305,25 +307,32 @@ impl TranscriptView {
             top.1,
             height.saturating_sub(bottom_margin + 1) as isize,
         );
-        if target_height < height && (index, first) >= inner_top && (index, last) <= inner_bottom {
-            return;
-        }
-        let inset = if target_height >= height {
-            height / 4
-        } else if (index, first) < inner_top {
-            margin
+        let desired = if target_height < height
+            && (index, first) >= inner_top
+            && (index, last) <= inner_bottom
+        {
+            top
         } else {
-            height - bottom_margin - target_height
+            let inset = if target_height >= height {
+                height / 4
+            } else if (index, first) < inner_top {
+                margin
+            } else {
+                height - bottom_margin - target_height
+            };
+            self.move_rows(cells, index, first, -(inset as isize))
         };
-        let (index, row) = self.move_rows(cells, index, first, -(inset as isize));
-        if let Some(layout) = self.layout(cells, index) {
-            let offset = layout.position_at(row, /*column*/ 0);
-            self.position = Position::Reading(Anchor {
-                key: self.entry_key(cells, index),
-                index,
-                offset,
-                row_bias: layout.row_for_offset(offset) as isize - row as isize,
-            });
+        // Whole entries share the feed's scroll limit even when the command popup closes.
+        // An explicit code block or quote keeps its reading margin below the target.
+        let (index, row) = if whole_entry {
+            desired.min(self.bottom_start(cells))
+        } else {
+            desired
+        };
+        if (index, row) != top
+            && let Some(layout) = self.layout(cells, index)
+        {
+            self.read_from_row(cells, index, row, &layout);
         }
     }
 
