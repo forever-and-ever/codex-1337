@@ -74,7 +74,7 @@ fn activity_metadata_is_retained_without_including_outputs() -> anyhow::Result<(
         ]
     }))?;
 
-    let summary = turn_summary(&turn, /*include_outputs*/ false, DEFAULT_OUTPUT_CHARS);
+    let summary = project_turn(&turn, None, /*complete*/ false);
     assert_eq!(
         summary["items"],
         json!([
@@ -102,7 +102,7 @@ fn activity_metadata_is_retained_without_including_outputs() -> anyhow::Result<(
         ])
     );
 
-    let full = turn_summary(&turn, /*include_outputs*/ true, DEFAULT_OUTPUT_CHARS);
+    let full = project_turn(&turn, Some(DEFAULT_OUTPUT_CHARS), /*complete*/ false);
     assert_eq!(
         full["items"][0]["content"],
         json!([{"text": "Private reasoning", "truncated": false}])
@@ -120,9 +120,7 @@ fn activity_metadata_is_retained_without_including_outputs() -> anyhow::Result<(
         json!({"text": "image bytes", "truncated": false})
     );
 
-    let no_outputs = turn_summary(
-        &turn, /*include_outputs*/ true, /*output_chars*/ 0,
-    );
+    let no_outputs = project_turn(&turn, Some(0), /*complete*/ false);
     assert_eq!(no_outputs["items"][5]["text"], assistant_text);
     assert_eq!(
         no_outputs["items"][1]["output"],
@@ -138,7 +136,11 @@ fn activity_metadata_is_retained_without_including_outputs() -> anyhow::Result<(
         "fileId": "durable-image", "revisedPrompt": "a cat"
     }))?;
     for include_outputs in [false, true] {
-        let file = turn_summary(&file_turn, include_outputs, DEFAULT_OUTPUT_CHARS);
+        let file = project_turn(
+            &file_turn,
+            include_outputs.then_some(DEFAULT_OUTPUT_CHARS),
+            /*complete*/ false,
+        );
         assert_eq!(file["items"][8]["fileId"], "durable-image");
         assert!(file["items"][8].get("result").is_none());
     }

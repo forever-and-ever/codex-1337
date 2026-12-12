@@ -43,6 +43,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::Weak;
 
+mod content;
 mod mcp_isolation;
 mod queries;
 mod render;

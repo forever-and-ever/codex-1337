@@ -20,14 +20,27 @@ pub(super) fn bound(mut value: Value) -> Result<Value, String> {
     value["truncated"] = Value::Bool(true);
     if let Some(turns) = value.get_mut("turns").and_then(Value::as_array_mut) {
         for turn in turns {
-            let answer = turn["items"]
-                .as_array()
-                .and_then(|items| items.iter().rfind(|item| item["type"] == "agentMessage"));
+            let mut items = Vec::with_capacity(2);
+            if let Some(messages) = turn["items"].as_array() {
+                if let Some(prompt) = messages.iter().find(|item| item["type"] == "userMessage") {
+                    let text = prompt["content"]
+                        .as_array()
+                        .and_then(|parts| parts.iter().find_map(|part| part["text"].as_str()))
+                        .unwrap_or_default();
+                    items.push(
+                        json!({"id":prompt["id"],"type":"userMessage","truncated":true,
+                        "content":[{"type":"text","text":text}]}),
+                    );
+                }
+                if let Some(answer) = messages.iter().rfind(|item| item["type"] == "agentMessage") {
+                    items.push(answer.clone());
+                }
+            }
             *turn = json!({
                 "id": turn["id"],
                 "status": turn["status"],
                 "error": turn["error"].as_object().map(|error| json!({"message": error["message"]})),
-                "items": answer.cloned().into_iter().collect::<Vec<_>>(),
+                "items": items,
                 "truncated": true
             });
         }

@@ -1,6 +1,7 @@
 use super::DEFAULT_OUTPUT_CHARS;
 use codex_app_server_protocol::delegation::DelegatedMessage;
 
+use codex_app_server_protocol::DynamicToolCallOutputContentItem;
 use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadItemPayload;
@@ -32,11 +33,23 @@ pub(super) fn thread_summary(thread: &Thread) -> Value {
     summary
 }
 
-pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Value {
-    let mut items: Vec<Value> = turn
+pub(super) fn project_turn(turn: &Turn, outputs: Option<usize>, complete: bool) -> Value {
+    let include_outputs = outputs.is_some();
+    let output_chars = outputs.unwrap_or_default();
+    let mut clipped = false;
+    let mut output_excerpt = |text: &str| {
+        let cap = if complete && output_chars > 0 {
+            usize::MAX
+        } else {
+            output_chars
+        };
+        let value = output_summary(text, cap);
+        clipped |= output_chars > 0 && value["truncated"] == true;
+        value
+    };
+    let items: Vec<Value> = turn
         .items
         .iter()
-        .rev()
         .filter_map(|item| Some(match item.payload.native_item() {
             ThreadItemPayload::CodeModeOwned(_) => unreachable!("ownership ingress rejects nesting"),
             ThreadItemPayload::ToolOutputTokens { .. } | ThreadItemPayload::CodeMode(_) | ThreadItemPayload::Thought { .. } | ThreadItemPayload::Preamble { .. } | ThreadItemPayload::StepAdmission(_)
@@ -46,14 +59,14 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                 "id": id,
                 "content": content.iter().map(|input| match input {
                     UserInput::Text { text, .. } => {
-                        let mut input = json!({"type": "text", "text": truncate(text, DEFAULT_OUTPUT_CHARS)});
+                        let mut input = json!({"type": "text", "text": text});
                         if let Some(delegated) = DelegatedMessage::parse(text)
                         {
                             input["codexDelegation"] = json!({
                                 "sourceThreadId": delegated.source_thread_id,
                                 "sourceThreadName": delegated.source_thread_name,
                                 "sentAt": delegated.sent_at,
-                                "input": truncate(&delegated.input, DEFAULT_OUTPUT_CHARS)
+                                "input": delegated.input
                             });
                         }
                         input
@@ -96,14 +109,11 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                         "sourceThreadId": delegated.source_thread_id,
                         "sourceThreadName": delegated.source_thread_name,
                         "sentAt": delegated.sent_at,
-                        "input": truncate(&delegated.input, DEFAULT_OUTPUT_CHARS)
+                        "input": delegated.input
                     });
                 }
                 if include_outputs {
-                    item["output"] = output_summary(
-                        output.to_text().as_deref().unwrap_or("[non-text output]"),
-                        output_chars,
-                    );
+                    item["output"] = output_excerpt(output.to_text().as_deref().unwrap_or("[non-text output]"));
                 }
                 item
             }
@@ -111,7 +121,7 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                 "type": "agentMessage", "id": id, "text": text, "phase": phase
             }),
             ThreadItemPayload::Plan { id, text } => json!({
-                "type": "plan", "id": id, "text": truncate(text, DEFAULT_OUTPUT_CHARS)
+                "type": "plan", "id": id, "text": text
             }),
             ThreadItemPayload::Reasoning {
                 id,
@@ -143,14 +153,14 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                 let mut item = json!({
                     "type": "commandExecution",
                     "id": id,
-                    "command": truncate(command, DEFAULT_OUTPUT_CHARS),
+                    "command": command,
                     "cwd": cwd,
                     "exitCode": exit_code,
                     "status": status,
                     "durationMs": duration_ms
                 });
                 if include_outputs && let Some(output) = aggregated_output {
-                    item["output"] = output_summary(output, output_chars);
+                    item["output"] = output_excerpt(output);
                 }
                 item
             }
@@ -165,37 +175,54 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                 "changes": changes.iter().map(|change| {
                     let mut item = json!({"path": change.path, "kind": change.kind});
                     if include_outputs {
-                        item["diff"] = output_summary(&change.diff, output_chars);
+                        item["diff"] = output_excerpt(&change.diff);
                     }
                     item
                 }).collect::<Vec<_>>()
             }),
             ThreadItemPayload::McpToolCall {
-                id,
-                server,
-                tool,
-                status,
-                arguments,
-                duration_ms,
-                ..
-            } => json!({
-                "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
-                "arguments": arguments, "status": status, "durationMs": duration_ms
-            }),
+                id, server, tool, status, arguments, duration_ms, result, error, ..
+            } => {
+                let mut item = json!({
+                    "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
+                    "arguments": arguments, "status": status, "durationMs": duration_ms
+                });
+                if include_outputs {
+                    // MCP metadata is client-only. Select the public structured result
+                    // or the text blocks, never the raw response envelope.
+                    if let Some(result) = result {
+                        item["output"] = if let Some(structured) = &result.structured_content {
+                            output_excerpt(&structured.to_string())
+                        } else {
+                            output_excerpt(&result.content.iter()
+                                .filter(|part| part["type"] == "text")
+                                .filter_map(|part| part["text"].as_str())
+                                .collect::<Vec<_>>().join("\n"))
+                        };
+                    }
+                    if let Some(error) = error {
+                        item["error"] = output_excerpt(&error.message);
+                    }
+                }
+                item
+            }
             ThreadItemPayload::DynamicToolCall {
-                id,
-                namespace,
-                tool,
-                arguments,
-                status,
-                success,
-                duration_ms,
-                ..
-            } => json!({
-                "type": "dynamicToolCall", "id": id, "namespace": namespace,
-                "tool": tool, "arguments": arguments, "status": status,
-                "success": success, "durationMs": duration_ms
-            }),
+                id, namespace, tool, arguments, status, success, duration_ms, content_items,
+            } => {
+                let mut item = json!({
+                    "type": "dynamicToolCall", "id": id, "namespace": namespace,
+                    "tool": tool, "arguments": arguments, "status": status,
+                    "success": success, "durationMs": duration_ms
+                });
+                if include_outputs && let Some(parts) = content_items {
+                    item["output"] = output_excerpt(&parts.iter().filter_map(|part| match part {
+                        DynamicToolCallOutputContentItem::InputText { text } => Some(text.as_str()),
+                        DynamicToolCallOutputContentItem::InputAudio { .. } |
+                        DynamicToolCallOutputContentItem::InputImage { .. } => None,
+                    }).collect::<Vec<_>>().join("\n"));
+                }
+                item
+            }
             ThreadItemPayload::CollabAgentToolCall {
                 id,
                 tool,
@@ -224,7 +251,7 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
             }),
             ThreadItemPayload::WebSearch(item) => json!({
                 "type": "webSearch", "id": item.id,
-                "query": truncate(&item.query, DEFAULT_OUTPUT_CHARS), "action": item.action
+                "query": item.query, "action": item.action
             }),
             ThreadItemPayload::ImageView { id, path } => json!({
                 "type": "imageView", "id": id, "path": path
@@ -235,13 +262,13 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
             ThreadItemPayload::ImageGeneration(item) => {
                 let mut image = json!({
                     "type": "imageGeneration", "id": item.id, "status": item.status,
-                    "revisedPrompt": item.revised_prompt.as_deref().map(|prompt| truncate(prompt, DEFAULT_OUTPUT_CHARS)),
+                    "revisedPrompt": item.revised_prompt,
                     "savedPath": item.saved_path
                 });
                 match &item.image {
                     codex_app_server_protocol::GeneratedImageRef::Inline { result } => {
                         if include_outputs {
-                            image["result"] = output_summary(result, output_chars);
+                            image["result"] = output_excerpt(result);
                         }
                     }
                     codex_app_server_protocol::GeneratedImageRef::File { file_id } => {
@@ -251,19 +278,17 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
                 image
             }
             ThreadItemPayload::EnteredReviewMode { id, review } => json!({
-                "type": "enteredReviewMode", "id": id, "review": truncate(review, DEFAULT_OUTPUT_CHARS)
+                "type": "enteredReviewMode", "id": id, "review": review
             }),
             ThreadItemPayload::ExitedReviewMode { id, review } => json!({
-                "type": "exitedReviewMode", "id": id, "review": truncate(review, DEFAULT_OUTPUT_CHARS)
+                "type": "exitedReviewMode", "id": id, "review": review
             }),
             ThreadItemPayload::ContextCompaction { id } => json!({
                 "type": "contextCompaction", "id": id
             }),
         }))
-        .take(20)
         .collect();
-    items.reverse();
-    json!({
+    let mut result = json!({
         "id": turn.id,
         "status": turn.status,
         "error": turn.error.as_ref().map(|error| json!({
@@ -274,20 +299,25 @@ pub(super) fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usi
         "completedAt": turn.completed_at,
         "durationMs": turn.duration_ms,
         "items": items
-    })
+    });
+    if clipped {
+        result["truncated"] = json!(true);
+    }
+    result
 }
 
-pub(super) fn output_summary(text: &str, limit: usize) -> Value {
-    let original_chars = text.chars().count();
-    if original_chars <= limit {
-        json!({"text": text, "truncated": false})
-    } else {
-        json!({
-            "text": text.chars().take(limit).collect::<String>(),
-            "truncated": true,
-            "originalChars": original_chars
-        })
+fn output_summary(text: &str, limit: usize) -> Value {
+    if text.len() > limit {
+        let original_chars = text.chars().count();
+        if original_chars > limit {
+            return json!({
+                "text": text.chars().take(limit).collect::<String>(),
+                "truncated": true,
+                "originalChars": original_chars
+            });
+        }
     }
+    json!({"text": text, "truncated": false})
 }
 
 pub(super) fn truncate(text: &str, limit: usize) -> String {

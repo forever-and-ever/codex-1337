@@ -1,19 +1,16 @@
 use super::DEFAULT_LIST_LIMIT;
 use super::DEFAULT_OUTPUT_CHARS;
-use super::DEFAULT_READ_TURN_LIMIT;
 use super::ListArguments;
 use super::MAX_LIST_LIMIT;
-use super::MAX_OUTPUT_CHARS;
-use super::MAX_READ_TURN_LIMIT;
 use super::MAX_WAIT_TARGETS;
 use super::MAX_WAIT_TIMEOUT_MS;
 use super::ReadArguments;
 use super::WaitArguments;
+use super::content::ReadPage;
 use super::error;
 use super::parse;
 use super::render::thread_summary;
 use super::render::truncate;
-use super::render::turn_summary;
 use super::same_thread;
 use crate::request_processors::ThreadCoordinationService;
 use codex_app_server_protocol::SortDirection;
@@ -85,39 +82,25 @@ pub(super) async fn read(
     arguments: Value,
 ) -> Result<Value, String> {
     let args: ReadArguments = parse(arguments)?;
-    let limit = args.turn_limit.unwrap_or(DEFAULT_READ_TURN_LIMIT);
-    let output_chars = args
-        .max_output_chars_per_item
-        .unwrap_or(DEFAULT_OUTPUT_CHARS);
-    if !(1..=MAX_READ_TURN_LIMIT).contains(&limit) {
-        return Err(format!(
-            "turnLimit must be between 1 and {MAX_READ_TURN_LIMIT}"
-        ));
-    }
-    if output_chars > MAX_OUTPUT_CHARS {
-        return Err(format!(
-            "maxOutputCharsPerItem must not exceed {MAX_OUTPUT_CHARS}"
-        ));
-    }
+    let read = ReadPage::parse(&args)?;
     let thread = service.read(&args.thread_id).await.map_err(error)?;
     let page = service
         .turns(ThreadTurnsListParams {
             thread_id: args.thread_id,
-            cursor: args.cursor,
-            limit: Some(limit),
+            cursor: read.selection.anchor.clone(),
+            limit: Some(read.selection.limit),
             sort_direction: Some(SortDirection::Desc),
             items_view: Some(TurnItemsView::Full),
         })
         .await
         .map_err(error)?;
-    Ok(json!({
-        "schemaVersion": 1,
-        "thread": {"id": thread.id, "kind": "codex", "title": thread.name,
+    read.render(
+        json!({"id": thread.id, "kind": "codex", "title": thread.name,
             "preview": truncate(&thread.preview, DEFAULT_OUTPUT_CHARS), "status": thread.status,
-            "cwd": thread.cwd, "createdAt": thread.created_at, "updatedAt": thread.updated_at},
-        "page": {"order": "newest_first", "limit": limit, "hasMore": page.next_cursor.is_some(), "nextCursor": page.next_cursor},
-        "turns": page.data.iter().map(|turn| turn_summary(turn, args.include_outputs == Some(true), output_chars)).collect::<Vec<_>>(),
-    }))
+            "cwd": thread.cwd, "createdAt": thread.created_at, "updatedAt": thread.updated_at
+        }),
+        &page,
+    )
 }
 
 pub(super) async fn wait(
