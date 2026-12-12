@@ -17,10 +17,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod motion;
+mod preparation;
 pub(super) mod table;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct SelectMode {
+    pending_motion: Option<CursorMotion>,
     pub(super) mark: Option<Mark>,
     pub(super) preferred_column: Option<u16>,
     pub(super) table_caret: Option<table::CellPosition>,
@@ -146,6 +148,8 @@ impl TranscriptView {
         if self.select_mode.is_some() {
             return true;
         }
+        let presented = self.snapshot_cells().or_else(|| self.presented_cells());
+        let cells = presented.as_deref().unwrap_or(cells);
         self.copy_mode = None;
         self.cancel_beginning();
         let has_range = self.has_selection_range();
@@ -192,7 +196,7 @@ impl TranscriptView {
     /// Finish an explicit beginning traversal after the last older page is installed.
     pub(crate) fn complete_select_beginning(&mut self, cells: &[Arc<dyn HistoryCell>]) {
         if self.select_mode.is_some() {
-            self.move_select_cursor(cells, CursorMotion::Beginning);
+            self.request_select_motion(cells, CursorMotion::Beginning);
         }
     }
 
@@ -227,7 +231,7 @@ impl TranscriptView {
                 && key.kind == KeyEventKind::Press)
         {
             let Some(text) = self.selected_text(cells).filter(|text| !text.is_empty()) else {
-                if code == KeyCode::Enter {
+                if code == KeyCode::Enter && self.selection_prepared() {
                     return Some(self.exit_select_mode());
                 }
                 return Some(ViewAction::Changed);
@@ -238,6 +242,7 @@ impl TranscriptView {
                 ViewAction::Copy(text)
             });
         }
+        self.cancel_select_motion();
         if pressed && code == KeyCode::Esc && modifiers == KeyModifiers::NONE {
             if self.select_mode.is_some_and(|mode| mode.mark.is_some()) {
                 self.clear_select_mark();
@@ -346,7 +351,7 @@ impl TranscriptView {
             }
             _ => return None,
         };
-        self.move_select_cursor(cells, motion);
+        self.request_select_motion(cells, motion);
         Some(ViewAction::Changed)
     }
 
@@ -521,6 +526,7 @@ impl TranscriptView {
     }
 
     pub(super) fn adopt_select_mouse_range(&mut self) {
+        self.cancel_select_motion();
         self.cancel_pending_select_search();
         let has_range = self.has_selection_range();
         let Some(selection) = &self.selection else {

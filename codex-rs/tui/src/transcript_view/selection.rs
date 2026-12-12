@@ -567,6 +567,9 @@ impl TranscriptView {
     }
 
     pub(crate) fn selected_text(&mut self, cells: &[Arc<dyn HistoryCell>]) -> Option<String> {
+        if self.select_motion_pending() {
+            return None;
+        }
         if let Some(block) = self.marked_block() {
             let outer_prefix = block.outer_prefix;
             let lines = self.selected_copy_lines(cells);

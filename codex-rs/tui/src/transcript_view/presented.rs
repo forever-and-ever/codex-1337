@@ -256,6 +256,7 @@ impl TranscriptView {
         if let Some(key) = self.deferred_focus.take() {
             self.handle_key(key, cells);
         }
+        self.resume_select_motion(cells);
         self.resume_fold_navigation();
         let inflight = self
             .inflight_cells
@@ -400,7 +401,7 @@ impl TranscriptView {
     }
 
     pub(super) fn selection_prepared(&self) -> bool {
-        !self.cache.waiting
+        !self.cache.waiting && !self.select_motion_pending()
     }
 }
 

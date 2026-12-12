@@ -93,7 +93,7 @@ impl TranscriptView {
             }
         };
         let Some(next) = next else {
-            self.select_mode = Some(mode);
+            self.stalled_select_motion(mode, motion);
             return;
         };
 

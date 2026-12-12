@@ -6251,7 +6251,17 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     ] {
         parent.view.handle_key(key, &parent.cells);
     }
-    assert!(parent.view.has_selection_range());
+    crate::app::test_support::settle_until_painted(
+        &mut app,
+        &mut tui,
+        |app, tui| {
+            side_frame(app, tui, even)?;
+            let parent = app.side_companions.get_mut(&parent_thread_id).unwrap();
+            Ok(parent.view.selected_text(&parent.cells).unwrap_or_default())
+        },
+        |text| text.contains("Command finished."),
+    )
+    .await?;
     keys!(KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL));
     assert!(tui.clipboard.is_busy());
     assert_eq!(app.current_displayed_thread_id(), Some(side_thread_id));
@@ -6400,7 +6410,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         bg: (238, 241, 246),
     };
     let mut tab_styles = Vec::new();
-    let mut redraws = crate::tui::test_support::record_frame_requests(&mut tui);
     for (focus, owner, key, expected_focus) in [
         ("sidebar", sibling, None, None),
         ("main", parent_thread_id, Some(main), None),
@@ -6458,7 +6467,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
             ("add", add + 1, strip.y, Some(colors), Some(false)),
             ("add fallback", add, strip.y, None, Some(false)),
         ] {
-            while redraws.try_recv().is_ok() {}
+            // Earlier paints can still request frames from their own layout workers.
+            let mut redraws = crate::tui::test_support::record_frame_requests(&mut tui);
             let event = mouse(MouseEventKind::Moved, column, row);
             boxed_future!(app.handle_tui_event(&mut tui, &mut app_server, event)).await?;
             if let Some(redraw) = redraw {

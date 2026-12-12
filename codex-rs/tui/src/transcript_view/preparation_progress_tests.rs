@@ -130,6 +130,10 @@ fn live_preparation_does_not_freeze_retained_navigation() {
 #[tokio::test]
 async fn return_to_latest_cancels_unfinished_history_scroll()
 -> Result<(), Box<dyn std::error::Error>> {
+    use crossterm::event::KeyCode;
+    use crossterm::event::KeyEvent;
+    use crossterm::event::KeyModifiers;
+
     let gate = Arc::new(Mutex::new(()));
     let cells = vec![
         Arc::new(GatedCell(Arc::clone(&gate))) as Arc<dyn HistoryCell>,
@@ -137,6 +141,9 @@ async fn return_to_latest_cancels_unfinished_history_scroll()
     ];
     let mut view = TranscriptView::default();
     let before = render(&mut view, &cells, 32, 4);
+    let mut retained = TranscriptView::default();
+    render(&mut retained, &cells, 32, 4);
+    let replacement = [cell("unpainted")];
     let (draw_tx, mut draw_rx) = tokio::sync::broadcast::channel(16);
     {
         let _held = gate
@@ -152,13 +159,33 @@ async fn return_to_latest_cancels_unfinished_history_scroll()
         assert!(view.deferred_scroll.is_some());
         view.jump_to_latest();
         assert_eq!(render(&mut view, &cells, 32, 4), before);
+
+        // The same blocked row is still wanted by a mark in the other pane.
+        retained.cache.frames = view.cache.frames.clone();
+        assert!(retained.begin_select_mode(&replacement));
+        for key in [
+            KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL),
+            KeyCode::Char('v').into(),
+            KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
+        ] {
+            retained.handle_key(key, &replacement);
+        }
+        assert!(retained.selected_text(&replacement).is_none());
     }
 
     // Finishing a superseded scroll must not undo a later return to the live edge.
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             render(&mut view, &cells, 32, 4);
-            if view.deferred_scroll.is_none() && !view.cache.waiting {
+            render(&mut retained, &replacement, 32, 4);
+            if view.deferred_scroll.is_none()
+                && !view.cache.waiting
+                && let Some(text) = retained.selected_text(&replacement)
+            {
+                assert!(
+                    text.starts_with("older") && text.ends_with("row 15"),
+                    "{text:?}"
+                );
                 return Ok::<(), tokio::sync::broadcast::error::RecvError>(());
             }
             draw_rx.recv().await?;
