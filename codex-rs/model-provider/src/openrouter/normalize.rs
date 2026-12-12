@@ -9,12 +9,15 @@ use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
+use codex_protocol::openai_models::TruncationPolicyConfig;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 pub(super) fn local(slug: &str) -> ModelInfo {
     let mut info = model_info_with_local_defaults(slug);
     info.visibility = ModelVisibility::List;
+    // The local metadata fallback uses bytes, but tool budgets are advertised in tokens.
+    info.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 10_000);
     info.supports_reasoning_summary_parameter = slug.starts_with("openai/");
     info
 }
