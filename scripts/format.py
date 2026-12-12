@@ -177,7 +177,9 @@ def formatter_groups(*, check: bool) -> tuple[FormatterGroup, ...]:
 
 
 def run_formatter_group(group: FormatterGroup) -> FormatterResult:
-    """Run one formatter group sequentially and return its buffered output."""
+    """Report every failed batch in order, keeping the first failure status."""
+    failures: list[str] = []
+    status = 0
     for command in group.commands:
         try:
             process = subprocess.run(
@@ -189,16 +191,17 @@ def run_formatter_group(group: FormatterGroup) -> FormatterResult:
                 check=False,
             )
         except OSError as error:
-            output = f"$ {shlex.join(command.args)}\n{error}\n"
-            return FormatterResult(group.name, output, 1)
+            failures.append(f"$ {shlex.join(command.args)}\n{error}\n")
+            status = status or 1
+            continue
 
         if process.returncode != 0:
-            output = f"$ {shlex.join(command.args)}\n{process.stdout}"
+            failures.append(f"$ {shlex.join(command.args)}\n{process.stdout}")
             if process.stdout and not process.stdout.endswith("\n"):
-                output += "\n"
-            return FormatterResult(group.name, output, process.returncode)
+                failures.append("\n")
+            status = status or process.returncode
 
-    return FormatterResult(group.name, "", 0)
+    return FormatterResult(group.name, "".join(failures), status)
 
 
 def main() -> int:
