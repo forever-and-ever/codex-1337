@@ -1427,6 +1427,10 @@ pub(super) fn render_bottom_popup_at_size(chat: &ChatWidget, width: u16, height:
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
     chat.render(area, &mut buf);
+    // A centered confirmation leaves the chat visible outside the dialog.
+    let area = chat
+        .centered_dialog()
+        .map_or(area, |dialog| dialog.area(area));
 
     let mut lines: Vec<String> = (0..area.height)
         .map(|row| {

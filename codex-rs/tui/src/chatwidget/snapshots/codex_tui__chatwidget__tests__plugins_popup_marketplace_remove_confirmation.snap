@@ -2,13 +2,13 @@
 source: tui/src/chatwidget/tests/popups_and_settings.rs
 expression: confirmation
 ---
-  • Ready       Plugins
-                Remove Repo Marketplace marketplace?
-──────────────  This removes the configured marketplace from Codex.                   ──────────────
+  Plugins
+  Remove Repo Marketplace marketplace?
+  This removes the configured marketplace from Codex.
 
-› Ask Codex to
-              › 1. Remove marketplace  Remove this marketplace from the available                 󰜗
-  GPT-5.6-Sol                          plugin list
-                2. Back to plugins     Keep this marketplace installed
 
-                enter select · esc close
+› 1. Remove marketplace  Remove this marketplace from the available
+                         plugin list
+  2. Back to plugins     Keep this marketplace installed
+
+  enter select · esc close
