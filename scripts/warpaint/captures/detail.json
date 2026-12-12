@@ -21,22 +21,6 @@
       {"text": "   cargo test fails on the parser branch. Find out why and fix it.                         ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
-      {"text": "              test lexer::numbers ... ", "fg": "figure:ink", "bg": "reset", "mods": []},
-      {"text": "ok", "fg": "terminal:2", "bg": "reset", "mods": []},
-      {"text": "                                                            ", "fg": "figure:ink", "bg": "reset", "mods": []}
-    ],
-    [
-      {"text": "              test parser::precedence ... ", "fg": "figure:ink", "bg": "reset", "mods": []},
-      {"text": "FAILED", "fg": "terminal:1", "bg": "reset", "mods": []},
-      {"text": "                                                    ", "fg": "figure:ink", "bg": "reset", "mods": []}
-    ],
-    [
-      {"text": "              ", "fg": "figure:ink", "bg": "reset", "mods": []},
-      {"text": "warning", "fg": "terminal:3", "bg": "reset", "mods": []},
-      {"text": ": unused variable: `span`", "fg": "reset", "bg": "reset", "mods": []},
-      {"text": "                                                      ", "fg": "figure:ink", "bg": "reset", "mods": []}
-    ],
-    [
       {"text": "              ", "fg": "figure:ink", "bg": "reset", "mods": []},
       {"text": "✗", "fg": "figure:failure", "bg": "reset", "mods": ["bold"]},
       {"text": " (101)", "fg": "figure:ink", "bg": "reset", "mods": []},
@@ -199,7 +183,7 @@
       {"text": "        ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "║", "fg": "bracket:response", "bg": "reset", "mods": []},
       {"text": "   The parser bound unary minus ", "fg": "reset", "bg": "reset", "mods": []},
-      {"text": "tighter", "fg": "reset", "bg": "reset", "mods": ["italic"]},
+      {"text": "tighter", "fg": "figure:ink", "bg": "reset", "mods": ["italic"]},
       {"text": " than ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "*", "fg": "figure:code", "bg": "reset", "mods": []},
       {"text": ", so ", "fg": "reset", "bg": "reset", "mods": []},
@@ -266,9 +250,9 @@
       {"text": "        ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "║", "fg": "bracket:response", "bg": "reset", "mods": []},
       {"text": "   • See ", "fg": "reset", "bg": "reset", "mods": []},
-      {"text": "Pratt parsing", "fg": "figure:accent", "bg": "reset", "mods": ["underline"]},
+      {"text": "Pratt parsing", "fg": "figure:link", "bg": "reset", "mods": ["underline"]},
       {"text": " (", "fg": "reset", "bg": "reset", "mods": []},
-      {"text": "https://example.com/pratt", "fg": "figure:accent", "bg": "reset", "mods": ["underline"]},
+      {"text": "https://example.com/pratt", "fg": "figure:link", "bg": "reset", "mods": ["underline"]},
       {"text": ") for binding powers                      ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
@@ -425,6 +409,17 @@
     ],
     [
       {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "  ", "fg": "reset", "bg": "reset", "mods": []},
+      {"text": "• Finished", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "                                                                                        ", "fg": "reset", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "────────────────────────────────────────────────────────────────────────────────────────────────────", "fg": "figure:ink_faint", "bg": "reset", "mods": []}
     ],
     [
       {"text": "                                                                                                    ", "fg": "reset", "bg": "ground:prompt", "mods": []}

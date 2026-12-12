@@ -11,7 +11,9 @@
     [
       {"text": "  ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "↑/↓/j/k", "fg": "figure:label", "bg": "reset", "mods": ["bold"]},
-      {"text": " select · g/G ends · ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": " select · ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "g/G", "fg": "figure:label", "bg": "reset", "mods": ["bold"]},
+      {"text": " ends · ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
       {"text": "enter", "fg": "figure:label", "bg": "reset", "mods": ["bold"]},
       {"text": " copy · ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
       {"text": "esc", "fg": "figure:label", "bg": "reset", "mods": ["bold"]},
@@ -25,6 +27,30 @@
       {"text": "        ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "╭", "fg": "bracket:prompt", "bg": "reset", "mods": []},
       {"text": "   cargo test fails on the parser branch. Find out why and fix it.                         ", "fg": "reset", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "            ", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "Command", "fg": "figure:ink", "bg": "reset", "mods": ["bold"]},
+      {"text": "                 [", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "in", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "]             [", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "out", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "]                                          ", "fg": "figure:ink", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "              ", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "• ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "Edited", "fg": "figure:ink", "bg": "reset", "mods": ["bold"]},
+      {"text": "                                                                              ", "fg": "figure:ink", "bg": "reset", "mods": []}
+    ],
+    [
+      {"text": "        ", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": " ▽ ", "fg": "reset", "bg": "reset", "mods": []},
+      {"text": "       src/parser.rs (", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "+1", "fg": "figure:success", "bg": "reset", "mods": []},
+      {"text": ", ", "fg": "figure:ink", "bg": "reset", "mods": []},
+      {"text": "-1", "fg": "figure:failure", "bg": "reset", "mods": []},
+      {"text": ")                                                            ", "fg": "figure:ink", "bg": "reset", "mods": []}
     ],
     [
       {"text": "                  ", "fg": "reset", "bg": "reset", "mods": []},
@@ -123,7 +149,7 @@
     ],
     [
       {"text": "  09:41 ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
-      {"text": "[-] ", "fg": "reset", "bg": "reset", "mods": []},
+      {"text": " ▽  ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "Message", "fg": "figure:ink", "bg": "reset", "mods": ["bold"]},
       {"text": " from ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
       {"text": "reviewer                                      ", "fg": "reset", "bg": "reset", "mods": []},
@@ -140,7 +166,7 @@
     ],
     [
       {"text": "  09:41 ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
-      {"text": "[-] ", "fg": "reset", "bg": "reset", "mods": []},
+      {"text": " ▽  ", "fg": "reset", "bg": "reset", "mods": []},
       {"text": "Response", "fg": "bracket:response", "bg": "reset", "mods": ["bold"]},
       {"text": "                                                                                ", "fg": "reset", "bg": "reset", "mods": []}
     ],
@@ -220,7 +246,7 @@
       {"text": "        ╙   }                                                                                       ", "fg": "figure:ink_selected", "bg": "ground:selection", "mods": ["bold"]}
     ],
     [
-      {"text": "        [-]                                                                                         ", "fg": "reset", "bg": "reset", "mods": []}
+      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
       {"text": "  09:41 ", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
@@ -255,28 +281,21 @@
       {"text": "                Worked for 42s • Mar 14, 2025 at 09:41                                              ", "fg": "figure:ink_faint", "bg": "reset", "mods": []}
     ],
     [
-      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
+      {"text": "────────────────────────────────────────────────────────────────────────────────────────────────────", "fg": "figure:ink_faint", "bg": "reset", "mods": []}
     ],
     [
       {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
-      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
-    ],
-    [
-      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
-    ],
-    [
-      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
+      {"text": "  ", "fg": "reset", "bg": "reset", "mods": []},
+      {"text": "• Finished", "fg": "figure:ink_faint", "bg": "reset", "mods": []},
+      {"text": "                                                                                        ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
       {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
       {"text": "────────────────────────────────────────────────────────────────────────────────────────────────────", "fg": "figure:ink_faint", "bg": "reset", "mods": []}
-    ],
-    [
-      {"text": "                                                                                                    ", "fg": "reset", "bg": "reset", "mods": []}
     ],
     [
       {"text": "                                                                                                    ", "fg": "figure:ink_faint", "bg": "ground:prompt", "mods": []}
