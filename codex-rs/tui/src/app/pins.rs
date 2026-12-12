@@ -4,23 +4,28 @@ use super::thread_events::ConnectionEpoch;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::backend_id::BackendId;
-use crate::pager_overlay::{Overlay, StaticOverlay};
+use crate::pager_overlay::Overlay;
+use crate::pager_overlay::StaticOverlay;
 use crate::render::renderable::Renderable;
-use crate::terminal_hyperlinks::{
-    HyperlinkLine, HyperlinkText, TerminalHyperlink, source_text_width, web_destination,
-    web_links_in_text,
-};
+use crate::terminal_hyperlinks::HyperlinkLine;
+use crate::terminal_hyperlinks::HyperlinkText;
+use crate::terminal_hyperlinks::TerminalHyperlink;
+use crate::terminal_hyperlinks::source_text_width;
+use crate::terminal_hyperlinks::web_destination;
+use crate::terminal_hyperlinks::web_links_in_text;
 use crate::tui::Tui;
 use crate::warpaint::Figure;
-use codex_app_server_protocol::{
-    ClientRequest, RequestId, ThreadPinsReadParams, ThreadPinsReadResponse,
-    ThreadPinsUpdatedNotification,
-};
+use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ThreadPinsReadParams;
+use codex_app_server_protocol::ThreadPinsReadResponse;
+use codex_app_server_protocol::ThreadPinsUpdatedNotification;
 use codex_protocol::ThreadId;
 use codex_protocol::pins::PinBoard;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
+use ratatui::text::Span;
 use std::time::Duration;
 use tokio_util::task::AbortOnDropHandle;
 use uuid::Uuid;

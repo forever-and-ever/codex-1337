@@ -2,7 +2,11 @@
 //! Copied runs map byte-for-byte; a replacement (e.g. an entity) selects its source token.
 use std::ops::Range;
 
-use pulldown_cmark::{CowStr, Event, Options, Parser, Tag};
+use pulldown_cmark::CowStr;
+use pulldown_cmark::Event;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
 use ratatui::style::Style;
 
 use crate::warpaint::Figure;

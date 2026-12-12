@@ -2,7 +2,8 @@
 
 use super::App;
 use super::transcript_splice::TranscriptSplice;
-use crate::history_cell::{HistoryCell, RequestUserInputResultCell};
+use crate::history_cell::HistoryCell;
+use crate::history_cell::RequestUserInputResultCell;
 use crate::tui::Tui;
 use codex_protocol::ThreadId;
 use codex_protocol::tool_input::ToolInput;

@@ -85,9 +85,16 @@ use Command::Section;
 use Command::Stop;
 use Command::ToggleUnloaded;
 use Command::Transcript;
-use KeymapContext::{Agents, List};
-use ListAction::{JumpBottom, JumpTop, MoveDown, MoveUp, PageDown, PageUp};
-use SectionDirection::{Next, Previous};
+use KeymapContext::Agents;
+use KeymapContext::List;
+use ListAction::JumpBottom;
+use ListAction::JumpTop;
+use ListAction::MoveDown;
+use ListAction::MoveUp;
+use ListAction::PageDown;
+use ListAction::PageUp;
+use SectionDirection::Next;
+use SectionDirection::Previous;
 
 macro_rules! configured {
     ($($context:ident: $($action:ident => $command:expr),+);+ $(;)?) => {

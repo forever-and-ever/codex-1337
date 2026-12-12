@@ -1,9 +1,14 @@
 //! A presentation of two complete plan items. Never use its output as the next baseline.
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
-use ratatui::style::{Style, Stylize};
-use ratatui::text::{Line, Span};
-use similar::{ChangeTag, DiffTag, TextDiff};
+use ratatui::style::Style;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
+use ratatui::text::Span;
+use similar::ChangeTag;
+use similar::DiffTag;
+use similar::TextDiff;
 
 use crate::history_cell::sanitize_user_text;
 use crate::warpaint::Figure;

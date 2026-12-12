@@ -1,6 +1,9 @@
 //! A pin is an array of physical lines, not a reflowed Markdown document. Preserve block
 //! markers and whitespace outside supported inline constructs, including blank lines.
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::Event;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
+use pulldown_cmark::TagEnd;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]

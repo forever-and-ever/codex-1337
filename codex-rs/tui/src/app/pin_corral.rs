@@ -1,7 +1,8 @@
 use std::iter::once;
 
 use crate::app::pins::pin_body;
-use crate::terminal_hyperlinks::{HyperlinkLine, adaptive_wrap_hyperlink_lines};
+use crate::terminal_hyperlinks::HyperlinkLine;
+use crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines;
 use crate::wrapping::RtOptions;
 use codex_protocol::pins::Pin;
 use crossterm::event::MouseButton;

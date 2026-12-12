@@ -7,10 +7,14 @@ use super::resolve_model_settings;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openrouter::OpenRouterTransport;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use serde::{Deserialize, Serialize};
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyModifiers;
+use serde::Deserialize;
+use serde::Serialize;
 use std::fs::File;
-use std::io::{self, Read as _};
+use std::io::Read as _;
+use std::io::{self};
 use std::path::Path;
 use tempfile::NamedTempFile;
 

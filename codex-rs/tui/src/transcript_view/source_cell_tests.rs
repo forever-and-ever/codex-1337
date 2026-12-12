@@ -181,7 +181,8 @@ fn question_copy_retains_answer_labels_masks_secrets_and_keeps_unanswered_suffix
 fn blocking_answers_replay_as_dialogue_without_a_local_editor() {
     use codex_app_server_protocol::ThreadItemPayload;
     use codex_protocol::models::FunctionCallOutputBody;
-    use codex_protocol::tool_input::{ToolInput, ToolInputPayload};
+    use codex_protocol::tool_input::ToolInput;
+    use codex_protocol::tool_input::ToolInputPayload;
     let items = [
         ThreadItemPayload::ToolInput(ToolInput {
             id: "input:call".into(), call_id:"call".into(), name:"request_user_input".into(),

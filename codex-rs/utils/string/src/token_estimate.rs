@@ -103,7 +103,8 @@ pub fn estimate_text_tokens(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{control, scalar};
+    use super::control;
+    use super::scalar;
 
     #[test]
     fn vector_control_matches_scalar_with_real_predecessors_and_unaligned_tails() {

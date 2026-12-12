@@ -7,7 +7,8 @@ use crate::plan_review::ReviewNote;
 use crate::tui::test_support::make_test_tui;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use color_eyre::eyre::{Result, eyre};
+use color_eyre::eyre::Result;
+use color_eyre::eyre::eyre;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 async fn next_review(events: &mut UnboundedReceiver<AppEvent>) -> Result<Event> {

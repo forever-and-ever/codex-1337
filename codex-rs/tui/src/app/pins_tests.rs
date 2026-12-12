@@ -8,7 +8,8 @@ use crate::pager_overlay::Overlay;
 use codex_app_server_protocol::ThreadPinsUpdatedNotification;
 use codex_protocol::ThreadId;
 use codex_protocol::pins::PinBoard;
-use color_eyre::eyre::{Result, eyre};
+use color_eyre::eyre::Result;
+use color_eyre::eyre::eyre;
 use uuid::Uuid;
 
 fn pending(app: &App) -> Result<Uuid> {

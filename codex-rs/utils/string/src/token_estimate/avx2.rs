@@ -1,5 +1,7 @@
 //! AVX2 evaluates the same four signed Q6 scores as the scalar backend, 32 bytes at a time.
-use super::{MISSING, Q6, scalar};
+use super::MISSING;
+use super::Q6;
+use super::scalar;
 use std::arch::x86_64::__m128i;
 use std::arch::x86_64::__m256i;
 use std::arch::x86_64::_mm256_add_epi64;

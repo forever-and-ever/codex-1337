@@ -3,14 +3,17 @@ use super::HistoryCell;
 use super::RequestUserInputResultCell;
 use super::ToolOutputCell;
 use super::ToolOutputGroup;
-use crate::history_cell::activity_parts::{ActivityParts, FoldState};
+use crate::history_cell::activity_parts::ActivityParts;
+use crate::history_cell::activity_parts::FoldState;
 use crate::history_cell::output_provenance::OutputMode;
-use crate::transcript_view::{EntryKind, FeedEntry};
-use codex_app_server_protocol::{
-    ToolRequestUserInputOption, ToolRequestUserInputQuestion, ToolRequestUserInputResponse,
-};
+use crate::transcript_view::EntryKind;
+use crate::transcript_view::FeedEntry;
+use codex_app_server_protocol::ToolRequestUserInputOption;
+use codex_app_server_protocol::ToolRequestUserInputQuestion;
+use codex_app_server_protocol::ToolRequestUserInputResponse;
 use codex_protocol::items::AsyncUserInputQuestion;
-use codex_protocol::models::{FunctionCallOutputBody, FunctionCallOutputContentItem};
+use codex_protocol::models::FunctionCallOutputBody;
+use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::tool_input::ToolInput;
 use ratatui::text::Line;
 use serde::Deserialize;

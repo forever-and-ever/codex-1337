@@ -1,9 +1,12 @@
 //! Lay out whole shortcut hints and keep the full guide reachable below the fold.
 
-use super::commands::{Command, ResolvedCommand};
+use super::commands::Command;
+use super::commands::ResolvedCommand;
 use super::*;
-use crate::footer_hint::{shortcut, wrap_hint_rows};
-use crate::shortcut_help::{Group, Shortcut};
+use crate::footer_hint::shortcut;
+use crate::footer_hint::wrap_hint_rows;
+use crate::shortcut_help::Group;
+use crate::shortcut_help::Shortcut;
 
 const SEPARATOR: &str = "  ";
 

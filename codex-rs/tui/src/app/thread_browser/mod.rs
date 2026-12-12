@@ -145,7 +145,8 @@ impl App {
     /// Saved startup deliberately had no account-bound catalogue. Live needs the normal
     /// dashboard bootstrap before it can offer New or attach through its supervision path.
     pub(in crate::app) fn request_live_browser(&mut self, server: &AppServerSession) {
-        use super::turn_submissions::ui_requests::{UiRequestKind, UiRequestScope};
+        use super::turn_submissions::ui_requests::UiRequestKind;
+        use super::turn_submissions::ui_requests::UiRequestScope;
         if self.startup_history_input.is_none() {
             self.open_thread_browser(server, BrowserEntry::Live);
             return;

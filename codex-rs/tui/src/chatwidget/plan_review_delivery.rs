@@ -1,4 +1,5 @@
-use super::{ChatWidget, UserMessageSource};
+use super::ChatWidget;
+use super::UserMessageSource;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ModeKind;
 

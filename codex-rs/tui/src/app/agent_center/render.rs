@@ -1,7 +1,10 @@
 //! Status tabs, task rows, the rename editor and details share a wide/narrow layout.
 
-use super::commands::{Command, Mode};
-use super::hints::{footer_lines, guide_lines, keys_for};
+use super::commands::Command;
+use super::commands::Mode;
+use super::hints::footer_lines;
+use super::hints::guide_lines;
+use super::hints::keys_for;
 use super::presentation::render_history_heading;
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;

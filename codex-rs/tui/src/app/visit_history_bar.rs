@@ -354,8 +354,12 @@ impl App {
         server: &mut AppServerSession,
         event: &TuiEvent,
     ) -> Result<bool> {
-        use MouseButton::{Back, Forward, Left};
-        use MouseEventKind::{Down, Drag, Up};
+        use MouseButton::Back;
+        use MouseButton::Forward;
+        use MouseButton::Left;
+        use MouseEventKind::Down;
+        use MouseEventKind::Drag;
+        use MouseEventKind::Up;
 
         let TuiEvent::Mouse(mouse) = event else {
             return Ok(false);
