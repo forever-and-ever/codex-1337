@@ -10,14 +10,22 @@ import time
 import unittest
 from pathlib import Path
 
-
 LAUNCHER = Path(__file__).with_name("run_tests.py")
-PROBE = """import json, os, signal, subprocess, sys
+PROBE = """import json, os, signal, subprocess, sys, tomllib
 from pathlib import Path
 
 if sys.argv[1] == 'build':
     sys.exit(0)  # The runner first builds fixture binaries; only nextest is probed.
 root = Path(os.environ['TMPDIR'])
+arena = root.parent / 'build "arena"'
+if sys.argv[1] == 'metadata':
+    print(json.dumps({'target_directory': str(arena)}))
+    sys.exit(0)
+index = sys.argv.index('--tool-config-file')
+config = Path(sys.argv[index + 1].removeprefix('codex:'))
+assert config.parent == root
+assert tomllib.loads(config.read_text())['store']['dir'] == str(arena / 'nextest')
+del sys.argv[index:index+2]
 leak = root / 'codex-state-runtime-test-leak'
 leak.mkdir()
 (leak / 'db.sqlite').write_bytes(b'fixture')

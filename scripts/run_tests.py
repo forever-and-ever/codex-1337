@@ -6,6 +6,7 @@ SIGKILL of this runner cannot be cleaned up, but any leftovers stay off tmpfs.
 No other run's directories are inspected or removed. Requires Python 3.12+.
 """
 
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,6 @@ import tempfile
 import time
 from pathlib import Path
 from types import FrameType
-
 
 # Binaries that tests spawn from other packages, which cargo does not build for
 # them: (package, binary, packages whose tests spawn it). Derived on Linux from
@@ -285,10 +285,6 @@ def main() -> int:
         for package, binary in fixtures:
             build.extend(("-p", package, "--bin", binary))
         commands.append(build)
-    # nextest rejects --no-fail-fast for a build-only run.
-    fail_fast = [] if "--no-run" in sys.argv[1:] else ["--no-fail-fast"]
-    commands.append(["cargo", "nextest", "run", *fail_fast, *sys.argv[1:]])
-
     root = Path(os.environ.get("CODEX_TEST_TMP_ROOT", "/var/tmp")).resolve()
     root.mkdir(parents=True, exist_ok=True)
     if sys.platform == "linux":
@@ -314,6 +310,30 @@ def main() -> int:
         environment = os.environ | dict.fromkeys(("TMPDIR", "TMP", "TEMP"), scratch)
         if full_workspace:
             environment.update(v8_environment)
+        # Nextest otherwise writes local JUnit reports to workspace/target,
+        # even when Cargo has assigned this checkout a separate build arena.
+        metadata = subprocess.check_output(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps"], env=environment
+        )
+        store = Path(json.loads(metadata)["target_directory"]) / "nextest"
+        config = Path(scratch) / "nextest.toml"
+        config.write_text(
+            f"[store]\ndir = {json.dumps(str(store), ensure_ascii=False)}\n",
+            encoding="utf-8",
+        )
+        # nextest rejects --no-fail-fast for a build-only run.
+        fail_fast = [] if "--no-run" in sys.argv[1:] else ["--no-fail-fast"]
+        commands.append(
+            [
+                "cargo",
+                "nextest",
+                "run",
+                "--tool-config-file",
+                f"codex:{config}",
+                *fail_fast,
+                *sys.argv[1:],
+            ]
+        )
         # Tests must not see the developer's Codex home, so every run gets an empty one.
         environment["CODEX_HOME"] = tempfile.mkdtemp(dir=scratch)
         if sys.platform == "linux":
@@ -368,12 +388,16 @@ def main() -> int:
                     start_new_session=True,
                 ) as child:
 
-                    def reap_exited(_signum: int, _frame: FrameType | None) -> None:
+                    def reap_exited(
+                        _signum: int,
+                        _frame: FrameType | None,
+                        cargo_pid: int = child.pid,
+                    ) -> None:
                         # Adoption also transfers zombie-reaping responsibility during
                         # the run. Leave Cargo's exit status to its Popen owner.
                         children = Path(f"/proc/self/task/{os.getpid()}/children")
                         for pid in map(int, children.read_text().split()):
-                            if pid != child.pid:
+                            if pid != cargo_pid:
                                 try:
                                     os.waitpid(pid, os.WNOHANG)
                                 except ChildProcessError:
