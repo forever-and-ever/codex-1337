@@ -4619,6 +4619,10 @@ async fn reasoning_down_shortcut_can_leave_advanced_effort() {
     let mut preset = get_available_model(&chat, "gpt-5.5");
     preset.supported_reasoning_efforts.extend([
         ReasoningEffortPreset {
+            effort: ReasoningEffortConfig::Persistent,
+            description: "Keep working on long-running tasks".to_string(),
+        },
+        ReasoningEffortPreset {
             effort: ReasoningEffortConfig::Ultra,
             description: "Ultra reasoning".to_string(),
         },
@@ -4630,7 +4634,14 @@ async fn reasoning_down_shortcut_can_leave_advanced_effort() {
     set_test_model_catalog(&mut chat, vec![preset]);
 
     for (current, expected) in [
-        (ReasoningEffortConfig::Ultra, ReasoningEffortConfig::Max),
+        (
+            ReasoningEffortConfig::Ultra,
+            ReasoningEffortConfig::Persistent,
+        ),
+        (
+            ReasoningEffortConfig::Persistent,
+            ReasoningEffortConfig::Max,
+        ),
         (ReasoningEffortConfig::Max, ReasoningEffortConfig::XHigh),
     ] {
         chat.set_reasoning_effort(Some(current));

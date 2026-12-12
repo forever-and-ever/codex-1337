@@ -9,8 +9,28 @@ use crate::app::ProviderModelChoice;
 use crate::app::ProviderModelEvent;
 use crate::model_catalog::ModelListing;
 use codex_app_server_protocol::ModelProviderOption;
+use codex_protocol::openai_models::ReasoningEffort;
 
 pub(super) const PROVIDER_MODELS_VIEW: &str = "provider-models";
+
+pub(super) fn reasoning_choices(model: &ModelPreset) -> Vec<ReasoningEffort> {
+    let mut efforts: Vec<_> = model
+        .supported_reasoning_efforts
+        .iter()
+        .map(|preset| preset.effort.clone())
+        .collect();
+    if efforts.is_empty() {
+        efforts.push(model.default_reasoning_effort.clone());
+    }
+    // Preserve the provider's order below Max. Ultra requires explicit selection.
+    efforts.sort_by_key(|effort| match effort {
+        ReasoningEffort::Max => 1,
+        ReasoningEffort::Persistent => 2,
+        ReasoningEffort::Ultra => 3,
+        _ => 0,
+    });
+    efforts
+}
 
 impl ChatWidget {
     pub(super) fn prepend_provider_choices(
@@ -130,14 +150,7 @@ impl ChatWidget {
         provider: &ModelProviderOption,
         model: &ModelPreset,
     ) {
-        let mut efforts: Vec<_> = model
-            .supported_reasoning_efforts
-            .iter()
-            .map(|preset| preset.effort.clone())
-            .collect();
-        if efforts.is_empty() {
-            efforts.push(model.default_reasoning_effort.clone());
-        }
+        let efforts = reasoning_choices(model);
         let initial_selected_idx = efforts
             .iter()
             .position(|effort| *effort == model.default_reasoning_effort);

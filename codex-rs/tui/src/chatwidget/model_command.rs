@@ -64,16 +64,11 @@ fn resolve_reasoning_effort(
             .map(|option| &option.effort)
     };
     supported.cloned().ok_or_else(|| {
-        let available = if model.supported_reasoning_efforts.is_empty() {
-            model.default_reasoning_effort.to_string()
-        } else {
-            model
-                .supported_reasoning_efforts
-                .iter()
-                .map(|option| option.effort.to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let available = super::provider_models::reasoning_choices(model)
+            .iter()
+            .map(ReasoningEffort::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
         format!(
             "Reasoning level '{effort}' is unavailable for {}. Available: {available}.",
             model.model

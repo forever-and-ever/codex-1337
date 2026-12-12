@@ -10,8 +10,7 @@
 //! current model preset's default, and it walks only efforts advertised by the
 //! active model. Unsupported efforts anchor to the model default, or the first
 //! advertised effort when the default is absent, before stepping through the
-//! advertised order. Raising into Ultra requires the explicit
-//! advanced-reasoning picker.
+//! same order as the picker. Ultra requires explicit selection.
 
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::openai_models::ModelPreset;
@@ -95,7 +94,7 @@ impl ChatWidget {
             return true;
         };
 
-        let choices = reasoning_choices(&preset);
+        let choices = super::provider_models::reasoning_choices(&preset);
         let configured_effort = self
             .effective_reasoning_effort()
             .unwrap_or_else(|| preset.default_reasoning_effort.clone());
@@ -192,20 +191,6 @@ impl ChatWidget {
             .into_iter()
             .find(|preset| preset.model == current_model)
     }
-}
-
-fn reasoning_choices(preset: &ModelPreset) -> Vec<ReasoningEffortConfig> {
-    let (mut choices, mut advanced_choices): (Vec<_>, Vec<_>) = preset
-        .supported_reasoning_efforts
-        .iter()
-        .map(|option| option.effort.clone())
-        .partition(|effort| !ChatWidget::is_advanced_reasoning_effort(effort));
-    advanced_choices.sort_by_key(|effort| matches!(effort, ReasoningEffortConfig::Ultra));
-    choices.extend(advanced_choices);
-    if choices.is_empty() {
-        choices.push(preset.default_reasoning_effort.clone());
-    }
-    choices
 }
 
 fn next_reasoning_effort(

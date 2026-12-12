@@ -534,8 +534,7 @@ impl ChatWidget {
 
     /// Open a popup to choose the standard reasoning effort for the given model.
     ///
-    /// Max and Ultra close the list, and a lone Max or Ultra still waits for an
-    /// explicit Enter, so expensive efforts cannot be selected accidentally.
+    /// A lone Max or Ultra still requires explicit selection.
     pub(crate) fn open_reasoning_popup(&mut self, preset: ModelPreset) {
         if self.refuse_pending_account_operation() {
             return;
@@ -566,21 +565,7 @@ impl ChatWidget {
             || preset.model.starts_with("gpt-5.1-codex-max")
             || preset.model.starts_with("gpt-5.2");
 
-        let mut all_choices: Vec<ReasoningEffortConfig> = supported
-            .iter()
-            .map(|option| option.effort.clone())
-            .collect();
-        if all_choices.is_empty() {
-            all_choices.push(default_effort.clone());
-        }
-        // Fork: Max, then Ultra, close the one flat menu instead of hiding behind "More reasoning…".
-        let mut choices = all_choices;
-        choices.sort_by_key(|effort| {
-            (
-                Self::is_advanced_reasoning_effort(effort),
-                matches!(effort, ReasoningEffortConfig::Ultra),
-            )
-        });
+        let choices = super::provider_models::reasoning_choices(&preset);
         let advanced_choices = Vec::new();
 
         if let [only] = choices.as_slice()
