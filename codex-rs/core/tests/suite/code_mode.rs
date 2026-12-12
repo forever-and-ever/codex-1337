@@ -1823,6 +1823,13 @@ async fn code_mode_compaction_request_preserves_tool_inventory(
                 "call-exec",
                 "exec",
                 r#"
+define("read-phase", async () => {
+  const board = await tools.list_pins({});
+  if (board.revision !== 1 || board.pins[0].text !== ["overwatch", " sentinel"].join("")) {
+    throw Error("pin was not retained");
+  }
+  return board.pins[0].key;
+});
 const receipt = await tools.set_pin({key: "phase", text: ["overwatch", " sentinel"].join("")});
 if (!receipt.changed || receipt.revision !== 1) throw Error("pin was not saved");
 await tools.test_sync_tool({});
@@ -1878,20 +1885,10 @@ text("done");
     assert_eq!(request.inputs_of_type("compaction_trigger").len(), 1);
     assert_eq!(request.custom_tool_call_output("call-exec"), original);
 
-    responses::mount_sse_once(
+    let read_pin = responses::mount_sse_once(
         &server,
         sse(vec![
-            ev_custom_tool_call(
-                "call-pin",
-                "exec",
-                r#"
-const board = await tools.list_pins({});
-if (board.revision !== 1 || board.pins[0].text !== ["overwatch", " sentinel"].join("")) {
-    throw Error("pin was not retained");
-}
-text(board.pins[0].key);
-"#,
-            ),
+            ev_custom_tool_call("call-pin", "exec", r#"text(await use("read-phase")());"#),
             ev_completed("resp-pin"),
         ]),
     )
@@ -1905,6 +1902,14 @@ text(board.pins[0].key);
     )
     .await;
     test.submit_turn("Read the pin after compaction").await?;
+    assert!(
+        !read_pin
+            .single_request()
+            .body_json()
+            .to_string()
+            .contains("read-phase"),
+        "the live library must not enter the post-compaction model prompt"
+    );
     let request = follow_up.single_request();
     let (output, _) = custom_tool_output_body_and_success(&request, "call-pin");
     assert_eq!(output, "phase");

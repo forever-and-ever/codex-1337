@@ -27,8 +27,7 @@ fn discarded_tool_response_is_collectible_before_cell_ends() {
         event_tx: event_tx.into(),
         pending_tool_calls: HashMap::new(),
         pending_timeouts: HashMap::new(),
-        stored_values: HashMap::new(),
-        stored_value_writes: HashMap::new(),
+        storage: Default::default(),
         enabled_tools: Default::default(),
         next_tool_call_id: 1,
         next_timeout_id: 1,
@@ -106,8 +105,7 @@ fn native_result_presentation_follows_each_promise_and_current_values() {
         event_tx: event_tx.into(),
         pending_tool_calls: HashMap::new(),
         pending_timeouts: HashMap::new(),
-        stored_values: HashMap::new(),
-        stored_value_writes: HashMap::new(),
+        storage: Default::default(),
         enabled_tools: tools
             .into_iter()
             .map(|(name, tool_name)| {

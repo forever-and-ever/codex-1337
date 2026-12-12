@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=d39b8915a6653c1a):
-    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=784e92b568ded649
+  tools (9; hash=6c6a2ecd2d74998f):
+    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=1325ffa79c84341e
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e

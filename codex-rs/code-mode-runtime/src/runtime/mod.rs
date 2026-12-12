@@ -5,6 +5,7 @@ mod encoding;
 mod event_channel;
 mod globals;
 mod json_equality;
+mod library;
 mod mcp_result;
 mod module_loader;
 mod native_result;
@@ -15,7 +16,6 @@ mod value;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
-use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 use std::thread;
 
@@ -24,6 +24,8 @@ use crate::ToolPreload;
 use crate::session_runtime::CreateCellRequest;
 use crate::session_runtime::OutputItem;
 use crate::session_runtime::ToolCatalog;
+use crate::storage::CellStorage;
+use crate::storage::StorageWrites;
 use crate::v8_init::ensure_v8_initialized;
 use codex_code_mode_protocol::CodeModeToolKind;
 use codex_code_mode_protocol::CodeModeToolResult;
@@ -81,14 +83,14 @@ pub(crate) enum RuntimeEvent {
         text: String,
     },
     Result {
-        stored_value_writes: HashMap<String, Arc<JsonValue>>,
+        writes: StorageWrites,
         error_text: Option<String>,
     },
     ThreadPanicked,
 }
 
 pub(crate) fn spawn_runtime(
-    stored_values: HashMap<String, Arc<JsonValue>>,
+    storage: CellStorage,
     request: CreateCellRequest,
     event_tx: impl Into<RuntimeEventSender>,
     pending_mode: PendingRuntimeMode,
@@ -113,7 +115,7 @@ pub(crate) fn spawn_runtime(
         enabled_tools: request.enabled_tools,
         tool_preloads: request.tool_preloads,
         source: request.source,
-        stored_values,
+        storage,
     };
 
     let runtime_handle = tokio::runtime::Handle::current();
@@ -158,15 +160,14 @@ struct RuntimeConfig {
     enabled_tools: ToolCatalog,
     tool_preloads: &'static [ToolPreload],
     source: String,
-    stored_values: HashMap<String, Arc<JsonValue>>,
+    storage: CellStorage,
 }
 
 pub(super) struct RuntimeState {
     event_tx: RuntimeEventSender,
     pending_tool_calls: HashMap<String, PendingToolCall>,
     pending_timeouts: HashMap<u64, timers::ScheduledTimeout>,
-    stored_values: HashMap<String, Arc<JsonValue>>,
-    stored_value_writes: HashMap<String, Arc<JsonValue>>,
+    storage: CellStorage,
     // TELOS(compact-contracts): on-demand discovery retains original schemas.
     enabled_tools: ToolCatalog,
     next_tool_call_id: u64,
@@ -213,8 +214,7 @@ fn run_runtime(
         event_tx: event_tx.clone(),
         pending_tool_calls: HashMap::new(),
         pending_timeouts: HashMap::new(),
-        stored_values: config.stored_values,
-        stored_value_writes: HashMap::new(),
+        storage: config.storage,
         enabled_tools: config.enabled_tools,
         next_tool_call_id: 1,
         next_timeout_id: 1,
@@ -225,7 +225,7 @@ fn run_runtime(
     });
 
     if let Err(error_text) = globals::install_globals(scope, config.tool_preloads) {
-        send_result(&event_tx, HashMap::new(), Some(error_text));
+        send_result(&event_tx, StorageWrites::default(), Some(error_text));
         return;
     }
 
@@ -334,9 +334,6 @@ fn send_scope_result(
     if let (Some(state), Some(error)) = (state, &mut error_text) {
         discovery::explain_dotted_call(error, source, &state.enabled_tools);
     }
-    let stored_value_writes = state
-        .map(|state| state.stored_value_writes.clone())
-        .unwrap_or_default();
     let error_text = match state.and_then(|state| state.exit_requested.as_ref()) {
         Some(outcome) => outcome.clone().err(),
         None => error_text,
@@ -349,28 +346,25 @@ fn send_scope_result(
             .filter(|state| !state.pending_tool_calls.is_empty())
             .map(|_| "Script completed with unawaited tool calls".to_owned())
     });
-    send_result(event_tx, stored_value_writes, error_text);
+    let writes = scope
+        .get_slot_mut::<RuntimeState>()
+        .map(|state| state.storage.take_writes())
+        .unwrap_or_default();
+    send_result(event_tx, writes, error_text);
 }
 
-fn send_result(
-    event_tx: &RuntimeEventSender,
-    stored_value_writes: HashMap<String, Arc<JsonValue>>,
-    error_text: Option<String>,
-) {
-    let _ = event_tx.blocking_send(RuntimeEvent::Result {
-        stored_value_writes,
-        error_text,
-    });
+fn send_result(event_tx: &RuntimeEventSender, writes: StorageWrites, error_text: Option<String>) {
+    let _ = event_tx.blocking_send(RuntimeEvent::Result { writes, error_text });
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::time::Duration;
 
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc;
 
+    use super::CellStorage;
     use super::CreateCellRequest;
     use super::PendingRuntimeMode;
     use super::RuntimeCommand;
@@ -457,7 +451,7 @@ text("continued after cancellation");
         ] {
             let (event_tx, mut event_rx) = mpsc::unbounded_channel();
             let (_runtime_tx, _runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-                HashMap::new(),
+                CellStorage::default(),
                 execute_request(source),
                 event_tx,
                 PendingRuntimeMode::Continue,
@@ -502,7 +496,7 @@ text("continued after cancellation");
     async fn pending_mode_freezes_runtime_commands_until_resume() {
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
         let (runtime_tx, runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
+            CellStorage::default(),
             execute_request(
                 r#"
 await new Promise((resolve) => setTimeout(resolve, 60_000));
@@ -569,7 +563,7 @@ await new Promise(() => {});
     async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
         let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
+            CellStorage::default(),
             execute_request(
                 r#"
 clearTimeout(setTimeout(() => text("cancelled"), 3_600_000));

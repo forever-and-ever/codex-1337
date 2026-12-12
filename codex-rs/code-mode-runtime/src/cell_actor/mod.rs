@@ -2,11 +2,9 @@ mod callbacks;
 mod conversions;
 mod types;
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -42,13 +40,15 @@ use crate::session_runtime::CreateCellRequest as CellRequest;
 use crate::session_runtime::Observation;
 use crate::session_runtime::ObserveMode;
 use crate::session_runtime::ToolName as CellToolName;
+use crate::storage::CellStorage;
+use crate::storage::StorageWrites;
 
 pub(crate) struct CellActor;
 
 impl CellActor {
     pub(crate) fn prepare<H: CellHost>(
         request: CellRequest,
-        stored_values: HashMap<String, Arc<JsonValue>>,
+        storage: CellStorage,
         host: Arc<H>,
         initial_observation: Observation,
         cell_state: Arc<CellState>,
@@ -66,7 +66,7 @@ impl CellActor {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (initial_response_tx, initial_response_rx) = oneshot::channel();
         let (runtime_tx, runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-            stored_values,
+            storage,
             request,
             event_tx,
             PendingRuntimeMode::PauseUntilResumed,
@@ -293,8 +293,8 @@ async fn run_cell<H: CellHost>(
                     .await;
                     host
                         .commit_completion(
-                            HashMap::new(),
-                            || {
+                            StorageWrites::default(),
+                            |_| {
                                 take_completed_event(&mut output, Some(
                                     "exec runtime ended unexpectedly".to_string(),
                                 ))
@@ -383,7 +383,7 @@ async fn run_cell<H: CellHost>(
                             task_failure_handler.clone(),
                         );
                     }
-                    RuntimeEvent::Result { stored_value_writes, error_text } => {
+                    RuntimeEvent::Result { writes, error_text } => {
                         runtime_closed = true;
                         yield_timer = None;
                         yield_signal = None;
@@ -414,8 +414,13 @@ async fn run_cell<H: CellHost>(
                         .await;
                         host
                             .commit_completion(
-                                stored_value_writes,
-                                || take_completed_event(&mut output, error_text),
+                                writes,
+                                |storage_error| {
+                                    take_completed_event(
+                                        &mut output,
+                                        error_text.or_else(|| storage_error.map(str::to_owned)),
+                                    )
+                                },
                                 Arc::clone(&cell_state),
                             )
                             .await;

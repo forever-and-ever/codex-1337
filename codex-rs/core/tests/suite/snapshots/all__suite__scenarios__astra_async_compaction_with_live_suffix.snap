@@ -6,8 +6,8 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=a946c303ec01ca10):
-        - namespace/functions; hash=2bca247e284ebeb2
+00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
+        - namespace/functions; hash=cc67829e14e4e6e3
           - custom/exec
           - function/wait
           - custom/python
@@ -59,8 +59,8 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 2 (after request 2: input diverged at item 10)
 -- request 3 (request) --
-00:additional_tools/developer (2; hash=a946c303ec01ca10):
-        - namespace/functions; hash=2bca247e284ebeb2
+00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
+        - namespace/functions; hash=cc67829e14e4e6e3
           - custom/exec
           - function/wait
           - custom/python
@@ -119,8 +119,8 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 3 (after request 3: input diverged at item 02)
 -- request 4 (request) --
-00:additional_tools/developer (2; hash=a946c303ec01ca10):
-        - namespace/functions; hash=2bca247e284ebeb2
+00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
+        - namespace/functions; hash=cc67829e14e4e6e3
           - custom/exec
           - function/wait
           - custom/python

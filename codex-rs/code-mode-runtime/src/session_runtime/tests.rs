@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::task::Context;
@@ -112,13 +111,17 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
         inner: Arc::clone(&runtime.inner),
         execution_context: opentelemetry::Context::new(),
     };
-    let stored_values = runtime.inner.stored_values.lock().await;
+    let stored_values = runtime.inner.storage.lock().await;
     let commit = host.commit_completion(
-        HashMap::from([(
-            "candidate".to_string(),
-            Arc::new(JsonValue::String("lost".to_string())),
-        )]),
-        || panic!("terminated cell must not construct completion output"),
+        {
+            let mut storage = crate::storage::CellStorage::default();
+            storage.store(
+                "candidate".to_string(),
+                Arc::new(JsonValue::String("lost".to_string())),
+            );
+            storage.take_writes()
+        },
+        |_| panic!("terminated cell must not construct completion output"),
         Arc::clone(&cell_state),
     );
     tokio::pin!(commit);
@@ -137,15 +140,6 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
         Some(terminated.clone())
     );
     assert_eq!(termination.await, Ok(terminated));
-    assert!(
-        !runtime
-            .inner
-            .stored_values
-            .lock()
-            .await
-            .contains_key("candidate")
-    );
-
     let reader = runtime
         .execute(
             CreateCellRequest {
