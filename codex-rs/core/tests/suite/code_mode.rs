@@ -3541,6 +3541,10 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
     assert_eq!(recorded_apps_tool_calls(&server).await.len(), 1);
     assert_eq!(recorded_apps_tool_calls(&refreshed_server).await.len(), 0);
     let stale_items = function_tool_output_items(&request, "call-3");
+    assert_eq!(
+        text_item(&stale_items, 0).lines().nth(1),
+        Some("MCP error results: 1")
+    );
     let stale_result: Value = serde_json::from_str(text_item(&stale_items, 1))?;
     assert_eq!(
         stale_result,
@@ -10488,6 +10492,8 @@ async fn code_mode_can_print_error_mcp_tool_result_fields() -> Result<()> {
 
     let server = responses::start_mock_server().await;
     let code = r#"
+// The first failure is silent in JS. The second is inspected, not thrown.
+await tools.mcp__rmcp__echo({});
 const { content, structuredContent, isError } = await tools.mcp__rmcp__echo({});
 const firstText = content[0]?.text ?? "";
 const mentionsMissingMessage =
@@ -10505,6 +10511,11 @@ text(
 
     let req = second_mock.single_request();
     let (output, success) = custom_tool_output_body_and_success(&req, "call-1");
+    let items = custom_tool_output_items(&req, "call-1");
+    assert_eq!(
+        text_item(&items, 0).lines().nth(1),
+        Some("MCP error results: 2")
+    );
     assert_ne!(
         success,
         Some(false),

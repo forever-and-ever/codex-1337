@@ -47,8 +47,11 @@ pub(super) fn is_execution_header(text: &str) -> bool {
         && text
             .split_once("\nOutput:\n")
             .is_some_and(|(header, body)| {
-                let mut lines = header.lines();
-                lines.next();
+                let mut lines = header.lines().skip(1).peekable();
+                lines.next_if(|line| {
+                    line.strip_prefix("MCP error results: ")
+                        .is_some_and(|count| count.parse::<std::num::NonZeroUsize>().is_ok())
+                });
                 body.is_empty()
                     && match lines.next() {
                         None => true,

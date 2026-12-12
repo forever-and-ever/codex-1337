@@ -1075,7 +1075,13 @@ fn waits_and_agent_events_preserve_captured_text_without_extra_gaps() {
             FunctionCallOutputBody::Text(format!("{completed}{}", process(Some(2)))),
             47,
         ),
-        ("wait", FunctionCallOutputBody::Text(completed.into()), 13),
+        (
+            "wait",
+            FunctionCallOutputBody::Text(
+                "Script completed\nMCP error results: 2\nWall time 5.0 seconds\nOutput:\n".into(),
+            ),
+            13,
+        ),
         (
             "wait",
             FunctionCallOutputBody::Text(

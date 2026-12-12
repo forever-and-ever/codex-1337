@@ -30,7 +30,6 @@ use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::CodeModeToolKind;
 use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::RuntimeResponse;
-use codex_features::Feature;
 use codex_protocol::ThreadId;
 use codex_tool_call_id::ToolCallId;
 use futures::future::join_all;
@@ -361,8 +360,8 @@ fn handle_runtime_response(
     model_info: &codex_protocol::openai_models::ModelInfo,
     response: RuntimeResponse,
     max_output_tokens: Option<usize>,
-    retention: &output_sections::OutputRetention,
-    output_truncation: CodeModeOutputTruncation,
+    service: &CodeModeService,
+    scope: Option<&lifecycle::ExecutionScope>,
     wall_time: Duration,
     experimental_show_cell_overhead: bool,
 ) -> CodeModeToolOutput {
@@ -372,7 +371,12 @@ fn handle_runtime_response(
     if matches!(&response, RuntimeResponse::Terminated { .. }) {
         let _ = crate::tools::fence::Prerequisite::current().finish(/*success*/ false);
     }
-    let script_status = format_script_status(&response);
+    let mut script_status = format_script_status(&response);
+    if matches!(response, RuntimeResponse::Result { .. })
+        && let Some(scope) = scope
+    {
+        scope.report_tool_errors(&mut script_status);
+    }
     let supports_original = can_request_original_image_detail(model_info);
     let host_duration = response.code_mode_host_duration();
 
@@ -387,7 +391,7 @@ fn handle_runtime_response(
     };
     let success = error_text.is_none();
     // TELOS(recoverable-output): client-side limits retain bounded sections and recovery.
-    if output_truncation == CodeModeOutputTruncation::Client {
+    if service.output_truncation() == CodeModeOutputTruncation::Client {
         if let Some(error_text) = error_text {
             content_items.push(codex_code_mode::FunctionCallOutputContentItem::InputText {
                 text: format!("Script error:\n{error_text}"),
@@ -398,7 +402,7 @@ fn handle_runtime_response(
             content_items,
             max_output_tokens,
             model_info.truncation_policy.into(),
-            retention,
+            &service.output_retention,
         );
     }
     let mut content_items = into_function_call_output_content_items(content_items);
@@ -506,11 +510,6 @@ fn submit_nested_tool(
             call_id: call.call_id.to_string(),
             cell_id: cell_id.to_string(),
         });
-    let dedup_mcp_result = step_context
-        .turn
-        .config
-        .features
-        .enabled(Feature::CodeModeMcpResultDedup);
     let is_write_stdin =
         call.tool_name.is_default_namespace() && call.tool_name.name == "write_stdin";
     let result = tool_runtime.handle_tool_call_with_source(
@@ -531,9 +530,6 @@ fn submit_nested_tool(
             // A surviving cell must not treat the abort message as a successful write.
             CodeModeToolResult::Json(JsonValue::String(message)) if stdin_aborted => {
                 Err(FunctionCallError::RespondToModel(message))
-            }
-            CodeModeToolResult::McpCallToolResult(value) if !dedup_mcp_result => {
-                Ok(CodeModeToolResult::Json(value))
             }
             result => Ok(result),
         }

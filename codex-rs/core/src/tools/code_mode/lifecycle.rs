@@ -1,10 +1,14 @@
 //! Execution lifetime and finite human-transcript attribution, independent of runtime cells.
 
+use codex_code_mode::CodeModeToolResult;
+use codex_features::Feature;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use codex_code_mode::CellId;
 use codex_protocol::code_mode::CodeModeEvent;
@@ -119,6 +123,7 @@ pub(super) struct ExecutionScope {
     opened: watch::Sender<bool>,
     allocated: watch::Sender<bool>,
     admitted: watch::Sender<bool>,
+    mcp_errors: AtomicUsize,
 }
 
 #[derive(Clone, Copy)]
@@ -265,6 +270,7 @@ impl TranscriptRegistry {
             opened: watch::channel(false).0,
             allocated: watch::channel(false).0,
             admitted: watch::channel(false).0,
+            mcp_errors: AtomicUsize::new(0),
         });
         self.state
             .lock()
@@ -504,6 +510,35 @@ impl TranscriptRegistry {
 }
 
 impl ExecutionScope {
+    /// Error results remain ordinary values in JavaScript. Count them before
+    /// the caller's display policy can erase their MCP provenance.
+    pub(super) fn tool_result(&self, result: CodeModeToolResult) -> CodeModeToolResult {
+        let CodeModeToolResult::McpCallToolResult(value) = result else {
+            return result;
+        };
+        if value.get("isError").and_then(serde_json::Value::as_bool) == Some(true) {
+            self.mcp_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        if self
+            .turn
+            .config
+            .features
+            .enabled(Feature::CodeModeMcpResultDedup)
+        {
+            CodeModeToolResult::McpCallToolResult(value)
+        } else {
+            CodeModeToolResult::Json(value)
+        }
+    }
+
+    pub(super) fn report_tool_errors(&self, status: &mut String) {
+        let errors = self.mcp_errors.load(Ordering::Relaxed);
+        if errors > 0 {
+            status.push_str("\nMCP error results: ");
+            status.push_str(&errors.to_string());
+        }
+    }
+
     pub(super) fn execution_hold(&self) -> Arc<crate::runtime_holds::RuntimeHold> {
         self.runtime_hold
             .upgrade()

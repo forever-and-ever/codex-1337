@@ -242,8 +242,8 @@ impl CodeModeWaitHandler {
                     &step_context.settings.model_info,
                     wait_response.into(),
                     args.max_tokens,
-                    &exec.session.services.code_mode_service.output_retention,
-                    exec.session.services.code_mode_service.output_truncation(),
+                    &exec.session.services.code_mode_service,
+                    scope.as_deref(),
                     wall_time,
                     exec.turn.config.code_mode.experimental_show_cell_overhead,
                 )))

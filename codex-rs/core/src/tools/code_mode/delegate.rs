@@ -376,7 +376,7 @@ impl CodeModeSessionDelegate for CodeModeCellDelegate {
             if !cancellation_token.is_cancelled() {
                 member.complete();
             }
-            result
+            result.map(|result| self.scope.tool_result(result))
         })
     }
 
