@@ -75,7 +75,7 @@ if [ ! -d "$payload" ]; then
     package="$stage/package"
     install -d -m755 "$package/bin" "$package/licenses"
 
-    CODEX_REPO_ROOT="$root" PYTHONPATH="$root/scripts" \
+    STABLE_GIT_COMMIT="$revision" CODEX_REPO_ROOT="$root" PYTHONPATH="$root/scripts" \
     python3 - "$target" cargo build --locked --profile local \
         --manifest-path "$root/codex-rs/Cargo.toml" \
         --bin codex \
