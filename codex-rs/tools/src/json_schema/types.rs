@@ -42,6 +42,8 @@ pub struct JsonSchema {
     /// Code Mode can render the schema without those inferred constraints.
     #[serde(skip)]
     pub inferred_type_paths: Box<[jsonptr::PointerBuf]>,
+    #[serde(skip)]
+    pub code_mode_input: Option<std::sync::Arc<JsonValue>>,
     #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
     pub schema_ref: Option<Box<str>>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]

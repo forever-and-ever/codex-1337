@@ -51,7 +51,11 @@ fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
 
     let source = json!({
         "type": "object",
-        "properties": {"a/~": {"allOf": [{"properties": {}}, {"type": "object", "properties": {}}]}}
+        "properties": {
+            "a/~": {"allOf": [{"properties": {}}, {"type": "object", "properties": {}}]},
+            "timeoutMs": {"type": "integer", "minimum": 0, "maximum": 120000},
+            "targets": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1}}
+        }
     });
     let options = super::CodeModeSchemaOptions {
         composition: SchemaComposition::IntersectSiblings,
@@ -75,12 +79,20 @@ fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
         Some(source.clone())
     );
 
-    // Responses and flag-off Code Mode still get the normalized schema.
+    // The native Responses schema stays normalized. Both Code Mode
+    // compositions must expose constraints enforced by the tool.
     let responses = serde_json::to_value(crate::parse_tool_input_schema(&source).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(&schema).unwrap(), responses);
+    assert!(
+        responses["properties"]["timeoutMs"]
+            .get("maximum")
+            .is_none()
+    );
+    let mut legacy = source.clone();
+    legacy["properties"]["a/~"]["allOf"][0]["type"] = json!("object");
     assert_eq!(
         super::CodeModeSchemaOptions::default().input_schema(&schema),
-        Some(responses)
+        Some(legacy)
     );
 
     let compacted = parse(Some(1));

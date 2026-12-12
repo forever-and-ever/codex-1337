@@ -15,7 +15,7 @@ pub struct CodeModeSchemaOptions {
 
 impl CodeModeSchemaOptions {
     fn input_schema(self, parameters: &JsonSchema) -> Option<JsonValue> {
-        let mut schema = serde_json::to_value(parameters).ok()?;
+        let mut schema = parameters.discovery_schema().ok()?;
         if self.composition == SchemaComposition::IntersectSiblings {
             // Responses infers `type: object` from `properties`. In a composition,
             // that would incorrectly exclude null and every other non-object value.

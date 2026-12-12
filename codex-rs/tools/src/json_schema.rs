@@ -1,6 +1,7 @@
 //! Parse catalog overrides and normalize external tool schemas with their size policy.
 
 mod compaction;
+mod discovery;
 mod traversal;
 mod types;
 
@@ -91,6 +92,7 @@ pub(crate) fn parse_external_tool_input_schema(
             .is_some_and(|node| node["type"].is_string())
     });
     schema.inferred_type_paths = inferred_types.into_boxed_slice();
+    schema.retain_constraints(value)?;
     validate_tool_input_schema(input_schema, schema, Some(budget))
 }
 
