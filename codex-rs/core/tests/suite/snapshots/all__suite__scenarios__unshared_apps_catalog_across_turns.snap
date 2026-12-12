@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 5790
 expression: snapshot
 ---
 Scenario: A peer finishes Apps discovery during submit. The thread uses its own catalog on its first and second model requests.
@@ -16,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (12; hash=fc43a0929d90649a):
+  tools (12; hash=ba78fc9c0d4d54c1):
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=cc03a6502c6a5cd9
@@ -128,7 +127,7 @@ Settings:
       - function/_timezone_option_97
       - function/_timezone_option_98
       - function/_timezone_option_99
-    - function/fence: A barrier between the tool calls of one response. Calls after a fence start only when every call ...; args=[]; hash=da834037d6e8472c
+    - function/fence: Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within...; args=[]; hash=bf7b8d2eca8c72c5
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
 00:message/developer:
@@ -143,7 +142,7 @@ Settings:
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
-  tools (12; hash=d4eb20ccf33844b9):
+  tools (12; hash=8d27249ba81a079c):
     ~ web_search; hash=e214d4db1bc49e89
 -- request 2 (turn) --
 00:message/developer:

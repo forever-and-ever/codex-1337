@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=0a25ed52c5f650d7):
-    - custom/exec: Exec guidance.  Run JavaScript as one cell: a fresh V8 async module, without Node, a console or d...; hash=7d6a954f2c575c65
+  tools (9; hash=e82d17e122f525fc):
+    - custom/exec: Exec guidance.  Run JavaScript as one cell: a fresh V8 async module, without Node, a console or d...; hash=77a315892a610ab3
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
@@ -24,7 +24,7 @@ Settings:
     - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
     - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=458c670bcb4faf15
       - function/wait_agent
-    - function/fence: A barrier between the tool calls of one response. Calls after a fence start only when every call ...; args=[]; hash=da834037d6e8472c
+    - function/fence: Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within...; args=[]; hash=bf7b8d2eca8c72c5
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -74,8 +74,8 @@ Settings:
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "prefixes-cleared"
-  tools (9; hash=bf45a7dc49ae675d):
-    ~ custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=d34723c10d8649df
+  tools (9; hash=d39b8915a6653c1a):
+    ~ custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=784e92b568ded649
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

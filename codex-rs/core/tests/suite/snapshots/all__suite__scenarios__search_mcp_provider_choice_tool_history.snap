@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 4237
 expression: "context_snapshot::format_request_history_snapshot(\"The launch choice selects ordinary search while Legal Search keeps its Apps exposure.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: The launch choice selects ordinary search while Legal Search keeps its Apps exposure.
@@ -16,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (11; hash=0ba249d4b00fa611):
+  tools (11; hash=c15b3c0b3fe57ec2):
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=cc03a6502c6a5cd9
@@ -28,7 +27,7 @@ Settings:
     - namespace/mcp__codex_apps__search: Tools for working with Search.; hash=d24fe70b2053bef5
       - function/_service_web_run
     - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=d9cc7cb714ce2278
-    - function/fence: A barrier between the tool calls of one response. Calls after a fence start only when every call ...; args=[]; hash=da834037d6e8472c
+    - function/fence: Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within...; args=[]; hash=bf7b8d2eca8c72c5
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -46,7 +45,7 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 02)
 Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
-  tools (11; hash=88211442f4c39f1f):
+  tools (11; hash=8246bd49e14f184e):
     - removed namespace/mcp__codex_apps__search
     + web_search; hash=e214d4db1bc49e89
 -- request 3 (turn) --
@@ -66,7 +65,7 @@ Settings: relative to window 1
 ## Window 3 (after request 4: input diverged at item 02)
 Settings: relative to window 2
   prompt_cache_key: "<PROMPT_CACHE_KEY 3>"
-  tools (10; hash=5898baf98ca262e7):
+  tools (10; hash=005d86cf3b582cac):
     - removed web_search
 -- request 5 (turn) --
 00:message/developer:

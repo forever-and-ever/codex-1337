@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_multi_environment_mcp.rs
-assertion_line: 447
 expression: "format!(\"Approval prompts\\n{}\\n\\n{history}\", approval_messages.join(\"\\n\"))"
 ---
 Approval prompts
@@ -20,7 +19,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (18; hash=3071dc0ff1121fee):
+  tools (18; hash=668a9720a7869141):
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=851b33cf82ec01ef
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=e0fb29a402c4b246
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, environment_id, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=9f39fd8fd8bdc143
@@ -46,7 +45,7 @@ Settings:
       - function/save
     - namespace/mcp__14afef09931d__notes: Runs in environment env-b.; hash=b8d2010dc63740e9
       - function/save
-    - function/fence: A barrier between the tool calls of one response. Calls after a fence start only when every call ...; args=[]; hash=da834037d6e8472c
+    - function/fence: Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within...; args=[]; hash=bf7b8d2eca8c72c5
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -74,8 +73,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=805a3e779d6f68c3):
-        - namespace/functions; hash=accebecbe56e45c3
+00:additional_tools/developer (1; hash=32b2d2accc20cf39):
+        - namespace/functions; hash=0b65d85bcc67a479
           - custom/exec
           - function/wait
 01:message/developer:

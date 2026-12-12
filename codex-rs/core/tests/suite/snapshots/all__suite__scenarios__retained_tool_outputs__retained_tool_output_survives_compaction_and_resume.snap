@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios_retained_tool_outputs.rs
-assertion_line: 151
 expression: "context_snapshot::format_request_history_snapshot(if enabled\n{\n    \"Retained thread instructions stop emergency tool-output trimming. Compaction keeps whole outputs within the shared 64K retention budget, dropping oversized task details and older instructions. A cold resume preserves the latest instruction unchanged.\"\n} else\n{\n    \"With retention disabled, the client can still send retain=true. Tool outputs use ordinary emergency trimming and are not retained after compaction and cold resume.\"\n}, &requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Retained thread instructions stop emergency tool-output trimming. Compaction keeps whole outputs within the shared 64K retention budget, dropping oversized task details and older instructions. A cold resume preserves the latest instruction unchanged.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=8361287cc83977bf):
-        - namespace/functions; hash=e694207ff4aa0347
+00:additional_tools/developer (2; hash=a946c303ec01ca10):
+        - namespace/functions; hash=2bca247e284ebeb2
           - custom/exec
           - function/wait
           - custom/python
@@ -63,8 +62,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
 ## Window 2 (after request 4: input diverged at item 06)
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=8361287cc83977bf):
-        - namespace/functions; hash=e694207ff4aa0347
+00:additional_tools/developer (2; hash=a946c303ec01ca10):
+        - namespace/functions; hash=2bca247e284ebeb2
           - custom/exec
           - function/wait
           - custom/python

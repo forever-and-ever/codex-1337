@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_guardian_agent_messages_tests.rs
-assertion_line: 451
 expression: snapshot
 ---
 Scenario: Guardian presents the encrypted child reply as a named tool output. The agent keeps the native reply. The encrypted parent handoff and historical send stay native across both reviews.
@@ -66,8 +65,8 @@ Scenario: Guardian presents the encrypted child reply as a named tool output. Th
 
 ## Window 3 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=793eb6c3d05ed5d0):
+        - namespace/functions; hash=cc84125fbb69f91a
           - custom/exec
           - function/wait
 01:message/developer:
@@ -198,8 +197,8 @@ Scenario: Guardian presents the encrypted child reply as a named tool output. Th
 
 ## Window 5 (after request 5: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 6 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=793eb6c3d05ed5d0):
+        - namespace/functions; hash=cc84125fbb69f91a
           - custom/exec
           - function/wait
 01:message/developer:

@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools.rs
-assertion_line: 466
 expression: "context_snapshot::format_request_history_snapshot(if\nsuppress_model_change_announcements == Some(true)\n{\n    \"Model-ID notices are suppressed while changed tools and a base-instructions amendment append without rewriting history.\"\n} else if incremental_tools\n{\n    \"Tool definitions precede the initial base instructions. A model switch appends a tools notice, changed tools, a base-instructions amendment, and an identity-only model notice without rewriting the prefix; the next unchanged turn appends only user input.\"\n} else\n{\n    \"Regular Responses requests carry the full current tool catalog without an incremental notice; changed execution instructions replace the catalog on subsequent requests.\"\n}, &requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Model-ID notices are suppressed while changed tools and a base-instructions amendment append without rewriting history.
@@ -17,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=a16ff5cdd430123f):
-        - namespace/functions; hash=8306922a055c4a7d
+00:additional_tools/developer (2; hash=51911bb6dfb56fea):
+        - namespace/functions; hash=155bb9cbbf60a45e
           - custom/exec
           - function/wait
           - custom/python
@@ -58,8 +57,8 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=a16ff5cdd430123f):
-        - namespace/functions; hash=8306922a055c4a7d
+00:additional_tools/developer (2; hash=51911bb6dfb56fea):
+        - namespace/functions; hash=155bb9cbbf60a45e
           - custom/exec
           - function/wait
           - custom/python
@@ -112,8 +111,8 @@ Settings: relative to window 1
 ## Window 3 (after request 4: input diverged at item 01)
 Settings: same as window 2
 -- request 5 (compaction) --
-00:additional_tools/developer (2; hash=a16ff5cdd430123f):
-        - namespace/functions; hash=8306922a055c4a7d
+00:additional_tools/developer (2; hash=51911bb6dfb56fea):
+        - namespace/functions; hash=155bb9cbbf60a45e
           - custom/exec
           - function/wait
           - custom/python
@@ -161,8 +160,8 @@ Settings: same as window 2
 ## Window 4 (after request 5: input diverged at item 00)
 Settings: same as window 2
 -- request 6 (turn) --
-00:additional_tools/developer (2; hash=dde0cd9f30002ec1):
-        - namespace/functions; hash=cdf6ae62b8095835
+00:additional_tools/developer (2; hash=b01079c965829de0):
+        - namespace/functions; hash=47fdc9c4a8fd6946
           - custom/exec
           - function/wait
           - custom/python

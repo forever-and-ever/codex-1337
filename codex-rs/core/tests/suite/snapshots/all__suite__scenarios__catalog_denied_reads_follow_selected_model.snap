@@ -16,8 +16,8 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=89d6eb21c06edee2):
-        - namespace/functions; hash=dd5b185d02345f78
+00:additional_tools/developer (2; hash=dd6aaa34f667423d):
+        - namespace/functions; hash=b12f88f8ef5958a5
           - custom/python
           - custom/bash
           - function/exec_command
@@ -58,8 +58,8 @@ Settings:
 Settings: relative to window 1
   model: "catalog-denied-reads-b"
 -- request 2 (turn) --
-00:additional_tools/developer (2; hash=89d6eb21c06edee2):
-        - namespace/functions; hash=dd5b185d02345f78
+00:additional_tools/developer (2; hash=dd6aaa34f667423d):
+        - namespace/functions; hash=b12f88f8ef5958a5
           - custom/python
           - custom/bash
           - function/exec_command

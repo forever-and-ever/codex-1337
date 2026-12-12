@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 1670
 expression: snapshot
 ---
 Scenario: Astra sees two environments with different permissions. One workspace changes for a step. Reordering the restored selection keeps its context and tool definitions.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=a9796e1f9de1b37e):
-        - namespace/functions; hash=e0124579bce6a5f8
+00:additional_tools/developer (2; hash=a5ebf5ea0005887f):
+        - namespace/functions; hash=513c63539555fa1f
           - custom/exec
           - function/wait
           - custom/python
@@ -98,7 +97,7 @@ Scenario: Astra sees two environments with different permissions. One workspace 
 
     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
     `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 14 LINES; ~143 TOKENS; hash=67797474e46f2ff1>
+    <OMITTED 14 LINES; ~168 TOKENS; hash=378751a776641527>
 
     Agents share a working directory and see each other's edits.
 

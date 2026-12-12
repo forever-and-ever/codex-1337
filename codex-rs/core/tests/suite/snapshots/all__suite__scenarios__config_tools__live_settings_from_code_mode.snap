@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios_config_tools_tests.rs
-assertion_line: 214
 expression: "context_snapshot::format_request_history_snapshot(\"One approval changes both settings for this turn and later turns in the session.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: One approval changes both settings for this turn and later turns in the session.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=95cda90ad14f08eb):
-        - namespace/functions; hash=e90ed14f15408387
+00:additional_tools/developer (2; hash=01b2e11e5a5dd5d4):
+        - namespace/functions; hash=2679228f4ddd5af2
           - custom/exec
           - function/wait
           - custom/python
@@ -72,8 +71,8 @@ Scenario: One approval changes both settings for this turn and later turns in th
 10:message/developer:
     <instruction_diff>
     Apply this update to the previously supplied multi_agent_usage_hint instructions; unchanged instructions remain in force.
-    --- multi_agent_usage_hint/8e66a91a3be53236c150c5a1431356d3053f8ed0
-    +++ multi_agent_usage_hint/e85e5ba9c68d63a07239f1df39dc3045780aa99d
+    --- multi_agent_usage_hint/c1bc4dc302b0367e95bf7308b30d4c9d37e6ae0b
+    +++ multi_agent_usage_hint/3281dd0430db529834614565850bace630c1e9f7
     @@ -25,6 +25,6 @@
 
      Let `wait_agent` block; do not poll.

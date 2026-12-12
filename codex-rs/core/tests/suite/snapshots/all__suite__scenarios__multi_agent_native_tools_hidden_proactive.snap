@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 2717
 expression: "context_snapshot::format_request_history_snapshot(description,\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Ultra reasoning provides proactive guidance when native tools are disabled.
@@ -17,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=35ff1c65ab469dd3):
-        - namespace/functions; hash=e90ed14f15408387
+00:additional_tools/developer (1; hash=a69676fa2fbc999e):
+        - namespace/functions; hash=2679228f4ddd5af2
           - custom/exec
           - function/wait
           - custom/python

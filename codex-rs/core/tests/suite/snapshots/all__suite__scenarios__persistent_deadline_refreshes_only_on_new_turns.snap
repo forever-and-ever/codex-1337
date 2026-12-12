@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 961
 expression: "context_snapshot::format_request_history_snapshot(\"Persistent keeps standing guidance across turns and renews the deadline only for a new turn.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Persistent keeps standing guidance across turns and renews the deadline only for a new turn.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=569aef1b22de9cfe):
-        - namespace/functions; hash=1c1710b2f05fb92c
+00:additional_tools/developer (4; hash=d96af3b5ac77782d):
+        - namespace/functions; hash=82c45606cc2b8c09
           - custom/python
           - custom/bash
           - function/exec_command

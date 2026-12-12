@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
-assertion_line: 317
 expression: snapshot
 ---
 Scenario: Inline and file-backed tool audio send the same tool-attributed transcript to Guardian.
@@ -21,8 +20,8 @@ Scenario: Inline and file-backed tool audio send the same tool-attributed transc
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=793eb6c3d05ed5d0):
+        - namespace/functions; hash=cc84125fbb69f91a
           - custom/exec
           - function/wait
 01:message/developer:

@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios_agent_eviction_tests.rs
-assertion_line: 548
 expression: "context_snapshot::format_request_history_snapshot(\"An encrypted message wakes an evicted V3 worker, which reports to the idle root and stops.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: An encrypted message wakes an evicted V3 worker, which reports to the idle root and stops.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=3bcab76ae05991e3):
-        - namespace/functions; hash=96c1495268f20a8f
+00:additional_tools/developer (2; hash=77a31c3086beafd2):
+        - namespace/functions; hash=4cba4445885b8524
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -59,8 +58,8 @@ Scenario: An encrypted message wakes an evicted V3 worker, which reports to the 
 
 ## Window 2 (after request 6: input diverged at item 03)
 -- request 7 (turn) --
-00:additional_tools/developer (2; hash=3bcab76ae05991e3):
-        - namespace/functions; hash=96c1495268f20a8f
+00:additional_tools/developer (2; hash=77a31c3086beafd2):
+        - namespace/functions; hash=4cba4445885b8524
           - custom/exec
           - function/wait
           - function/request_user_input

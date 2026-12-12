@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_guardian_hosted.rs
-assertion_line: 154
 expression: snapshot
 ---
 Scenario: The root sets a restriction. A hosted worker requests an inspection. Guardian reviews it with root evidence, then the worker receives the command output.
@@ -37,8 +36,8 @@ Scenario: The root sets a restriction. A hosted worker requests an inspection. G
 
 ## Window 3 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=46869c19a8837d36):
-        - namespace/functions; hash=fd08f9fb2620dfb0
+00:additional_tools/developer (1; hash=793eb6c3d05ed5d0):
+        - namespace/functions; hash=cc84125fbb69f91a
           - custom/exec
           - function/wait
 01:message/developer:

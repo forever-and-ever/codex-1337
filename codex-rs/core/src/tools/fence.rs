@@ -304,7 +304,7 @@ impl ToolExecutor<ToolInvocation> for FenceHandler {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: "fence".into(),
-            description: "A barrier between the tool calls of one response. Calls after a fence start only when every call before it has succeeded in the foreground; otherwise they are skipped. A call does not succeed if it fails, is rejected or cancelled, runs in the background, or yields. Calls between fences may run concurrently: pass data between stages in files. A fence does not wait for background work and covers neither calls from earlier responses nor provider-hosted tools. Takes `{}`.".into(),
+            description: "Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within a stage may run concurrently. Later stages run only if all earlier calls succeed in the foreground. Rejection, cancellation, yielding, background or unawaited work blocks them. In `exec`, caught errors and handled nonzero exits are data; use `fail(message)` to stop the pipeline. Pass values between `exec` cells with `store`/`load`, otherwise use files. Does not join background work or cover earlier responses or provider-hosted tools.".into(),
             strict: true,
             defer_loading: None,
             parameters: JsonSchema::object(BTreeMap::new(), Some(Vec::new()), Some(false.into())),
