@@ -95,6 +95,16 @@ impl TranscriptView {
                 self.move_copy_target(cells, code)
             }
             KeyCode::Esc => self.jump_to_latest(),
+            KeyCode::Char('a')
+                if key.kind == crossterm::event::KeyEventKind::Press
+                    && key.modifiers.is_empty() =>
+            {
+                return Some(
+                    self.annotatable_copy_reply()
+                        .and_then(|reply| response_copy_source(reply))
+                        .map_or(ViewAction::Changed, ViewAction::AnnotateReply),
+                );
+            }
             _ if key.code == KeyCode::Enter || crate::text_selection::is_copy_key(key) => {
                 return Some(ViewAction::CopyAndFollow(
                     self.selected_text(cells).unwrap_or_default(),
@@ -392,6 +402,18 @@ impl TranscriptView {
         };
         self.select_copy_range(cells, index, layout.content_start()..layout.text().len());
         true
+    }
+
+    pub(super) fn annotatable_copy_reply(&self) -> Option<&AgentMarkdownCell> {
+        self.copy_mode.as_ref()?;
+        let selection = self.selection.as_ref()?;
+        if selection.start.key != selection.end.key {
+            return None;
+        }
+        self.copy_target_cell()?
+            .as_any()
+            .downcast_ref::<AgentMarkdownCell>()
+            .filter(|reply| reply.interrupted_item.is_none())
     }
 }
 

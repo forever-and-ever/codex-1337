@@ -138,6 +138,10 @@ impl App {
         app_server: &mut AppServerSession,
         event: TuiEvent,
     ) -> Result<bool> {
+        if matches!(self.overlay, Some(Overlay::ReplyReview(_))) {
+            self.handle_reply_review(tui, app_server, event)?;
+            return Ok(true);
+        }
         if !matches!(self.overlay, Some(Overlay::Transcript(_))) {
             self.overlay_forward_event(tui, event)?;
             return Ok(true);

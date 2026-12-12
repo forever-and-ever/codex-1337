@@ -32,14 +32,25 @@ impl TranscriptView {
                     Err(message) => lines.push(Line::from(*message).dim()),
                 }
             }
-            lines.push(first_fitting_line(
+            let controls = if self.annotatable_copy_reply().is_some() {
+                [
+                    "↑/↓/j/k select · g/G ends · enter copy · r copy reference · a annotate · esc close",
+                    "↑/↓ select · enter copy · r copy reference · a annotate · esc",
+                    "enter copy · r copy reference · a annotate",
+                    "r copy reference · a annotate",
+                    "a annotate",
+                ]
+            } else {
                 [
                     "↑/↓/j/k select · g/G ends · enter copy · r copy reference · esc close",
                     "↑/↓ select · enter copy · r copy reference · esc",
                     "enter copy · r copy reference",
                     "r copy reference",
+                    "enter copy",
                 ]
-                .map(navigation_line),
+            };
+            lines.push(first_fitting_line(
+                controls.into_iter().map(navigation_line),
                 width,
             ));
             return Some(TranscriptFooter {
@@ -325,6 +336,7 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
             spans.push(" · ".dim());
         }
         let action = [
+            " annotate",
             " copy reference",
             " copy & follow",
             " copy & latest",

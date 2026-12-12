@@ -741,6 +741,7 @@ impl TranscriptView {
             | ViewAction::CopyAndFollow(text) => text.as_str(),
             ViewAction::Changed
             | ViewAction::ExitSelectMode
+            | ViewAction::AnnotateReply(_)
             | ViewAction::OpenLink(_)
             | ViewAction::OpenThreadLink(_)
             | ViewAction::CopyReference => return None,

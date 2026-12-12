@@ -379,7 +379,7 @@ impl App {
                 );
             }
             self.cancel_pending_key_chord();
-            self.overlay = None;
+            self.clear_overlay_for_replay();
             self.commit_animation = None;
             self.clear_recap_request(crate::app_event::RecapTrigger::Manual);
             if let Some(task) = self.agents_overview.refresh_task.take() {

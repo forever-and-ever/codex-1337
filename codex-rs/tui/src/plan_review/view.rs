@@ -1,3 +1,5 @@
+use crossterm::event::KeyModifiers;
+
 mod changes;
 mod chrome;
 mod interaction;
@@ -38,10 +40,9 @@ use paint::Geometry;
 use paint::PaintState;
 
 pub(crate) struct ReviewView {
-    key: ReviewKey,
+    purpose: Purpose,
     markdown: String,
     notes: Vec<ReviewNote>,
-    tx: AppEventSender,
     document: Document,
     geometry: Geometry,
     pointer_ready: bool,
@@ -51,6 +52,17 @@ pub(crate) struct ReviewView {
     comparison: Comparison,
 }
 
+enum Purpose {
+    Plan { key: ReviewKey, tx: AppEventSender },
+    Reply,
+}
+
+impl Purpose {
+    fn is_reply(&self) -> bool {
+        matches!(self, Self::Reply)
+    }
+}
+
 enum Phase {
     Ready(Focus),
     Saving {
@@ -58,6 +70,7 @@ enum Phase {
         after: Vec<ReviewNote>,
     },
     Sending,
+    ReplyDraft(String),
     Closed,
 }
 
@@ -65,6 +78,12 @@ enum Focus {
     Plan,
     Notes(NoteList),
     Editor(Box<Editor>),
+    Discard(Discard),
+}
+
+enum Discard {
+    Batch,
+    Edit(Box<Editor>),
 }
 
 enum Action {
@@ -81,7 +100,31 @@ enum Action {
     Delete(u64),
     Save,
     Send,
+    DraftReply,
+    CancelEdit,
+    ConfirmDiscard,
+    RejectDiscard,
     Close,
+}
+
+fn reply_draft(document: &Document, notes: &[ReviewNote]) -> String {
+    let mut notes: Vec<_> = notes.iter().collect();
+    notes.sort_unstable_by_key(|note| (note.range.start, note.range.end, note.id));
+    let mut draft = String::new();
+    for note in notes {
+        if !draft.is_empty() {
+            draft.push_str("\n\n");
+        }
+        let quote = document.quote(note.range.clone(), &note.quote);
+        for line in quote.split('\n') {
+            draft.push_str("> ");
+            draft.push_str(line);
+            draft.push('\n');
+        }
+        draft.push('\n');
+        draft.push_str(&note.text);
+    }
+    draft
 }
 
 impl ReviewView {
@@ -91,12 +134,19 @@ impl ReviewView {
         notes: Vec<ReviewNote>,
         tx: AppEventSender,
     ) -> Self {
+        Self::open(Purpose::Plan { key, tx }, markdown, notes)
+    }
+
+    pub(crate) fn for_reply(markdown: String) -> Self {
+        Self::open(Purpose::Reply, markdown, Vec::new())
+    }
+
+    fn open(purpose: Purpose, markdown: String, notes: Vec<ReviewNote>) -> Self {
         let document = Document::new(&markdown);
         Self {
-            key,
+            purpose,
             markdown,
             notes,
-            tx,
             document,
             geometry: Geometry::default(),
             pointer_ready: false,
@@ -107,8 +157,11 @@ impl ReviewView {
         }
     }
 
-    pub(crate) fn key(&self) -> &ReviewKey {
-        &self.key
+    pub(crate) fn key(&self) -> Option<&ReviewKey> {
+        match &self.purpose {
+            Purpose::Plan { key, .. } => Some(key),
+            Purpose::Reply => None,
+        }
     }
 
     pub(crate) fn markdown(&self) -> &str {
@@ -145,6 +198,19 @@ impl ReviewView {
         matches!(self.phase, Phase::Closed)
     }
 
+    pub(crate) fn finish_reply_draft(&mut self, append: impl FnOnce(&str) -> bool) {
+        let Phase::ReplyDraft(text) = &self.phase else {
+            return;
+        };
+        if append(text) {
+            self.phase = Phase::Closed;
+        } else {
+            self.phase = Phase::Ready(Focus::Plan);
+            self.notice =
+                Some("Could not add notes to the original conversation's draft".to_owned());
+        }
+    }
+
     pub(crate) fn saved(&mut self, result: Result<(), String>) {
         let Phase::Saving { focus, after } = &mut self.phase else {
             return;
@@ -157,7 +223,7 @@ impl ReviewView {
                         Target::New(_) => self.notes.last(),
                         Target::Existing(id) => self.notes.iter().find(|note| note.id == *id),
                     },
-                    Focus::Notes(_) | Focus::Plan => None,
+                    Focus::Notes(_) | Focus::Plan | Focus::Discard(_) => None,
                 };
                 if let Some(note) = edited {
                     self.browse.focus_note(note);
@@ -168,7 +234,7 @@ impl ReviewView {
                         .active_note
                         .filter(|id| self.notes.iter().any(|note| note.id == *id));
                 }
-                self.notice = Some("Draft saved".to_owned());
+                self.notice = (!self.purpose.is_reply()).then(|| "Draft saved".to_owned());
                 self.phase = Phase::Ready(Focus::Plan);
             }
             Err(reason) => {
@@ -213,6 +279,27 @@ impl ReviewView {
         let action = match (&mut *focus, event) {
             (_, TuiEvent::Mouse(_)) if !self.pointer_ready => Action::Stay,
             (_, TuiEvent::Key(key)) if key.kind == KeyEventKind::Release => Action::Stay,
+            (Focus::Plan | Focus::Notes(_), TuiEvent::Key(key))
+                if self.purpose.is_reply()
+                    && key.kind == KeyEventKind::Press
+                    && key.code == KeyCode::Enter
+                    && key.modifiers == KeyModifiers::CONTROL =>
+            {
+                Action::DraftReply
+            }
+            (Focus::Discard(_), TuiEvent::Key(key))
+                if changes::plain_press(key, KeyCode::Enter) =>
+            {
+                Action::ConfirmDiscard
+            }
+            (Focus::Discard(_), TuiEvent::Key(key)) if changes::plain_press(key, KeyCode::Esc) => {
+                Action::RejectDiscard
+            }
+            (Focus::Editor(_), TuiEvent::Key(key))
+                if self.purpose.is_reply() && changes::plain_press(key, KeyCode::Esc) =>
+            {
+                Action::CancelEdit
+            }
             (Focus::Plan, TuiEvent::Key(key)) => {
                 if matches!(self.comparison, Comparison::Available { .. })
                     && changes::plain_press(key, KeyCode::Char('d'))
@@ -279,6 +366,7 @@ impl ReviewView {
                 self.pointer_ready = false;
                 self.geometry = Geometry::default();
             }
+            Action::TogglePresentation if self.purpose.is_reply() => {}
             Action::TogglePresentation => {
                 self.browse.source_top = self
                     .document
@@ -286,7 +374,40 @@ impl ReviewView {
                 self.pointer_ready = false;
                 self.geometry = Geometry::default();
             }
+            Action::Close if self.purpose.is_reply() && !self.notes.is_empty() => {
+                self.phase = Phase::Ready(Focus::Discard(Discard::Batch));
+            }
             Action::Close => self.phase = Phase::Closed,
+            Action::CancelEdit => {
+                let Phase::Ready(Focus::Editor(editor)) =
+                    mem::replace(&mut self.phase, Phase::Ready(Focus::Plan))
+                else {
+                    unreachable!("cancel edit outside the note editor");
+                };
+                let original = editor.target().id().and_then(|id| {
+                    self.notes
+                        .iter()
+                        .find(|note| note.id == id)
+                        .map(|note| note.text.as_str())
+                });
+                if editor.text() != original.unwrap_or_default() {
+                    self.phase = Phase::Ready(Focus::Discard(Discard::Edit(editor)));
+                }
+            }
+            Action::ConfirmDiscard => {
+                self.phase = match self.phase {
+                    Phase::Ready(Focus::Discard(Discard::Batch)) => Phase::Closed,
+                    Phase::Ready(Focus::Discard(Discard::Edit(_))) => Phase::Ready(Focus::Plan),
+                    _ => unreachable!("confirm discard without a prompt"),
+                };
+            }
+            Action::RejectDiscard => {
+                if let Phase::Ready(Focus::Discard(Discard::Edit(editor))) =
+                    mem::replace(&mut self.phase, Phase::Ready(Focus::Plan))
+                {
+                    self.phase = Phase::Ready(Focus::Editor(editor));
+                }
+            }
             Action::Focus(focus) => self.phase = Phase::Ready(focus),
             Action::OpenAt(range) => {
                 let ids: Vec<_> = self
@@ -310,7 +431,14 @@ impl ReviewView {
                     .get(range.clone())
                     .is_none_or(|quote| quote.trim().is_empty())
                 {
-                    self.notice = Some("Select some plan text to add a note".to_owned());
+                    self.notice = Some(
+                        if self.purpose.is_reply() {
+                            "Select some reply text to add a note"
+                        } else {
+                            "Select some plan text to add a note"
+                        }
+                        .to_owned(),
+                    );
                 } else {
                     self.phase =
                         Phase::Ready(Focus::Editor(Box::new(Editor::new(Target::New(range), ""))));
@@ -337,16 +465,25 @@ impl ReviewView {
                 self.request_save(after);
             }
             Action::Save => self.save_editor(),
-            Action::Send if self.notes.is_empty() => {
-                self.notice = Some("Add a note before sending".to_owned());
-            }
             Action::Send => {
-                self.phase = Phase::Sending;
-                self.tx.send(AppEvent::PlanReview(Event::Send {
-                    key: self.key.clone(),
-                    markdown: self.markdown.clone(),
-                    notes: self.notes.clone(),
-                }));
+                if let Purpose::Plan { key, tx } = &self.purpose {
+                    if self.notes.is_empty() {
+                        self.notice = Some("Add a note before sending".to_owned());
+                    } else {
+                        self.phase = Phase::Sending;
+                        tx.send(AppEvent::PlanReview(Event::Send {
+                            key: key.clone(),
+                            markdown: self.markdown.clone(),
+                            notes: self.notes.clone(),
+                        }));
+                    }
+                }
+            }
+            Action::DraftReply if self.notes.is_empty() => {
+                self.notice = Some("Add a note first".to_owned());
+            }
+            Action::DraftReply => {
+                self.phase = Phase::ReplyDraft(reply_draft(&self.document, &self.notes));
             }
         }
     }
@@ -371,7 +508,7 @@ impl ReviewView {
                     .unwrap_or(0)
                     .checked_add(1)
                 else {
-                    self.notice = Some("No more notes can be added to this plan".to_owned());
+                    self.notice = Some("No more notes can be added".to_owned());
                     return;
                 };
                 let Some(quote) = self.markdown.get(range.clone()) else {
@@ -400,15 +537,18 @@ impl ReviewView {
         let Phase::Ready(focus) = &mut self.phase else {
             return;
         };
-        self.tx.send(AppEvent::PlanReview(Event::Save {
-            key: self.key.clone(),
-            before: self.notes.clone(),
-            after: after.clone(),
-        }));
-        self.phase = Phase::Saving {
-            focus: mem::replace(focus, Focus::Plan),
-            after,
-        };
+        let focus = mem::replace(focus, Focus::Plan);
+        if let Purpose::Plan { key, tx } = &self.purpose {
+            tx.send(AppEvent::PlanReview(Event::Save {
+                key: key.clone(),
+                before: self.notes.clone(),
+                after: after.clone(),
+            }));
+            self.phase = Phase::Saving { focus, after };
+        } else {
+            self.phase = Phase::Saving { focus, after };
+            self.saved(Ok(()));
+        }
     }
 
     fn paint(&mut self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
@@ -418,10 +558,11 @@ impl ReviewView {
             Phase::Ready(focus) => (Some(focus), self.notice.as_deref()),
             Phase::Saving { focus, .. } => (Some(focus), Some("Saving draft…")),
             Phase::Sending => (None, Some("Sending notes…")),
-            Phase::Closed => return None,
+            Phase::Closed | Phase::ReplyDraft(_) => return None,
         };
         let hints = if ready && let Some(focus) = focus.as_deref() {
             Some(match focus {
+                Focus::Plan if self.purpose.is_reply() => chrome::Hints::Reply,
                 Focus::Plan => self.comparison.shown().map_or(
                     chrome::Hints::Plan {
                         presentation: self.document.presentation,
@@ -431,6 +572,7 @@ impl ReviewView {
                 ),
                 Focus::Notes(_) => chrome::Hints::Notes,
                 Focus::Editor(_) => chrome::Hints::Editor,
+                Focus::Discard(discard) => chrome::Hints::Discard(discard),
             })
         } else {
             None
@@ -439,6 +581,7 @@ impl ReviewView {
             area,
             buf,
             self.notes.len(),
+            &self.purpose,
             notice.or_else(|| self.comparison.notice()),
             hints,
         );
@@ -451,7 +594,7 @@ impl ReviewView {
         let modal_note = match focus.as_deref() {
             Some(Focus::Notes(list)) => list.selected(),
             Some(Focus::Editor(editor)) => editor.target().id(),
-            Some(Focus::Plan) | None => None,
+            Some(Focus::Plan | Focus::Discard(_)) | None => None,
         };
         let active = if matches!(focus.as_deref(), Some(Focus::Plan) | None) {
             self.browse.active_note
@@ -499,7 +642,7 @@ impl ReviewView {
                 &self.notes,
             ),
             Some(Focus::Plan) => self.geometry.source_cursor(self.browse.caret),
-            None => None,
+            Some(Focus::Discard(_)) | None => None,
         };
         cursor.filter(|_| ready)
     }

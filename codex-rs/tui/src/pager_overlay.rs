@@ -50,6 +50,7 @@ pub(crate) enum Overlay {
     Static(StaticOverlay),
     Pins(StaticOverlay),
     PlanReview(crate::plan_review::ReviewOverlay),
+    ReplyReview(Box<crate::app::reply_review::ReplyReview>),
     Analytics(Box<crate::analytics::AnalyticsView>),
 }
 
@@ -148,7 +149,7 @@ impl Overlay {
             Overlay::Transcript(_) | Overlay::TranscriptPreview { .. } | Overlay::Analytics(_) => {
                 tui::MouseCapture::Enabled
             }
-            Overlay::PlanReview(_) => tui::MouseCapture::Enabled,
+            Overlay::PlanReview(_) | Overlay::ReplyReview(_) => tui::MouseCapture::Enabled,
             Overlay::Pins(_) => tui::MouseCapture::Enabled,
             Overlay::Static(_) => tui::MouseCapture::Disabled,
         };
@@ -175,6 +176,7 @@ impl Overlay {
                 result
             }
             Overlay::PlanReview(o) => o.handle_event(tui, event),
+            Overlay::ReplyReview(o) => o.view.handle_event(tui, event),
             Overlay::Pins(o) => match &event {
                 TuiEvent::Mouse(mouse)
                     if mouse.kind == crossterm::event::MouseEventKind::ScrollUp
@@ -207,6 +209,7 @@ impl Overlay {
                 o.is_done()
             }
             Overlay::PlanReview(o) => o.is_done(),
+            Overlay::ReplyReview(o) => o.view.is_done(),
             Overlay::Static(o) | Overlay::Pins(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
         }
