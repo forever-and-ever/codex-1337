@@ -144,6 +144,11 @@ pub struct CodexHarnessMetadata {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guardian_source_order_guidance: bool,
 
+    /// Index of a complete, host-framed sender snapshot in this reviewer message.
+    /// In-memory only. Replayed or shortened messages cannot establish delivery.
+    #[serde(skip)]
+    pub guardian_sender_slot: Option<std::num::NonZeroU32>,
+
     /// Section-scoped omission delivery proof; None means unknown, not complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guardian_retained_omissions: Option<GuardianRetainedOmissions>,
@@ -293,6 +298,7 @@ impl CodexHarnessMetadata {
     pub fn mark_retained_sources_incomplete(&mut self) {
         self.guardian_review_ids.clear();
         self.guardian_source_order_guidance = false;
+        self.guardian_sender_slot = None;
         self.guardian_retained_omissions = None;
         if let Some(source) = &mut self.retained_source {
             source.complete = false;

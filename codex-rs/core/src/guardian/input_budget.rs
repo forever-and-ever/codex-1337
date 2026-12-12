@@ -205,6 +205,7 @@ pub(crate) async fn finalize(
     // compaction retry; evidence removed by compaction must be delivered again.
     let context = PreparedReviewContext::prepare(context, pending.elastic.as_ref(), &history)
         .map_err(|error| CodexErr::InvalidRequest(error.to_string()))?;
+    let previous_sender = pending.context.delivered_sender(&history);
     let prompt = build_prompt(
         history
             .into_iter()
@@ -311,6 +312,8 @@ pub(crate) async fn finalize(
                 error => CodexErr::InvalidRequest(error.to_string()),
             }
         })?;
+    let mut retained = pending.context.retained_instructions();
+    context.reuse_sender(previous_sender, &mut retained);
     for (section, cost) in context.section_costs() {
         for (measurement, value) in cost.measurements() {
             session
@@ -448,7 +451,7 @@ pub(crate) async fn finalize(
         }
     }
     step.turn.extension_data.insert(RetainedReviewContext {
-        context: pending.context.retained_instructions(),
+        context: retained,
         elastic: pending.elastic.clone(),
         history_version,
     });

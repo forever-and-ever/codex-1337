@@ -554,6 +554,51 @@ fn both_reviewers_read_the_saved_sender_snapshot() {
             retained,
             messages: Vec::new(),
         };
+        if !text.is_empty() {
+            let original = transcript_context_with_budgeting(
+                &history,
+                &crate::ContextProfile::synchronous(),
+                crate::ContextBudgeting::Elastic,
+            );
+            let config = crate::ElasticBudgetConfig::synchronous().unwrap();
+            let mut selected = original
+                .clone()
+                .prepare_elastic_entries(&config)
+                .unwrap()
+                .prepare_delivery(&[])
+                .unwrap()
+                .enforce_budget(
+                    crate::RequestBudget {
+                        max_input_tokens: 100_000,
+                        existing_context_tokens: 0,
+                    },
+                    "Evidence omitted.".into(),
+                )
+                .unwrap();
+            let mut delivered = selected.clone().into_annotated_messages();
+            let mut retained = original.retained_instructions();
+            assert!(original.delivered_sender(&delivered).is_some());
+            selected.reuse_sender(original.delivered_sender(&delivered), &mut retained);
+            // After compaction a reference alone cannot justify another one.
+            let references = selected.into_annotated_messages();
+            assert!(original.delivered_sender(&references).is_none());
+            assert!(retained.delivered_sender(&delivered).is_some());
+            // A changed snapshot does not inherit the previous evidence.
+            let mut altered = delivered.clone();
+            for envelope in &mut altered {
+                if let codex_protocol::models::ResponseItem::Message { content, .. } =
+                    &mut envelope.item
+                {
+                    content.retain(|part| !matches!(part, ContentItem::InputText { text: body } if body == text));
+                }
+            }
+            assert!(original.delivered_sender(&altered).is_none());
+            // Identical prose without the host stamp is not delivery.
+            for message in &mut delivered {
+                message.metadata = None;
+            }
+            assert!(original.delivered_sender(&delivered).is_none());
+        }
         let expected = ContentItem::InputText {
             text: expected.to_owned(),
         };

@@ -698,6 +698,7 @@ impl ComposedContext {
         let mut inputs = Vec::new();
         let mut metadata = CodexHarnessMetadata::default();
         for section in self.sections {
+            section.note_sender(&mut metadata, inputs.len());
             section.extend_delivery_metadata(&mut metadata);
             let SectionDelivery::UserContent(content) = section.delivery else {
                 return Err(SectionError::UnsupportedDelivery {
@@ -724,8 +725,10 @@ impl ComposedContext {
         }
         Ok((
             inputs,
-            (!metadata.guardian_sources.is_empty() || metadata.guardian_source_order_guidance)
-                .then_some(metadata),
+            (!metadata.guardian_sources.is_empty()
+                || metadata.guardian_source_order_guidance
+                || metadata.guardian_sender_slot.is_some())
+            .then_some(metadata),
         ))
     }
 
@@ -743,6 +746,7 @@ impl ComposedContext {
         let mut user_content = Vec::new();
         let mut metadata = CodexHarnessMetadata::default();
         for section in self.sections {
+            section.note_sender(&mut metadata, user_content.len());
             section.extend_delivery_metadata(&mut metadata);
             match section.delivery {
                 SectionDelivery::UserContent(content) => {
@@ -809,8 +813,9 @@ fn delivered_message(
     ResponseItemEnvelope {
         item: user_message(content),
         metadata: (!metadata.guardian_sources.is_empty()
-            || metadata.guardian_source_order_guidance)
-            .then_some(metadata),
+            || metadata.guardian_source_order_guidance
+            || metadata.guardian_sender_slot.is_some())
+        .then_some(metadata),
     }
 }
 

@@ -206,6 +206,14 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Pressure: 0.162 #50435 persists additional tool definitions in rollout history and #49401 keeps live tool-call metadata across request windows, both in `protocol/src/models.rs`.
 - Evidence: ea7dfec93c, 60dd4c7118, ef357510f1, 846fd2257f.
 
+### guardian-sender-evidence
+
+- Telos: do not pay again for a sender snapshot already in the reviewer's prompt. Never infer a grant from the absence of evidence.
+- Holds: only synchronous elastic reviews can refer back. Match the complete, delivery-bound text and both host warnings at a host-stamped position in the actual normalized history. Never reuse a reference, a matching quotation or a summary. Preserve allocation, omission notices, both warnings and the exact action. Keep the original for mid-review compaction. The stamp never crosses a persistence boundary.
+- Owners: `codex-rs/guardian-context/src/sender_reuse.rs` and `codex-rs/core/src/guardian/input_budget.rs`.
+- Tripwire: `cross_host_sender_context` checks an unchanged request prefix with a fresh action; `both_reviewers_read_the_saved_sender_snapshot` checks missing proof, loss and restoration.
+- Pressure: reordering or splitting message parts, delivery annotations and reviewer recovery.
+
 ### prompt-cache-retention
 
 - Telos: estimate cache warmth from actual requests. Never spend tokens to preserve a cache.
@@ -1123,6 +1131,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/core/src/context/world_state/nested_tools.rs`: mcp-roster
 - `codex-rs/core/src/context_manager/instruction_projection.rs`: instruction-amendments
 - `codex-rs/core/src/exec_policy/script_exec.rs`: local-coprocessor
+- `codex-rs/core/src/guardian/input_budget.rs`, `codex-rs/guardian-context/src/{composition,lib,preparation/elastic}.rs`, `codex-rs/history/src/lib.rs`: guardian-sender-evidence
 - `codex-rs/core/src/guardian/reviewer_route.rs`: provider-parity
 - `codex-rs/core/src/session/account.rs`: pinned-accounts
 - `codex-rs/core/src/session/input_queue/interjection.rs`: turn-economy

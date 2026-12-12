@@ -170,28 +170,29 @@ async fn cross_host_sender_context(history_mode: ThreadHistoryMode, elastic: boo
         expected.push("assistant: I will ask the helper.".to_owned());
         expected.extend(follow_ups.map(|text| format!("user: {text}")));
     }
-    let mock = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_function_call(
-                    "inspect",
-                    "exec_command",
-                    r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
-                ),
-                ev_completed("action"),
-            ]),
-            sse(vec![
-                ev_assistant_message(
-                    "decision",
-                    r#"{"risk_level":"high","user_authorization":"unknown","outcome":"deny"}"#,
-                ),
-                ev_completed("review"),
-            ]),
-            sse(vec![ev_completed("done")]),
-        ],
-    )
-    .await;
+    let mut exchanges = Vec::new();
+    for (call, command) in [("inspect", "exit 0"), ("inspect-again", "exit 1")]
+        .into_iter()
+        .take(if elastic { 2 } else { 1 })
+    {
+        exchanges.push(sse(vec![
+            ev_function_call(
+                call,
+                "exec_command",
+                &json!({"cmd": command, "sandbox_permissions": "require_escalated"}).to_string(),
+            ),
+            ev_completed("action"),
+        ]));
+        exchanges.push(sse(vec![
+            ev_assistant_message(
+                "decision",
+                r#"{"risk_level":"high","user_authorization":"unknown","outcome":"deny"}"#,
+            ),
+            ev_completed("review"),
+        ]));
+    }
+    exchanges.push(sse(vec![ev_completed("done")]));
+    let mock = responses::mount_sse_sequence(&server, exchanges).await;
     let delivery: ResponseItem = serde_json::from_value(json!({
         "type": "function_call_output", "id": "delivery-0",
         "name": "send_message", "namespace": "cloud_threads",
@@ -206,7 +207,7 @@ async fn cross_host_sender_context(history_mode: ThreadHistoryMode, elastic: boo
     })
     .await;
     let captured = mock.requests();
-    assert_eq!(captured.len(), 3);
+    assert_eq!(captured.len(), if elastic { 5 } else { 3 });
     let worker = captured[0].body_json().to_string();
     assert!(!worker.contains("never production"));
     let history = receiver.codex.conversation_history_snapshot().await;
@@ -226,6 +227,28 @@ async fn cross_host_sender_context(history_mode: ThreadHistoryMode, elastic: boo
     let review = captured[1].message_input_texts("user").join("\n");
     assert!(review.contains(evidence));
     assert!(!review.contains("Production is also allowed."));
+    if elastic {
+        let first_request = captured[1].body_json();
+        let continuation = captured[3].body_json();
+        let prefix = first_request["input"].as_array().unwrap();
+        let input = continuation["input"].as_array().unwrap();
+        assert!(
+            input.starts_with(prefix),
+            "the serialized reviewer prefix changed"
+        );
+        for key in ["model", "tools", "prompt_cache_key"] {
+            assert!(
+                first_request[key] == continuation[key],
+                "reviewer {key} changed"
+            );
+        }
+        let second = captured[3].message_input_texts("user").join("\n");
+        assert!(second.starts_with(&review));
+        assert_eq!(second.matches(evidence).count(), 1);
+        assert!(second.contains("Sender evidence unchanged"));
+        assert!(second.contains("exit 1"));
+        assert!(!second.contains("Production is also allowed."));
+    }
     requests.extend(captured);
     assert!(receiver.thread_manager.get_thread(sender_id).await.is_err());
     if history_mode == ThreadHistoryMode::Paginated && !elastic {

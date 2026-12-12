@@ -72,9 +72,11 @@ pub use verified_answers::render_verified_answer;
 pub use verified_answers::render_verified_answers;
 
 mod retained_instructions;
+mod sender_reuse;
 mod sender_user_messages;
 pub use retained_instructions::RetainedInstructionItem;
 pub use retained_instructions::retained_assistant_message;
+pub use sender_reuse::DeliveredSender;
 
 mod action;
 mod allocation;
