@@ -187,6 +187,7 @@ UNIT_TEST_FIXTURES = (
         "codex-code-mode-host",
         ("codex-core", "codex-guardian-v2"),
     ),
+    ("codex-rmcp-client", "test_stdio_server", ("codex-app-server",)),
 )
 
 
