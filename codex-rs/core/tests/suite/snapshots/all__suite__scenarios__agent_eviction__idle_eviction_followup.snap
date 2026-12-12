@@ -6,8 +6,8 @@ Scenario: A parent with no configured environment delegates an API migration and
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=77a31c3086beafd2):
-        - namespace/functions; hash=4cba4445885b8524
+00:additional_tools/developer (2; hash=ef034139fba5f81b):
+        - namespace/functions; hash=e24dbebc464247e7
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -58,8 +58,8 @@ Scenario: A parent with no configured environment delegates an API migration and
 
 ## Window 2 (after request 6: input diverged at item 03)
 -- request 7 (turn) --
-00:additional_tools/developer (2; hash=77a31c3086beafd2):
-        - namespace/functions; hash=4cba4445885b8524
+00:additional_tools/developer (2; hash=ef034139fba5f81b):
+        - namespace/functions; hash=e24dbebc464247e7
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -96,8 +96,8 @@ Scenario: A parent with no configured environment delegates an API migration and
 08:function_call_output:Mira owns the API migration.
 09:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-10:additional_tools/developer (1; hash=ac212911b57d5146):
-        - namespace/functions; hash=a076b926abe7ab6c
+10:additional_tools/developer (1; hash=0169789824a0d0f1):
+        - namespace/functions; hash=9541bbea520f02d7
           - custom/exec
 11:message/developer:
     <nested_tools>
@@ -111,8 +111,8 @@ Scenario: A parent with no configured environment delegates an API migration and
     Mira owns the API migration.
 14:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-15:additional_tools/developer (1; hash=b9f4fc073b886e9f):
-        - namespace/functions; hash=87c3e0dde65e432b
+15:additional_tools/developer (1; hash=c6a0b2287810744a):
+        - namespace/functions; hash=7bd4f917c8be35d2
           - custom/exec
 16:message/developer:
     <nested_tools>
@@ -127,8 +127,8 @@ Scenario: A parent with no configured environment delegates an API migration and
 20:function_call_output:I will continue with Mira using the new API.
 21:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-22:additional_tools/developer (1; hash=ac212911b57d5146):
-        - namespace/functions; hash=a076b926abe7ab6c
+22:additional_tools/developer (1; hash=0169789824a0d0f1):
+        - namespace/functions; hash=9541bbea520f02d7
           - custom/exec
 23:message/developer:
     <nested_tools>

@@ -124,6 +124,15 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Pressure: changes to shell invocation, snapshot preparation, executor selection or turn permission grants must preserve script-versus-shell authority; Code Mode description overrides must not hide the filesystem helpers.
 - Evidence: 0dc126edd9, 0a51b60ef1.
 
+### code-mode-library
+
+- Telos: the model can reuse and compose local JavaScript without inventing a persistent harness tool schema.
+- Holds: the library stores at most 64 named function sources of at most 16 KiB each. A cell sees a snapshot plus its own edits. Completion publishes edits, even if JavaScript throws. Termination and an intervening library commit both prevent publication. No closures, global bindings for entries, registrations as tools, or automatic disclosures. A lookup instantiates the source in the current cell's global scope; dependencies resolve through explicit lookup, and tool calls use only current bindings and policy. The library belongs to the live Code Mode session, not model context: compaction or a model/provider change in the same session does not clear it. A fresh session, including a fork or reloading an unloaded thread, does not inherit it. Tool-call inputs and explicitly emitted outputs still follow ordinary history and provider rules.
+- Owners: `codex-rs/code-mode-runtime/src/storage.rs` and `runtime/library.rs`; the completion seam in `session_runtime/mod.rs`; static discovery in `codex-rs/code-mode-protocol/src/description.rs`.
+- Tripwire: `library_rebinds_source_to_each_cells_tools_without_capturing_locals` and `library_completion_rejects_stale_edits_without_publishing_them` in `codex-rs/code-mode-runtime/src/service_tests.rs`.
+- Pressure: reusing a V8 isolate or compiling in the caller's lexical scope silently turns source storage into closure storage; catalog refresh must not enroll library entries or replace the session.
+- Evidence: session function library implementation.
+
 ### agent-bash
 
 - Telos: agent command syntax does not depend on the human's choice of interactive shell.
@@ -815,7 +824,8 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/cli.rs`: explicit-command-verbs
 - `codex-rs/code-mode-protocol/src/grpc/codex.code_mode.v1.proto`: recoverable-output
 - `codex-rs/code-mode-protocol/src/response.rs`: recoverable-output
-- `codex-rs/code-mode-protocol/src/description.rs`: mcp-roster, standing-context-trims, local-coprocessor, response-order-fences
+- `codex-rs/code-mode-protocol/src/description.rs`: mcp-roster, standing-context-trims, local-coprocessor, response-order-fences, code-mode-library
+- `codex-rs/code-mode-runtime/src/runtime/globals.rs`: code-mode-library
 - `codex-rs/codex-mcp/src/binding.rs`: standing-context-trims
 - `codex-rs/codex-mcp/src/client_tool_catalog.rs`: catalog-at-model-boundaries
 - `codex-rs/codex-mcp/src/connection_manager.rs`: standing-context-trims

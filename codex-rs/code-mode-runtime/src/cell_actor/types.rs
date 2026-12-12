@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -16,6 +15,7 @@ use crate::session_runtime::CellEvent;
 use crate::session_runtime::Observation;
 use crate::session_runtime::ToolKind;
 use crate::session_runtime::ToolName;
+use crate::storage::StorageWrites;
 
 pub(crate) type CellEventFuture =
     Pin<Box<dyn Future<Output = Result<CellEvent, CellError>> + Send + 'static>>;
@@ -55,8 +55,8 @@ pub(crate) trait CellHost: Send + Sync + 'static {
 
     fn commit_completion(
         &self,
-        stored_value_writes: HashMap<String, Arc<JsonValue>>,
-        event: impl FnOnce() -> CellEvent + Send,
+        writes: StorageWrites,
+        event: impl FnOnce(Option<&'static str>) -> CellEvent + Send,
         cell_state: Arc<CellState>,
     ) -> impl Future<Output = CompletionCommit> + Send;
 

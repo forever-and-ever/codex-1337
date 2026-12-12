@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
 use codex_code_mode_protocol::CodeModeToolResult;
 use pretty_assertions::assert_eq;
-use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -17,6 +15,7 @@ use crate::runtime::RuntimeCommand;
 use crate::session_runtime::CellEvent;
 use crate::session_runtime::ToolKind;
 use crate::session_runtime::ToolName;
+use crate::storage::StorageWrites;
 
 struct PanickingCallbackHost;
 
@@ -40,8 +39,8 @@ impl CellHost for PanickingCallbackHost {
 
     async fn commit_completion(
         &self,
-        _stored_value_writes: HashMap<String, Arc<JsonValue>>,
-        _event: impl FnOnce() -> CellEvent + Send,
+        _writes: StorageWrites,
+        _event: impl FnOnce(Option<&'static str>) -> CellEvent + Send,
         _cell_state: Arc<CellState>,
     ) -> CompletionCommit {
         panic!("unexpected completion commit");

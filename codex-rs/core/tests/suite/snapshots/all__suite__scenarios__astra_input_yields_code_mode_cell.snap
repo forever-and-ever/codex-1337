@@ -6,8 +6,8 @@ Scenario: Astra continues after new user input yields a running code cell, then 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=5af04b98afcb376c):
-        - namespace/functions; hash=6ae583f4f22f2a5c
+00:additional_tools/developer (2; hash=b411678b7e5fa089):
+        - namespace/functions; hash=f9be06152e5edbdb
           - custom/exec
           - function/wait
           - custom/python

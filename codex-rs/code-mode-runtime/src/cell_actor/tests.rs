@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -9,7 +8,6 @@ use codex_code_mode_protocol::CodeModeOutputTruncation;
 use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_IMAGE_BYTES;
 use pretty_assertions::assert_eq;
-use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -49,15 +47,15 @@ impl CellHost for TestHost {
 
     async fn commit_completion(
         &self,
-        _stored_value_writes: HashMap<String, Arc<JsonValue>>,
-        event: impl FnOnce() -> CellEvent + Send,
+        _writes: StorageWrites,
+        event: impl FnOnce(Option<&'static str>) -> CellEvent + Send,
         cell_state: Arc<CellState>,
     ) -> CompletionCommit {
         self.commit_started.cancel();
         if let Some(resume) = &self.resume_commit {
             resume.cancelled().await;
         }
-        cell_state.commit_completion(event, || {})
+        cell_state.commit_completion(|| event(None), || {})
     }
 
     async fn closed(&self) {}
@@ -84,11 +82,11 @@ impl CellHost for RecordingHost {
 
     async fn commit_completion(
         &self,
-        _stored_value_writes: HashMap<String, Arc<JsonValue>>,
-        event: impl FnOnce() -> CellEvent + Send,
+        _writes: StorageWrites,
+        event: impl FnOnce(Option<&'static str>) -> CellEvent + Send,
         cell_state: Arc<CellState>,
     ) -> CompletionCommit {
-        cell_state.commit_completion(event, || {})
+        cell_state.commit_completion(|| event(None), || {})
     }
 
     async fn closed(&self) {}
@@ -132,7 +130,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
     let (initial_event_tx, initial_event_rx) = oneshot::channel();
     let (runtime_event_tx, runtime_event_rx) = mpsc::unbounded_channel();
     let (runtime_tx, _runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-        HashMap::new(),
+        CellStorage::default(),
         CellRequest {
             tool_call_id: "call-1".to_string(),
             enabled_tools: Default::default(),
@@ -303,7 +301,7 @@ async fn termination_during_completion_commit_preserves_output_and_discards_losi
                 .expect("output");
             event_tx
                 .blocking_send(RuntimeEvent::Result {
-                    stored_value_writes: HashMap::new(),
+                    writes: StorageWrites::default(),
                     error_text: Some("uncommitted error".repeat(128 * 1024)),
                 })
                 .expect("completion");
@@ -416,7 +414,7 @@ async fn queued_termination_preempts_unobserved_runtime_completion() {
     harness
         .event_tx
         .blocking_send(RuntimeEvent::Result {
-            stored_value_writes: HashMap::new(),
+            writes: StorageWrites::default(),
             error_text: None,
         })
         .unwrap();

@@ -11,7 +11,6 @@ use std::sync::atomic::Ordering;
 use codex_code_mode_protocol::CodeModeToolResult;
 pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
 use opentelemetry::context::FutureExt;
-use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -36,6 +35,8 @@ use crate::cell_actor::CellHost;
 use crate::cell_actor::CellState;
 use crate::cell_actor::CellToolCall;
 use crate::cell_actor::CompletionCommit;
+use crate::storage::SessionStorage;
+use crate::storage::StorageWrites;
 
 type RuntimeEventFuture = Pin<Box<dyn Future<Output = Result<CellEvent, Error>> + Send + 'static>>;
 
@@ -45,9 +46,7 @@ pub(crate) struct SessionRuntime {
 }
 
 struct Inner {
-    // Cells snapshot the keys while sharing immutable payloads, so later commits cannot
-    // change an existing cell's view and unused values do not need to be copied.
-    stored_values: Mutex<HashMap<String, Arc<JsonValue>>>,
+    storage: Mutex<SessionStorage>,
     cells: Mutex<HashMap<CellId, CellHandle>>,
     cell_tasks: TaskTracker,
     shutdown_token: CancellationToken,
@@ -66,7 +65,7 @@ impl SessionRuntime {
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                stored_values: Mutex::new(HashMap::new()),
+                storage: Mutex::default(),
                 cells: Mutex::new(HashMap::new()),
                 cell_tasks: TaskTracker::new(),
                 shutdown_token: CancellationToken::new(),
@@ -169,7 +168,7 @@ impl SessionRuntime {
         initial_observation: Observation,
         delegate: Arc<D>,
     ) -> Result<RuntimeEventFuture, Error> {
-        let stored_values = self.inner.stored_values.lock().await.clone();
+        let storage = self.inner.storage.lock().await.snapshot();
         let host = Arc::new(RuntimeCellHost {
             terminal_reported: AtomicBool::new(false),
             delegate,
@@ -187,7 +186,7 @@ impl SessionRuntime {
         let cell_state = Arc::new(CellState::new(self.inner.shutdown_token.child_token()));
         let (handle, initial_event, task) = CellActor::prepare(
             request,
-            stored_values,
+            storage,
             host,
             initial_observation,
             cell_state,
@@ -289,23 +288,23 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
 
     async fn commit_completion(
         &self,
-        stored_value_writes: HashMap<String, Arc<JsonValue>>,
-        event: impl FnOnce() -> CellEvent + Send,
+        writes: StorageWrites,
+        event: impl FnOnce(Option<&'static str>) -> CellEvent + Send,
         cell_state: Arc<CellState>,
     ) -> CompletionCommit {
         let cancellation_token = cell_state.cancellation_token();
-        let mut stored_values = tokio::select! {
+        let mut storage = tokio::select! {
             biased;
             _ = cancellation_token.cancelled() => {
                 return CompletionCommit::Rejected;
             }
-            stored_values = self.inner.stored_values.lock() => stored_values,
+            storage = self.inner.storage.lock() => storage,
         };
         // TELOS(code-mode-cell-outcomes): report the outcome only after terminal publication wins.
         let mut outcome = None;
         let committed = cell_state.commit_completion(
             || {
-                let event = event();
+                let event = event(storage.commit(writes));
                 outcome = Some(match &event {
                     CellEvent::Completed {
                         error_text: None, ..
@@ -323,10 +322,7 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
                 });
                 event
             },
-            || {
-                stored_values.extend(stored_value_writes);
-                drop(stored_values);
-            },
+            || {},
         );
         if committed == CompletionCommit::Committed {
             let Some(outcome) = outcome else {

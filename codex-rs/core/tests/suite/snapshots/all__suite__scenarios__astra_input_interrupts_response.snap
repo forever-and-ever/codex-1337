@@ -6,8 +6,8 @@ Scenario: Astra receives new user input after its unfinished response is interru
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=a946c303ec01ca10):
-        - namespace/functions; hash=2bca247e284ebeb2
+00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
+        - namespace/functions; hash=cc67829e14e4e6e3
           - custom/exec
           - function/wait
           - custom/python

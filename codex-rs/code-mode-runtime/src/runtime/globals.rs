@@ -77,6 +77,9 @@ pub(super) fn install_globals(
     set_global(scope, global, "exit", exit.into())?;
     set_global(scope, global, "fail", fail.into())?;
 
+    // TELOS(code-mode-library): install only lookup and editing helpers, never entries.
+    super::library::install_globals(scope, global)?;
+
     let helpers = concat!(include_str!("settled.js"), "\n", include_str!("content.js"));
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;
     for (index, preload) in tool_preloads.iter().enumerate() {
@@ -203,7 +206,7 @@ fn build_all_tools_value<'s>(
     Ok(v8::Array::new_with_elements(scope, &items).into())
 }
 
-fn helper_function<'s, F>(
+pub(super) fn helper_function<'s, F>(
     scope: &mut v8::PinScope<'s, '_>,
     name: &str,
     callback: F,
@@ -235,7 +238,7 @@ pub(super) fn tool_function<'s>(
         .ok_or_else(|| "failed to create tool function".to_string())
 }
 
-fn set_global<'s>(
+pub(super) fn set_global<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     global: v8::Local<'s, v8::Object>,
     name: &str,

@@ -87,6 +87,7 @@ fn exec_override_preserves_runtime_sections() {
                 description.contains("sample.echo"),
                 dialect == ToolDialect::Responses
             );
+            assert!(description.contains(super::LIBRARY_GUIDANCE));
             assert!(description.contains(TOOL_DISCOVERY_GUIDANCE));
             assert!(description.contains("Caller-provided MCP guidance."));
         }

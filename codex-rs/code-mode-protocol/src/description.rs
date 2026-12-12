@@ -40,6 +40,7 @@ Only emitted output reaches you. A call's output budget defaults to {{ max_outpu
 {{ media_helpers }}
 - `store(key, value)`, `load(key)`: keep serializable values under a string key across cells; a missing key loads `undefined`.
 - `setTimeout(callback, delayMs?)`, `clearTimeout(id?)`: timers. A timer alone does not keep the isolate alive: await a promise to wait."#;
+const LIBRARY_GUIDANCE: &str = "Session library: `define(\"name\", fn)` saves function source, not closures. `use(\"name\")(...args)` runs it with current tools; use the same lookup for dependencies. `library()` lists `{name, bytes}`; `source(name)` inspects; `replace(name, fn)` and `drop(name)` edit. Library changes become visible to other cells at completion; order dependent cells with a fence.";
 const EXECUTION_ORDER_GUIDANCE: &str = "`exec` and `wait` impose no order on a response's other calls: put `fence({})` between dependent stages. For a fence, a cell succeeds unless it throws, calls `fail(message)`, yields, or leaves work unawaited or in the background; tool errors it catches and nonzero exits it handles are data.";
 const WAIT_DESCRIPTION_TEMPLATE: &str = "The output is only what the cell emitted since its last yield. `wait` also returns, leaving the cell running, when new user or agent input arrives or after {{ max_yield_time_ms }} ms.";
 pub const CODE_MODE_PRAGMA_PREFIX: &str = "// @exec:";
@@ -343,6 +344,7 @@ pub fn build_exec_tool_description_and_definitions_for(
     {
         sections.push("- `fs.readFile(path, options?)`: a `Uint8Array`, or a UTF-8 string with `\"utf8\"` or `{encoding: \"utf8\"}`.\n- `fs.writeFile(path, data, options?)`: write a string as UTF-8, or a `Uint8Array`. Both take `{environment_id: \"...\"}`, default to the primary executor, resolve relative paths against its cwd, fail above 1 MiB, and run under your normal permissions without escalation.".into());
     }
+    sections.push(LIBRARY_GUIDANCE.to_string());
     sections.push(EXECUTION_ORDER_GUIDANCE.to_string());
     sections.push(EXECUTION_OUTPUT_GUIDANCE.to_string());
     let default_guidance = match deferred_tool_discovery {

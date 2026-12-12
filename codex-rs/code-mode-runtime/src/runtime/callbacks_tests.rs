@@ -124,8 +124,7 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
             event_tx: event_tx.into(),
             pending_tool_calls: HashMap::new(),
             pending_timeouts: HashMap::new(),
-            stored_values: HashMap::new(),
-            stored_value_writes: HashMap::new(),
+            storage: Default::default(),
             enabled_tools,
             next_tool_call_id: 1,
             next_timeout_id: 1,
@@ -183,14 +182,15 @@ const earlyTimer = setTimeout(() => text("early timer"), 60000);
             "{label}: emitted an effect after exit"
         );
 
-        let state = tc.get_slot::<RuntimeState>().expect("runtime state");
+        let state = tc.get_slot_mut::<RuntimeState>().expect("runtime state");
         assert_eq!(
-            state.stored_value_writes,
+            state.storage.take_writes().values,
             HashMap::from([("phase".to_string(), Arc::new(json!("before")))]),
             "{label}: stored writes"
         );
         assert_eq!(
-            state.stored_values, state.stored_value_writes,
+            state.storage.load("phase").map(Arc::as_ref),
+            Some(&json!("before")),
             "{label}: cell storage"
         );
         assert!(

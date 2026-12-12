@@ -294,10 +294,7 @@ pub(super) fn store_callback(
         && state.exit_requested.is_none()
     {
         let serialized = Arc::new(serialized);
-        state
-            .stored_values
-            .insert(key.clone(), Arc::clone(&serialized));
-        state.stored_value_writes.insert(key, serialized);
+        state.storage.store(key, serialized);
     }
 }
 
@@ -315,7 +312,7 @@ pub(super) fn load_callback(
     };
     let value = scope
         .get_slot::<RuntimeState>()
-        .and_then(|state| state.stored_values.get(&key))
+        .and_then(|state| state.storage.load(&key))
         .cloned();
     let Some(value) = value else {
         retval.set(v8::undefined(scope).into());
