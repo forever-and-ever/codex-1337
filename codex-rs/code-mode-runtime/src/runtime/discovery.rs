@@ -87,6 +87,50 @@ pub(super) fn describe_tool_callback(
     retval.set(description.into());
 }
 
+/// Dotted names are lookup aids, never callable bindings. Point a failed
+/// property read at the exact member without exposing the cell's source.
+pub(super) fn explain_dotted_call(
+    error: &mut String,
+    source: &str,
+    tools: &[Arc<EnabledToolMetadata>],
+) {
+    let mut stack = error.lines();
+    let Some(field) = stack
+        .next()
+        .and_then(|line| {
+            line.strip_prefix("TypeError: Cannot read properties of undefined (reading '")
+        })
+        .and_then(|line| line.strip_suffix("')"))
+    else {
+        return;
+    };
+    let Some(line) = stack
+        .next()
+        .and_then(|frame| frame.split_once("exec_main.mjs:"))
+        .and_then(|(_, position)| position.split_once(':'))
+        .and_then(|(line, _)| line.parse::<usize>().ok())
+        .and_then(|n| source.lines().nth(n.checked_sub(1)?))
+    else {
+        return;
+    };
+    let mut calls = line.match_indices("tools.").filter_map(|(offset, _)| {
+        let tail = line.get(offset..)?.strip_prefix("tools.")?;
+        let end =
+            tail.find(|c: char| !matches!(c, '$' | '_' | '.') && !c.is_ascii_alphanumeric())?;
+        let path = tail.get(..end)?;
+        (path.split('.').nth(1) == Some(field) && tail.get(end..)?.trim_start().starts_with('('))
+            .then_some(path)
+    });
+    if let Some(path) = calls.next()
+        && calls.next().is_none()
+        && let Ok(tool) = resolve_tool(path, tools)
+    {
+        error.push_str("\nCall tools.");
+        error.push_str(&tool.global_name);
+        error.push_str(" instead.");
+    }
+}
+
 fn resolve_tool<'a>(
     name: &str,
     tools: &'a [Arc<EnabledToolMetadata>],
@@ -96,12 +140,20 @@ fn resolve_tool<'a>(
     }
     let alias = name.strip_prefix("tools.").unwrap_or(name);
     let rewritten = alias.replace('.', "__");
+    let suffix = (alias.contains('.') && !alias.split('.').any(str::is_empty))
+        .then(|| alias.replace("__", "_").replace('.', "_"));
     let matches = tools
         .iter()
         .filter(|tool| {
             tool.global_name == alias
                 || tool.global_name == rewritten
                 || tool.tool_name.to_string() == alias
+                || suffix.as_ref().is_some_and(|suffix| {
+                    tool.global_name
+                        .replace("__", "_")
+                        .strip_suffix(suffix.as_str())
+                        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('_'))
+                })
         })
         .collect::<Vec<_>>();
     match matches.as_slice() {

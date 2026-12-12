@@ -91,7 +91,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                     DEFAULT_MULTI_AGENT_V2_DIRECT_USAGE_HINT_TEXT
                 };
                 let direct_wait = if *agent_tools_in_code_mode && *wait_agent_enabled {
-                    " Call `wait_agent` directly, never inside `exec`."
+                    " Call `wait_agent` directly, never inside `exec`. To wait after a send or spawn, put `fence({})` between `exec` and `wait_agent` in the same response."
                 } else {
                     ""
                 };

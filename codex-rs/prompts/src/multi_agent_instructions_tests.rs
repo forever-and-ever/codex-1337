@@ -14,7 +14,7 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
     for agent_tools_in_code_mode in [false, true] {
         let exposure = if agent_tools_in_code_mode {
             format!(
-                "{DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT} Call `wait_agent` directly, never inside `exec`."
+                "{DEFAULT_MULTI_AGENT_V2_CODE_MODE_USAGE_HINT_TEXT} Call `wait_agent` directly, never inside `exec`. To wait after a send or spawn, put `fence({{}})` between `exec` and `wait_agent` in the same response."
             )
         } else {
             DEFAULT_MULTI_AGENT_V2_DIRECT_USAGE_HINT_TEXT.to_string()

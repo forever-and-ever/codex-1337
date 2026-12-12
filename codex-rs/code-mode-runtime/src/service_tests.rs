@@ -1616,6 +1616,25 @@ async fn global_scope_contains_only_allowed_items() {
     let output_description = first_metadata.describe_output();
     let schemas: JsonValue = serde_json::from_str(&first_metadata.describe_schema()).unwrap();
 
+    let miss = execute(
+        &service,
+        ExecuteRequest {
+            enabled_tools: vec![enabled_tools[0].clone()],
+            source: "await tools.mcp__sample.echo_00({})".to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        error_text: Some(error),
+        ..
+    } = miss
+    else {
+        panic!("dotted access must not invoke a tool: {miss:?}");
+    };
+    assert!(error.contains("tools.mcp__sample__echo_00"), "{error}");
+
     let response = service
         .execute(
             ExecuteRequest {
@@ -1714,6 +1733,9 @@ text([() => describe_tool("missing"), () => search_tools("", {limit: 0}),
       () => describe_tool(page.matches[0].name, {output: true})].map(run => {
     try {run(); return false;} catch {return true;}
 }));
+equal(describe_tool("sample.echo_00"), describe_tool(page.matches[0].name));
+equal(describe_tool("tools.echo.00"), describe_tool(page.matches[0].name));
+equal(typeof tools.sample, "undefined");
 text([
     describe_tool("other_echo") === describe_tool("tools.other_echo"),
     typeof tools["other.echo"],
@@ -2740,7 +2762,7 @@ image({
             cell_id: cell_id("1"),
             content_items: Vec::new(),
             result_buffered_for: Duration::ZERO,
-            error_text: Some("image detail must be one of: auto, low, high, original".to_string()),
+            error_text: Some("image detail must be one of: auto, high, original".to_string()),
         }
     );
 }

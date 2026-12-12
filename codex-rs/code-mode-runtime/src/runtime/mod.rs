@@ -234,14 +234,14 @@ fn run_runtime(
     let pending_promise = match module_loader::evaluate_main_module(scope, &config.source) {
         Ok(pending_promise) => pending_promise,
         Err(error_text) => {
-            send_scope_result(scope, &event_tx, Some(error_text));
+            send_scope_result(scope, &event_tx, &config.source, Some(error_text));
             return;
         }
     };
 
     match module_loader::completion_state(scope, pending_promise.as_ref()) {
         CompletionState::Completed { error_text } => {
-            send_scope_result(scope, &event_tx, error_text);
+            send_scope_result(scope, &event_tx, &config.source, error_text);
             return;
         }
         CompletionState::Pending => {}
@@ -257,7 +257,7 @@ fn run_runtime(
                 if let Err(error_text) =
                     module_loader::resolve_tool_response(scope, &id, Ok(result))
                 {
-                    send_scope_result(scope, &event_tx, Some(error_text));
+                    send_scope_result(scope, &event_tx, &config.source, Some(error_text));
                     return;
                 }
             }
@@ -265,13 +265,13 @@ fn run_runtime(
                 if let Err(runtime_error) =
                     module_loader::resolve_tool_response(scope, &id, Err(error_text))
                 {
-                    send_scope_result(scope, &event_tx, Some(runtime_error));
+                    send_scope_result(scope, &event_tx, &config.source, Some(runtime_error));
                     return;
                 }
             }
             RuntimeCommand::TimeoutFired { id } => {
                 if let Err(runtime_error) = timers::invoke_timeout_callback(scope, id) {
-                    send_scope_result(scope, &event_tx, Some(runtime_error));
+                    send_scope_result(scope, &event_tx, &config.source, Some(runtime_error));
                     return;
                 }
             }
@@ -281,7 +281,7 @@ fn run_runtime(
         scope.perform_microtask_checkpoint();
         match module_loader::completion_state(scope, pending_promise.as_ref()) {
             CompletionState::Completed { error_text } => {
-                send_scope_result(scope, &event_tx, error_text);
+                send_scope_result(scope, &event_tx, &config.source, error_text);
                 return;
             }
             CompletionState::Pending => {}
@@ -325,11 +325,15 @@ fn next_runtime_command(
 fn send_scope_result(
     scope: &mut v8::PinScope<'_, '_>,
     event_tx: &RuntimeEventSender,
-    error_text: Option<String>,
+    source: &str,
+    mut error_text: Option<String>,
 ) {
     // Error rendering can itself run JS getters, including exit(). Capture
     // the result only after every call into the exiting isolate has returned.
     let state = scope.get_slot::<RuntimeState>();
+    if let (Some(state), Some(error)) = (state, &mut error_text) {
+        discovery::explain_dotted_call(error, source, &state.enabled_tools);
+    }
     let stored_value_writes = state
         .map(|state| state.stored_value_writes.clone())
         .unwrap_or_default();

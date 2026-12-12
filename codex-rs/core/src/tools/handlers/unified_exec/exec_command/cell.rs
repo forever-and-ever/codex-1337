@@ -22,7 +22,7 @@ use crate::unified_exec::MIN_YIELD_TIME_MS;
 
 const UPSTREAM_DESCRIPTION: &str =
     "Runs a command, returning output or a session ID for ongoing interaction.";
-const DESCRIPTION: &str = "Runs a command until it exits and returns its output. Set `background` for servers or to keep working while it runs; the call then returns a session ID for `write_stdin`.";
+const DESCRIPTION: &str = "Runs a command until it exits and returns its output. Set `background` only for servers or to do other work in the same response. It returns a session ID for `write_stdin`. If you would wait next, stay in the foreground.";
 const BACKGROUND_DESCRIPTION: &str =
     "True starts the command and returns its session ID at once instead of waiting for it to exit.";
 const DROPPED: [&str; 3] = ["yield_time_ms", "justification", "prefix_rule"];

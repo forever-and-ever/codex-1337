@@ -121,7 +121,7 @@ pub(super) fn normalize_output_image(
         let detail = if let Some(mut detail) = explicit_detail {
             detail.make_ascii_lowercase();
             serde_json::from_value::<ImageDetail>(JsonValue::String(detail))
-                .map_err(|_| "image detail must be one of: auto, low, high, original".to_string())?
+                .map_err(|_| "image detail must be one of: auto, high, original".to_string())?
         } else {
             mcp_detail.unwrap_or(DEFAULT_IMAGE_DETAIL)
         };
