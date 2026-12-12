@@ -554,7 +554,6 @@ async fn start_or_steer(
         responsesapi_client_metadata,
         ..
     } = request;
-    let human = crate::client::prompt_cache::is_human_message(&input, &start);
     let direct = super::rewind_prompt::is_direct_user_input(&input, start.turn_trigger.as_deref());
     let has_explicit_input = match &input {
         SubmittedTurnInput::UserInput { content, .. } => !content.is_empty(),
@@ -598,7 +597,6 @@ async fn start_or_steer(
     {
         Ok((turn_id, root_turn_id)) => {
             settings.apply_steered(session, submission_id).await?;
-            session.observe_human_turn(human);
             Ok(TurnInputSubmission::Steered {
                 turn_id,
                 root_turn_id,
@@ -633,7 +631,6 @@ async fn start_or_steer(
             else {
                 unreachable!("explicit user input can enter Plan mode");
             };
-            session.observe_human_turn(human);
             turn_context
                 .turn_metadata_state
                 .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
@@ -700,8 +697,6 @@ async fn start_if_idle(
         responsesapi_client_metadata,
         ..
     } = request;
-    let human = kind == TurnStartKind::User
-        && crate::client::prompt_cache::is_human_message(&input, &start);
     let direct = kind == TurnStartKind::User
         && super::rewind_prompt::is_direct_user_input(&input, start.turn_trigger.as_deref());
     if session.input_queue.has_trigger_turn_mailbox_items().await {
@@ -835,7 +830,6 @@ async fn start_if_idle(
         input_metadata.queued_input_id = Some(queued_input.id.clone());
         turn_context.extension_data.insert(queued_input);
     }
-    session.observe_human_turn(human);
     turn_context
         .turn_metadata_state
         .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);

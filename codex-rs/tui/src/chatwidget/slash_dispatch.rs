@@ -458,7 +458,6 @@ impl ChatWidget {
                 );
                 self.app_event_tx.compact();
             }
-            SlashCommand::Warm => self.toggle_warming(),
             SlashCommand::Slow => self.openrouter_slow(""),
             SlashCommand::Alarms => self.open_alarms(),
             SlashCommand::Recap => {
@@ -1396,7 +1395,6 @@ impl ChatWidget {
             | SlashCommand::Rename
             | SlashCommand::Voice
             | SlashCommand::Recap
-            | SlashCommand::Warm
             | SlashCommand::Slow
             | SlashCommand::TestApproval => QueueDrain::Continue,
             SlashCommand::Cd => match self.thread_id {

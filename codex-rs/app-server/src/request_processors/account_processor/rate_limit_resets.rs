@@ -10,9 +10,11 @@ const CONFIRMATION_RETENTION: Duration = Duration::from_secs(30 * 60);
 const CONFIRMATION_CAPACITY: usize = 256;
 const RECONFIRM: &str = "Reset confirmation is no longer valid. A previous attempt's outcome may be unknown; read usage and reconfirm before starting another attempt.";
 
-struct ResetCreditAuthority {
+pub(super) struct ResetCreditAuthority {
+    pub(super) credits: RateLimitResetCreditsSummary,
+    pub(super) weekly: Option<codex_app_server_protocol::WeeklyReset>,
     config: Arc<Config>,
-    auth_manager: Arc<AuthManager>,
+    pub(super) auth_manager: Arc<AuthManager>,
     owner_generation: u64,
     scope: ResetCreditScope,
     issued_at: Instant,
@@ -113,6 +115,8 @@ impl AccountRequestProcessor {
         params: &GetAccountRateLimitsParams,
         auth_manager: Arc<AuthManager>,
         owner_generation: u64,
+        credits: &RateLimitResetCreditsSummary,
+        weekly: Option<&codex_app_server_protocol::WeeklyReset>,
     ) -> Option<ResetCreditConfirmation> {
         if auth_manager
             .auth_change_state_receiver()
@@ -130,6 +134,8 @@ impl AccountRequestProcessor {
                 .lock()
                 .await
                 .insert(ResetCreditAuthority {
+                    weekly: weekly.cloned(),
+                    credits: credits.clone(),
                     config,
                     auth_manager,
                     owner_generation,
@@ -185,7 +191,31 @@ impl AccountRequestProcessor {
             return Err(invalid_request("creditId must not be empty"));
         }
 
-        let client = self.rate_limit_reset_backend_client(&params).await?;
+        let scope = reset_credit_scope(params.thread_id.as_deref(), params.new_thread.as_ref())?;
+        let confirmation = params.confirmation.as_ref().ok_or_else(|| {
+            invalid_request("Reset confirmation required; read account/rateLimits/read and reconfirm before spending a reset credit.")
+        })?;
+        if confirmation.scope != scope {
+            return Err(invalid_request(RECONFIRM));
+        }
+        let (client, authority) = self.rate_limit_reset_backend_client(confirmation).await?;
+        self.check_manual_reset(&authority).await?;
+        let outcome = Self::spend_reset(
+            &client,
+            &params.idempotency_key,
+            params.credit_id.as_deref(),
+        )
+        .await?;
+        Ok(Some(
+            ConsumeAccountRateLimitResetCreditResponse { outcome }.into(),
+        ))
+    }
+
+    pub(super) async fn spend_reset(
+        client: &BackendClient,
+        key: &str,
+        credit: Option<&str>,
+    ) -> Result<ConsumeAccountRateLimitResetCreditOutcome, JSONRPCErrorError> {
         let request_timeout = RATE_LIMIT_RESET_REQUEST_TIMEOUT;
         #[cfg(debug_assertions)]
         let request_timeout = std::env::var(RATE_LIMIT_RESET_REQUEST_TIMEOUT_ENV_VAR)
@@ -194,17 +224,13 @@ impl AccountRequestProcessor {
             .map(Duration::from_millis)
             .unwrap_or(request_timeout);
         let response = tokio::time::timeout(request_timeout, async {
-            match params.credit_id.as_deref() {
+            match credit {
                 Some(credit_id) => {
                     client
-                        .consume_rate_limit_reset_credit_by_id(&params.idempotency_key, credit_id)
+                        .consume_rate_limit_reset_credit_by_id(key, credit_id)
                         .await
                 }
-                None => {
-                    client
-                        .consume_rate_limit_reset_credit(&params.idempotency_key)
-                        .await
-                }
+                None => client.consume_rate_limit_reset_credit(key).await,
             }
         })
         .await
@@ -224,22 +250,13 @@ impl AccountRequestProcessor {
                 ConsumeAccountRateLimitResetCreditOutcome::AlreadyRedeemed
             }
         };
-        Ok(Some(
-            ConsumeAccountRateLimitResetCreditResponse { outcome }.into(),
-        ))
+        Ok(outcome)
     }
 
-    async fn rate_limit_reset_backend_client(
+    pub(super) async fn rate_limit_reset_backend_client(
         &self,
-        params: &ConsumeAccountRateLimitResetCreditParams,
-    ) -> Result<BackendClient, JSONRPCErrorError> {
-        let scope = reset_credit_scope(params.thread_id.as_deref(), params.new_thread.as_ref())?;
-        let confirmation = params.confirmation.as_ref().ok_or_else(|| {
-            invalid_request("Reset confirmation required; read account/rateLimits/read and reconfirm before spending a reset credit.")
-        })?;
-        if confirmation.scope != scope {
-            return Err(invalid_request(RECONFIRM));
-        }
+        confirmation: &ResetCreditConfirmation,
+    ) -> Result<(BackendClient, Arc<ResetCreditAuthority>), JSONRPCErrorError> {
         let authority = self
             .reset_credit_confirmations
             .lock()
@@ -275,8 +292,10 @@ impl AccountRequestProcessor {
             return Err(invalid_request(RECONFIRM));
         }
         // The factory revokes captured credentials if their owner changes after validation.
-        self.backend_client_for_config(&authority.config, &credentials, &auth, http_client_factory)
-            .await
+        let client = self
+            .backend_client_for_config(&authority.config, &credentials, &auth, http_client_factory)
+            .await?;
+        Ok((client, authority))
     }
 }
 

@@ -171,7 +171,6 @@ impl ModelClientSession {
         metadata: &CodexResponsesMetadata,
         trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
-        let warm_account = self.client.provider_account_id();
         let mut captured = self.client.capture_anthropic_auth().await?;
         let operation = match metadata.request_kind {
             Some(CodexResponsesRequestKind::Compaction(compaction))
@@ -229,19 +228,9 @@ impl ModelClientSession {
                 )
                 .map_err(std::io::Error::from)?,
             );
-            let dispatch = matches!(metadata.request_kind, Some(CodexResponsesRequestKind::Turn))
-                .then(|| {
-                    self.client
-                        .prompt_cache_dispatch(model, effort.as_ref(), || {
-                            self.client.warming_request(
-                                &request,
-                                transport.clone(),
-                                provider.clone(),
-                                warm_account.clone(),
-                            )
-                        })
-                })
-                .flatten();
+            let dispatch = self
+                .client
+                .prompt_cache_dispatch(model, effort.as_ref(), metadata);
             let client = AnthropicClient::new(transport, provider.clone(), auth)
                 .with_telemetry(Some(http_telemetry), Some(sse_telemetry));
             let attempt = trace.start_attempt();

@@ -49,6 +49,7 @@ pub(super) async fn read(
         rate_limits_by_limit_id: Some(HashMap::from([(limit_id, snapshot)])),
         ordinary_usage_allowed: None,
         rate_limit_reset_credits: None,
+        weekly_reset: None,
         reset_credit_confirmation: None,
         account_id: None,
         rate_limit_upsell: None,

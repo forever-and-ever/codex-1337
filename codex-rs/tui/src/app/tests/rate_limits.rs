@@ -45,6 +45,7 @@ pub(super) fn account_rate_limits_response(
     snapshot: RateLimitSnapshot,
 ) -> GetAccountRateLimitsResponse {
     GetAccountRateLimitsResponse {
+        weekly_reset: None,
         reset_credit_confirmation: Some(ResetCreditConfirmation {
             token: "test-payer-binding".into(),
             scope: ResetCreditScope::Global,

@@ -5,8 +5,4 @@
 /**
  * A request that was expected to read the cache rewrote its prefix instead.
  */
-export type ThreadPromptCacheMissedNotification = { threadId: string, rewrittenTokens: number,
-/**
- * The miss came from a warming replay, which therefore stopped.
- */
-whileWarming: boolean, };
+export type ThreadPromptCacheMissedNotification = { threadId: string, rewrittenTokens: number, };

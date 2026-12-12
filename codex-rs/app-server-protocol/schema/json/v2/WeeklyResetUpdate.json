@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "WeeklyReset": {
+      "properties": {
+        "accountId": {
+          "description": "Saved login selector, not the workspace ID in the usage payload.",
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/WeeklyResetState"
+        }
+      },
+      "required": [
+        "accountId",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WeeklyResetState": {
+      "oneOf": [
+        {
+          "enum": [
+            "off",
+            "armed",
+            "redeemed",
+            "unavailable",
+            "nothingToReset"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A submitted attempt with no confirmed result must never be repeated.",
+          "enum": [
+            "unconfirmed"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "reset": {
+      "$ref": "#/definitions/WeeklyReset"
+    }
+  },
+  "required": [
+    "reset"
+  ],
+  "title": "WeeklyResetUpdate",
+  "type": "object"
+}

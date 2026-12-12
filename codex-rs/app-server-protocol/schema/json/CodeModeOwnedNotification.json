@@ -4911,71 +4911,6 @@
         }
       ]
     },
-    "PromptCacheWarming": {
-      "description": "Whether the server is keeping a thread's prompt cache warm.",
-      "oneOf": [
-        {
-          "properties": {
-            "type": {
-              "enum": [
-                "off"
-              ],
-              "title": "OffPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "OffPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Enabled, waiting for a request that can be replayed; lapses at `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "armed"
-              ],
-              "title": "ArmedPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "ArmedPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Replaying the last request to keep its cache warm until `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "holding"
-              ],
-              "title": "HoldingPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "HoldingPromptCacheWarming",
-          "type": "object"
-        }
-      ]
-    },
     "PromptWellbeingResult": {
       "description": "Wellbeing results for a single scored input item.",
       "properties": {
@@ -7131,26 +7066,6 @@
           "properties": {
             "method": {
               "enum": [
-                "thread/warming/stopped"
-              ],
-              "title": "Thread/warming/stoppedNotificationMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadWarmingStoppedNotification"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "title": "Thread/warming/stoppedNotification",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "thread/queue/changed"
               ],
               "title": "Thread/queue/changedNotificationMethod",
@@ -7932,6 +7847,26 @@
             "params"
           ],
           "title": "Account/gatewayOAuth/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "account/weeklyReset/updated"
+              ],
+              "title": "Account/weeklyReset/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WeeklyResetUpdate"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Account/weeklyReset/updatedNotification",
           "type": "object"
         },
         {
@@ -12326,16 +12261,11 @@
         },
         "threadId": {
           "type": "string"
-        },
-        "whileWarming": {
-          "description": "The miss came from a warming replay, which therefore stopped.",
-          "type": "boolean"
         }
       },
       "required": [
         "rewrittenTokens",
-        "threadId",
-        "whileWarming"
+        "threadId"
       ],
       "type": "object"
     },
@@ -12346,15 +12276,11 @@
         },
         "threadId": {
           "type": "string"
-        },
-        "warming": {
-          "$ref": "#/definitions/PromptCacheWarming"
         }
       },
       "required": [
         "estimate",
-        "threadId",
-        "warming"
+        "threadId"
       ],
       "type": "object"
     },
@@ -13425,22 +13351,6 @@
         }
       ]
     },
-    "ThreadWarmingStoppedNotification": {
-      "description": "Warming stopped before its hold ended.",
-      "properties": {
-        "reason": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "reason",
-        "threadId"
-      ],
-      "type": "object"
-    },
     "ThreadWorkStatusUpdatedNotification": {
       "description": "Live presentation metadata, excluded from thread history and resume snapshots.",
       "properties": {
@@ -14217,6 +14127,60 @@
           "type": "object"
         }
       ]
+    },
+    "WeeklyReset": {
+      "properties": {
+        "accountId": {
+          "description": "Saved login selector, not the workspace ID in the usage payload.",
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/WeeklyResetState"
+        }
+      },
+      "required": [
+        "accountId",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WeeklyResetState": {
+      "oneOf": [
+        {
+          "enum": [
+            "off",
+            "armed",
+            "redeemed",
+            "unavailable",
+            "nothingToReset"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A submitted attempt with no confirmed result must never be repeated.",
+          "enum": [
+            "unconfirmed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "WeeklyResetUpdate": {
+      "properties": {
+        "reset": {
+          "$ref": "#/definitions/WeeklyReset"
+        }
+      },
+      "required": [
+        "reset"
+      ],
+      "type": "object"
     },
     "WindowsSandboxSetupCompletedNotification": {
       "properties": {

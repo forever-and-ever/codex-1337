@@ -10,6 +10,7 @@ use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatusFieldId {
+    RedeemReset,
     Named(&'static str),
     Primary(String, Option<i64>),
     Secondary(String, Option<i64>),

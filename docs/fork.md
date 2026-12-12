@@ -36,7 +36,7 @@ qualified forms.
 - alarm: a thread-owned clock or exec-session watch that sounds once and queues
   a model-visible result. An alarm sounding is its delivered result. Heartbeats
   are upstream user-authored scheduled tasks (`UserInputOrigin::Heartbeat`),
-  not alarms or prompt-cache warming. `clock.sleep` blocks its current tool call;
+  not alarms. `clock.sleep` blocks its current tool call;
   an alarm leaves the agent free to work. XSync desktop attention
   (`desktop_attention.rs`) watches desktop activity, not thread alarm conditions.
 - nested tool, roster: a nested tool is one that a Code Mode cell calls as
@@ -272,6 +272,19 @@ Use the browser's `?` for scope, archive, sort, transcript and navigation
 shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
+
+## Usage resets
+
+Open `/status` → Overview → Redeem reset or `/usage` → Redeem reset. Select
+a credit to use it immediately or choose **Auto-redeem once** on a saved
+ChatGPT account. The managed server checks the account about once a minute
+while armed, even with no client attached. Only 100% weekly Codex usage
+triggers a reset. Exhausting the five-hour window alone does not. The credit
+determines which limits are restored.
+
+The composer tray shows **↻ weekly reset** in chats on that account. Reopen
+Redeem reset to cancel. The selection survives server restarts. The server
+disarms before submitting the request and never retries an uncertain result.
 
 ## Model slots
 

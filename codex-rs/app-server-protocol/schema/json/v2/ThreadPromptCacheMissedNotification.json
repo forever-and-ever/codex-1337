@@ -8,16 +8,11 @@
     },
     "threadId": {
       "type": "string"
-    },
-    "whileWarming": {
-      "description": "The miss came from a warming replay, which therefore stopped.",
-      "type": "boolean"
     }
   },
   "required": [
     "rewrittenTokens",
-    "threadId",
-    "whileWarming"
+    "threadId"
   ],
   "title": "ThreadPromptCacheMissedNotification",
   "type": "object"

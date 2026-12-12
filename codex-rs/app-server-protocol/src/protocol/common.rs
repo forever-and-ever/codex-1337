@@ -684,11 +684,6 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadAlarmDisarmResponse,
     },
-    ThreadSetWarming => "thread/warming/set" {
-        params: v2::ThreadSetWarmingParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadSetWarmingResponse,
-    },
     ThreadSetName => "thread/name/set" {
         params: v2::ThreadSetNameParams,
         serialization: thread_id(params.thread_id),
@@ -1640,6 +1635,11 @@ client_request_definitions! {
         response: v2::GetAccountRateLimitsResponse,
     },
 
+    SetWeeklyReset => "account/weeklyReset/set" {
+        params: v2::SetWeeklyResetParams,
+        serialization: global("account-auth"),
+        response: v2::WeeklyResetUpdate,
+    },
     ConsumeAccountRateLimitResetCredit => "account/rateLimitResetCredit/consume" {
         params: v2::ConsumeAccountRateLimitResetCreditParams,
         serialization: global("account-auth"),
@@ -2280,7 +2280,6 @@ server_notification_definitions! {
     ThreadAlarmsUpdated => "thread/alarms/updated" (v2::ThreadAlarmsUpdatedNotification),
     ThreadPromptCacheUpdated => "thread/promptCache/updated" (v2::ThreadPromptCacheUpdatedNotification),
     ThreadPromptCacheMissed => "thread/promptCache/missed" (v2::ThreadPromptCacheMissedNotification),
-    ThreadWarmingStopped => "thread/warming/stopped" (v2::ThreadWarmingStoppedNotification),
     #[experimental("thread/queue/changed")]
     ThreadQueueChanged => "thread/queue/changed" (v2::ThreadQueueChangedNotification),
     #[experimental("project/changed")]
@@ -2339,6 +2338,7 @@ server_notification_definitions! {
     McpServerEventStream => "mcpServer/event/stream/notification" (v2::McpServerEventStreamNotification),
     AccountUpdated => "account/updated" (v2::AccountUpdatedNotification),
     GatewayOAuthChanged => "account/gatewayOAuth/changed" (v2::GatewayOAuthChangedNotification),
+    WeeklyResetUpdated => "account/weeklyReset/updated" (v2::WeeklyResetUpdate),
     AccountRateLimitsUpdated => "account/rateLimits/updated" (v2::AccountRateLimitsUpdatedNotification),
     AppListUpdated => "app/list/updated" (v2::AppListUpdatedNotification),
     RemoteControlStatusChanged => "remoteControl/status/changed" (v2::RemoteControlStatusChangedNotification),

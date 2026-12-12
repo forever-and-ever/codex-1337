@@ -331,8 +331,11 @@ impl ChatWidget {
             }
             options.separate_status_line = options.command_popup_placement
                 != crate::bottom_pane::CommandPopupPlacement::AboveComposer;
-            options.prompt_cache = self.prompt_cache;
-            options.alarms = &self.alarms.armed;
+            options.tray = crate::bottom_pane::ComposerTray {
+                cache: self.prompt_cache,
+                weekly_reset: self.weekly_reset_armed(),
+                alarms: &self.alarms.armed,
+            };
             let bottom_pane = self.bottom_pane.as_renderable_with_extension(
                 options,
                 Some(RenderableItem::Owned(Box::new(

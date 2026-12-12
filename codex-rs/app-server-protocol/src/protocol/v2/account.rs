@@ -439,6 +439,9 @@ pub struct GetAccountRateLimitsResponse {
     pub rate_limit_upsell: Option<serde_json::Value>,
     /// Confirmation required to spend this read's payer's reset credits.
     pub reset_credit_confirmation: Option<ResetCreditConfirmation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub weekly_reset: Option<super::WeeklyReset>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

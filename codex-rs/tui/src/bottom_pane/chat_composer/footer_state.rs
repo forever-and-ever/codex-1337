@@ -91,8 +91,7 @@ pub(crate) struct ComposerRenderOptions<'a> {
     pub(crate) stream_interrupt_key: Option<ShortcutHint>,
     pub(crate) working_tip: Option<&'a crate::turn_tip::TurnTip>,
     pub(crate) warning_count: usize,
-    pub(crate) prompt_cache: super::PromptCacheGlyphs,
-    pub(crate) alarms: &'a [codex_app_server_protocol::AlarmSummary],
+    pub(crate) tray: super::ComposerTray<'a>,
     pub(crate) hint_placement: ComposerHintPlacement,
     /// Fullscreen scales the footer cap with the composer budget. Inline scrollback allows two rows.
     pub(crate) separate_status_line: bool,

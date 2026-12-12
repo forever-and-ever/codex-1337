@@ -29,9 +29,6 @@ mod context_inventory;
 #[path = "jira.rs"]
 mod jira;
 
-#[path = "thread_warming.rs"]
-mod thread_warming;
-
 #[path = "thread_start.rs"]
 mod thread_start;
 

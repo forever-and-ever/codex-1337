@@ -687,6 +687,9 @@ async fn rate_limit_reset_confirmation_can_use_reset() {
     assert!(chat.bottom_pane.no_modal_or_popup_active());
 }
 
+#[path = "weekly_reset.rs"]
+mod weekly_reset;
+
 #[tokio::test]
 async fn rate_limit_reset_retry_reuses_idempotency_key() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;

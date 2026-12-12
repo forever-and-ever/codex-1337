@@ -4,8 +4,6 @@ mod compaction;
 mod context_inventory;
 #[path = "codex_thread_pins.rs"]
 mod pins;
-#[path = "codex_thread_prompt_cache.rs"]
-mod prompt_cache;
 #[path = "codex_thread_queued_input.rs"]
 mod queued_input;
 

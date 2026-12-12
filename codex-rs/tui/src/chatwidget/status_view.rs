@@ -21,6 +21,7 @@ use crate::keymap::KeymapContextSet;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crate::render::renderable::Renderable;
+use crate::status::StatusFieldId;
 use crate::status::StatusReport;
 use crate::status::StatusTab;
 use crate::style::accent_color;
@@ -111,7 +112,7 @@ impl StatusView {
         });
     }
 
-    fn hints(&self, width: u16, selected: bool) -> HyperlinkLine {
+    fn hints(&self, width: u16, selected: Option<&StatusFieldId>) -> HyperlinkLine {
         let key = |action| {
             self.keys
                 .primary_hint(action)
@@ -132,7 +133,12 @@ impl StatusView {
             }
         }
         let select = move_keys.join("/");
-        let copy = key(ListAction::Accept).filter(|_| selected);
+        let accept = key(ListAction::Accept).filter(|_| selected.is_some());
+        let action = if selected == Some(&StatusFieldId::RedeemReset) {
+            "open"
+        } else {
+            "copy"
+        };
         let copy_all = self.copy_all_key().map(|binding| binding.display_label());
         let close = key(ListAction::Cancel);
         let render = |compact, separator: &'static str, usage_label: &'static str| {
@@ -163,8 +169,8 @@ impl StatusView {
             if !select.is_empty() {
                 hint(&select, if compact { "" } else { "select" }, None);
             }
-            if let Some(key) = &copy {
-                hint(key, if usage_label.is_empty() { "" } else { "copy" }, None);
+            if let Some(key) = &accept {
+                hint(key, if usage_label.is_empty() { "" } else { action }, None);
             }
             if let Some(key) = &copy_all {
                 hint(key, if compact { "all" } else { "copy all" }, None);
@@ -272,7 +278,12 @@ impl BottomPaneView for StatusView {
                     && let Some(index) = self.viewport.get_mut().reconcile(tab)
                 {
                     let field = &tab.fields[index].1;
-                    self.copy(field.label.clone(), field.value.clone());
+                    if field.id == StatusFieldId::RedeemReset {
+                        self.done = true;
+                        self.tx.send(AppEvent::OpenRateLimitResetCredits);
+                    } else {
+                        self.copy(field.label.clone(), field.value.clone());
+                    }
                 }
             }
             Some(action) => {
@@ -351,7 +362,8 @@ impl Renderable for StatusView {
         let height = inner.height - header_height - u16::from(show_footer);
         let mut viewport = self.viewport.borrow_mut();
         viewport.height = usize::from(height);
-        let selected = viewport.reconcile(tab).map(|index| &tab.fields[index].0);
+        let selection = viewport.reconcile(tab).map(|index| &tab.fields[index]);
+        let selected = selection.map(|(range, _)| range);
         let offset = viewport.offset;
         for (y, line) in (body_y..body_y + height).zip(tab.lines.iter().skip(offset)) {
             let row = Rect::new(inner.x, y, inner.width, 1);
@@ -386,7 +398,7 @@ impl Renderable for StatusView {
         }
         if show_footer {
             let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-            let hints = self.hints(inner.width, selected.is_some());
+            let hints = self.hints(inner.width, selection.map(|(_, field)| &field.id));
             Widget::render(&hints.line, footer, buf);
             mark_buffer_hyperlinks(buf, footer, &[hints], /*scroll_rows*/ 0);
         }

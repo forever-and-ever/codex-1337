@@ -3206,30 +3206,6 @@
             },
             "method": {
               "enum": [
-                "thread/warming/set"
-              ],
-              "title": "Thread/warming/setRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadSetWarmingParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Thread/warming/setRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
                 "thread/name/set"
               ],
               "title": "Thread/name/setRequestMethod",
@@ -5738,6 +5714,30 @@
             "method"
           ],
           "title": "Account/rateLimits/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
+                "account/weeklyReset/set"
+              ],
+              "title": "Account/weeklyReset/setRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SetWeeklyResetParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Account/weeklyReset/setRequest",
           "type": "object"
         },
         {
@@ -11622,6 +11622,16 @@
             }
           ],
           "description": "Confirmation required to spend this read's payer's reset credits."
+        },
+        "weeklyReset": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WeeklyReset"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -18511,71 +18521,6 @@
         }
       ]
     },
-    "PromptCacheWarming": {
-      "description": "Whether the server is keeping a thread's prompt cache warm.",
-      "oneOf": [
-        {
-          "properties": {
-            "type": {
-              "enum": [
-                "off"
-              ],
-              "title": "OffPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "OffPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Enabled, waiting for a request that can be replayed; lapses at `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "armed"
-              ],
-              "title": "ArmedPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "ArmedPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Replaying the last request to keep its cache warm until `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "holding"
-              ],
-              "title": "HoldingPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "HoldingPromptCacheWarming",
-          "type": "object"
-        }
-      ]
-    },
     "PromptWellbeingResult": {
       "description": "Wellbeing results for a single scored input item.",
       "properties": {
@@ -22042,26 +21987,6 @@
           "properties": {
             "method": {
               "enum": [
-                "thread/warming/stopped"
-              ],
-              "title": "Thread/warming/stoppedNotificationMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadWarmingStoppedNotification"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "title": "Thread/warming/stoppedNotification",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "thread/queue/changed"
               ],
               "title": "Thread/queue/changedNotificationMethod",
@@ -22801,6 +22726,26 @@
             "params"
           ],
           "title": "Account/gatewayOAuth/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "account/weeklyReset/updated"
+              ],
+              "title": "Account/weeklyReset/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WeeklyResetUpdate"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Account/weeklyReset/updatedNotification",
           "type": "object"
         },
         {
@@ -23612,6 +23557,66 @@
           "type": "object"
         }
       ]
+    },
+    "SetWeeklyResetParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "oneOf": [
+        {
+          "properties": {
+            "action": {
+              "enum": [
+                "arm"
+              ],
+              "type": "string"
+            },
+            "confirmation": {
+              "$ref": "#/definitions/ResetCreditConfirmation"
+            },
+            "credit_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action",
+            "confirmation",
+            "revision"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "account_id": {
+              "type": "string"
+            },
+            "action": {
+              "enum": [
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "account_id",
+            "action",
+            "revision"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "SetWeeklyResetParams"
     },
     "Settings": {
       "description": "Settings for a collaboration mode.",
@@ -29711,16 +29716,11 @@
         },
         "threadId": {
           "type": "string"
-        },
-        "whileWarming": {
-          "description": "The miss came from a warming replay, which therefore stopped.",
-          "type": "boolean"
         }
       },
       "required": [
         "rewrittenTokens",
-        "threadId",
-        "whileWarming"
+        "threadId"
       ],
       "title": "ThreadPromptCacheMissedNotification",
       "type": "object"
@@ -29733,15 +29733,11 @@
         },
         "threadId": {
           "type": "string"
-        },
-        "warming": {
-          "$ref": "#/definitions/PromptCacheWarming"
         }
       },
       "required": [
         "estimate",
-        "threadId",
-        "warming"
+        "threadId"
       ],
       "title": "ThreadPromptCacheUpdatedNotification",
       "type": "object"
@@ -31340,40 +31336,6 @@
       "title": "ThreadSetNameResponse",
       "type": "object"
     },
-    "ThreadSetWarmingParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "enabled",
-        "threadId"
-      ],
-      "title": "ThreadSetWarmingParams",
-      "type": "object"
-    },
-    "ThreadSetWarmingResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "estimate": {
-          "$ref": "#/definitions/PromptCacheEstimate"
-        },
-        "warming": {
-          "$ref": "#/definitions/PromptCacheWarming"
-        }
-      },
-      "required": [
-        "estimate",
-        "warming"
-      ],
-      "title": "ThreadSetWarmingResponse",
-      "type": "object"
-    },
     "ThreadSettings": {
       "properties": {
         "activePermissionProfile": {
@@ -32639,24 +32601,6 @@
       "required": [
         "estimatedUsageCreditsMicros"
       ],
-      "type": "object"
-    },
-    "ThreadWarmingStoppedNotification": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "Warming stopped before its hold ended.",
-      "properties": {
-        "reason": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "reason",
-        "threadId"
-      ],
-      "title": "ThreadWarmingStoppedNotification",
       "type": "object"
     },
     "ThreadWorkStatusUpdatedNotification": {
@@ -34009,6 +33953,62 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "WeeklyReset": {
+      "properties": {
+        "accountId": {
+          "description": "Saved login selector, not the workspace ID in the usage payload.",
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/WeeklyResetState"
+        }
+      },
+      "required": [
+        "accountId",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WeeklyResetState": {
+      "oneOf": [
+        {
+          "enum": [
+            "off",
+            "armed",
+            "redeemed",
+            "unavailable",
+            "nothingToReset"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A submitted attempt with no confirmed result must never be repeated.",
+          "enum": [
+            "unconfirmed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "WeeklyResetUpdate": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "reset": {
+          "$ref": "#/definitions/WeeklyReset"
+        }
+      },
+      "required": [
+        "reset"
+      ],
+      "title": "WeeklyResetUpdate",
       "type": "object"
     },
     "WindowsSandboxImplementation": {

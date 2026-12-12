@@ -111,6 +111,7 @@ async fn background_routing_skips_config_until_chatgpt_sign_in(
         config,
         manager,
         model_catalog,
+        None,
     );
     let initial_loads = loads.load(Ordering::SeqCst);
     for _ in 0..3 {

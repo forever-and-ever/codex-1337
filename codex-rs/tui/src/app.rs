@@ -235,6 +235,7 @@ mod jira_view;
 pub(crate) mod local_shell;
 mod plan_review;
 pub(crate) mod plan_review_selection;
+mod weekly_reset;
 pub(crate) use farm::FarmFailure;
 mod file_change_approvals;
 mod history_pagination;
@@ -336,7 +337,6 @@ mod user_verification_errors;
 mod user_verification_requests;
 mod view_routing;
 mod voice_owner;
-mod warming;
 #[cfg(test)]
 #[path = "app/warnings_tests.rs"]
 mod warnings_tests;

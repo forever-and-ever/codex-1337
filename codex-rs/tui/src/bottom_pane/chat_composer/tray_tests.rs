@@ -1,19 +1,20 @@
 use super::super::*;
 use chrono::Local;
 use chrono::TimeZone;
-use codex_app_server_protocol::PromptCacheEstimate;
-use codex_app_server_protocol::PromptCacheWarming;
 use tokio::sync::mpsc::unbounded_channel;
 
 fn rows(
     composer: &ChatComposer,
     width: u16,
-    prompt_cache: PromptCacheGlyphs,
+    weekly_reset: bool,
     alarms: &[codex_app_server_protocol::AlarmSummary],
 ) -> String {
     let options = composer.resolve_render_options(ComposerRenderOptions {
-        prompt_cache,
-        alarms,
+        tray: ComposerTray {
+            weekly_reset,
+            alarms,
+            ..Default::default()
+        },
         ..Default::default()
     });
     let area = Rect::new(
@@ -36,9 +37,8 @@ fn rows(
         .join("\n")
 }
 
-// The radiator and its deadline precede the snowflake in the bottom padding row.
 #[test]
-fn warming_and_cold_glyphs_share_the_bottom_padding_row() {
+fn tray_keeps_indicators_clear_of_the_draft() {
     let (tx, _rx) = unbounded_channel();
     let mut composer = ChatComposer::new(
         /*has_input_focus*/ true,
@@ -55,10 +55,6 @@ fn warming_and_cold_glyphs_share_the_bottom_padding_row() {
         )
         .unwrap()
         .timestamp();
-    let glyphs = PromptCacheGlyphs {
-        estimate: PromptCacheEstimate::Cold,
-        warming: PromptCacheWarming::Holding { ends_at },
-    };
     let alarms = [
         codex_app_server_protocol::AlarmSummary {
             id: "wake".into(),
@@ -80,13 +76,8 @@ fn warming_and_cold_glyphs_share_the_bottom_padding_row() {
     ];
     insta::assert_snapshot!(format!(
         "{}\n---\n{}\n---\n{}",
-        rows(&composer, /*width*/ 48, glyphs, &[]),
-        rows(&composer, /*width*/ 68, glyphs, &alarms),
-        rows(
-            &composer,
-            /*width*/ 48,
-            PromptCacheGlyphs::default(),
-            &alarms[1..]
-        )
+        rows(&composer, /*width*/ 48, true, &[]),
+        rows(&composer, /*width*/ 68, true, &alarms),
+        rows(&composer, /*width*/ 48, false, &alarms[1..])
     ));
 }

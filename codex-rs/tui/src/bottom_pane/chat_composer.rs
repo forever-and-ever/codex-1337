@@ -468,8 +468,8 @@ mod paste_input;
 mod popup_state;
 pub(crate) use alarm_indicator::alarm_label;
 
-mod prompt_cache_glyphs;
-pub(crate) use prompt_cache_glyphs::PromptCacheGlyphs;
+mod tray;
+pub(crate) use tray::ComposerTray;
 mod local_shell;
 mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
@@ -5081,7 +5081,7 @@ impl ChatComposer {
             self.cursor_pos_with_options(area, options),
             buf,
         );
-        Self::render_bottom_row_indicators(composer_rect, options, buf);
+        options.tray.render(composer_rect, buf);
         if options.unfocused {
             buf.set_style(composer_rect, crate::style::quiet_workspace_style());
         } else if options.footer.is_some_and(|footer| footer.is_interactive) {

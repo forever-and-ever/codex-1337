@@ -16,6 +16,7 @@ fn banner_response(
         banner["presentation"] = json!(presentation);
     }
     GetAccountRateLimitsResponse {
+        weekly_reset: None,
         reset_credit_confirmation: None,
         ordinary_usage_allowed: None,
         account_id: Some("workspace-a".into()),

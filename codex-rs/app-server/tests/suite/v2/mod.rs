@@ -161,6 +161,7 @@ mod thread_name_persistence;
 mod thread_name_websocket;
 #[path = "thread_pins_tests.rs"]
 mod thread_pins;
+mod thread_prompt_cache;
 mod thread_queue;
 mod thread_read;
 mod thread_read_state;
@@ -180,7 +181,6 @@ mod thread_turn_metadata;
 mod thread_unarchive;
 mod thread_unload;
 mod thread_unsubscribe;
-mod thread_warming;
 mod turn_interrupt;
 mod turn_settings_update;
 mod turn_start;

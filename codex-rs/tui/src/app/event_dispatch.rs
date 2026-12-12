@@ -249,6 +249,7 @@ impl App {
                 | AppEvent::Usage { .. }
                 | AppEvent::OpenAnalytics { .. }
                 | AppEvent::OpenRateLimitResetCredits
+                | AppEvent::SetWeeklyReset(_)
                 | AppEvent::OpenRateLimitResetConfirmation { .. }
                 | AppEvent::ConsumeRateLimitResetCredit { .. }
                 | AppEvent::ProviderModel(super::ProviderModelEvent::Open(_))
@@ -1082,9 +1083,6 @@ impl App {
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::DisarmAlarm { thread_id, id } => self.disarm_alarm(app_server, thread_id, id),
-            AppEvent::SetWarming { thread_id, enabled } => {
-                self.set_warming(app_server, thread_id, enabled);
-            }
             AppEvent::Comms { thread_id, comms } => {
                 self.comms(app_server, thread_id, comms);
             }
@@ -1727,6 +1725,7 @@ impl App {
                     let snapshots = if accepted
                     {
                         self.chat_widget.apply_usage_notice_read(request_id);
+                        self.chat_widget.update_reset_options(&response);
                         self.chat_widget.update_backend_banner(&response);
                         self.apply_backend_banner_fallback(app_server).await;
                         let snapshots = app_server_rate_limit_snapshots(response);
@@ -1869,6 +1868,10 @@ impl App {
                 );
                 self.overlay = Some(Overlay::Analytics(view));
                 tui.frame_requester().schedule_frame();
+            }
+            AppEvent::SetWeeklyReset(params) => self.set_weekly_reset(app_server, params),
+            AppEvent::OpenRateLimitResetCredits if self.chat_widget.weekly_reset_armed() => {
+                self.chat_widget.show_cancel_weekly_reset();
             }
             AppEvent::OpenRateLimitResetCredits => {
                 let request_id = self.chat_widget.show_rate_limit_reset_loading_popup();

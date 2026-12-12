@@ -415,6 +415,49 @@
         "usd"
       ],
       "type": "string"
+    },
+    "WeeklyReset": {
+      "properties": {
+        "accountId": {
+          "description": "Saved login selector, not the workspace ID in the usage payload.",
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/WeeklyResetState"
+        }
+      },
+      "required": [
+        "accountId",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WeeklyResetState": {
+      "oneOf": [
+        {
+          "enum": [
+            "off",
+            "armed",
+            "redeemed",
+            "unavailable",
+            "nothingToReset"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A submitted attempt with no confirmed result must never be repeated.",
+          "enum": [
+            "unconfirmed"
+          ],
+          "type": "string"
+        }
+      ]
     }
   },
   "properties": {
@@ -473,6 +516,16 @@
         }
       ],
       "description": "Confirmation required to spend this read's payer's reset credits."
+    },
+    "weeklyReset": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WeeklyReset"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

@@ -153,7 +153,6 @@ fn server_notification_requires_delivery(
             | ServerNotification::ThreadAlarmsUpdated(_)
             | ServerNotification::ThreadPromptCacheUpdated(_)
             | ServerNotification::ThreadPromptCacheMissed(_)
-            | ServerNotification::ThreadWarmingStopped(_)
             | ServerNotification::ExternalAgentConfigImportCompleted(_)
             | ServerNotification::ItemCompleted(ItemCompletedNotification {
                 item: codex_app_server_protocol::ThreadItem {

@@ -44,7 +44,6 @@ pub enum SlashCommand {
     Compact,
     Config,
     Recap,
-    Warm,
     Slow,
     Alarms,
     Plan,
@@ -99,7 +98,6 @@ impl SlashCommand {
             SlashCommand::Compact => "summarize conversation to prevent hitting the context limit",
             SlashCommand::Recap => "summarize the current conversation now",
             SlashCommand::Alarms => "view or disarm this session's alarms",
-            SlashCommand::Warm => "keep this Claude conversation's cache warm, or stop",
             SlashCommand::Review => "review my current changes and find issues",
             SlashCommand::Rename => "rename the current thread",
             SlashCommand::Resume => "resume a saved chat",
@@ -317,7 +315,6 @@ impl SlashCommand {
             | SlashCommand::Context
             | SlashCommand::Comms
             | SlashCommand::ContextRole
-            | SlashCommand::Warm
             | SlashCommand::Slow
             | SlashCommand::Alarms
             | SlashCommand::Reload

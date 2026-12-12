@@ -206,13 +206,13 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Pressure: 0.162 #50435 persists additional tool definitions in rollout history and #49401 keeps live tool-call metadata across request windows, both in `protocol/src/models.rs`.
 - Evidence: ea7dfec93c, 60dd4c7118, ef357510f1, 846fd2257f.
 
-### cache-ttl-and-warming
+### prompt-cache-retention
 
-- Telos: cache warmth follows observed usage; hour-lived Claude caches are chosen where they pay and kept warm while the human is present.
-- Holds: this deployment uses GPT-6-family or newer OpenAI models. Their conversation requests establish a 30-minute passive Warm estimate only after reporting cache reads or writes; API and subscription routes use the same window. Other Responses providers do not inherit that policy. Expiry runs conservatively from dispatch; prefix invalidation and absent cache usage clear the estimate. A restart creates no lease from thread metadata. This does not enable OpenAI `/warm` or send background requests.
-- Holds: a native request's cache TTL is that of the first `anthropic_prompt_cache.rules` entry matching its model prefix and effective effort, else `ttl` (default one hour); `/warm` toggles warming only for hour-lived root Claude caches; a hold lasts 8 h from the last human message or toggle; the sealed request replays 3 min before expiry; any lapse turns warming off; warming never heats a cold cache.
-- Owners: `codex-rs/core/src/client_prompt_cache.rs`, `codex-rs/config/src/anthropic_prompt_cache.rs` (`AnthropicPromptCache::resolve`), `codex-rs/codex-api/src/anthropic/cache.rs`, `codex-rs/codex-api/src/anthropic/warm.rs`, `codex-rs/app-server/src/prompt_cache.rs`, `codex-rs/app-server/src/request_processors/thread_warming.rs`, `codex-rs/app-server-protocol/src/protocol/v2/prompt_cache.rs`.
-- Tripwire: `ordered_rules_filter_effective_effort_and_validate_selectors` (`codex-rs/config/src/anthropic_prompt_cache_tests.rs`), `observed_cache_usage_controls_warmth_across_completion_attach_and_restart` (`codex-rs/app-server/tests/suite/v2/thread_warming.rs`), `warming_and_cold_glyphs_share_the_bottom_padding_row` (`codex-rs/tui/src/bottom_pane/chat_composer/prompt_cache_glyphs_tests.rs`), the TTL markers in `native_request_pins_recovery_then_switches_with_exact_custom_tool_replay_and_cache_warm`.
+- Telos: estimate cache warmth from actual requests. Never spend tokens to preserve a cache.
+- Holds: this deployment uses GPT-6-family or newer OpenAI models. Their conversation requests establish a 30-minute passive Warm estimate only after reporting cache reads or writes; API and subscription routes use the same window. Other Responses providers do not inherit that policy. Expiry runs conservatively from dispatch; prefix invalidation and absent cache usage clear the estimate. A restart creates no lease from thread metadata.
+- Holds: a native request's cache TTL is that of the first `anthropic_prompt_cache.rules` entry matching its model prefix and effective effort, else `ttl` (default one hour). The composer tray shows a snowflake unless the cache is confidently warm.
+- Owners: `codex-rs/core/src/client_prompt_cache.rs`, `codex-rs/config/src/anthropic_prompt_cache.rs` (`AnthropicPromptCache::resolve`), `codex-rs/codex-api/src/anthropic/cache.rs`, `codex-rs/app-server/src/prompt_cache.rs`, `codex-rs/app-server-protocol/src/protocol/v2/prompt_cache.rs`.
+- Tripwire: `ordered_rules_filter_effective_effort_and_validate_selectors` (`codex-rs/config/src/anthropic_prompt_cache_tests.rs`), `observed_cache_usage_controls_warmth_across_completion_attach_and_restart` (`codex-rs/app-server/tests/suite/v2/thread_prompt_cache.rs`), `tray_keeps_indicators_clear_of_the_draft` (`codex-rs/tui/src/bottom_pane/chat_composer/tray_tests.rs`), the TTL markers in `native_request_pins_recovery_then_switches_with_exact_custom_tool_replay_and_cache_warm`.
 - Pressure: none in 0.162; every owner is fork-owned.
 - Evidence: fc408f929c, 920a743485.
 
@@ -448,8 +448,9 @@ During a merge, look up each conflicted path in the index at the end and resolve
 
 - Telos: each conversation bills the account the human chose, and switching never breaks work in progress.
 - Holds: every conversation and family is pinned to an account; a switch applies per session at the next safe request boundary without interrupting tools or inference; a switch moves only the selected route and never revokes: admitted work keeps its account until logout, principal replacement or permanent refresh failure revokes that account, and a captured source refreshes only for its own principal; quota snapshots are shared through the server, coalesced, and honor per-account cooldowns; a fresh draft reads quota for the account it displays. Agent registration compare/exchanges metadata into the captured account and publishes only identity metadata to its cached auth, never changed stored credentials. Loaded managed-workspace auth is excluded from personal-account selection before consulting secure storage; personal-account defaults retain persisted-login freshness.
-- Owners: `codex-rs/core/src/session/account.rs`, `codex-rs/app-server/src/request_processors/thread_accounts.rs`, `codex-rs/app-server/src/request_processors/account_processor/quota.rs`, `codex-rs/app-server/src/request_processors/account_processor/quota_cache.rs`, `codex-rs/app-server/src/request_processors/account_processor/account_scope.rs`, `codex-rs/tui/src/app_server_session/account.rs`, `codex-rs/login/src/auth/manager.rs` (`persist_agent_identity_record`), `codex-rs/login/src/auth/manager/identity_persistence.rs`, `codex-rs/login/src/auth/manager/account_scope.rs` (`AuthManager::active_account_id`).
-- Tripwire: `conversation_accounts_survive_selection_login_and_fork` (`codex-rs/app-server/tests/suite/v2/thread_accounts.rs`), `cancelled_clients_cannot_erase_refreshes_or_failure_cooldowns` (`codex-rs/app-server/src/request_processors/account_processor/quota_cache_tests.rs`). `chatgpt_auth_registers_agent_identity_when_enabled` (`codex-rs/login/src/auth/auth_tests.rs`) checks registration when a legacy client omits login metadata; changed-grant registration has no separate witness. `plan_type_maps_enterprise_cbp_usage_based_plan` (`codex-rs/login/src/auth/auth_tests.rs`) checks managed-account selection with unavailable storage; `enterprise_login_attempt_lifecycle` (`codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs`) gates primary keyring access while starting a thread. Draft quota scope: none. `account_grant_tracks_refresh_replacement_and_logout` (`codex-rs/login/tests/suite/auth_refresh.rs`) checks that admitted work keeps its account across a switch and loses it at that account's logout.
+- Holds: weekly auto-redeem authorizes one attempt on one saved ChatGPT account. Only a fresh, exhausted, unexpired seven-day Codex window qualifies. The managed daemon records the claim before dispatch and never repeats it after an uncertain response or restart. A stale confirmation, cancellation or quota check cannot replace a newer decision.
+- Owners: `codex-rs/app-server/src/request_processors/account_processor/weekly_reset.rs`, `codex-rs/core/src/session/account.rs`, `codex-rs/app-server/src/request_processors/thread_accounts.rs`, `codex-rs/app-server/src/request_processors/account_processor/quota.rs`, `codex-rs/app-server/src/request_processors/account_processor/quota_cache.rs`, `codex-rs/app-server/src/request_processors/account_processor/account_scope.rs`, `codex-rs/tui/src/app_server_session/account.rs`, `codex-rs/login/src/auth/manager.rs` (`persist_agent_identity_record`), `codex-rs/login/src/auth/manager/identity_persistence.rs`, `codex-rs/login/src/auth/manager/account_scope.rs` (`AuthManager::active_account_id`).
+- Tripwire: `weekly_reset_survives_restart_but_never_retries_an_uncertain_spend` and `conversation_accounts_survive_selection_login_and_fork` (`codex-rs/app-server/tests/suite/v2/thread_accounts.rs`), `cancelled_clients_cannot_erase_refreshes_or_failure_cooldowns` (`codex-rs/app-server/src/request_processors/account_processor/quota_cache_tests.rs`). `chatgpt_auth_registers_agent_identity_when_enabled` (`codex-rs/login/src/auth/auth_tests.rs`) checks registration when a legacy client omits login metadata; changed-grant registration has no separate witness. `plan_type_maps_enterprise_cbp_usage_based_plan` (`codex-rs/login/src/auth/auth_tests.rs`) checks managed-account selection with unavailable storage; `enterprise_login_attempt_lifecycle` (`codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs`) gates primary keyring access while starting a thread. Draft quota scope: none. `account_grant_tracks_refresh_replacement_and_logout` (`codex-rs/login/tests/suite/auth_refresh.rs`) checks that admitted work keeps its account across a switch and loses it at that account's logout.
 - Pressure: 0.162 #50199 (account email in `/status`) and #49715 (account security reminders) edit the TUI account paths in `app.rs`, `reconnect.rs` and `lib.rs`. Registration persistence must retain account-scoped compare/exchange and identity-only cache publication instead of restoring a store save/reload. Preserve the managed-workspace exclusion before storage lookup. Personal-account lookup still reads secure storage synchronously to observe out-of-process login changes; removing that read requires a replacement freshness owner. 0.169 transports check scope generations, which exposed HEAD invalidating admitted work on a selector switch; selection publication stays separate from revocation.
 - Evidence: 8bc33e5acd, 0ec65fe8c4, df24f7a816, 9733575fc3, 901f783aff, ade2c0c496; 16e9d63de2 separates selection from revocation and binds Guardian review catalogs to the admitted account.
 
@@ -1070,17 +1071,17 @@ Fork-owned files, absent upstream:
 - `AGENTS.md`: fullscreen-only, minimal-upstream-delta
 - `codex-rs/app-server-embedding/src/lib.rs`: pipelined-crate-graph
 - `codex-rs/app-server-protocol/src/delegation.rs`: server-hosted-agents
-- `codex-rs/app-server-protocol/src/protocol/v2/prompt_cache.rs`: cache-ttl-and-warming
+- `codex-rs/app-server-protocol/src/protocol/v2/prompt_cache.rs`: prompt-cache-retention
 - `codex-rs/app-server-protocol/src/protocol/v2/thought.rs`: token-bills
 - `codex-rs/app-server/src/embedding.rs`: pipelined-crate-graph
-- `codex-rs/app-server/src/prompt_cache.rs`: cache-ttl-and-warming
+- `codex-rs/app-server/src/prompt_cache.rs`: prompt-cache-retention
 - `codex-rs/app-server/src/request_processors/account_processor/account_scope.rs`: pinned-accounts
 - `codex-rs/app-server/src/request_processors/account_processor/quota.rs`: pinned-accounts
 - `codex-rs/app-server/src/request_processors/account_processor/quota_cache.rs`: pinned-accounts
+- `codex-rs/app-server/src/request_processors/account_processor/weekly_reset.rs`: pinned-accounts
 - `codex-rs/app-server/src/request_processors/comms_gate.rs`: server-hosted-agents
 - `codex-rs/app-server/src/request_processors/context_role.rs`: server-hosted-agents
 - `codex-rs/app-server/src/request_processors/thread_accounts.rs`: pinned-accounts
-- `codex-rs/app-server/src/request_processors/thread_warming.rs`: cache-ttl-and-warming
 - `codex-rs/app-server/src/shutdown.rs`: shared-daemon
 - `codex-rs/app-server/src/thread_tools/mod.rs`: server-hosted-agents
 - `codex-rs/cli/src/bin/codex.rs`: pipelined-crate-graph
@@ -1097,7 +1098,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/code-mode-runtime/src/runtime/encoding.js`: local-coprocessor
 - `codex-rs/code-mode-runtime/src/runtime/sh.rs`: recoverable-output
 - `codex-rs/code-mode-runtime/src/runtime/native_result.rs`: terse-exec-envelope, recoverable-output
-- `codex-rs/codex-api/src/anthropic/cache.rs`: cache-ttl-and-warming
+- `codex-rs/codex-api/src/anthropic/cache.rs`: prompt-cache-retention
 - `codex-rs/codex-api/src/anthropic/client.rs`: backpressure-waits
 - `codex-rs/codex-api/src/anthropic/decoder.rs`: native-robustness, backpressure-waits
 - `codex-rs/codex-api/src/anthropic/history.rs`: reminders-not-system, stable-native-identities, messages-from-canonical-history, claude-native-voice
@@ -1106,8 +1107,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/codex-api/src/anthropic/request.rs`: claude-native-voice, subscription-boundary
 - `codex-rs/codex-api/src/anthropic/salvage.rs`: messages-from-canonical-history
 - `codex-rs/codex-api/src/anthropic/tool_alias.rs`: stable-native-identities
-- `codex-rs/codex-api/src/anthropic/warm.rs`: cache-ttl-and-warming
-- `codex-rs/config/src/anthropic_prompt_cache.rs`: cache-ttl-and-warming
+- `codex-rs/config/src/anthropic_prompt_cache.rs`: prompt-cache-retention
 - `codex-rs/core/src/agent/control/retirement.rs`: server-hosted-agents
 - `codex-rs/core/src/agent/model_catalog.rs`: bare-model-slugs
 - `codex-rs/core/src/backpressure.rs`: backpressure-waits

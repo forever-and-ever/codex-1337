@@ -285,6 +285,7 @@ impl ChatWidget {
         ));
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);
+        self.refresh_reset_action();
         if let Some(request_id) = quota_request {
             self.pending_status_quota
                 .insert(request_id, self.active_status.clone());

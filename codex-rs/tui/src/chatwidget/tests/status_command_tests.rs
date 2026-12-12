@@ -26,6 +26,14 @@ async fn status_command_renders_immediately_and_refreshes_rate_limits_for_chatgp
     };
     chat.finish_status_rate_limit_refresh(request_id, Vec::new());
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("data not available yet"));
+    chat.handle_key_event(KeyCode::Up.into());
+    let selected = render_bottom_popup(&chat, /*width*/ 80);
+    assert!(
+        selected.contains("Redeem reset") && selected.contains("enter open"),
+        "{selected}"
+    );
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert_matches!(rx.try_recv(), Ok(AppEvent::OpenRateLimitResetCredits));
 }
 
 #[tokio::test]
@@ -836,6 +844,7 @@ async fn quota_selection_follows_its_bucket_and_window_when_the_report_changes()
     chat.on_rate_limit_snapshot(Some(extra));
     let request = super::super::status_controls::next_status_request_id();
     chat.show_status(Some(request));
+    chat.handle_key_event(KeyCode::Up.into()); // Redeem reset
     chat.handle_key_event(KeyCode::Up.into());
     // The selected primary window gets a group heading and a sibling. Both buckets
     // now have the same primary label, and the ordinary bucket sorts first.
@@ -851,6 +860,7 @@ async fn quota_selection_follows_its_bucket_and_window_when_the_report_changes()
 
     let request = super::super::status_controls::next_status_request_id();
     chat.show_status(Some(request));
+    chat.handle_key_event(KeyCode::Up.into()); // Redeem reset
     chat.handle_key_event(KeyCode::Up.into());
     let mut single = snapshot(/*percent*/ 33.0);
     single.limit_id = Some("extra".into());

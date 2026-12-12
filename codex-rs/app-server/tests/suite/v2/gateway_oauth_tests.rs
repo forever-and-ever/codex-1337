@@ -1028,6 +1028,7 @@ credentials_store = "file"
             rate_limit_reset_credits: None,
             account_id: None,
             rate_limit_upsell: None,
+            weekly_reset: None,
             reset_credit_confirmation: None,
         }
     );

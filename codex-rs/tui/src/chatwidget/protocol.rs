@@ -97,9 +97,6 @@ impl ChatWidget {
             ServerNotification::ThreadPromptCacheMissed(notification) => {
                 self.on_prompt_cache_missed(&notification);
             }
-            ServerNotification::ThreadWarmingStopped(notification) => {
-                self.add_warning_message(format!("Warming stopped. {}", notification.reason));
-            }
             ServerNotification::ThreadWorkStatusUpdated(notification) => {
                 // Thread switches reconstruct buffered live updates; resume has no Activity log.
                 if replay_kind != Some(ReplayKind::ResumeInitialMessages)
@@ -474,6 +471,7 @@ impl ChatWidget {
             ServerNotification::ServerRequestResolved(_)
             | ServerNotification::AccountUpdated(_)
             | ServerNotification::GatewayOAuthChanged(_)
+            | ServerNotification::WeeklyResetUpdated(_)
             | ServerNotification::AccountRateLimitsUpdated(_)
             | ServerNotification::ThreadStarted(_)
             | ServerNotification::ThreadReadStateChanged(_)

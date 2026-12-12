@@ -971,7 +971,7 @@ impl ModelClient {
 
     pub(crate) fn commit_provider_account(&self, selection: ProviderAccountSelection) {
         if self.provider_account_id().as_deref() != Some(selection.id()) {
-            self.observe_prompt_cache(crate::PromptCacheFact::Invalidated);
+            self.invalidate_prompt_cache();
         }
         let generation = self
             .state
@@ -3074,7 +3074,7 @@ impl ModelClientSession {
                 )
                 .await;
         }
-        let prompt_cache = self.client.responses_cache_dispatch(
+        let prompt_cache = self.client.prompt_cache_dispatch(
             model_info,
             sampling.reasoning_effort.as_ref(),
             responses_metadata,

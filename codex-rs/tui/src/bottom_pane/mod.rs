@@ -24,7 +24,7 @@
 pub(crate) use chat_composer::CommandPopupPlacement;
 pub(crate) use chat_composer::ComposerHintPlacement;
 pub(crate) use chat_composer::ComposerRenderOptions;
-pub(crate) use chat_composer::PromptCacheGlyphs;
+pub(crate) use chat_composer::ComposerTray;
 pub(crate) use chat_composer::TranscriptFooter;
 pub(crate) use chat_composer::find_next_mention_token_range;
 pub(crate) use composer_gap::ComposerGap;
@@ -2823,8 +2823,7 @@ impl BottomPane {
             let composer: RenderableItem<'_> = if let Some(questions) = question_editor {
                 RenderableItem::Borrowed(questions.as_ref())
             } else if options.max_height.is_none()
-                && options.prompt_cache == PromptCacheGlyphs::default()
-                && options.alarms.is_empty()
+                && options.tray == ComposerTray::default()
                 && options.hint_placement == ComposerHintPlacement::BelowComposer
                 && options.rendered_selection.is_none()
                 && options.extension.is_none()

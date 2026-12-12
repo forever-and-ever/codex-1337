@@ -4408,38 +4408,6 @@ class PromptCacheEstimate(RootModel[WarmPromptCacheEstimate | ColdPromptCacheEst
     ]
 
 
-class OffPromptCacheWarming(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    type: Annotated[Literal["off"], Field(title="OffPromptCacheWarmingType")]
-
-
-class ArmedPromptCacheWarming(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[int, Field(alias="endsAt")]
-    type: Annotated[Literal["armed"], Field(title="ArmedPromptCacheWarmingType")]
-
-
-class HoldingPromptCacheWarming(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    ends_at: Annotated[int, Field(alias="endsAt")]
-    type: Annotated[Literal["holding"], Field(title="HoldingPromptCacheWarmingType")]
-
-
-class PromptCacheWarming(
-    RootModel[OffPromptCacheWarming | ArmedPromptCacheWarming | HoldingPromptCacheWarming]
-):
-    root: Annotated[
-        OffPromptCacheWarming | ArmedPromptCacheWarming | HoldingPromptCacheWarming,
-        Field(description="Whether the server is keeping a thread's prompt cache warm."),
-    ]
-
-
 class PromptWellbeingResult(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -5862,6 +5830,15 @@ class CustomSessionSource(BaseModel):
         populate_by_name=True,
     )
     custom: str
+
+
+class SetWeeklyResetParams2(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account_id: str
+    action: Literal["cancel"]
+    revision: Annotated[int, Field(ge=0)]
 
 
 class Settings(BaseModel):
@@ -7449,13 +7426,6 @@ class ThreadPromptCacheMissedNotification(BaseModel):
     )
     rewritten_tokens: Annotated[int, Field(alias="rewrittenTokens")]
     thread_id: Annotated[str, Field(alias="threadId")]
-    while_warming: Annotated[
-        bool,
-        Field(
-            alias="whileWarming",
-            description="The miss came from a warming replay, which therefore stopped.",
-        ),
-    ]
 
 
 class ThreadPromptCacheUpdatedNotification(BaseModel):
@@ -7464,7 +7434,6 @@ class ThreadPromptCacheUpdatedNotification(BaseModel):
     )
     estimate: PromptCacheEstimate
     thread_id: Annotated[str, Field(alias="threadId")]
-    warming: PromptCacheWarming
 
 
 class ThreadQueueChangedNotification(BaseModel):
@@ -8065,22 +8034,6 @@ class ThreadSetNameResponse(BaseModel):
     ] = None
 
 
-class ThreadSetWarmingParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    enabled: bool
-    thread_id: Annotated[str, Field(alias="threadId")]
-
-
-class ThreadSetWarmingResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    estimate: PromptCacheEstimate
-    warming: PromptCacheWarming
-
-
 class ThreadShellCommandParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8294,14 +8247,6 @@ class ThreadUsageBreakdownGroup(BaseModel):
     reasoning_effort: Annotated[str | None, Field(alias="reasoningEffort")] = None
     speed: str | None = None
     total_tokens: Annotated[int | None, Field(alias="totalTokens")] = None
-
-
-class ThreadWarmingStoppedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    reason: str
-    thread_id: Annotated[str, Field(alias="threadId")]
 
 
 class Tool(BaseModel):
@@ -8681,6 +8626,18 @@ class WebSearchToolConfig(BaseModel):
     allowed_domains: list[str] | None = None
     context_size: WebSearchContextSize | None = None
     location: WebSearchLocation | None = None
+
+
+class WeeklyResetStateValue(Enum):
+    off = "off"
+    armed = "armed"
+    redeemed = "redeemed"
+    unavailable = "unavailable"
+    nothing_to_reset = "nothingToReset"
+
+
+class WeeklyResetState(RootModel[WeeklyResetStateValue | Literal["unconfirmed"]]):
+    root: WeeklyResetStateValue | Literal["unconfirmed"]
 
 
 class WindowsSandboxImplementation(Enum):
@@ -9203,15 +9160,6 @@ class ThreadAlarmDisarmRequest(BaseModel):
         Literal["thread/alarm/disarm"], Field(title="Thread/alarm/disarmRequestMethod")
     ]
     params: ThreadAlarmDisarmParams
-
-
-class ThreadWarmingSetRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[Literal["thread/warming/set"], Field(title="Thread/warming/setRequestMethod")]
-    params: ThreadSetWarmingParams
 
 
 class ThreadNameSetRequest(BaseModel):
@@ -11334,7 +11282,7 @@ class JiraRevision(BaseModel):
     version: Annotated[
         str,
         Field(
-            description="SHA-256 of the exact stored UTF-8 bytes; optimistic external-edit guard."
+            description="Opaque guard covering the key, epic and exact stored body. Return it unchanged."
         ),
     ]
 
@@ -12465,23 +12413,6 @@ class ThreadPromptCacheMissedServerNotification(BaseModel):
     params: ThreadPromptCacheMissedNotification
 
 
-class ThreadWarmingStoppedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/warming/stopped"], Field(title="Thread/warming/stoppedNotificationMethod")
-    ]
-    params: ThreadWarmingStoppedNotification
-
-
 class ThreadQueueChangedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12941,6 +12872,22 @@ class AccountLoginCompletedServerNotification(BaseModel):
         Literal["account/login/completed"], Field(title="Account/login/completedNotificationMethod")
     ]
     params: AccountLoginCompletedNotification
+
+
+class SetWeeklyResetParams1(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    action: Literal["arm"]
+    confirmation: ResetCreditConfirmation
+    credit_id: str | None = None
+    revision: Annotated[int, Field(ge=0)]
+
+
+class SetWeeklyResetParams(RootModel[SetWeeklyResetParams1 | SetWeeklyResetParams2]):
+    root: Annotated[
+        SetWeeklyResetParams1 | SetWeeklyResetParams2, Field(title="SetWeeklyResetParams")
+    ]
 
 
 class SkillDependencies(BaseModel):
@@ -14452,6 +14399,28 @@ class TurnSteerReplaceParams(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class WeeklyReset(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account_id: Annotated[
+        str,
+        Field(
+            alias="accountId",
+            description="Saved login selector, not the workspace ID in the usage payload.",
+        ),
+    ]
+    revision: Annotated[int, Field(ge=0)]
+    state: WeeklyResetState
+
+
+class WeeklyResetUpdate(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    reset: WeeklyReset
+
+
 class WindowsSandboxSetupCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14822,6 +14791,17 @@ class AccountRateLimitsReadRequest(BaseModel):
         Literal["account/rateLimits/read"], Field(title="Account/rateLimits/readRequestMethod")
     ]
     params: GetAccountRateLimitsParams | None = None
+
+
+class AccountWeeklyResetSetRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/weeklyReset/set"], Field(title="Account/weeklyReset/setRequestMethod")
+    ]
+    params: SetWeeklyResetParams
 
 
 class AccountWorkspaceMessagesReadRequest(BaseModel):
@@ -15759,6 +15739,24 @@ class ItemFileChangePatchUpdatedServerNotification(BaseModel):
     params: FileChangePatchUpdatedNotification
 
 
+class AccountWeeklyResetUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["account/weeklyReset/updated"],
+        Field(title="Account/weeklyReset/updatedNotificationMethod"),
+    ]
+    params: WeeklyResetUpdate
+
+
 class AppListUpdatedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -16610,6 +16608,7 @@ class GetAccountRateLimitsResponse(BaseModel):
             description="Confirmation required to spend this read's payer's reset credits.",
         ),
     ] = None
+    weekly_reset: Annotated[WeeklyReset | None, Field(alias="weeklyReset")] = None
 
 
 class PluginDetail(BaseModel):
@@ -16910,7 +16909,6 @@ class ClientRequest(
         | ThreadContextInventoryRequest
         | ThreadContextRoleSetRequest
         | ThreadAlarmDisarmRequest
-        | ThreadWarmingSetRequest
         | ThreadNameSetRequest
         | ThreadGoalSetRequest
         | ThreadGoalGetRequest
@@ -17015,6 +17013,7 @@ class ClientRequest(
         | AccountQuotaReadRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest
+        | AccountWeeklyResetSetRequest
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
@@ -17051,7 +17050,6 @@ class ClientRequest(
         | ThreadContextInventoryRequest
         | ThreadContextRoleSetRequest
         | ThreadAlarmDisarmRequest
-        | ThreadWarmingSetRequest
         | ThreadNameSetRequest
         | ThreadGoalSetRequest
         | ThreadGoalGetRequest
@@ -17156,6 +17154,7 @@ class ClientRequest(
         | AccountQuotaReadRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest
+        | AccountWeeklyResetSetRequest
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
@@ -18224,7 +18223,6 @@ class ServerNotification(
         | ThreadAlarmsUpdatedServerNotification
         | ThreadPromptCacheUpdatedServerNotification
         | ThreadPromptCacheMissedServerNotification
-        | ThreadWarmingStoppedServerNotification
         | ThreadQueueChangedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
@@ -18262,6 +18260,7 @@ class ServerNotification(
         | McpServerEventStreamNotificationServerNotification
         | AccountUpdatedServerNotification
         | AccountGatewayOAuthChangedServerNotification
+        | AccountWeeklyResetUpdatedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
         | RemoteControlStatusChangedServerNotification
@@ -18324,7 +18323,6 @@ class ServerNotification(
         | ThreadAlarmsUpdatedServerNotification
         | ThreadPromptCacheUpdatedServerNotification
         | ThreadPromptCacheMissedServerNotification
-        | ThreadWarmingStoppedServerNotification
         | ThreadQueueChangedServerNotification
         | ProjectChangedServerNotification
         | ThreadProjectUpdatedServerNotification
@@ -18362,6 +18360,7 @@ class ServerNotification(
         | McpServerEventStreamNotificationServerNotification
         | AccountUpdatedServerNotification
         | AccountGatewayOAuthChangedServerNotification
+        | AccountWeeklyResetUpdatedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
         | RemoteControlStatusChangedServerNotification

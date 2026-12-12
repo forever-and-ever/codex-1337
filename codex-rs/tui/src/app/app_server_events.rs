@@ -343,6 +343,10 @@ impl App {
                 }
             }
 
+            ServerNotification::WeeklyResetUpdated(update) => {
+                self.weekly_reset_updated(app_server_client, update.reset.clone());
+                return;
+            }
             ServerNotification::AccountRateLimitsUpdated(notification) => {
                 if notification.thread_id.as_deref().is_some_and(|id| {
                     self.current_displayed_thread_id()

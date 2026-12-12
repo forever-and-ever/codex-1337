@@ -174,6 +174,7 @@ pub(crate) struct MessageProcessor {
     models_refresh_worker: ModelsRefreshWorker,
     turn_cost_worker: Option<TurnCostWorker>,
     _prompt_cache_worker: crate::prompt_cache::PromptCacheWorker,
+    _weekly_reset_worker: Option<tokio_util::task::AbortOnDropHandle<()>>,
     skills_watcher: Arc<SkillsWatcher>,
     account_processor: Arc<AccountRequestProcessor>,
     apps_processor: AppsRequestProcessor,
@@ -545,6 +546,7 @@ impl MessageProcessor {
             Arc::clone(&config),
             config_manager.clone(),
             Arc::clone(&model_catalog),
+            alarm_owner,
         );
         let apps_processor = AppsRequestProcessor::new(
             Arc::clone(&thread_manager),
@@ -716,6 +718,7 @@ impl MessageProcessor {
             models_refresh_worker,
             turn_cost_worker,
             _prompt_cache_worker: prompt_cache_worker,
+            _weekly_reset_worker: account_processor.start_weekly_resets(),
             skills_watcher,
             account_processor,
             apps_processor,
@@ -1641,9 +1644,6 @@ impl MessageProcessor {
             ClientRequest::ThreadAlarmDisarm { params, .. } => {
                 crate::alarms::disarm_request(&self.alarms, params).await
             }
-            ClientRequest::ThreadSetWarming { params, .. } => {
-                self.thread_processor.thread_set_warming(params).await
-            }
             ClientRequest::ThreadSetName { params, .. } => {
                 self.thread_processor
                     .thread_set_name(request_id.clone(), params)
@@ -2310,6 +2310,9 @@ impl MessageProcessor {
                     .await?
                     .get_account_rate_limits(params)
                     .await
+            }
+            ClientRequest::SetWeeklyReset { params, .. } => {
+                self.account_processor.set_weekly_reset(params).await
             }
             ClientRequest::ConsumeAccountRateLimitResetCredit { params, .. } => {
                 self.account_processor

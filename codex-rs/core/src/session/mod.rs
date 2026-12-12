@@ -5314,9 +5314,7 @@ impl Session {
                 crate::compact::CompactionWindow::Existing { number, ids } => (number, ids),
                 crate::compact::CompactionWindow::Advance => state.advance_auto_compact_window(),
             };
-            self.services
-                .model_client
-                .observe_prompt_cache(crate::PromptCacheFact::Invalidated);
+            self.services.model_client.invalidate_prompt_cache();
             // History assigns sequences on append and on legacy replay. Only newly
             // rendered context in this replacement should receive a prefix ID.
             let fresh = items.iter_mut().filter(|entry| {

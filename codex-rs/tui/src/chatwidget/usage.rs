@@ -7,7 +7,11 @@ use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 use super::reset_credits::reset_credit_options;
+use super::status_controls::next_status_request_id;
 use super::*;
+
+#[path = "weekly_reset.rs"]
+mod weekly_reset;
 
 const USAGE_MENU_VIEW_ID: &str = "usage-menu";
 const RATE_LIMIT_RESET_VIEW_ID: &str = "rate-limit-reset";
@@ -23,7 +27,7 @@ impl ChatWidget {
         self.bottom_pane
             .show_selection_view(self.usage_menu_params());
         if should_refresh_reset_availability {
-            let request_id = self.take_next_rate_limit_reset_request_id();
+            let request_id = next_status_request_id();
             self.pending_usage_menu_rate_limit_request_id = Some(request_id);
             self.app_event_tx.send(AppEvent::RefreshRateLimits {
                 origin: RateLimitRefreshOrigin::UsageMenu { request_id },
@@ -33,15 +37,7 @@ impl ChatWidget {
     }
 
     fn usage_menu_params(&self) -> SelectionViewParams {
-        let reset_eligible = self.has_chatgpt_account();
-        let (reset_action_enabled, reset_description) =
-            match (reset_eligible, self.available_rate_limit_reset_credits) {
-                (true, Some(available_count)) if available_count > 0 => {
-                    (true, format!("{available_count} available"))
-                }
-                (true, None) => (true, "Check availability".to_string()),
-                (true, Some(_)) | (false, _) => (false, "None available".to_string()),
-            };
+        let (reset_action_enabled, reset_description) = self.reset_action();
 
         SelectionViewParams {
             view_id: Some(USAGE_MENU_VIEW_ID),
@@ -102,7 +98,7 @@ impl ChatWidget {
         self.clear_pending_rate_limit_reset_hint();
         self.pending_rate_limit_reset_idempotency_key = None;
         self.rate_limit_reset_picker_request_id = None;
-        let request_id = self.take_next_rate_limit_reset_request_id();
+        let request_id = next_status_request_id();
         self.pending_rate_limit_reset_request_id = Some(request_id);
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(RATE_LIMIT_RESET_VIEW_ID),
@@ -135,21 +131,27 @@ impl ChatWidget {
         }
 
         let mut shows_picker = false;
-        let params = match (result, confirmation) {
-            (Ok(response), Some(confirmation)) => {
-                let available_count = response.available_count;
-                let params = if available_count > 0 {
-                    shows_picker = true;
-                    self.rate_limit_reset_picker_params(request_id, &response, confirmation)
-                } else {
-                    Self::rate_limit_reset_message_params(
-                        "You don't have any usage limit resets available.",
-                    )
-                };
-                self.available_rate_limit_reset_credits = Some(available_count);
-                params
+        let params = if let Some(cancel) = self.cancel_weekly_reset_params() {
+            cancel
+        } else {
+            match (result, confirmation) {
+                (Ok(response), Some(confirmation)) => {
+                    let available_count = response.available_count;
+                    let params = if available_count > 0 {
+                        shows_picker = true;
+                        self.rate_limit_reset_picker_params(request_id, &response, confirmation)
+                    } else {
+                        Self::rate_limit_reset_message_params(
+                            "You don't have any usage limit resets available.",
+                        )
+                    };
+                    self.available_rate_limit_reset_credits = Some(available_count);
+                    params
+                }
+                _ => Self::reset_refresh_params(
+                    "Couldn't load usage limit resets. Please try again.",
+                ),
             }
-            _ => Self::reset_refresh_params("Couldn't load usage limit resets. Please try again."),
         };
         let replaced = self
             .bottom_pane
@@ -242,6 +244,7 @@ impl ChatWidget {
         let idempotency_key = Uuid::new_v4().to_string();
         self.pending_rate_limit_reset_idempotency_key = Some(idempotency_key.clone());
         let no_confirmation_gate = confirmation_gate.clone();
+        let auto_redeem = self.weekly_reset_action(&confirmation, credit_id.as_deref());
         let subtitle = reset_detail.map_or_else(
             || reset_title.clone(),
             |reset_detail| format!("{reset_title} · {reset_detail}"),
@@ -274,7 +277,10 @@ impl ChatWidget {
                     dismiss_on_select: true,
                     ..Default::default()
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(auto_redeem)
+            .collect(),
             initial_selected_idx: Some(1),
             on_cancel: Some(Box::new(move |_| {
                 confirmation_gate.store(true, Ordering::Release);
@@ -333,10 +339,14 @@ impl ChatWidget {
     }
 
     pub(crate) fn show_rate_limit_reset_consuming_popup(&mut self) -> u64 {
+        self.show_reset_progress("Resetting your usage...", "Using a reset...")
+    }
+
+    fn show_reset_progress(&mut self, subtitle: &str, label: &str) -> u64 {
         self.clear_pending_rate_limit_reset_hint();
         self.pending_rate_limit_reset_idempotency_key = None;
         self.rate_limit_reset_picker_request_id = None;
-        let request_id = self.take_next_rate_limit_reset_request_id();
+        let request_id = next_status_request_id();
         self.pending_rate_limit_reset_request_id = Some(request_id);
         self.bottom_pane
             .dismiss_view_by_id(RATE_LIMIT_RESET_CONFIRMATION_VIEW_ID);
@@ -345,9 +355,9 @@ impl ChatWidget {
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(RATE_LIMIT_RESET_VIEW_ID),
             title: Some("Usage limit resets".to_string()),
-            subtitle: Some("Resetting your usage...".to_string()),
+            subtitle: Some(subtitle.to_string()),
             items: vec![SelectionItem {
-                name: "Using a reset...".to_string(),
+                name: label.to_string(),
                 is_disabled: true,
                 ..Default::default()
             }],
@@ -495,7 +505,7 @@ impl ChatWidget {
 
     pub(crate) fn start_rate_limit_reset_startup_check(&mut self) -> u64 {
         self.clear_pending_rate_limit_reset_hint();
-        let request_id = self.take_next_rate_limit_reset_request_id();
+        let request_id = next_status_request_id();
         self.pending_rate_limit_reset_hint_request_id = Some(request_id);
         request_id
     }
@@ -525,6 +535,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn clear_pending_rate_limit_reset_requests(&mut self) {
+        self.weekly_reset = None;
         self.pending_rate_limit_reset_request_id = None;
         self.pending_rate_limit_reset_idempotency_key = None;
         self.rate_limit_reset_picker_request_id = None;
@@ -561,7 +572,7 @@ impl ChatWidget {
     }
 
     fn set_rate_limit_reset_available_hint(&mut self, available_count: i64) {
-        if available_count <= 0 {
+        if available_count <= 0 || self.weekly_reset_armed() {
             return;
         }
         self.pending_rate_limit_reset_hint = Some(history_cell::new_info_event(
@@ -573,14 +584,6 @@ impl ChatWidget {
         ));
         self.bump_active_cell_revision();
         self.request_redraw();
-    }
-
-    fn take_next_rate_limit_reset_request_id(&mut self) -> u64 {
-        let request_id = self.next_rate_limit_reset_request_id;
-        self.next_rate_limit_reset_request_id = self
-            .next_rate_limit_reset_request_id
-            .wrapping_add(/*rhs*/ 1);
-        request_id
     }
 }
 

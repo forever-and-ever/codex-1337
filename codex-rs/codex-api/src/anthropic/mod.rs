@@ -31,7 +31,6 @@ mod decoder;
 mod stream;
 mod stream_error;
 mod usage;
-mod warm;
 
 pub use client::AnthropicClient;
 pub use client::AnthropicStreamOptions;
@@ -42,7 +41,6 @@ pub use decoder::anthropic_refusal;
 pub use decoder::anthropic_stop_reason;
 pub use stream_error::AnthropicStreamError;
 pub use stream_error::AnthropicStreamProgress;
-pub use warm::AnthropicWarmingRequest;
 
 /// Canonical history borrowed by the native Messages encoder, without a Responses payload.
 pub struct AnthropicPrompt<'a> {

@@ -5,6 +5,7 @@ import type { JsonValue } from "../serde_json/JsonValue";
 import type { RateLimitResetCreditsSummary } from "./RateLimitResetCreditsSummary";
 import type { RateLimitSnapshot } from "./RateLimitSnapshot";
 import type { ResetCreditConfirmation } from "./ResetCreditConfirmation";
+import type { WeeklyReset } from "./WeeklyReset";
 
 export type GetAccountRateLimitsResponse = {
 /**
@@ -32,4 +33,4 @@ rateLimitUpsell: JsonValue | null,
 /**
  * Confirmation required to spend this read's payer's reset credits.
  */
-resetCreditConfirmation: ResetCreditConfirmation | null, };
+resetCreditConfirmation: ResetCreditConfirmation | null, weeklyReset?: WeeklyReset, };

@@ -91,7 +91,6 @@ from .v2_all import ThreadStartedNotification
 from .v2_all import ThreadStatusChangedNotification
 from .v2_all import ThreadTokenUsageUpdatedNotification
 from .v2_all import ThreadUnarchivedNotification
-from .v2_all import ThreadWarmingStoppedNotification
 from .v2_all import ThreadWorkStatusUpdatedNotification
 from .v2_all import TurnCompletedNotification
 from .v2_all import TurnDiffUpdatedNotification
@@ -99,6 +98,7 @@ from .v2_all import TurnModerationMetadataNotification
 from .v2_all import TurnPlanUpdatedNotification
 from .v2_all import TurnStartedNotification
 from .v2_all import WarningNotification
+from .v2_all import WeeklyResetUpdate
 from .v2_all import WindowsSandboxSetupCompletedNotification
 from .v2_all import WindowsWorldWritableWarningNotification
 
@@ -187,7 +187,6 @@ KnownNotificationPayload: TypeAlias = (
     | ThreadStatusChangedNotification
     | ThreadTokenUsageUpdatedNotification
     | ThreadUnarchivedNotification
-    | ThreadWarmingStoppedNotification
     | ThreadWorkStatusUpdatedNotification
     | TurnCompletedNotification
     | TurnDiffUpdatedNotification
@@ -195,6 +194,7 @@ KnownNotificationPayload: TypeAlias = (
     | TurnPlanUpdatedNotification
     | TurnStartedNotification
     | WarningNotification
+    | WeeklyResetUpdate
     | WindowsSandboxSetupCompletedNotification
     | WindowsWorldWritableWarningNotification
 )
@@ -204,6 +204,7 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "account/login/completed": AccountLoginCompletedNotification,
     "account/rateLimits/updated": AccountRateLimitsUpdatedNotification,
     "account/updated": AccountUpdatedNotification,
+    "account/weeklyReset/updated": WeeklyResetUpdate,
     "app/list/updated": AppListUpdatedNotification,
     "autoApprovalReview/strictReviewRequired": StrictReviewRequiredNotification,
     "command/exec/outputDelta": CommandExecOutputDeltaNotification,
@@ -286,7 +287,6 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "thread/status/changed": ThreadStatusChangedNotification,
     "thread/tokenUsage/updated": ThreadTokenUsageUpdatedNotification,
     "thread/unarchived": ThreadUnarchivedNotification,
-    "thread/warming/stopped": ThreadWarmingStoppedNotification,
     "thread/workStatus/updated": ThreadWorkStatusUpdatedNotification,
     "turn/completed": TurnCompletedNotification,
     "turn/diff/updated": TurnDiffUpdatedNotification,

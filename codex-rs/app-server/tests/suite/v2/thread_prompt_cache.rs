@@ -3,8 +3,6 @@ use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_mock_responses_server_sequence;
 use codex_app_server_protocol::PromptCacheEstimate;
-use codex_app_server_protocol::PromptCacheWarming;
-use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadPromptCacheUpdatedNotification;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
@@ -24,9 +22,7 @@ use tokio::time::timeout;
 
 const READ_TIMEOUT: Duration = Duration::from_mins(/*mins*/ 1);
 
-// Cache evidence reaches attaching clients without conflating passive warmth and active warming.
 // Other Responses providers do not inherit OpenAI's retention, and a restart invents no lease.
-// Native Claude requests reach only api.anthropic.com, so its holds have no mock here.
 #[tokio::test]
 async fn observed_cache_usage_controls_warmth_across_completion_attach_and_restart() -> Result<()> {
     for provider in ["OpenAI", "Other Responses provider"] {
@@ -69,22 +65,6 @@ async fn observed_cache_usage_controls_warmth_across_completion_attach_and_resta
         let started: ThreadStartResponse =
             timeout(READ_TIMEOUT, app.read_response(request)).await??;
         let thread_id = started.thread.id;
-
-        let request = app
-            .send_request(
-                "thread/warming/set",
-                Some(json!({"threadId": thread_id, "enabled": true})),
-            )
-            .await?;
-        let refused = timeout(
-            READ_TIMEOUT,
-            app.read_stream_until_error_message(RequestId::Integer(request)),
-        )
-        .await??;
-        assert_eq!(
-            refused.error.message,
-            "Only Claude conversations can be warmed."
-        );
 
         for (index, (read, write)) in usage.into_iter().enumerate() {
             let before = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
@@ -141,7 +121,6 @@ async fn observed_cache_usage_controls_warmth_across_completion_attach_and_resta
             } else {
                 assert_eq!(attached.estimate, PromptCacheEstimate::Cold);
             }
-            assert_eq!(attached.warming, PromptCacheWarming::Off);
         }
 
         timeout(READ_TIMEOUT, app.shutdown_gracefully()).await??;
@@ -163,7 +142,6 @@ async fn observed_cache_usage_controls_warmth_across_completion_attach_and_resta
         .await??;
         // Resume checkpoints settings, not cache evidence: no request lease survives in metadata.
         assert_eq!(restored.estimate, PromptCacheEstimate::Cold);
-        assert_eq!(restored.warming, PromptCacheWarming::Off);
         timeout(READ_TIMEOUT, app.shutdown_gracefully()).await??;
     }
     Ok(())

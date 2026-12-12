@@ -51,6 +51,8 @@ use std::sync::RwLock;
 
 #[path = "claude_quota.rs"]
 mod claude_quota;
+#[path = "reset_action.rs"]
+mod reset_action;
 pub(crate) use claude_quota::claude_quota_data;
 pub(crate) use claude_quota::claude_quota_snapshot;
 
@@ -76,6 +78,7 @@ struct StatusRateLimitState {
     account: Option<StatusAccountDisplay>,
     rate_limits: StatusRateLimitData,
     refreshing_rate_limits: bool,
+    reset_action: Option<String>,
     openrouter_status: Vec<(&'static str, String)>,
     token_usage: StatusTokenUsageData,
 }
@@ -393,6 +396,7 @@ impl StatusReport {
         };
         let mut rate_limit_state = StatusRateLimitState {
             account,
+            reset_action: None,
             openrouter_status: Vec::new(),
             token_usage: StatusTokenUsageData::new(token_info, total_usage),
             rate_limits,
@@ -870,6 +874,9 @@ impl StatusReport {
         } else {
             self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);
         }
+        if tabbed && rate_limit_state.reset_action.is_some() {
+            push_label(&mut labels, &mut seen, "Redeem reset");
+        }
         self.thread_usage.push_labels(&mut labels, &mut seen);
 
         // The panel supplies its own gutter and limits long labels to leave room for values.
@@ -993,6 +1000,9 @@ impl StatusReport {
             );
         } else {
             overview.extend(self.rate_limit_rows(&rate_limit_state, available_width, &formatter));
+        }
+        if tabbed && let Some(description) = &rate_limit_state.reset_action {
+            overview.push(Self::reset_row(&formatter, description));
         }
         let thread_usage_rows = self.thread_usage.rows(&formatter, value_width);
         if !thread_usage_rows.is_empty() {

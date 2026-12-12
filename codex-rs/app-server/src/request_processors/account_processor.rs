@@ -28,6 +28,7 @@ mod rate_limit_resets;
 mod security_setup;
 mod usage;
 mod voice_settings;
+mod weekly_reset;
 mod workspace_routing;
 
 pub(super) use enterprise_login::EnterpriseLoginCompletion;
@@ -118,6 +119,7 @@ pub(crate) struct AccountRequestProcessor {
     _gateway_notifications: Arc<tokio_util::task::AbortOnDropHandle<()>>,
     pub(super) enterprise_login: Arc<enterprise_login::EnterpriseLoginState>,
     reset_credit_confirmations: Arc<Mutex<rate_limit_resets::ResetCreditConfirmations>>,
+    weekly_resets: Option<Arc<weekly_reset::WeeklyResets>>,
 }
 
 impl AccountRequestProcessor {
@@ -159,6 +161,7 @@ impl AccountRequestProcessor {
         config: Arc<Config>,
         config_manager: ConfigManager,
         model_catalog: Arc<ModelCatalog>,
+        owner: Option<codex_install_context::Channel>,
     ) -> Arc<Self> {
         let gateway_notifications = crate::gateway_oauth_notifications::spawn(
             Arc::clone(&auth_manager),
@@ -171,6 +174,11 @@ impl AccountRequestProcessor {
             config_manager.clone(),
         ));
         let processor = Arc::new(Self {
+            weekly_resets: owner.map(|channel| {
+                Arc::new(weekly_reset::WeeklyResets::new(
+                    channel.daemon_home(&config.codex_home),
+                ))
+            }),
             _gateway_notifications: Arc::new(gateway_notifications),
             auth_manager,
             thread_manager,
@@ -1268,13 +1276,21 @@ impl AccountRequestProcessor {
             .rate_limit_upsell
             .filter(|_| matches_active_account);
 
-        let reset_credit_confirmation = if rate_limit_reset_credits.is_some() {
-            self.bind_reset_credit_confirmation(&params, auth_manager, owner_generation)
-                .await
+        let weekly_reset = self.weekly_reset_for(&auth_manager).await;
+        let reset_credit_confirmation = if let Some(credits) = &rate_limit_reset_credits {
+            self.bind_reset_credit_confirmation(
+                &params,
+                auth_manager,
+                owner_generation,
+                credits,
+                weekly_reset.as_ref(),
+            )
+            .await
         } else {
             None
         };
         Ok(GetAccountRateLimitsResponse {
+            weekly_reset,
             reset_credit_confirmation,
             ordinary_usage_allowed: response
                 .ordinary_usage_allowed

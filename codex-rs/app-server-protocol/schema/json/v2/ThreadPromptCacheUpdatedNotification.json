@@ -44,71 +44,6 @@
           "type": "object"
         }
       ]
-    },
-    "PromptCacheWarming": {
-      "description": "Whether the server is keeping a thread's prompt cache warm.",
-      "oneOf": [
-        {
-          "properties": {
-            "type": {
-              "enum": [
-                "off"
-              ],
-              "title": "OffPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "OffPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Enabled, waiting for a request that can be replayed; lapses at `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "armed"
-              ],
-              "title": "ArmedPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "ArmedPromptCacheWarming",
-          "type": "object"
-        },
-        {
-          "description": "Replaying the last request to keep its cache warm until `endsAt`.",
-          "properties": {
-            "endsAt": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": {
-              "enum": [
-                "holding"
-              ],
-              "title": "HoldingPromptCacheWarmingType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "endsAt",
-            "type"
-          ],
-          "title": "HoldingPromptCacheWarming",
-          "type": "object"
-        }
-      ]
     }
   },
   "properties": {
@@ -117,15 +52,11 @@
     },
     "threadId": {
       "type": "string"
-    },
-    "warming": {
-      "$ref": "#/definitions/PromptCacheWarming"
     }
   },
   "required": [
     "estimate",
-    "threadId",
-    "warming"
+    "threadId"
   ],
   "title": "ThreadPromptCacheUpdatedNotification",
   "type": "object"

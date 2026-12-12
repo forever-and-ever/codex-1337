@@ -4,6 +4,7 @@ use codex_app_server_protocol::ConsumeAccountRateLimitResetCreditOutcome;
 use codex_app_server_protocol::ConsumeAccountRateLimitResetCreditResponse;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_app_server_protocol::GetWorkspaceMessagesResponse;
+use codex_app_server_protocol::InitializeCapabilities;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ModelListParams;
 use codex_app_server_protocol::ModelListResponse;
@@ -23,6 +24,147 @@ use core_test_support::mock_server;
 use pretty_assertions::assert_eq;
 use wiremock::matchers::body_json;
 use wiremock::matchers::header;
+
+// A timed-out POST may have spent the credit. The daemon must commit the claim before
+// sending it, not on receipt of the result or when a particular terminal is connected.
+#[tokio::test]
+async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() -> Result<()> {
+    use super::super::daemon_update_recovery::connect_daemon_client;
+    use super::super::daemon_update_recovery::request;
+    use super::super::daemon_update_recovery::request_shutdown;
+    use super::super::daemon_update_recovery::spawn_server;
+    use super::super::daemon_update_recovery::wait_success;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+
+    let home = TempDir::new()?;
+    let socket = home.path().join("control/server.sock");
+    let api = MockServer::start().await;
+    mock_server::run(&[&api], async {
+        create_config_toml(
+            home.path(),
+            CreateConfigTomlParams {
+                base_url: Some(api.uri()),
+                chatgpt_base_url: Some(api.uri()),
+                requires_openai_auth: Some(true),
+                ..Default::default()
+            },
+        )?;
+        let login = |id: &str| {
+            write_chatgpt_auth(
+                home.path(),
+                ChatGptAuthFixture::new(format!("access-{id}"))
+                    .email(format!("{id}@example.com"))
+                    .plan_type("pro")
+                    .account_id(id)
+                    .chatgpt_account_id(id)
+                    .chatgpt_user_id(id),
+                AuthCredentialsStoreMode::File,
+            )
+        };
+        login("alice")?;
+        let exhausted = Arc::new(AtomicBool::new(false));
+        let weekly = exhausted.clone();
+        let checked = Arc::new(Notify::new());
+        let check = checked.clone();
+        Mock::given(method("GET"))
+            .and(path("/api/codex/usage"))
+            .respond_with(move |request: &wiremock::Request| {
+                let id = request.headers["chatgpt-account-id"].to_str().unwrap();
+                if !request.headers.contains_key("x-openai-codex-luna-reserve") {
+                    check.notify_one();
+                }
+                let used = if weekly.load(Ordering::SeqCst) {
+                    100
+                } else {
+                    99
+                };
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "account_id":id, "user_id":id, "plan_type":"pro",
+                    "rate_limit_reset_credits":{"available_count":1},
+                    "rate_limit":{"allowed":false,"limit_reached":true,
+                        "primary_window":{"used_percent":100,"limit_window_seconds":18000,
+                            "reset_after_seconds":10, "reset_at":2_000_000_000},
+                        "secondary_window":{"used_percent":used,"limit_window_seconds":604_800,
+                            "reset_after_seconds":3600, "reset_at":2_000_000_000}}
+                }))
+            })
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/codex/rate-limit-reset-credits"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "available_count":1,
+                "credits":[{"id":"chosen","reset_type":"codex_rate_limits","status":"available",
+                    "granted_at":"2026-06-17T00:00:00Z","expires_at":null}]
+            })))
+            .mount(&api)
+            .await;
+        let posted = Arc::new(Notify::new());
+        let post = posted.clone();
+        Mock::given(method("POST"))
+            .and(path("/api/codex/rate-limit-reset-credits/consume"))
+            .respond_with(move |request: &wiremock::Request| {
+                assert_eq!(request.headers["chatgpt-account-id"], "alice");
+                assert_eq!(
+                    request.body_json::<serde_json::Value>().unwrap()["credit_id"],
+                    "chosen"
+                );
+                post.notify_one();
+                ResponseTemplate::new(500)
+            })
+            .expect(1)
+            .mount(&api)
+            .await;
+
+        let mut server = spawn_server(home.path(), &socket)?;
+        let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
+        let read = "account/rateLimits/read";
+        let set = "account/weeklyReset/set";
+        let params = json!({"supportsLunaReserve":true});
+        let quota = request(&mut client, 2, read, params.clone()).await?;
+        let arm = json!({"action":"arm","confirmation":quota["resetCreditConfirmation"],
+                         "creditId":"chosen","revision":0});
+        let armed = request(&mut client, 3, set, arm.clone()).await?;
+        assert_eq!(armed["reset"]["state"], "armed");
+        timeout(DEFAULT_READ_TIMEOUT, checked.notified()).await?;
+        let mut other = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
+        let (a, b) = tokio::try_join!(
+            request(&mut client, 4, read, params.clone()),
+            request(&mut other, 2, read, params.clone())
+        )?;
+        assert_eq!(a["weeklyReset"], armed["reset"]);
+        assert_eq!(b["weeklyReset"], armed["reset"]);
+        let cancel = json!({"action":"cancel","accountId":"alice:alice","revision":1});
+        request(&mut other, 3, set, cancel.clone()).await?;
+        assert!(request(&mut client, 5, set, arm).await.is_err());
+        let quota = request(&mut client, 6, read, params.clone()).await?;
+        let arm = json!({"action":"arm","confirmation":quota["resetCreditConfirmation"],
+                         "creditId":"chosen","revision":quota["weeklyReset"]["revision"]});
+        request(&mut client, 7, set, arm).await?;
+        assert!(request(&mut other, 4, set, cancel).await.is_err());
+        drop((client, other));
+        request_shutdown(&server, &socket).await?;
+        wait_success(&mut server).await?;
+
+        login("bob")?;
+        exhausted.store(true, Ordering::SeqCst);
+        let mut server = spawn_server(home.path(), &socket)?;
+        timeout(Duration::from_secs(15), posted.notified()).await?;
+        request_shutdown(&server, &socket).await?;
+        wait_success(&mut server).await?;
+
+        login("alice")?;
+        let mut server = spawn_server(home.path(), &socket)?;
+        let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
+        let after = request(&mut client, 2, read, params).await?;
+        assert_eq!(after["weeklyReset"]["state"], "unconfirmed");
+        request_shutdown(&server, &socket).await?;
+        wait_success(&mut server).await?;
+        Ok(())
+    })
+    .await
+}
 
 // A provider that does not use OpenAI authentication starts without any OpenAI login.
 // Saved native identities, default preferences and captured conversation accounts

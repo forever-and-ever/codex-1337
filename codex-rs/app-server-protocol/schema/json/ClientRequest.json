@@ -5335,6 +5335,64 @@
       ],
       "type": "object"
     },
+    "SetWeeklyResetParams": {
+      "oneOf": [
+        {
+          "properties": {
+            "action": {
+              "enum": [
+                "arm"
+              ],
+              "type": "string"
+            },
+            "confirmation": {
+              "$ref": "#/definitions/ResetCreditConfirmation"
+            },
+            "credit_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action",
+            "confirmation",
+            "revision"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "account_id": {
+              "type": "string"
+            },
+            "action": {
+              "enum": [
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "account_id",
+            "action",
+            "revision"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Settings": {
       "description": "Settings for a collaboration mode.",
       "properties": {
@@ -7148,21 +7206,6 @@
       ],
       "type": "object"
     },
-    "ThreadSetWarmingParams": {
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "enabled",
-        "threadId"
-      ],
-      "type": "object"
-    },
     "ThreadShellCommandParams": {
       "properties": {
         "command": {
@@ -8346,30 +8389,6 @@
         "params"
       ],
       "title": "Thread/alarm/disarmRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/warming/set"
-          ],
-          "title": "Thread/warming/setRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadSetWarmingParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/warming/setRequest",
       "type": "object"
     },
     {
@@ -10887,6 +10906,30 @@
         "method"
       ],
       "title": "Account/rateLimits/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "account/weeklyReset/set"
+          ],
+          "title": "Account/weeklyReset/setRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/SetWeeklyResetParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Account/weeklyReset/setRequest",
       "type": "object"
     },
     {

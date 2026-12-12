@@ -15,7 +15,6 @@ use codex_login::anthropic::SubscriptionGrant;
 use codex_model_provider::AnthropicAuthContext;
 use codex_model_provider::create_model_provider_with_anthropic_account;
 use codex_model_provider_info::ModelProviderAdapter;
-use codex_protocol::openai_models::AnthropicCacheTtl;
 use codex_protocol::openai_models::AnthropicModelCapabilities;
 use codex_protocol::openai_models::AnthropicThinkingMode;
 use codex_protocol::openai_models::ReasoningEffortPreset;
@@ -31,6 +30,7 @@ use pretty_assertions::assert_eq;
 use std::path::Path;
 use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 use wiremock::Request as MockRequest;
 use wiremock::matchers::header;
 
@@ -226,9 +226,9 @@ async fn native_request_pins_recovery_then_switches_with_exact_custom_tool_repla
     });
     Arc::get_mut(&mut client.state).unwrap().provider =
         codex_model_provider::ProviderHandle::custom(boundary.clone());
-    let warmer = Arc::new(WarmCapture::default());
-    client.bind_prompt_cache_observer(Some(warmer.clone()));
-    let (events_tx, events_rx) = async_channel::unbounded();
+    let cache_capture = Arc::new(CacheCapture::default());
+    client.bind_prompt_cache_observer(Some(cache_capture.clone()));
+    let (events_tx, _events_rx) = async_channel::unbounded();
     client.event_sender = Some(events_tx);
     let client = Arc::new(client);
     *boundary.client.lock().unwrap() = Arc::downgrade(&client);
@@ -388,20 +388,13 @@ async fn native_request_pins_recovery_then_switches_with_exact_custom_tool_repla
     );
     // Each completed request reports the TTL its own model and effort resolved.
     assert_eq!(
-        *warmer.lore.lock().unwrap(),
-        [
-            crate::WarmingLore::Claude {
-                ttl: AnthropicCacheTtl::FiveMinutes
-            },
-            crate::WarmingLore::Claude {
-                ttl: AnthropicCacheTtl::OneHour
-            },
-        ]
+        *cache_capture.lifetimes.lock().unwrap(),
+        [Duration::from_mins(5), Duration::from_hours(1)]
     );
     // A completed native request can be uncached; its actual usage, not the presence of a TTL,
     // distinguishes it from the later request that read the prefix.
     assert_eq!(
-        warmer
+        cache_capture
             .usage
             .lock()
             .unwrap()
@@ -409,54 +402,6 @@ async fn native_request_pins_recovery_then_switches_with_exact_custom_tool_repla
             .map(|usage| (usage.cached_input_tokens, usage.cache_write_input_tokens))
             .collect::<Vec<_>>(),
         [(0, 0), (100, 0)]
-    );
-    let replay = warmer
-        .replay
-        .lock()
-        .unwrap()
-        .take()
-        .expect("cached inference has a warming request");
-    let history_before = prompt.input.clone();
-    while events_rx.try_recv().is_ok() {}
-    Mock::given(method("POST"))
-        .and(path("/v1/messages"))
-        .and(header("authorization", "Bearer bearer-b"))
-        .and(wiremock::matchers::body_partial_json(
-            json!({"max_tokens":0,"stream":false}),
-        ))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "usage":{"input_tokens":5,"output_tokens":0,"cache_read_input_tokens":100,
-            "cache_creation_input_tokens":0}
-        })))
-        .expect(/*r*/ 1)
-        .mount(&server)
-        .await;
-    let (_, usage) = replay.send(|| true).await?.expect("wanted replay sent");
-    assert_eq!(
-        usage,
-        TokenUsage {
-            input_tokens: 105,
-            cached_input_tokens: 100,
-            total_tokens: 105,
-            ..Default::default()
-        }
-    );
-    let requests = server.received_requests().await.unwrap();
-    let mut expected: serde_json::Value = serde_json::from_slice(&requests[2].body)?;
-    expected["max_tokens"] = json!(0);
-    expected["stream"] = json!(false);
-    let warm = requests.last().unwrap();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&warm.body)?,
-        expected
-    );
-    for name in ["anthropic-beta", "anthropic-version", "authorization"] {
-        assert_eq!(warm.headers[name], requests[2].headers[name]);
-    }
-    assert_eq!(prompt.input, history_before);
-    assert!(
-        events_rx.try_recv().is_err(),
-        "side replay emitted a protocol event"
     );
     // Admission is independent of the later conversation route and token rotation.
     let mut auxiliary = test_model_client(SessionSource::Exec);
@@ -836,28 +781,24 @@ async fn native_regular_replay_profiles(
 }
 
 #[derive(Default)]
-struct WarmCapture {
-    lore: Mutex<Vec<crate::WarmingLore>>,
+struct CacheCapture {
+    lifetimes: Mutex<Vec<Duration>>,
     usage: Mutex<Vec<TokenUsage>>,
-    replay: Mutex<Option<crate::WarmingRequest>>,
 }
 
-impl crate::PromptCacheObserver for WarmCapture {
+impl crate::PromptCacheObserver for CacheCapture {
     fn epoch(&self, _thread: ThreadId) -> u64 {
         0
     }
-    fn fact(&self, _thread: ThreadId, _fact: crate::PromptCacheFact) {}
+    fn invalidate(&self, _thread: ThreadId) {}
     fn completed(&self, _thread: ThreadId, request: crate::CompletedRequest) {
-        self.lore.lock().unwrap().push(request.lore);
+        self.lifetimes.lock().unwrap().push(request.lifetime);
         self.usage.lock().unwrap().push(request.usage);
-        if let Ok(replay) = request.replay {
-            *self.replay.lock().unwrap() = Some(replay);
-        }
     }
 }
 
-impl std::fmt::Debug for WarmCapture {
+impl std::fmt::Debug for CacheCapture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WarmCapture").finish_non_exhaustive()
+        f.debug_struct("CacheCapture").finish_non_exhaustive()
     }
 }
