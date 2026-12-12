@@ -895,6 +895,7 @@ impl App {
         app_server: &mut AppServerSession,
         mut event: TuiEvent,
     ) -> Result<AppRunControl> {
+        self.arm_prompt_recall(&event, app_server);
         if let TuiEvent::Key(key) = &mut event {
             *key = self.resolve_key_layout(tui, *key);
         }
@@ -1407,6 +1408,7 @@ impl App {
             match event {
                 TuiEvent::Key(key_event) => {
                     self.handle_key_event(tui, app_server, key_event).await;
+                    self.request_prompt_page(app_server);
                 }
                 TuiEvent::Paste(pasted) => {
                     if !pasted.is_empty() && self.chat_widget.no_modal_or_popup_active() {

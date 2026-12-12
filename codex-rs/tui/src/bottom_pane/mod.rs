@@ -289,6 +289,7 @@ pub(crate) use chat_composer::QueuedInputAction;
 pub(crate) use chat_composer::RestrictedInputMode;
 pub(crate) use chat_composer::ShellPrefixHandling;
 pub(crate) use chat_composer_history::HistoryEntry;
+pub(crate) use chat_composer_history::Prompt;
 
 use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::status_indicator_widget::StatusHeader;
@@ -2571,7 +2572,7 @@ impl BottomPane {
         self.composer.record_local_user_message_history(entry);
     }
 
-    pub(crate) fn record_replayed_user_message_history(&mut self, entry: HistoryEntry) {
+    pub(crate) fn record_replayed_user_message_history(&mut self, entry: impl Into<Prompt>) {
         self.composer.record_replayed_user_message_history(entry);
     }
 

@@ -46,6 +46,13 @@ pub(crate) enum HistoryPaginationUpdate {
 }
 
 impl AppServerSession {
+    /// Empty turn envelopes can outlast the last page containing message items.
+    pub(crate) fn has_older_items(&self, id: ThreadId) -> bool {
+        self.history_pagination
+            .get(&id)
+            .is_some_and(|page| page.next_item_cursor.is_some())
+    }
+
     pub(crate) fn apply_history_preparation(&mut self, update: HistoryPaginationUpdate) {
         match update {
             HistoryPaginationUpdate::Untracked => {}

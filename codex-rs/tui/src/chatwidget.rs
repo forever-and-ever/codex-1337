@@ -409,6 +409,7 @@ use self::realtime::RealtimeConversationUiState;
 mod read_only;
 mod rendering;
 pub(crate) use read_only::ReadOnlyThread;
+mod recall;
 mod replay;
 mod review;
 mod review_popups;
@@ -1333,16 +1334,9 @@ impl ChatWidget {
             if self.review.is_review_mode {
                 return;
             }
-            let (mention_bindings, text_elements) = recalled_mentions(items);
-            self.bottom_pane
-                .record_replayed_user_message_history(HistoryEntry {
-                    text: display.message.clone(),
-                    text_elements,
-                    local_image_paths: display.local_images.clone(),
-                    remote_image_urls: display.remote_image_urls.clone(),
-                    mention_bindings,
-                    pending_pastes: Vec::new(),
-                });
+            self.bottom_pane.record_replayed_user_message_history(
+                recall::recall_entry(items).anchored(identity.anchor.clone()),
+            );
             self.on_identified_user_message_display(display, identity, timestamp);
             return;
         }

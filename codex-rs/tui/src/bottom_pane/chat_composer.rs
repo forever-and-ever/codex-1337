@@ -119,8 +119,9 @@
 //!
 //! [`ChatComposerHistory`] keeps Up/Down within the current conversation: replayed prompts
 //! (including inherited fork history) and local submissions retain text, elements, and attachments.
-//! Ctrl+R additionally searches persistent cross-session history, whose text-only entries recover
-//! task-link elements and mention bindings, but not attachments.
+//! Up at the oldest loaded prompt requests another bounded history page. Edits and other input
+//! cancel the pending move without dropping the page. Ctrl+R also searches persistent cross-session
+//! history. Its text-only entries recover task-link elements and mention bindings, but not attachments.
 //!
 //! Plain-text history recall strips images and their placeholders.
 //! When recalling a persistent entry, encoded task links restore atomic elements and bindings.
@@ -462,6 +463,7 @@ mod hints;
 mod history_search;
 mod inline_input;
 mod mouse;
+mod recall;
 pub(crate) use mouse::ClipboardPasteTarget;
 mod passive_hints;
 mod paste_input;
@@ -704,6 +706,7 @@ pub(crate) struct ChatComposer {
     pub(super) picker_usage: PickerUsage,
     app_event_tx: AppEventSender,
     history: ChatComposerHistory,
+    recall: recall::Recall,
     pub(super) command_center_enabled: bool,
     // Keep the footer payload out of the composer's stack frame during session navigation.
     footer: Box<FooterState>,
@@ -840,6 +843,7 @@ impl ChatComposer {
             picker_usage: PickerUsage::default(),
             app_event_tx,
             history: ChatComposerHistory::new(),
+            recall: recall::Recall::Idle,
             command_center_enabled: false,
             local_shell_admission: None,
             footer: Box::new(FooterState {
@@ -1311,6 +1315,7 @@ impl ChatComposer {
         log_id: u64,
         entry_count: usize,
     ) {
+        self.recall = recall::Recall::Idle;
         self.history.set_metadata(thread_id, log_id, entry_count);
     }
 
@@ -1377,8 +1382,8 @@ impl ChatComposer {
         self.history.record_local_submission(entry);
     }
 
-    pub(crate) fn record_replayed_user_message_history(&mut self, entry: HistoryEntry) {
-        self.history.record_local_submission(entry);
+    pub(crate) fn record_replayed_user_message_history(&mut self, entry: impl Into<super::Prompt>) {
+        self.history.record_prompt(entry.into());
     }
 
     /// Replace the composer content with text from an external editor.
@@ -3821,9 +3826,10 @@ impl ChatComposer {
         if history_up_pressed || history_down_pressed {
             if self.history_recall_available()
                 && self.draft.textarea.mouse_selection_range().is_none()
-                && self
-                    .history
-                    .should_handle_navigation(&self.current_text(), self.logical_cursor())
+                && ((history_up_pressed && self.is_empty())
+                    || self
+                        .history
+                        .should_handle_navigation(&self.current_text(), self.logical_cursor()))
             {
                 let replace_entry = if history_up_pressed {
                     self.history.navigate_up()
@@ -3832,6 +3838,9 @@ impl ChatComposer {
                 };
                 if let Some(entry) = replace_entry {
                     self.apply_history_entry(entry);
+                    return (InputResult::None, true);
+                }
+                if history_up_pressed && self.request_earlier_prompt() {
                     return (InputResult::None, true);
                 }
             }

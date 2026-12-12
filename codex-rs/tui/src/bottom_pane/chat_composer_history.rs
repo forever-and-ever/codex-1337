@@ -18,6 +18,7 @@
 //! or change normal history browsing.
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use crate::app_event::AppEvent;
@@ -27,6 +28,9 @@ use crate::mention_codec::decode_history_mentions_with_at_mentions;
 use codex_message_history::HistoryBatchCursor;
 use codex_protocol::ThreadId;
 use codex_protocol::user_input::TextElement;
+
+mod recall;
+pub(crate) use recall::Prompt;
 
 #[path = "chat_composer_history/search_batch.rs"]
 mod search_batch;
@@ -140,7 +144,7 @@ pub(crate) struct ChatComposerHistory {
 
     /// This conversation's replayed and locally submitted prompts (newest at END).
     /// Local entries retain full draft state (text elements, image paths, pending pastes, remote image URLs).
-    local_history: Vec<HistoryEntry>,
+    local_history: VecDeque<Prompt>,
 
     /// Persistent offsets fetched on demand, with `None` for malformed batch rows.
     fetched_history: HashMap<usize, Option<HistoryEntry>>,
@@ -259,7 +263,7 @@ impl ChatComposerHistory {
             thread_id: None,
             persistent_log_id: None,
             persistent_entry_count: 0,
-            local_history: Vec::new(),
+            local_history: VecDeque::new(),
             fetched_history: HashMap::new(),
             history_cursor: None,
             last_history_text: None,
@@ -297,39 +301,12 @@ impl ChatComposerHistory {
         self.search = None;
     }
 
-    /// Return draft history recorded before the composer became associated with a thread.
-    pub(crate) fn startup_local_history(&self) -> &[HistoryEntry] {
-        if self.thread_id.is_none() {
-            &self.local_history
-        } else {
-            &[]
-        }
-    }
-
     /// Records a current-session submission so it can be recalled with full draft metadata.
     ///
     /// Empty submissions are ignored, adjacent duplicates are collapsed, and active navigation or
     /// search state is reset because a new newest entry changes the combined history offset space.
     pub fn record_local_submission(&mut self, entry: HistoryEntry) {
-        if entry.text.is_empty()
-            && entry.text_elements.is_empty()
-            && entry.local_image_paths.is_empty()
-            && entry.remote_image_urls.is_empty()
-            && entry.mention_bindings.is_empty()
-            && entry.pending_pastes.is_empty()
-        {
-            return;
-        }
-        self.history_cursor = None;
-        self.last_history_text = None;
-        self.search = None;
-
-        // Avoid inserting a duplicate if identical to the previous entry.
-        if self.local_history.last().is_some_and(|prev| prev == &entry) {
-            return;
-        }
-
-        self.local_history.push(entry);
+        self.record_prompt(entry.into());
     }
 
     /// Track the displayed text when a composer normalizes a recalled entry.
@@ -393,15 +370,7 @@ impl ChatComposerHistory {
 
     /// Recall an older conversation-local prompt without consulting global history.
     pub fn navigate_up(&mut self) -> Option<HistoryEntry> {
-        self.search = None;
-        let next_idx = match self.history_cursor {
-            None => self.local_history.len().checked_sub(/*rhs*/ 1)?,
-            Some(idx) => idx.checked_sub(/*rhs*/ 1)?,
-        };
-        let entry = self.local_history.get(next_idx)?.clone();
-        self.history_cursor = Some(next_idx);
-        self.record_recalled_text(entry.text.clone());
-        Some(entry)
+        self.navigate(HistorySearchDirection::Older)
     }
 
     /// Handles Down by moving toward newer entries or clearing the composer past the newest entry.
@@ -410,21 +379,7 @@ impl ChatComposerHistory {
     /// caller should clear the composer draft. As with Up, invoking this during Ctrl+R search clears
     /// search state and resumes normal shell-style browsing.
     pub fn navigate_down(&mut self) -> Option<HistoryEntry> {
-        self.search = None;
-        let next_idx = self.history_cursor? + 1;
-        match self.local_history.get(next_idx).cloned() {
-            Some(entry) => {
-                self.history_cursor = Some(next_idx);
-                self.record_recalled_text(entry.text.clone());
-                Some(entry)
-            }
-            None => {
-                // Past newest – clear and exit browsing mode.
-                self.history_cursor = None;
-                self.last_history_text = None;
-                Some(HistoryEntry::new(String::new()))
-            }
-        }
+        self.navigate(HistorySearchDirection::Newer)
     }
 
     /// Integrates a persistent history entry response into the cache and active search.
@@ -708,7 +663,7 @@ impl ChatComposerHistory {
         if offset >= self.persistent_entry_count {
             self.local_history
                 .get(offset - self.persistent_entry_count)
-                .cloned()
+                .map(|prompt| prompt.entry.clone())
         } else {
             self.fetched_history.get(&offset).cloned().flatten()
         }
@@ -885,7 +840,7 @@ mod tests {
         history.record_local_submission(HistoryEntry::new("hello".to_string()));
         assert_eq!(history.local_history.len(), 1);
         assert_eq!(
-            history.local_history.last().unwrap(),
+            &history.local_history.back().unwrap().entry,
             &HistoryEntry::new("hello".to_string())
         );
 
@@ -897,7 +852,7 @@ mod tests {
         history.record_local_submission(HistoryEntry::new("world".to_string()));
         assert_eq!(history.local_history.len(), 2);
         assert_eq!(
-            history.local_history.last().unwrap(),
+            &history.local_history.back().unwrap().entry,
             &HistoryEntry::new("world".to_string())
         );
     }

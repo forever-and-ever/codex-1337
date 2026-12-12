@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::transcript_splice::TranscriptSplice;
 mod failed_turns;
+mod recall;
 
 use super::*;
 use crate::app_server_session::HISTORY_ITEM_PAGE_LIMIT;
@@ -96,6 +97,7 @@ impl App {
 
     pub(super) fn fail_older_history_page(&mut self, tui: &tui::Tui, thread_id: ThreadId) {
         if self.chat_widget.thread_id() == Some(thread_id) {
+            self.chat_widget.arm_prompt_recall(false);
             self.transcript_view.history = TranscriptHistoryState::Failed;
             if let Some(Overlay::Transcript(overlay)) = self.overlay.as_mut() {
                 overlay.set_history_state(TranscriptHistoryState::Failed);
@@ -240,6 +242,9 @@ impl App {
         };
         let width = tui.terminal.last_known_screen_size.width;
         self.remove_hidden_review_cells(tui, &hidden_item_ids, thread_id);
+        if !parked {
+            self.advance_prompt_recall(app_server, &items, &hidden_item_ids);
+        }
         let mut cells = self.project_older_history_cells(
             tui,
             items,
@@ -605,6 +610,7 @@ impl App {
         }
         if self.scrollback_has_older_history
             && (continue_to_start
+                || self.chat_widget.awaiting_prompt()
                 || self.browsing_needs_history()
                 || self.transcript_needs_history())
             && self.request_older_history_page(app_server, thread_id)

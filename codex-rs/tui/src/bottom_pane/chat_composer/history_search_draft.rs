@@ -31,7 +31,7 @@ impl ChatComposer {
             remote_image_urls: draft.remote_image_urls,
             mention_bindings: draft.mention_bindings,
             pending_pastes: draft.pending_pastes,
-            startup_local_history: self.history.startup_local_history().to_vec(),
+            startup_local_history: self.history.startup_local_history(),
             last_composer_activity_at: None,
             sparkle_draft: self.sparkle.draft.get(),
         }
