@@ -24,7 +24,22 @@ impl TranscriptView {
             return Some(TranscriptFooter {
                 text: vec![
                     Line::from(format!("Copy {}", mode.label.to_lowercase())).bold(),
-                    navigation_line("↑/↓/j/k select · g/G ends · enter copy · esc close"),
+                    if self.annotatable_copy_reply().is_some() {
+                        first_fitting_line(
+                            [
+                                "↑/↓/j/k select · g/G ends · enter copy · a annotate · esc close",
+                                "↑/↓ select · enter copy · a annotate · esc close",
+                                "enter copy · a annotate · esc close",
+                                "a annotate · esc close",
+                                "a annotate",
+                            ]
+                            .into_iter()
+                            .map(navigation_line),
+                            width,
+                        )
+                    } else {
+                        navigation_line("↑/↓/j/k select · g/G ends · enter copy · esc close")
+                    },
                 ]
                 .into(),
                 cursor_column: None,

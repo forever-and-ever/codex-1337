@@ -300,6 +300,7 @@ mod input_submission;
 mod interrupts;
 mod plan_review_delivery;
 mod questions;
+mod reply_draft;
 mod session_draft;
 mod startup_handoff;
 mod startup_submission;

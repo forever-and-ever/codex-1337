@@ -140,7 +140,7 @@ impl App {
                     && slot.instance == instance
                     && slot.backend == server.backend_id()
                     && let Phase::Ready(view) = &mut slot.phase
-                    && current == Some(view.key().thread_id)
+                    && current == view.key().map(|key| key.thread_id)
                 {
                     view.set_comparison(result, self.keymap.pager.clone());
                 }
@@ -152,7 +152,7 @@ impl App {
                 let Phase::Ready(view) = &slot.phase else {
                     return Ok(());
                 };
-                if view.key() != &key {
+                if view.key() != Some(&key) {
                     return Ok(());
                 }
                 let instance = slot.instance;
@@ -192,7 +192,7 @@ impl App {
                 let Phase::Ready(view) = &mut slot.phase else {
                     return Ok(());
                 };
-                if view.key() != &key || view.markdown() != markdown {
+                if view.key() != Some(&key) || view.markdown() != markdown {
                     return Ok(());
                 }
                 let result = if self.reconnect.offline

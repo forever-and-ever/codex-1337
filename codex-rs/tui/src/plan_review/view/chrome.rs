@@ -23,7 +23,9 @@ pub(super) enum Hints<'a> {
         has_changes: bool,
     },
     Changes(&'a Changes),
+    Reply,
     Notes,
+    Discard(&'a super::Discard),
     Editor,
 }
 
@@ -31,6 +33,7 @@ pub(super) fn surround(
     area: Rect,
     buf: &mut Buffer,
     count: usize,
+    purpose: &super::Purpose,
     notice: Option<&str>,
     hints: Option<Hints<'_>>,
 ) -> Rect {
@@ -40,8 +43,13 @@ pub(super) fn surround(
         width: area.width.saturating_sub(horizontal * 2),
         ..area
     };
+    let title = if purpose.is_reply() {
+        "Reply annotations"
+    } else {
+        "Plan review"
+    };
     let heading = format!(
-        "Plan review · {count} {}",
+        "{title} · {count} {}",
         if count == 1 { "note" } else { "notes" }
     );
     let mut header = vec![heading.bold()];
@@ -68,6 +76,22 @@ pub(super) fn surround(
             "Tab: notes · Ctrl+S: send all · Esc: close · Click a note: edit".into(),
         ],
         Some(Hints::Changes(changes)) => changes.hints(),
+        Some(Hints::Reply) => [
+            "Shift+arrows: select · Enter: add/edit · Drag, then right-click: add".into(),
+            "Tab: notes · Ctrl+Enter: add to draft · Esc: close".into(),
+        ],
+        Some(Hints::Notes) if purpose.is_reply() => [
+            "↑/↓: select · Enter: edit · →: jump to text".into(),
+            "Delete: remove note · Ctrl+Enter: add to draft · Esc: back".into(),
+        ],
+        Some(Hints::Discard(discard)) => [
+            match discard {
+                super::Discard::Batch => "Discard all reply notes?",
+                super::Discard::Edit(_) => "Discard changes to this note?",
+            }
+            .into(),
+            "Enter: discard · Esc: keep editing".into(),
+        ],
         Some(Hints::Notes) => [
             "↑/↓: select · Enter: edit · →: jump to text".into(),
             "Delete: remove note · Esc: back to plan".into(),

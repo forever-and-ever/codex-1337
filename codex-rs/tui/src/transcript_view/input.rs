@@ -28,6 +28,7 @@ pub(crate) enum ViewAction {
     CopyOnSelect(String),
     PrimarySelection(String),
     CopyAndFollow(String),
+    AnnotateReply(String),
     OpenLink(String),
     OpenThreadLink(ThreadId),
 }
@@ -117,6 +118,7 @@ impl TranscriptView {
             | ViewAction::ExitSelectMode
             | ViewAction::Copy(_)
             | ViewAction::CopyAndFollow(_)
+            | ViewAction::AnnotateReply(_)
             | ViewAction::OpenLink(_)
             | ViewAction::OpenThreadLink(_) => SelectionCopy::Explicit,
         }

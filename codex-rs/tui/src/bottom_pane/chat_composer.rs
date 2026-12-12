@@ -468,6 +468,7 @@ pub(crate) use mouse::ClipboardPasteTarget;
 mod passive_hints;
 mod paste_input;
 mod popup_state;
+mod reply_draft;
 pub(crate) use alarm_indicator::alarm_label;
 
 mod tray;

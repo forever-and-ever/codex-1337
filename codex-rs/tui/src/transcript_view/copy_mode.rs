@@ -34,13 +34,7 @@ impl TranscriptView {
                 let text = if cell.as_any().is::<AgentMarkdownCell>() {
                     // Raw lines retain this cell's visible Markdown after hidden directives
                     // were removed during consolidation, independently of the latest cache.
-                    let markdown = cell
-                        .raw_lines()
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    crate::markdown_render::followup_labels(&markdown).into_owned()
+                    visible_reply_markdown(cell.as_ref())
                 } else {
                     cell.copy_source()?.to_owned()
                 };
@@ -77,6 +71,16 @@ impl TranscriptView {
                 self.move_copy_target(cells, code)
             }
             KeyCode::Esc => self.jump_to_latest(),
+            KeyCode::Char('a')
+                if key.kind == crossterm::event::KeyEventKind::Press
+                    && key.modifiers.is_empty() =>
+            {
+                return self
+                    .annotatable_copy_reply()
+                    .map_or(Some(ViewAction::Changed), |reply| {
+                        Some(ViewAction::AnnotateReply(visible_reply_markdown(reply)))
+                    });
+            }
             _ if key.code == KeyCode::Enter || crate::text_selection::is_copy_key(key) => {
                 return Some(ViewAction::CopyAndFollow(
                     self.selected_text(cells).unwrap_or_default(),
@@ -355,6 +359,22 @@ impl TranscriptView {
         self.select_copy_range(cells, index, layout.content_start()..layout.text().len());
         true
     }
+
+    pub(super) fn annotatable_copy_reply(&self) -> Option<&AgentMarkdownCell> {
+        self.copy_mode.as_ref()?;
+        let selection = self.selection.as_ref()?;
+        if selection.start.key != selection.end.key {
+            return None;
+        }
+        let cells = &selection.snapshot.cells;
+        let cell = cells.get(self.resolve(cells, selection.start))?;
+        if EntryKey::cell(cell) != selection.start.key {
+            return None;
+        }
+        cell.as_any()
+            .downcast_ref::<AgentMarkdownCell>()
+            .filter(|reply| reply.interrupted_item.is_none())
+    }
 }
 
 pub(super) fn take_matching_code(codes: &mut Vec<Arc<str>>, displayed: &str) -> Option<Arc<str>> {
@@ -377,6 +397,16 @@ pub(super) fn normalized(text: &str) -> String {
 
 fn is_response(cell: &Arc<dyn HistoryCell>) -> bool {
     cell.as_any().is::<AgentMarkdownCell>() || cell.as_any().is::<ProposedPlanCell>()
+}
+
+fn visible_reply_markdown(cell: &dyn HistoryCell) -> String {
+    let markdown = cell
+        .raw_lines()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::markdown_render::followup_labels(&markdown).into_owned()
 }
 
 fn literal_block_ranges(
