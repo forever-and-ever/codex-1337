@@ -129,8 +129,12 @@ impl ChatWidget {
         let previous_thread_id = self.thread_id;
         if previous_thread_id != Some(session.thread_id) {
             self.provider_turn_rate_limits.clear();
-            self.dismiss_status_view();
-            self.pending_status_quota.clear();
+            if previous_thread_id.is_some()
+                || self.config.model_provider_id != session.model_provider_id
+            {
+                self.dismiss_status_view();
+                self.pending_status_quota.clear();
+            }
             self.dismiss_stale_model_picker();
             self.transcript.latest_proposed_plan = None;
         }
@@ -169,7 +173,6 @@ impl ChatWidget {
             self.automatic_model_switch_state =
                 backend_banners::AutomaticModelSwitchState::default();
             self.review.recent_auto_review_denials = RecentAutoReviewDenials::default();
-            self.dismiss_status_view();
             self.clear_thread_usage_state();
         }
         let has_turn_history =
@@ -287,6 +290,9 @@ impl ChatWidget {
         self.bottom_pane
             .set_active_reasoning_effort_baseline(effort.as_ref());
         self.reset_openrouter_status(previous_thread_id != self.thread_id);
+        if previous_thread_id.is_none() {
+            self.attach_status();
+        }
         self.refresh_model_display();
         self.refresh_status_surfaces();
         if previous_thread_id != self.thread_id {

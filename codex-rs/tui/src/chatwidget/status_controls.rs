@@ -229,6 +229,25 @@ impl ChatWidget {
     }
 
     pub(crate) fn show_status(&mut self, quota_request: Option<u64>) {
+        self.dismiss_status_view();
+        let report = Arc::new(self.build_status_report(quota_request.is_some()));
+        let (link, panel) = crate::status::StatusLink::open(&report);
+        self.active_status = link;
+        self.refresh_reset_action();
+        if let Some(request_id) = quota_request {
+            self.pending_status_quota
+                .insert(request_id, self.active_status.clone());
+        }
+        self.request_thread_usage_for_status(&report);
+        let view = super::status_view::StatusView::new(
+            panel,
+            self.app_event_tx.clone(),
+            self.bottom_pane.list_keymap(),
+        );
+        self.bottom_pane.show_view(Box::new(view));
+    }
+
+    pub(super) fn build_status_report(&self, refreshing_rate_limits: bool) -> StatusReport {
         let default_usage = TokenUsage::default();
         let token_info = self.token_info.as_ref();
         let total_usage = token_info
@@ -257,7 +276,7 @@ impl ChatWidget {
             rate_limit_cache.values().cloned().collect();
         let agents_summary =
             crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
-        let report = Arc::new(StatusReport::new(
+        StatusReport::new(
             &self.config,
             model,
             self.confirmed_permissions.as_deref(),
@@ -278,31 +297,17 @@ impl ChatWidget {
             collaboration_mode,
             reasoning_effort_override,
             agents_summary,
-            quota_request.is_some(),
+            refreshing_rate_limits,
             (!self.task_paths_are_local())
                 .then(|| self.session_cwd().inferred_native_path_string())
                 .as_deref(),
-        ));
-        self.dismiss_status_view();
-        self.active_status = Arc::downgrade(&report);
-        self.refresh_reset_action();
-        if let Some(request_id) = quota_request {
-            self.pending_status_quota
-                .insert(request_id, self.active_status.clone());
-        }
-        self.request_thread_usage_for_status(&report);
-        let view = super::status_view::StatusView::new(
-            report,
-            self.app_event_tx.clone(),
-            self.bottom_pane.list_keymap(),
-        );
-        self.bottom_pane.show_view(Box::new(view));
+        )
     }
 
     pub(crate) fn dismiss_status_view(&mut self) {
         self.bottom_pane
             .dismiss_view_by_id(crate::bottom_pane::STATUS_VIEW_ID);
-        self.active_status = std::sync::Weak::new();
+        self.active_status = crate::status::StatusLink::default();
         if !self.thread_usage_is_selected() {
             self.cancel_thread_usage_polling();
         }

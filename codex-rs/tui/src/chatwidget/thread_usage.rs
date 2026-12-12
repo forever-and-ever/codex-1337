@@ -391,7 +391,7 @@ impl ChatWidget {
 
     pub(super) fn thread_usage_is_selected(&self) -> bool {
         let selected = self.selected_thread_usage();
-        selected.credits || selected.estimated_cost || self.active_status.strong_count() != 0
+        selected.credits || selected.estimated_cost || self.active_status.is_open()
     }
 
     fn selected_thread_usage(&self) -> SelectedThreadUsage {

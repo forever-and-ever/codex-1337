@@ -16,6 +16,8 @@ mod thread_usage;
 
 pub(crate) use account::StatusAccountDisplay;
 pub(crate) use card::StatusReport;
+pub(crate) use card::attachment::PanelReport;
+pub(crate) use card::attachment::StatusLink;
 pub(crate) use card::claude_quota_data;
 pub(crate) use card::claude_quota_snapshot;
 #[cfg(test)]

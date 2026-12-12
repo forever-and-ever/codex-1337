@@ -619,8 +619,8 @@ pub(crate) struct ChatWidget {
     provider_turn_rate_limits: BTreeMap<String, RateLimitSnapshotDisplay>,
     inherited_quota_provider: Option<String>,
     // Only StatusView owns a report. Finishing a read after dismissal can still update the cache.
-    active_status: std::sync::Weak<StatusReport>,
-    pending_status_quota: HashMap<u64, std::sync::Weak<StatusReport>>,
+    active_status: crate::status::StatusLink,
+    pending_status_quota: HashMap<u64, crate::status::StatusLink>,
     claude_quota: claude_quota::ClaudeQuota,
     pending_rate_limit_reset_request_id: Option<u64>,
     pending_rate_limit_reset_idempotency_key: Option<String>,

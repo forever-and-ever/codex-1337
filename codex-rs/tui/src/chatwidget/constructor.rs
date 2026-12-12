@@ -159,7 +159,7 @@ impl ChatWidget {
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
             provider_turn_rate_limits: BTreeMap::new(),
             inherited_quota_provider: None,
-            active_status: std::sync::Weak::new(),
+            active_status: crate::status::StatusLink::default(),
             pending_status_quota: HashMap::new(),
             claude_quota: Default::default(),
             pending_rate_limit_reset_request_id: None,

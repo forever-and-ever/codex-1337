@@ -49,6 +49,8 @@ use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 use std::sync::RwLock;
 
+#[path = "attachment.rs"]
+pub(super) mod attachment;
 #[path = "claude_quota.rs"]
 mod claude_quota;
 #[path = "reset_action.rs"]

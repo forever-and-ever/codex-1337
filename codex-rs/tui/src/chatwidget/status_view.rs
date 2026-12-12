@@ -1,5 +1,6 @@
 //! The status panel occupies the composer while its shared report receives asynchronous updates.
 
+mod attachment;
 mod navigation;
 
 use super::StatusCopyFeedback;
@@ -40,7 +41,6 @@ use ratatui::text::Line;
 use ratatui::widgets::Widget;
 use std::cell::Cell;
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::watch;
@@ -60,7 +60,7 @@ fn content_height(tabs: &[StatusTab]) -> u16 {
 }
 
 pub(super) struct StatusView {
-    report: Arc<StatusReport>,
+    report: crate::status::PanelReport,
     tx: AppEventSender,
     keys: ListKeymap,
     feedback: StatusCopyFeedback,
@@ -72,7 +72,11 @@ pub(super) struct StatusView {
 }
 
 impl StatusView {
-    pub(super) fn new(report: Arc<StatusReport>, tx: AppEventSender, keys: ListKeymap) -> Self {
+    pub(super) fn new(
+        report: crate::status::PanelReport,
+        tx: AppEventSender,
+        keys: ListKeymap,
+    ) -> Self {
         let (feedback, notice) = watch::channel(None);
         Self {
             report,
@@ -90,7 +94,7 @@ impl StatusView {
     fn tab_reports(&self, width: u16) -> [StatusTab; StatusReport::TAB_TITLES.len()] {
         let inner = popup_content_width(width);
         let width = if inner == 0 { width } else { inner };
-        self.report.tabs(width)
+        self.report.borrow().tabs(width)
     }
 
     fn shortcut(&self, key: char) -> Option<key_hint::KeyBinding> {
@@ -175,7 +179,7 @@ impl StatusView {
             if let Some(key) = &copy_all {
                 hint(key, if compact { "all" } else { "copy all" }, None);
             }
-            if let Some(url) = self.report.usage_url() {
+            if let Some(url) = self.report.borrow().usage_url() {
                 if self.shortcut('u').is_some() {
                     hint("u", usage_label, Some(url));
                 } else {
@@ -298,8 +302,8 @@ impl BottomPaneView for StatusView {
                     .copy_all_key()
                     .is_some_and(|binding| binding.is_press(key))
                 {
-                    self.copy("Whole status".into(), self.report.copy_text());
-                } else if let Some(url) = self.report.usage_url()
+                    self.copy("Whole status".into(), self.report.borrow().copy_text());
+                } else if let Some(url) = self.report.borrow().usage_url()
                     && self
                         .shortcut('u')
                         .is_some_and(|binding| binding.is_press(key))
