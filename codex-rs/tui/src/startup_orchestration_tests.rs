@@ -43,6 +43,8 @@ fn websocket_credentials_and_payloads_are_not_recorded_even_at_trace() {
         ));
         tracing::debug!(target: "tungstenite::handshake::client", "handshake diagnostics");
         tracing::trace!(target: "codex_tui", "unrelated trace");
+        tracing::debug!(target: "codex_tui::bottom_pane::textarea", "private-keystroke");
+        tracing::debug!(target: "codex_tui::chatwidget::protocol_requests", "private-diff");
         let logs = String::from_utf8(std::mem::take(&mut *RECORDED.lock().unwrap())).unwrap();
         assert!(logs.contains("handshake diagnostics"));
         assert!(logs.contains("unrelated trace"));
@@ -50,6 +52,8 @@ fn websocket_credentials_and_payloads_are_not_recorded_even_at_trace() {
             "private-fixture",
             "sdp:private",
             "private-close",
+            "private-keystroke",
+            "private-diff",
             "7364703a70726976617465",
         ] {
             assert_eq!(logs.contains(secret), !apply_filter, "{secret}");

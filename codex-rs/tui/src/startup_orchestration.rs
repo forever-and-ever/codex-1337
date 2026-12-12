@@ -9,12 +9,16 @@ use super::*;
 #[path = "startup_orchestration_tests.rs"]
 mod tests;
 
-// These targets log raw upgrade headers, messages, or reversible frame hex.
+// These targets can log credentials, wire payloads, typed keys or full turn diffs.
 // Filter before all TUI log sinks; marking headers sensitive cannot redact bytes.
 fn safe_to_log(metadata: &tracing::Metadata<'_>) -> bool {
     !matches!(
         (*metadata.level(), metadata.target()),
         (tracing::Level::DEBUG, "tungstenite::protocol")
+            | (
+                tracing::Level::DEBUG | tracing::Level::TRACE,
+                "codex_tui::bottom_pane::textarea" | "codex_tui::chatwidget::protocol_requests"
+            )
             | (
                 tracing::Level::TRACE,
                 "tungstenite::handshake::client"
