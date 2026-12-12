@@ -382,6 +382,12 @@ def main() -> int:
             # Separate groups let a signal to this wrapper reach the entire owned run.
             # Waiting precedes directory cleanup; live tests never lose their scratch.
             for command in commands:
+                if command is commands[-1]:
+                    # Fixture repositories must not inherit real signing keys,
+                    # hooks or URL rewrites. Leave Cargo's fixture build alone.
+                    environment.update(
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"
+                    )
                 with subprocess.Popen(
                     command,
                     env=environment,
