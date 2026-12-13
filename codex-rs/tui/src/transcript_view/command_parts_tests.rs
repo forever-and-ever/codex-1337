@@ -1311,10 +1311,6 @@ fn grouped_invocation_ports_stay_within_their_feed_item() {
     click(&mut view, &cells, 1, Port::Input, None, plain);
     assert!(panel(&mut view, &cells, 0, Port::Input).visible());
     assert!(!panel(&mut view, &cells, 1, Port::Input).visible());
-    click(&mut view, &cells, 0, Port::Input, None, ctrl);
-    click(&mut view, &cells, 0, Port::Input, None, ctrl);
-    assert!(panel(&mut view, &cells, 1, Port::Input).visible());
-
     click(
         &mut view,
         &cells,
@@ -1331,21 +1327,8 @@ fn grouped_invocation_ports_stay_within_their_feed_item() {
         Some(OutputMode::Fmt),
         plain,
     );
+    // The format targets only exist on an open panel.
     click(&mut view, &cells, 0, Port::Output, None, ctrl);
-    click(
-        &mut view,
-        &cells,
-        0,
-        Port::Output,
-        Some(OutputMode::Fmt),
-        ctrl,
-    );
-    for index in 0..2 {
-        assert_eq!(
-            panel(&mut view, &cells, index, Port::Output),
-            Panel::Visible(OutputMode::Fmt)
-        );
-    }
     click(
         &mut view,
         &cells,

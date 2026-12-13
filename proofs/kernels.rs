@@ -13,3 +13,36 @@ mod index;
 
 #[path = "../codex-rs/app-server/src/request_processors/account_processor/weekly_reset/automatic.rs"]
 mod automatic;
+
+#[path = "../codex-rs/tui/src/transcript_view/invocation/choices/fields.rs"]
+mod fields;
+
+#[path = "../codex-rs/connectors/src/app_tool_policy/decision.rs"]
+mod appauth;
+
+#[path = "../codex-rs/utils/string/src/truncate/cut.rs"]
+mod cut;
+
+#[path = "../codex-rs/core/src/tools/code_mode/output_sections/allocation.rs"]
+mod allocation;
+
+#[path = "../codex-rs/core/src/session/step_admission/allocation.rs"]
+mod attribution;
+
+#[path = "../codex-rs/utils/critical-path/src/partition.rs"]
+mod partition;
+
+#[path = "../codex-rs/app-server/src/turn_admission/gate.rs"]
+mod gate;
+
+#[path = "../codex-rs/core/src/session/queued_input/custody.rs"]
+mod custody;
+
+#[path = "../codex-rs/state/src/runtime/thread_rewind/transition.rs"]
+mod head;
+
+#[path = "../codex-rs/tui/src/app/dispatch_law.rs"]
+mod dispatch;
+
+#[path = "../codex-rs/utils/output-truncation/src/offset.rs"]
+mod offset;

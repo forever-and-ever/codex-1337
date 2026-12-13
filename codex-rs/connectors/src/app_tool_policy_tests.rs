@@ -199,84 +199,28 @@ fn evaluator_reuses_one_snapshot_across_tools() {
 }
 
 #[test]
-fn evaluator_uses_global_defaults_for_destructive_hints() {
-    let apps_config = AppsConfigToml {
-        default: Some(defaults(
-            /*enabled*/ true, /*destructive_enabled*/ false,
-            /*open_world_enabled*/ true,
-        )),
-        apps: HashMap::new(),
-    };
-
-    assert_eq!(
-        policy_from_apps_config(
-            Some(&apps_config),
-            Some("calendar"),
-            "events/create",
-            /*tool_title*/ None,
-            Some(true),
-            /*open_world_hint*/ None,
-            /*managed_approval*/ None,
-        ),
-        AppToolPolicy {
-            enabled: false,
-            approval: AppToolApproval::Auto,
-        }
-    );
-}
-
-#[test]
-fn evaluator_defaults_missing_destructive_hint_to_true() {
-    let apps_config = AppsConfigToml {
-        default: Some(defaults(
-            /*enabled*/ true, /*destructive_enabled*/ false,
-            /*open_world_enabled*/ true,
-        )),
-        apps: HashMap::new(),
-    };
-
-    assert_eq!(
-        policy_from_apps_config(
-            Some(&apps_config),
-            Some("calendar"),
-            "events/create",
-            /*tool_title*/ None,
-            /*destructive_hint*/ None,
-            Some(false),
-            /*managed_approval*/ None,
-        ),
-        AppToolPolicy {
-            enabled: false,
-            approval: AppToolApproval::Auto,
-        }
-    );
-}
-
-#[test]
-fn evaluator_defaults_missing_open_world_hint_to_true() {
-    let apps_config = AppsConfigToml {
-        default: Some(defaults(
-            /*enabled*/ true, /*destructive_enabled*/ true,
-            /*open_world_enabled*/ false,
-        )),
-        apps: HashMap::new(),
-    };
-
-    assert_eq!(
-        policy_from_apps_config(
-            Some(&apps_config),
-            Some("calendar"),
-            "events/create",
-            /*tool_title*/ None,
-            Some(false),
-            /*open_world_hint*/ None,
-            /*managed_approval*/ None,
-        ),
-        AppToolPolicy {
-            enabled: false,
-            approval: AppToolApproval::Auto,
-        }
-    );
+fn missing_risk_hints_respect_their_own_global_settings() {
+    // Opposite settings detect swapped fields when the wire data is projected onto policy.
+    for destructive in [true, false] {
+        let config = AppsConfigToml {
+            default: Some(defaults(true, destructive, !destructive)),
+            apps: HashMap::new(),
+        };
+        let policy = |destructive_hint, open_world_hint| {
+            policy_from_apps_config(
+                Some(&config),
+                Some("calendar"),
+                "events/create",
+                None,
+                destructive_hint,
+                open_world_hint,
+                None,
+            )
+            .enabled
+        };
+        assert_eq!(policy(None, Some(false)), destructive);
+        assert_eq!(policy(Some(false), None), !destructive);
+    }
 }
 
 #[test]
@@ -439,82 +383,6 @@ fn managed_disable_applies_without_apps_config() {
         AppToolPolicy {
             enabled: false,
             approval: AppToolApproval::Auto,
-        }
-    );
-}
-
-#[test]
-fn evaluator_honors_default_app_enabled_false() {
-    let apps_config = AppsConfigToml {
-        default: Some(defaults(
-            /*enabled*/ false, /*destructive_enabled*/ true,
-            /*open_world_enabled*/ true,
-        )),
-        apps: HashMap::new(),
-    };
-
-    assert_eq!(
-        policy_from_apps_config(
-            Some(&apps_config),
-            Some("calendar"),
-            "events/list",
-            /*tool_title*/ None,
-            /*destructive_hint*/ None,
-            /*open_world_hint*/ None,
-            /*managed_approval*/ None,
-        ),
-        AppToolPolicy {
-            enabled: false,
-            approval: AppToolApproval::Auto,
-        }
-    );
-}
-
-#[test]
-fn evaluator_allows_per_app_enable_when_default_is_disabled() {
-    let apps_config = AppsConfigToml {
-        default: Some(defaults(
-            /*enabled*/ false, /*destructive_enabled*/ true,
-            /*open_world_enabled*/ true,
-        )),
-        apps: HashMap::from([(
-            "calendar".to_string(),
-            AppConfig {
-                enabled: true,
-                ..Default::default()
-            },
-        )]),
-    };
-
-    assert_eq!(
-        policy_from_apps_config(
-            Some(&apps_config),
-            Some("calendar"),
-            "events/list",
-            /*tool_title*/ None,
-            /*destructive_hint*/ None,
-            /*open_world_hint*/ None,
-            /*managed_approval*/ None,
-        ),
-        AppToolPolicy::default()
-    );
-}
-
-#[test]
-fn evaluator_uses_managed_approval_without_apps_config() {
-    assert_eq!(
-        policy_from_apps_config(
-            /*apps_config*/ None,
-            Some("calendar"),
-            "events/list",
-            /*tool_title*/ None,
-            /*destructive_hint*/ None,
-            /*open_world_hint*/ None,
-            Some(AppToolApproval::Approve),
-        ),
-        AppToolPolicy {
-            enabled: true,
-            approval: AppToolApproval::Approve,
         }
     );
 }

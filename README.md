@@ -4,4 +4,4 @@ oh and supports Claude lmao
 
 the model gets to guess. [the harness has to prove it.](proofs/README.md)
 
-`just verify` checks tool-policy intersection, history seeks and automatic reset claims against the Rust that ships.
+`just verify` checks the Rust that ships. [which tools survive a policy merge, where a recovered draft lands, where the rounding token goes.](proofs/README.md#what-the-proofs-cover)

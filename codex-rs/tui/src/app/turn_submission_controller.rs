@@ -50,6 +50,10 @@ use super::UserTurnReplay;
 use super::Uuid;
 use super::VecDeque;
 use super::WorkerRequest;
+use super::dispatch::Effect;
+use super::dispatch::Failure;
+use super::dispatch::Fence;
+use super::dispatch::Retirement;
 use super::recoverable_drafts;
 use super::requests;
 use super::tui;
@@ -417,53 +421,40 @@ impl App {
         reason = "The selected queued lane remains owned until it is removed for dispatch."
     )]
     pub(in crate::app) fn drive_server_operations(&mut self, server: &AppServerSession) {
-        let precedes_barrier = |id, order| {
-            self.connection_barrier_for(Some(id))
-                .is_none_or(|barrier| order < barrier)
-        };
-        let ready: Vec<_> =
-            self.server_operations
-                .lanes
-                .iter()
-                .filter_map(|(key, lane)| {
-                    if !matches!(lane.state, LaneState::Queued) {
-                        return None;
+        let ledger = &self.server_operations;
+        let ready: Vec<_> = ledger.lanes.iter()
+            .filter(|(_,lane)| matches!(lane.state, LaneState::Queued))
+            .filter_map(|(key,lane)| {
+                let order = lane.active.order;
+                let fence = match *key {
+                    OperationLane::Exit
+                    | OperationLane::Response(_)
+                    | OperationLane::ThreadMetadata(_)
+                    | OperationLane::BackgroundRemoval => Fence::Independent,
+                    OperationLane::Control(id) => {
+                        let stop = matches!(&lane.active.request, SubmissionRequest::Operation(op)
+                            if matches!(&**op, ServerOperation::Control(ControlOperation::RealtimeStop { .. })));
+                        Fence::Control {
+                            earlier_start: stop && ledger.realtime_start_precedes(id, order),
+                        }
                     }
-                    let ready = match key {
-                        OperationLane::Exit | OperationLane::Response(_) | OperationLane::ThreadMetadata(_) | OperationLane::BackgroundRemoval => true,
-                        OperationLane::Control(thread_id) => {
-                            !matches!(&lane.active.request, SubmissionRequest::Operation(operation)
-                                if matches!(&**operation, ServerOperation::Control(ControlOperation::RealtimeStop { .. })))
-                                || !self.server_operations.realtime_start_precedes(*thread_id, lane.active.order)
-                        }
-                        OperationLane::Thread(thread_id) => precedes_barrier(*thread_id, lane.active.order)
-                            && !self.server_operations.navigation.precedes_thread(*thread_id, lane.active.order, self.server_operations.epoch),
-                        OperationLane::Realtime(thread_id) => {
-                            precedes_barrier(*thread_id, lane.active.order)
-                                && !self.server_operations.navigation.precedes_thread(*thread_id, lane.active.order, self.server_operations.epoch)
-                                && !self.server_operations.realtime_stop_precedes(*thread_id, lane.active.order)
-                        }
-                        OperationLane::Connection => {
-                            !self
-                                .server_operations
-                                .navigation
-                                .precedes_barrier(lane.active.order, self.server_operations.epoch)
-                                && !self.server_operations.lanes.iter().any(
-                                    |(other, predecessor)| {
-                                        matches!(
-                                            other,
-                                            OperationLane::Thread(_) | OperationLane::Realtime(_)
-                                        ) && (predecessor.active.order < lane.active.order
-                                            // Navigation can transfer an older admission into this
-                                            // lane after unrelated work has already been sent.
-                                            || !matches!(predecessor.state, LaneState::Queued))
-                                    },
-                                )
-                        }
-                    };
-                    ready.then_some(*key)
-                })
-                .collect();
+                    OperationLane::Thread(id) | OperationLane::Realtime(id) => Fence::Thread {
+                        barrier: self.connection_barrier_for(Some(id)),
+                        predecessor: ledger.navigation.precedes_thread(id, order, ledger.epoch)
+                            || (matches!(key, OperationLane::Realtime(_))
+                                && ledger.realtime_stop_precedes(id, order)),
+                    },
+                    OperationLane::Connection => Fence::Connection {
+                        navigation: ledger.navigation.precedes_barrier(order, ledger.epoch),
+                        work: ledger.lanes.iter().any(|(other, prior)| {
+                            matches!(other, OperationLane::Thread(_) | OperationLane::Realtime(_))
+                                && prior.state.blocks_barrier(prior.active.order, order)
+                        }),
+                    },
+                };
+                lane.state.eligible(order, fence).then_some(*key)
+            })
+            .collect();
         for key in ready {
             let lane = self
                 .server_operations
@@ -714,19 +705,21 @@ impl App {
                     }
                     self.cleanup_unsent_operations(lane.waiting.iter(), &protected_starts)
                         .await;
-                    if matches!(lane.state, LaneState::Queued) {
-                        self.cleanup_unsent_operations(
-                            std::iter::once(&lane.active),
-                            &protected_starts,
-                        )
-                        .await;
-                    }
-                    let uncertain_id = (!matches!(lane.state, LaneState::Queued))
-                        .then(|| lane.active.client_id().map(str::to_owned))
-                        .flatten();
-                    if let LaneState::Running(task) = lane.state {
-                        task.abort();
-                    }
+                    let uncertain_id = match lane.state.retire() {
+                        Retirement::Unsent => {
+                            self.cleanup_unsent_operations(
+                                std::iter::once(&lane.active),
+                                &protected_starts,
+                            )
+                            .await;
+                            None
+                        }
+                        Retirement::InFlight(task) => {
+                            task.abort();
+                            lane.active.client_id().map(str::to_owned)
+                        }
+                        Retirement::Sent => lane.active.client_id().map(str::to_owned),
+                    };
                     if matches!(&lane.active.request, SubmissionRequest::Operation(operation)
                         if matches!(&**operation, ServerOperation::Control(ControlOperation::Interrupt { .. } | ControlOperation::InterruptActive { .. })))
                     {
@@ -1017,23 +1010,16 @@ impl App {
                     } else if operation.ui_request().is_none() {
                         self.chat_widget.add_error_message(format!("Earlier {:?}: {} did not receive a usable acknowledgement; no retry was sent.", scope, operation.label()));
                     }
-                    if !matches!(failure, SubmissionFailure::Rejected(_))
-                        && !operation
-                            .ui_request()
-                            .is_some_and(ui_requests::UiRequest::is_read_only)
-                        && !matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Voice(preference)) if preference.is_read_only())
-                        && !matches!(&**operation, ServerOperation::Connection(ConnectionMutation::Removal(removal)) if removal.is_read_only())
-                        && !matches!(
-                            &**operation,
-                            ServerOperation::Catalog(_) | ServerOperation::Control(_)
-                        )
-                    {
+                    let disposition = operation
+                        .effect()
+                        .failed(matches!(failure, SubmissionFailure::Rejected(_)));
+                    if disposition != Failure::Advance {
                         let protected = requests::holds_start_lease(&active)
                             .then(|| origin.thread_id())
                             .flatten()
                             .into_iter()
                             .collect::<HashSet<_>>();
-                        if !matches!(&**operation, ServerOperation::Response(_)) {
+                        if disposition == Failure::FenceAndRecover {
                             self.cleanup_unsent_operations(waiting.iter(), &protected)
                                 .await;
                             let drafts = recoverable_drafts(&origin, waiting.drain(..)).await;
@@ -1400,5 +1386,24 @@ impl App {
         Box::pin(self.settle_navigation(&mut tui, server))
             .await
             .map(|_| ())
+    }
+}
+
+impl ServerOperation {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Response(_) => Effect::Reply,
+            Self::Catalog(_) => Effect::Read,
+            Self::Control(_) => Effect::Control,
+            Self::Connection(ConnectionMutation::Voice(op)) if op.is_read_only() => Effect::Read,
+            Self::Connection(ConnectionMutation::Removal(op)) if op.is_read_only() => Effect::Read,
+            _ if self
+                .ui_request()
+                .is_some_and(ui_requests::UiRequest::is_read_only) =>
+            {
+                Effect::Read
+            }
+            _ => Effect::Mutation,
+        }
     }
 }

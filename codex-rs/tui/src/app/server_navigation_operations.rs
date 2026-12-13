@@ -73,6 +73,8 @@ use super::agent_status_feed;
 use super::agents_overview;
 use super::apply_managed_new_thread_defaults;
 use super::detach;
+use super::dispatch::Fence;
+use super::dispatch::Ticket;
 use super::find_loaded_subagent_threads_for_primary;
 use super::navigation_config;
 use super::recap;
@@ -239,18 +241,7 @@ impl NavigationOwner {
             .checked_add(1)
             .expect("navigation generation exhausted");
         if let Some(operation) = self.current.take()
-            && !matches!(operation.state, LaneState::Queued)
-            && !matches!(&operation.intent, NavigationIntent::Fresh(stage) if stage.is_read_only())
-            && !matches!(&operation.intent, NavigationIntent::Resume(stage) if stage.is_read_only())
-            && !matches!(&operation.intent, NavigationIntent::Directory(stage) if stage.is_read_only())
-            && !matches!(&operation.intent, NavigationIntent::Fork(stage) if stage.is_read_only())
-            && !matches!(
-                operation.intent,
-                NavigationIntent::Discover(_)
-                    | NavigationIntent::Select(
-                        SelectStage::Liveness { .. } | SelectStage::Fallback(_)
-                    )
-            )
+            && operation.state.needs_owner(operation.intent.is_read_only())
         {
             // Do not abort a resource-producing request: its late session still needs an owner.
             self.retired.push(operation);
@@ -459,12 +450,13 @@ impl App {
             self.server_operations.navigation.precedes_thread(thread_id, operation.order, operation.epoch)
             || self.server_operations.lanes.iter().any(|(lane, earlier)| earlier.active.order < operation.order && matches!(lane, OperationLane::Thread(id) | OperationLane::Realtime(id) if *id == thread_id))
         });
-        if !matches!(operation.state, LaneState::Queued)
-            || self
-                .connection_barrier_for(thread_target)
-                .is_some_and(|order| order < operation.order)
-            || thread_blocked
-        {
+        if !operation.state.eligible(
+            operation.order,
+            Fence::Navigation {
+                barrier: self.connection_barrier_for(thread_target),
+                predecessor: thread_blocked,
+            },
+        ) {
             self.server_operations.navigation.current = Some(operation);
             return;
         }
@@ -515,11 +507,20 @@ impl App {
             .current
             .as_ref()
             .is_some_and(|operation| {
-                operation.id == completion.id
-                    && operation.epoch == completion.epoch
-                    && operation.generation == completion.generation
-            })
-            && completion.epoch == self.server_operations.epoch;
+                Ticket {
+                    id: operation.id.as_u128(),
+                    epoch: operation.epoch,
+                    generation: operation.generation,
+                }
+                .accepts(
+                    Ticket {
+                        id: completion.id.as_u128(),
+                        epoch: completion.epoch,
+                        generation: completion.generation,
+                    },
+                    self.server_operations.epoch,
+                )
+            });
         let operation = if matching {
             self.server_operations.navigation.current.take()
         } else {
@@ -607,5 +608,21 @@ impl App {
         self.drive_server_operations(server);
         self.refresh_submission_preview();
         Ok(AppRunControl::Continue)
+    }
+}
+
+impl NavigationIntent {
+    fn is_read_only(&self) -> bool {
+        match self {
+            Self::Fresh(stage) => stage.is_read_only(),
+            Self::Resume(stage) => stage.is_read_only(),
+            Self::Directory(stage) => stage.is_read_only(),
+            Self::Fork(stage) => stage.is_read_only(),
+            Self::Discover(_)
+            | Self::Select(SelectStage::Liveness { .. } | SelectStage::Fallback(_)) => true,
+            Self::Select(_) | Self::Cleanup { .. } | Self::Uncertain(_) | Self::Transitioning => {
+                false
+            }
+        }
     }
 }

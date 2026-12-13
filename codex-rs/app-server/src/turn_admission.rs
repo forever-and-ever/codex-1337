@@ -10,37 +10,21 @@ use tokio::sync::watch;
 
 use crate::error_code::server_draining_error;
 
-/// Outstanding admission permits, by holder.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Admissions {
-    /// Requests still preparing or submitting admitted work.
-    pub(crate) requests: usize,
-    /// Admitted turn starts; Core holds each permit until its turn ends.
-    pub(crate) turns: usize,
-}
-
-impl Admissions {
-    pub(crate) fn is_empty(self) -> bool {
-        self.requests == 0 && self.turns == 0
-    }
-}
-
-#[derive(Debug, Default)]
-struct AdmissionState {
-    closed: bool,
-    active: Admissions,
-}
+mod gate;
+pub(crate) use gate::Admissions;
+use gate::Gate;
+use gate::Holder;
 
 #[derive(Clone, Debug)]
 pub(crate) struct TurnAdmission {
-    state: Arc<Mutex<AdmissionState>>,
+    state: Arc<Mutex<Gate>>,
     active_tx: watch::Sender<Admissions>,
 }
 
 impl Default for TurnAdmission {
     fn default() -> Self {
         Self {
-            state: Arc::new(Mutex::new(AdmissionState::default())),
+            state: Arc::new(Mutex::new(Gate::default())),
             active_tx: watch::channel(Admissions::default()).0,
         }
     }
@@ -49,21 +33,6 @@ impl Default for TurnAdmission {
 pub(crate) struct TurnPermit {
     admission: TurnAdmission,
     holder: Holder,
-}
-
-#[derive(Clone, Copy)]
-enum Holder {
-    Request,
-    Turn,
-}
-
-impl Holder {
-    fn count(self, active: &mut Admissions) -> &mut usize {
-        match self {
-            Self::Request => &mut active.requests,
-            Self::Turn => &mut active.turns,
-        }
-    }
 }
 
 impl TurnAdmission {
@@ -79,11 +48,7 @@ impl TurnAdmission {
         // running count has yet to observe still holds admission. Read the running
         // count under this lock: an earlier snapshot can miss a request that acquires
         // and releases its permit before we close the gate.
-        if !state.active.is_empty() || *running_turns.borrow() != 0 {
-            return false;
-        }
-        state.closed = true;
-        true
+        state.close_if_idle(*running_turns.borrow())
     }
 
     pub(crate) fn subscribe_active(&self) -> watch::Receiver<Admissions> {
@@ -105,10 +70,9 @@ impl TurnAdmission {
 
     fn acquire(&self, holder: Holder) -> Result<TurnPermit, JSONRPCErrorError> {
         let mut state = self.lock();
-        if state.closed {
+        if !state.acquire(holder) {
             return Err(server_draining_error());
         }
-        *holder.count(&mut state.active) += 1;
         self.active_tx.send_replace(state.active);
         Ok(TurnPermit {
             admission: self.clone(),
@@ -116,7 +80,7 @@ impl TurnAdmission {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, AdmissionState> {
+    fn lock(&self) -> MutexGuard<'_, Gate> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -134,7 +98,7 @@ impl TurnStartAdmission for TurnAdmission {
 impl Drop for TurnPermit {
     fn drop(&mut self) {
         let mut state = self.admission.lock();
-        *self.holder.count(&mut state.active) -= 1;
+        state.release(self.holder);
         self.admission.active_tx.send_replace(state.active);
     }
 }

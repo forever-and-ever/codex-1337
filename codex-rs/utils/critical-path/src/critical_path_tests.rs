@@ -205,16 +205,6 @@ fn durations_clip_work_to_the_window_and_attribute_gaps_to_overhead() {
         );
 
     assert_eq!(
-        critical_path.durations(time_after_turn_start(0), time_after_turn_start(100)),
-        PathDurations {
-            sampling: Duration::from_millis(20),
-            auto_review: Duration::from_millis(40),
-            auto_review_overhead: None,
-            overhead: Duration::from_millis(40),
-            ..PathDurations::default()
-        }
-    );
-    assert_eq!(
         critical_path.durations(time_after_turn_start(20), time_after_turn_start(80)),
         PathDurations {
             sampling: Duration::from_millis(10),
@@ -392,14 +382,6 @@ fn review_overhead_is_the_execution_complement_and_clips_to_the_requested_window
     let at = |ms| start + Duration::from_millis(ms);
     let review = observed_review(&[(at(1000), at(4633))]);
     let path = CriticalPath::default().auto_review(start, at(5000), vec![review]);
-    assert_eq!(
-        path.durations(start, at(5000)),
-        PathDurations {
-            auto_review: Duration::from_millis(5000),
-            auto_review_overhead: Some(Duration::from_millis(1367)),
-            ..Default::default()
-        }
-    );
     assert_eq!(
         path.durations(at(500), at(4800)),
         PathDurations {

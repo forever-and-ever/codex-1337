@@ -126,7 +126,7 @@ impl ReviewExecution {
 pub(crate) fn overhead(
     reviews: &[ReviewExecution],
     start: Instant,
-    end: Instant,
+    duration: Duration,
 ) -> Option<Duration> {
     if reviews.is_empty() {
         return None;
@@ -142,21 +142,16 @@ pub(crate) fn overhead(
             return None;
         }
         intervals.extend(state.intervals.iter().filter_map(|&(left, right)| {
-            let left = left.max(start);
-            let right = right.min(end);
-            (left < right).then_some((left, right))
+            let left = left.saturating_duration_since(start).as_nanos();
+            let right = right.saturating_duration_since(start).as_nanos();
+            (left < right && left < duration.as_nanos()).then_some((right, left))
         }));
     }
     intervals.sort_unstable();
-    let mut execution = Duration::ZERO;
-    let mut covered_until = start;
-    for (left, right) in intervals {
-        if right > covered_until {
-            execution += right.duration_since(left.max(covered_until));
-            covered_until = right;
-        }
-    }
-    Some(end.duration_since(start).saturating_sub(execution))
+    Some(Duration::from_nanos_u128(super::partition::gaps(
+        &intervals,
+        duration.as_nanos(),
+    )))
 }
 
 impl PartialEq for ReviewExecution {

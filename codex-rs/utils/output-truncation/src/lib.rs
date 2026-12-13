@@ -510,17 +510,10 @@ fn truncate_measured_output_iter<'a, T, M: Default>(
     out
 }
 
+mod offset;
+
 fn rendered_offset(edit: &TextTruncation, boundary: usize, header_bytes: usize) -> usize {
-    if boundary == 0 {
-        0
-    } else if boundary <= edit.removed.start {
-        header_bytes + boundary
-    } else {
-        header_bytes
-            + edit.removed.start
-            + edit.marker.len()
-            + boundary.saturating_sub(edit.removed.end)
-    }
+    offset::project(&edit.removed, edit.marker.len(), header_bytes, boundary)
 }
 
 pub fn approx_tokens_from_byte_count_i64(bytes: i64) -> i64 {

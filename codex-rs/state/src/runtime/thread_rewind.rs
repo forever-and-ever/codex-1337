@@ -76,16 +76,25 @@ pub struct RewindWatchTarget {
     pub stored_path: PathBuf,
 }
 
-pub enum RewindCutover<'a> {
-    Begin {
-        root: Option<&'a RewindRollout>,
-        pending: &'a RewindPending,
-    },
-    Checkout {
-        path: &'a Path,
-        watch_offset: Option<u64>,
-    },
+mod transition;
+use transition::Admission;
+use transition::Refusal;
+use transition::Watch;
+
+pub type RewindCutover<'a> = transition::Move<&'a RewindRollout, &'a RewindPending, &'a Path>;
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "stale rewind generation",
+            Self::Exhausted => "rewind generation exhausted",
+            Self::WrongRoot => "rewind root and catalog presence disagree",
+            Self::WrongLeaf => "rewind pending head changed",
+        })
+    }
 }
+
+impl std::error::Error for Refusal {}
 
 #[derive(Debug)]
 pub enum RewindCutoverResult {
@@ -266,20 +275,18 @@ impl StateRuntime {
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await?;
-        if generation.unwrap_or_default() != expected_generation {
-            return Ok(RewindCutoverResult::Stale);
-        }
-        let next = expected_generation
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("rewind generation exhausted"))?;
-        let (path, pending, root, watch_offset) = match cutover {
-            RewindCutover::Begin { pending, root } => (
-                pending.rollout.path.as_path(),
-                Some(serde_json::to_string(pending)?),
-                root,
+        let transition::Switch { next, root, watch } =
+            match cutover.plan(generation, expected_generation) {
+                Err(Refusal::Stale) => return Ok(RewindCutoverResult::Stale),
+                result => result?,
+            };
+        let (path, pending, watch_offset) = match watch {
+            Watch::Edit(edit) => (
+                edit.rollout.path.as_path(),
+                Some(serde_json::to_string(edit)?),
                 Some(0),
             ),
-            RewindCutover::Checkout { path, watch_offset } => (path, None, None, watch_offset),
+            Watch::Visit(path, offset) => (path, None, offset),
         };
         let updated = sqlx::query(
             "UPDATE threads SET rollout_path = ? WHERE id = ? AND rollout_path = ? AND archived = 0",
@@ -304,10 +311,7 @@ impl StateRuntime {
         .execute(&mut *tx)
         .await?;
         if let Some(root) = root {
-            anyhow::ensure!(generation.is_none(), "rewind root already exists");
             insert_branch(&mut tx, &id, root, 0, None).await?;
-        } else {
-            anyhow::ensure!(generation.is_some(), "rewind root is missing");
         }
         tx.commit().await?;
         Ok(RewindCutoverResult::Changed)
@@ -325,9 +329,10 @@ impl StateRuntime {
         let row = sqlx::query(
             "SELECT c.generation, c.pending_json FROM thread_rewind_catalogs c
              JOIN threads t ON t.id = c.thread_id
-             WHERE c.thread_id = ? AND t.rollout_path = ? AND c.watch_offset IS NOT NULL",
+             WHERE c.thread_id = ? AND c.generation = ? AND t.rollout_path = ? AND c.watch_offset IS NOT NULL",
         )
         .bind(&id)
+        .bind(watch.generation)
         .bind(
             watch
                 .stored_path
@@ -338,18 +343,19 @@ impl StateRuntime {
         .await?;
         let Some(row) = row else { return Ok(false) };
         let generation = row.try_get::<i64, _>("generation")?;
-        if generation != watch.generation {
-            return Ok(false);
-        }
-        let next = generation
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("rewind generation exhausted"))?;
-        if let Some(pending) = row.try_get::<Option<String>, _>("pending_json")? {
-            let pending: RewindPending = serde_json::from_str(&pending)?;
-            anyhow::ensure!(
-                pending.rollout.id == prompt.rollout_id,
-                "rewind pending head changed"
-            );
+        let pending = row
+            .try_get::<Option<String>, _>("pending_json")?
+            .map(|raw| serde_json::from_str::<RewindPending>(&raw))
+            .transpose()?
+            .map(|edit| {
+                let matches = edit.rollout.id == prompt.rollout_id;
+                (edit, matches)
+            });
+        let (next, admission) = match transition::observe(generation, watch.generation, pending) {
+            Err(Refusal::Stale) => return Ok(false),
+            result => result?,
+        };
+        if let Admission::Publish(pending) = admission {
             insert_branch(
                 &mut tx,
                 &id,

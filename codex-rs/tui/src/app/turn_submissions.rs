@@ -201,12 +201,9 @@ struct SubmissionLane {
     waiting: VecDeque<PendingSubmission>,
 }
 
-enum LaneState {
-    Queued,
-    Running(AbortOnDropHandle<()>),
-    Uncertain,
-    Applying { followups: usize },
-}
+#[path = "dispatch_law.rs"]
+mod dispatch;
+type LaneState = dispatch::Phase<AbortOnDropHandle<()>>;
 
 #[derive(Clone)]
 enum OperationOrigin {
@@ -831,20 +828,15 @@ async fn recoverable_drafts(
         let Some(draft) = entry.into_draft() else {
             continue;
         };
-        if cancellation
-            && drafts
-                .iter()
-                .any(|previous| previous.client_id == draft.client_id)
-        {
-            continue;
-        }
-        // A cancellation can follow an in-flight append to an older steer. Its snapshot belongs
-        // before the appended text, not after it; on a successful append this snapshot remains
-        // owned by the cancellation until its own acknowledgement arrives.
-        let index = drafts.iter().position(|previous| {
-            matches!(&previous.origin, DraftOrigin::Append { previous: steer, .. } if steer.client_id == draft.client_id)
-        }).unwrap_or(drafts.len());
-        drafts.insert(index, draft);
+        dispatch::recover(&mut drafts, draft, cancellation, |prior, incoming| {
+            dispatch::Relation {
+                same_id: cancellation && prior.client_id == incoming.client_id,
+                appends_to: matches!(
+                    &prior.origin,
+                    DraftOrigin::Append { previous, .. } if previous.client_id == incoming.client_id
+                ),
+            }
+        });
     }
     drafts
 }

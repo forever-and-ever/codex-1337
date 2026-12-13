@@ -211,14 +211,12 @@ impl RetainedOutput {
     }
 }
 
-fn fair_allocate(limits: &mut [usize], mut remaining: usize) {
+mod allocation;
+
+fn fair_allocate(limits: &mut [usize], budget: usize) {
     let mut order: Vec<_> = (0..limits.len()).collect();
     order.sort_unstable_by_key(|index| limits[*index]);
-    let count = order.len();
-    for (position, index) in order.into_iter().enumerate() {
-        limits[index] = limits[index].min(remaining / (count - position));
-        remaining -= limits[index];
-    }
+    let _ = allocation::fill(limits, &order, budget);
 }
 
 pub(super) fn truncate_sections(

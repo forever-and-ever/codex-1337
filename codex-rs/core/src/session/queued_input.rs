@@ -22,15 +22,13 @@ use super::UserInputMetadata;
 
 type QueueCleanup = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
-enum PendingQueueInput {
-    Awaiting(QueueCleanup),
-    Recording(QueueCleanup),
-    Accepted(QueueCleanup),
-}
+mod custody;
+use custody::Custody;
+use custody::Evidence;
 
 pub(crate) struct QueuedInputAdmission {
     pub(crate) id: String,
-    pending: Mutex<Option<PendingQueueInput>>,
+    pending: Mutex<Custody<QueueCleanup>>,
 }
 
 impl QueuedInputAdmission {
@@ -40,54 +38,20 @@ impl QueuedInputAdmission {
     {
         Self {
             id,
-            pending: Mutex::new(Some(PendingQueueInput::Awaiting(Box::new(move || {
-                Box::pin(cleanup())
-            })))),
+            pending: Mutex::new(Custody::Awaiting(Box::new(move || Box::pin(cleanup())))),
         }
     }
 
-    fn pending(&self) -> std::sync::MutexGuard<'_, Option<PendingQueueInput>> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, Custody<QueueCleanup>> {
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn begin_recording(&self) {
-        let mut pending = self.pending();
-        if matches!(*pending, Some(PendingQueueInput::Awaiting(_)))
-            && let Some(PendingQueueInput::Awaiting(cleanup)) = pending.take()
-        {
-            *pending = Some(PendingQueueInput::Recording(cleanup));
-        }
-    }
-
-    fn accept(&self) -> bool {
-        let mut pending = self.pending();
-        if matches!(*pending, Some(PendingQueueInput::Recording(_)))
-            && let Some(PendingQueueInput::Recording(cleanup)) = pending.take()
-        {
-            *pending = Some(PendingQueueInput::Accepted(cleanup));
-            true
-        } else {
-            false
-        }
-    }
-
-    fn take_accepted(&self) -> Option<QueueCleanup> {
-        let mut pending = self.pending();
-        if matches!(*pending, Some(PendingQueueInput::Accepted(_)))
-            && let Some(PendingQueueInput::Accepted(cleanup)) = pending.take()
-        {
-            Some(cleanup)
-        } else {
-            None
-        }
     }
 }
 
 pub(super) fn begin_queued_input_recording(turn: &TurnContext) {
     if let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() {
-        admission.begin_recording();
+        admission.pending().begin();
     }
 }
 
@@ -97,7 +61,7 @@ pub(super) fn queued_input_awaits_acceptance(turn: &TurnContext) -> bool {
         .is_some_and(|admission| {
             matches!(
                 *admission.pending(),
-                Some(PendingQueueInput::Awaiting(_) | PendingQueueInput::Recording(_))
+                Custody::Awaiting(_) | Custody::Recording(_)
             )
         })
 }
@@ -213,8 +177,8 @@ impl Session {
             return false;
         };
         match *admission.pending() {
-            Some(PendingQueueInput::Accepted(_)) => return true,
-            Some(PendingQueueInput::Recording(_)) => {}
+            Custody::Accepted(_) => return true,
+            Custody::Recording(_) => {}
             _ => return false,
         }
         // Projection can still be acknowledging an already synced append. Inspect
@@ -239,8 +203,12 @@ impl Session {
         receipt: QueuedInputReceipt,
     ) -> io::Result<()> {
         if let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>()
-            && admission.id == receipt.id
-            && admission.accept()
+            && admission.pending().accept(
+                &admission.id,
+                &turn.sub_id,
+                &receipt.id,
+                &receipt.turn_id,
+            )
         {
             Ok(())
         } else {
@@ -250,9 +218,11 @@ impl Session {
 
     /// Only release the queue row after the regular recovery checkpoint is published.
     pub(crate) async fn settle_accepted_queue_input(&self, turn: &TurnContext) {
-        if let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>()
-            && let Some(cleanup) = admission.take_accepted()
-        {
+        let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() else {
+            return;
+        };
+        let cleanup = admission.pending().release(Evidence::Checkpoint);
+        if let Some(cleanup) = cleanup {
             if let Err(error) = self.publish_queue_receipt(QueuedInputReceipt {
                 id: admission.id.clone(),
                 turn_id: turn.sub_id.clone(),
@@ -290,8 +260,8 @@ impl Session {
         self.flush_rollout().await?;
         write.confirm();
         self.publish_queue_receipt(receipt)?;
-        let pending = admission.pending().take();
-        if let Some(PendingQueueInput::Awaiting(cleanup)) = pending {
+        let cleanup = admission.pending().release(Evidence::Veto);
+        if let Some(cleanup) = cleanup {
             cleanup().await;
         }
         Ok(())

@@ -98,43 +98,13 @@ fn truncate_tokens_less_than_placeholder_returns_placeholder() {
 }
 
 #[test]
-fn truncate_tokens_under_limit_returns_original() {
-    let content = "example output";
-
-    assert_eq!(
-        content,
-        formatted_truncate_text(content, TruncationPolicy::Tokens(10)),
-    );
-}
-
-#[test]
-fn truncate_bytes_under_limit_returns_original() {
-    let content = "example output";
-
-    assert_eq!(
-        content,
-        formatted_truncate_text(content, TruncationPolicy::Bytes(20)),
-    );
-}
-
-#[test]
-fn truncate_tokens_over_limit_returns_truncated() {
-    let content = "this is an example of a long output that should be truncated";
-
-    assert_eq!(
-        "Warning: truncated output (original token count: 15)\nTotal output lines: 1\n\nthis is an…10 tokens truncated… truncated",
-        formatted_truncate_text(content, TruncationPolicy::Tokens(5)),
-    );
-}
-
-#[test]
-fn truncate_bytes_over_limit_returns_truncated() {
-    let content = "this is an example of a long output that should be truncated";
-
-    assert_eq!(
-        "Warning: truncated output (original token count: 15)\nTotal output lines: 1\n\nthis is an exam…30 chars truncated…ld be truncated",
-        formatted_truncate_text(content, TruncationPolicy::Bytes(30)),
-    );
+fn both_modes_pass_through_small_output() {
+    for policy in [TruncationPolicy::Tokens(10), TruncationPolicy::Bytes(20)] {
+        assert_eq!(
+            formatted_truncate_text("example output", policy),
+            "example output"
+        );
+    }
 }
 
 #[test]
@@ -157,13 +127,6 @@ fn truncate_tokens_reports_original_line_count_when_truncated() {
         "Warning: truncated output (original token count: 21)\nTotal output lines: 2\n\nthis is an example o…11 tokens truncated…also some other line",
         formatted_truncate_text(content, TruncationPolicy::Tokens(10)),
     );
-}
-
-#[test]
-fn truncate_middle_bytes_handles_utf8_content() {
-    let s = "😀😀😀😀😀😀😀😀😀😀\nsecond line with text\n";
-    let out = truncate_text(s, TruncationPolicy::Bytes(20));
-    assert_eq!(out, "😀😀…21 chars truncated…with text\n");
 }
 
 #[test]

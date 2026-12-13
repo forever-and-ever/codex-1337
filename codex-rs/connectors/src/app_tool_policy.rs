@@ -261,56 +261,31 @@ fn managed_app_tool_approval(
         .approval_mode
 }
 
+mod decision;
+
 fn app_tool_policy_from_apps_config(
     apps_config: Option<&AppsConfigToml>,
     input: AppToolPolicyInput<'_>,
     managed_approval: Option<AppToolApproval>,
 ) -> AppToolPolicy {
-    let Some(apps_config) = apps_config else {
-        return AppToolPolicy {
-            approval: managed_approval.unwrap_or(AppToolApproval::Auto),
-            ..Default::default()
-        };
-    };
-
     let app = input
         .connector_id
-        .and_then(|connector_id| apps_config.apps.get(connector_id));
+        .and_then(|connector_id| apps_config?.apps.get(connector_id));
     let tools = app.and_then(|app| app.tools.as_ref());
     let tool_config = tools.and_then(|tools| tools.for_tool(input.tool_name, input.tool_title));
-    let approval = managed_approval
-        .or_else(|| tool_config.and_then(|tool| tool.approval_mode))
-        .or_else(|| {
-            input
-                .link_id
-                .and_then(|link_id| app?.links.as_ref()?.links.get(link_id))
-                .and_then(|link| link.default_tools_approval_mode)
-        })
-        .or_else(|| app.and_then(|app| app.default_tools_approval_mode))
-        .or_else(|| {
-            input
-                .connector_id
-                .and(apps_config.default.as_ref())
-                .and_then(|defaults| defaults.default_tools_approval_mode)
-        })
-        .unwrap_or(AppToolApproval::Auto);
-
-    if !app_is_enabled(apps_config, input.connector_id) {
-        return AppToolPolicy {
-            enabled: false,
-            approval,
-        };
-    }
-
-    if let Some(enabled) = tool_config.and_then(|tool| tool.enabled) {
-        return AppToolPolicy { enabled, approval };
-    }
-
-    if let Some(enabled) = app.and_then(|app| app.default_tools_enabled) {
-        return AppToolPolicy { enabled, approval };
-    }
-
-    let app_defaults = apps_config.default.as_ref();
+    let app_defaults = apps_config.and_then(|config| config.default.as_ref());
+    let approval = decision::approval(
+        managed_approval,
+        tool_config.and_then(|tool| tool.approval_mode),
+        input
+            .link_id
+            .and_then(|id| app?.links.as_ref()?.links.get(id))
+            .and_then(|link| link.default_tools_approval_mode),
+        app.and_then(|app| app.default_tools_approval_mode),
+        input.connector_id.is_some(),
+        app_defaults.and_then(|defaults| defaults.default_tools_approval_mode),
+        AppToolApproval::Auto,
+    );
     let destructive_enabled = app
         .and_then(|app| app.destructive_enabled)
         .unwrap_or_else(|| {
@@ -325,11 +300,19 @@ fn app_tool_policy_from_apps_config(
                 .map(|defaults| defaults.open_world_enabled)
                 .unwrap_or(true)
         });
-    let destructive_hint = input.destructive_hint.unwrap_or(true);
-    let open_world_hint = input.open_world_hint.unwrap_or(true);
-    let enabled =
-        (destructive_enabled || !destructive_hint) && (open_world_enabled || !open_world_hint);
-
+    let enabled = decision::enabled(
+        apps_config.is_none_or(|config| app_is_enabled(config, input.connector_id)),
+        tool_config.and_then(|tool| tool.enabled),
+        app.and_then(|app| app.default_tools_enabled),
+        decision::Risk {
+            hint: input.destructive_hint,
+            enabled: destructive_enabled,
+        },
+        decision::Risk {
+            hint: input.open_world_hint,
+            enabled: open_world_enabled,
+        },
+    );
     AppToolPolicy { enabled, approval }
 }
 

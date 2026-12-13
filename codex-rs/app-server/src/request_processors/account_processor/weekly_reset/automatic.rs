@@ -34,6 +34,8 @@ pub(super) open spec fn preserve<T>(arm: Intent<T>, id: Option<String>) -> bool 
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
     requires vstd::std_specs::hash::obeys_key_model::<String>(),
     ensures
+        (forall|k: String| #[trigger] old(claims)@.contains_key(k) ==> old(claims)@[k] > now)
+            ==> (forall|k: String| #[trigger] final(claims)@.contains_key(k) ==> final(claims)@[k] > now),
         !ok == (id is Some && expires_at is Some &&
                 (expires_at->Some_0 <= now || old(claims)@.contains_key(id->Some_0))),
         *final(intent) == if !ok || preserve(*old(intent), id) { *old(intent) } else { Intent::<T>::Attempt(None) },

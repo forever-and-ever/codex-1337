@@ -6,44 +6,8 @@ use crate::history_cell::invocation::Port;
 use crate::history_cell::output_provenance::OutputMode;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy)]
-struct Choice<T> {
-    revision: u64,
-    value: T,
-}
-
-fn latest<T: Copy>(left: Option<Choice<T>>, right: Option<Choice<T>>) -> Option<Choice<T>> {
-    left.into_iter()
-        .chain(right)
-        .max_by_key(|choice| choice.revision)
-}
-
-#[derive(Clone, Copy, Default)]
-struct PortChoices {
-    visible: Option<Choice<bool>>,
-    mode: Option<Choice<OutputMode>>,
-}
-
-impl PortChoices {
-    fn merge(self, other: Self) -> Self {
-        Self {
-            visible: latest(self.visible, other.visible),
-            mode: latest(self.mode, other.mode),
-        }
-    }
-
-    fn panel(self, initial: Panel) -> Panel {
-        let mode = self.mode.map_or(initial.mode(), |choice| choice.value);
-        if self
-            .visible
-            .map_or(initial.visible(), |choice| choice.value)
-        {
-            Panel::Visible(mode)
-        } else {
-            Panel::Hidden(mode)
-        }
-    }
-}
+mod fields;
+type PortChoices = fields::Fields<OutputMode>;
 
 #[derive(Clone, Copy, Default)]
 struct Choices {
@@ -83,7 +47,12 @@ impl Policy {
             .copied()
             .unwrap_or_default()
             .port(port);
-        local.merge(default).panel(initial)
+        let (visible, mode) = local.resolve(default, initial.visible(), initial.mode());
+        if visible {
+            Panel::Visible(mode)
+        } else {
+            Panel::Hidden(mode)
+        }
     }
 
     #[expect(
@@ -95,9 +64,15 @@ impl Policy {
             .revision
             .checked_add(1)
             .expect("port revision exhausted");
-        let (port, panel) = match action {
-            Action::Toggle(port, panel) => (port, panel),
-            Action::Format(port, mode) => (port, Panel::Visible(mode)),
+        let (port, gesture) = match action {
+            Action::Toggle(port, panel) if item.is_some() => {
+                (port, fields::Gesture::GroupToggle(panel.visible()))
+            }
+            Action::Toggle(port, panel) => (
+                port,
+                fields::Gesture::CallToggle(panel.visible(), panel.mode()),
+            ),
+            Action::Format(port, mode) => (port, fields::Gesture::Format(mode)),
         };
         let choices = if let Some(item) = item {
             self.items.entry(item.to_owned()).or_default()
@@ -108,18 +83,7 @@ impl Policy {
             Port::Input => &mut choices.input,
             Port::Output => &mut choices.output,
         };
-        choices.visible = Some(Choice {
-            revision: self.revision,
-            value: panel.visible(),
-        });
-        // Opening a group must not overwrite its members' independent format choices.
-        // A single click retains the complete panel hit-tested before any regrouping.
-        if item.is_none() || matches!(action, Action::Format(..)) {
-            choices.mode = Some(Choice {
-                revision: self.revision,
-                value: panel.mode(),
-            });
-        }
+        choices.write(self.revision, gesture);
     }
 
     pub(super) fn remap(&mut self, from: &str, to: &str) {

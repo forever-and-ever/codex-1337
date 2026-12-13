@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+mod partition;
 mod review_execution;
 pub use review_execution::ReviewExecution;
 pub use review_execution::ReviewExecutionAttempt;
@@ -119,6 +120,14 @@ impl PathDurations {
     }
 }
 
+// Keep sub-century intervals on the native-width division path.
+fn from_nanos(ns: u128) -> Duration {
+    match u64::try_from(ns) {
+        Ok(short) => Duration::from_nanos(short),
+        Err(_) => Duration::from_nanos_u128(ns),
+    }
+}
+
 impl CriticalPath {
     /// End of the last recorded segment, or `None` for an empty path.
     pub fn end(&self) -> Option<Instant> {
@@ -186,31 +195,33 @@ impl CriticalPath {
     pub fn durations(&self, start: Instant, end: Instant) -> PathDurations {
         let mut totals = PathDurations::default();
         let mut path = self;
-        let mut end = end;
+        let mut remaining = end.saturating_duration_since(start).as_nanos();
         while let Some(node) = path.0.as_ref() {
-            if end <= start {
+            if remaining == 0 {
                 break;
             }
-            let segment_end = end.min(node.end);
-            let segment_start = start.max(node.start);
-            if end > node.end {
-                totals.record(WorkKind::Overhead, end.duration_since(start.max(node.end)));
+            let part = partition::split(
+                remaining,
+                node.start.saturating_duration_since(start).as_nanos(),
+                node.end.saturating_duration_since(start).as_nanos(),
+            );
+            if part.gap != 0 {
+                totals.record(WorkKind::Overhead, from_nanos(part.gap));
             }
-            if segment_start < segment_end {
-                totals.record(node.kind, segment_end.duration_since(segment_start));
+            if part.work != 0 {
+                let duration = from_nanos(part.work);
+                totals.record(node.kind, duration);
                 if matches!(node.kind, WorkKind::AutoReview) {
                     totals.auto_review_overhead = totals.auto_review_overhead.and_then(|total| {
-                        review_execution::overhead(&node.reviews, segment_start, segment_end)
+                        review_execution::overhead(&node.reviews, start.max(node.start), duration)
                             .map(|overhead| total.saturating_add(overhead))
                     });
                 }
             }
-            end = end.min(node.start);
+            remaining = part.earlier;
             path = &node.previous;
         }
-        if start < end {
-            totals.record(WorkKind::Overhead, end.duration_since(start));
-        }
+        totals.record(WorkKind::Overhead, from_nanos(remaining));
         totals
     }
 }

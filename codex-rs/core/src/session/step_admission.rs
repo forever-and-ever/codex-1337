@@ -188,12 +188,7 @@ struct Incoming {
     label: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Apportionment {
-    shares: Vec<u64>,
-    released: u64,
-    precision: AdmissionPrecision,
-}
+mod allocation;
 
 impl Session {
     pub(super) async fn prepare_step_admission(
@@ -597,11 +592,15 @@ fn seal(mut mark: StepMark, received: i128, admitted: Admitted) -> (String, Step
             .map(|arrival| count_o200k_arrival(&arrival.source)),
     )
     .collect::<Vec<_>>();
-    let Apportionment {
-        shares,
-        released,
-        precision,
-    } = apportion(received, &local);
+    let Some(allocation::Bill { shares, basis }) = allocation::apportion(received, &local) else {
+        mark.item.admission = Admission::Severed;
+        return (mark.turn_id, mark.item);
+    };
+    let (released, precision) = match basis {
+        allocation::Basis::Shortfall(tokens) => (tokens, AdmissionPrecision::Disturbed),
+        allocation::Basis::Single => (0, AdmissionPrecision::Exact),
+        allocation::Basis::Shared => (0, AdmissionPrecision::Apportioned),
+    };
     mark.item.admission = Admission::Sealed(SealedAdmission {
         self_tokens: shares[0],
         arrivals: admitted
@@ -620,69 +619,6 @@ fn seal(mut mark: StepMark, received: i128, admitted: Admitted) -> (String, Step
         precision,
     });
     (mark.turn_id, mark.item)
-}
-
-/// Splits `received` among shares whose local counts are `local`; the first share is the
-/// step's own results. A delta below the local lower bound means context left during the step.
-fn apportion(received: i128, local: &[Option<u64>]) -> Apportionment {
-    let known = local.iter().flatten().sum::<u64>();
-    let Ok(received) = u64::try_from(received) else {
-        return disturbed(received, known, local);
-    };
-    if received < known {
-        return disturbed(i128::from(received), known, local);
-    }
-    let mut shares = vec![0; local.len()];
-    let contributors = local.iter().filter(|share| **share != Some(0)).count();
-    if contributors <= 1 {
-        let index = local
-            .iter()
-            .position(|share| *share != Some(0))
-            .unwrap_or(0);
-        shares[index] = received;
-        return Apportionment {
-            shares,
-            released: 0,
-            precision: AdmissionPrecision::Exact,
-        };
-    }
-    let unknown = local.iter().filter(|share| share.is_none()).count() as u64;
-    if unknown > 0 {
-        // Measured shares keep their counts; the opaque ones split what remains.
-        let rest = received - known;
-        let mut extra = rest % unknown;
-        for (share, count) in shares.iter_mut().zip(local) {
-            *share = count.unwrap_or_else(|| {
-                let bonus = u64::from(extra > 0);
-                extra -= bonus;
-                rest / unknown + bonus
-            });
-        }
-    } else {
-        for (share, count) in shares.iter_mut().zip(local) {
-            let count = count.unwrap_or(0);
-            *share = u64::try_from(u128::from(count) * u128::from(received) / u128::from(known))
-                .unwrap_or(u64::MAX);
-        }
-        let first = local
-            .iter()
-            .position(|share| *share != Some(0))
-            .unwrap_or(0);
-        shares[first] += received - shares.iter().sum::<u64>();
-    }
-    Apportionment {
-        shares,
-        released: 0,
-        precision: AdmissionPrecision::Apportioned,
-    }
-}
-
-fn disturbed(received: i128, known: u64, local: &[Option<u64>]) -> Apportionment {
-    Apportionment {
-        shares: local.iter().map(|share| share.unwrap_or(0)).collect(),
-        released: u64::try_from(i128::from(known) - received).unwrap_or(u64::MAX),
-        precision: AdmissionPrecision::Disturbed,
-    }
 }
 
 #[cfg(test)]
