@@ -334,9 +334,7 @@ impl ExecCommandHandler {
                 // Interruption can end collection while the process remains alive.
                 // Do not publish that cancellation as a successful background yield.
                 if context.cancellation_token.is_cancelled() {
-                    return Err(FunctionCallError::RespondToModel(
-                        "aborted by user".to_string(),
-                    ));
+                    return Ok(aborted());
                 }
                 crate::tools::fence::Prerequisite::process_result(&response);
                 Ok(boxed_tool_output(response))
