@@ -62,6 +62,10 @@ impl Renderable for AsyncQuestions {
             self.composer.render_inline_input(sections.notes_area, buf);
         }
 
+        if !self.expanded {
+            return;
+        }
+
         let footer_area = Rect::new(
             content_area.x,
             sections.notes_area.bottom() + sections.spacer_after_input,

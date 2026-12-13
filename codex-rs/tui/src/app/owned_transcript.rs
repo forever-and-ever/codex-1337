@@ -715,7 +715,7 @@ impl App {
             max_height: Some(max_composer_height),
             overlay_top: area.top(),
             floating_shortcuts: prepared.floating_shortcuts,
-            questions_in_corral: true,
+            separate_question_editor: true,
             hint_placement: crate::bottom_pane::ComposerHintPlacement::ScreenHeader,
             command_popup_placement: if interacting || unfocused || questions_focused {
                 CommandPopupPlacement::Hidden
@@ -764,9 +764,11 @@ impl App {
         chat_widget.rendered_selection.borrow_mut().areas.clear();
         ratatui::widgets::Clear.render(area, frame.buffer);
         let question = chat_widget.question_card();
+        let mut question_area = question
+            .as_ref()
+            .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
         let corral = &mut self.conversation_frame.pins;
-        let (view_area, mut question_area) =
-            corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
+        let (view_area, _) = corral.paint(transcript_area, frame.buffer);
         let mut completion_tip_area =
             view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
         if let Some(gap) = composer_gap.as_mut() {
@@ -810,9 +812,10 @@ impl App {
             ratatui::widgets::Clear.render(area, frame.buffer);
             transcript_area.y = area.y + header_height;
             transcript_area.height = available.saturating_sub(header_height);
-            let (view_area, card) =
-                corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
-            question_area = card;
+            question_area = question
+                .as_ref()
+                .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
+            let (view_area, _) = corral.paint(transcript_area, frame.buffer);
             completion_tip_area =
                 view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
             needs_redraw = false;

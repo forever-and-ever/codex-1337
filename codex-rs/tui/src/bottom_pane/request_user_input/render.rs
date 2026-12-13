@@ -107,7 +107,7 @@ impl Renderable for RequestUserInputOverlay {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.render_ui_at(area, buf, Instant::now());
+        self.render_ui_at(area, buf, Instant::now(), /*show_controls*/ true);
     }
 
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
@@ -246,7 +246,13 @@ impl RequestUserInputOverlay {
         }
     }
 
-    pub(super) fn render_ui_at(&self, area: Rect, buf: &mut Buffer, now: Instant) {
+    pub(in crate::bottom_pane) fn render_ui_at(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        now: Instant,
+        show_controls: bool,
+    ) {
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -323,7 +329,7 @@ impl RequestUserInputOverlay {
             width: content_area.width,
             height: sections.footer_lines,
         };
-        if footer_area.height == 0 {
+        if !show_controls || footer_area.height == 0 {
             return;
         }
         let options_hidden = self.has_options()

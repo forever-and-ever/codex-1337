@@ -2615,7 +2615,7 @@ impl BottomPane {
         {
             banner.visible.set(false);
         }
-        if !options.questions_in_corral
+        if !options.separate_question_editor
             && views.is_empty()
             && let Some(question) = self.focused_sync_question()
         {
@@ -2654,7 +2654,7 @@ impl BottomPane {
             }
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
             let has_questions = self.has_pending_questions();
-            let has_pending_input = (has_questions && !options.questions_in_corral)
+            let has_pending_input = (has_questions && !options.separate_question_editor)
                 || !self.pending_input_preview.queued_messages.is_empty()
                 || self.pending_input_preview.pending_steer.is_some()
                 || !self.pending_input_preview.rejected_steers.is_empty();
@@ -2709,7 +2709,10 @@ impl BottomPane {
             }
             flex.push(
                 /*flex*/ 1,
-                if has_questions {
+                if has_questions
+                    && (!options.separate_question_editor
+                        || !self.pending_input_preview.queued_messages.is_empty())
+                {
                     RenderableItem::Owned(Box::new(
                         pending_input_preview::PendingInputPreviewContent(
                             &self.pending_input_preview,
@@ -2722,7 +2725,7 @@ impl BottomPane {
             let question_editor = self
                 .questions
                 .as_ref()
-                .filter(|q| q.expanded && !options.questions_in_corral);
+                .filter(|q| q.expanded && !options.separate_question_editor);
             // Activity owns its trailing blank row; footer summaries need one here.
             if !has_inline_previews
                 && has_status_or_footer
@@ -2732,7 +2735,7 @@ impl BottomPane {
             {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
             }
-            let question_summary = (!options.questions_in_corral)
+            let question_summary = (!options.separate_question_editor)
                 .then(|| self.question_summary())
                 .flatten();
             // History overlays must not clear the status and previews above this composer.

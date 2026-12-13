@@ -8,7 +8,6 @@ use super::UserInputRequest;
 use crate::clipboard_copy::SelectionTarget;
 use crate::key_hint;
 use crate::render::renderable::Renderable;
-use crate::terminal_hyperlinks::HyperlinkLine;
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
@@ -16,6 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Block;
+use ratatui::widgets::Borders;
 use ratatui::widgets::Widget;
 use std::time::Instant;
 
@@ -258,118 +258,74 @@ impl QuestionCard<'_> {
         }
     }
 
-    fn editor(&self) -> Option<&dyn Renderable> {
-        self.focused().then_some(match self.source {
-            QuestionSource::Async(question) => question as &dyn Renderable,
-            QuestionSource::Server(question) => question as &dyn Renderable,
-        })
-    }
-
-    fn preview(&self, width: u16) -> Vec<HyperlinkLine> {
+    fn editor(&self) -> &dyn Renderable {
         match self.source {
-            QuestionSource::Async(question) => question.wrapped_question_lines(width),
-            QuestionSource::Server(question) => question.card_preview(width),
+            QuestionSource::Async(question) => question,
+            QuestionSource::Server(question) => question,
         }
     }
 
-    fn editor_area(&self, area: Rect) -> Rect {
-        if area.height < 5 {
-            area
+    /// Reserve rows, never columns. The editor and its viewport survive a change of focus.
+    pub(crate) fn paint_above_prompt(
+        &self,
+        transcript: &mut Rect,
+        buffer: &mut Buffer,
+    ) -> Option<Rect> {
+        // A long list of suggestions must leave room to read a follow-up reply.
+        // Give the editor the rest of the screen only while it owns the keyboard.
+        let available = transcript.height;
+        let limit = if self.focused() {
+            available
         } else {
-            self.frame().inner(area)
-        }
-    }
-
-    fn frame(&self) -> Block<'static> {
-        let label = match self.source {
-            QuestionSource::Server(question) if question.card_is_blocking() => "Waiting for you",
-            _ => "Question",
+            (available - available / 3).max(10).min(available)
         };
-        let title = if self.focused() {
-            if self.escape_back {
-                format!(" {label} · Esc back to prompt ")
-            } else {
-                format!(" {label} ")
+        let height = self.editor().desired_height(transcript.width).min(limit);
+        transcript.height -= height;
+        let area = Rect::new(transcript.x, transcript.bottom(), transcript.width, height);
+        if area.is_empty() {
+            return None;
+        }
+        match self.source {
+            QuestionSource::Async(question) => question.render(area, buffer),
+            QuestionSource::Server(question) => {
+                question.render_ui_at(area, buffer, Instant::now(), self.focused());
             }
-        } else {
-            let progress = match self.source {
-                QuestionSource::Async(question) => Some(question.progress_prefix_text()),
-                QuestionSource::Server(question) => question.card_progress(),
-            };
-            progress.map_or_else(
-                || format!(" {label} "),
-                |progress| format!(" {label} · {progress} "),
-            )
+        }
+        // Both editors use menu_surface_inset. Use its top padding for the focus indicator.
+        let label = match self.source {
+            QuestionSource::Server(question) if question.card_is_blocking() => " Waiting for you ",
+            _ => " Question ",
         };
+        let mut title = Line::from(label);
         let style = if self.focused() {
+            if self.escape_back {
+                title.spans.push("· ".dim());
+                title.spans.extend(key_hint::plain(KeyCode::Esc).spans());
+                title.spans.push(" back to prompt ".dim());
+            }
             crate::style::accent_style()
         } else {
+            title.spans.push("· Click".dim());
+            if let Some(binding) = self.binding {
+                title.spans.push(" or ".dim());
+                title.spans.extend(binding.spans());
+            }
+            title.spans.push(" to answer ".dim());
             ratatui::style::Style::default().fg(crate::warpaint::Figure::Ink.color())
         };
-        let block = Block::bordered().border_style(style).title(title);
-        if self.focused() {
-            block
-        } else {
-            let mut hint = Line::from(" Click");
-            if let Some(binding) = self.binding {
-                hint.spans.push(" or ".into());
-                hint.spans.extend(binding.spans());
-            }
-            hint.spans.push(" to answer ".into());
-            block.title_bottom(hint.dim())
-        }
-    }
-}
-
-impl Renderable for QuestionCard<'_> {
-    fn desired_height(&self, width: u16) -> u16 {
-        let width = width.saturating_sub(2);
-        let content = self.editor().map_or_else(
-            || {
-                u16::try_from(self.preview(width).len())
-                    .unwrap_or(u16::MAX)
-                    .clamp(1, 4)
-            },
-            |editor| editor.desired_height(width),
-        );
-        content.saturating_add(2)
+        Block::new()
+            .borders(Borders::TOP)
+            .border_style(style)
+            .title(title)
+            .render(Rect { height: 1, ..area }, buffer);
+        Some(area)
     }
 
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        if area.is_empty() {
-            return;
-        }
-        let block = self.frame();
-        let rows = block.inner(area);
-        if let Some(editor) = self.editor() {
-            if area.height >= 5 {
-                block.render(area, buf);
-            }
-            editor.render(self.editor_area(area), buf);
-            return;
-        }
-        block.render(area, buf);
-        if rows.width > 0 {
-            let lines = self.preview(rows.width);
-            for (y, line) in (rows.top()..rows.bottom()).zip(&lines) {
-                let truncated = y + 1 == rows.bottom() && lines.len() > usize::from(rows.height);
-                let width = rows.width - u16::from(truncated);
-                line.render_fitted(Rect::new(rows.x, y, width, 1), buf);
-                if truncated {
-                    buf.set_string(rows.right() - 1, y, "…", ratatui::style::Style::default());
-                }
-            }
-        }
+    pub(crate) fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
+        self.editor().cursor_pos(area)
     }
 
-    fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
-        self.editor()?.cursor_pos(self.editor_area(area))
-    }
-
-    fn cursor_style(&self, area: Rect) -> SetCursorStyle {
-        self.editor()
-            .map_or(SetCursorStyle::DefaultUserShape, |editor| {
-                editor.cursor_style(self.editor_area(area))
-            })
+    pub(crate) fn cursor_style(&self, area: Rect) -> SetCursorStyle {
+        self.editor().cursor_style(area)
     }
 }

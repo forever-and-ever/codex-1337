@@ -1,10 +1,7 @@
-use crate::bottom_pane::QuestionCard;
 use crate::custom_terminal::output::FrameRecords;
-use crate::render::renderable::Renderable;
 use codex_protocol::ThreadId;
-use std::sync::Arc;
-
 use std::iter::once;
+use std::sync::Arc;
 
 use crate::app::pins::pin_body;
 use crate::terminal_hyperlinks::HyperlinkLine;
@@ -52,7 +49,7 @@ impl App {
             self.visible_pin_board()
                 .map_or(&[], |board| board.pins.as_slice()),
         );
-        let width = corral.conversation_width(width, self.chat_widget.question_card().is_some());
+        let width = corral.transcript_width(width);
         self.conversation_frame.pins = corral;
         width
     }
@@ -140,14 +137,6 @@ impl App {
     }
 }
 
-fn question_rail_width(width: u16, has_question: bool) -> u16 {
-    if has_question && width >= MIN_TRANSCRIPT_WIDTH + 66 {
-        (width / 2).min(82).min(width - MIN_TRANSCRIPT_WIDTH)
-    } else {
-        0
-    }
-}
-
 const MIN_TRANSCRIPT_WIDTH: u16 = 80;
 const MIN_RAIL_WIDTH: u16 = 32;
 const MAX_BOX_WIDTH: u16 = 50;
@@ -205,72 +194,9 @@ impl PinCorral {
         width - self.rail_width(width)
     }
 
-    pub(super) fn conversation_width(&self, width: u16, has_question: bool) -> u16 {
-        let rail = question_rail_width(width, has_question);
-        if rail > 0 {
-            width - rail
-        } else {
-            self.transcript_width(width)
-        }
-    }
-
-    pub(super) fn paint_with_question(
-        &mut self,
-        area: Rect,
-        buffer: &mut Buffer,
-        question: Option<&QuestionCard<'_>>,
-    ) -> (Rect, Option<Rect>) {
-        let Some(question) = question else {
-            return (self.paint(area, buffer).0, None);
-        };
-        let area = area.intersection(buffer.area);
-        let rail = question_rail_width(area.width, true);
-        let width = if rail > 0 { rail } else { area.width.min(82) };
-        let height_limit = if rail > 0 || question.focused() {
-            area.height
-        } else {
-            (area.height / 3).max(3).min(area.height)
-        };
-        let height = question.desired_height(width).min(height_limit);
-        let x = if rail > 0 {
-            area.right() - width
-        } else {
-            area.x
-        };
-        let card = Rect::new(x, area.y, width, height);
-        question.render(card, buffer);
-
-        let transcript = if rail > 0 {
-            let width = rail.min(MAX_BOX_WIDTH);
-            let top = card.bottom().saturating_add(1).min(area.bottom());
-            let pins = Rect::new(area.right() - width, top, width, area.bottom() - top);
-            self.paint_notes(pins, width, buffer);
-            Rect {
-                width: area.width - rail,
-                ..area
-            }
-        } else {
-            let top = card.bottom();
-            self.paint(
-                Rect::new(area.x, top, area.width, area.bottom() - top),
-                buffer,
-            )
-            .0
-        };
-        (transcript, (!card.is_empty()).then_some(card))
-    }
-
     pub(super) fn paint(&mut self, area: Rect, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
         let area = area.intersection(buffer.area);
-        self.paint_notes(area, self.rail_width(area.width), buffer)
-    }
-
-    fn paint_notes(
-        &mut self,
-        area: Rect,
-        rail_width: u16,
-        buffer: &mut Buffer,
-    ) -> (Rect, Option<Rect>) {
+        let rail_width = self.rail_width(area.width);
         if self.bodies.is_empty() {
             return (area, None);
         }

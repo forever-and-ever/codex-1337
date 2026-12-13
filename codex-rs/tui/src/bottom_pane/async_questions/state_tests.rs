@@ -24,13 +24,13 @@ fn editor() -> AsyncQuestions {
             question("Second", Some(vec!["Named".into()])),
         ],
     );
+    editor.set_expanded(/*expanded*/ true);
     editor
 }
 
 #[test]
 fn replay_preserves_drafts_and_does_not_reopen_handled_questions() {
     let mut original = editor();
-    original.set_expanded(/*expanded*/ true);
     original.accept_answer();
     original.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
     let saved = original.capture();
@@ -53,7 +53,6 @@ fn replay_preserves_drafts_and_does_not_reopen_handled_questions() {
 #[test]
 fn arrival_preserves_vim_undo_and_navigation_flushes_buffered_input() {
     let mut editor = editor();
-    editor.set_expanded(/*expanded*/ true);
     editor.set_vim_enabled(/*enabled*/ true);
     editor.handle_key_event(KeyEvent::from(KeyCode::Char('i')));
     editor.handle_paste("draft".into());

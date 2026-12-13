@@ -610,7 +610,9 @@ impl RequestUserInputOverlay {
             if self.selected_option_index().is_some() && !notes_visible {
                 tips.push(shortcut("tab", "to add notes"));
             }
-            if self.selected_option_index().is_some() && notes_visible {
+            if self.selected_option_index().is_some() && notes_visible && self.card_focused {
+                tips.push(shortcut("tab", "to clear notes"));
+            } else if self.selected_option_index().is_some() && notes_visible {
                 tips.push(Line::from(
                     [
                         crate::key_hint::key_label_spans("tab"),
@@ -1749,7 +1751,7 @@ mod tests {
 
     fn render_snapshot_at(overlay: &RequestUserInputOverlay, area: Rect, now: Instant) -> String {
         let mut buf = Buffer::empty(area);
-        overlay.render_ui_at(area, &mut buf, now);
+        overlay.render_ui_at(area, &mut buf, now, /*show_controls*/ true);
         snapshot_buffer(&buf)
     }
 
@@ -1966,7 +1968,7 @@ mod tests {
         let area = Rect::new(0, 0, 120, 16);
         let mut buf = Buffer::empty(area);
 
-        overlay.render_ui_at(area, &mut buf, now);
+        overlay.render_ui_at(area, &mut buf, now, /*show_controls*/ true);
 
         let rendered = snapshot_buffer(&buf);
         let progress_line = rendered.lines().nth(1).expect("expected progress line");

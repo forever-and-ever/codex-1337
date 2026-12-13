@@ -74,9 +74,6 @@ impl AsyncQuestions {
 
     pub(crate) fn set_expanded(&mut self, expanded: bool) {
         self.save_current_draft();
-        if !expanded {
-            self.option_viewport.take();
-        }
         self.expanded = expanded && !self.state.pending.is_empty();
     }
 

@@ -338,11 +338,12 @@ By default, Persistent includes the current time at the start of a context
 window and on the next model request after 15 minutes have elapsed since
 the last reminder. The model can check the clock sooner with `clock.curr_time`.
 
-Questions have their own card beside the transcript in wide terminals and
-above it otherwise. A question arriving does not take the keyboard. Click
-the card or press **Alt+↑** or **Shift+←** to answer. Press **Esc** or click
-the prompt to resume typing there. Both drafts keep their place. **Waiting
-for you** means the model cannot continue until you respond.
+Questions sit in a horizontal strip above the prompt. Both drafts stay
+visible. Click the strip or press **Shift+←** or **Alt+↑** to answer.
+Press **Esc** or click the prompt to ask a follow-up without sending your
+answer. **Shift+→** or **Alt+↓** steps back through pending questions and
+returns to the prompt from the first one. **Waiting for you** means the
+model cannot continue until you respond.
 
 In Plan mode, questions posted together are answered together. **Save & next**
 holds a response locally; answering or explicitly skipping the last question

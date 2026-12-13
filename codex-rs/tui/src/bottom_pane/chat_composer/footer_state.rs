@@ -82,7 +82,7 @@ pub(crate) enum CommandPopupPlacement {
 /// A borrowed presentation shared by measurement, painting, and cursor placement.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ComposerRenderOptions<'a> {
-    pub(crate) questions_in_corral: bool,
+    pub(crate) separate_question_editor: bool,
     /// Fullscreen limits the composer independently of activity and modal views.
     pub(crate) max_height: Option<u16>,
     pub(crate) rendered_selection:

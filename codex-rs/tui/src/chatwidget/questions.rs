@@ -61,7 +61,10 @@ impl ChatWidget {
             return false;
         }
         let forward = self.chat_keymap.edit_queued_message.is_pressed(key);
-        if self.question_card_owns_escape(key) {
+        let backward = self.chat_keymap.prompt_stack_back.is_pressed(key);
+        if self.question_card_owns_escape(key)
+            || (backward && self.bottom_pane.focused_sync_question().is_some())
+        {
             self.set_question_card_focus(false);
             self.bottom_pane.guard_question_key(
                 activation_key.unwrap_or_else(|| key_hint::KeyBinding::from_event(key)),
@@ -102,7 +105,6 @@ impl ChatWidget {
                 .questions
                 .as_ref()
                 .is_some_and(|q| q.handles_key_as_editing(key));
-        let backward = self.chat_keymap.prompt_stack_back.is_pressed(key);
         if key.kind == KeyEventKind::Press && !editing && (forward || backward) {
             if let Some(questions) = self.bottom_pane.questions.as_mut().filter(|q| q.expanded) {
                 if questions.navigate(forward) {
@@ -110,8 +112,7 @@ impl ChatWidget {
                     return true;
                 }
                 if backward {
-                    questions.set_expanded(/*expanded*/ false);
-                    self.request_redraw();
+                    self.set_question_card_focus(false);
                     return true;
                 }
             }

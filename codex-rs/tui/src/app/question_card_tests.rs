@@ -9,7 +9,7 @@ use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind::Down;
 
 #[tokio::test]
-async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -> Result<()> {
+async fn question_strip_keeps_both_drafts_above_the_prompt() -> Result<()> {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let thread = ThreadId::new();
     attach_thread(&mut app, thread);
@@ -38,16 +38,15 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
         let prompt = app.render_owned_transcript(&mut tui, size)?;
         let card = app.displayed_question().expect("painted card");
         assert!(card.bottom() <= prompt.top());
-        if width == 154 {
-            assert!(card.x >= 80 && card.width >= 66);
-        } else {
-            assert_eq!(card.x, 0);
-        }
+        assert_eq!(card.x, prompt.x);
+        assert_eq!(card.width, prompt.width);
         let screen = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
             &tui.terminal,
         ));
         assert!(screen.contains("Waiting for you") && screen.contains("Which passphrase?"));
         assert!(screen.contains("main draft") && screen.contains("to answer"));
+        assert!(!screen.contains("Queued follow-up inputs"));
+        assert!(!screen.contains("submit answer"));
         assert!(!app.chat_widget.question_card_is_focused());
         tui.set_owned_screen(/*owned*/ false)?;
     }
@@ -121,6 +120,54 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
         &tui.terminal,
     ));
     assert!(screen.contains("main updated draft") && !screen.contains("abcXd"));
+
+    app.chat_widget.handle_server_notification(
+        ServerNotification::ItemCompleted(codex_app_server_protocol::ItemCompletedNotification {
+            thread_id: thread.to_string(),
+            turn_id: "follow-up".into(),
+            content_token_count: None,
+            completed_at_ms: 0,
+            item: serde_json::from_value(serde_json::json!({
+                "type": "agentMessage",
+                "id": "question",
+                "text": "",
+                "questions": [{ "title": "Which route?", "options": ["First", "Second"] }]
+            }))?,
+        }),
+        None,
+    );
+    let shift = |code| TuiEvent::Key(KeyEvent::new(code, KeyModifiers::SHIFT));
+    app.handle_tui_event(&mut tui, &mut server, shift(KeyCode::Left))
+        .await?;
+    assert!(app.chat_widget.question_card_is_focused());
+    app.chat_widget.handle_paste("via Paris".into());
+    app.chat_widget.handle_key_event(KeyCode::Left.into());
+    app.render_owned_transcript(&mut tui, size)?;
+    let before = app.displayed_question().expect("answer editor");
+    app.handle_tui_event(&mut tui, &mut server, shift(KeyCode::Right))
+        .await?;
+    assert!(!app.chat_widget.question_card_is_focused());
+    app.chat_widget.handle_paste("?".into());
+    app.render_owned_transcript(&mut tui, size)?;
+    let screen = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
+        &tui.terminal,
+    ));
+    assert_eq!(app.displayed_question(), Some(before));
+    assert!(!screen.contains("enter submit"));
+    assert!(
+        screen.contains("via Paris") && screen.contains("main updated? draft"),
+        "{screen}"
+    );
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Enter.into()))
+        .await?;
+    app.handle_tui_event(&mut tui, &mut server, shift(KeyCode::Left))
+        .await?;
+    app.chat_widget.handle_paste("X".into());
+    app.render_owned_transcript(&mut tui, size)?;
+    let screen = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
+        &tui.terminal,
+    ));
+    assert!(screen.contains("via PariXs"), "{screen}");
 
     tui.set_owned_screen(/*owned*/ false)?;
     server.shutdown().await?;
