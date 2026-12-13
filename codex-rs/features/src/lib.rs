@@ -316,7 +316,7 @@ pub enum Feature {
     EnableMcpApps,
     /// Enable MCP protocol version 2026-07-28 support.
     Mcp20260728,
-    /// Honor ordinary MCP server tool-list notifications within a turn.
+    /// Invalidate the startup catalog cache on MCP tool-list changes. Live refresh is unconditional.
     McpToolListChanged,
     /// Discover and share eligible local stdio connections across chats.
     McpConnectionSharing,
