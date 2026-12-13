@@ -90,6 +90,13 @@ impl TurnAdmission {
         self.active_tx.subscribe()
     }
 
+    pub(crate) fn ensure_open(&self) -> Result<(), JSONRPCErrorError> {
+        if self.lock().closed {
+            return Err(server_draining_error());
+        }
+        Ok(())
+    }
+
     // Admit and close take the same short lock. The permit keeps shutdown from
     // finishing while an earlier request is still preparing or submitting work.
     pub(crate) fn admit(&self) -> Result<TurnPermit, JSONRPCErrorError> {

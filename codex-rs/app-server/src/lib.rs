@@ -979,6 +979,9 @@ pub async fn run_main_with_transport_options(
                     ),
                     ShutdownAction::Finish
                 );
+                if matches!(shutdown_state, ShutdownState::Draining { .. }) {
+                    client_disconnect.reject_queued(&processor.request_serialization_queues);
+                }
                 if ready_to_exit {
                     if let Some(task) = &recovery_task {
                         task.abort();
@@ -988,7 +991,7 @@ pub async fn run_main_with_transport_options(
                         let _ = outbound_control_tx.try_send(OutboundControlEvent::DisconnectAll);
                         break "forced_shutdown_requested";
                     }
-                    client_disconnect.begin(&initialize_notification_sender);
+                    client_disconnect.flush(&initialize_notification_sender);
                     if snapshot_finished && client_disconnect.closed() {
                         transport_shutdown_token.cancel();
                         break "shutdown_requested";
@@ -996,7 +999,7 @@ pub async fn run_main_with_transport_options(
                 }
 
                 tokio::select! {
-                    () = client_disconnect.flushed() => {}
+                    () = client_disconnect.advance() => {}
                     _ = &mut snapshot, if matches!(shutdown_state, ShutdownState::Draining { .. } | ShutdownState::Forced) && active_admissions_rx.borrow().requests == 0 && !snapshot_finished => {
                         snapshot_finished = true;
                     }

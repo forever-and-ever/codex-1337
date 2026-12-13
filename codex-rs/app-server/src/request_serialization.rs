@@ -113,8 +113,12 @@ impl RequestSerializationQueueKey {
     }
 }
 
+#[path = "queued_starts.rs"]
+mod queued_starts;
+
 pub(crate) struct QueuedInitializedRequest {
     gate: Option<Arc<ConnectionRpcGate>>,
+    start: Option<queued_starts::WaitingStart>,
     future: BoxFutureUnit,
 }
 
@@ -125,6 +129,7 @@ impl QueuedInitializedRequest {
     ) -> Self {
         Self {
             gate: Some(gate),
+            start: None,
             future: Box::pin(future),
         }
     }
@@ -132,12 +137,23 @@ impl QueuedInitializedRequest {
     fn new_background(future: impl Future<Output = ()> + Send + 'static) -> Self {
         Self {
             gate: None,
+            start: None,
             future: Box::pin(future),
         }
     }
 
     pub(crate) async fn run(self) {
-        let Self { gate, future } = self;
+        let Self {
+            gate,
+            future,
+            start,
+        } = self;
+        let future = async move {
+            match start {
+                Some(start) => start.run(future).await,
+                None => future.await,
+            }
+        };
         match gate {
             Some(gate) => gate.run(future).await,
             None => future.await,
@@ -314,6 +330,11 @@ impl RequestSerializationQueues {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outgoing_message::ClientDisconnect;
+    use crate::outgoing_message::ConnectionRequestId;
+    use crate::outgoing_message::OutgoingEnvelope;
+    use crate::outgoing_message::OutgoingMessage;
+    use crate::outgoing_message::OutgoingMessageSender;
     use codex_app_server_protocol::ClientRequest;
     use codex_app_server_protocol::ConfigBatchWriteParams;
     use codex_app_server_protocol::HooksListParams;
@@ -497,7 +518,15 @@ mod tests {
         let queues = RequestSerializationQueues::default();
         let admission = crate::turn_admission::TurnAdmission::default();
         let active = admission.subscribe_active();
-        let permit = admission.admit().expect("admit queued request");
+        let (wire, mut replies) = mpsc::channel(4);
+        let outgoing = Arc::new(OutgoingMessageSender::new(
+            wire,
+            codex_analytics::AnalyticsEventsClient::disabled(),
+        ));
+        let id = ConnectionRequestId {
+            connection_id: ConnectionId(7),
+            request_id: RequestId::Integer(2),
+        };
         let key = RequestSerializationQueueKey::Global("test");
         let live_gate = gate();
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -513,7 +542,16 @@ mod tests {
                         tx.send(FIRST_REQUEST_VALUE)
                             .expect("receiver should be open");
                         let _ = blocked_rx.await;
-                    }),
+                    })
+                    .guard_start(
+                        &admission,
+                        &outgoing,
+                        ConnectionRequestId {
+                            connection_id: id.connection_id,
+                            request_id: RequestId::Integer(1),
+                        },
+                    )
+                    .unwrap(),
                 )
                 .await;
         }
@@ -524,10 +562,11 @@ mod tests {
                     key,
                     RequestSerializationAccess::Exclusive,
                     QueuedInitializedRequest::new(live_gate.clone(), async move {
-                        let _permit = permit;
                         tx.send(SECOND_REQUEST_VALUE)
                             .expect("receiver should be open");
-                    }),
+                    })
+                    .guard_start(&admission, &outgoing, id.clone())
+                    .unwrap(),
                 )
                 .await;
         }
@@ -542,22 +581,36 @@ mod tests {
 
         admission.begin_drain();
         assert_eq!(active.borrow().requests, 1);
+        let mut disconnect = ClientDisconnect::default();
+        disconnect.reject_queued(&queues);
+        disconnect.advance().await;
+        let OutgoingEnvelope::ToConnection {
+            connection_id,
+            message: OutgoingMessage::Error(refused),
+            ..
+        } = replies
+            .try_recv()
+            .expect("refuse the queued request even while the first is wedged")
+        else {
+            panic!("expected the draining error")
+        };
+        assert_eq!(connection_id, id.connection_id);
+        assert_eq!(refused.id, id.request_id);
+        assert_eq!(refused.error, crate::error_code::server_draining_error());
         live_gate.close().await;
         queues.discard_closed().await;
-        assert_eq!(active.borrow().requests, 0);
 
-        let gate_for_shutdown = Arc::clone(&live_gate);
-        let shutdown_task = tokio::spawn(async move {
-            gate_for_shutdown.shutdown().await;
-        });
-
-        timeout(shutdown_wait_timeout(), shutdown_task)
-            .await
-            .expect_err("shutdown should wait for the running request");
+        let shutdown = live_gate.shutdown();
+        tokio::pin!(shutdown);
+        assert!(futures::poll!(&mut shutdown).is_pending());
 
         blocked_tx
             .send(())
             .expect("blocked request should still be waiting");
+        timeout(queue_drain_timeout(), shutdown)
+            .await
+            .expect("running request finished");
+        assert_eq!(active.borrow().requests, 0);
 
         assert_eq!(
             timeout(queue_drain_timeout(), rx.recv())

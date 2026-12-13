@@ -197,7 +197,7 @@ pub(crate) struct MessageProcessor {
     thread_processor: Arc<ThreadRequestProcessor>,
     turn_processor: TurnRequestProcessor,
     windows_sandbox_processor: WindowsSandboxRequestProcessor,
-    request_serialization_queues: RequestSerializationQueues,
+    pub(crate) request_serialization_queues: RequestSerializationQueues,
     alarms: crate::alarms::Alarms,
     _alarm_worker: crate::alarms::RunningAlarmWorker,
 }
@@ -1158,36 +1158,6 @@ impl MessageProcessor {
             &codex_request,
         );
 
-        let (turn_admission, recheck_turn_admission) = match &codex_request {
-            ClientRequest::ThreadStart { .. }
-            | ClientRequest::ThreadFarm { .. }
-            | ClientRequest::ThreadFork { .. }
-            | ClientRequest::ThreadResume { .. }
-            | ClientRequest::ThreadBranchesCheckout { .. }
-            | ClientRequest::ThreadRevert { .. }
-            | ClientRequest::ThreadSettingsUpdate { .. }
-            | ClientRequest::ThreadExtensionAttach { .. }
-            | ClientRequest::ThreadExtensionDetach { .. }
-            | ClientRequest::ThreadEnvironmentAttach { .. }
-            | ClientRequest::TurnSettingsUpdate { .. }
-            | ClientRequest::ThreadDelete { .. }
-            | ClientRequest::ThreadRetire { .. }
-            | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
-            ClientRequest::ThreadSample { .. }
-            | ClientRequest::ThreadSampleStart { .. }
-            | ClientRequest::ThreadGuardianReview { .. }
-            | ClientRequest::TurnStart { .. }
-            | ClientRequest::TurnSteer { .. }
-            | ClientRequest::ReviewStart { .. }
-            | ClientRequest::ThreadCompactStart { .. }
-            | ClientRequest::ThreadShellCommand { .. }
-            | ClientRequest::ThreadQueueStart { .. }
-            | ClientRequest::ThreadRealtimeStart { .. } => {
-                (Some(self.turn_admission.admit()?), true)
-            }
-            _ => (None, false),
-        };
-
         let event_stream_ready = match &codex_request {
             ClientRequest::McpServerEventStreamStart { params, .. } => Some(
                 session
@@ -1223,6 +1193,8 @@ impl MessageProcessor {
             _ => None,
         };
         let serialization_scope = codex_request.serialization_scope();
+        let start = QueuedInitializedRequest::needs_admission(&codex_request)
+            .then(|| connection_request_id.clone());
         let error_request_id = connection_request_id.clone();
         let rpc_gate = Arc::clone(&session.rpc_gate);
         let processor = Arc::clone(self);
@@ -1230,13 +1202,6 @@ impl MessageProcessor {
         let request = QueuedInitializedRequest::new(
             rpc_gate,
             async move {
-                let _turn_admission = turn_admission;
-                // Runtime changes already admitted before drain finish normally. Turn work
-                // still waiting in serialization must observe the newly closed gate.
-                if recheck_turn_admission && let Err(error) = processor.turn_admission.admit() {
-                    processor.outgoing.send_error(error_request_id, error).await;
-                    return;
-                }
                 let processor_for_request = Arc::clone(&processor);
                 let originator = AuthStorageOriginator::from_client_name(
                     session.app_server_client_name().unwrap_or("none"),
@@ -1261,6 +1226,10 @@ impl MessageProcessor {
             .instrument(span),
         );
 
+        let request = match start {
+            Some(id) => request.guard_start(&self.turn_admission, &self.outgoing, id)?,
+            None => request,
+        };
         if let Some(scope) = serialization_scope {
             let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
             self.request_serialization_queues

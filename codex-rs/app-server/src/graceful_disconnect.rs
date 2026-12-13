@@ -1,5 +1,6 @@
 use super::OutgoingEnvelope;
 use super::OutgoingMessageSender;
+use crate::request_serialization::RequestSerializationQueues;
 use futures::future::BoxFuture;
 use futures::future::pending;
 use tokio::sync::oneshot;
@@ -8,13 +9,24 @@ use tokio::sync::oneshot;
 pub(crate) enum ClientDisconnect {
     #[default]
     Open,
+    Rejecting(BoxFuture<'static, ()>),
+    Ready,
     Flushing(BoxFuture<'static, ()>),
     Closed,
 }
 
 impl ClientDisconnect {
-    pub(crate) fn begin(&mut self, outgoing: &OutgoingMessageSender) {
-        if !matches!(self, Self::Open) {
+    pub(crate) fn reject_queued(&mut self, queues: &RequestSerializationQueues) {
+        if matches!(self, Self::Open) {
+            let queues = queues.clone();
+            *self = Self::Rejecting(Box::pin(async move {
+                queues.reject_waiting_starts().await;
+            }));
+        }
+    }
+
+    pub(crate) fn flush(&mut self, outgoing: &OutgoingMessageSender) {
+        if !matches!(self, Self::Ready) {
             return;
         }
         let sender = outgoing.sender.clone();
@@ -31,12 +43,18 @@ impl ClientDisconnect {
         }));
     }
 
-    pub(crate) async fn flushed(&mut self) {
-        match self {
-            Self::Flushing(receipt) => receipt.await,
-            Self::Open | Self::Closed => pending().await,
-        }
-        *self = Self::Closed;
+    pub(crate) async fn advance(&mut self) {
+        *self = match self {
+            Self::Rejecting(rejections) => {
+                rejections.await;
+                Self::Ready
+            }
+            Self::Flushing(receipt) => {
+                receipt.await;
+                Self::Closed
+            }
+            Self::Open | Self::Ready | Self::Closed => pending().await,
+        };
     }
 
     pub(crate) fn closed(&self) -> bool {
