@@ -1490,9 +1490,9 @@ impl FeedIndex {
             fold: (header.disclosure != HeaderDisclosure::FixedOpen)
                 .then(|| (self.fold_target(header), header.disclosure.unfolded())),
             controls,
-            tool_mark: None,
+            bullet_site: None,
         }
-        .with_gutter_tool_mark(motion)
+        .with_gutter_bullet(motion)
     }
 
     fn title(

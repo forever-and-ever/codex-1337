@@ -1,8 +1,8 @@
 //! Liveness is paint over immutable header geometry, never captured text or a layout revision.
 
+use super::BulletSite;
 use super::HeaderRows;
 use super::TextLayout;
-use super::ToolMark;
 use crate::motion::MotionMode;
 use crate::motion::ReducedMotionIndicator;
 use crate::transcript_view::TranscriptView;
@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 impl HeaderRows {
-    pub(in crate::transcript_view) fn with_tool_mark(
+    pub(in crate::transcript_view) fn with_bullet(
         mut self,
         motion: Option<MotionMode>,
         width: u16,
@@ -38,11 +38,11 @@ impl HeaderRows {
             .min()
             .unwrap_or(width)
             .min(width);
-        // Use existing title padding. A narrow header clips the mark, never a control or title.
+        // Use existing title padding. A narrow header clips the bullet, never a control or title.
         if column < usize::from(limit)
             && let Ok(column) = u16::try_from(column)
         {
-            self.tool_mark = Some(ToolMark {
+            self.bullet_site = Some(BulletSite {
                 row: 0,
                 column,
                 motion,
@@ -51,7 +51,7 @@ impl HeaderRows {
         self
     }
 
-    pub(in crate::transcript_view) fn with_gutter_tool_mark(
+    pub(in crate::transcript_view) fn with_gutter_bullet(
         mut self,
         motion: Option<MotionMode>,
     ) -> Self {
@@ -59,7 +59,7 @@ impl HeaderRows {
         use crate::transcript_geometry::CONTROL_COLUMNS;
 
         // Paint over the triangle; the fold keeps its ordinary three-column hit target.
-        self.tool_mark = motion.map(|motion| ToolMark {
+        self.bullet_site = motion.map(|motion| BulletSite {
             row: 0,
             column: CONTROL_COLUMN + CONTROL_COLUMNS / 2,
             motion,
@@ -69,17 +69,17 @@ impl HeaderRows {
 }
 
 impl TextLayout {
-    pub(in crate::transcript_view) fn with_tool_mark(mut self, mut mark: ToolMark) -> Self {
-        if let Some(row) = self.row_for_input_line(mark.row) {
-            mark.row = row;
-            self.heading.tool_marks.push(mark);
+    pub(in crate::transcript_view) fn with_bullet_site(mut self, mut site: BulletSite) -> Self {
+        if let Some(row) = self.row_for_input_line(site.row) {
+            site.row = row;
+            self.heading.bullet_sites.push(site);
         }
         self
     }
 
-    pub(super) fn rewrap_tool_marks(&self, layout: &mut Self, header_lines: usize) {
-        for mark in &self.heading.tool_marks {
-            let Some(line) = self.rows[mark.row]
+    pub(super) fn rewrap_bullet_sites(&self, layout: &mut Self, header_lines: usize) {
+        for site in &self.heading.bullet_sites {
+            let Some(line) = self.rows[site.row]
                 .logical_line
                 .and_then(|line| line.checked_sub(header_lines))
             else {
@@ -90,26 +90,29 @@ impl TextLayout {
                 .iter()
                 .position(|row| row.logical_line == Some(line))
             {
-                layout.heading.tool_marks.push(ToolMark { row, ..*mark });
+                layout
+                    .heading
+                    .bullet_sites
+                    .push(BulletSite { row, ..*site });
             }
         }
     }
 
-    pub(in crate::transcript_view) fn has_animated_tool_mark(&self, row: usize) -> bool {
-        self.heading.tool_marks.iter().any(|mark| {
-            mark.row == row && mark.column < self.width && mark.motion == MotionMode::Animated
+    pub(in crate::transcript_view) fn has_animated_bullet(&self, row: usize) -> bool {
+        self.heading.bullet_sites.iter().any(|site| {
+            site.row == row && site.column < self.width && site.motion == MotionMode::Animated
         })
     }
 
-    pub(in crate::transcript_view) fn paint_tool_marks(
+    pub(in crate::transcript_view) fn paint_bullets(
         &self,
         area: Rect,
         buf: &mut Buffer,
         start_row: usize,
         motion: MotionMode,
     ) {
-        for mark in &self.heading.tool_marks {
-            let Some(row) = mark
+        for site in &self.heading.bullet_sites {
+            let Some(row) = site
                 .row
                 .checked_sub(start_row)
                 .and_then(|row| u16::try_from(row).ok())
@@ -117,25 +120,25 @@ impl TextLayout {
             else {
                 continue;
             };
-            if mark.column >= area.width {
+            if site.column >= area.width {
                 continue;
             }
             let mode = if motion == MotionMode::Animated {
-                mark.motion
+                site.motion
             } else {
                 MotionMode::Reduced
             };
             if let Some(span) =
                 crate::motion::activity_indicator(None, mode, ReducedMotionIndicator::StaticBullet)
             {
-                buf.set_span(area.x + mark.column, area.y + row, &span, 1);
+                buf.set_span(area.x + site.column, area.y + row, &span, 1);
             }
         }
     }
 }
 
 impl TranscriptView {
-    pub(in crate::transcript_view) fn paint_tool_marks(&self, buf: &mut Buffer) {
+    pub(in crate::transcript_view) fn paint_bullets(&self, buf: &mut Buffer) {
         let motion = if self.is_following()
             && self.snapshot().is_none()
             && self
@@ -149,7 +152,7 @@ impl TranscriptView {
             MotionMode::Reduced
         };
         for (visible, y) in self.visible.iter().zip(self.area.top()..self.area.bottom()) {
-            visible.layout.paint_tool_marks(
+            visible.layout.paint_bullets(
                 Rect::new(self.area.x, y, self.area.width, 1),
                 buf,
                 visible.row,

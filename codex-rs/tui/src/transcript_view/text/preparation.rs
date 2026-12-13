@@ -22,7 +22,7 @@ impl TextLayout {
     }
 
     pub(in crate::transcript_view) fn same_presentation(&self, other: &Self) -> bool {
-        self.heading.tool_marks == other.heading.tool_marks
+        self.heading.bullet_sites == other.heading.bullet_sites
             && self.text == other.text
             && self.width == other.width
             && self.separated == other.separated

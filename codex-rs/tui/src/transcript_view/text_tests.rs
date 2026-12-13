@@ -366,7 +366,7 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
             super::HeaderRows::label(Line::from("[in] [out]"), 0..0),
         ],
         fold: None,
-        tool_mark: None,
+        bullet_site: None,
         controls: vec![
             super::HeaderControl {
                 row: 0,
@@ -406,15 +406,15 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
             )],
             fold: unfolded.map(|unfolded| (target.clone(), unfolded)),
             controls: Vec::new(),
-            tool_mark: None,
+            bullet_site: None,
         }
-        .with_gutter_tool_mark(motion);
+        .with_gutter_bullet(motion);
         let layout = TextLayout::with_invocation_rows(
             vec![super::HeaderRows::label(Line::from(label), 0..label_width)],
             40,
             Vec::new(),
         )
-        .with_tool_mark(super::ToolMark {
+        .with_bullet_site(super::BulletSite {
             row: 0,
             column: nested_mark,
             motion: crate::motion::MotionMode::Animated,
@@ -436,9 +436,9 @@ fn source_provenance_preserves_spaces_and_excludes_gutters() {
             layout.fold_at(1, triangle),
             unfolded.map(|_| target.clone())
         );
-        assert_eq!(layout.has_animated_tool_mark(1), motion.is_some());
+        assert_eq!(layout.has_animated_bullet(1), motion.is_some());
         assert_eq!(buffer[(nested_mark, 2)].symbol(), "•");
-        assert!(layout.has_animated_tool_mark(2));
+        assert!(layout.has_animated_bullet(2));
         assert_eq!(layout.text(), format!("{label}\n{label}"));
         let mut lines = Vec::new();
         layout.copy_lines(

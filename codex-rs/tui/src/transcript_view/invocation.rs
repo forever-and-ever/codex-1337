@@ -664,9 +664,9 @@ impl Invocations {
                 .collect(),
             fold: None,
             controls,
-            tool_mark: None,
+            bullet_site: None,
         }
-        .with_tool_mark(call.is_active().then_some(motion), width)
+        .with_bullet(call.is_active().then_some(motion), width)
     }
 
     pub(super) fn body(
@@ -769,7 +769,7 @@ impl Invocations {
         }
         let mut lines = Vec::new();
         let mut controls = Vec::new();
-        let mut tool_marks = Vec::new();
+        let mut bullet_sites = Vec::new();
         let mut parts = Vec::new();
         let indent = crate::transcript_geometry::TITLE_COLUMN
             + if placement == super::feed::Content::Own {
@@ -806,10 +806,10 @@ impl Invocations {
                     ),
                 );
                 let offset = lines.len();
-                if let Some(mut mark) = header.tool_mark {
-                    mark.row += offset;
-                    mark.column += indent;
-                    tool_marks.push(mark);
+                if let Some(mut site) = header.bullet_site {
+                    site.row += offset;
+                    site.column += indent;
+                    bullet_sites.push(site);
                 }
                 for mut control in header.controls {
                     control.row += offset;
@@ -864,8 +864,8 @@ impl Invocations {
         }
         let mut layout = TextLayout::with_invocation_rows(lines, width, controls)
             .with_brackets(/*brackets*/ true);
-        for mark in tool_marks {
-            layout = layout.with_tool_mark(mark);
+        for site in bullet_sites {
+            layout = layout.with_bullet_site(site);
         }
         for part in parts {
             layout = layout.with_part_control(part);

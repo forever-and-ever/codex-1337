@@ -226,11 +226,11 @@ impl TextLayout {
                 *offset += prefix;
             }
         }
-        for mark in &mut layout.heading.tool_marks {
-            mark.row += rows.lines.len();
+        for site in &mut layout.heading.bullet_sites {
+            site.row += rows.lines.len();
         }
-        if let Some(mark) = rows.tool_mark {
-            layout.heading.tool_marks.push(mark);
+        if let Some(site) = rows.bullet_site {
+            layout.heading.bullet_sites.push(site);
         }
         for control in &mut layout.disclosure_controls {
             control.row += rows.lines.len();
