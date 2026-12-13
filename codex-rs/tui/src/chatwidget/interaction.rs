@@ -156,7 +156,7 @@ impl ChatWidget {
         if self.handle_startup_submission_key(key_event) {
             return KeyEventAction::None;
         }
-        if self.handle_question_key(key_event) {
+        if self.handle_question_key(key_event, activation_key) {
             return KeyEventAction::None;
         }
         if self.bottom_pane.has_active_view()

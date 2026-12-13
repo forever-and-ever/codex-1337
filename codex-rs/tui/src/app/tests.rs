@@ -1142,7 +1142,7 @@ async fn background_resolution_keeps_matching_foreground_user_input_visible() ->
     app.pending_app_server_requests
         .note_server_request(&foreground_request);
     app.handle_thread_event_now(ThreadBufferedEvent::Request(Box::new(foreground_request)));
-    assert!(app.chat_widget.has_active_view());
+    assert!(app.chat_widget.question_card().is_some());
 
     app.handle_app_server_event(
         &app_server,
@@ -1156,7 +1156,7 @@ async fn background_resolution_keeps_matching_foreground_user_input_visible() ->
         )),
     )
     .await;
-    assert!(app.chat_widget.has_active_view());
+    assert!(app.chat_widget.question_card().is_some());
     app_server.shutdown().await?;
     Ok(())
 }
@@ -11556,7 +11556,7 @@ fn request_user_input_request(thread_id: ThreadId, turn_id: &str, item_id: &str)
 }
 
 /// Inspect the payload for test assertions; actual dispatch always receives the scoped envelope.
-fn observed_app_event(event: &AppEvent) -> &AppEvent {
+pub(super) fn observed_app_event(event: &AppEvent) -> &AppEvent {
     match event {
         AppEvent::ThreadViewEvent { event, .. } | AppEvent::BackendCompletion { event, .. } => {
             observed_app_event(event)

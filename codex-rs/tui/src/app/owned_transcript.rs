@@ -38,6 +38,8 @@ pub(super) struct ConversationFrame {
     inset: Option<Rect>,
     pins: pin_corral::PinCorral,
     painted_pins: Option<(ThreadId, Option<Rect>)>,
+    painted_question: Option<(ThreadId, Rect)>,
+    painted_prompt: Rect,
     pub(super) sidebar: Option<sidebar::SidebarLayout>,
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
@@ -102,6 +104,7 @@ pub(super) struct PaintedConversation {
     glint: Option<crate::tui::glint::Offer>,
     bottom_area: Rect,
     pin_overflow: Option<Rect>,
+    question_area: Option<Rect>,
     visit_bar: Option<visit_history_bar::VisitHistoryBar>,
     shown_tip: Option<TipSurface>,
     needs_redraw: bool,
@@ -704,7 +707,8 @@ impl App {
                 ..
             })
         );
-        let popup_placement = if view.has_active_interaction() || unfocused {
+        let questions_focused = chat_widget.question_card_is_focused();
+        let popup_placement = if view.has_active_interaction() || unfocused || questions_focused {
             CommandPopupPlacement::Hidden
         } else {
             CommandPopupPlacement::Overlay
@@ -715,8 +719,9 @@ impl App {
             max_height: Some(max_composer_height),
             overlay_top: area.top(),
             floating_shortcuts: prepared.floating_shortcuts,
+            questions_in_corral: true,
             hint_placement: crate::bottom_pane::ComposerHintPlacement::ScreenHeader,
-            command_popup_placement: if interacting || unfocused {
+            command_popup_placement: if interacting || unfocused || questions_focused {
                 CommandPopupPlacement::Hidden
             } else {
                 CommandPopupPlacement::Overlay
@@ -762,10 +767,10 @@ impl App {
         );
         chat_widget.rendered_selection.borrow_mut().areas.clear();
         ratatui::widgets::Clear.render(area, frame.buffer);
-        let (view_area, mut pin_overflow) = self
-            .conversation_frame
-            .pins
-            .paint(transcript_area, frame.buffer);
+        let question = chat_widget.question_card();
+        let corral = &mut self.conversation_frame.pins;
+        let (view_area, mut pin_overflow, mut question_area) =
+            corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
         let mut completion_tip_area =
             view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
         if let Some(gap) = composer_gap.as_mut() {
@@ -809,11 +814,10 @@ impl App {
             ratatui::widgets::Clear.render(area, frame.buffer);
             transcript_area.y = area.y + header_height;
             transcript_area.height = available.saturating_sub(header_height);
-            let (view_area, overflow) = self
-                .conversation_frame
-                .pins
-                .paint(transcript_area, frame.buffer);
+            let (view_area, overflow, card) =
+                corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
             pin_overflow = overflow;
+            question_area = card;
             completion_tip_area =
                 view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
             needs_redraw = false;
@@ -884,6 +888,15 @@ impl App {
                 frame.set_cursor_style(header.cursor_style(header_area));
             }
         }
+        if let Some(card) = question.as_ref().filter(|card| card.focused()) {
+            frame.cursor_position = None;
+            if let Some(area) = question_area
+                && let Some(position) = card.cursor_pos(area)
+            {
+                frame.set_cursor_style(card.cursor_style(area));
+                frame.set_cursor_position(position);
+            }
+        }
         chat_widget
             .rendered_selection
             .borrow_mut()
@@ -898,6 +911,7 @@ impl App {
             glint: None,
             bottom_area,
             pin_overflow,
+            question_area,
             visit_bar,
             shown_tip: prepared
                 .turn_tip
@@ -926,6 +940,10 @@ impl App {
         self.conversation_frame.painted_pins = self
             .current_displayed_thread_id()
             .map(|id| (id, painted.pin_overflow));
+        self.conversation_frame.painted_question = self
+            .current_displayed_thread_id()
+            .zip(painted.question_area);
+        self.conversation_frame.painted_prompt = painted.bottom_area;
         tui.offer_glint(painted.glint);
         if let Some(surface) = painted.shown_tip {
             self.turn_tips.acknowledge(surface);
@@ -993,9 +1011,17 @@ impl App {
         if matches!(event, TuiEvent::FocusLost | TuiEvent::Resume) {
             self.handle_live_work_input(event);
         }
-        let modal_transcript_mouse = has_modal
+        let question_at_pointer = self.chat_widget.question_card_is_focused()
+            && matches!(event, TuiEvent::Mouse(mouse)
+            if self.conversation_frame.painted_question.is_some_and(|(_, area)| {
+                area.contains((mouse.column, mouse.row).into())
+            }));
+        let modal_transcript_mouse = (has_modal
             && matches!(event, TuiEvent::Mouse(_))
-            && (self.chat_widget.centered_dialog().is_none() || is_vertical_wheel);
+            && (self.chat_widget.centered_dialog().is_none() || is_vertical_wheel))
+            || (self.chat_widget.question_card_is_focused()
+                && is_vertical_wheel
+                && !question_at_pointer);
         let modal_transcript_draw = has_modal
             && self.chat_widget.centered_dialog().is_none()
             && matches!(event, TuiEvent::Draw);
@@ -1077,7 +1103,9 @@ impl App {
                     return Ok(true);
                 }
             }
-            if self.handle_pin_click(tui, *mouse) {
+            if self.handle_question_card_focus_mouse(tui, *mouse)
+                || self.handle_pin_click(tui, *mouse)
+            {
                 return Ok(true);
             }
             let composer_ready = self.chat_widget.prepare_composer_mouse(*mouse);
@@ -1428,6 +1456,10 @@ mod empty_state_animation_tests;
 #[cfg(test)]
 #[path = "owned_transcript_input_tests.rs"]
 mod input_tests;
+
+#[cfg(test)]
+#[path = "question_card_tests.rs"]
+mod question_card_tests;
 
 #[cfg(test)]
 #[path = "warning_notice_tests.rs"]

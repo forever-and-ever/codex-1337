@@ -869,6 +869,7 @@ async fn physical_chords_route_list_and_mixed_request_input_modals() -> Result<(
             }],
             is_blocking: true,
         });
+    assert!(app.chat_widget.set_question_card_focus(true));
     let contexts = app.chat_widget.keymap_contexts();
     assert!(contexts.contains(KeymapContext::Chat));
     assert!(contexts.contains(KeymapContext::List));

@@ -2678,6 +2678,7 @@ async fn request_user_input_interrupt_pauses_active_goal_turn() {
             is_blocking: true,
         });
 
+        assert!(chat.set_question_card_focus(true));
         chat.handle_key_event(key_event);
 
         assert_matches!(rx.try_recv(), Ok(AppEvent::CodexOp(Op::Interrupt)));
