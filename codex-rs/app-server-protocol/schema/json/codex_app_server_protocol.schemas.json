@@ -35218,10 +35218,21 @@
       },
       "ToolPolicyCeiling": {
         "description": "A restriction captured at thread startup, independent of tool exposure.",
-        "enum": [
-          "noTools"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "noTools"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "Permit only native web.run against the search service. No local tools.",
+            "enum": [
+              "webSearchOnly"
+            ],
+            "type": "string"
+          }
+        ]
       },
       "ToolsV2": {
         "properties": {

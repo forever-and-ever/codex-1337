@@ -1,0 +1,69 @@
+use core_test_support::responses;
+use core_test_support::test_codex_exec::test_codex_exec;
+
+pub(super) async fn check() -> anyhow::Result<()> {
+    let test = test_codex_exec();
+    let skill = test.home_path().join("skills").join("private");
+    std::fs::create_dir_all(&skill)?;
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: private\ndescription: ambient-catalog\n---\nambient-body",
+    )?;
+    std::fs::write(test.home_path().join("AGENTS.md"), "ambient-instructions")?;
+    let schema = test.cwd_path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"type":"object","properties":{},"additionalProperties":false}"#,
+    )?;
+    let server = responses::start_mock_server().await;
+    // An omitted tool is not necessarily unreachable. Challenge dispatch too,
+    // including a function masquerading as a provider-hosted search.
+    let requests = responses::mount_sse_sequence(
+        &server,
+        vec![
+            responses::sse(vec![
+                responses::ev_function_call("shell", "exec_command", r#"{"cmd":"echo not-run"}"#),
+                responses::ev_function_call("shadow", "web_search", "{}"),
+                responses::ev_completed("tools"),
+            ]),
+            responses::sse(vec![
+                responses::ev_assistant_message("reply", "{}"),
+                responses::ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
+    test.cmd_with_server(&server)
+        .args([
+            "run",
+            "--web-search-only",
+            "--skip-git-repo-check",
+            "--output-schema",
+        ])
+        .arg(schema)
+        .args(["-m", "gpt-5.1", "Review this text: $private"])
+        .assert()
+        .success();
+
+    let turns = requests.requests();
+    assert_eq!(turns.len(), 2);
+    for turn in &turns {
+        let payload = turn.body_json();
+        assert!(!payload.to_string().contains("ambient-"));
+        let tools = payload["tools"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("missing tool list"))?;
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["type"], "namespace");
+        assert_eq!(tools[0]["name"], "web");
+        assert_eq!(tools[0]["tools"][0]["name"], "run");
+        assert_eq!(payload["text"]["format"]["type"], "json_schema");
+    }
+    for (call, name) in [("shell", "exec_command"), ("shadow", "web_search")] {
+        assert_eq!(
+            turns[1].function_call_output(call)["output"],
+            format!("unsupported call: {name}")
+        );
+    }
+    Ok(())
+}

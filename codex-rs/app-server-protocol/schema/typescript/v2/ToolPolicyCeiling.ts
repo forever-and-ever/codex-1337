@@ -5,4 +5,4 @@
 /**
  * A restriction captured at thread startup, independent of tool exposure.
  */
-export type ToolPolicyCeiling = "noTools";
+export type ToolPolicyCeiling = "noTools" | "webSearchOnly";

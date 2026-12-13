@@ -9,4 +9,6 @@ use ts_rs::TS;
 #[ts(rename_all = "camelCase", export_to = "v2/")]
 pub enum ToolPolicyCeiling {
     NoTools,
+    /// Permit only native web.run against the search service. No local tools.
+    WebSearchOnly,
 }

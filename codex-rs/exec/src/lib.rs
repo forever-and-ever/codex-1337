@@ -14,6 +14,7 @@ mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
 mod mcp_log_filter;
+mod web_search_only;
 
 pub use cli::Cli;
 pub use cli::Command;
@@ -274,6 +275,7 @@ fn exec_stderr_env_filter() -> (EnvFilter, Option<mcp_log_filter::McpWorkerFilte
 }
 
 pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+    let cli = web_search_only::prepare(cli)?;
     if cli.trust && cli.ignore_user_config {
         anyhow::bail!(
             "--trust cannot be combined with --ignore-user-config: saved project trust decisions must be checked"
@@ -388,6 +390,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         user_config_profile: config_profile_v2,
         ignore_user_config,
         ignore_user_and_project_exec_policy_rules: ignore_rules,
+        ignore_project_config: web_search_only::requested(&command),
         ..Default::default()
     };
     let embedded_network_policy =
@@ -988,9 +991,10 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .unwrap_or(false);
             (response.thread.history_mode, session_configured)
         } else {
-            let response = start_thread(&client, &mut request_ids, &config, &thread_source)
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let response =
+                start_thread(&client, &mut request_ids, &config, &thread_source, &command)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
             let session_configured =
                 session_configured_from_thread_start_response(&response, &config)
                     .map_err(anyhow::Error::msg)?;
@@ -1080,7 +1084,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             .unwrap_or(false);
         (response.thread.history_mode, session_configured)
     } else {
-        let response = start_thread(&client, &mut request_ids, &config, &thread_source)
+        let response = start_thread(&client, &mut request_ids, &config, &thread_source, &command)
             .await
             .map_err(anyhow::Error::msg)?;
         let session_configured = session_configured_from_thread_start_response(&response, &config)
@@ -1462,8 +1466,10 @@ async fn start_thread(
     request_ids: &mut RequestIdSequencer,
     config: &Config,
     thread_source: &ThreadSource,
+    command: &ExecCommand,
 ) -> Result<ThreadStartResponse, String> {
     let mut params = thread_start_params_from_config(config, thread_source);
+    params.tool_policy = web_search_only::ceiling(command);
     loop {
         match client
             .request_typed(ClientRequest::ThreadStart {
@@ -1472,7 +1478,8 @@ async fn start_thread(
             })
             .await
         {
-            Ok(response) => return Ok(response),
+            // TELOS(startup-tool-ceiling): never submit the prompt before checking the server receipt.
+            Ok(response) => return web_search_only::confirmed(params.tool_policy, response),
             Err(TypedRequestError::Server { source, .. })
                 if params.history_mode.is_some()
                     && source.code == -32600

@@ -112,6 +112,7 @@ pub(crate) struct Session {
     pub(super) isolation: codex_extension_api::SessionIsolation,
     pub(super) skip_executor_capability_discovery: bool,
     pub(crate) tool_policy: Arc<codex_extension_api::ToolPolicy>,
+    pub(crate) tool_policy_ceiling: Option<codex_protocol::tool_policy::ToolPolicyCeiling>,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
     pub(super) multi_agent_version: OnceLock<MultiAgentVersion>,
@@ -686,9 +687,9 @@ async fn warm_plugins_and_skills_for_session_init(
     turn_environments: &TurnEnvironmentSnapshot,
     extensions: &codex_extension_api::ExtensionRegistry<Config>,
     session_source: &SessionSource,
+    ceiling: Option<codex_protocol::tool_policy::ToolPolicyCeiling>,
 ) -> Vec<SkillError> {
-    // Guardian does not consume skills, including the legacy empty-registry catalog.
-    if crate::guardian::is_basic_session_source(session_source) {
+    if crate::tool_policy::untrusted_input(session_source, ceiling) {
         return Vec::new();
     }
     let plugins_input = config.plugins_config_input();
@@ -1255,9 +1256,10 @@ impl Session {
         // Publish the already resolved model before extensions make startup decisions.
         // Turn construction refreshes this attachment when the selected model changes.
         thread_extension_init.insert(Arc::unwrap_or_clone(model_info.model));
-        let tool_policy = crate::tool_policy::capture(
+        let (tool_policy, tool_policy_ceiling) = crate::tool_policy::capture(
             &mut thread_extension_init,
             &session_configuration.session_source,
+            &mut instructions,
         );
         let prevent_root_enrollment = thread_extension_init
             .remove::<crate::agent::helper_daybreak::PreventRootEnrollment>()
@@ -1746,6 +1748,7 @@ impl Session {
                 &resolved_environments,
                 extensions.as_ref(),
                 &session_configuration.session_source,
+                tool_policy_ceiling,
             ))
             .instrument(info_span!(
                 "session_init.plugin_skill_warmup",
@@ -2226,6 +2229,7 @@ impl Session {
                 isolation,
                 skip_executor_capability_discovery,
                 tool_policy,
+                tool_policy_ceiling,
                 windows_sandbox_proxy_settings_mode,
                 multi_agent_version,
                 mcp_refresh: McpRefresh::new(),

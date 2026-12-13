@@ -1547,7 +1547,7 @@ async fn required_mcp_servers_for_input(
     turn_context: &TurnContext,
     user_input: &[UserInput],
 ) -> (Vec<String>, Vec<crate::plugins::PluginCapabilitySummary>) {
-    if crate::guardian::is_basic_session_source(&turn_context.session_source) {
+    if crate::tool_policy::untrusted_input(&turn_context.session_source, sess.tool_policy_ceiling) {
         return (Vec::new(), Vec::new());
     }
 
@@ -1656,7 +1656,7 @@ async fn build_skills_and_plugins(
     let turn_context = step_context.turn.as_ref();
     // Guardian input embeds the parent transcript as untrusted evidence. Do not interpret skill or
     // plugin mentions from that generated prompt as requests to inject additional instructions.
-    if crate::guardian::is_basic_session_source(&turn_context.session_source) {
+    if crate::tool_policy::untrusted_input(&turn_context.session_source, sess.tool_policy_ceiling) {
         return Some((Vec::new(), HashSet::new()));
     }
 

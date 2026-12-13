@@ -1,3 +1,5 @@
+use codex_protocol::tool_policy::ToolPolicyCeiling;
+
 use std::sync::Arc;
 
 use crate::HostSkillsSnapshot;
@@ -140,6 +142,11 @@ where
 {
     fn on_thread_start<'a>(&'a self, input: ThreadStartInput<'a, C>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
+            if input.thread_store.get::<ToolPolicyCeiling>().as_deref()
+                == Some(&ToolPolicyCeiling::WebSearchOnly)
+            {
+                return;
+            }
             input.session_store.insert(SkillsSessionState {
                 mcp_resources: input.mcp_resource_client.clone(),
                 extension_metrics: input.extension_metrics.clone(),
@@ -169,6 +176,11 @@ where
         _previous_config: &C,
         new_config: &C,
     ) {
+        if thread_store.get::<ToolPolicyCeiling>().as_deref()
+            == Some(&ToolPolicyCeiling::WebSearchOnly)
+        {
+            return;
+        }
         let next_config = (self.config_from_host)(new_config);
         if let Some(state) = thread_store.get::<SkillsThreadState>() {
             state.set_config(next_config);

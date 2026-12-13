@@ -105,6 +105,11 @@ pub enum Command {
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
+    /// Use only live hosted web search, with no local tools, MCP or agents.
+    /// Requires --output-schema. Implies --ephemeral and ignores user and project config.
+    #[arg(long)]
+    pub web_search_only: bool,
+
     /// Initial instructions; omitted or - reads stdin. Piped stdin is appended
     /// to an explicit prompt as a <stdin> block.
     #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]

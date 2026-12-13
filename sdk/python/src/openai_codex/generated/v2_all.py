@@ -8302,13 +8302,9 @@ class ToolName(BaseModel):
     namespace: str | None = None
 
 
-class ToolPolicyCeiling(RootModel[Literal["noTools"]]):
-    root: Annotated[
-        Literal["noTools"],
-        Field(
-            description="A restriction captured at thread startup, independent of tool exposure."
-        ),
-    ]
+class ToolPolicyCeiling(Enum):
+    no_tools = "noTools"
+    web_search_only = "webSearchOnly"
 
 
 class TrustedContacts(Enum):

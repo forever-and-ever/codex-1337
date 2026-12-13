@@ -7100,6 +7100,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         isolation: codex_extension_api::SessionIsolation::Inherit,
         skip_executor_capability_discovery: false,
         tool_policy: Arc::default(),
+        tool_policy_ceiling: None,
         windows_sandbox_proxy_settings_mode:
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
@@ -9208,6 +9209,7 @@ where
         isolation: codex_extension_api::SessionIsolation::Inherit,
         skip_executor_capability_discovery: false,
         tool_policy: Arc::default(),
+        tool_policy_ceiling: None,
         windows_sandbox_proxy_settings_mode:
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),

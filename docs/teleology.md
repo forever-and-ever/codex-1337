@@ -315,9 +315,9 @@ During a merge, look up each conflicted path in the index at the end and resolve
 ### startup-tool-ceiling
 
 - Telos: an ephemeral utility model receives data without acquiring tool authority through configuration or provider changes.
-- Holds: the captured startup tool policy is immutable and can only narrow inherited authority. `noTools` permits no direct or nested dispatch and starts no MCP contributors, including required servers. The frontend sends utility transcript/inference only after a receipt derived from the captured policy confirms the restriction; absent receipts fail closed. This nonpersisted startup restriction requires an ephemeral thread.
-- Owners: `codex-rs/protocol/src/tool_policy.rs`, `codex-rs/core/src/tool_policy.rs`, `codex-rs/core/src/tools/registry.rs`, `codex-rs/tui/src/temporary_structured_request.rs`.
-- Tripwire: `startup_allowlist_controls_advertising_and_execution` (`codex-rs/core/tests/suite/managed_threads_tests.rs`), `dispatch_uses_canonical_tool_names_for_lifecycle_contributors` (`codex-rs/core/src/tools/registry_tests.rs`), and the existing recap/older-server interactions.
+- Holds: the captured startup tool policy is immutable and can only narrow inherited authority. `noTools` permits no direct or nested dispatch. `webSearchOnly` permits only live native `web.run`, without skill expansion or account, project or thread instructions. Neither starts MCP contributors, even required servers. The frontend sends utility transcript/inference only after a receipt derived from the captured policy confirms the restriction; absent receipts fail closed. This nonpersisted startup restriction requires an ephemeral thread.
+- Owners: `codex-rs/protocol/src/tool_policy.rs`, `codex-rs/core/src/tool_policy.rs`, `codex-rs/core/src/tools/registry.rs`, `codex-rs/tui/src/temporary_structured_request.rs`, `codex-rs/exec/src/web_search_only.rs`.
+- Tripwire: `startup_allowlist_controls_advertising_and_execution` (`codex-rs/core/tests/suite/managed_threads_tests.rs`), `dispatch_uses_canonical_tool_names_for_lifecycle_contributors` (`codex-rs/core/src/tools/registry_tests.rs`), `exec_includes_output_schema_in_request` (`codex-rs/exec/tests/suite/output_schema.rs`), and the existing recap/older-server interactions.
 - Pressure: startup, extension refresh and discovery changes must preserve the ceiling at advertising and execution, not merely hide schemas or maintain a feature denylist.
 - Evidence: 7b8ddaa991.
 
@@ -821,7 +821,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/utils/cli/src/lib.rs`: scoped-config-overrides
 - `codex-rs/exec-server/src/fs_sandbox.rs`: helper-image-read-roots
 - `codex-rs/exec/src/cli.rs`: explicit-command-verbs
-- `codex-rs/exec/src/lib.rs`: explicit-command-verbs
+- `codex-rs/exec/src/lib.rs`: explicit-command-verbs, startup-tool-ceiling
 - `codex-rs/tui/src/cli.rs`: explicit-command-verbs
 - `codex-rs/code-mode-protocol/src/grpc/codex.code_mode.v1.proto`: recoverable-output
 - `codex-rs/code-mode-protocol/src/response.rs`: recoverable-output
@@ -844,7 +844,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/mcp_tool_call.rs`: human-only-facts, catalog-at-model-boundaries
 - `codex-rs/core/src/responses_retry.rs`: backpressure-waits
 - `codex-rs/core/src/session/context_window.rs`: adapter-not-transport
-- `codex-rs/core/src/session/turn.rs`: native-robustness, response-order-fences
+- `codex-rs/core/src/session/turn.rs`: native-robustness, response-order-fences, startup-tool-ceiling
 - `codex-rs/core/src/stream_events_utils.rs`: native-robustness, response-order-fences
 - `codex-rs/core/src/tools/code_mode/delegate.rs`: response-order-fences
 - `codex-rs/core/src/tools/code_mode/execute_handler.rs`: compact-contracts, turn-economy
@@ -857,12 +857,12 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/tools/handlers/shell_spec.rs`: standing-context-trims, agent-bash
 - `codex-rs/shell-command/src/agent_shell.rs`: agent-bash
 - `codex-rs/code-mode-protocol/src/sh.rs`: agent-bash
-- `codex-rs/core/src/session/session.rs`: agent-bash
+- `codex-rs/core/src/session/session.rs`: agent-bash, startup-tool-ceiling
 - `codex-rs/exec-server-protocol/src/protocol.rs`: agent-bash
 - `codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs`: standing-context-trims, local-coprocessor
 - `codex-rs/core/src/tools/parallel.rs`: response-order-fences
 - `codex-rs/core/src/tools/runtimes/unified_exec.rs`: local-coprocessor
-- `codex-rs/core/src/tools/spec_plan.rs`: mcp-roster, standing-context-trims, turn-economy, local-coprocessor, response-order-fences
+- `codex-rs/core/src/tools/spec_plan.rs`: mcp-roster, standing-context-trims, turn-economy, local-coprocessor, response-order-fences, startup-tool-ceiling
 - `codex-rs/core/src/tools/router.rs`: mcp-roster
 - `codex-rs/core/src/unified_exec/process_manager.rs`: local-coprocessor, alarm-watched-sessions
 - `codex-rs/ext/goal/src/extension.rs`: retained-goal-rules, goal-boxes
@@ -1106,7 +1106,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/cli/src/bin/codex.rs`: pipelined-crate-graph
 - `codex-rs/cli/src/reload_probe.rs`: reload-host
 - `codex-rs/cli/src/sandbox_command.rs`: explicit-command-verbs
-- `codex-rs/exec/src/command_grammar.rs`: explicit-command-verbs
+- `codex-rs/exec/src/command_grammar.rs`: explicit-command-verbs, startup-tool-ceiling
 - `codex-rs/code-mode-protocol/src/contract.rs`: compact-contracts
 - `codex-rs/code-mode-protocol/src/presentation.rs`: compact-contracts, mcp-roster
 - `codex-rs/code-mode-protocol/src/discovery.rs`: compact-contracts
@@ -1225,6 +1225,9 @@ Fork-owned files, absent upstream:
 - `codex-rs/hooks/src/engine/selection.rs`: canonical-tool-identity
 - `codex-rs/core/src/tool_policy.rs`: canonical-tool-identity, startup-tool-ceiling
 - `codex-rs/protocol/src/tool_policy.rs`: startup-tool-ceiling
+- `codex-rs/exec/src/web_search_only.rs`: startup-tool-ceiling
+- `codex-rs/ext/skills/src/extension.rs`: startup-tool-ceiling
+- `codex-rs/core/src/session/skill_tool_gates.rs`: startup-tool-ceiling
 
 
 

@@ -96,5 +96,8 @@ async fn exec_includes_output_schema_in_request() -> anyhow::Result<()> {
         })
     );
 
-    Ok(())
+    web_search_only::check().await
 }
+
+#[cfg(not(target_os = "windows"))]
+mod web_search_only;

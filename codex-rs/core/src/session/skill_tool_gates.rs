@@ -217,7 +217,7 @@ impl Session {
         turn_environments: &'a TurnEnvironmentSnapshot,
     ) -> futures::future::BoxFuture<'a, Option<HostSkillDiscovery>> {
         Box::pin(async move {
-            if crate::guardian::is_basic_session_source(source)
+            if crate::tool_policy::untrusted_input(source, self.tool_policy_ceiling)
                 || (per_turn_config
                     .features
                     .enabled(Feature::SkipHostSkillDiscovery)

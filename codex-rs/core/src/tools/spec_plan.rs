@@ -188,6 +188,19 @@ pub(crate) async fn build_tool_router(
         Some(ToolRestriction::Remove(policy)) => Arc::new(session.tool_policy.intersect(&policy)),
         None => Arc::clone(&session.tool_policy),
     };
+    // TELOS(startup-tool-ceiling): build the review router before local or nested tools exist.
+    if let Some(router) = crate::tool_policy::hosted_router(
+        session.tool_policy_ceiling,
+        &tool_policy,
+        || {
+            turn_context.config.web_search_mode.value() == WebSearchMode::Live
+                && turn_context.config.use_search_mcp != Some(true)
+                && standalone_web_search_enabled(turn_context, model_info)
+        },
+        extension_tool_executors(session, step_store),
+    )? {
+        return Ok(router);
+    }
     let context = CoreToolPlanContext {
         tool_policy: &tool_policy,
         turn_context,
