@@ -1,6 +1,7 @@
 //! TELOS(warpaint): one resolver follows the active conversation's canonical family.
 
 use super::App;
+use super::turn_submissions::SubmissionFailure;
 use super::turn_submissions::ui_requests::UiRequestKind;
 use super::turn_submissions::ui_requests::UiRequestScope;
 use crate::app_event::AppEvent;
@@ -198,6 +199,17 @@ impl App {
                         app.theme.family = Some((thread, family));
                     }
                     Ok(_) => {}
+                    // This request always carries a theme (including an explicit
+                    // clear). Only a peer that discards that field sees an empty update.
+                    Err(SubmissionFailure::Rejected(TypedRequestError::Server { method, source }))
+                        if method == "thread/metadata/update"
+                            && source.code == -32600
+                            && source.message == "thread metadata update must include at least one field" =>
+                    {
+                        app.chat_widget.add_error_message(
+                            "This app server cannot save conversation themes. Update or restart it, then try again.".into(),
+                        );
+                    }
                     Err(error) => app
                         .chat_widget
                         .add_error_message(format!("Failed to save conversation theme: {error}")),
