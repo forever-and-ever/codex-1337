@@ -36,10 +36,7 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
         let mut tui = tui::test_support::make_test_tui_with_size(size)?;
         tui.set_owned_screen(/*owned*/ true)?;
         let prompt = app.render_owned_transcript(&mut tui, size)?;
-        let (_, card) = app
-            .conversation_frame
-            .painted_question
-            .expect("painted card");
+        let card = app.displayed_question().expect("painted card");
         assert!(card.bottom() <= prompt.top());
         if width == 154 {
             assert!(card.x >= 80 && card.width >= 66);
@@ -59,10 +56,7 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
     let mut tui = tui::test_support::make_test_tui_with_size(size)?;
     tui.set_owned_screen(/*owned*/ true)?;
     app.render_owned_transcript(&mut tui, size)?;
-    let (_, card) = app
-        .conversation_frame
-        .painted_question
-        .expect("painted card");
+    let card = app.displayed_question().expect("painted card");
     let click = TuiEvent::Mouse(MouseEvent {
         kind: Down(Left),
         column: card.x + 1,
@@ -122,7 +116,7 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
     });
     assert_eq!(answer, Some(vec!["user_note: abcXd".to_string()]));
     app.render_owned_transcript(&mut tui, size)?;
-    assert!(app.conversation_frame.painted_question.is_none());
+    assert!(app.displayed_question().is_none());
     let screen = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
         &tui.terminal,
     ));

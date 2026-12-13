@@ -37,14 +37,12 @@ mod pin_corral;
 pub(super) struct ConversationFrame {
     inset: Option<Rect>,
     pins: pin_corral::PinCorral,
-    painted_pins: Option<(ThreadId, Option<Rect>)>,
-    painted_question: Option<(ThreadId, Rect)>,
-    painted_prompt: Rect,
     pub(super) sidebar: Option<sidebar::SidebarLayout>,
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
     pub(super) close_buttons: [Rect; 2],
-    pub(super) visit_bar: Option<visit_history_bar::VisitHistoryBar>,
+    pub(super) visit_bar:
+        crate::custom_terminal::output::FrameRecords<Option<visit_history_bar::VisitHistoryBar>>,
     pub(super) visit_press: Option<visit_history_bar::VisitPress>,
     /// A dialog can obscure neighboring content in the terminal's completed buffer.
     behind_dialog: Option<ratatui::buffer::Buffer>,
@@ -103,9 +101,6 @@ pub(super) struct PreparedConversation {
 pub(super) struct PaintedConversation {
     glint: Option<crate::tui::glint::Offer>,
     bottom_area: Rect,
-    pin_overflow: Option<Rect>,
-    question_area: Option<Rect>,
-    visit_bar: Option<visit_history_bar::VisitHistoryBar>,
     shown_tip: Option<TipSurface>,
     needs_redraw: bool,
     /// Delays requested by copy feedback, the empty-state animation, and the transcript.
@@ -658,6 +653,7 @@ impl App {
         } = *prepared;
 
         let composer_width = area.width.max(1);
+        let displayed = self.current_displayed_thread_id();
         let visit_bar = self.paint_visit_history_bar(area, frame.buffer);
         let area = visit_bar.as_ref().map_or(area, |bar| Rect {
             y: bar.area.bottom(),
@@ -769,7 +765,7 @@ impl App {
         ratatui::widgets::Clear.render(area, frame.buffer);
         let question = chat_widget.question_card();
         let corral = &mut self.conversation_frame.pins;
-        let (view_area, mut pin_overflow, mut question_area) =
+        let (view_area, mut question_area) =
             corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
         let mut completion_tip_area =
             view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
@@ -814,9 +810,8 @@ impl App {
             ratatui::widgets::Clear.render(area, frame.buffer);
             transcript_area.y = area.y + header_height;
             transcript_area.height = available.saturating_sub(header_height);
-            let (view_area, overflow, card) =
+            let (view_area, card) =
                 corral.paint_with_question(transcript_area, frame.buffer, question.as_ref());
-            pin_overflow = overflow;
             question_area = card;
             completion_tip_area =
                 view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
@@ -901,6 +896,8 @@ impl App {
             .rendered_selection
             .borrow_mut()
             .render(frame.buffer);
+        self.conversation_frame.visit_bar.record(visit_bar);
+        corral.record_targets(displayed, question_area, bottom_area);
         view.capture_painted_frame();
         live_work.capture_painted_frame();
         let animating = view.is_following()
@@ -910,9 +907,6 @@ impl App {
         PaintedConversation {
             glint: None,
             bottom_area,
-            pin_overflow,
-            question_area,
-            visit_bar,
             shown_tip: prepared
                 .turn_tip
                 .as_ref()
@@ -936,14 +930,6 @@ impl App {
         tui: &mut tui::Tui,
         painted: PaintedConversation,
     ) -> Result<Rect> {
-        self.conversation_frame.visit_bar = painted.visit_bar;
-        self.conversation_frame.painted_pins = self
-            .current_displayed_thread_id()
-            .map(|id| (id, painted.pin_overflow));
-        self.conversation_frame.painted_question = self
-            .current_displayed_thread_id()
-            .zip(painted.question_area);
-        self.conversation_frame.painted_prompt = painted.bottom_area;
         tui.offer_glint(painted.glint);
         if let Some(surface) = painted.shown_tip {
             self.turn_tips.acknowledge(surface);
@@ -1013,7 +999,7 @@ impl App {
         }
         let question_at_pointer = self.chat_widget.question_card_is_focused()
             && matches!(event, TuiEvent::Mouse(mouse)
-            if self.conversation_frame.painted_question.is_some_and(|(_, area)| {
+            if self.displayed_question().is_some_and(|area| {
                 area.contains((mouse.column, mouse.row).into())
             }));
         let modal_transcript_mouse = (has_modal

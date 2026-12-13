@@ -22,6 +22,7 @@ use codex_app_server_protocol::JiraResult;
 use codex_app_server_protocol::ThreadFarmMode;
 use codex_app_server_protocol::ThreadJiraParams;
 use codex_app_server_protocol::ThreadJiraResponse;
+use codex_utils_path_uri::LegacyAppPathString;
 
 impl App {
     pub(super) fn open_jira(&mut self, tui: &mut tui::Tui, server: &mut AppServerSession) {
@@ -428,15 +429,15 @@ impl App {
                 if !browser.keys.contains(&issue.revision.key) {
                     browser.keys.push(issue.revision.key.clone());
                 }
-                browser.keys.sort_by_key(|key| {
-                    (
-                        key.project
-                            .as_ref()
-                            .map(|project| project.as_str().to_owned()),
-                        format!("{}/{}", key.category.as_str(), key.slug),
-                    )
+                browser.keys.sort_by(|a, b| {
+                    a.project
+                        .as_ref()
+                        .map(LegacyAppPathString::as_str)
+                        .cmp(&b.project.as_ref().map(LegacyAppPathString::as_str))
+                        .then_with(|| a.category.as_str().cmp(b.category.as_str()))
+                        .then_with(|| a.slug.cmp(&b.slug))
                 });
-                if !browser.filtered().contains(&issue.revision.key) {
+                if !browser.filtered().any(|key| key == &issue.revision.key) {
                     browser.filter.set_text_clearing_elements("");
                 }
                 browser.select(Some(issue.revision.key.clone()));
@@ -448,20 +449,12 @@ impl App {
                 let old = browser
                     .selected
                     .as_ref()
-                    .and_then(|key| {
-                        browser
-                            .filtered()
-                            .iter()
-                            .position(|candidate| candidate == key)
-                    })
+                    .and_then(|key| browser.filtered().position(|candidate| candidate == key))
                     .unwrap_or(/*default*/ 0);
                 browser
                     .keys
                     .retain(|key| Some(key) != browser.selected.as_ref());
-                let filtered = browser.filtered();
-                let selected = filtered
-                    .get(old.min(filtered.len().saturating_sub(/*rhs*/ 1)))
-                    .cloned();
+                let selected = browser.filtered().take(old + 1).last().cloned();
                 browser.select(selected);
             }
             _ => {

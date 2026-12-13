@@ -8,6 +8,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::Weak;
 use std::thread;
 use std::time::Instant;
@@ -27,7 +28,81 @@ use crate::ui_latency;
 use crate::ui_latency::FrameStamp;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct FrameId(u64);
+enum Presentation {
+    Shown,
+    Superseded,
+}
+
+type FrameReceipt = Arc<OnceLock<Presentation>>;
+
+/// The capture, mailbox and writer transfer one owner. A replaced or failed
+/// frame cannot leave its routing geometry waiting for a completion forever.
+#[derive(Default)]
+struct FrameId(FrameReceipt);
+
+impl Drop for FrameId {
+    fn drop(&mut self) {
+        self.0.get_or_init(|| Presentation::Superseded);
+    }
+}
+
+/// Geometry follows completed writes, not the latest submission. A barrier
+/// can preserve a frame even when a newer one has already been captured.
+pub(crate) struct FrameRecords<T> {
+    shown: Option<T>,
+    pending: Vec<(FrameReceipt, T)>,
+}
+
+impl<T> Default for FrameRecords<T> {
+    fn default() -> Self {
+        Self {
+            shown: None,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl<T> FrameRecords<T> {
+    pub(crate) fn record(&mut self, value: T) {
+        let Some(frame) = current_frame() else {
+            self.pending.clear();
+            self.shown = Some(value);
+            return;
+        };
+        self.promote();
+        if let Some((last, record)) = self.pending.last_mut()
+            && Arc::ptr_eq(last, &frame)
+        {
+            *record = value;
+        } else {
+            self.pending.push((frame, value));
+        }
+    }
+
+    pub(crate) fn presented(&self) -> Option<&T> {
+        self.latest_shown()
+            .map(|index| &self.pending[index].1)
+            .or(self.shown.as_ref())
+    }
+
+    fn latest_shown(&self) -> Option<usize> {
+        self.pending
+            .iter()
+            .rposition(|(receipt, _)| receipt.get() == Some(&Presentation::Shown))
+    }
+
+    fn promote(&mut self) {
+        if let Some(index) = self.latest_shown() {
+            self.shown = self
+                .pending
+                .drain(..=index)
+                .next_back()
+                .map(|(_, value)| value);
+        }
+        self.pending
+            .retain(|(receipt, _)| receipt.get() != Some(&Presentation::Superseded));
+    }
+}
 
 /// UI-side clears survive until their next captured frame, including frame replacement.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
@@ -77,9 +152,8 @@ struct FrameJob {
 enum Job {
     Control(Vec<u8>),
     Frame(FrameJob),
-    /// An update over the presented frame. Unlike a frame it keeps its place: a later frame
-    /// paints over it rather than replacing it.
-    Patch(Vec<Operation>),
+    /// A synchronized transaction without a replaceable buffer.
+    Update(Vec<Operation>),
     Barrier,
     Stop,
 }
@@ -90,7 +164,6 @@ struct Envelope {
 }
 
 struct Completion {
-    id: FrameId,
     stamp: Option<FrameStamp>,
     phases: [(Instant, Instant); 3],
     ended_at: Instant,
@@ -110,11 +183,9 @@ struct State {
     queue: VecDeque<Envelope>,
     sequence: u64,
     completed_sequence: u64,
-    next_frame: u64,
+    latest_frame_sequence: u64,
     phase: Phase,
     completed: VecDeque<Completion>,
-    submitted: Option<FrameId>,
-    presented: Option<FrameId>,
     ui: Option<UiLink>,
     waiting: bool,
 }
@@ -258,14 +329,9 @@ impl Output {
         if CAPTURE.with_borrow(Option::is_some) {
             return Ok(f(self));
         }
-        let id = {
-            let mut state = shared.state.lock().map_err(mailbox_poisoned)?;
-            state.next_frame += 1;
-            FrameId(state.next_frame)
-        };
         CAPTURE.with_borrow_mut(|capture| {
             *capture = Some(Capture {
-                id,
+                id: FrameId::default(),
                 operations: Vec::new(),
             });
         });
@@ -361,27 +427,12 @@ impl CaptureGuard {
             .iter()
             .any(|op| matches!(op, Operation::Frame(_)))
         {
-            if operations
-                .iter()
-                .any(|op| matches!(op, Operation::Patch(_)))
-            {
-                enqueue(&self.shared, Job::Patch(operations))?;
-                return Ok(());
-            }
-            let mut bytes = b"\x1b[?2026h".to_vec();
-            for operation in operations {
-                if let Operation::Bytes(part) = operation {
-                    bytes.extend(part);
-                }
-            }
-            bytes.extend_from_slice(b"\x1b[?2026l");
-            enqueue(&self.shared, Job::Control(bytes))?;
+            enqueue(&self.shared, Job::Update(operations))?;
             return Ok(());
         }
         let mut stamp = ui_latency::frame_submitted();
         let mut state = self.shared.state.lock().map_err(mailbox_poisoned)?;
         check(&state)?;
-        state.submitted = Some(id);
         // Controls keep their place; only an explicit flush fence protects an older frame.
         let pending = state
             .queue
@@ -393,7 +444,7 @@ impl CaptureGuard {
         if let Some(index) = pending {
             let Envelope {
                 sequence,
-                job: Job::Frame(old),
+                job: Job::Frame(mut old),
             } = state.queue.remove(index).expect("pending frame vanished")
             else {
                 unreachable!()
@@ -403,18 +454,16 @@ impl CaptureGuard {
                 .operations
                 .iter()
                 .any(|op| matches!(op, Operation::Frame(frame) if frame.invalidate));
-            let mut retained = Vec::new();
-            for operation in old.operations {
-                if let Operation::Bytes(bytes) = operation {
-                    retained.extend(bytes);
-                }
-            }
-            if !retained.is_empty() {
+            // A later paint may absorb the invalidation, not the terminal
+            // transition. Preserve its transaction ahead of intervening controls.
+            old.operations
+                .retain(|op| matches!(op, Operation::Bytes(_)));
+            if !old.operations.is_empty() {
                 state.queue.insert(
                     index,
                     Envelope {
                         sequence,
-                        job: Job::Control(retained),
+                        job: Job::Update(old.operations),
                     },
                 );
             }
@@ -428,6 +477,7 @@ impl CaptureGuard {
         }
         state.sequence += 1;
         let sequence = state.sequence;
+        state.latest_frame_sequence = sequence;
         state.queue.push_back(Envelope {
             sequence,
             job: Job::Frame(FrameJob {
@@ -549,29 +599,23 @@ pub(crate) async fn next_completion(receiver: &mut Option<tokio::sync::broadcast
     std::future::pending::<()>().await;
 }
 
-pub(crate) fn current_frame() -> Option<FrameId> {
-    CAPTURE.with_borrow(|capture| capture.as_ref().map(|capture| capture.id))
+fn current_frame() -> Option<FrameReceipt> {
+    CAPTURE.with_borrow(|capture| capture.as_ref().map(|capture| Arc::clone(&capture.id.0)))
 }
 
-#[cfg(test)]
-pub(crate) fn submitted_frame() -> Option<FrameId> {
-    active()?
-        .state
-        .lock()
-        .expect("terminal output mailbox poisoned")
-        .submitted
+/// The UI swaps its previous buffer at submission. Until that frame finishes,
+/// its link markers may belong to a destination the user has never seen.
+pub(crate) fn latest_frame_presented() -> bool {
+    active().is_none_or(|shared| {
+        shared.state.lock().is_ok_and(|state| {
+            state.completed_sequence >= state.latest_frame_sequence
+                && !matches!(state.phase, Phase::Failed(_))
+        })
+    })
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "A prior panic while mutating output ordering state makes the shared mailbox unusable."
-)]
-pub(crate) fn presented_frame() -> Option<FrameId> {
-    active()?
-        .state
-        .lock()
-        .expect("terminal output mailbox poisoned")
-        .presented
+pub(crate) fn capturing() -> bool {
+    CAPTURE.with_borrow(Option::is_some)
 }
 
 #[expect(
@@ -655,11 +699,7 @@ pub(crate) fn prepare_panic() {
 pub(crate) fn restoration_barrier() -> io::Result<()> {
     // Editor handoff restores modes inside a synchronized frame. Its outer barrier
     // transfers ownership only after that whole update, not halfway through it.
-    if current_frame().is_some() {
-        Ok(())
-    } else {
-        barrier()
-    }
+    if capturing() { Ok(()) } else { barrier() }
 }
 
 /// Preserve the preceding frame against coalescing without waiting for terminal I/O.
@@ -806,8 +846,8 @@ fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Ter
                 if let Ok(phases) = &written {
                     let mut phases = phases.unwrap_or([(started, started); 3]);
                     phases[2].1 = ended_at;
+                    frame.id.0.get_or_init(|| Presentation::Shown);
                     completion = Some(Completion {
-                        id: frame.id,
                         stamp: frame.stamp,
                         phases,
                         ended_at,
@@ -815,7 +855,7 @@ fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Ter
                 }
                 written.map(|_| ())
             }
-            Job::Patch(operations) => write_update(&mut terminal, operations).map(|_| ()),
+            Job::Update(operations) => write_update(&mut terminal, operations).map(|_| ()),
             Job::Barrier | Job::Stop => Write::flush(terminal.backend_mut()),
         };
         let mut state = shared
@@ -830,7 +870,6 @@ fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Ter
         state.completed_sequence = envelope.sequence;
         let frame_completed = completion.is_some();
         if let Some(completion) = completion {
-            state.presented = Some(completion.id);
             state.completed.push_back(completion);
         }
         if let Some(ui) = &state.ui
@@ -960,9 +999,11 @@ mod tests {
 
     impl Write for BlockedOutput {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            if self.block.swap(false, Ordering::AcqRel) {
+            if self.block.swap(false, Ordering::AcqRel) || bytes == b"\x1b]0;middle\x07" {
                 self.entered.send(()).expect("UI still present");
-                self.resume.recv().expect("UI releases terminal");
+                self.resume
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("UI releases terminal");
             }
             self.bytes
                 .lock()
@@ -1012,7 +1053,7 @@ mod tests {
         ) -> io::Result<Vec<Operation>> {
             CAPTURE.with_borrow_mut(|capture| {
                 *capture = Some(Capture {
-                    id: FrameId(0),
+                    id: FrameId::default(),
                     operations: Vec::new(),
                 });
             });
@@ -1077,7 +1118,7 @@ mod tests {
         bind(requester);
         let mut completions = completion_events().expect("writer completion stream");
         let view = RefCell::new(crate::transcript_view::TranscriptView::default());
-        let submit = |text: &str, width: u16| -> io::Result<()> {
+        let submit = |text: &str, width: u16| -> io::Result<FrameReceipt> {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 1));
             stdout().sync_update(|_| {
                 view.borrow_mut()
@@ -1090,9 +1131,10 @@ mod tests {
                     None,
                     SetCursorStyle::DefaultUserShape
                 ));
+                current_frame().expect("captured geometry")
             })
         };
-        submit("abc", 3)?;
+        let initial = submit("abc", 3)?;
         barrier()?;
         assert!(
             completions.try_recv().is_ok(),
@@ -1105,7 +1147,7 @@ mod tests {
         );
         view.borrow_mut().promote_presented_frame();
         assert_eq!(view.borrow().remaining_area().width, 3);
-        let initial = presented_frame().expect("initial completed frame");
+        assert_eq!(initial.get(), Some(&Presentation::Shown));
         block.store(true, Ordering::Release);
         stdout().write_all(b"\x1b]0;before\x07")?;
         entered_rx
@@ -1117,14 +1159,15 @@ mod tests {
         );
         // Startup's screen-entry bytes and first complete frame must stay one update even
         // when a blocked writer lets later frames supersede ordinary pending paints.
-        submit("old", 3)?;
+        let required = submit("old", 2)?;
         preserve_pending_frame()?;
-        submit("xbc", 2)?;
-        let skipped = submitted_frame().expect("pending frame");
+        let skipped = stdout().sync_update(|out| {
+            out.write_all(b"\x1b]0;embedded\x07")?;
+            submit("xbc", 3)
+        })??;
         stdout().write_all(b"\x1b]0;middle\x07")?;
-        submit("xby", 1)?;
-        let latest = submitted_frame().expect("latest frame");
-        assert_ne!(skipped, latest);
+        let latest = submit("xby", 1)?;
+        assert_eq!(skipped.get(), Some(&Presentation::Superseded));
         view.borrow_mut().promote_presented_frame();
         assert_eq!(
             view.borrow().remaining_area().width,
@@ -1132,8 +1175,8 @@ mod tests {
             "routing retains completed geometry while output is blocked"
         );
         assert_eq!(
-            presented_frame(),
-            Some(initial),
+            (required.get(), latest.get()),
+            (None, None),
             "submission is not presentation"
         );
         {
@@ -1171,6 +1214,13 @@ mod tests {
             "barrier cannot overtake blocked output"
         );
         resume_tx.send(()).expect("writer waiting");
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("writer reached middle control");
+        view.borrow_mut().promote_presented_frame();
+        let intermediate = view.borrow().remaining_area().width;
+        let buffers_aligned = latest_frame_presented();
+        resume_tx.send(()).expect("middle control still blocked");
         barrier_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("barrier completed")?;
@@ -1183,7 +1233,8 @@ mod tests {
         completion_received();
         assert!(draws.try_recv().is_err(), "a refused paint wakes only once");
         assert!(paint_ready());
-        assert_eq!(presented_frame(), Some(latest));
+        assert_eq!(latest.get(), Some(&Presentation::Shown));
+        assert!(!buffers_aligned && latest_frame_presented());
         view.borrow_mut().promote_presented_frame();
         assert_eq!(
             view.borrow().remaining_area().width,
@@ -1204,6 +1255,17 @@ mod tests {
             .position(|part| part == b"0;middle\x07")
             .expect("middle title");
         assert!(before < middle && middle < after);
+        let embedded = b"\x1b[?2026h\x1b]0;embedded\x07\x1b[?2026l";
+        assert!(
+            output[before..middle]
+                .windows(embedded.len())
+                .any(|part| part == embedded),
+            "superseding the buffer must not split or reorder the synchronized controls"
+        );
+        assert_eq!(
+            intermediate, 2,
+            "the required frame was on screen before the latest paint"
+        );
         let frame_output = &output[before..after];
         assert!(
             frame_output.windows(3).any(|part| part == b"old"),

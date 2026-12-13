@@ -15,7 +15,7 @@ use super::Widget;
 use super::input;
 use super::prompt_header;
 use crate::custom_terminal::output;
-use crate::custom_terminal::output::FrameId;
+use crate::custom_terminal::output::FrameRecords;
 
 pub(super) type Cells = Arc<[Arc<dyn HistoryCell>]>;
 
@@ -34,17 +34,11 @@ pub(super) struct Scroll {
 pub(super) struct Presented {
     buffer: Buffer,
     cells: Arc<[Arc<dyn HistoryCell>]>,
-    frames: FrameRecords,
+    frames: FrameRecords<RoutingFrame>,
     area: Rect,
     visible: Vec<VisibleRow>,
     tail_visible: bool,
     suppressed_header: Option<prompt_header::SuppressedHeader>,
-}
-
-#[derive(Default)]
-struct FrameRecords {
-    completed: Option<(FrameId, RoutingFrame)>,
-    pending: Option<(FrameId, RoutingFrame)>,
 }
 
 struct RoutingFrame {
@@ -57,23 +51,11 @@ struct RoutingFrame {
     composer_tip: Option<(Rect, HyperlinkLine)>,
 }
 
-impl FrameRecords {
-    fn promote(&mut self) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(id, _)| Some(*id) == output::presented_frame())
-        {
-            self.completed = self.pending.take();
-        }
-    }
-}
-
 impl TranscriptView {
     pub(crate) fn capture_painted_frame(&mut self) {
-        let Some(id) = output::current_frame() else {
+        if !output::capturing() {
             return;
-        };
+        }
         let frame = RoutingFrame {
             area: self.area,
             visible: self.visible.clone(),
@@ -92,22 +74,18 @@ impl TranscriptView {
             tail_visible: false,
             suppressed_header: None,
         });
-        presented.frames.promote();
-        presented.frames.pending = Some((id, frame));
+        presented.frames.record(frame);
     }
 
     pub(crate) fn promote_presented_frame(&mut self) {
         if !output::is_active() {
             return;
         }
-        if let Some(presented) = &mut self.presented {
-            presented.frames.promote();
-        }
-        let completed = self
+        if let Some(frame) = self
             .presented
             .as_ref()
-            .and_then(|presented| presented.frames.completed.as_ref());
-        if let Some((_, frame)) = completed {
+            .and_then(|presented| presented.frames.presented())
+        {
             self.area = frame.area;
             self.visible = frame.visible.clone();
             self.tail_visible = frame.tail_visible;

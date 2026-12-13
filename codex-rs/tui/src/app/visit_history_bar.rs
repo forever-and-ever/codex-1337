@@ -386,7 +386,12 @@ impl App {
                 if !self.visit_input_available(tui, *mouse) {
                     return Ok(false);
                 }
-                let Some(bar) = &self.conversation_frame.visit_bar else {
+                let Some(bar) = self
+                    .conversation_frame
+                    .visit_bar
+                    .presented()
+                    .and_then(Option::as_ref)
+                else {
                     return Ok(false);
                 };
                 let Some(hit) = bar.hit(position) else {
@@ -419,7 +424,8 @@ impl App {
                     && self
                         .conversation_frame
                         .visit_bar
-                        .as_ref()
+                        .presented()
+                        .and_then(Option::as_ref)
                         .is_some_and(|bar| {
                             bar.viewport == viewport && bar.hit(position) == Some(hit)
                         })

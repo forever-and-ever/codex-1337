@@ -102,7 +102,7 @@ fn jira_preview_tracks_hover_and_ignores_stale_reads() {
         /*x*/ 0, /*y*/ 0, /*width*/ 110, /*height*/ 22,
     );
     browser.render(area, &mut Buffer::empty(area));
-    let row = browser.targets.rows[1].0;
+    let row = browser.targets.presented().expect("painted issues").rows[1].0;
     let hover = MouseEvent {
         kind: MouseEventKind::Moved,
         column: row.x,

@@ -4,6 +4,7 @@
 use super::jira_preview::JiraPreview;
 use crate::bottom_pane::TextArea;
 use crate::bottom_pane::TextAreaState;
+use crate::custom_terminal::output::FrameRecords;
 use codex_app_server_protocol::JiraCategory;
 use codex_app_server_protocol::JiraIssue;
 use codex_app_server_protocol::JiraKey;
@@ -62,7 +63,7 @@ pub(super) struct JiraBrowser {
     pub(super) filter: TextArea,
     scroll: usize,
     pub(super) reveal_selection: bool,
-    targets: JiraTargets,
+    targets: FrameRecords<JiraTargets>,
 }
 
 #[derive(Default)]
@@ -249,17 +250,19 @@ impl JiraBrowser {
             filter: TextArea::new(),
             scroll: 0,
             reveal_selection: true,
-            targets: JiraTargets::default(),
+            targets: FrameRecords::default(),
         }
     }
 
-    pub(super) fn filtered(&self) -> Vec<JiraKey> {
+    pub(super) fn filtered(&self) -> impl Iterator<Item = &JiraKey> {
         let filter = self.filter.text().to_lowercase();
         self.keys
             .iter()
-            .filter(|key| self.issue_label(key).to_lowercase().contains(&filter))
-            .cloned()
-            .collect()
+            .filter(move |key| self.matches(key, &filter))
+    }
+
+    fn matches(&self, key: &JiraKey, filter: &str) -> bool {
+        filter.is_empty() || self.issue_label(key).to_lowercase().contains(filter)
     }
 
     fn issue_label(&self, key: &JiraKey) -> String {
@@ -279,14 +282,14 @@ impl JiraBrowser {
     }
 
     pub(super) fn select_neighbor(&mut self, delta: isize) {
-        let keys = self.filtered();
+        let keys = self.filtered().collect::<Vec<_>>();
         if keys.is_empty() {
             self.select(/*key*/ None);
             return;
         }
         let old = keys
             .iter()
-            .position(|key| Some(key) == self.selected.as_ref())
+            .position(|&key| Some(key) == self.selected.as_ref())
             .unwrap_or(/*default*/ 0);
         let index = old.saturating_add_signed(delta).min(keys.len() - 1);
         self.select(Some(keys[index].clone()));
@@ -313,9 +316,12 @@ impl JiraBrowser {
                 | KeyCode::Right
         ) {
             self.filter.input(key);
-            let keys = self.filtered();
-            if !keys.iter().any(|key| Some(key) == self.selected.as_ref()) {
-                self.select(keys.first().cloned());
+            if !self
+                .filtered()
+                .any(|key| Some(key) == self.selected.as_ref())
+            {
+                let first = self.filtered().next().cloned();
+                self.select(first);
             }
             self.scroll = 0;
             self.reveal_selection = true;
@@ -323,7 +329,11 @@ impl JiraBrowser {
     }
 
     pub(super) fn scroll_body(&mut self, delta: isize) {
-        if self.targets.body.is_empty() {
+        if self
+            .targets
+            .presented()
+            .is_none_or(|targets| targets.body.is_empty())
+        {
             self.scroll = self.scroll.saturating_add_signed(delta);
         } else {
             self.preview.scroll(delta);
@@ -331,16 +341,16 @@ impl JiraBrowser {
     }
 
     pub(super) fn mouse_input(&mut self, mouse: MouseEvent) -> bool {
+        let Some(targets) = self.targets.presented() else {
+            return false;
+        };
         let point = Position::new(mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Moved | MouseEventKind::Down(MouseButton::Left) => {
-                if let Some((_, key)) = self
-                    .targets
-                    .rows
-                    .iter()
-                    .find(|(area, _)| area.contains(point))
+                if let Some((_, key)) = targets.rows.iter().find(|(area, _)| area.contains(point))
                     && self.selected.as_ref() != Some(key)
-                    && self.filtered().contains(key)
+                    && self.keys.contains(key)
+                    && self.matches(key, &self.filter.text().to_lowercase())
                 {
                     self.select(Some(key.clone()));
                     return true;
@@ -352,11 +362,11 @@ impl JiraBrowser {
                 } else {
                     3
                 };
-                if self.targets.body.contains(point) {
+                if targets.body.contains(point) {
                     self.preview.scroll(delta);
                     return true;
                 }
-                if self.targets.list.contains(point) {
+                if targets.list.contains(point) {
                     self.scroll = self.scroll.saturating_add_signed(delta);
                     return true;
                 }
@@ -367,7 +377,18 @@ impl JiraBrowser {
     }
 
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
-        self.targets = JiraTargets::default();
+        let mut targets = JiraTargets::default();
+        let cursor = self.render_browser(area, buf, &mut targets);
+        self.targets.record(targets);
+        cursor
+    }
+
+    fn render_browser(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        targets: &mut JiraTargets,
+    ) -> Option<(u16, u16)> {
         Clear.render(area, buf);
         if area.height < 10 || area.width < 20 {
             Paragraph::new("Enlarge the terminal to browse issues.").render(area, buf);
@@ -457,11 +478,11 @@ impl JiraBrowser {
             content.height.saturating_sub(/*rhs*/ 2),
         );
         if self.full_body {
-            self.targets.body = list;
+            targets.body = list;
             list = Rect::default();
         } else if list.width >= 80 {
             let width = (list.width / 5 * 2).min(48);
-            self.targets.body = Rect::new(
+            targets.body = Rect::new(
                 list.x + width + 3,
                 list.y,
                 list.width - width - 3,
@@ -475,14 +496,14 @@ impl JiraBrowser {
                 );
             }
         }
-        self.targets.list = list;
-        if !self.targets.body.is_empty()
+        targets.list = list;
+        if !targets.body.is_empty()
             && let Some(key) = &self.selected
         {
             self.preview
-                .render(&self.issue_label(key), self.targets.body, buf);
+                .render(&self.issue_label(key), targets.body, buf);
         }
-        let keys = self.filtered();
+        let keys = self.filtered().collect::<Vec<_>>();
         if keys.is_empty()
             && self.scope.is_some()
             && !matches!(self.pending, Some((_, JiraIntent::List)))
@@ -495,24 +516,20 @@ impl JiraBrowser {
             })
             .render(list, buf);
         }
-        if self.reveal_selection
+        let mut scroll = self.scroll;
+        let mut reveal = self.reveal_selection;
+        let height = usize::from(list.height);
+        if reveal
             && !list.is_empty()
             && let Some(selected) = keys
                 .iter()
-                .position(|key| Some(key) == self.selected.as_ref())
+                .position(|&key| Some(key) == self.selected.as_ref())
         {
-            if selected < self.scroll {
-                self.scroll = selected;
-            } else if selected >= self.scroll + list.height as usize {
-                self.scroll =
-                    selected.saturating_sub(list.height.saturating_sub(/*rhs*/ 1) as usize);
-            }
-            self.reveal_selection = false;
+            scroll = scroll.clamp((selected + 1).saturating_sub(height), selected);
+            reveal = false;
         }
-        self.scroll = self
-            .scroll
-            .min(keys.len().saturating_sub(list.height as usize));
-        for (row, key) in (0..list.height).zip(keys.iter().skip(self.scroll)) {
+        scroll = scroll.min(keys.len().saturating_sub(height));
+        for (row, key) in (0..list.height).zip(keys.into_iter().skip(scroll)) {
             let selected = self.selected.as_ref() == Some(key);
             let line = format!(
                 "{} {}",
@@ -526,8 +543,10 @@ impl JiraBrowser {
             };
             let row = Rect::new(list.x, list.y + row, list.width, /*height*/ 1);
             Paragraph::new(line).render(row, buf);
-            self.targets.rows.push((row, key.clone()));
+            targets.rows.push((row, key.clone()));
         }
+        self.scroll = scroll;
+        self.reveal_selection = reveal;
         None
     }
 }

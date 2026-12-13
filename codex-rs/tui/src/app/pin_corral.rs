@@ -1,5 +1,8 @@
 use crate::bottom_pane::QuestionCard;
+use crate::custom_terminal::output::FrameRecords;
 use crate::render::renderable::Renderable;
+use codex_protocol::ThreadId;
+use std::sync::Arc;
 
 use std::iter::once;
 
@@ -24,11 +27,23 @@ use crate::warpaint::Figure;
 use crate::warpaint::Ground;
 
 impl App {
-    pub(in crate::app) fn pin_card_at(&self, point: Position) -> bool {
+    fn card_targets(&self) -> Option<&CardTargets> {
         self.conversation_frame
-            .painted_pins
-            .is_some_and(|(id, _)| Some(id) == self.current_displayed_thread_id())
-            && self.conversation_frame.pins.contains_card(point)
+            .pins
+            .targets
+            .presented()?
+            .as_ref()
+            .filter(|targets| Some(targets.thread) == self.current_displayed_thread_id())
+    }
+
+    pub(in crate::app) fn displayed_question(&self) -> Option<Rect> {
+        self.card_targets()?.question
+    }
+
+    pub(in crate::app) fn pin_card_at(&self, point: Position) -> bool {
+        self.card_targets()
+            .and_then(|targets| targets.layout.as_ref())
+            .is_some_and(|layout| layout.contains_card(point))
     }
 
     pub(super) fn prepare_pin_corral(&mut self, width: u16) -> u16 {
@@ -55,22 +70,29 @@ impl App {
             None if self.chat_widget.no_modal_or_popup_active()
                 || self.chat_widget.question_card_is_focused() =>
             {
-                let Some((thread, overflow)) = self.conversation_frame.painted_pins else {
+                let Some(layout) = self
+                    .card_targets()
+                    .and_then(|targets| targets.layout.as_ref())
+                else {
                     return false;
                 };
-                if self.current_displayed_thread_id() != Some(thread) {
-                    return false;
-                }
-                if overflow.is_some_and(|bounds| bounds.contains(point)) {
+                if layout
+                    .overflow
+                    .as_ref()
+                    .is_some_and(|(bounds, _)| bounds.contains(point))
+                {
                     self.open_pins_view();
                     tui.frame_requester().schedule_frame();
                     return true;
                 }
-                if !self.conversation_frame.pins.contains_card(point) {
+                if !layout.contains_card(point) {
                     return false;
                 }
             }
             _ => return false,
+        }
+        if !crate::custom_terminal::output::latest_frame_presented() {
+            return true;
         }
         let Some(url) = super::link_hover::painted_web_link(tui.terminal.previous_buffer(), point)
         else {
@@ -92,12 +114,14 @@ impl App {
         {
             return false;
         }
-        let Some((thread, area)) = self.conversation_frame.painted_question else {
+        let Some(&CardTargets {
+            question: Some(area),
+            prompt,
+            ..
+        }) = self.card_targets()
+        else {
             return false;
         };
-        if self.current_displayed_thread_id() != Some(thread) {
-            return false;
-        }
         let point = (mouse.column, mouse.row).into();
         if area.contains(point) && self.chat_widget.set_question_card_focus(true) {
             self.live_work.blur();
@@ -109,9 +133,7 @@ impl App {
             tui.frame_requester().schedule_frame();
             return true;
         }
-        if self.conversation_frame.painted_prompt.contains(point)
-            && self.chat_widget.set_question_card_focus(false)
-        {
+        if prompt.contains(point) && self.chat_widget.set_question_card_focus(false) {
             tui.frame_requester().schedule_frame();
         }
         false
@@ -136,7 +158,15 @@ const OVERFLOW_WIDTH: u16 = 7;
 pub(super) struct PinCorral {
     bodies: Vec<String>,
     // The composer separator can change the transcript's height within a single frame.
-    layouts: [Option<Layout>; 2],
+    layouts: [Option<Arc<Layout>>; 2],
+    targets: FrameRecords<Option<CardTargets>>,
+}
+
+struct CardTargets {
+    thread: ThreadId,
+    prompt: Rect,
+    question: Option<Rect>,
+    layout: Option<Arc<Layout>>,
 }
 
 impl PinCorral {
@@ -148,10 +178,18 @@ impl PinCorral {
         }
     }
 
-    pub(super) fn contains_card(&self, point: Position) -> bool {
-        self.layouts[0]
-            .as_ref()
-            .is_some_and(|layout| layout.cards.iter().any(|card| card.bounds.contains(point)))
+    pub(super) fn record_targets(
+        &mut self,
+        thread: Option<ThreadId>,
+        question: Option<Rect>,
+        prompt: Rect,
+    ) {
+        self.targets.record(thread.map(|thread| CardTargets {
+            thread,
+            prompt,
+            question,
+            layout: self.layouts[0].clone(),
+        }));
     }
 
     fn rail_width(&self, width: u16) -> u16 {
@@ -181,10 +219,9 @@ impl PinCorral {
         area: Rect,
         buffer: &mut Buffer,
         question: Option<&QuestionCard<'_>>,
-    ) -> (Rect, Option<Rect>, Option<Rect>) {
+    ) -> (Rect, Option<Rect>) {
         let Some(question) = question else {
-            let (transcript, overflow) = self.paint(area, buffer);
-            return (transcript, overflow, None);
+            return (self.paint(area, buffer).0, None);
         };
         let area = area.intersection(buffer.area);
         let rail = question_rail_width(area.width, true);
@@ -203,26 +240,24 @@ impl PinCorral {
         let card = Rect::new(x, area.y, width, height);
         question.render(card, buffer);
 
-        let (transcript, overflow) = if rail > 0 {
+        let transcript = if rail > 0 {
             let width = rail.min(MAX_BOX_WIDTH);
             let top = card.bottom().saturating_add(1).min(area.bottom());
             let pins = Rect::new(area.right() - width, top, width, area.bottom() - top);
-            let (_, overflow) = self.paint_notes(pins, width, buffer);
-            (
-                Rect {
-                    width: area.width - rail,
-                    ..area
-                },
-                overflow,
-            )
+            self.paint_notes(pins, width, buffer);
+            Rect {
+                width: area.width - rail,
+                ..area
+            }
         } else {
             let top = card.bottom();
             self.paint(
                 Rect::new(area.x, top, area.width, area.bottom() - top),
                 buffer,
             )
+            .0
         };
-        (transcript, overflow, (!card.is_empty()).then_some(card))
+        (transcript, (!card.is_empty()).then_some(card))
     }
 
     pub(super) fn paint(&mut self, area: Rect, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
@@ -240,6 +275,7 @@ impl PinCorral {
             return (area, None);
         }
         if area.is_empty() {
+            self.layouts[0] = None;
             return (
                 Rect {
                     width: area.width - rail_width,
@@ -256,7 +292,7 @@ impl PinCorral {
             self.layouts.swap(0, index);
         } else {
             self.layouts.swap(0, 1);
-            self.layouts[0] = Some(Layout::pack(&self.bodies, area, rail_width));
+            self.layouts[0] = Some(Arc::new(Layout::pack(&self.bodies, area, rail_width)));
         }
         self.layouts[0]
             .as_ref()
@@ -348,6 +384,10 @@ impl Layout {
             cards,
             overflow,
         }
+    }
+
+    fn contains_card(&self, point: Position) -> bool {
+        self.cards.iter().any(|card| card.bounds.contains(point))
     }
 
     fn paint(&self, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
