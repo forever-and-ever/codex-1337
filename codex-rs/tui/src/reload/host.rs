@@ -349,7 +349,9 @@ async fn supervise(
                 }
             }, if host.output_open && (
                     if host.reload.replacing() { host.pending_output.len() < 1024 * 1024 }
-                    else { host.output.len() < 65536 }
+                    // Keep a single outstanding PTY read. Buffering another
+                    // flush would hide a stalled terminal from the frame writer.
+                    else { host.output.is_empty() }
                 ) => {
                 let mut ready = ready?;
                 let mut bytes = [0; 4096];

@@ -248,7 +248,10 @@ pub(super) fn read(fd: &OwnedFd, bytes: &mut [u8]) -> io::Result<usize> {
 }
 
 pub(super) fn write(fd: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
-    Ok(rustix::io::write(fd, bytes)?)
+    match rustix::io::write(fd, bytes)? {
+        0 if !bytes.is_empty() => Err(io::ErrorKind::WriteZero.into()),
+        count => Ok(count),
+    }
 }
 
 #[cfg(test)]
