@@ -906,7 +906,7 @@ text(JSON.stringify(results));
     let [header, printed_native, printed_error, raw_values] = printed.as_slice() else {
         anyhow::bail!("expected Code Mode header and three emissions, got {printed:?}");
     };
-    assert_eq!(*header, "Script completed\nOutput:\n");
+    assert_eq!(*header, "Script completed\nMCP error results: 2\nOutput:\n");
     assert_eq!(serde_json::from_str::<Value>(printed_native)?, structured);
     assert_eq!(*printed_error, "Error\nHistory unavailable");
     assert_eq!(

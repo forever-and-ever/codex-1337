@@ -16,7 +16,7 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=842c7c9388b91f41):
+00:additional_tools/developer (3; hash=2d15b235f8dfa05a):
         - namespace/functions; hash=298b9b2430b6da98
           - custom/python
           - custom/bash
@@ -30,7 +30,7 @@ Settings:
           - custom/apply_patch
           - function/view_image
           - function/fence
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=5dd3bb26471219ee
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=2bfc3a8d377f98c1
           - function/close_agent
           - function/resume_agent
           - function/send_input

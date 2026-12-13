@@ -777,7 +777,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
             let displayed_directory =
                 crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
                     directory.into(),
-                    /*max_width*/ 59,
+                    /*max_width*/ 57,
                 )
                 .to_string();
             let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80)
@@ -789,7 +789,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
 
             › Ask Codex to do anything
                                                                                           󰜗
-              GPT-6.2-Sol high · <PROJECT>
+              GPT-6.3-Astra high · <PROJECT>
               ? for shortcuts
             ");
         }

@@ -19,7 +19,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (18; hash=668a9720a7869141):
+  tools (18; hash=c686bd62c55957bc):
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=851b33cf82ec01ef
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=e0fb29a402c4b246
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, environment_id, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=9f39fd8fd8bdc143
@@ -31,7 +31,7 @@ Settings:
     - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
     - custom/apply_patch: Edit files with a raw patch.; hash=6004091fe86d6b97
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[environment_id, path]; hash=6f7b08677d48df8c
-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=5dd3bb26471219ee
+    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=2bfc3a8d377f98c1
       - function/close_agent
       - function/resume_agent
       - function/send_input

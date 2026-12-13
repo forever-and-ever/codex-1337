@@ -73,11 +73,12 @@ status_line = ['thread-title']",
     terminal.wait_for_screen("Continue anyway")?;
     // Startup can drain pending input after it first draws the installation prompt.
     let deadline = Instant::now() + Duration::from_secs(/*secs*/ 30);
-    while terminal.screen_contains("1 unanswered") {
-        anyhow::ensure!(Instant::now() < deadline, "installation prompt stayed open");
-        terminal.write_input(b"2")?;
+    while !terminal.screen_contains("back to prompt") {
+        anyhow::ensure!(Instant::now() < deadline, "question did not receive focus");
+        terminal.write_input(b"\x1b[1;2D")?; // Shift+Left
         terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
     }
+    terminal.write_input(b"2")?;
     terminal.wait_for_screen("Foreground turn completed")?;
     // The custom provider serves the foreground turn, not background titles. The
     // status line alone could show a provisional title; require a resumable name.

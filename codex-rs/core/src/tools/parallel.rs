@@ -957,17 +957,9 @@ mod tests {
         let runtime = ToolCallRuntime::new(session, step_context, tracker);
         let batch = runtime.batch_timing();
         assert_eq!(batch.is_some(), critical_path_timing);
-        let execution_gate = Arc::clone(&runtime.parallel_execution);
-        let execution_gate_guard = execution_gate
+        let execution_gate_guard = Arc::clone(&runtime.parallel_execution)
             .try_write_owned()
             .expect("execution gate should be available before dispatch starts");
-        let (release_execution_gate_tx, release_execution_gate_rx) = std::sync::mpsc::channel();
-        let execution_gate_task = tokio::task::spawn_blocking(move || {
-            let _execution_gate_guard = execution_gate_guard;
-            release_execution_gate_rx
-                .recv()
-                .expect("test should release the execution gate");
-        });
 
         let cancellation_token = CancellationToken::new();
         let call = ToolCall {
@@ -979,31 +971,22 @@ mod tests {
             encrypted_function_args: None,
             native_call: None,
         };
-        let response_task = tokio::spawn(
-            runtime
-                .clone()
-                .handle_tool_call(call.clone(), cancellation_token.clone()),
-        );
-        let fence = runtime.clone().handle_tool_call(
-            ToolCall {
+        // Code Mode coordinators bypass the operation lock. Hold wait at an
+        // earlier fence so cancellation cannot race an already running handler.
+        let prerequisite = (!dynamic).then(|| {
+            runtime.batch.admit(&ToolCall {
                 tool_name: codex_tools::ToolName::plain("fence"),
-                call_id: "fence".into(),
+                call_id: "prerequisite".into(),
                 ..call.clone()
-            },
-            CancellationToken::new(),
-        );
-        let successor = runtime.handle_tool_call(
-            ToolCall {
-                call_id: "successor".into(),
-                ..call
-            },
-            CancellationToken::new(),
-        );
+            })
+        });
+        let response = runtime
+            .clone()
+            .handle_tool_call(call.clone(), cancellation_token.clone());
         cancellation_token.cancel();
-        tokio::time::timeout(Duration::from_secs(1), response_task)
+        tokio::time::timeout(Duration::from_secs(1), response)
             .await
             .expect("timed out waiting for cancelled tool response")
-            .expect("cancelled tool response task should join")
             .expect("cancelled tool call should produce a response");
 
         assert_eq!(
@@ -1053,6 +1036,26 @@ mod tests {
             dispatch_duration_ms, total_duration_ms,
             "tool cancelled before admission should attribute all elapsed time to dispatch: {timing_event}"
         );
+        if let Some(prerequisite) = prerequisite {
+            prerequisite.finish(Ok(()));
+        }
+        // Dispatch registers timing synchronously. Check the cancelled call's
+        // completed batch above before admitting any more calls.
+        let fence = runtime.clone().handle_tool_call(
+            ToolCall {
+                tool_name: codex_tools::ToolName::plain("fence"),
+                call_id: "fence".into(),
+                ..call.clone()
+            },
+            CancellationToken::new(),
+        );
+        let successor = runtime.handle_tool_call(
+            ToolCall {
+                call_id: "successor".into(),
+                ..call
+            },
+            CancellationToken::new(),
+        );
         // Both must fail before the operation gate is released: no later handler is admitted.
         for response in [
             tokio::time::timeout(Duration::from_secs(1), fence).await??,
@@ -1066,12 +1069,7 @@ mod tests {
             assert_eq!(output.success, Some(false));
             assert!(output.body.to_text().unwrap().contains("Skipped by fence"));
         }
-        release_execution_gate_tx
-            .send(())
-            .expect("execution gate task should remain available");
-        execution_gate_task
-            .await
-            .expect("execution gate task should join");
+        drop(execution_gate_guard);
 
         Ok(())
     }

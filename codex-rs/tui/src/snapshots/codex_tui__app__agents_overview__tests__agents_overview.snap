@@ -10,7 +10,7 @@ expression: "render_bottom_popup(&app.chat_widget, 96).replace(&project, \"/tmp/
     ● Repair authentication  /tmp/project             │ Build the dashboard
     △ Review yesterday's changes  /tmp/project        │ ■ Needs input
                                                       │
-                                                      │ Model: gpt-6.2-sol
+                                                      │ Model: gpt-6.3-astra
                                                       │ Reasoning: Unknown
                                                       │
                                                       │ Project

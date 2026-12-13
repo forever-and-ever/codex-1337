@@ -6,7 +6,7 @@ Scenario: Persistent renews the deadline at 12 and 24 hours without user input. 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=81decfa9a23d0d74):
+00:additional_tools/developer (4; hash=e29ca2887d89719f):
         - namespace/functions; hash=82c45606cc2b8c09
           - custom/python
           - custom/bash
@@ -22,7 +22,7 @@ Scenario: Persistent renews the deadline at 12 and 24 hours without user input. 
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time
           - function/sleep
-        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=895ce0972c596f20
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=7e11c663e6b7bf79
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents

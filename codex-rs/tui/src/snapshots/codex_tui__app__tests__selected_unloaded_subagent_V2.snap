@@ -8,7 +8,7 @@ expression: "format!(\"{composer}\\n\\n{exit}\")"
 
 › Ask Codex to do anything
                                                                               󰜗
-  GPT-6.2-Sol default · /tmp/project · child-1 [worker]
+  GPT-6.3-Astra default · /tmp/project · child-1 [worker]
   ← for agents · ? for shortcuts
 
 To continue this session, run:

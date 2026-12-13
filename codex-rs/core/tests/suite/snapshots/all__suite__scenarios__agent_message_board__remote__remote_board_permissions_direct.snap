@@ -6,7 +6,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (4; hash=6d848ff19b3341d0):
+00:additional_tools/developer (4; hash=bfdbbe3ce8b3a011):
         - namespace/functions; hash=82c45606cc2b8c09
           - custom/python
           - custom/bash
@@ -22,7 +22,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time
           - function/sleep
-        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=676fbc3fc1857bc8
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=36412584b12b6683
           - function/create_channel
           - function/followup_task
           - function/get_channels

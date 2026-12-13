@@ -6,7 +6,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=7dce0c077bf7a494):
+00:additional_tools/developer (2; hash=fd0ab274c100d0b9):
         - namespace/functions; hash=5b846f57835bd997
           - custom/exec
           - function/wait
@@ -18,7 +18,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
           - function/set_agent_service_tier
           - function/retire_agent
           - function/fence
-        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=895ce0972c596f20
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=7e11c663e6b7bf79
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
@@ -82,7 +82,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=7dce0c077bf7a494):
+00:additional_tools/developer (2; hash=fd0ab274c100d0b9):
         - namespace/functions; hash=5b846f57835bd997
           - custom/exec
           - function/wait
@@ -94,7 +94,7 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
           - function/set_agent_service_tier
           - function/retire_agent
           - function/fence
-        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=895ce0972c596f20
+        - namespace/wrangler_agents: Tools for spawning and managing sub-agents.; hash=7e11c663e6b7bf79
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents

@@ -15,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (15; hash=95d0ed79beb6cec2):
+  tools (15; hash=cac5ed5d6aef3161):
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
     - function/exec_command: Runs a command, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=cc03a6502c6a5cd9
@@ -27,7 +27,7 @@ Settings:
     - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
     - custom/apply_patch: Edit files with a raw patch.; hash=f7d96547ae756753
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=5dd3bb26471219ee
+    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=2bfc3a8d377f98c1
       - function/close_agent
       - function/resume_agent
       - function/send_input
@@ -53,7 +53,7 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 03)
 Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
-  tools (15; hash=da33d2968dd0dd61):
+  tools (15; hash=8f23e4247f98a17e):
     ~ namespace/mcp__shared: Use these tools to exercise the rmcp test server.; hash=a9e155b340098fac
       - function/echo_tool
 -- request 3 (turn; joiner) --
