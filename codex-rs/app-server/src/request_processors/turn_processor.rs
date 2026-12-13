@@ -691,7 +691,7 @@ impl TurnRequestProcessor {
         op: Op,
     ) -> CodexResult<String> {
         thread
-            .submit_with_trace(op, self.request_trace_context(request_id).await)
+            .submit_host_op_with_trace(op, self.request_trace_context(request_id).await)
             .await
     }
 

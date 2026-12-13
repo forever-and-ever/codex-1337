@@ -841,40 +841,53 @@ async fn host_drain_allows_running_review_to_finish_its_delegate() -> anyhow::Re
     use codex_protocol::protocol::ReviewRequest;
     use codex_protocol::protocol::ReviewTarget;
 
-    let server = responses::start_mock_server().await;
+    // Admit exactly the parent. Its child is part of that same work.
+    #[derive(Debug)]
+    struct FinalStart(std::sync::Mutex<Option<oneshot::Sender<()>>>);
+
+    impl TurnStartAdmission for FinalStart {
+        fn admit_turn_start(&self) -> Option<Box<dyn Send + Sync>> {
+            Some(Box::new(self.0.lock().unwrap().take()?))
+        }
+    }
+
+    let (finish, release) = oneshot::channel();
+    let (permit, mut dropped) = oneshot::channel();
     let expected = ReviewOutputEvent {
         overall_explanation: "review completed during drain".to_string(),
         ..Default::default()
     };
-    let response = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![
+    let (server, _) = start_streaming_sse_server(vec![vec![StreamingSseChunk {
+        gate: Some(release),
+        body: responses::sse(vec![
             ev_response_created("review"),
             responses::ev_assistant_message("result", &serde_json::to_string(&expected)?),
             ev_completed("review"),
         ]),
-    )
+    }]])
     .await;
     let mut extensions = ExtensionRegistryBuilder::new();
-    extensions.turn_start_admission(Arc::new(TestAdmission(
-        AtomicBool::new(true),
-        tokio::sync::watch::channel(()).0,
-    )));
+    extensions.turn_start_admission(Arc::new(FinalStart(std::sync::Mutex::new(Some(permit)))));
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
-        .build_with_auto_env(&server)
+        .build_with_streaming_server(&server)
         .await?;
-    // The host already admitted the parent review; only its child start hits Core admission.
     test.codex
-        .submit(Op::Review {
-            review_request: ReviewRequest {
-                target: ReviewTarget::Custom {
-                    instructions: "review these changes".to_string(),
+        .submit_host_op_with_trace(
+            Op::Review {
+                review_request: ReviewRequest {
+                    target: ReviewTarget::Custom {
+                        instructions: "review these changes".to_string(),
+                    },
+                    user_facing_hint: None,
                 },
-                user_facing_hint: None,
             },
-        })
+            /*trace*/ None,
+        )
         .await?;
+    server.wait_for_request_count(1).await;
+    assert_eq!(dropped.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    finish.send(()).expect("review is still running");
     let event = wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::ExitedReviewMode(_))
     })
@@ -883,7 +896,9 @@ async fn host_drain_allows_running_review_to_finish_its_delegate() -> anyhow::Re
         unreachable!()
     };
     assert_eq!(event.review_output, Some(expected));
-    response.single_request();
+    assert!(timeout(Duration::from_secs(5), dropped).await?.is_err());
+    assert_eq!(server.requests().await.len(), 1);
+    server.shutdown().await;
     Ok(())
 }
 

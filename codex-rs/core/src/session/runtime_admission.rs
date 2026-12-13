@@ -49,10 +49,7 @@ impl Session {
             return;
         };
         if let Some(turn) = self.active_turn.lock().await.as_mut()
-            && turn
-                .task
-                .as_ref()
-                .is_some_and(|task| task.turn_context.sub_id == turn_id)
+            && turn.turn_id.as_deref() == Some(turn_id)
         {
             turn.admission = Some(admission);
         }

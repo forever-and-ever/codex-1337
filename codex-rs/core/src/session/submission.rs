@@ -14,7 +14,10 @@ use tokio::sync::oneshot;
 /// Turn input crosses this queue only after the submitting host has resolved its attachments.
 pub(crate) enum SubmissionOp {
     AttachEnvironment(Box<super::environment_attach::EnvironmentAttach>),
-    Protocol(Box<Op>),
+    Protocol {
+        op: Box<Op>,
+        admission: Option<Box<dyn Send + Sync>>,
+    },
     Answer(Box<super::prompts::QueuedAnswer>),
     StopWorker(oneshot::Sender<std::sync::Arc<super::worker_stop::WorkerSlots>>),
     TurnInput {
@@ -27,14 +30,17 @@ pub(crate) enum SubmissionOp {
 
 impl From<Op> for SubmissionOp {
     fn from(op: Op) -> Self {
-        Self::Protocol(Box::new(op))
+        Self::Protocol {
+            op: Box::new(op),
+            admission: None,
+        }
     }
 }
 
 impl SubmissionOp {
     pub(crate) fn as_protocol(&self) -> Option<&Op> {
         match self {
-            Self::Protocol(op) => Some(op),
+            Self::Protocol { op, .. } => Some(op),
             Self::TurnInput { .. }
             | Self::StopWorker(_)
             | Self::Answer(_)
@@ -44,7 +50,7 @@ impl SubmissionOp {
 
     pub(super) fn kind(&self) -> &'static str {
         match self {
-            Self::Protocol(op) => op.kind(),
+            Self::Protocol { op, .. } => op.kind(),
             Self::Answer(reply) => reply.kind(),
             Self::TurnInput { .. } => "turn_input",
             Self::StopWorker(_) => "stop_worker",
@@ -56,7 +62,7 @@ impl SubmissionOp {
 impl std::fmt::Debug for SubmissionOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Protocol(op) => std::fmt::Debug::fmt(op, f),
+            Self::Protocol { op, .. } => std::fmt::Debug::fmt(op, f),
             Self::Answer(_) => f.write_str("Answer"),
             Self::StopWorker(_) => f.write_str("StopWorker"),
             Self::AttachEnvironment(_) => f.write_str("AttachEnvironment"),

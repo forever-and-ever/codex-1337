@@ -724,7 +724,7 @@ pub(super) async fn submission_loop(
         );
         let dispatch_span = submission_dispatch_span(&sub);
         let should_exit = async {
-            let op = match sub.op {
+            let (op, admission) = match sub.op {
                 SubmissionOp::Answer(reply) => {reply.dispatch(&sess).await;return false;}
                 SubmissionOp::TurnInput {
                     request,
@@ -758,9 +758,10 @@ pub(super) async fn submission_loop(
                     SamplingInterrupt::request(&sess, Some(reply)).await;
                     return false;
                 }
-                SubmissionOp::Protocol(op) => *op,
+                SubmissionOp::Protocol { op, admission } => (*op, admission),
             };
-            match op {
+            let start = admission.map(|permit| (sub.id.clone(), permit));
+            let exit = match op {
                 Op::Interrupt => {
                     interrupt(&sess).await;
                     false
@@ -1059,7 +1060,11 @@ pub(super) async fn submission_loop(
                     false
                 }
                 _ => false, // Ignore unknown ops; enum is non_exhaustive to allow extensions.
+            };
+            if let Some((turn_id, permit)) = start {
+                sess.retain_turn_admission(&turn_id, Some(permit)).await;
             }
+            exit
         }
         .instrument(dispatch_span.clone())
         .await;
