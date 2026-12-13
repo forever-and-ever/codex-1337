@@ -6,11 +6,27 @@ use crate::bottom_pane::QuestionSubmission;
 use codex_protocol::items::AsyncUserInputQuestion;
 
 impl ChatWidget {
-    pub(crate) fn has_expanded_questions(&self) -> bool {
+    pub(crate) fn question_card_is_focused(&self) -> bool {
         self.bottom_pane
-            .questions
-            .as_ref()
-            .is_some_and(|q| q.expanded)
+            .question_card()
+            .is_some_and(|card| card.focused())
+    }
+
+    pub(crate) fn question_card_owns_escape(&self, key: KeyEvent) -> bool {
+        self.question_card_is_focused()
+            && key_hint::plain(KeyCode::Esc).is_press(key)
+            && (self.bottom_pane.focused_sync_question().is_some()
+                || self.local_settings.tui.question_esc_back)
+    }
+
+    pub(crate) fn question_card(&self) -> Option<crate::bottom_pane::QuestionCard<'_>> {
+        self.bottom_pane
+            .question_card()
+            .map(|card| card.with_async_escape(self.local_settings.tui.question_esc_back))
+    }
+
+    pub(crate) fn set_question_card_focus(&mut self, focused: bool) -> bool {
+        self.bottom_pane.set_question_card_focus(focused)
     }
 
     pub(super) fn add_async_questions(
@@ -36,9 +52,37 @@ impl ChatWidget {
         self.refresh_pending_input_preview();
     }
 
-    pub(super) fn handle_question_key(&mut self, key: KeyEvent) -> bool {
+    pub(super) fn handle_question_key(
+        &mut self,
+        key: KeyEvent,
+        activation_key: Option<crate::key_hint::KeyBinding>,
+    ) -> bool {
         if self.bottom_pane.has_active_view() {
             return false;
+        }
+        let forward = self.chat_keymap.edit_queued_message.is_pressed(key);
+        if self.question_card_owns_escape(key) {
+            self.set_question_card_focus(false);
+            self.bottom_pane.guard_question_key(
+                activation_key.unwrap_or_else(|| key_hint::KeyBinding::from_event(key)),
+            );
+            return true;
+        }
+        if let Some(question) = self.bottom_pane.focused_sync_question() {
+            use crate::bottom_pane::BottomPaneView;
+            let interrupting = question.will_interrupt_turn_on_key_event(key);
+            self.bottom_pane
+                .handle_key_event_with_activation_key(key, activation_key);
+            if interrupting {
+                self.pause_active_goal_for_interrupt();
+            }
+            return true;
+        }
+        if forward
+            && self.bottom_pane.no_modal_or_popup_active()
+            && self.set_question_card_focus(true)
+        {
+            return true;
         }
         if key.kind == KeyEventKind::Release {
             return self
@@ -58,7 +102,6 @@ impl ChatWidget {
                 .questions
                 .as_ref()
                 .is_some_and(|q| q.handles_key_as_editing(key));
-        let forward = self.chat_keymap.edit_queued_message.is_pressed(key);
         let backward = self.chat_keymap.prompt_stack_back.is_pressed(key);
         if key.kind == KeyEventKind::Press && !editing && (forward || backward) {
             if let Some(questions) = self.bottom_pane.questions.as_mut().filter(|q| q.expanded) {
@@ -71,17 +114,6 @@ impl ChatWidget {
                     self.request_redraw();
                     return true;
                 }
-            } else if forward
-                && self.bottom_pane.no_modal_or_popup_active()
-                && let Some(questions) = self
-                    .bottom_pane
-                    .questions
-                    .as_mut()
-                    .filter(|q| q.unanswered_count() > 0)
-            {
-                questions.set_expanded(/*expanded*/ true);
-                self.request_redraw();
-                return true;
             }
             if expanded
                 && forward
@@ -104,11 +136,7 @@ impl ChatWidget {
         if !expanded {
             return false;
         }
-        if key.code == KeyCode::Esc && self.local_settings.tui.question_esc_back && !editing {
-            if let Some(questions) = &mut self.bottom_pane.questions {
-                questions.set_expanded(/*expanded*/ false);
-            }
-        } else if key_hint::ctrl(KeyCode::Char('c')).is_press(key) {
+        if key_hint::ctrl(KeyCode::Char('c')).is_press(key) {
             self.on_ctrl_c();
         } else {
             let interrupting = !editing && self.chat_keymap.interrupt_turn.is_pressed(key);

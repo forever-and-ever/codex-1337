@@ -705,6 +705,7 @@ async fn question_inputs_support_vim_editing_and_search() {
         let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
         chat.show_welcome_banner = false;
+        chat.local_settings.tui.question_esc_back = false;
         chat.bottom_pane.set_vim_enabled(/*enabled*/ true);
         chat.add_async_questions("message", &[question("Which way?", options.clone())]);
         chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
@@ -1048,8 +1049,11 @@ async fn question_drafts_survive_navigation_and_snapshot_replay() {
     );
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("second draft"));
     chat.pause_unavailable_thread();
-    chat.handle_question_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
-    chat.handle_question_key(KeyEvent::from(KeyCode::Enter));
+    chat.handle_question_key(
+        KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
+        /*activation_key*/ None,
+    );
+    chat.handle_question_key(KeyEvent::from(KeyCode::Enter), /*activation_key*/ None);
     assert_eq!(question_count(&chat), 3);
     assert!(ops.try_recv().is_err());
     chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));

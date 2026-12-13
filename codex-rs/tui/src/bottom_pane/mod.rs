@@ -98,6 +98,7 @@ mod mcp_server_elicitation;
 mod multi_select_picker;
 pub(crate) use multi_select_picker::MultiSelectItem;
 pub(crate) use multi_select_picker::MultiSelectPicker;
+mod question_card;
 #[cfg(test)]
 #[path = "questions_tests.rs"]
 mod question_tests;
@@ -133,6 +134,7 @@ pub(crate) use async_questions::QuestionState;
 pub(crate) use async_questions::QuestionSubmission;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
+pub(crate) use question_card::QuestionCard;
 pub(crate) use request_user_input::RequestUserInputOverlay;
 pub(crate) use request_user_input::UserInputRequest;
 pub(crate) use rewind_view::RewindInput;
@@ -329,7 +331,7 @@ pub(crate) struct BottomPane {
     pub(crate) view_transition_key_guard: Option<crate::activation_key_guard::ActivationKeyGuard>,
     pub(crate) questions: Option<Box<AsyncQuestions>>,
     delayed_approval_requests: VecDeque<DelayedApprovalRequest>,
-    delayed_user_input: Option<Box<RequestUserInputOverlay>>,
+    sync_questions: Option<Box<RequestUserInputOverlay>>,
     last_composer_activity_at: Option<Instant>,
 
     app_event_tx: AppEventSender,
@@ -443,7 +445,7 @@ impl BottomPane {
             view_transition_key_guard: None,
             questions: None,
             delayed_approval_requests: VecDeque::new(),
-            delayed_user_input: None,
+            sync_questions: None,
             last_composer_activity_at: None,
             app_event_tx,
             frame_requester,
@@ -866,46 +868,16 @@ impl BottomPane {
 
     pub(crate) fn clear_delayed_prompts(&mut self) {
         self.delayed_approval_requests.clear();
-        self.delayed_user_input = None;
-    }
-
-    fn tick_delayed_question_at(&mut self, now: Instant) {
-        // Keep the original timeout running even if typing never pauses.
-        if let Some(question) = &mut self.delayed_user_input {
-            question.pre_draw_tick(now);
-            if question.is_complete() {
-                self.delayed_user_input = None;
-            }
-        }
+        self.sync_questions = None;
     }
 
     fn maybe_show_delayed_prompts_at(&mut self, now: Instant) {
-        self.tick_delayed_question_at(now);
-        // A leader can stay pending beyond the idle deadline. Its next stroke
-        // still belongs to the shortcut until it completes or is cancelled.
-        if self.key_chord_pending
-            && let Some(question) = &self.delayed_user_input
-        {
-            if let Some(delay) = question.next_frame_delay() {
-                self.request_redraw_in(delay);
-            }
-            return;
-        }
-        // Questions can cover a picker after typing pauses.
-        // Approvals wait until the user leaves the active view.
-        if !self.has_delayed_prompt()
-            || (!self.view_stack.is_empty() && self.delayed_user_input.is_none())
-        {
+        self.tick_sync_questions_at(now);
+        if self.delayed_approval_requests.is_empty() || !self.view_stack.is_empty() {
             return;
         }
         if let Some(delay) = self.prompt_delay_remaining(now) {
             self.frame_requester.schedule_maintenance_in(delay);
-            return;
-        }
-
-        // Keep questions ahead of delayed approvals when both are waiting.
-        if let Some(request) = self.delayed_user_input.take() {
-            self.show_user_input_request(request);
             return;
         }
 
@@ -988,7 +960,6 @@ impl BottomPane {
         // Edits and cursor movements can be bound to arbitrary keys.
         if matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat)
             && (self.warnings_active()
-                || self.delayed_user_input.is_some()
                 || self.view_stack.last().is_none_or(|view| {
                     view.search_query().is_some()
                         || view.keymap_contexts().contains(KeymapContext::Editor)
@@ -1020,6 +991,9 @@ impl BottomPane {
             questions.handle_key_event(key_event);
             self.request_redraw();
             self.schedule_active_view_frame();
+            return InputResult::None;
+        }
+        if self.handle_sync_question_key(key_event, routed_key) {
             return InputResult::None;
         }
         // If a modal/view is active, handle it here; otherwise forward to composer.
@@ -1108,6 +1082,8 @@ impl BottomPane {
         }
         if let Some(view) = self.view_stack.last_mut() {
             view.cancel_vim_count();
+        } else if let Some(question) = self.focused_sync_question_mut() {
+            question.cancel_vim_count();
         } else if let Some(questions) = self.questions.as_mut().filter(|q| q.expanded) {
             questions.cancel_vim_count();
         } else {
@@ -1124,6 +1100,8 @@ impl BottomPane {
         }
         if let Some(view) = self.view_stack.last() {
             view.keymap_contexts()
+        } else if let Some(question) = self.focused_sync_question() {
+            question.keymap_contexts()
         } else if let Some(questions) = self.questions.as_ref().filter(|q| q.expanded) {
             questions.keymap_contexts()
         } else {
@@ -1192,6 +1170,16 @@ impl BottomPane {
             && let Some(questions) = self.questions.as_mut().filter(|q| q.expanded)
         {
             questions.handle_paste(pasted);
+            self.request_redraw();
+            return;
+        }
+        if self.view_stack.is_empty()
+            && let Some(question) = self.focused_sync_question_mut()
+        {
+            if !question.queued_prompt_needs_draw() {
+                question.handle_paste(pasted);
+                self.schedule_active_view_frame();
+            }
             self.request_redraw();
             return;
         }
@@ -1269,6 +1257,21 @@ impl BottomPane {
                 self.frame_requester
                     .schedule_maintenance_in(ChatComposer::recommended_paste_flush_delay());
             }
+        }
+        if let Some(delay) = self
+            .sync_questions
+            .as_deref()
+            .and_then(BottomPaneView::next_frame_delay)
+        {
+            self.frame_requester.schedule_maintenance_in(delay);
+        }
+        if self
+            .sync_questions
+            .as_deref()
+            .is_some_and(BottomPaneView::is_in_paste_burst)
+        {
+            self.frame_requester
+                .schedule_maintenance_in(ChatComposer::recommended_paste_flush_delay());
         }
         if let Some(view) = self.active_view() {
             if let Some(delay) = view.next_frame_delay() {
@@ -1989,6 +1992,7 @@ impl BottomPane {
         self.questions
             .as_ref()
             .is_some_and(|q| q.unanswered_count() > 0)
+            || self.sync_questions.is_some()
             || self
                 .active_view()
                 .is_some_and(bottom_pane_view::BottomPaneView::terminal_title_requires_action)
@@ -2003,7 +2007,7 @@ impl BottomPane {
             .filter(|view| !view.is_complete())
             .find_map(|view| view.program_status_blocked_kind())
             .or_else(|| {
-                self.delayed_user_input
+                self.sync_questions
                     .as_ref()
                     .and_then(|view| view.program_status_blocked_kind())
             })
@@ -2088,7 +2092,7 @@ impl BottomPane {
     pub(crate) fn completion_can_yield_focus(&self) -> bool {
         !self.has_active_view()
             && !self.composer.query_active()
-            && !self.questions.as_ref().is_some_and(|q| q.expanded)
+            && !self.question_card().is_some_and(|card| card.focused())
     }
 
     /// Returns true when the bottom pane has no active modal view and no active composer popup.
@@ -2105,20 +2109,13 @@ impl BottomPane {
     }
 
     pub(crate) fn end_composer_drag(&mut self) {
-        self.composer.end_mouse_drag();
+        if let Some(composer) = self.active_composer_selection_mut() {
+            composer.end_mouse_drag();
+        }
     }
 
     pub(crate) fn cancel_composer_primary(&mut self) {
         self.composer.cancel_primary();
-    }
-
-    pub(crate) fn finish_composer_copy(
-        &mut self,
-        completion: &(u64, crate::clipboard_copy::worker::CopyResult),
-        visible: bool,
-    ) -> Option<usize> {
-        let current = visible && !self.has_active_view();
-        self.composer.finish_copy(completion, current)
     }
 
     pub(crate) fn copy_composer_selection(
@@ -2126,10 +2123,8 @@ impl BottomPane {
         event: &crate::tui::TuiEvent,
         copy: impl FnOnce(&str) -> Result<crate::clipboard_copy::CopyStatus, String>,
     ) -> Option<(usize, Result<crate::clipboard_copy::CopyStatus, String>)> {
-        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
-            return None;
-        }
-        self.composer.copy_selection(event, copy)
+        self.active_composer_selection_mut()?
+            .copy_selection(event, copy)
     }
 
     pub(crate) fn copy_composer_selection_on_release(
@@ -2144,37 +2139,22 @@ impl BottomPane {
             Option<std::sync::Arc<()>>,
         ),
     ) -> Option<(usize, Option<crate::clipboard_copy::worker::CopyResult>)> {
-        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
-            return None;
-        }
-        self.composer
+        self.active_composer_selection_mut()?
             .copy_selection_on_release(event, selection_copy, copy)
-    }
-
-    pub(crate) fn clipboard_paste_target(
-        &self,
-        source: crate::clipboard_copy::SelectionTarget,
-        shortcut: Option<KeyCode>,
-    ) -> Option<ClipboardPasteTarget> {
-        if self.has_active_view() || (shortcut.is_none() && !self.no_modal_or_popup_active()) {
-            return None;
-        }
-        self.composer.clipboard_paste_target(source, shortcut)
     }
 
     pub(crate) fn prepare_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if event.kind != crossterm::event::MouseEventKind::Moved {
             self.view_transition_key_guard = None;
         }
-        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
-            self.composer.end_mouse_drag();
-            return false;
-        }
-        self.composer.prepare_mouse(event)
+        self.active_composer_selection_mut()
+            .is_some_and(|composer| composer.prepare_mouse(event))
     }
 
     pub(crate) fn handle_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        let handled = self.composer.handle_mouse(event);
+        let handled = self
+            .active_composer_selection_mut()
+            .is_some_and(|composer| composer.handle_mouse(event));
         if handled {
             self.record_composer_activity_at(Instant::now());
         }
@@ -2241,7 +2221,8 @@ impl BottomPane {
         };
 
         let now = Instant::now();
-        if self.has_delayed_prompt() || self.prompt_delay_remaining(now).is_some() {
+        if !self.delayed_approval_requests.is_empty() || self.prompt_delay_remaining(now).is_some()
+        {
             self.delayed_approval_requests
                 .push_back(DelayedApprovalRequest {
                     request,
@@ -2260,57 +2241,6 @@ impl BottomPane {
             self.pause_status_timer_for_modal();
             self.push_view(Box::new(modal));
         }
-    }
-
-    /// Called when the agent requests user input.
-    pub fn push_user_input_request(&mut self, request: UserInputRequest) {
-        let request = if let Some(view) = self.view_stack.last_mut() {
-            match view.try_consume_user_input_request(request) {
-                Some(request) => request,
-                None => {
-                    self.request_redraw();
-                    return;
-                }
-            }
-        } else {
-            request
-        };
-
-        let now = Instant::now();
-        if let Some(question) = &mut self.delayed_user_input {
-            question.try_consume_user_input_request(request);
-            self.maybe_show_delayed_prompts_at(now);
-            return;
-        }
-        let starts_with_options = request
-            .questions
-            .first()
-            .is_some_and(RequestUserInputOverlay::has_numbered_options);
-        let modal = Box::new(RequestUserInputOverlay::new_with_keymap(
-            request,
-            self.app_event_tx.clone(),
-            self.has_input_focus,
-            self.enhanced_keys_supported,
-            self.disable_paste_burst,
-            self.keymap.clone(),
-        ));
-        if starts_with_options
-            && (self.key_chord_pending || self.prompt_delay_remaining(now).is_some())
-        {
-            self.delayed_user_input = Some(modal);
-            self.maybe_show_delayed_prompts_at(now);
-        } else {
-            self.show_user_input_request(modal);
-        }
-    }
-
-    fn show_user_input_request(&mut self, modal: Box<RequestUserInputOverlay>) {
-        self.pause_status_timer_for_modal();
-        self.set_composer_input_enabled(
-            /*enabled*/ false,
-            Some("Answer the questions to continue.".to_string()),
-        );
-        self.push_view(modal);
     }
 
     pub(crate) fn push_mcp_server_elicitation_request(
@@ -2422,11 +2352,9 @@ impl BottomPane {
         self.delayed_approval_requests
             .retain(|delayed| !delayed.request.matches_resolved_request(request));
         let mut delayed_changed = self.delayed_approval_requests.len() != delayed_len;
-        if let Some(question) = &mut self.delayed_user_input {
+        if let Some(question) = &mut self.sync_questions {
             delayed_changed |= question.dismiss_app_server_request(request);
-            if question.is_complete() {
-                self.delayed_user_input = None;
-            }
+            self.retain_sync_questions();
         }
 
         let mut view_changed = false;
@@ -2492,10 +2420,13 @@ impl BottomPane {
 
     pub(crate) fn flush_paste_burst_if_due(&mut self) -> bool {
         // The app skips pre_draw_tick while capturing a paste burst.
-        self.tick_delayed_question_at(Instant::now());
+        self.tick_sync_questions_at(Instant::now());
         // Every editor can retain buffered input after losing focus. Flush all
         // of them, matching the buffers that can defer drawing below.
         let mut flushed = self.composer.flush_paste_burst_if_due();
+        if let Some(questions) = &mut self.sync_questions {
+            flushed |= questions.flush_paste_burst_if_due();
+        }
         if let Some(view) = self.view_stack.last_mut() {
             flushed |= view.flush_paste_burst_if_due();
         }
@@ -2535,6 +2466,10 @@ impl BottomPane {
         self.view_stack
             .last()
             .is_some_and(|view| view.is_in_paste_burst())
+            || self
+                .sync_questions
+                .as_deref()
+                .is_some_and(BottomPaneView::is_in_paste_burst)
             || self
                 .questions
                 .as_deref()
@@ -2642,7 +2577,7 @@ impl BottomPane {
         &'a self,
         options: ComposerRenderOptions<'a>,
     ) -> Option<RenderableItem<'a>> {
-        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
+        if self.has_active_view() || self.question_card().is_some_and(|card| card.focused()) {
             return None;
         }
         Some(RenderableItem::Owned(Box::new(
@@ -2683,6 +2618,12 @@ impl BottomPane {
         {
             banner.visible.set(false);
         }
+        if !options.questions_in_corral
+            && views.is_empty()
+            && let Some(question) = self.focused_sync_question()
+        {
+            return RenderableItem::Borrowed(question);
+        }
         if let Some(view) = views.last() {
             let panel = if view.presentation() == ViewPresentation::Centered {
                 RenderableItem::Owned(Box::new(view_stack::ViewStack(views)))
@@ -2715,11 +2656,12 @@ impl BottomPane {
                 flex.push(/*flex*/ 0, RenderableItem::Borrowed(banner));
             }
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
-            let has_questions = self
-                .questions
-                .as_ref()
-                .is_some_and(|q| q.unanswered_count() > 0);
-            let has_pending_input = has_questions
+            let has_questions = self.sync_questions.is_some()
+                || self
+                    .questions
+                    .as_ref()
+                    .is_some_and(|q| q.unanswered_count() > 0);
+            let has_pending_input = (has_questions && !options.questions_in_corral)
                 || !self.pending_input_preview.queued_messages.is_empty()
                 || self.pending_input_preview.pending_steer.is_some()
                 || !self.pending_input_preview.rejected_steers.is_empty();
@@ -2784,7 +2726,10 @@ impl BottomPane {
                     RenderableItem::Borrowed(&self.pending_input_preview)
                 },
             );
-            let question_editor = self.questions.as_ref().filter(|q| q.expanded);
+            let question_editor = self
+                .questions
+                .as_ref()
+                .filter(|q| q.expanded && !options.questions_in_corral);
             // Activity owns its trailing blank row; footer summaries need one here.
             if !has_inline_previews
                 && has_status_or_footer
@@ -2794,7 +2739,9 @@ impl BottomPane {
             {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
             }
-            let question_summary = self.question_summary();
+            let question_summary = (!options.questions_in_corral)
+                .then(|| self.question_summary())
+                .flatten();
             // History overlays must not clear the status and previews above this composer.
             if options.command_popup_placement == CommandPopupPlacement::Overlay
                 && (has_status_or_footer

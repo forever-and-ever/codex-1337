@@ -1,3 +1,6 @@
+use crate::bottom_pane::QuestionCard;
+use crate::render::renderable::Renderable;
+
 use std::iter::once;
 
 use crate::app::pins::pin_body;
@@ -34,7 +37,7 @@ impl App {
             self.visible_pin_board()
                 .map_or(&[], |board| board.pins.as_slice()),
         );
-        let width = corral.transcript_width(width);
+        let width = corral.conversation_width(width, self.chat_widget.question_card().is_some());
         self.conversation_frame.pins = corral;
         width
     }
@@ -49,7 +52,9 @@ impl App {
         let point = (mouse.column, mouse.row).into();
         match &self.overlay {
             Some(crate::pager_overlay::Overlay::Pins(view)) if view.has_painted_content() => {}
-            None if self.chat_widget.no_modal_or_popup_active() => {
+            None if self.chat_widget.no_modal_or_popup_active()
+                || self.chat_widget.question_card_is_focused() =>
+            {
                 let Some((thread, overflow)) = self.conversation_frame.painted_pins else {
                     return false;
                 };
@@ -74,6 +79,50 @@ impl App {
         self.app_event_tx
             .send(crate::app_event::AppEvent::OpenUrlInBrowser { url });
         true
+    }
+
+    pub(super) fn handle_question_card_focus_mouse(
+        &mut self,
+        tui: &Tui,
+        mouse: crossterm::event::MouseEvent,
+    ) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || !mouse.modifiers.is_empty()
+            || tui.shortcut_hud_contains(mouse)
+        {
+            return false;
+        }
+        let Some((thread, area)) = self.conversation_frame.painted_question else {
+            return false;
+        };
+        if self.current_displayed_thread_id() != Some(thread) {
+            return false;
+        }
+        let point = (mouse.column, mouse.row).into();
+        if area.contains(point) && self.chat_widget.set_question_card_focus(true) {
+            self.live_work.blur();
+            self.transcript_view.end_selection(&self.transcript_cells);
+            self.transcript_view.end_select_mode();
+            self.transcript_view.cancel_search();
+            self.transcript_view.clear_activity_focus();
+            self.cancel_pending_key_chord();
+            tui.frame_requester().schedule_frame();
+            return true;
+        }
+        if self.conversation_frame.painted_prompt.contains(point)
+            && self.chat_widget.set_question_card_focus(false)
+        {
+            tui.frame_requester().schedule_frame();
+        }
+        false
+    }
+}
+
+fn question_rail_width(width: u16, has_question: bool) -> u16 {
+    if has_question && width >= MIN_TRANSCRIPT_WIDTH + 66 {
+        (width / 2).min(82).min(width - MIN_TRANSCRIPT_WIDTH)
+    } else {
+        0
     }
 }
 
@@ -118,12 +167,78 @@ impl PinCorral {
         width - self.rail_width(width)
     }
 
+    pub(super) fn conversation_width(&self, width: u16, has_question: bool) -> u16 {
+        let rail = question_rail_width(width, has_question);
+        if rail > 0 {
+            width - rail
+        } else {
+            self.transcript_width(width)
+        }
+    }
+
+    pub(super) fn paint_with_question(
+        &mut self,
+        area: Rect,
+        buffer: &mut Buffer,
+        question: Option<&QuestionCard<'_>>,
+    ) -> (Rect, Option<Rect>, Option<Rect>) {
+        let Some(question) = question else {
+            let (transcript, overflow) = self.paint(area, buffer);
+            return (transcript, overflow, None);
+        };
+        let area = area.intersection(buffer.area);
+        let rail = question_rail_width(area.width, true);
+        let width = if rail > 0 { rail } else { area.width.min(82) };
+        let height_limit = if rail > 0 || question.focused() {
+            area.height
+        } else {
+            (area.height / 3).max(3).min(area.height)
+        };
+        let height = question.desired_height(width).min(height_limit);
+        let x = if rail > 0 {
+            area.right() - width
+        } else {
+            area.x
+        };
+        let card = Rect::new(x, area.y, width, height);
+        question.render(card, buffer);
+
+        let (transcript, overflow) = if rail > 0 {
+            let width = rail.min(MAX_BOX_WIDTH);
+            let top = card.bottom().saturating_add(1).min(area.bottom());
+            let pins = Rect::new(area.right() - width, top, width, area.bottom() - top);
+            let (_, overflow) = self.paint_notes(pins, width, buffer);
+            (
+                Rect {
+                    width: area.width - rail,
+                    ..area
+                },
+                overflow,
+            )
+        } else {
+            let top = card.bottom();
+            self.paint(
+                Rect::new(area.x, top, area.width, area.bottom() - top),
+                buffer,
+            )
+        };
+        (transcript, overflow, (!card.is_empty()).then_some(card))
+    }
+
     pub(super) fn paint(&mut self, area: Rect, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
+        let area = area.intersection(buffer.area);
+        self.paint_notes(area, self.rail_width(area.width), buffer)
+    }
+
+    fn paint_notes(
+        &mut self,
+        area: Rect,
+        rail_width: u16,
+        buffer: &mut Buffer,
+    ) -> (Rect, Option<Rect>) {
         if self.bodies.is_empty() {
             return (area, None);
         }
-        let area = area.intersection(buffer.area);
-        let rail_width = self.rail_width(area.width);
         if area.is_empty() {
             return (
                 Rect {
@@ -133,11 +248,11 @@ impl PinCorral {
                 None,
             );
         }
-        if let Some(index) = self
-            .layouts
-            .iter()
-            .position(|layout| layout.as_ref().is_some_and(|layout| layout.area == area))
-        {
+        if let Some(index) = self.layouts.iter().position(|layout| {
+            layout.as_ref().is_some_and(|layout| {
+                layout.area == area && layout.transcript.width == area.width - rail_width
+            })
+        }) {
             self.layouts.swap(0, index);
         } else {
             self.layouts.swap(0, 1);

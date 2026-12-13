@@ -138,7 +138,7 @@ impl BottomPane {
 
     /// Return whether a prompt is waiting to become visible after typing stops.
     pub(crate) fn has_delayed_prompt(&self) -> bool {
-        !self.delayed_approval_requests.is_empty() || self.delayed_user_input.is_some()
+        !self.delayed_approval_requests.is_empty() || self.sync_questions.is_some()
     }
 
     pub(crate) fn composer_paste_deadline(&self) -> Option<Instant> {

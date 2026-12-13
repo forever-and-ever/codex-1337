@@ -109,6 +109,10 @@ impl App {
         // consumes it.
         self.chat_widget
             .observe_config_editor_transition_key_event(key_event);
+        if self.overlay.is_none() && self.chat_widget.question_card_owns_escape(key_event) {
+            self.cancel_pending_key_chord();
+            return Some(key_event);
+        }
         if crate::text_selection::is_copy_key(key_event)
             && !self.keymap.chat.interrupt_turn.is_pressed(key_event)
             && self.handle_composer_copy_event(tui, &TuiEvent::Key(key_event), |tui, text| {

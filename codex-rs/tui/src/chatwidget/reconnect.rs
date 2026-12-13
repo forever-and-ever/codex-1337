@@ -252,7 +252,7 @@ impl ChatWidget {
             self.handle_composer_input_result(result, /*had_modal_or_popup*/ false);
             return KeyEventAction::None;
         }
-        if self.handle_question_key(key) {
+        if self.handle_question_key(key, /*activation_key*/ None) {
             return KeyEventAction::None;
         }
         if self.discard_recovered_submission(key) {

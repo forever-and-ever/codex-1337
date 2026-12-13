@@ -19,6 +19,7 @@ use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
+mod card;
 mod layout;
 pub(super) mod render;
 
@@ -147,6 +148,7 @@ pub(crate) struct UserInputRequest {
 pub(crate) struct RequestUserInputOverlay {
     app_event_tx: AppEventSender,
     request: UserInputRequest,
+    pub(super) card_focused: bool,
     // Queue of incoming requests to process after the current one.
     queue: VecDeque<UserInputRequest>,
     queued_prompt_needs_draw: bool,
@@ -212,6 +214,7 @@ impl RequestUserInputOverlay {
         let mut overlay = Self {
             app_event_tx,
             request,
+            card_focused: false,
             queue: VecDeque::new(),
             queued_prompt_needs_draw: false,
             composer,
@@ -1836,7 +1839,7 @@ mod tests {
     }
 
     #[test]
-    fn nonblocking_question_auto_resolves_over_picker_after_typing_delay() {
+    fn nonblocking_question_auto_resolves_without_covering_picker() {
         let (tx, mut rx) = test_sender();
         let mut request = request_event("turn-1", vec![question_with_options("q1", "First")]);
         request.is_blocking = false;
@@ -1856,7 +1859,7 @@ mod tests {
         assert_eq!(pane.active_view_id(), Some("picker"));
         let idle = Instant::now() + Duration::from_secs(1);
         pane.pre_draw_tick_at(idle);
-        assert_ne!(pane.active_view_id(), Some("picker"));
+        assert_eq!(pane.active_view_id(), Some("picker"));
         assert!(rx.try_recv().is_err());
 
         let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
@@ -1878,7 +1881,7 @@ mod tests {
         let mut request = request_event("turn-1", vec![question_with_options("q1", "First")]);
         request.is_blocking = false;
         pane.push_user_input_request(request);
-        pane.delayed_user_input.as_mut().unwrap().request_started_at =
+        pane.sync_questions.as_mut().unwrap().request_started_at =
             Instant::now() - AUTO_RESOLUTION_HIDDEN_GRACE - AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
         // Paste capture can skip pre_draw_tick for the entire timeout.
         pane.flush_paste_burst_if_due();
@@ -2300,7 +2303,7 @@ mod tests {
     }
 
     #[test]
-    fn number_keys_select_and_submit_options_only_after_typing_pauses() {
+    fn number_keys_select_and_submit_options_only_after_explicit_focus() {
         for (vim, edit) in [
             (false, KeyCode::F(12)),
             (true, KeyCode::F(12)),
@@ -2340,6 +2343,7 @@ mod tests {
             assert!(rx.try_recv().is_err());
 
             pane.pre_draw_tick_at(last_key + Duration::from_secs(1));
+            assert!(pane.set_question_card_focus(true));
             pane.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
             let event = rx.try_recv().expect("expected AppEvent");
             let (_, _, response) = expect_user_input_answer(event);
@@ -2350,7 +2354,7 @@ mod tests {
     }
 
     #[test]
-    fn numbered_question_waits_for_pending_chord_after_idle_deadline() {
+    fn numbered_question_does_not_take_over_picker_or_pending_chord() {
         let (tx, _rx) = test_sender();
         let mut pane = crate::bottom_pane::tests::test_pane(tx);
         pane.show_selection_view(crate::bottom_pane::SelectionViewParams {
@@ -2374,7 +2378,7 @@ mod tests {
         assert_eq!(pane.active_view_id(), Some("picker"));
         pane.key_chord_pending = false;
         pane.pre_draw_tick_at(idle);
-        assert_ne!(pane.active_view_id(), Some("picker"));
+        assert_eq!(pane.active_view_id(), Some("picker"));
     }
 
     #[test]

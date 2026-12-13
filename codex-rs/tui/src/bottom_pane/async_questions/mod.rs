@@ -137,7 +137,7 @@ impl AsyncQuestions {
         }
     }
 
-    fn current_question(&self) -> Option<&AsyncUserInputQuestion> {
+    pub(super) fn current_question(&self) -> Option<&AsyncUserInputQuestion> {
         self.current_answer().map(|answer| &answer.question)
     }
 
@@ -147,6 +147,10 @@ impl AsyncQuestions {
 
     fn current_answer(&self) -> Option<&PendingQuestion> {
         self.state.pending.get(self.state.current_idx)
+    }
+
+    pub(super) fn draft_id(&self) -> Option<&str> {
+        Some(&self.current_answer()?.question_id)
     }
 
     pub(super) fn progress_prefix_text(&self) -> String {
@@ -202,7 +206,7 @@ impl AsyncQuestions {
             .unwrap_or_default()
     }
 
-    fn focus_is_notes(&self) -> bool {
+    pub(super) fn focus_is_notes(&self) -> bool {
         !self.has_options() || self.other_selected()
     }
 

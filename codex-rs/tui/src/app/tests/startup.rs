@@ -1176,7 +1176,8 @@ async fn startup_draft_handoff_recognizes_late_user_input_as_new_protected_view(
     assert!(!app.chat_widget.has_active_view());
     app.chat_widget.finish_prompt_typing_window_for_test();
 
-    assert!(app.chat_widget.has_active_view());
+    assert!(!app.chat_widget.has_active_view());
+    assert!(app.chat_widget.question_card().is_some());
     assert_eq!(app.chat_widget.composer_text_with_pending(), "x");
     while let Ok(event) = app_event_rx.try_recv() {
         assert!(

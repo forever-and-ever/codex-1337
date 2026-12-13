@@ -456,21 +456,15 @@ async fn permission_discovery_discards_stale_results_and_preserves_covering_moda
     assert!(chat.bottom_pane.has_active_view());
     assert!(
         !chat.begin_permission_popup(),
-        "covered menu retains its hold"
+        "the menu retains its own hold"
     );
     while rx.try_recv().is_ok() {}
     chat.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
         request_id: codex_app_server_protocol::RequestId::String("question".into()),
     });
-    assert!(!chat.bottom_pane.has_active_view());
     assert!(
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::SettingsSelectionClosed)),
-        "resolving the covering request must release the permissions hold"
-    );
-    assert!(
-        chat.begin_permission_popup(),
-        "resolved covering request releases menu admission"
+        chat.bottom_pane.has_active_view(),
+        "an out-of-band question does not replace or dismiss the permissions menu"
     );
 }
 

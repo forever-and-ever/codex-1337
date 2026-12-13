@@ -21,6 +21,8 @@ pub(crate) enum ClipboardPasteTarget {
     Draft(String, super::super::textarea::EditTarget),
     HistorySearch(String),
     VimSearch(String, super::super::textarea::EditTarget),
+    AsyncAnswer(String, Box<Self>),
+    ServerAnswer(codex_app_server_protocol::RequestId, usize, Box<Self>),
 }
 
 impl ChatComposer {
