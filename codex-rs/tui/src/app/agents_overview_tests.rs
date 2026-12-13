@@ -3388,6 +3388,23 @@ async fn visit_history_follows_committed_transcripts_not_open_requests() -> Resu
         app.visit_history.thread_at(2).map(|key| key.thread_id),
         Some(c)
     );
+
+    // A disappears while Back to B is in flight. C must still be reachable by Forward.
+    Box::pin(app.request_visit(&mut tui, &mut server, 1)).await?;
+    app.track_agents_overview_notification(&ServerNotification::ThreadArchived(
+        ThreadArchivedNotification {
+            thread_id: a.to_string(),
+        },
+    ));
+    Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
+    assert_eq!(app.current_displayed_thread_id(), Some(b));
+    assert!(!app.observe_displayed_visit(backend));
+    assert_eq!(app.visit_history.cursor(), Some(0));
+    assert_eq!(
+        app.visit_history.thread_at(1).map(|key| key.thread_id),
+        Some(c)
+    );
+    assert_eq!(app.visit_history.len(), 2);
     Ok(())
 }
 

@@ -311,8 +311,8 @@ impl App {
             return Ok(());
         }
         // The transcript is installed; family discovery below is not part of the visit.
-        let after = if let SelectionAfter::Visit(index) = after {
-            self.land_visit(server.backend_id(), index);
+        let after = if let SelectionAfter::Visit(id) = after {
+            self.land_visit(server.backend_id(), id);
             SelectionAfter::SelectOnly
         } else {
             after

@@ -963,7 +963,7 @@ pub(super) async fn drive(
             }
             (owner, event) = app.backend_handoffs.next_event() => {
                 drop(select_stage);
-                app.backend_handoffs.retain_event(owner, event).await;
+                app.retain_parked_event(owner, event).await;
                 AppRunControl::Continue
             }
             opening = async {

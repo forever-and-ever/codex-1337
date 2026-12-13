@@ -699,11 +699,13 @@ impl App {
             }
             self.thread_event_channels.insert(id, channel);
         }
-        if let Some(id) = archived_thread
-            && let Some(channel) = self.thread_event_channels.get(&id)
-            && let Some(session) = &mut channel.store.lock().await.session
-        {
-            session.read_only_history = true;
+        if let Some(id) = archived_thread {
+            self.forget_visits(app_server.backend_id(), id);
+            if let Some(channel) = self.thread_event_channels.get(&id)
+                && let Some(session) = &mut channel.store.lock().await.session
+            {
+                session.read_only_history = true;
+            }
         }
         if let Some(id) = displayed
             && let Some((receiver, snapshot)) = self.activate_thread_for_replay(id).await

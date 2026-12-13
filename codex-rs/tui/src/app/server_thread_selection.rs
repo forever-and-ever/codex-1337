@@ -28,6 +28,7 @@ use super::detach;
 use super::recap;
 use super::tui;
 use crate::app::ThreadEventChannel;
+use crate::app::visit_history::VisitId;
 use crate::app_server_session::session_preparation::PreparedHistory;
 use crate::app_server_session::session_preparation::PreparedSession;
 use crate::app_server_session::session_preparation::ResumePreparation;
@@ -68,7 +69,7 @@ impl SelectStage {
 #[derive(Clone)]
 pub(in crate::app) enum SelectionAfter {
     SelectOnly,
-    Visit(usize),
+    Visit(VisitId),
     Fork,
     DiscardSide(ThreadId),
     SurfaceInactive,
@@ -706,7 +707,7 @@ impl App {
     ) -> Result<()> {
         match after {
             SelectionAfter::SelectOnly => {}
-            SelectionAfter::Visit(index) => self.land_visit(server.backend_id(), index),
+            SelectionAfter::Visit(id) => self.land_visit(server.backend_id(), id),
             SelectionAfter::HideSide { parent } => {
                 if self.current_displayed_thread_id() == Some(parent) {
                     self.sidebar_mut().hide();

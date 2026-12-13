@@ -1725,6 +1725,7 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
             .await?;
         app.chat_widget.handle_thread_session(resumed.session);
         app.chat_widget.insert_str("Unsent archived draft");
+        assert!(app.observe_displayed_visit(app.agents_overview_owner()));
         let mut tui = crate::tui::test_support::make_test_tui()?;
         let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
         app.app_event_tx = AppEventSender::new(tx);
@@ -1758,6 +1759,7 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
             (None, None, None)
         );
         assert!(!app.agents_overview.threads.contains_key(&thread_id));
+        assert_eq!(app.visit_history.len(), 0);
         assert!(app.thread_event_channels.is_empty());
         assert!(app.side_threads.is_empty());
         assert_eq!(

@@ -34,6 +34,7 @@ async fn archived_thread_notice_blocks_input_and_unarchives_with_draft() -> Resu
         channel.store.lock().await.input_state = Some(background_input.clone());
         app.thread_event_channels.insert(background_id, channel);
         app.chat_widget.apply_external_edit("Retained draft".into());
+        assert!(app.observe_displayed_visit(app.agents_overview_owner()));
         while events.try_recv().is_ok() {}
         app_server.thread_archive(thread_id).await?;
         loop {
@@ -49,6 +50,8 @@ async fn archived_thread_notice_blocks_input_and_unarchives_with_draft() -> Resu
             }
         }
         assert!(app.chat_widget.is_archived_view());
+        assert!(!app.observe_displayed_visit(app.agents_overview_owner()));
+        assert_eq!(app.visit_history.len(), 0);
         let mut tui = crate::tui::test_support::make_test_tui()?;
         for key in [
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),

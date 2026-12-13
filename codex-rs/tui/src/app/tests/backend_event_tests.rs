@@ -226,15 +226,14 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
 
     // The IDs below really collide, but the parked request carries its laptop reply handle.
     let request = exec_approval_request(id, "laptop-turn", "command", /*approval_id*/ None);
-    app.backend_handoffs
-        .retain_event(
-            local_id,
-            Some(AppServerSessionEvent {
-                backend_id: local_id,
-                event: AppServerEvent::ServerRequest(Box::new(request.clone())),
-            }),
-        )
-        .await;
+    app.retain_parked_event(
+        local_id,
+        Some(AppServerSessionEvent {
+            backend_id: local_id,
+            event: AppServerEvent::ServerRequest(Box::new(request.clone())),
+        }),
+    )
+    .await;
     assert!(
         !app.pending_app_server_requests
             .contains_server_request(&request)
@@ -292,7 +291,24 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     let input = app.agents_overview.input_states.get(&id).cloned();
     let local_epoch = app.reconnect.connection_epoch;
     let local_sender = app.app_event_tx.clone();
-    app.backend_handoffs.retain_event(home_id, None).await;
+    app.retain_parked_event(
+        home_id,
+        Some(AppServerSessionEvent {
+            backend_id: home_id,
+            event: AppServerEvent::ServerNotification(Box::new(
+                ServerNotification::ThreadArchived(ThreadArchivedNotification {
+                    thread_id: id.to_string(),
+                }),
+            )),
+        }),
+    )
+    .await;
+    assert_eq!(app.visit_history.len(), 1);
+    assert_eq!(
+        app.visit_history.thread_at(0).map(|key| key.backend),
+        Some(local_id)
+    );
+    app.retain_parked_event(home_id, None).await;
     assert!(!app.is_offline());
     assert_eq!(app.reconnect.connection_epoch, local_epoch);
     assert!(

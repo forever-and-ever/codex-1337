@@ -23,6 +23,7 @@ use super::thread_events::ThreadEventChannel;
 use super::turn_submissions::SelectionAfter;
 use super::turn_submissions::SubmissionEvent;
 use crate::AppServerTarget;
+use crate::app::visit_history::VisitId;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerBootstrap;
@@ -65,14 +66,14 @@ pub(super) struct OpenThread {
 #[derive(Clone, Copy)]
 pub(super) enum OpenFrom {
     Agents,
-    Trail { index: usize, generation: u64 },
+    Trail { id: VisitId, generation: u64 },
 }
 
 impl OpenThread {
     pub(super) fn after(self) -> SelectionAfter {
         match self.from {
             OpenFrom::Agents => SelectionAfter::SelectOnly,
-            OpenFrom::Trail { index, .. } => SelectionAfter::Visit(index),
+            OpenFrom::Trail { id, .. } => SelectionAfter::Visit(id),
         }
     }
 }
@@ -202,13 +203,15 @@ impl Handoffs {
             None => std::future::pending().await,
         }
     }
+}
 
-    pub(super) async fn retain_event(
+impl App {
+    pub(super) async fn retain_parked_event(
         &mut self,
         owner: BackendId,
         event: Option<AppServerSessionEvent>,
     ) {
-        let Some(parked) = self.parked.get_mut(&owner) else {
+        let Some(parked) = self.backend_handoffs.parked.get_mut(&owner) else {
             return;
         };
         let Some(event) = event else {
@@ -249,12 +252,21 @@ impl Handoffs {
                 }
                 if let ServerNotificationThreadTarget::Thread(thread_id) =
                     server_notification_thread_target(&notification)
-                    && let Some(channel) = parked.state.threads.get_mut(&thread_id)
                 {
-                    if matches!(notification.as_ref(), ServerNotification::ThreadClosed(_)) {
-                        channel.mark_replay_only();
+                    let removed = matches!(
+                        notification.as_ref(),
+                        ServerNotification::ThreadArchived(_)
+                            | ServerNotification::ThreadDeleted(_)
+                    );
+                    if let Some(channel) = parked.state.threads.get_mut(&thread_id) {
+                        if matches!(notification.as_ref(), ServerNotification::ThreadClosed(_)) {
+                            channel.mark_replay_only();
+                        }
+                        channel.store.lock().await.push_notification(*notification);
                     }
-                    channel.store.lock().await.push_notification(*notification);
+                    if removed {
+                        self.forget_visits(owner, thread_id);
+                    }
                 }
             }
             AppServerEvent::Lagged { .. } => {
@@ -330,7 +342,7 @@ impl App {
         &mut self,
         backend: BackendId,
         thread_id: ThreadId,
-        visit: Option<usize>,
+        visit: Option<VisitId>,
     ) {
         if self.pending_startup_thread_start {
             self.add_agents_overview_error(
@@ -348,8 +360,8 @@ impl App {
         }
         if self.can_select_thread() {
             self.supersede_pending_navigation();
-            let from = visit.map_or(OpenFrom::Agents, |index| OpenFrom::Trail {
-                index,
+            let from = visit.map_or(OpenFrom::Agents, |id| OpenFrom::Trail {
+                id,
                 generation: self.navigation_generation(),
             });
             self.backend_handoffs.requested = Some(OpenThread {

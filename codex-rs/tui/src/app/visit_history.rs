@@ -7,8 +7,15 @@ use super::agents_overview_backends::AgentsOverviewThread;
 use super::turn_submissions::SelectionAfter;
 use crate::backend_id::BackendId;
 use crate::tui;
+use codex_protocol::ThreadId;
+
+// A pending open can outlive the removal of earlier entries. Positions stay
+// ordered within a branch even when the visible indices shift.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct VisitId(u64);
 
 struct Visit {
+    id: VisitId,
     thread: AgentsOverviewThread,
     label: String,
 }
@@ -39,20 +46,57 @@ impl VisitHistory {
     fn record(&mut self, key: AgentsOverviewThread, label: String) {
         self.entries.truncate(self.cursor + 1);
         self.cursor = self.entries.len();
-        self.entries.push(Visit { thread: key, label });
+        let id = VisitId(self.entries.last().map_or(0, |visit| visit.id.0 + 1));
+        self.entries.push(Visit {
+            id,
+            thread: key,
+            label,
+        });
+    }
+
+    fn index_at(&self, id: VisitId) -> Option<usize> {
+        self.entries
+            .partition_point(|visit| visit.id <= id)
+            .checked_sub(1)
+    }
+
+    fn forget(&mut self, key: AgentsOverviewThread) -> bool {
+        let Some(current) = self.entries.get(self.cursor).map(|visit| visit.id) else {
+            return false;
+        };
+        let len = self.entries.len();
+        self.entries.retain(|visit| visit.thread != key);
+        if self.entries.len() == len {
+            return false;
+        }
+        // Removing B from A → B → A must not leave a no-op Back button.
+        self.entries.dedup_by_key(|visit| visit.thread);
+        self.cursor = self.index_at(current).unwrap_or(0);
+        true
     }
 }
 
 impl App {
+    pub(super) fn forget_visits(&mut self, backend: BackendId, thread_id: ThreadId) {
+        if self
+            .visit_history
+            .forget(AgentsOverviewThread { backend, thread_id })
+        {
+            self.chat_widget.request_redraw();
+        }
+    }
+
     pub(super) fn observe_displayed_visit(&mut self, backend: BackendId) -> bool {
-        if self.chat_widget.is_subagent() {
+        if self.chat_widget.is_subagent() || self.chat_widget.is_archived_view() {
             return false;
         }
         let Some(thread_id) = self.chat_widget.thread_id() else {
             return false;
         };
         let key = AgentsOverviewThread { backend, thread_id };
-        if self.visit_history.thread_at(self.visit_history.cursor) == Some(key) {
+        if self.visit_history.thread_at(self.visit_history.cursor) == Some(key)
+            || self.agents_overview.removed_threads.contains(&thread_id)
+        {
             return false;
         }
         let label = self.visit_label(key);
@@ -60,8 +104,9 @@ impl App {
         true
     }
 
-    pub(in crate::app) fn land_visit(&mut self, backend: BackendId, index: usize) {
-        if let Some(key) = self.visit_history.thread_at(index)
+    pub(in crate::app) fn land_visit(&mut self, backend: BackendId, id: VisitId) {
+        if let Some(index) = self.visit_history.index_at(id)
+            && let Some(key) = self.visit_history.thread_at(index)
             && key.backend == backend
             && Some(key.thread_id) == self.chat_widget.thread_id()
         {
@@ -77,9 +122,11 @@ impl App {
         server: &mut AppServerSession,
         index: usize,
     ) -> Result<()> {
-        let Some(key) = self.visit_history.thread_at(index) else {
+        let Some(visit) = self.visit_history.entries.get(index) else {
             return Ok(());
         };
+        let key = visit.thread;
+        let id = visit.id;
         if self.visit_history.cursor() == Some(index)
             && key.backend == server.backend_id()
             && self.chat_widget.thread_id() == Some(key.thread_id)
@@ -87,11 +134,11 @@ impl App {
             return Ok(());
         }
         if key.backend != server.backend_id() {
-            self.request_backend_open(key.backend, key.thread_id, Some(index));
+            self.request_backend_open(key.backend, key.thread_id, Some(id));
         } else if self.chat_widget.thread_id() == Some(key.thread_id) {
             // A → B → A contains two distinct visits to the already displayed transcript.
             self.supersede_pending_navigation();
-            self.land_visit(key.backend, index);
+            self.land_visit(key.backend, id);
         } else if self.side_threads.contains_key(&key.thread_id)
             || self.active_side_parent_thread_id() == Some(key.thread_id)
             || self.primary_thread_id == Some(key.thread_id)
@@ -101,19 +148,14 @@ impl App {
                 .get(&key.thread_id)
                 .is_some_and(|root| Some(*root) == self.primary_thread_id)
         {
-            self.select_agent_thread_after(
-                tui,
-                server,
-                key.thread_id,
-                SelectionAfter::Visit(index),
-            )
-            .await?;
+            self.select_agent_thread_after(tui, server, key.thread_id, SelectionAfter::Visit(id))
+                .await?;
         } else {
             self.select_agents_overview_thread_after(
                 tui,
                 server,
                 key.thread_id,
-                SelectionAfter::Visit(index),
+                SelectionAfter::Visit(id),
             )
             .await?;
         }
