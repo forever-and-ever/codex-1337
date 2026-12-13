@@ -3,7 +3,7 @@
 //! the roles they stand for, and bold default ink on the client's grounds through the label;
 //! tool output, quarantined at ingestion into indices below 16, resolves through the pack's
 //! terminal ramp. At sixteen colors the terminal's palette is the user's: only tokens are
-//! translated, to their nearest ANSI meaning.
+//! translated, to their nearest ANSI meaning. At unknown depth only modifiers survive.
 
 use std::collections::HashMap;
 
@@ -25,27 +25,15 @@ use crate::terminal_palette::indexed_color;
 use crate::terminal_palette::rgb_color;
 use crate::terminal_palette::xterm_fixed_colors;
 
-/// What the terminal can show.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Depth {
-    TrueColor,
-    /// Packs are shown at the nearest fixed xterm color.
-    Ansi256,
-    /// The terminal's own palette, or none: packs are not shown.
-    Ansi16,
-}
+pub(super) type Depth = StdoutColorLevel;
 
 impl Depth {
     pub(super) fn current() -> Self {
-        match crate::terminal_palette::effective_stdout_color_level() {
-            StdoutColorLevel::TrueColor => Self::TrueColor,
-            StdoutColorLevel::Ansi256 => Self::Ansi256,
-            StdoutColorLevel::Ansi16 | StdoutColorLevel::Unknown => Self::Ansi16,
-        }
+        crate::terminal_palette::effective_stdout_color_level()
     }
 
     pub(super) fn shows_packs(self) -> bool {
-        self != Self::Ansi16
+        matches!(self, Self::TrueColor | Self::Ansi256)
     }
 }
 
@@ -147,6 +135,14 @@ impl Binder {
                 binder.fg[usize::from(token)] = bound;
                 binder.bg[usize::from(token)] = bound;
             }
+            if depth == Depth::Unknown {
+                // Keep the ANSI modifiers (notably reversed selection) but no color.
+                for bound in binder.fg.iter_mut().chain(&mut binder.bg) {
+                    bound.color = Color::Reset;
+                }
+                binder.named_fg.fill(Color::Reset);
+                binder.named_bg.fill(Color::Reset);
+            }
             return binder.styled(pack);
         }
         for (index, &rgb) in pack.terminal.iter().enumerate() {
@@ -199,6 +195,7 @@ impl Binder {
     /// An RGB literal: exact in truecolor, the nearest fixed xterm color at 256.
     fn literal(&mut self, rgb: (u8, u8, u8)) -> Color {
         match self.depth {
+            Depth::Unknown => Color::Reset,
             Depth::TrueColor | Depth::Ansi16 => rgb_color(rgb),
             Depth::Ansi256 => {
                 if self.quantized.len() == QUANTIZED && !self.quantized.contains_key(&rgb) {
@@ -228,6 +225,14 @@ impl Binder {
                 .position(|&name| name == color)
                 .map_or(color, |index| named[index]),
         }
+    }
+
+    pub(super) fn underline(&mut self, color: Color) -> Color {
+        // Reset follows the text, not the pack's default ink.
+        if color == Color::Reset {
+            return Color::Reset;
+        }
+        self.channel(color, &mut Modifier::empty(), /*background*/ false)
     }
 
     /// Binds one cell's colors and modifiers.
@@ -280,9 +285,9 @@ impl Binder {
         Style {
             fg: (style.fg.is_some() || labeled || !undimmed.is_empty()).then_some(fg),
             bg: style.bg.map(|_| bg),
+            underline_color: style.underline_color.map(|color| self.underline(color)),
             add_modifier: modifier,
             sub_modifier: style.sub_modifier | undimmed,
-            ..style
         }
     }
 }

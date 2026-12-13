@@ -245,6 +245,7 @@ pub(crate) fn bind_frame(buffer: &mut Buffer, terminal: &mut impl Write) -> io::
         let binder = warpaint.binder(terminal)?;
         for cell in &mut buffer.content {
             (cell.fg, cell.bg, cell.modifier) = binder.bind(cell.fg, cell.bg, cell.modifier);
+            cell.underline_color = binder.underline(cell.underline_color);
         }
         Ok(())
     })
@@ -278,6 +279,7 @@ mod tests {
     use crate::test_backend::VT100Backend;
     use pretty_assertions::assert_eq;
     use ratatui::layout::Rect;
+    use ratatui::style::Color;
     use ratatui::style::Modifier;
     use ratatui::widgets::Paragraph;
     use ratatui::widgets::Widget;
@@ -339,5 +341,15 @@ mod tests {
         let (restored, keyword, constant) = draw();
         assert_eq!((keyword, constant), (vec![false; 3], vec![true; 4]));
         assert_eq!((&previewed, &restored), (&worn, &worn));
+        // Syntax styles follow the pack even when the terminal has no color channels.
+        if crate::terminal_palette::effective_stdout_color_level()
+            == crate::terminal_palette::StdoutColorLevel::Unknown
+        {
+            assert!(terminal.previous_buffer().content.iter().all(|cell| {
+                cell.fg == Color::Reset
+                    && cell.bg == Color::Reset
+                    && cell.underline_color == Color::Reset
+            }));
+        }
     }
 }

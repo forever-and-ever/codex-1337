@@ -48,10 +48,12 @@ the pack's ink and canvas again over the default colors the handoff gave back. T
   restyles everything on the next frame as it recolors it. A terminal that draws bold as bright
   may brighten a bold class at sixteen colors.
 
-At sixteen colors the terminal's palette is the user's: tokens become the ANSI color or
-modifier upstream would have painted, and nothing else changes. No other code paints an
-indexed color: `best_color` and contrast correction return RGB at 256 and leave quantization
-to the binder. Upstream's light-terminal diff gutter still paints fixed indices, one of them
+At sixteen colors, tokens use the terminal's ANSI palette and modifiers. At unknown depth
+(including `FORCE_COLOR=0`), the binder resets foreground, background and underline colors
+in both frames and scrollback. Modifiers survive, including reverse video for selection.
+
+At 256 colors `best_color` and contrast correction return RGB and leave quantization to
+the binder. Upstream's light-terminal diff gutter still paints fixed indices, one of them
 inside the livery's range; every pack is dark, so it is never drawn.
 
 ## Investiture
@@ -75,15 +77,12 @@ Warpaint follows upstream's theme revision rather than being told, so lazy initi
 previews and cancel-restore cannot leave the two apart. `terminal_palette.rs` reports the
 pack's ink and canvas as the default colors.
 
-Upstream's palette helpers still compute their colors and decide, as upstream does, whether to
-paint at all. Where one settles on a color of its own, an RGB or a fixed index, the role's token
-replaces it (`Figure::repaint`, `Ground::repaint`); where it degrades to the terminal's palette,
-with the default colors unknown or at sixteen colors, its degradation stands. So `style.rs`
-repaints its fills, accent, secondary and selection; `diff_render.rs` its two line backgrounds;
+Upstream's palette helpers decide whether to compute a color. Where they settle on an RGB
+or fixed index, the role's token replaces it (`Figure::repaint`, `Ground::repaint`); where
+they fall back to the terminal's palette, that choice stands. So `style.rs` repaints its fills, accent, secondary and selection; `diff_render.rs` its two line backgrounds;
 the pickers their active tab and the resume picker its rows; the activity chart replaces a
-gradient it would show with the heat ramp; and `readable_color_on` passes tokens and the ink
-through, since packs prove both, except that at an unknown color depth, where upstream paints no
-computed color, it paints no token either. Markdown headings, whose lines carry their speaker's
+gradient it would show with the heat ramp. Explicit tokens and ink pass through
+`readable_color_on` even at sixteen colors, but not at unknown depth. Markdown headings, whose lines carry their speaker's
 ink, name the label themselves. Thread colors come from `warpaint/livery.rs`, mounted as
 `thread_color`.
 

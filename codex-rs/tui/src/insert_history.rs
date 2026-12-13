@@ -744,7 +744,7 @@ mod tests {
         // Build a blockquote-like line: apply line-level green style and prefix "> "
         let mut line: Line<'static> = Line::from(vec!["> ".into(), "Hello world".into()]);
         line = line.style(Color::Green);
-        insert_history_lines(&mut term, vec![line])
+        crate::warpaint::capture::invested(|| insert_history_lines(&mut term, vec![line]))
             .expect("Failed to insert history lines in test");
 
         let mut saw_colored = false;
@@ -783,7 +783,7 @@ mod tests {
         ]);
         line = line.style(Color::Green);
 
-        insert_history_lines(&mut term, vec![line])
+        crate::warpaint::capture::invested(|| insert_history_lines(&mut term, vec![line]))
             .expect("Failed to insert history lines in test");
 
         // Parse and inspect the final screen buffer.
@@ -846,7 +846,7 @@ mod tests {
             Span::raw("Hello world"),
         ]);
 
-        insert_history_lines(&mut term, vec![line])
+        crate::warpaint::capture::invested(|| insert_history_lines(&mut term, vec![line]))
             .expect("Failed to insert history lines in test");
 
         let screen = term.backend().vt100().screen();
@@ -909,7 +909,8 @@ mod tests {
         let viewport = ratatui::layout::Rect::new(0, height - 1, width, 1);
         term.set_viewport_area(viewport);
 
-        insert_history_lines(&mut term, lines).expect("Failed to insert history lines in test");
+        crate::warpaint::capture::invested(|| insert_history_lines(&mut term, lines))
+            .expect("Failed to insert history lines in test");
 
         let screen = term.backend().vt100().screen();
 
@@ -1064,24 +1065,21 @@ mod tests {
             .find(|line| line.line.to_string().starts_with("› "))
             .expect("prompt row");
         let mut backend = VT100Backend::new(width, /*height*/ 1);
-        write_history_line(&mut backend, row, usize::from(width)).unwrap();
+        crate::warpaint::capture::invested(|| {
+            write_history_line(&mut backend, row, usize::from(width)).unwrap();
+        });
 
         let screen = backend.vt100().screen();
         let row = screen.rows(/*start*/ 0, width).next().unwrap();
         let marker = screen.cell(/*row*/ 0, /*col*/ 0).unwrap();
         let first = screen.cell(/*row*/ 0, /*col*/ 2).unwrap();
         let plain = screen.cell(/*row*/ 0, /*col*/ 7).unwrap();
-        let snapshot = format!(
-            "{}\nmarker dim: {}, first word bold: {}, trailing word bold: {}",
-            row.trim_end(),
-            marker.dim(),
-            first.bold(),
-            plain.bold(),
-        );
-        insta::assert_snapshot!(snapshot, @"
-        › Bold plain
-        marker dim: true, first word bold: true, trailing word bold: false
-        ");
+        assert_eq!(row.trim_end(), "› Bold plain");
+        assert!(first.bold());
+        assert!(!plain.bold());
+        // The pack binds dim ink to its own faint ink, not the terminal's dim attribute.
+        let (r, g, b) = crate::warpaint::rgb(crate::warpaint::Figure::InkFaint.color()).unwrap();
+        assert_eq!(marker.fgcolor(), vt100::Color::Rgb(r, g, b));
     }
 
     #[test]
@@ -1238,13 +1236,15 @@ mod tests {
             .collect::<Vec<_>>();
 
         let screen_size = term.last_known_screen_size;
-        insert_history_hyperlink_lines_with_mode_and_wrap_policy(
-            &mut term,
-            &lines,
-            InsertHistoryMode::Standard,
-            HistoryLineWrapPolicy::PreWrap,
-            screen_size,
-        )
+        crate::warpaint::capture::invested(|| {
+            insert_history_hyperlink_lines_with_mode_and_wrap_policy(
+                &mut term,
+                &lines,
+                InsertHistoryMode::Standard,
+                HistoryLineWrapPolicy::PreWrap,
+                screen_size,
+            )
+        })
         .expect("insert wrapped user message");
 
         let screen = term.backend().vt100().screen();
