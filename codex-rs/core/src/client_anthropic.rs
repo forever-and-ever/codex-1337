@@ -257,7 +257,7 @@ impl ModelClientSession {
                         client: Arc::clone(&self.client.state),
                         interceptors,
                         continuation: None,
-                        prompt_cache: dispatch,
+                        cache_report: dispatch.into(),
                     });
                 }
                 Err(

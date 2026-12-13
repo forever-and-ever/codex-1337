@@ -129,7 +129,7 @@ During a merge, look up each conflicted path in the index at the end and resolve
 - Telos: the model can reuse and compose local JavaScript without inventing a persistent harness tool schema.
 - Holds: the library stores at most 64 named function sources of at most 16 KiB each. A cell sees a snapshot plus its own edits. Completion publishes edits, even if JavaScript throws. Termination and an intervening library commit both prevent publication. No closures, global bindings for entries, registrations as tools, or automatic disclosures. A lookup instantiates the source in the current cell's global scope; dependencies resolve through explicit lookup, and tool calls use only current bindings and policy. The library belongs to the live Code Mode session, not model context: compaction or a model/provider change in the same session does not clear it. A fresh session, including a fork or reloading an unloaded thread, does not inherit it. Tool-call inputs and explicitly emitted outputs still follow ordinary history and provider rules.
 - Owners: `codex-rs/code-mode-runtime/src/storage.rs` and `runtime/library.rs`; the completion seam in `session_runtime/mod.rs`; static discovery in `codex-rs/code-mode-protocol/src/description.rs`.
-- Tripwire: `library_rebinds_source_to_each_cells_tools_without_capturing_locals` and `library_completion_rejects_stale_edits_without_publishing_them` in `codex-rs/code-mode-runtime/src/service_tests.rs`.
+- Tripwire: `library_rebinds_source_to_each_cells_tools_without_capturing_locals` and `library_completion_rejects_stale_edits_without_publishing_them` in `codex-rs/code-mode-runtime/src/library_tests.rs`.
 - Pressure: reusing a V8 isolate or compiling in the caller's lexical scope silently turns source storage into closure storage; catalog refresh must not enroll library entries or replace the session.
 - Evidence: session function library implementation.
 
@@ -219,7 +219,8 @@ During a merge, look up each conflicted path in the index at the end and resolve
 
 - Telos: do not pay again for a sender snapshot already in the reviewer's prompt. Never infer a grant from the absence of evidence.
 - Holds: only synchronous elastic reviews can refer back. Match the complete, delivery-bound text and both host warnings at a host-stamped position in the actual normalized history. Never reuse a reference, a matching quotation or a summary. Preserve allocation, omission notices, both warnings and the exact action. Keep the original for mid-review compaction. The stamp never crosses a persistence boundary.
-- Owners: `codex-rs/guardian-context/src/sender_reuse.rs` and `codex-rs/core/src/guardian/input_budget.rs`.
+- Diagnostics: `codex_guardian_cache` compares consecutive completed full Responses requests in the local flight recorder. It reports the common input-item count, divergence category, window, model, tool, output-format, client route and cache-key equality, interval and provider token counts. Per-reviewer keyed hashes stay in memory. A WebSocket delta breaks the comparison. A matching client route (generation and session header) does not identify the provider's backend.
+- Owners: `codex-rs/guardian-context/src/sender_reuse.rs`, `codex-rs/core/src/guardian/input_budget.rs`, `codex-rs/core/src/client_guardian_prefix.rs`.
 - Tripwire: `cross_host_sender_context` checks an unchanged request prefix with a fresh action; `both_reviewers_read_the_saved_sender_snapshot` checks missing proof, loss and restoration.
 - Pressure: reordering or splitting message parts, delivery annotations and reviewer recovery.
 

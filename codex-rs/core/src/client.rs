@@ -43,6 +43,8 @@ mod tool_metadata;
 
 #[path = "client_anthropic_tools.rs"]
 pub(crate) mod anthropic_tools;
+#[path = "client_guardian_prefix.rs"]
+mod guardian_prefix;
 #[path = "client_prompt_cache.rs"]
 pub(crate) mod prompt_cache;
 
@@ -257,6 +259,7 @@ struct ModelClientState {
     cached_websocket_session: StdMutex<WebsocketSession>,
     /// Last full tool list used for sampling, retained across turns and connection resets.
     last_inference_tools: StdMutex<Option<Arc<[ToolSpec]>>>,
+    guardian_prefix: OnceLock<Arc<guardian_prefix::Reviewer>>,
 }
 
 #[derive(Debug)]
@@ -706,6 +709,7 @@ impl ModelClient {
                 agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
                 cached_websocket_session: StdMutex::new(WebsocketSession::default()),
                 last_inference_tools: StdMutex::new(None),
+                guardian_prefix: OnceLock::new(),
             }),
             agent_identity_policy,
             prompt_cache_key_policy: PromptCacheKey::default(),
@@ -2352,6 +2356,9 @@ impl ResponsesHttpExecutor<'_> {
                 .prepare_response_items_for_request(&mut request.input);
             let request_session_telemetry =
                 session_telemetry_for_request(session_telemetry, &request);
+            let mut cache_report =
+                self.client
+                    .cache_report(&responses_headers, responses_metadata, &request.input);
             options.extra_headers.extend(responses_headers);
             if include_installation_id {
                 add_responses_installation_id(
@@ -2422,6 +2429,7 @@ impl ResponsesHttpExecutor<'_> {
             } else {
                 client
                     .stream_request_with_observer(request, options, |wire| {
+                        cache_report.encoded(wire);
                         inference_trace_attempt.record_started(
                             wire.clone(),
                             Arc::clone(prompt),
@@ -2447,7 +2455,7 @@ impl ResponsesHttpExecutor<'_> {
                         client: Arc::clone(&self.client.state),
                         interceptors,
                         continuation: None,
-                        prompt_cache: None,
+                        cache_report,
                     });
                 }
                 Err(ApiError::Transport(unauthorized_transport))
@@ -2814,12 +2822,16 @@ impl ModelClientSession {
                     ),
                 ],
             );
+            let mut cache_report =
+                self.client
+                    .cache_report(&responses_headers, responses_metadata, &request.input);
             let stream_result = websocket_connection
                 .stream_request_with_observer(
                     ws_request,
                     self.websocket_session.connection_reused(),
                     Some(Arc::clone(&self.turn_state)),
                     |wire| {
+                        cache_report.encoded(wire);
                         inference_trace_attempt.record_started(
                             wire.clone(),
                             Arc::clone(prompt),
@@ -2867,7 +2879,7 @@ impl ModelClientSession {
                 client: Arc::clone(&self.client.state),
                 interceptors,
                 continuation: Some(last_response_tx),
-                prompt_cache: None,
+                cache_report,
             };
             self.websocket_session.last_response_rx = Some(last_response_rx);
             return Ok(WebsocketStreamOutcome::Stream(Box::new(stream)));
@@ -3110,7 +3122,7 @@ impl ModelClientSession {
                     {
                         WebsocketStreamOutcome::Stream(opened) => {
                             let mut opened = *opened;
-                            opened.prompt_cache = prompt_cache;
+                            opened.cache_report.warmth = prompt_cache;
                             return Ok(opened);
                         }
                         WebsocketStreamOutcome::FallbackToHttp => {}
@@ -3133,7 +3145,7 @@ impl ModelClientSession {
             }
         };
         let mut stream = stream;
-        stream.prompt_cache = prompt_cache;
+        stream.cache_report.warmth = prompt_cache;
         Ok(stream)
     }
 
@@ -3283,7 +3295,7 @@ pub(crate) struct OpenedModelResponse {
     client: Arc<ModelClientState>,
     interceptors: Vec<Box<dyn codex_extension_api::ModelResponseInterceptor>>,
     continuation: Option<oneshot::Sender<LastResponse>>,
-    prompt_cache: Option<prompt_cache::Dispatch>,
+    cache_report: guardian_prefix::Report,
 }
 
 impl OpenedModelResponse {
@@ -3326,7 +3338,7 @@ impl OpenedModelResponse {
             self.trace,
             &self.client,
             self.continuation,
-            self.prompt_cache,
+            Some(self.cache_report),
             delivery,
         );
         stream.interrupt = interrupt;
@@ -3342,7 +3354,7 @@ fn map_response_events<S>(
     inference_trace_attempt: InferenceTraceAttempt,
     client: &ModelClientState,
     mut last_response_tx: Option<oneshot::Sender<LastResponse>>,
-    mut prompt_cache: Option<prompt_cache::Dispatch>,
+    mut prompt_cache: Option<guardian_prefix::Report>,
     mut delivery: ResponseDelivery,
 ) -> SamplingStream
 where
