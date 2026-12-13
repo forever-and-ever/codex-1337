@@ -33,7 +33,7 @@ impl TranscriptView {
             _guard: guard,
             response: latest.and_then(|index| {
                 let cell = &cells[index];
-                let text = response_copy_source(cell.as_ref())?;
+                let text = copy_actions::response_copy_source(cell.as_ref())?;
                 Some((EntryKey::cell(cell), Arc::from(text)))
             }),
             whole: true,
@@ -50,38 +50,14 @@ impl TranscriptView {
         self.copy_mode.is_some()
     }
 
-    pub(crate) fn copy_target_cell(&self) -> Option<&Arc<dyn HistoryCell>> {
-        self.copy_mode.as_ref()?;
-        let selection = self.selection.as_ref()?;
-        let cells = &selection.snapshot.cells;
-        let key = selection.start.key;
-        if let Some(cell) = cells.get(selection.start.index)
-            && EntryKey::cell(cell) == key
-        {
-            return Some(cell);
-        }
-        cells.iter().find(|cell| EntryKey::cell(cell) == key)
-    }
-
-    pub(crate) fn set_copy_reference_preview(
-        &mut self,
-        preview: Option<Result<String, &'static str>>,
-    ) {
-        if let Some(mode) = &mut self.copy_mode {
-            mode.reference_preview = preview;
-        }
-    }
-
     pub(super) fn handle_copy_mode_key(
         &mut self,
         key: KeyEvent,
         cells: &[Arc<dyn HistoryCell>],
     ) -> Option<ViewAction> {
         self.copy_mode.as_ref()?;
-        if key.kind == crossterm::event::KeyEventKind::Press
-            && crate::key_hint::plain(KeyCode::Char('r')).is_press(key)
-        {
-            return Some(ViewAction::CopyReference);
+        if let Some(action) = self.copy_shortcut(key) {
+            return Some(action);
         }
         let code = match crate::key_hint::normalize_key_parts(key.code, key.modifiers) {
             (KeyCode::Char('k'), KeyModifiers::NONE) => KeyCode::Up,
@@ -95,16 +71,6 @@ impl TranscriptView {
                 self.move_copy_target(cells, code)
             }
             KeyCode::Esc => self.jump_to_latest(),
-            KeyCode::Char('a')
-                if key.kind == crossterm::event::KeyEventKind::Press
-                    && key.modifiers.is_empty() =>
-            {
-                return Some(
-                    self.annotatable_copy_reply()
-                        .and_then(|reply| response_copy_source(reply))
-                        .map_or(ViewAction::Changed, ViewAction::AnnotateReply),
-                );
-            }
             _ if key.code == KeyCode::Enter || crate::text_selection::is_copy_key(key) => {
                 return Some(ViewAction::CopyAndFollow(
                     self.selected_text(cells).unwrap_or_default(),
@@ -264,12 +230,11 @@ impl TranscriptView {
                     }
                 }
             }
+            // Materialize a whole response only when selected, not on each block hop.
             if is_response(&cells[index]) && latest != Some(EntryKey::cell(&cells[index])) {
                 let range = layout.content_start()..layout.text().len();
-                if !range.is_empty()
-                    && let Some(source) = response_copy_source(cells[index].as_ref())
-                {
-                    ranges.insert(0, (range, "Response", Some(source)));
+                if !range.is_empty() {
+                    ranges.insert(0, (range, copy_actions::RESPONSE, None));
                 }
             }
             let boundary =
@@ -291,14 +256,11 @@ impl TranscriptView {
                 if let Some(mode) = &mut self.copy_mode {
                     mode.whole = false;
                     mode.label = label;
-                    mode.source = source.clone().map(|source| {
-                        let format = if *label == "Response" {
-                            CopyFormat::Markdown
-                        } else {
-                            CopyFormat::PlainText
-                        };
-                        (source, format)
-                    });
+                    mode.source = copy_actions::block_payload(
+                        cells[index].as_ref(),
+                        label,
+                        source.as_deref(),
+                    );
                 }
                 self.select_copy_range(cells, index, range);
                 return;
@@ -403,18 +365,6 @@ impl TranscriptView {
         self.select_copy_range(cells, index, layout.content_start()..layout.text().len());
         true
     }
-
-    pub(super) fn annotatable_copy_reply(&self) -> Option<&AgentMarkdownCell> {
-        self.copy_mode.as_ref()?;
-        let selection = self.selection.as_ref()?;
-        if selection.start.key != selection.end.key {
-            return None;
-        }
-        self.copy_target_cell()?
-            .as_any()
-            .downcast_ref::<AgentMarkdownCell>()
-            .filter(|reply| reply.interrupted_item.is_none())
-    }
 }
 
 pub(super) fn take_matching_code(codes: &mut Vec<Arc<str>>, displayed: &str) -> Option<Arc<str>> {
@@ -437,20 +387,6 @@ pub(super) fn normalized(text: &str) -> String {
 
 fn is_response(cell: &Arc<dyn HistoryCell>) -> bool {
     cell.as_any().is::<AgentMarkdownCell>() || cell.as_any().is::<ProposedPlanCell>()
-}
-
-fn response_copy_source(cell: &dyn HistoryCell) -> Option<String> {
-    if !cell.as_any().is::<AgentMarkdownCell>() {
-        return cell.copy_source().map(str::to_owned);
-    }
-    // Raw lines retain visible Markdown without hidden directives.
-    let markdown = cell
-        .raw_lines()
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(crate::markdown_render::followup_labels(&markdown).into_owned())
 }
 
 fn literal_block_ranges(

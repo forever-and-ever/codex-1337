@@ -20,6 +20,7 @@ use crate::tui::Tui;
 
 const NO_SAVED_ITEM: &str = "No saved reference for this item";
 
+#[derive(Clone, Copy)]
 enum ItemSource<'a> {
     User(&'a PromptAnchor),
     Agent(&'a str),
@@ -195,6 +196,7 @@ mod tests {
     use codex_app_server_client::RemoteAppServerEndpoint;
     use codex_app_server_protocol::ItemCompletedNotification;
     use codex_app_server_protocol::StreamItemsDiscardedNotification;
+    use color_eyre::eyre::OptionExt as _;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -221,8 +223,6 @@ mod tests {
                 1_700_000_000_123,
             ),
         ));
-        use color_eyre::eyre::OptionExt as _;
-
         let location = SavedItem::resolve(&history, ItemSource::Agent("agent-reply"))
             .ok_or_eyre("missing saved reply")?;
         let local = location

@@ -11,6 +11,7 @@ mod activity;
 mod bookmark;
 mod brackets;
 mod composer_gap;
+mod copy_actions;
 mod copy_mode;
 pub(crate) mod dialogue;
 mod disclosure;

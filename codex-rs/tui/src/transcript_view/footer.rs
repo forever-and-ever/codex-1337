@@ -21,43 +21,7 @@ impl TranscriptView {
         latest_navigation: &str,
     ) -> Option<TranscriptFooter> {
         if let Some(mode) = &self.copy_mode {
-            let mut lines = vec![Line::from(format!("Copy {}", mode.label.to_lowercase())).bold()];
-            if let Some(preview) = &mode.reference_preview {
-                match preview {
-                    Ok(reference) => lines.extend(
-                        reference
-                            .lines()
-                            .map(|line| Line::from(line.to_owned()).dim()),
-                    ),
-                    Err(message) => lines.push(Line::from(*message).dim()),
-                }
-            }
-            let controls = if self.annotatable_copy_reply().is_some() {
-                [
-                    "↑/↓/j/k select · g/G ends · enter copy · r copy reference · a annotate · esc close",
-                    "↑/↓ select · enter copy · r copy reference · a annotate · esc",
-                    "enter copy · r copy reference · a annotate",
-                    "r copy reference · a annotate",
-                    "a annotate",
-                ]
-            } else {
-                [
-                    "↑/↓/j/k select · g/G ends · enter copy · r copy reference · esc close",
-                    "↑/↓ select · enter copy · r copy reference · esc",
-                    "enter copy · r copy reference",
-                    "r copy reference",
-                    "enter copy",
-                ]
-            };
-            lines.push(first_fitting_line(
-                controls.into_iter().map(navigation_line),
-                width,
-            ));
-            return Some(TranscriptFooter {
-                text: lines.into(),
-                cursor_column: None,
-                is_interactive: true,
-            });
+            return Some(self.copy_footer(width, mode));
         }
         // A mouse-down anchor owns the gesture, but has no text to copy yet. Compare
         // source positions so movement across wrapping or padding is not a selection.
