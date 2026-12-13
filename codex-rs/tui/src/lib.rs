@@ -957,7 +957,7 @@ fn app_server_target_for_launch(
         None if can_reuse_implicit_local_daemon && exec_server_url.is_none() => {
             default_daemon_socket.map_or(AppServerTarget::Embedded, |socket_path| {
                 AppServerTarget::LocalDaemon {
-                    allow_embedded_fallback: true,
+                    allow_embedded_fallback: !shared_daemon::service_owned(),
                     endpoint: RemoteAppServerEndpoint::UnixSocket { socket_path },
                 }
             })
@@ -2211,6 +2211,7 @@ fn should_show_login_screen(login_status: LoginStatus, requires_openai_auth: boo
 mod daemon_recovery;
 mod daemon_startup;
 mod daemon_telemetry;
+mod shared_daemon;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]

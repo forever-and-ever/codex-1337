@@ -382,7 +382,7 @@ pub(super) async fn run_main_inner(
             )?)
         } else {
             startup_draft
-                .run_until(find_default_daemon_socket(&codex_home))
+                .run_until(shared_daemon::discover(&codex_home))
                 .await??
         }
     } else {
@@ -578,9 +578,9 @@ pub(super) async fn run_main_inner(
             ))
             .await??
     };
-    // TELOS(shared-daemon): the staging daemon is systemd-managed; its TUI never starts the shared one.
-    let auto_start_daemon = codex_install_context::Channel::current()
-        == codex_install_context::Channel::Production
+    // TELOS(shared-daemon): only standalone installations own daemon startup.
+    let auto_start_daemon = !shared_daemon::service_owned()
+        && codex_install_context::Channel::current() == codex_install_context::Channel::Production
         && (cli.agents_overview || config.features.enabled(Feature::DaemonAutoStart))
         && implicit_connection
         && !cli.no_daemon
@@ -592,7 +592,7 @@ pub(super) async fn run_main_inner(
     {
         daemon_exclusion = Some(daemon_startup::WSL_DRVFS_EXCLUSION);
     }
-    let mut managed_daemon = cli.managed_daemon;
+    let mut managed_daemon = cli.managed_daemon && !shared_daemon::service_owned();
     if auto_start_daemon && daemon_exclusion.is_none() {
         let output = startup_draft
             .run_until(async {

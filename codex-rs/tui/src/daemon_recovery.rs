@@ -48,7 +48,8 @@ pub(super) async fn check(
     if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
         return Err(io::Error::other(issue));
     }
-    if !managed_daemon && issue.restart_features.is_some() {
+    if !managed_daemon && issue.restart_features.is_some() && !crate::shared_daemon::service_owned()
+    {
         managed_daemon = startup
             .run_until(codex_app_server_daemon::run(
                 codex_app_server_daemon::LifecycleCommand::Version,
