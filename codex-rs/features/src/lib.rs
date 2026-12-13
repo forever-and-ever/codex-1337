@@ -551,6 +551,8 @@ pub enum Feature {
     ToolCallMcpElicitation,
     /// Prompt Codex Apps connector auth failures through MCP URL elicitations.
     AuthElicitation,
+    /// Removed Google Cloud Vertex AI onboarding.
+    GcpSetupWizard,
     /// Removed automatic custom-gateway onboarding.
     GatewaySetupWizard,
     /// Removed compatibility flag retained as a no-op.
@@ -762,7 +764,10 @@ impl Features {
 
     pub fn enable(&mut self, f: Feature) -> &mut Self {
         // These upstream experiments never have runtime authority in this fork.
-        if !matches!(f, Feature::GuardianV3Shadow | Feature::GatewaySetupWizard) {
+        if !matches!(
+            f,
+            Feature::GuardianV3Shadow | Feature::GcpSetupWizard | Feature::GatewaySetupWizard
+        ) {
             self.enabled.insert(f);
         }
         self
@@ -2606,6 +2611,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         key: "auth_elicitation",
         stage: Stage::Stable,
         default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::GcpSetupWizard,
+        key: "gcp_setup_wizard",
+        stage: Stage::Removed,
+        default_enabled: false,
     },
     FeatureSpec {
         id: Feature::GatewaySetupWizard,

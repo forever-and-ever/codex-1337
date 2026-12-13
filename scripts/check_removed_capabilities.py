@@ -13,6 +13,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CUT_PREFIXES = (
+    "codex-rs/model-provider/src/gcp/",
+    "codex-rs/app-server-protocol/src/protocol/v2/gcp.rs",
+    "codex-rs/app-server/src/request_processors/account_processor/gcp_setup",
+    "codex-rs/app-server/tests/suite/v2/gcp_setup",
+    "codex-rs/core/tests/suite/gcp.rs",
+    "codex-rs/tui/src/onboarding/gcp.rs",
+    "codex-rs/tui/src/onboarding/gcp_tests.rs",
     "codex-rs/tui/src/pets/",
     "codex-rs/tui/src/app/pets.rs",
     "codex-rs/tui/src/chatwidget/pets",
@@ -69,6 +76,7 @@ CUT_PREFIXES = (
     "codex-rs/tui/src/public_widgets/",
 )
 CUT_SNAPSHOTS = (
+    "__gcp_tests__",
     "__slash_pets",
     "__ambient_pet",
     "__footer_status_line_enabled_mode_and_ide_context_right",
@@ -96,6 +104,7 @@ IMPORT_REFERENCE = re.compile(
 CUT_REFERENCES = re.compile(
     r"\b(?:ambient_pet|tui_pet|pet_picker|pet_selection)\w*|\btextarea_right_reserve\b"
     r"|\b(?:TuiPetAnchor|PetSelected|PetDisabled|PetPreview\w*|ConfiguredPetLoaded)\b"
+    r"|\b(?:mod gcp|GcpModelProvider|GcpSetupParams|GcpSetupResponse|gcp_setup)\b"
     r"|SlashCommand::(?:Pets|Ide|Import)\b|\b(?:mod pets|pets::)"
     r"|\b(?:IdeContextState|set_ide_context_active|maybe_apply_ide_context)\b"
     r"|(?:mod |crate::)ide_context\b"
@@ -181,6 +190,7 @@ def main() -> int:
     for feature in (
         "ExternalAgentMemoryImport",
         "ExternalMigration",
+        "GcpSetupWizard",
         "LocalThreadStoreCompression",
     ):
         if not re.search(
