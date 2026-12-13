@@ -1,7 +1,6 @@
 //! Windows process identity and file locks. Keep a process handle across shutdown
 //! so PID reuse can never redirect forced termination to a different process.
 //! Managed servers must not elevate ordinary clients sharing the account's socket.
-//! Installer jobs contain extraction processes when an update is cancelled.
 //! Detached launches stop the launcher's original stdio handles from propagating.
 //! Launch probes distinguish job restrictions from other failures without running the binary.
 
@@ -22,7 +21,6 @@ use windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE;
 use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 use windows_sys::Win32::Foundation::FILETIME;
-use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Foundation::SetHandleInformation;
@@ -35,12 +33,17 @@ use windows_sys::Win32::Security::TokenElevation;
 use windows_sys::Win32::Storage::FileSystem::LOCKFILE_EXCLUSIVE_LOCK;
 use windows_sys::Win32::Storage::FileSystem::LOCKFILE_FAIL_IMMEDIATELY;
 use windows_sys::Win32::Storage::FileSystem::LockFileEx;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
+#[cfg(test)]
 use windows_sys::Win32::System::JobObjects::SetInformationJobObject;
 use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
 use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
@@ -281,45 +284,6 @@ pub(crate) fn try_lock_file(file: &tokio::fs::File) -> Result<bool> {
         return Ok(false);
     }
     Err(err).context("failed to lock daemon state")
-}
-
-// Keep installer descendants bounded by the updater's lifetime, while allowing
-// app-server launches and successor updaters to break away from this job.
-pub(crate) fn updater_job() -> Result<OwnedHandle> {
-    process_job(unsafe { GetCurrentProcess() })
-}
-
-/// Called before writing the installer script, while PowerShell is waiting on stdin.
-pub(crate) fn installer_job(child: &tokio::process::Child) -> Result<OwnedHandle> {
-    let process = child
-        .raw_handle()
-        .context("installer process handle is unavailable")?;
-    process_job(process)
-}
-
-fn process_job(process: HANDLE) -> Result<OwnedHandle> {
-    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if job.is_null() {
-        return Err(io::Error::last_os_error()).context("failed to create updater job");
-    }
-    let owned = unsafe { OwnedHandle::from_raw_handle(job) };
-    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    limits.BasicLimitInformation.LimitFlags =
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-    if unsafe {
-        SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32,
-        )
-    } == 0
-        || unsafe { AssignProcessToJobObject(job, process) } == 0
-    {
-        return Err(io::Error::last_os_error())
-            .context("failed to contain updater installer processes");
-    }
-    Ok(owned)
 }
 
 #[cfg(test)]

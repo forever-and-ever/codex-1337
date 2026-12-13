@@ -1,103 +1,80 @@
-#[cfg(unix)]
 use std::time::Duration;
 
+use anyhow::Context;
+use anyhow::Result;
+use futures::SinkExt;
+use futures::StreamExt;
 use pretty_assertions::assert_eq;
-#[cfg(unix)]
 use tempfile::TempDir;
+use tokio::task::JoinHandle;
 
-#[cfg(unix)]
 use crate::Daemon;
 
-#[cfg(unix)]
-fn manual_update_daemon(home: &TempDir) -> (Daemon, String) {
-    let target = if cfg!(target_os = "macos") {
-        format!("{}-apple-darwin", std::env::consts::ARCH)
-    } else {
-        format!("{}-unknown-linux-musl", std::env::consts::ARCH)
-    };
-    let release = format!("1.0.0-{target}");
+fn managed_daemon(home: &TempDir) -> Result<Daemon> {
     let standalone = home.path().join("packages/standalone");
-    let bin = standalone.join("releases").join(&release).join("codex");
-    std::fs::create_dir_all(bin.parent().expect("binary parent")).expect("release directory");
+    let release = standalone.join("releases/1.0.0");
+    std::fs::create_dir_all(&release)?;
     codex_utils_cargo_bin::write_executable(
-        &bin,
-        "#!/bin/sh\nif [ \"$1\" = '--version' ]; then echo codex 1.0.0; else exec sleep 30; fi\n",
-    )
-    .expect("managed binary");
-    std::os::unix::fs::symlink(format!("releases/{release}"), standalone.join("current"))
-        .expect("current release");
-    std::fs::write(standalone.join("auto-update-version"), &release).expect("latest marker");
+        &release.join("codex"),
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo codex 1.0.0; exit; fi
+if [ "$3" = --help ]; then exit; fi
+printf '%s\n' "$@" > "${0%/*}/launch-args"
+exec sleep 30
+"#,
+    )?;
+    std::os::unix::fs::symlink("releases/1.0.0", standalone.join("current"))?;
     let state = home.path().join("app-server-daemon");
-    std::fs::create_dir(&state).unwrap();
-    std::fs::write(state.join("app-server.stderr.log"), b"").unwrap();
-    (
-        Daemon {
-            log_diagnostics: false,
-            socket_path: home.path().join("app-server-control/server.sock"),
-            pid_file: state.join("app-server.pid"),
-            update_pid_file: state.join("app-server-updater.pid"),
-            operation_lock_file: state.join("daemon.lock"),
-            settings_file: state.join("settings.json"),
-            managed_codex_bin: standalone.join("current/codex"),
-        },
-        release,
-    )
+    std::fs::create_dir(&state)?;
+    std::fs::write(state.join("app-server.stderr.log"), b"")?;
+    Ok(Daemon {
+        log_diagnostics: false,
+        socket_path: home.path().join("app-server-control/server.sock"),
+        pid_file: state.join("app-server.pid"),
+        update_pid_file: state.join("app-server-updater.pid"),
+        operation_lock_file: state.join("daemon.lock"),
+        settings_file: state.join("settings.json"),
+        managed_codex_bin: standalone.join("current/codex"),
+    })
 }
 
-#[cfg(unix)]
 async fn test_control_server(
     daemon: &Daemon,
     home: &std::path::Path,
-) -> tokio::task::JoinHandle<()> {
-    use futures::SinkExt;
-    use futures::StreamExt;
-    std::fs::create_dir_all(daemon.socket_path.parent().expect("socket parent"))
-        .expect("socket directory");
-    let mut listener = codex_uds::UnixListener::bind(&daemon.socket_path)
-        .await
-        .expect("control listener");
-    let codex_home = home.to_path_buf();
-    tokio::spawn(async move {
+) -> Result<JoinHandle<Result<()>>> {
+    std::fs::create_dir_all(daemon.socket_path.parent().context("socket parent")?)?;
+    let mut listener = codex_uds::UnixListener::bind(&daemon.socket_path).await?;
+    let response = tokio_tungstenite::tungstenite::Message::Text(
+        serde_json::json!({"id": 1, "result": {
+            "userAgent": "codex_app_server_daemon/1.0.0",
+            "codexHome": home, "platformFamily": "unix", "platformOs": std::env::consts::OS,
+        }})
+        .to_string()
+        .into(),
+    );
+    Ok(tokio::spawn(async move {
         loop {
-            let connection = listener.accept().await.expect("control connection");
-            let mut websocket = tokio_tungstenite::accept_async(connection)
-                .await
-                .expect("websocket handshake");
-            websocket
-                .next()
-                .await
-                .expect("initialize request")
-                .expect("frame");
-            let version = if std::fs::read_to_string(
-                crate::managed_install::package_root(&codex_home).join("auto-update-version"),
-            )
-            .unwrap_or_default()
-            .starts_with("1.1.0")
-            {
-                "1.1.0"
-            } else {
-                "1.0.0"
-            };
-            websocket.send(tokio_tungstenite::tungstenite::Message::Text(
-                serde_json::json!({"id": 1, "result": {
-                    "userAgent": format!("codex_app_server_daemon/{version}"),
-                    "codexHome": codex_home, "platformFamily": "unix", "platformOs": std::env::consts::OS,
-                }}).to_string().into(),
-            )).await.expect("initialize response");
-            websocket
-                .next()
-                .await
-                .expect("initialized notification")
-                .expect("frame");
+            let mut socket = tokio_tungstenite::accept_async(listener.accept().await?).await?;
+            socket.next().await.context("initialize request")??;
+            socket.send(response.clone()).await?;
+            socket.next().await.context("initialized notification")??;
         }
-    })
+    }))
+}
+
+async fn stop_control_server(server: JoinHandle<Result<()>>) -> Result<()> {
+    server.abort();
+    match server.await {
+        Err(error) if error.is_cancelled() => Ok(()),
+        result => result?,
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn readiness_waits_for_a_slow_managed_daemon() {
     let home = TempDir::new().unwrap();
-    let (daemon, _) = manual_update_daemon(&home);
+    let daemon = managed_daemon(&home).unwrap();
     let settings = crate::settings::DaemonSettings::default();
     let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
     backend.start().await.unwrap();
@@ -113,16 +90,13 @@ async fn readiness_waits_for_a_slow_managed_daemon() {
         // Model a cold start that takes longer than the old Linux readiness deadline.
         tokio::time::sleep(Duration::from_secs(15)).await;
         tokio::time::resume();
-        test_control_server(&daemon, home.path())
-            .await
-            .abort_handle()
+        test_control_server(&daemon, home.path()).await
     });
     backend.stop().await.unwrap();
-    listener.abort();
+    stop_control_server(listener.unwrap()).await.unwrap();
     assert_eq!(ready.unwrap().app_server_version, "1.0.0");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn daemon_start_and_restart_preserve_launch_features() {
     for features in [
@@ -133,17 +107,13 @@ async fn daemon_start_and_restart_preserve_launch_features() {
         ]),
     ] {
         let home = TempDir::new().unwrap();
-        let (daemon, _) = manual_update_daemon(&home);
-        let args_path = home.path().join("launch-args");
+        let daemon = managed_daemon(&home).unwrap();
+        let args_path = daemon.managed_codex_bin.with_file_name("launch-args");
         std::fs::write(
-        &daemon.settings_file,
-        r#"{"featureOverrides":{"auth_elicitation":true},"updater":{"autoUpdateEnabled":false}}"#,
-    )
-    .unwrap();
-        codex_utils_cargo_bin::write_executable(&daemon.managed_codex_bin, &format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex 1.0.0; exit; fi\nif [ \"$3\" = --help ]; then exit; fi\nprintf '%s\\n' \"$@\" > '{}'\nexec sleep 30\n",
-        args_path.display(),
-    )).unwrap();
+            &daemon.settings_file,
+            r#"{"featureOverrides":{"auth_elicitation":true}}"#,
+        )
+        .unwrap();
         let control = async {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 10);
             while !args_path.exists() {
@@ -153,9 +123,7 @@ async fn daemon_start_and_restart_preserve_launch_features() {
                 );
                 tokio::time::sleep(Duration::from_millis(/*millis*/ 20)).await;
             }
-            test_control_server(&daemon, home.path())
-                .await
-                .abort_handle()
+            test_control_server(&daemon, home.path()).await
         };
         let (started, server) = tokio::join!(daemon.start(&features), control);
         assert_eq!(started.unwrap().status, crate::LifecycleStatus::Started);
@@ -192,13 +160,12 @@ async fn daemon_start_and_restart_preserve_launch_features() {
         }
         let args = std::fs::read_to_string(args_path);
         daemon.stop().await.unwrap();
-        server.abort();
+        stop_control_server(server.unwrap()).await.unwrap();
         assert_eq!(restarted.unwrap().status, crate::LifecycleStatus::Restarted);
         assert_eq!(args.unwrap(), expected);
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn confirmed_feature_restart_preserves_ownership_and_skips_matching_settings() {
     use crate::LifecycleStatus;
@@ -206,7 +173,7 @@ async fn confirmed_feature_restart_preserves_ownership_and_skips_matching_settin
 
     for managed in [true, false] {
         let home = TempDir::new().unwrap();
-        let (daemon, _) = manual_update_daemon(&home);
+        let daemon = managed_daemon(&home).unwrap();
         std::fs::write(&daemon.settings_file,
             r#"{"featureOverrides":{"auth_elicitation":true,"api_key_model_discovery":true},"updater":{"autoUpdateEnabled":false},"shutdownGraceSeconds":0}"#
         ).unwrap();
@@ -214,7 +181,7 @@ async fn confirmed_feature_restart_preserves_ownership_and_skips_matching_settin
         if managed {
             daemon.start_managed_backend(&original).await.unwrap();
         }
-        let server = test_control_server(&daemon, home.path()).await;
+        let server = test_control_server(&daemon, home.path()).await.unwrap();
         let _lock = daemon.acquire_operation_lock().await.unwrap();
         let requested = BTreeMap::from([
             ("api_key_model_discovery".to_string(), false),
@@ -262,6 +229,6 @@ async fn confirmed_feature_restart_preserves_ownership_and_skips_matching_settin
             );
             assert_eq!(daemon.load_settings().await.unwrap(), original);
         }
-        server.abort();
+        stop_control_server(server).await.unwrap();
     }
 }

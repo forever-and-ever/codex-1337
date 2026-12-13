@@ -23,7 +23,7 @@ async fn remote_control_save_preserves_updater_settings() {
 
     tokio::fs::write(
         &path,
-        r#"{"remoteControlEnabled":true,"shutdownGraceSeconds":25,"updater":{"autoUpdateEnabled":false,"updateIntervalMinutes":17},"featureOverrides":{"api_key_model_discovery":true,"code_mode_host":false},"futureSetting":42}"#,
+        r#"{"remoteControlEnabled":true,"shutdownGraceSeconds":25,"updater":{"autoUpdateEnabled":true,"updateIntervalMinutes":0},"featureOverrides":{"api_key_model_discovery":true,"code_mode_host":false},"futureSetting":42}"#,
     )
     .await
     .expect("write settings");
@@ -31,7 +31,7 @@ async fn remote_control_save_preserves_updater_settings() {
         remote_control_enabled: false,
         ..DaemonSettings::load(&path)
             .await
-            .expect("load updater settings")
+            .expect("load daemon settings")
     };
     updated.save(&path).await.expect("save remote control");
     assert_eq!(
@@ -42,7 +42,7 @@ async fn remote_control_save_preserves_updater_settings() {
         serde_json::json!({
             "remoteControlEnabled": false,
             "shutdownGraceSeconds": 25,
-            "updater": {"autoUpdateEnabled": false, "updateIntervalMinutes": 17},
+            "updater": {"autoUpdateEnabled": true, "updateIntervalMinutes": 0},
             "featureOverrides": {"api_key_model_discovery": true, "code_mode_host": false},
             "futureSetting": 42,
         })
@@ -102,32 +102,6 @@ async fn shutdown_grace_accepts_zero_through_five_minutes() {
             .shutdown_grace_seconds,
         60
     );
-}
-
-#[tokio::test]
-async fn update_interval_accepts_long_values_and_rejects_zero() {
-    let temp = TempDir::new().expect("temp dir");
-    let path = temp.path().join("settings.json");
-    for minutes in [u32::MAX, 0] {
-        tokio::fs::write(
-            &path,
-            serde_json::to_vec(&serde_json::json!({
-                "updater": {"updateIntervalMinutes": minutes},
-            }))
-            .expect("serialize invalid settings"),
-        )
-        .await
-        .expect("write invalid settings");
-        let loaded = DaemonSettings::load(&path).await;
-        if minutes == 0 {
-            assert!(loaded.is_err());
-        } else {
-            assert_eq!(
-                loaded.expect("load long interval").update_interval_minutes,
-                minutes
-            );
-        }
-    }
 }
 
 #[tokio::test]

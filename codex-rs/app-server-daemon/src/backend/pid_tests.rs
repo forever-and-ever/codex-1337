@@ -10,7 +10,6 @@ use tokio::time::sleep;
 use codex_app_server_transport::REMOTE_CONTROL_DISABLED_ENV_VAR;
 
 use super::PidBackend;
-use super::PidCommandKind;
 use super::PidFileState;
 use super::PidLogTail;
 use super::PidRecord;
@@ -419,8 +418,6 @@ async fn legacy_start_time_mismatch_preserves_record_and_process() {
         backend.is_starting_or_running().await.map(|_| ()),
         backend.start().await.map(|_| ()),
         backend.stop().await,
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        backend.promote_legacy_identity().await,
     ] {
         assert!(
             result
@@ -557,11 +554,7 @@ async fn shutdown_grace_handles_process_exit() {
             /*remote_control_enabled*/ false,
         );
         #[cfg(windows)]
-        let backend = PidBackend::new_update_loop(
-            temp.path().join("codex"),
-            pid_file,
-            /*restore_release*/ None,
-        );
+        let backend = PidBackend::legacy_updater(temp.path().join("codex"), pid_file);
         // Cover the backend's full stop budget, plus scheduling headroom on busy runners.
         let stop_timeout =
             super::STOP_FORCE_TIMEOUT + Duration::from_secs(u64::from(grace_seconds) + 5);
@@ -630,11 +623,7 @@ async fn stopping_updater_signals_its_installer_process_group() {
     )
     .await
     .expect("write pid file");
-    let backend = PidBackend::new_update_loop(
-        temp.path().join("codex"),
-        pid_file,
-        /*restore_release*/ None,
-    );
+    let backend = PidBackend::legacy_updater(temp.path().join("codex"), pid_file);
     backend.stop().await.expect("stop updater");
     // The backend normally reaps the shim, so a second wait may return ECHILD.
     let _ = child.wait();
@@ -673,11 +662,8 @@ async fn exited_unreaped_updater_is_reaped() {
         process_identity,
         executable_identity: None,
     };
-    let backend = PidBackend::new_update_loop(
-        temp.path().join("codex"),
-        temp.path().join("updater.pid"),
-        /*restore_release*/ None,
-    );
+    let backend =
+        PidBackend::legacy_updater(temp.path().join("codex"), temp.path().join("updater.pid"));
     child.kill().expect("terminate updater shim");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let result = loop {
@@ -698,24 +684,6 @@ async fn exited_unreaped_updater_is_reaped() {
 }
 
 #[test]
-fn update_loop_uses_hidden_app_server_subcommand() {
-    let backend = PidBackend {
-        feature_overrides: Default::default(),
-        codex_bin: "codex".into(),
-        pid_file: "updater.pid".into(),
-        lock_file: "updater.pid.lock".into(),
-        command_kind: PidCommandKind::UpdateLoop {
-            restore_release: None,
-        },
-    };
-
-    assert_eq!(
-        backend.command_args(),
-        vec!["app-server", "daemon", "pid-update-loop"]
-    );
-}
-
-#[test]
 fn app_server_remote_control_uses_runtime_flag() {
     let backend = PidBackend::new(
         "codex".into(),
@@ -724,7 +692,7 @@ fn app_server_remote_control_uses_runtime_flag() {
     );
 
     assert_eq!(
-        backend.command_args(),
+        backend.command_args().expect("app server arguments"),
         vec![
             "app-server",
             "--remote-control",
@@ -744,7 +712,7 @@ fn app_server_disabled_remote_control_uses_compatible_args_and_runtime_env() {
     );
 
     assert_eq!(
-        backend.command_args(),
+        backend.command_args().expect("app server arguments"),
         vec![
             "app-server",
             "--listen",
@@ -830,7 +798,7 @@ async fn stale_creation_time_never_stops_reused_pid() {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn managed_children_launch_in_workdir_without_changing_private_state_directory() {
+async fn managed_daemon_launches_in_workdir_without_changing_private_state_directory() {
     if is_elevated_test_process().expect("query administrator membership") {
         return;
     }
@@ -842,241 +810,32 @@ async fn managed_children_launch_in_workdir_without_changing_private_state_direc
         "@echo off\r\n\
          if \"%3\"==\"--help\" exit /b 1\r\n\
          echo ready > launched.cwd\r\n\
-         if defined CODEX_DAEMON_SHUTDOWN_FILE (for %%F in (\"%CODEX_DAEMON_SHUTDOWN_FILE%\") do type nul > \"%%~dpnF.ready\")\r\n\
          for /l %%i in (1,1,10000000) do @rem\r\n",
     )
     .await
     .expect("write daemon fixture");
-    let backends = [
-        PidBackend::new(
-            codex_bin.clone(),
-            state_dir.join("app-server.pid"),
-            /*remote_control_enabled*/ false,
-        ),
-        PidBackend::new_update_loop(
-            codex_bin,
-            state_dir.join("updater.pid"),
-            /*restore_release*/ None,
-        ),
-    ];
-    for backend in backends {
-        backend.start().await.expect("launch managed child");
-        let marker = state_dir.join("workdir/launched.cwd");
-        let launched_in_workdir = tokio::time::timeout(Duration::from_secs(5), async {
-            while !marker.exists() {
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-        backend
-            .stop_with_grace(/*grace_seconds*/ 0)
-            .await
-            .expect("stop managed child");
-        launched_in_workdir.expect("child did not write its relative marker in workdir");
-        codex_uds::prepare_private_socket_directory(&state_dir)
-            .await
-            .expect("state directory remains private");
-        assert!(!backend.pid_file.exists());
-        tokio::fs::remove_file(marker)
-            .await
-            .expect("remove marker before next child launch");
-    }
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn failed_updater_handoff_preserves_predecessor_record() {
-    let elevated = is_elevated_test_process().expect("query administrator membership");
-    let temp = TempDir::new().expect("temp");
-    let state_dir = temp.path().join("state");
+    let backend = PidBackend::new(
+        codex_bin,
+        state_dir.join("app-server.pid"),
+        /*remote_control_enabled*/ false,
+    );
+    backend.start().await.expect("launch managed child");
+    let marker = state_dir.join("workdir/launched.cwd");
+    let launched_in_workdir = tokio::time::timeout(Duration::from_secs(5), async {
+        while !marker.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    backend
+        .stop_with_grace(/*grace_seconds*/ 0)
+        .await
+        .expect("stop managed child");
+    launched_in_workdir.expect("child did not write its relative marker in workdir");
     codex_uds::prepare_private_socket_directory(&state_dir)
         .await
-        .expect("private state directory");
-    let backend = PidBackend::new_update_loop(
-        temp.path().join("missing-codex.exe"),
-        state_dir.join("updater.pid"),
-        /*restore_release*/ None,
-    );
-    let record = PidRecord {
-        pid: std::process::id(),
-        process_start_time: super::read_process_start_time(std::process::id())
-            .await
-            .unwrap(),
-        process_identity: None,
-        executable_identity: None,
-    };
-    for record in [
-        record.clone(),
-        PidRecord {
-            process_start_time: "stale".into(),
-            ..record
-        },
-    ] {
-        tokio::fs::write(&backend.pid_file, serde_json::to_vec(&record).unwrap())
-            .await
-            .unwrap();
-        let error = backend.replace_current_updater().await.unwrap_err();
-        if elevated {
-            assert!(error.to_string().contains("non-elevated terminal"));
-        } else {
-            // Windows may reject breakaway before reporting the missing executable.
-            // Both must reach process I/O rather than rejecting stale ownership.
-            assert!(error.root_cause().is::<std::io::Error>(), "{error:#}");
-        }
-        assert_eq!(
-            backend.read_pid_file_state().await.unwrap(),
-            PidFileState::Running(record)
-        );
-    }
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn updater_readiness_and_post_publication_failure_preserve_ownership() {
-    use futures::FutureExt;
-    use tokio::io::AsyncWriteExt;
-    use windows_sys::Win32::Security::ImpersonateAnonymousToken;
-    use windows_sys::Win32::Security::RevertToSelf;
-    use windows_sys::Win32::System::Threading::GetCurrentThread;
-
-    let temp = TempDir::new().expect("temp");
-    let backend = PidBackend::new_update_loop(
-        temp.path().join("codex.exe"),
-        temp.path().join("updater.pid"),
-        /*restore_release*/ None,
-    );
-    let _lock = backend
-        .acquire_reservation_lock()
-        .await
-        .expect("reservation lock");
-    let mut predecessor_stderr = backend.open_stderr_log().await.expect("predecessor log");
-    predecessor_stderr
-        .write_all(&vec![b'x'; 512 * 1024])
-        .await
-        .unwrap();
-    predecessor_stderr.flush().await.unwrap();
-    let successor_stderr = backend.open_stderr_log().await.expect("successor log");
-    let ready = backend.pid_file.with_extension("ready");
-    let mut child = tokio::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "[Console]::Error.WriteLine('successor startup'); [IO.File]::WriteAllText($env:CODEX_TEST_UPDATER_READY, ''); Start-Sleep 60",
-        ])
-        .env("CODEX_TEST_UPDATER_READY", &ready)
-        .stderr(Stdio::from(successor_stderr.into_std().await))
-        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
-        .kill_on_drop(true)
-        .spawn()
-        .expect("successor fixture");
-    let pid = child.id().expect("pid");
-    let successor = PidRecord {
-        pid,
-        process_start_time: super::read_process_start_time(pid)
-            .await
-            .expect("creation time"),
-        process_identity: None,
-        executable_identity: None,
-    };
-    let predecessor = PidRecord {
-        pid: std::process::id(),
-        process_start_time: super::read_process_start_time(std::process::id())
-            .await
-            .expect("creation time"),
-        process_identity: None,
-        executable_identity: None,
-    };
-    tokio::fs::write(&backend.pid_file, serde_json::to_vec(&successor).unwrap())
-        .await
-        .unwrap();
-    backend
-        .finish_updater_start(&successor, Some(&predecessor))
-        .await
-        .expect("ready successor");
-    predecessor_stderr
-        .write_all(b"predecessor handoff complete\n")
-        .await
-        .unwrap();
-    predecessor_stderr.flush().await.unwrap();
-    let log_path = stderr_log_file_for_pid_file(&backend.pid_file);
-    let log = tokio::fs::read(&log_path).await.unwrap();
-    assert!(log.len() < 256 * 1024);
-    let log = String::from_utf8(log).expect("no stale-offset gap");
-    assert!(log.contains("successor startup"));
-    assert!(log.contains("predecessor handoff complete"));
-    assert!(!ready.exists());
-    assert_eq!(
-        backend.read_pid_file_state().await.unwrap(),
-        PidFileState::Running(successor.clone())
-    );
-
-    // If cleanup cannot even query the successor, leave its ownership intact.
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                assert_ne!(unsafe { ImpersonateAnonymousToken(GetCurrentThread()) }, 0);
-                let result = backend
-                    .finish_updater_start(&successor, Some(&predecessor))
-                    .now_or_never();
-                let reverted = unsafe { RevertToSelf() };
-                assert_ne!(reverted, 0);
-                let error = result
-                    .expect("denied cleanup must not suspend")
-                    .unwrap_err();
-                assert_eq!(
-                    error
-                        .downcast_ref::<std::io::Error>()
-                        .unwrap()
-                        .raw_os_error(),
-                    Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32)
-                );
-            })
-            .join()
-            .expect("anonymous cleanup check");
-    });
-    assert_eq!(
-        backend.read_pid_file_state().await.unwrap(),
-        PidFileState::Running(successor.clone())
-    );
-
-    let reused_pid = PidRecord {
-        process_start_time: "stale".into(),
-        ..successor.clone()
-    };
-    assert!(
-        backend
-            .finish_updater_start(&reused_pid, Some(&predecessor))
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        backend.read_pid_file_state().await.unwrap(),
-        PidFileState::Running(predecessor.clone())
-    );
-    assert!(
-        child.try_wait().unwrap().is_none(),
-        "PID reuse must not terminate another process"
-    );
-    tokio::fs::write(&backend.pid_file, serde_json::to_vec(&successor).unwrap())
-        .await
-        .unwrap();
-    // An invalid readiness path triggers cleanup while the successor is alive.
-    tokio::fs::create_dir(&ready).await.unwrap();
-    assert!(
-        backend
-            .finish_updater_start(&successor, Some(&predecessor))
-            .await
-            .is_err()
-    );
-    assert!(
-        child.try_wait().unwrap().is_some(),
-        "successor must exit before rollback"
-    );
-    assert_eq!(
-        backend.read_pid_file_state().await.unwrap(),
-        PidFileState::Running(predecessor)
-    );
+        .expect("state directory remains private");
+    assert!(!backend.pid_file.exists());
 }
 
 #[cfg(windows)]
@@ -1155,11 +914,8 @@ async fn stderr_handoff_appends_after_truncation_without_gaps() -> anyhow::Resul
     use tokio::io::AsyncWriteExt;
 
     let home = TempDir::new()?;
-    let backend = PidBackend::new_update_loop(
-        home.path().join("codex"),
-        home.path().join("updater.pid"),
-        /*restore_release*/ None,
-    );
+    let backend =
+        PidBackend::legacy_updater(home.path().join("codex"), home.path().join("updater.pid"));
     let mut predecessor = backend.open_stderr_log().await?;
     predecessor.write_all(&vec![b'x'; 512 * 1024]).await?;
     predecessor.flush().await?;

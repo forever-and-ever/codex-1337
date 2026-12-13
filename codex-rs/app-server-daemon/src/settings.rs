@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -11,16 +10,14 @@ use serde_json::Map;
 use serde_json::Value;
 use tokio::fs;
 
-pub(crate) const DEFAULT_UPDATE_INTERVAL_MINUTES: u32 = 60;
 pub(crate) const DEFAULT_SHUTDOWN_GRACE_SECONDS: u32 = 60;
 pub(crate) const MAX_SHUTDOWN_GRACE_SECONDS: u32 = 5 * 60;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct DaemonSettings {
     pub(crate) remote_control_enabled: bool,
     pub(crate) feature_overrides: BTreeMap<String, bool>,
-    pub(crate) auto_update_enabled: bool,
-    pub(crate) update_interval_minutes: u32,
     pub(crate) shutdown_grace_seconds: u32,
 }
 
@@ -29,8 +26,6 @@ impl Default for DaemonSettings {
         Self {
             remote_control_enabled: false,
             feature_overrides: BTreeMap::new(),
-            auto_update_enabled: default_auto_update_enabled(),
-            update_interval_minutes: DEFAULT_UPDATE_INTERVAL_MINUTES,
             shutdown_grace_seconds: DEFAULT_SHUTDOWN_GRACE_SECONDS,
         }
     }
@@ -42,62 +37,6 @@ struct StopSettings {
     shutdown_grace_seconds: Option<u32>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredSettings {
-    #[serde(default)]
-    remote_control_enabled: bool,
-    #[serde(default)]
-    feature_overrides: BTreeMap<String, bool>,
-    #[serde(default = "default_shutdown_grace_seconds")]
-    shutdown_grace_seconds: u32,
-    #[serde(default)]
-    updater: UpdaterSettings,
-}
-
-impl Default for StoredSettings {
-    fn default() -> Self {
-        Self {
-            remote_control_enabled: false,
-            feature_overrides: BTreeMap::new(),
-            shutdown_grace_seconds: DEFAULT_SHUTDOWN_GRACE_SECONDS,
-            updater: UpdaterSettings::default(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct UpdaterSettings {
-    #[serde(default = "default_auto_update_enabled")]
-    pub(crate) auto_update_enabled: bool,
-    #[serde(default = "default_update_interval_minutes")]
-    pub(crate) update_interval_minutes: u32,
-}
-
-impl Default for UpdaterSettings {
-    fn default() -> Self {
-        Self {
-            auto_update_enabled: default_auto_update_enabled(),
-            update_interval_minutes: default_update_interval_minutes(),
-        }
-    }
-}
-
-fn default_auto_update_enabled() -> bool {
-    // Public releases would replace our fork and interrupt active shared-server turns.
-    // An inherited true setting from an upstream installation must not re-enable them.
-    false
-}
-
-fn default_update_interval_minutes() -> u32 {
-    DEFAULT_UPDATE_INTERVAL_MINUTES
-}
-
-fn default_shutdown_grace_seconds() -> u32 {
-    DEFAULT_SHUTDOWN_GRACE_SECONDS
-}
-
 fn validate_shutdown_grace(seconds: u32) -> Result<()> {
     ensure!(
         seconds <= MAX_SHUTDOWN_GRACE_SECONDS,
@@ -106,41 +45,11 @@ fn validate_shutdown_grace(seconds: u32) -> Result<()> {
     Ok(())
 }
 
-impl UpdaterSettings {
-    pub(crate) async fn load(settings_file: &Path) -> Result<Self> {
-        let settings: StoredSettings = read_settings(settings_file).await?;
-        validate_shutdown_grace(settings.shutdown_grace_seconds)?;
-        let mut settings = settings.updater;
-        settings.auto_update_enabled = false;
-        settings.validate()?;
-        Ok(settings)
-    }
-
-    pub(crate) fn validate(&self) -> Result<()> {
-        ensure!(
-            self.update_interval_minutes > 0,
-            "update interval must be positive"
-        );
-        Ok(())
-    }
-
-    pub(crate) fn update_interval(&self, minute: Duration) -> Duration {
-        minute * self.update_interval_minutes
-    }
-}
-
 impl DaemonSettings {
     pub(crate) async fn load(path: &Path) -> Result<Self> {
-        let settings: StoredSettings = read_settings(path).await?;
-        settings.updater.validate()?;
+        let settings: Self = read_settings(path).await?;
         validate_shutdown_grace(settings.shutdown_grace_seconds)?;
-        Ok(Self {
-            remote_control_enabled: settings.remote_control_enabled,
-            feature_overrides: settings.feature_overrides,
-            auto_update_enabled: false,
-            update_interval_minutes: settings.updater.update_interval_minutes,
-            shutdown_grace_seconds: settings.shutdown_grace_seconds,
-        })
+        Ok(settings)
     }
 
     pub(crate) async fn load_for_stop(path: &Path) -> Self {
@@ -199,8 +108,7 @@ impl DaemonSettings {
 pub(crate) async fn telemetry_tags(path: &Path) -> Result<[(&'static str, &'static str); 4]> {
     let raw: Map<String, Value> = read_settings(path).await?;
     // Validate the same snapshot used for presence checks, using the existing settings parser.
-    let settings: StoredSettings = serde_json::from_value(Value::Object(raw.clone()))?;
-    settings.updater.validate()?;
+    let settings: DaemonSettings = serde_json::from_value(Value::Object(raw.clone()))?;
     validate_shutdown_grace(settings.shutdown_grace_seconds)?;
     let updater = raw.get("updater");
     let presence = |configured| if configured { "configured" } else { "default" };

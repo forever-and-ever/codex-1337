@@ -4,18 +4,37 @@
 
 mod support;
 
+use std::process::Command;
+use std::time::Duration;
+use std::time::Instant;
+
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use support::TestDaemon;
-use support::wait_for_exit;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InitialDaemon {
     Missing,
     Legacy,
+}
+
+fn wait_for_exit(pid: u32) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let output = Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .context("failed to invoke ps")?;
+        let state = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() || state.trim().starts_with('Z') {
+            return Ok(());
+        }
+        ensure!(Instant::now() < deadline, "pid {pid} did not exit: {state}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {

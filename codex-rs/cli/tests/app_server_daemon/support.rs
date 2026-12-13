@@ -4,8 +4,6 @@
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::Command;
-use std::time::Duration;
-use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -121,20 +119,4 @@ pub(super) fn signal(pid: u32, signal: libc::c_int) -> Result<()> {
         std::io::Error::last_os_error()
     );
     Ok(())
-}
-
-pub(super) fn wait_for_exit(pid: u32) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let output = Command::new("/bin/ps")
-            .args(["-p", &pid.to_string(), "-o", "stat="])
-            .output()
-            .context("failed to invoke ps")?;
-        let state = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success() || state.trim().starts_with('Z') {
-            return Ok(());
-        }
-        ensure!(Instant::now() < deadline, "pid {pid} did not exit: {state}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }

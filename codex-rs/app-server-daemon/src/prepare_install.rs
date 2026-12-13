@@ -406,41 +406,20 @@ async fn prepare_from_package(
     }
     if mode == InstallMode::Replace && installed {
         crate::update_policy::ensure_allowed(daemon).await?;
-        let stopped = async {
-            crate::backend::pid_update_loop_backend(daemon.backend_paths(settings))
-                .stop()
-                .await?;
-            anyhow::ensure!(
-                managed_install::package_root(home) == previous_root && selection_unchanged(),
-                "daemon selection changed while preparing its package; retry the command"
-            );
-            if let Some(backend) = &backend {
-                if let Err(error) = crate::thread_recovery::discard_pending(daemon) {
-                    eprintln!(
-                        "warning: failed to clear stale daemon recovery before replacement: {error}"
-                    );
-                }
-                backend
-                    .stop_with_grace(settings.shutdown_grace_seconds)
-                    .await?;
-            }
-            Ok::<(), anyhow::Error>(())
-        }
-        .await;
-        if let Err(error) = stopped {
-            if let Err(restore_error) = async {
-                daemon
-                    .current_installation()?
-                    .ensure_managed_updater(settings)
-                    .await
-            }
-            .await
-            {
+        daemon.stop_legacy_updater(settings).await?;
+        anyhow::ensure!(
+            managed_install::package_root(home) == previous_root && selection_unchanged(),
+            "daemon selection changed while preparing its package; retry the command"
+        );
+        if let Some(backend) = &backend {
+            if let Err(error) = crate::thread_recovery::discard_pending(daemon) {
                 eprintln!(
-                    "warning: failed to restore the daemon updater after replacement failed: {restore_error:#}"
+                    "warning: failed to clear stale daemon recovery before replacement: {error}"
                 );
             }
-            return Err(error);
+            backend
+                .stop_with_grace(settings.shutdown_grace_seconds)
+                .await?;
         }
     }
     let marker = root.join("auto-update-version");

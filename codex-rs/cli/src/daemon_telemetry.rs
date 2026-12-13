@@ -1,5 +1,4 @@
 //! Foreground daemon observations use the CLI's existing consent and identity handling.
-//! Detached updater entry points never call this module.
 
 use codex_utils_cli::CliConfigOverrides;
 use std::time::Duration;
@@ -23,13 +22,8 @@ pub(crate) async fn record_command(
     else {
         return;
     };
-    use codex_app_server_daemon::UpdateStatus;
     let outcome = match result {
-        Ok(Some(output)) => match output.status {
-            UpdateStatus::Updated => "updated",
-            UpdateStatus::NoUpdate => "no_update",
-            UpdateStatus::Unsupported => "unsupported",
-        },
+        Ok(Some(_)) => "updated",
         Ok(None) => "cancelled",
         Err(_) => "unconfirmed",
     };

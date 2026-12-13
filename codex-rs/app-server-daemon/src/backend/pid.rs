@@ -91,22 +91,13 @@ enum PidFileState {
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 enum PidCommandKind {
     AppServer { remote_control_enabled: bool },
-    UpdateLoop { restore_release: Option<String> },
+    LegacyUpdater,
 }
 
 impl PidBackend {
     pub(crate) async fn running_executable_identity(&self) -> Result<Option<ExecutableIdentity>> {
         match self.read_pid_file_state().await? {
             PidFileState::Running(record) if self.record_is_active(&record).await? => {
-                // Updaters can exec a different release without changing PID. Only the
-                // updater itself can reliably identify its executable after a handoff.
-                if matches!(self.command_kind, PidCommandKind::UpdateLoop { .. })
-                    && record.pid == std::process::id()
-                {
-                    return crate::managed_install::executable_identity(&std::env::current_exe()?)
-                        .await
-                        .map(Some);
-                }
                 Ok(record.executable_identity)
             }
             _ => Ok(None),
@@ -126,18 +117,14 @@ impl PidBackend {
         }
     }
 
-    pub(crate) fn new_update_loop(
-        codex_bin: PathBuf,
-        pid_file: PathBuf,
-        restore_release: Option<String>,
-    ) -> Self {
+    pub(crate) fn legacy_updater(codex_bin: PathBuf, pid_file: PathBuf) -> Self {
         let lock_file = pid_file.with_extension("pid.lock");
         Self {
             feature_overrides: BTreeMap::new(),
             codex_bin,
             pid_file,
             lock_file,
-            command_kind: PidCommandKind::UpdateLoop { restore_release },
+            command_kind: PidCommandKind::LegacyUpdater,
         }
     }
 
@@ -157,11 +144,6 @@ impl PidBackend {
                 }
             }
         }
-    }
-
-    #[cfg(any(unix, windows))]
-    pub(crate) async fn start(&self) -> Result<Option<u32>> {
-        self.start_inner(/*replacement*/ None).await
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -215,7 +197,7 @@ impl PidBackend {
                             tracing::warn!(%pid, %err, "managed app-server shutdown request failed; waiting for force deadline");
                         }
                     }
-                    PidCommandKind::UpdateLoop { .. } => {
+                    PidCommandKind::LegacyUpdater => {
                         fs::write(self.pid_file.with_extension("shutdown"), pid.to_string())
                             .await
                             .context("failed to request updater shutdown")?;
@@ -377,8 +359,7 @@ impl PidBackend {
                 .write(true)
                 .open(&stderr_log_file)
                 .await?;
-            // The updater predecessor can still write after a Windows handoff
-            // truncates this file. Append handles prevent stale offsets and gaps.
+            // Keep writes at the end even if another handle truncates the log.
             fs::OpenOptions::new()
                 .append(true)
                 .open(&stderr_log_file)
@@ -394,39 +375,27 @@ impl PidBackend {
     }
 
     #[cfg(any(unix, windows))]
-    fn command_args(&self) -> Vec<Cow<'_, str>> {
-        let mut args = match &self.command_kind {
-            PidCommandKind::AppServer {
-                remote_control_enabled: true,
-            } => vec![
-                "app-server".into(),
-                "--remote-control".into(),
-                "--listen".into(),
-                "unix://".into(),
-            ],
-            PidCommandKind::AppServer {
-                remote_control_enabled: false,
-            } => vec!["app-server".into(), "--listen".into(), "unix://".into()],
-            PidCommandKind::UpdateLoop { restore_release } => {
-                let mut args = vec![
-                    "app-server".into(),
-                    "daemon".into(),
-                    "pid-update-loop".into(),
-                ];
-                if let Some(release) = restore_release {
-                    args.extend(["--restore-release".into(), release.as_str().into()]);
-                }
-                args
-            }
+    fn command_args(&self) -> Result<Vec<Cow<'_, str>>> {
+        let PidCommandKind::AppServer {
+            remote_control_enabled,
+        } = self.command_kind
+        else {
+            bail!("legacy updaters can only be stopped");
         };
-        if matches!(self.command_kind, PidCommandKind::AppServer { .. }) {
-            // Match first-party clients' default while preserving explicit analytics opt-outs.
-            args.push("--analytics-default-enabled".into());
-            for (name, enabled) in &self.feature_overrides {
-                args.extend(["-c".into(), format!("features.{name}={enabled}").into()]);
-            }
+        let mut args = vec!["app-server".into()];
+        if remote_control_enabled {
+            args.push("--remote-control".into());
         }
-        args
+        // Match first-party clients' default while preserving explicit analytics opt-outs.
+        args.extend([
+            "--listen".into(),
+            "unix://".into(),
+            "--analytics-default-enabled".into(),
+        ]);
+        for (name, enabled) in &self.feature_overrides {
+            args.extend(["-c".into(), format!("features.{name}={enabled}").into()]);
+        }
+        Ok(args)
     }
 
     #[cfg(any(unix, windows))]
@@ -438,7 +407,7 @@ impl PidBackend {
             PidCommandKind::AppServer {
                 remote_control_enabled: true,
             }
-            | PidCommandKind::UpdateLoop { .. } => None,
+            | PidCommandKind::LegacyUpdater => None,
         }
     }
 
@@ -446,9 +415,9 @@ impl PidBackend {
         match self.command_kind {
             PidCommandKind::AppServer { .. } => terminate_process(pid),
             #[cfg(unix)]
-            PidCommandKind::UpdateLoop { .. } => terminate_process_group(pid),
+            PidCommandKind::LegacyUpdater => terminate_process_group(pid),
             #[cfg(not(unix))]
-            PidCommandKind::UpdateLoop { .. } => terminate_process(pid),
+            PidCommandKind::LegacyUpdater => terminate_process(pid),
         }
     }
 
@@ -456,7 +425,7 @@ impl PidBackend {
     fn force_terminate_process(&self, pid: u32) -> Result<()> {
         match self.command_kind {
             PidCommandKind::AppServer { .. } => force_terminate_process(pid),
-            PidCommandKind::UpdateLoop { .. } => force_terminate_process_group(pid),
+            PidCommandKind::LegacyUpdater => force_terminate_process_group(pid),
         }
     }
 
@@ -874,10 +843,6 @@ fn force_terminate_process(pid: u32) -> Result<()> {
 
 #[cfg(windows)]
 use force_terminate_process as terminate_process;
-
-#[cfg(windows)]
-#[path = "pid_windows.rs"]
-mod windows;
 
 #[cfg(any(unix, windows))]
 #[path = "pid_start.rs"]

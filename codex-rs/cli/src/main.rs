@@ -638,7 +638,7 @@ enum AppServerDaemonSubcommand {
     /// Reload authentication without restarting loaded threads.
     ReloadAuth,
 
-    /// Update the standalone installation and restart the managed daemon (may interrupt work).
+    /// Install a complete local package with --from-cli (may restart the daemon).
     Update {
         #[arg(long)]
         from_cli: bool,
@@ -659,13 +659,13 @@ enum AppServerDaemonSubcommand {
     /// Print local CLI and running app-server versions as JSON.
     Version,
 
-    /// [internal] Run the detached pid-backed standalone updater loop.
+    /// [internal] Answer the package ownership probe from older installers.
     #[clap(hide = true)]
     PidUpdateLoop {
         /// Check support for daemon-owned packages without starting the updater.
         #[arg(long, hide = true)]
         check_package_ownership: bool,
-        /// Authorize one production restoration of this selected release.
+        /// Reject a legacy restore request even if it includes the probe flag.
         #[arg(long, hide = true)]
         restore_release: Option<String>,
     },
@@ -1368,39 +1368,15 @@ async fn dispatch_cli(
                     }
                     AppServerDaemonSubcommand::PidUpdateLoop {
                         check_package_ownership: true,
-                        ..
+                        restore_release: None,
                     } => return Ok(None),
                     AppServerDaemonSubcommand::Update {
                         from_cli: false, ..
-                    } => {
+                    }
+                    | AppServerDaemonSubcommand::PidUpdateLoop { .. } => {
                         anyhow::bail!(
                             "public daemon updates would replace Codex 1337; install the fork build and use --from-cli from a complete local package at an all-stop"
                         );
-                    }
-                    AppServerDaemonSubcommand::PidUpdateLoop {
-                        check_package_ownership: false,
-                        ..
-                    } => {
-                        let cli_overrides = root_config_overrides
-                            .parse_overrides()
-                            .map_err(anyhow::Error::msg)?;
-                        let config = ConfigBuilder::default()
-                            .cli_overrides(cli_overrides)
-                            .build()
-                            .await
-                            .map_err(anyhow::Error::from);
-                        let http_client_factory = updater_http_client_factory(config)?;
-                        let AppServerDaemonSubcommand::PidUpdateLoop {
-                            restore_release, ..
-                        } = daemon_cli.subcommand
-                        else {
-                            unreachable!()
-                        };
-                        codex_app_server_daemon::run_pid_update_loop(
-                            http_client_factory,
-                            restore_release,
-                        )
-                        .await?;
                     }
                 },
                 Some(AppServerSubcommand::Proxy(proxy_cli)) => {
@@ -2262,14 +2238,6 @@ async fn print_app_server_daemon_output(command: AppServerLifecycleCommand) -> a
     Ok(())
 }
 
-fn updater_http_client_factory(
-    config: anyhow::Result<codex_core::config::Config>,
-) -> anyhow::Result<codex_http_client::HttpClientFactory> {
-    let mut config = config?;
-    codex_app_server_embedding::EmbeddedNetworkPolicy::default().activate(&mut config);
-    Ok(config.http_client_factory())
-}
-
 async fn print_app_server_remote_control_output(
     mode: AppServerRemoteControlMode,
 ) -> anyhow::Result<()> {
@@ -2649,79 +2617,6 @@ mod tests {
             format!(
                 "Could not find an absolute update command `{command}` on PATH. Please update manually: https://developers.openai.com/codex/cli/"
             )
-        );
-    }
-
-    #[tokio::test]
-    async fn updater_http_client_factory_honors_respect_system_proxy() {
-        let codex_home = tempfile::tempdir().expect("temporary Codex home");
-        let config = ConfigBuilder::default()
-            .codex_home(codex_home.path().to_path_buf())
-            .cli_overrides(vec![(
-                "features.respect_system_proxy".to_string(),
-                toml::Value::Boolean(true),
-            )])
-            .build()
-            .await
-            .expect("config should load");
-
-        assert_eq!(
-            updater_http_client_factory(Ok(config))
-                .expect("updater configuration")
-                .outbound_proxy_policy(),
-            codex_http_client::OutboundProxyPolicy::RespectSystemProxy
-        );
-    }
-
-    #[test]
-    fn updater_http_client_factory_propagates_config_errors() {
-        assert_eq!(
-            updater_http_client_factory(Err(anyhow::anyhow!("invalid config")))
-                .expect_err("invalid configuration must prevent updates")
-                .to_string(),
-            "invalid config"
-        );
-    }
-
-    #[tokio::test]
-    async fn updater_http_client_factory_enforces_application_requirements() {
-        let home = tempfile::tempdir().expect("temporary Codex home");
-        let requirements = home.path().join("requirements.toml");
-        std::fs::write(
-            &requirements,
-            r#"
-[application.network]
-enabled = true
-[application.network.domains]
-"mirror.example.test" = "allow"
-"chatgpt.com" = "deny"
-"releases.openai.com" = "deny"
-"#,
-        )
-        .expect("write managed requirements");
-        let mut overrides = LoaderOverrides::without_managed_config_for_tests();
-        overrides.system_requirements_path = Some(requirements);
-        let config = ConfigBuilder::default()
-            .codex_home(home.path().to_path_buf())
-            .loader_overrides(overrides)
-            .build()
-            .await
-            .expect("load managed configuration");
-        let factory = updater_http_client_factory(Ok(config)).expect("updater configuration");
-        for host in ["chatgpt.com", "releases.openai.com", "unlisted.example"] {
-            assert_eq!(
-                factory
-                    .network_policy()
-                    .acquire(&format!("https://{host}/").parse().expect("URL"))
-                    .err(),
-                Some(codex_http_client::NetworkPolicyDenied::Destination)
-            );
-        }
-        assert!(
-            factory
-                .network_policy()
-                .acquire(&"https://mirror.example.test/".parse().expect("URL"))
-                .is_ok()
         );
     }
 
