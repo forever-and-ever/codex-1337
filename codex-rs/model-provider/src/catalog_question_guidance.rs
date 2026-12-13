@@ -1,7 +1,5 @@
 //! Translate recognized upstream Q&A wording to the direct harness tool.
 
-use std::borrow::Cow;
-
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelOrigin;
 
@@ -32,24 +30,19 @@ pub(super) fn normalize_model_info(mut model: ModelInfo, origin: ModelOrigin) ->
         {
             *body = revised.into();
         }
-        if let Some(body) = &mut messages.persistent_instructions
-            && let Some(revised) = rewrite_paragraphs(body, persistent_question_guidance)
-        {
-            *body = revised.into();
-        }
     }
 
     model
 }
 
-fn rewrite_paragraphs(body: &str, rewrite: fn(&str) -> Option<Cow<'_, str>>) -> Option<String> {
+fn rewrite_paragraphs(body: &str, rewrite: fn(&str) -> Option<&'static str>) -> Option<String> {
     let mut revised = None;
     let mut offset = 0;
     for line in body.split_inclusive('\n') {
         let paragraph = line.strip_suffix('\n').unwrap_or(line);
         if let Some(replacement) = rewrite(paragraph) {
             let revised = revised.get_or_insert_with(|| body[..offset].to_owned());
-            revised.push_str(&replacement);
+            revised.push_str(replacement);
             revised.push_str(&line[paragraph.len()..]);
         } else if let Some(revised) = &mut revised {
             revised.push_str(line);
@@ -59,16 +52,16 @@ fn rewrite_paragraphs(body: &str, rewrite: fn(&str) -> Option<Cow<'_, str>>) -> 
     revised
 }
 
-fn base_question_guidance(line: &str) -> Option<Cow<'_, str>> {
+fn base_question_guidance(line: &str) -> Option<&'static str> {
     ["For user-facing questions, you can use the `functions.send_message_to_user_async` or `functions.request_user_input_async` tool,",
         "When available, you can use the `functions.request_user_input_async` tool to ask the user",
         "You can use the `functions.send_user_message_async` or `functions.request_user_input_async` tool"]
         .into_iter()
         .any(|prefix| line.starts_with(prefix))
-        .then_some(Cow::Borrowed(QUESTION_GUIDANCE))
+        .then_some(QUESTION_GUIDANCE)
 }
 
-fn default_question_guidance(line: &str) -> Option<Cow<'_, str>> {
+fn default_question_guidance(line: &str) -> Option<&'static str> {
     let replacement = match line {
         "Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work." => {
             "For optional questions that would materially improve the work, omit `blocking` or set it to `false`."
@@ -78,37 +71,5 @@ fn default_question_guidance(line: &str) -> Option<Cow<'_, str>> {
         }
         _ => return None,
     };
-    Some(Cow::Borrowed(replacement))
-}
-
-fn persistent_question_guidance(line: &str) -> Option<Cow<'_, str>> {
-    if line
-        == "Use `functions.send_user_message_async` to ask the user for missing information, a preference, a constraint, or clarification, and to directly answer user questions while work is still in progress."
-    {
-        return Some(Cow::Borrowed(
-            "Use `request_user_input` with `blocking` omitted or set to `false` to ask the user for needed input without interrupting useful work. Use progress messages to answer the user while work is still in progress.",
-        ));
-    }
-    for (prefix, old, new) in [
-        (
-            "Because a `final` answer immediately ends the turn, ",
-            "use `functions.send_user_message_async` to deliver answers",
-            "send progress messages to deliver answers",
-        ),
-        (
-            "Avoid duplicate user-visible messages within a turn or across turns. ",
-            "both `functions.send_user_message_async` and `final`",
-            "both a progress message and `final`",
-        ),
-        (
-            "When using `functions.send_user_message_async` to deliver",
-            "When using `functions.send_user_message_async` to deliver",
-            "When a progress message delivers",
-        ),
-    ] {
-        if line.starts_with(prefix) && line.contains(old) {
-            return Some(Cow::Owned(line.replacen(old, new, 1)));
-        }
-    }
-    None
+    Some(replacement)
 }

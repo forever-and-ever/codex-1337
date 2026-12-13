@@ -505,10 +505,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
     ) -> fn(ModelInfo, codex_models_manager::ModelOrigin) -> ModelInfo {
         match self.provider_info.adapter {
             ModelProviderAdapter::OpenaiCompatible
-                if self.provider_info.is_openai()
-                    && self.provider_info.requires_openai_auth
-                    && self.provider_info.base_url.is_none()
-                    && self.provider_info.model_catalog_url.is_none() =>
+                if self.provider_info.uses_stock_openai_catalog() =>
             {
                 crate::catalog_question_guidance::normalize_model_info
             }

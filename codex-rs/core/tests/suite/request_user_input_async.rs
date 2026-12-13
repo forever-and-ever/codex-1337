@@ -11,7 +11,6 @@ use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::ToolMessage;
 use codex_protocol::openai_models::ToolMessages;
 use codex_protocol::openai_models::ToolMode;
@@ -27,6 +26,7 @@ use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
+use core_test_support::responses::namespace_child_tool;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
@@ -121,14 +121,12 @@ async fn async_question_registration_respects_user_input_setting(
     Ok(())
 }
 
-#[test_case(SessionSource::Exec, false, true; "root_without_catalog_flag")]
-#[test_case(SessionSource::Exec, true, true; "root_with_tool")]
-#[test_case(SessionSource::SubAgent(SubAgentSource::Other("test".to_string())), true, true; "subagent")]
+#[test_case(SessionSource::Exec, true; "root")]
+#[test_case(SessionSource::SubAgent(SubAgentSource::Other("test".to_string())), false; "subagent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persistent_async_message_guidance_follows_tool_availability(
     session_source: SessionSource,
-    model_supports_tool: bool,
-    expect_tool_guidance: bool,
+    root: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -139,36 +137,8 @@ async fn persistent_async_message_guidance_follows_tool_availability(
     )
     .await;
     let test = test_codex()
-        .with_model_info_override("gpt-5.2", move |model| {
-            model.tool_mode = Some(ToolMode::CodeModeOnly);
-            model
-                .experimental_supported_tools
-                .retain(|tool| tool != "send_user_message_async");
-            if model_supports_tool {
-                model
-                    .experimental_supported_tools
-                    .push("send_user_message_async".to_string());
-            }
-            model
-                .supported_reasoning_levels
-                .push(ReasoningEffortPreset {
-                    effort: ReasoningEffort::Persistent,
-                    description: ReasoningEffort::Persistent.to_string(),
-                });
-            let messages = model
-                .model_messages
-                .as_mut()
-                .expect("model instruction metadata");
-            messages.persistent_instructions = None;
-            messages.tools = Some(ToolMessages {
-                send_user_message_async: Some(ToolMessage {
-                    description: Some("Catalog async message description.".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
-        })
         .with_config(|config| {
+            config.model = Some("gpt-6.3-astra".to_string());
             config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
         })
         .build_with_auto_env(&server)
@@ -190,23 +160,31 @@ async fn persistent_async_message_guidance_follows_tool_availability(
     wait_for_event(&thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
     let request = responses.single_request();
-    let persistent_instructions = request
-        .message_input_texts("developer")
-        .into_iter()
+    let messages = request.message_input_texts("developer");
+    let mode = messages
+        .iter()
         .find(|text| text.starts_with("<persistent_mode>"))
         .expect("persistent guidance should remain available to every agent");
+    assert!(mode.contains("Let the user's objective determine when you are done"));
+    let send = "send_message_to_user_async";
+    assert_eq!(mode.contains(send), root);
     assert_eq!(
-        persistent_instructions.contains("via functions.request_user_input"),
-        expect_tool_guidance,
-    );
-    assert_eq!(
-        request.body_json()["tools"]
-            .as_array()
-            .expect("request tools")
+        request
+            .inputs_of_type("additional_tools")
             .iter()
-            .any(|tool| tool["name"] == "request_user_input"),
-        expect_tool_guidance,
+            .any(|item| namespace_child_tool(item, "functions", send).is_some()),
+        root,
     );
+    let deadline = messages
+        .iter()
+        .find(|text| text.contains("The task deadline is "));
+    assert_eq!(deadline.is_some(), root);
+    if let Some(deadline) = deadline {
+        assert!(deadline.starts_with("The task deadline is "));
+        assert!(
+            deadline.ends_with(" UTC.\nYou can check the current time with `clock.curr_time`.")
+        );
+    }
 
     Ok(())
 }

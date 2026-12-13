@@ -1,6 +1,8 @@
 //! Keeps persistent-mode developer instructions current without repeating unchanged context.
 //! Mode changes retire prior instructions; callers provide the resolved instruction template.
 
+mod stock;
+
 use super::PreviousSectionState;
 use super::SectionTransition;
 use super::WorldStateHash;
@@ -193,6 +195,7 @@ impl WorldStateSection for PersistentTurnBudgetState {
                             "<developer_instructions>{deadline_message} This replaces the previous task deadline.</developer_instructions>"
                         )
                     }
+                    _ if instructions.is_empty() => deadline_message.clone(),
                     _ => format!(
                         "<developer_instructions>{instructions}</developer_instructions>\n\n{deadline_message}"
                     ),

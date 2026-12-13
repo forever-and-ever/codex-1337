@@ -444,13 +444,7 @@ impl Session {
             ));
         }
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
-            world_state.add_section(PersistentModeState::new(
-                turn_context.config.features.persistent_execution_enabled(
-                    step_context.settings.effective_reasoning_effort().as_ref(),
-                ),
-                model_messages.persistent_instructions(),
-                turn_context.config.experimental_request_user_input_enabled,
-            ));
+            world_state.add_section(PersistentModeState::for_step(step_context));
         }
         if turn_context.config.include_environment_context {
             world_state.host_roster_reader = self.host_roster_reader(turn_context).cloned();
@@ -668,8 +662,8 @@ impl Session {
             if let Some(budget) = step_context.persistent_turn_budget()
                 && let Some(deadline) = self.persistent_deadline(turn_context, budget).await?
             {
-                world_state.add_section(PersistentTurnBudgetState::new(
-                    &turn_context.sub_id,
+                world_state.add_section(PersistentTurnBudgetState::for_step(
+                    step_context,
                     budget,
                     &deadline,
                 ));

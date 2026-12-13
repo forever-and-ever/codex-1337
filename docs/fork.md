@@ -329,10 +329,12 @@ catalog refresh cannot change them. A custom catalog or explicitly supplied
 mode instructions can. Starting in ordinary Default adds no mode reminder;
 switching back from Plan does.
 
-Persistent reasoning is separate from Plan mode. For a root turn using
-Persistent reasoning, the model catalog may supply instructions and a UTC
-deadline, and may renew that deadline. It guides the model; it does not stop
-the turn or change the saved Default or Plan prompt.
+Persistent reasoning is separate from Plan mode. The
+[Persistent prompt](../codex-rs/prompts/templates/persistent_mode.md) ties
+completion to the user's objective. Stock catalogs supply the duration and
+renewal interval for a root turn, not the wording. The UTC deadline guides
+the model; it does not stop the turn. Custom catalogs can supply their own
+instructions and deadline template.
 
 By default, Persistent includes the current time at the start of a context
 window and on the next model request after 15 minutes have elapsed since
