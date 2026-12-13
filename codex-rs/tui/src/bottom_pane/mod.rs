@@ -872,7 +872,6 @@ impl BottomPane {
     }
 
     fn maybe_show_delayed_prompts_at(&mut self, now: Instant) {
-        self.tick_sync_questions_at(now);
         if self.delayed_approval_requests.is_empty() || !self.view_stack.is_empty() {
             return;
         }
@@ -1221,6 +1220,7 @@ impl BottomPane {
 
     fn pre_draw_tick_at(&mut self, now: Instant) {
         self.composer.sync_popups();
+        self.tick_sync_questions_at(now);
         self.maybe_show_delayed_prompts_at(now);
         if let Some(status) = &mut self.status {
             status.prepare_frame(now);
@@ -2416,8 +2416,6 @@ impl BottomPane {
     }
 
     pub(crate) fn flush_paste_burst_if_due(&mut self) -> bool {
-        // The app skips pre_draw_tick while capturing a paste burst.
-        self.tick_sync_questions_at(Instant::now());
         // Every editor can retain buffered input after losing focus. Flush all
         // of them, matching the buffers that can defer drawing below.
         let mut flushed = self.composer.flush_paste_burst_if_due();

@@ -69,34 +69,11 @@ const UNANSWERED_CONFIRM_GO_BACK_DESC: &str = "Return to the first unanswered qu
 const UNANSWERED_CONFIRM_SUBMIT: &str = "Proceed";
 const UNANSWERED_CONFIRM_SUBMIT_DESC_SINGULAR: &str = "question";
 const UNANSWERED_CONFIRM_SUBMIT_DESC_PLURAL: &str = "questions";
-const AUTO_RESOLUTION_HIDDEN_GRACE: Duration = Duration::from_secs(/*secs*/ 60);
-const AUTO_RESOLUTION_VISIBLE_COUNTDOWN: Duration = Duration::from_secs(/*secs*/ 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
     Options,
     Notes,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AutoResolutionTiming {
-    Disabled,
-    HiddenGrace { remaining: Duration },
-    VisibleCountdown { remaining: Duration },
-    Due,
-}
-
-fn format_auto_resolution_remaining(remaining: Duration) -> String {
-    let mut seconds = remaining.as_secs();
-    if remaining.subsec_nanos() > 0 {
-        seconds = seconds.saturating_add(1);
-    }
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let minutes = seconds / 60;
-    let seconds = seconds % 60;
-    format!("{minutes}m {seconds:02}s")
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -162,8 +139,6 @@ pub(crate) struct RequestUserInputOverlay {
     done: bool,
     pending_submission_draft: Option<ComposerDraft>,
     confirm_unanswered: Option<ScrollState>,
-    request_started_at: Instant,
-    auto_resolution_snoozed: bool,
     composer_submit_keys: Vec<KeyBinding>,
     composer_submit_hint: Option<ShortcutHint>,
     interrupt_turn_keys: Vec<KeyBinding>,
@@ -224,8 +199,6 @@ impl RequestUserInputOverlay {
             done: false,
             pending_submission_draft: None,
             confirm_unanswered: None,
-            request_started_at: Instant::now(),
-            auto_resolution_snoozed: false,
             composer_submit_keys: keymap.composer.submit.clone(),
             composer_submit_hint: keymap.primary_hint(KeymapContext::Composer, "submit"),
             interrupt_turn_keys: keymap.chat.interrupt_turn.clone(),
@@ -260,81 +233,17 @@ impl RequestUserInputOverlay {
         self.request.questions.len()
     }
 
-    fn advance_queue_or_complete_at(&mut self, now: Instant) {
+    fn advance_queue_or_complete(&mut self) {
         if let Some(next) = self.queue.pop_front() {
             // Finish any buffered text in the outgoing draft before resetting it.
             self.composer.flush_pending_input();
             self.request = next;
             self.queued_prompt_needs_draw = true;
-            self.request_started_at = now;
-            self.auto_resolution_snoozed = false;
             self.reset_for_request();
             self.ensure_focus_available();
             self.restore_current_draft();
         } else {
             self.done = true;
-        }
-    }
-
-    fn snooze_auto_resolution(&mut self) {
-        if !self.request.is_blocking {
-            self.auto_resolution_snoozed = true;
-        }
-    }
-
-    fn auto_resolution_timing_at(&self, now: Instant) -> AutoResolutionTiming {
-        // autoResolutionMs is deprecated; isBlocking now controls whether the
-        // request can auto-resolve using the TUI's fixed grace/countdown policy.
-        if self.request.is_blocking || self.auto_resolution_snoozed {
-            return AutoResolutionTiming::Disabled;
-        }
-
-        let elapsed = now.saturating_duration_since(self.request_started_at);
-        if elapsed < AUTO_RESOLUTION_HIDDEN_GRACE {
-            return AutoResolutionTiming::HiddenGrace {
-                remaining: AUTO_RESOLUTION_HIDDEN_GRACE.saturating_sub(elapsed),
-            };
-        }
-        let visible_elapsed = elapsed.saturating_sub(AUTO_RESOLUTION_HIDDEN_GRACE);
-        if visible_elapsed < AUTO_RESOLUTION_VISIBLE_COUNTDOWN {
-            return AutoResolutionTiming::VisibleCountdown {
-                remaining: AUTO_RESOLUTION_VISIBLE_COUNTDOWN.saturating_sub(visible_elapsed),
-            };
-        }
-        AutoResolutionTiming::Due
-    }
-
-    fn auto_resolution_next_frame_delay_at(&self, now: Instant) -> Option<Duration> {
-        match self.auto_resolution_timing_at(now) {
-            AutoResolutionTiming::Disabled => None,
-            AutoResolutionTiming::HiddenGrace { remaining } => Some(remaining),
-            AutoResolutionTiming::VisibleCountdown { remaining } => {
-                Some(remaining.min(Duration::from_secs(/*secs*/ 1)))
-            }
-            AutoResolutionTiming::Due => Some(Duration::ZERO),
-        }
-    }
-
-    fn maybe_auto_resolve_at(&mut self, now: Instant) -> bool {
-        if !matches!(
-            self.auto_resolution_timing_at(now),
-            AutoResolutionTiming::Due
-        ) {
-            return false;
-        }
-        self.submit_response(HashMap::new(), now);
-        true
-    }
-
-    fn auto_resolution_countdown_text_at(&self, now: Instant) -> Option<String> {
-        match self.auto_resolution_timing_at(now) {
-            AutoResolutionTiming::VisibleCountdown { remaining } => Some(format!(
-                "auto-resolves in {}",
-                format_auto_resolution_remaining(remaining)
-            )),
-            AutoResolutionTiming::Disabled
-            | AutoResolutionTiming::HiddenGrace { .. }
-            | AutoResolutionTiming::Due => None,
         }
     }
 
@@ -908,21 +817,13 @@ impl RequestUserInputOverlay {
                 },
             );
         }
-        self.submit_response(answers, Instant::now());
-    }
-
-    fn submit_response(
-        &mut self,
-        answers: HashMap<String, ToolRequestUserInputAnswer>,
-        now: Instant,
-    ) {
         self.confirm_unanswered = None;
         self.app_event_tx.user_input_answer(
             self.request.thread_id,
             self.request.request_id.clone(),
             ToolRequestUserInputResponse { answers },
         );
-        self.advance_queue_or_complete_at(now);
+        self.advance_queue_or_complete();
     }
 
     fn dismiss_resolved_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
@@ -934,7 +835,7 @@ impl RequestUserInputOverlay {
         self.queue
             .retain(|queued_request| queued_request.request_id != *request_id);
         if self.request.request_id == *request_id {
-            self.advance_queue_or_complete_at(Instant::now());
+            self.advance_queue_or_complete();
             return true;
         }
 
@@ -1191,8 +1092,6 @@ impl BottomPaneView for RequestUserInputOverlay {
         if key_event.kind == KeyEventKind::Release {
             return;
         }
-
-        self.snooze_auto_resolution();
 
         if self.confirm_unanswered_active() {
             self.handle_confirm_unanswered_key_event(key_event);
@@ -1472,7 +1371,6 @@ impl BottomPaneView for RequestUserInputOverlay {
         if pasted.is_empty() {
             return false;
         }
-        self.snooze_auto_resolution();
         if matches!(self.focus, Focus::Options) {
             // Treat pastes the same as typing: switch into notes.
             self.focus = Focus::Notes;
@@ -1496,16 +1394,13 @@ impl BottomPaneView for RequestUserInputOverlay {
         self.queued_prompt_needs_draw
     }
 
-    fn pre_draw_tick(&mut self, now: Instant) -> bool {
+    fn pre_draw_tick(&mut self, _now: Instant) -> bool {
         self.queued_prompt_needs_draw = false;
-        self.maybe_auto_resolve_at(now)
+        false
     }
 
     fn next_frame_delay(&self) -> Option<Duration> {
-        self.auto_resolution_next_frame_delay_at(Instant::now())
-            .into_iter()
-            .chain(self.composer.footer_flash_delay())
-            .min()
+        self.composer.footer_flash_delay()
     }
 
     fn try_consume_user_input_request(
@@ -1533,7 +1428,6 @@ mod tests {
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
-    use ratatui::style::Color;
     use std::collections::HashMap;
     use std::time::Instant;
     use tokio::sync::mpsc::unbounded_channel;
@@ -1724,15 +1618,6 @@ mod tests {
         (thread_id, id, response)
     }
 
-    fn request_event_with_auto_resolution(
-        request_id: &str,
-        questions: Vec<ToolRequestUserInputQuestion>,
-    ) -> UserInputRequest {
-        let mut request = request_event(request_id, questions);
-        request.is_blocking = false;
-        request
-    }
-
     fn snapshot_buffer(buf: &Buffer) -> String {
         let mut lines = Vec::new();
         for y in 0..buf.area().height {
@@ -1746,12 +1631,8 @@ mod tests {
     }
 
     fn render_snapshot(overlay: &RequestUserInputOverlay, area: Rect) -> String {
-        render_snapshot_at(overlay, area, Instant::now())
-    }
-
-    fn render_snapshot_at(overlay: &RequestUserInputOverlay, area: Rect, now: Instant) -> String {
         let mut buf = Buffer::empty(area);
-        overlay.render_ui_at(area, &mut buf, now, /*show_controls*/ true);
+        overlay.render_ui(area, &mut buf, /*show_controls*/ true);
         snapshot_buffer(&buf)
     }
 
@@ -1821,297 +1702,6 @@ mod tests {
     }
 
     #[test]
-    fn auto_resolution_absent_has_no_timer() {
-        let (tx, _rx) = test_sender();
-        let overlay = RequestUserInputOverlay::new(
-            request_event("turn-1", vec![question_with_options("q1", "First")]),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-
-        assert_eq!(
-            overlay.auto_resolution_timing_at(now),
-            AutoResolutionTiming::Disabled
-        );
-        assert_eq!(overlay.auto_resolution_next_frame_delay_at(now), None);
-        assert_eq!(overlay.auto_resolution_countdown_text_at(now), None);
-    }
-
-    #[test]
-    fn nonblocking_question_auto_resolves_without_covering_picker() {
-        let (tx, mut rx) = test_sender();
-        let mut request = request_event("turn-1", vec![question_with_options("q1", "First")]);
-        request.is_blocking = false;
-        let expected_thread_id = request.thread_id;
-        let mut pane = crate::bottom_pane::tests::test_pane(tx);
-        pane.show_selection_view(crate::bottom_pane::SelectionViewParams {
-            view_id: Some("picker"),
-            is_searchable: true,
-            ..crate::bottom_pane::SelectionViewParams::picker()
-        });
-        pane.handle_key_event(KeyCode::Char('a').into());
-        pane.push_user_input_request(request);
-        let first_key = Instant::now() - Duration::from_millis(/*millis*/ 500);
-        pane.record_composer_activity_at(first_key);
-        pane.handle_key_event(KeyCode::Char('b').into());
-        pane.pre_draw_tick_at(first_key + Duration::from_secs(1));
-        assert_eq!(pane.active_view_id(), Some("picker"));
-        let idle = Instant::now() + Duration::from_secs(1);
-        pane.pre_draw_tick_at(idle);
-        assert_eq!(pane.active_view_id(), Some("picker"));
-        assert!(rx.try_recv().is_err());
-
-        let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        pane.pre_draw_tick_at(idle + total_timeout);
-        assert!(pane.has_active_view(), "the picker should remain open");
-
-        let event = rx.try_recv().expect("expected UserInputAnswer event");
-        let (thread_id, id, response) = expect_user_input_answer(event);
-        assert_eq!(thread_id, expected_thread_id);
-        assert_eq!(id, RequestId::String("turn-1".into()));
-        assert_eq!(response.answers, HashMap::new());
-    }
-
-    #[test]
-    fn nonblocking_question_times_out_during_paste_capture() {
-        let (tx, mut rx) = test_sender();
-        let mut pane = crate::bottom_pane::tests::test_pane(tx);
-        pane.handle_paste("draft".into());
-        let mut request = request_event("turn-1", vec![question_with_options("q1", "First")]);
-        request.is_blocking = false;
-        pane.push_user_input_request(request);
-        pane.sync_questions.as_mut().unwrap().request_started_at =
-            Instant::now() - AUTO_RESOLUTION_HIDDEN_GRACE - AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        // Paste capture can skip pre_draw_tick for the entire timeout.
-        pane.flush_paste_burst_if_due();
-        let (_, _, response) = expect_user_input_answer(rx.try_recv().unwrap());
-        assert_eq!(response.answers, HashMap::new());
-        assert!(!pane.has_active_view());
-        assert_eq!(pane.composer_text_with_pending(), "draft");
-    }
-
-    #[test]
-    fn auto_resolution_hides_timer_during_grace_period() {
-        let (tx, _rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        overlay.request_started_at = now;
-
-        assert_eq!(
-            overlay.auto_resolution_timing_at(now),
-            AutoResolutionTiming::HiddenGrace {
-                remaining: AUTO_RESOLUTION_HIDDEN_GRACE
-            }
-        );
-        assert_eq!(
-            overlay.auto_resolution_next_frame_delay_at(now),
-            Some(AUTO_RESOLUTION_HIDDEN_GRACE)
-        );
-        assert!(
-            !render_snapshot_at(&overlay, Rect::new(0, 0, 120, 16), now).contains("auto-resolves")
-        );
-    }
-
-    #[test]
-    fn auto_resolution_visible_countdown_snapshot() {
-        let (tx, _rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![
-                    question_with_options("q1", "First"),
-                    question_with_options("q2", "Second"),
-                    question_with_options("q3", "Third"),
-                ],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        overlay.request_started_at = now - AUTO_RESOLUTION_HIDDEN_GRACE;
-
-        insta::assert_snapshot!(
-            "request_user_input_auto_resolution_countdown",
-            render_snapshot_at(&overlay, Rect::new(0, 0, 120, 16), now)
-        );
-    }
-
-    #[test]
-    fn auto_resolution_visible_countdown_is_red() {
-        let (tx, _rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        overlay.request_started_at = now - AUTO_RESOLUTION_HIDDEN_GRACE;
-        let area = Rect::new(0, 0, 120, 16);
-        let mut buf = Buffer::empty(area);
-
-        overlay.render_ui_at(area, &mut buf, now, /*show_controls*/ true);
-
-        let rendered = snapshot_buffer(&buf);
-        let progress_line = rendered.lines().nth(1).expect("expected progress line");
-        let countdown = "auto-resolves in 1m 00s";
-        let countdown_byte_idx = progress_line
-            .find(countdown)
-            .expect("expected countdown in progress line");
-        let countdown_x = progress_line[..countdown_byte_idx].width();
-        for offset in 0..countdown.width() {
-            assert_eq!(
-                buf[((countdown_x + offset) as u16, 1)].style().fg,
-                Some(Color::Red)
-            );
-        }
-        let prefix_byte_idx = progress_line
-            .find("Question")
-            .expect("expected question prefix in progress line");
-        let prefix_x = progress_line[..prefix_byte_idx].width();
-        assert_ne!(buf[(prefix_x as u16, 1)].style().fg, Some(Color::Red));
-    }
-
-    #[test]
-    fn auto_resolution_expiry_emits_empty_answer() {
-        let (tx, mut rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        overlay.request_started_at = now - total_timeout;
-
-        assert!(overlay.pre_draw_tick(now));
-        assert!(overlay.done);
-
-        let event = rx.try_recv().expect("expected UserInputAnswer event");
-        let (thread_id, id, response) = expect_user_input_answer(event);
-        assert_eq!(thread_id, overlay.request.thread_id);
-        assert_eq!(id, RequestId::String("turn-1".into()));
-        assert_eq!(response.answers, HashMap::new());
-
-        assert!(rx.try_recv().is_err(), "history waits for a live reply");
-    }
-
-    #[test]
-    fn auto_resolution_key_interaction_snoozes_timer() {
-        let (tx, mut rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        overlay.request_started_at = now - AUTO_RESOLUTION_HIDDEN_GRACE;
-
-        overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
-
-        assert_eq!(
-            overlay.auto_resolution_timing_at(now + total_timeout),
-            AutoResolutionTiming::Disabled
-        );
-        assert!(!overlay.pre_draw_tick(now + total_timeout));
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn auto_resolution_paste_interaction_snoozes_timer() {
-        let (tx, mut rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        let now = Instant::now();
-        let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        overlay.request_started_at = now - AUTO_RESOLUTION_HIDDEN_GRACE;
-
-        assert!(overlay.handle_paste("notes".to_string()));
-
-        assert_eq!(
-            overlay.auto_resolution_timing_at(now + total_timeout),
-            AutoResolutionTiming::Disabled
-        );
-        assert!(!overlay.pre_draw_tick(now + total_timeout));
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn auto_resolution_resets_for_queued_request() {
-        let (tx, mut rx) = test_sender();
-        let mut overlay = RequestUserInputOverlay::new(
-            request_event_with_auto_resolution(
-                "turn-1",
-                vec![question_with_options("q1", "First")],
-            ),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
-            /*disable_paste_burst*/ false,
-        );
-        overlay.try_consume_user_input_request(request_event_with_auto_resolution(
-            "turn-2",
-            vec![question_with_options("q2", "Second")],
-        ));
-        let now = Instant::now();
-        let total_timeout = AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
-        overlay.request_started_at = now - total_timeout;
-
-        assert!(overlay.pre_draw_tick(now));
-
-        assert_eq!(
-            overlay.request.request_id,
-            RequestId::String("turn-2".into())
-        );
-        assert!(!overlay.auto_resolution_snoozed);
-        assert_eq!(
-            overlay.auto_resolution_timing_at(now),
-            AutoResolutionTiming::HiddenGrace {
-                remaining: AUTO_RESOLUTION_HIDDEN_GRACE
-            }
-        );
-        assert!(!overlay.done);
-        assert!(rx.try_recv().is_ok());
-    }
-
-    #[test]
     fn resolved_request_dismisses_overlay_without_emitting_events() {
         let (tx, mut rx) = test_sender();
         let mut overlay = RequestUserInputOverlay::new(
@@ -2137,11 +1727,10 @@ mod tests {
     #[test]
     fn resolved_current_request_advances_to_next_same_turn_prompt() {
         let (tx, mut rx) = test_sender();
+        let mut first = request_event("call-1", vec![question_without_options("q1", "First")]);
+        first.is_blocking = false;
         let mut overlay = RequestUserInputOverlay::new(
-            request_event("call-1", vec![question_without_options("q1", "First")]),
-            tx,
-            /*has_input_focus*/ true,
-            /*enhanced_keys_supported*/ false,
+            first, tx, /*has_input_focus*/ true, /*enhanced_keys_supported*/ false,
             /*disable_paste_burst*/ false,
         );
         overlay.try_consume_user_input_request(request_event(
@@ -2149,6 +1738,10 @@ mod tests {
             vec![question_without_options("q2", "Second")],
         ));
 
+        // Only the server may expire a pending request, even on a legacy connection.
+        let idle = Instant::now() + Duration::from_secs(3600);
+        overlay.pre_draw_tick(idle);
+        assert!(rx.try_recv().is_err(), "idle time submitted an answer");
         for ch in "private answer".chars() {
             overlay.handle_key_event(KeyEvent::from(KeyCode::Char(ch)));
         }

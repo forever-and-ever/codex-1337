@@ -288,7 +288,7 @@ impl QuestionCard<'_> {
         match self.source {
             QuestionSource::Async(question) => question.render(area, buffer),
             QuestionSource::Server(question) => {
-                question.render_ui_at(area, buffer, Instant::now(), self.focused());
+                question.render_ui(area, buffer, self.focused());
             }
         }
         // Both editors use menu_surface_inset. Use its top padding for the focus indicator.

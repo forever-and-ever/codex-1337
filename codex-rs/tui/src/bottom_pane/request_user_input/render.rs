@@ -6,7 +6,6 @@ use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 use std::borrow::Cow;
-use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
@@ -107,7 +106,7 @@ impl Renderable for RequestUserInputOverlay {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.render_ui_at(area, buf, Instant::now(), /*show_controls*/ true);
+        self.render_ui(area, buf, /*show_controls*/ true);
     }
 
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
@@ -246,11 +245,10 @@ impl RequestUserInputOverlay {
         }
     }
 
-    pub(in crate::bottom_pane) fn render_ui_at(
+    pub(in crate::bottom_pane) fn render_ui(
         &self,
         area: Rect,
         buf: &mut Buffer,
-        now: Instant,
         show_controls: bool,
     ) {
         if area.width == 0 || area.height == 0 {
@@ -270,15 +268,7 @@ impl RequestUserInputOverlay {
         let notes_visible = self.notes_ui_visible();
 
         // Progress header keeps the user oriented across multiple questions.
-        let progress_line = if let Some(countdown) = self.auto_resolution_countdown_text_at(now) {
-            Line::from(vec![
-                self.progress_prefix_text().dim(),
-                " · ".dim(),
-                countdown.red(),
-            ])
-        } else {
-            Line::from(self.progress_prefix_text().dim())
-        };
+        let progress_line = Line::from(self.progress_prefix_text().dim());
         Paragraph::new(progress_line).render(sections.progress_area, buf);
 
         // Question prompt text.

@@ -5,9 +5,7 @@ use super::RequestUserInputOverlay;
 impl RequestUserInputOverlay {
     pub(in crate::bottom_pane) fn set_card_focus(&mut self, focused: bool) {
         self.card_focused = focused;
-        if focused {
-            self.snooze_auto_resolution();
-        } else {
+        if !focused {
             self.composer.flush_pending_input();
             self.composer.end_mouse_drag();
         }
