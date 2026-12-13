@@ -372,7 +372,7 @@ pub(crate) struct AppServerBootstrap {
 
 #[derive(Debug)]
 pub(crate) struct AttachmentMetadata {
-    pagination: Option<history::ThreadHistoryPagination>,
+    pagination: Option<Arc<history::ThreadHistoryPagination>>,
     unread_revision: Option<String>,
     history_support: ThreadHistorySupport,
     pub(crate) subscribed: bool,
@@ -390,7 +390,7 @@ pub(crate) struct AppServerSession {
     next_request_id: i64,
     /// The newest docked replay refresh on this connection.
     pub(crate) pending_side_skills_refresh: Option<Uuid>,
-    history_pagination: HashMap<ThreadId, history::ThreadHistoryPagination>,
+    history_pagination: HashMap<ThreadId, Arc<history::ThreadHistoryPagination>>,
     pub(crate) attachment_subscribed: Option<bool>,
     pub(crate) focused_conversation: Option<ThreadId>,
     pub(crate) attempted_revision: Option<String>,

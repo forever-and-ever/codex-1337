@@ -339,7 +339,7 @@ impl App {
             });
             (
                 turn_state,
-                store.replay_may_have_output || store.session.is_none() || store.turns != turns,
+                store.replay_may_have_output || store.session.is_none() || *store.turns != turns,
             )
         };
         self.install_selected_snapshot(child, session, turns, live)

@@ -6,6 +6,7 @@ use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use super::AppServerSession;
 use crate::history_cell::HistoryRenderMode;
@@ -221,7 +222,7 @@ pub(crate) struct ThreadHistoryPagination {
     next_item_cursor: Option<String>,
     seen_turn_cursors: HashSet<String>,
     seen_item_cursors: HashSet<String>,
-    loading_older: bool,
+    pub(super) loading_older: bool,
     user_prompt_clocks: crate::prompt_order::UserPromptClocks,
 }
 
@@ -237,15 +238,15 @@ impl AppServerSession {
         if retained_turns.iter().all(|turn| turn.items.is_empty()) {
             self.history_pagination.insert(
                 thread_id,
-                ThreadHistoryPagination {
+                Arc::new(ThreadHistoryPagination {
                     history_mode: ThreadHistoryMode::Paginated,
                     next_turn_cursor: response.turns_backwards_cursor.clone(),
                     next_item_cursor: response.items_backwards_cursor.clone(),
                     ..ThreadHistoryPagination::default()
-                },
+                }),
             );
         } else if let Some(page) = self.history_pagination.get_mut(&thread_id) {
-            page.loading_older = false;
+            Arc::make_mut(page).loading_older = false;
         }
     }
 
@@ -273,7 +274,7 @@ impl AppServerSession {
             return None;
         }
         let cursor = page.next_page()?;
-        page.loading_older = true;
+        Arc::make_mut(page).loading_older = true;
         Some(cursor)
     }
 
@@ -302,37 +303,8 @@ impl AppServerSession {
         if let Some(page) = self.history_pagination.get_mut(&thread_id)
             && page.next_page().as_ref() == Some(cursor)
         {
-            page.loading_older = false;
+            Arc::make_mut(page).loading_older = false;
         }
-    }
-
-    pub(crate) async fn apply_older_history_page(
-        &mut self,
-        thread_id: ThreadId,
-        cursor: &HistoryCursor,
-        page: HistoryResponse,
-        turns: &mut Vec<Turn>,
-    ) -> Result<HistoryContent> {
-        if !self.is_older_history_page_pending(thread_id, cursor) {
-            return Ok(HistoryPage::Items(Vec::new()));
-        }
-        let Some(mut state) = self.history_pagination.get(&thread_id).cloned() else {
-            return Ok(HistoryPage::Items(Vec::new()));
-        };
-        let admitted = match (cursor, page) {
-            (HistoryPage::Items(_), HistoryPage::Items(page)) => HistoryPage::Items(
-                self.merge_thread_item_page(thread_id, page, &mut state, turns)
-                    .await?,
-            ),
-            (HistoryPage::Turns(cursor), HistoryPage::Turns(page)) => HistoryPage::Turns(
-                preparation::merge_thread_turn_page(cursor, page, &mut state, turns),
-            ),
-            _ => return Err(eyre!("history response does not match its cursor domain")),
-        };
-        mark_loaded_interruptions(turns, state.next_item_cursor.as_deref());
-        state.loading_older = false;
-        self.history_pagination.insert(thread_id, state);
-        Ok(admitted)
     }
 
     pub(crate) async fn thread_items_page(
@@ -349,24 +321,6 @@ impl AppServerSession {
             turn_id,
             cursor,
             limit,
-        )
-        .await
-    }
-
-    async fn merge_thread_item_page(
-        &mut self,
-        thread_id: ThreadId,
-        page: ThreadItemsListResponse,
-        state: &mut ThreadHistoryPagination,
-        turns: &mut Vec<Turn>,
-    ) -> Result<Vec<HistoryItem>> {
-        preparation::merge_thread_item_page(
-            super::session_preparation::RequestPolicy::Unbounded,
-            &self.request_handle(),
-            thread_id,
-            page,
-            state,
-            turns,
         )
         .await
     }
@@ -441,6 +395,8 @@ fn rendered_history_rows(
         rows + height + usize::from(height != 0 && rows != 0 && !cell.is_stream_continuation())
     })
 }
+
+pub(super) mod older;
 
 #[path = "history_preparation.rs"]
 pub(super) mod preparation;

@@ -60,7 +60,9 @@ impl App {
     }
 
     pub(super) fn reconcile_prompt_order(&mut self, tui: &mut tui::Tui) {
-        let ordered = prompt_order::reordered(&self.transcript_cells);
+        let Some(ordered) = prompt_order::reordered(&self.transcript_cells) else {
+            return;
+        };
         let start = ordered
             .iter()
             .zip(&self.transcript_cells)

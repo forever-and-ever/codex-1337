@@ -413,7 +413,7 @@ impl App {
                 }
             }
             AppEvent::OlderThreadHistoryLoaded { thread_id, cursor, owner, result } => {
-                if let Err(error) = self.handle_older_history_page(
+                if let Err(error) = self.commit_older_history_page(
                     tui, app_server, thread_id, &cursor, &owner, result,
                 ).await {
                     tracing::warn!(%thread_id, %error, "failed to load older transcript history");

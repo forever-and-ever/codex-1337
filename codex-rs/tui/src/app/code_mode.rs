@@ -3,7 +3,6 @@ use super::App;
 use super::AppEvent;
 use super::Arc;
 use super::HistoryCell;
-use super::Overlay;
 use super::ServerNotification;
 use super::ThreadId;
 use super::history_cell;
@@ -197,15 +196,14 @@ impl App {
         }) {
             // The older page holds the block's start, so the block moves there with all it
             // knows. Existing reading/selection snapshots retain the old source revision.
-            self.transcript_view.replace_group_members(
-                &self.transcript_cells,
-                index..index + 1,
-                &[],
+            self.commit_transcript_splice(
+                tui,
+                TranscriptSplice::Members {
+                    range: index..index + 1,
+                    cells: Vec::new(),
+                    retained: Vec::new(),
+                },
             );
-            if let Some(Overlay::Transcript(overlay)) = self.overlay.as_mut() {
-                overlay.regroup_cell_members(index..index + 1, &[]);
-            }
-            self.transcript_cells.remove(index);
         }
         if let Some(index) = page.iter().position(|cell| {
             cell.as_any()

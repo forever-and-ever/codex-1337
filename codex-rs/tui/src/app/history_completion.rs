@@ -7,10 +7,10 @@ use codex_app_server_protocol::TurnStatus;
 use std::collections::HashMap;
 use std::ops::Range;
 
-pub(super) fn group_turn_items<'a>(
+pub(super) fn group_turn_items(
     items: &[HistoryItem],
-    turns: &'a [Turn],
-) -> Vec<(Range<usize>, Option<&'a Turn>)> {
+    turns: &[Turn],
+) -> Vec<(Range<usize>, Option<usize>)> {
     let offsets: HashMap<_, _> = items
         .iter()
         .enumerate()
@@ -24,7 +24,7 @@ pub(super) fn group_turn_items<'a>(
         .map(|_| 0);
     let mut start = 0;
     let mut groups = Vec::new();
-    for turn in turns {
+    for (index, turn) in turns.iter().enumerate() {
         if let Some(last) = turn.items.last() {
             end = offsets.get(&(turn.id.as_str(), last.id())).copied();
         } else if turn.status != TurnStatus::Failed
@@ -35,7 +35,7 @@ pub(super) fn group_turn_items<'a>(
             continue;
         }
         if let Some(end) = end.filter(|end| *end >= start) {
-            groups.push((start..end, Some(turn)));
+            groups.push((start..end, Some(index)));
             start = end;
         }
     }

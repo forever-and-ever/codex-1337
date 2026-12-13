@@ -241,6 +241,7 @@ pub(crate) use farm::FarmFailure;
 mod file_change_approvals;
 mod history_pagination;
 pub(crate) use history_pagination::HistoryPageOwner;
+pub(crate) use history_pagination::PreparedPage;
 mod history_ui;
 mod idle_restart;
 mod input;

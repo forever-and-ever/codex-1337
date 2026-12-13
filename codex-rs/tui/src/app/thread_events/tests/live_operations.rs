@@ -146,7 +146,7 @@ fn thread_event_store_restores_active_turn_from_snapshot_turns() {
     ];
     let mut store = ThreadEventStore::new_with_session(8, session.clone(), turns.clone());
     assert_eq!(store.active_turn_id(), Some("turn-2"));
-    assert_eq!(store.turns, turns);
+    assert_eq!(*store.turns, turns);
     assert_eq!(store.operations.rows(thread_id).len(), 2);
     assert_eq!(
         store

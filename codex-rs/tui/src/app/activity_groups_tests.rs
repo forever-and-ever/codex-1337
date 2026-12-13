@@ -732,9 +732,9 @@ async fn scoped_code_mode_admission_survives_interleaving_and_page_prefixes() {
     }
     // A sparse scoped suffix can share an outer call ID with a legacy descriptor,
     // but canonical navigation IDs cannot turn one execution block into another's child.
-    let sparse: Arc<dyn HistoryCell> = Arc::new(history_cell::CodeModeCell::Scoped(
+    let sparse: Arc<dyn HistoryCell> = Arc::new(history_cell::CodeModeCell::Scoped(Arc::new(
         crate::code_mode_transcript::ScopedCodeMode::new(a.clone(), false),
-    ));
+    )));
     assert_eq!(sparse.tool_call_ids(), vec!["exec-a"]);
     let mut isolated = vec![Arc::clone(&sparse)];
     let (range, replacements) = history_cell::reconcile_code_mode(&isolated, &legacy_fact).unwrap();

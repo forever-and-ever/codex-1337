@@ -63,7 +63,8 @@ impl AppServerSession {
                 self.history_pagination.entry(thread_id).or_default();
             }
             HistoryPaginationUpdate::Paginated { thread_id, state } => {
-                self.history_pagination.insert(thread_id, state);
+                self.history_pagination
+                    .insert(thread_id, std::sync::Arc::new(state));
             }
         }
     }

@@ -85,26 +85,29 @@ async fn slash_rename_generates_editable_title_through_embedded_app_server()
         /*initial_user_message*/ None,
     )
     .await?;
-    app.ensure_thread_channel(thread_id)
-        .store
-        .lock()
-        .await
-        .turns
-        .push(Turn {
-            id: "existing-turn".to_string(),
-            client_turn_id: None,
-            root_turn_id: None,
-            items: vec![ThreadItem::untimed(title_user_message(
-                "user-message",
-                user_message,
-            ))],
-            items_view: Default::default(),
-            status: TurnStatus::Completed,
-            error: None,
-            started_at: None,
-            completed_at: None,
-            duration_ms: None,
-        });
+    std::sync::Arc::make_mut(
+        &mut app
+            .ensure_thread_channel(thread_id)
+            .store
+            .lock()
+            .await
+            .turns,
+    )
+    .push(Turn {
+        id: "existing-turn".to_string(),
+        client_turn_id: None,
+        root_turn_id: None,
+        items: vec![ThreadItem::untimed(title_user_message(
+            "user-message",
+            user_message,
+        ))],
+        items_view: Default::default(),
+        status: TurnStatus::Completed,
+        error: None,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
+    });
     while event_rx.try_recv().is_ok() {}
 
     app.handle_active_thread_event(

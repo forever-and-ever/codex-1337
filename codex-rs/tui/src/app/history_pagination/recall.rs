@@ -2,7 +2,7 @@
 
 use super::App;
 use super::AppServerSession;
-use super::HistoryContent;
+use crate::bottom_pane::Prompt;
 use crate::tui::TuiEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseEventKind;
@@ -39,17 +39,14 @@ impl App {
 
     pub(super) fn advance_prompt_recall(
         &mut self,
-        server: &AppServerSession,
-        page: &HistoryContent,
+        has_older_items: bool,
+        prompts: Vec<Prompt>,
         hidden: &HashSet<(&str, &str)>,
     ) {
         if self
             .chat_widget
-            .admit_earlier_prompts(page, hidden, self.overlay.is_none())
-            && !self
-                .chat_widget
-                .thread_id()
-                .is_some_and(|id| server.has_older_items(id))
+            .admit_earlier_prompts(prompts, hidden, self.overlay.is_none())
+            && !has_older_items
         {
             self.chat_widget.arm_prompt_recall(false);
         }

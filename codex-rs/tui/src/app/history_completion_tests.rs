@@ -51,7 +51,7 @@ fn split_turn_only_completes_on_the_page_with_its_last_item() {
     )];
     assert_eq!(
         group_turn_items(&history_items(&turns[0], &turns[0].items[1..]), &turns),
-        vec![(0..2, Some(&turns[0]))],
+        vec![(0..2, Some(0))],
     );
     assert_eq!(
         group_turn_items(&history_items(&turns[0], &turns[0].items[..1]), &turns),
@@ -72,11 +72,7 @@ fn multiple_turns_keep_item_groups_and_completion_order() {
         .collect::<Vec<_>>();
     assert_eq!(
         group_turn_items(&items, &turns),
-        vec![
-            (0..2, Some(&turns[0])),
-            (2..3, Some(&turns[1])),
-            (3..4, Some(&turns[2]))
-        ],
+        vec![(0..2, Some(0)), (2..3, Some(1)), (3..4, Some(2))],
     );
 }
 
@@ -90,30 +86,22 @@ fn itemless_interruptions_keep_their_position_on_the_owning_page() {
     ];
     assert_eq!(
         group_turn_items(&history_items(&turns[1], &turns[1].items), &turns),
-        vec![
-            (0..0, Some(&turns[0])),
-            (0..1, Some(&turns[1])),
-            (1..1, Some(&turns[2]))
-        ],
+        vec![(0..0, Some(0)), (0..1, Some(1)), (1..1, Some(2))],
     );
     assert_eq!(
         group_turn_items(&history_items(&turns[3], &turns[3].items), &turns),
-        vec![(0..1, Some(&turns[3]))],
+        vec![(0..1, Some(3))],
     );
     turns[0].status = TurnStatus::Failed;
     turns[2].status = TurnStatus::Failed;
     assert_eq!(
         group_turn_items(&history_items(&turns[1], &turns[1].items), &turns),
-        vec![
-            (0..0, Some(&turns[0])),
-            (0..1, Some(&turns[1])),
-            (1..1, Some(&turns[2]))
-        ],
+        vec![(0..0, Some(0)), (0..1, Some(1)), (1..1, Some(2))],
     );
     turns[0].items_view = TurnItemsView::NotLoaded;
     turns[2].items_view = TurnItemsView::NotLoaded;
     assert_eq!(
         group_turn_items(&history_items(&turns[3], &turns[3].items), &turns),
-        vec![(0..1, Some(&turns[3]))],
+        vec![(0..1, Some(3))],
     );
 }

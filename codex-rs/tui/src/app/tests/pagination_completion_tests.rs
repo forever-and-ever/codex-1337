@@ -478,6 +478,7 @@ async fn older_pagination_completion_footers_follow_answers_without_overlap_dupl
         .lock()
         .await
         .turns
+        .as_ref()
         .clone();
     app.overlay = None;
     app.transcript_cells.clear();
@@ -614,28 +615,48 @@ async fn beginning_navigation_holds_the_view_until_the_last_page_arrives() -> Re
         )
         .await?;
         assert!(app_server.is_older_history_page_pending(thread_id, &final_cursor));
-        let final_event = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
-            while let Some(event) = event_rx.recv().await {
-                if matches!(event, AppEvent::OlderThreadHistoryLoaded { .. }) {
-                    return Some(event);
+        // A replay can replace the retained window while its page is in the queue.
+        // Preserve that live state and repeat the read without moving the viewport.
+        for replace_window in [initial_scroll == 0, false] {
+            let final_event = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
+                while let Some(event) = event_rx.recv().await {
+                    if matches!(event, AppEvent::OlderThreadHistoryLoaded { .. }) {
+                        return Some(event);
+                    }
                 }
+                None
+            })
+            .await?
+            .expect("final page completion");
+            assert!(matches!(
+                &final_event,
+                AppEvent::OlderThreadHistoryLoaded { result: Ok(_), .. }
+            ));
+            // A draw while the completion is waiting must leave the viewport and loading intent intact.
+            app.handle_owned_transcript_event(&mut tui, &mut app_server, &TuiEvent::Draw)?;
+            assert_eq!(
+                (render(&mut app, &mut tui)?, app.transcript_view.history),
+                (before.clone(), TranscriptHistoryState::LoadingBeginning),
+            );
+            if replace_window {
+                let mut store = app.thread_event_channels[&thread_id].store.lock().await;
+                let retained = Arc::make_mut(&mut store.turns);
+                retained.last_mut().expect("retained turn").duration_ms = Some(54321);
             }
-            None
-        })
-        .await?
-        .expect("final page completion");
-        assert!(matches!(
-            &final_event,
-            AppEvent::OlderThreadHistoryLoaded { result: Ok(HistoryPage::Items(page)), .. }
-                if page.next_cursor.is_none()
-        ));
-        // A draw while the completion is waiting must leave the viewport and loading intent intact.
-        app.handle_owned_transcript_event(&mut tui, &mut app_server, &TuiEvent::Draw)?;
-        assert_eq!(
-            (render(&mut app, &mut tui)?, app.transcript_view.history),
-            (before, TranscriptHistoryState::LoadingBeginning),
-        );
-        Box::pin(app.handle_event(&mut tui, &mut app_server, final_event)).await?;
+            Box::pin(app.handle_event(&mut tui, &mut app_server, final_event)).await?;
+            if !replace_window {
+                break;
+            }
+            assert!(app_server.is_older_history_page_pending(thread_id, &final_cursor));
+        }
+        if initial_scroll == 0 {
+            let store = app.thread_event_channels[&thread_id].store.lock().await;
+            assert_eq!(
+                store.turns.last().expect("retained turn").duration_ms,
+                Some(54321)
+            );
+        }
+
         let final_buffer = render(&mut app, &mut tui)?;
         let visible = final_buffer
             .content()
@@ -812,12 +833,13 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
             (0, TranscriptHistoryState::LoadingBeginning, true),
         );
     }
+    let expired = app
+        .history_page_owner(&app_server, thread_id)
+        .expect("history attachment");
     let failure = AppEvent::OlderThreadHistoryLoaded {
         thread_id,
         cursor: cursor.clone(),
-        owner: app
-            .history_page_owner(&app_server, thread_id)
-            .expect("history attachment"),
+        owner: expired.clone(),
         result: Err("current request failed".to_string()),
     };
     Box::pin(app.handle_event(&mut tui, &mut app_server, failure)).await?;
@@ -833,6 +855,18 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
         app_server.begin_older_history_page(thread_id),
         Some(cursor.clone())
     );
+    // The retried request has identical cursor text; a receipt from the
+    // failed attempt cannot consume the retry or revive its failure.
+    app.handle_older_history_page(
+        &mut tui,
+        &mut app_server,
+        thread_id,
+        &cursor,
+        &expired,
+        Err("late failure".into()),
+    )
+    .await?;
+    assert!(app_server.is_older_history_page_pending(thread_id, &cursor));
     app_server.cancel_older_history_page(
         thread_id,
         &HistoryPage::Items("obsolete-cursor".to_string()),

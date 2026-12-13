@@ -161,7 +161,7 @@ impl Admission {
 }
 
 #[derive(Default)]
-pub(crate) struct Reducers(HashMap<ThreadId, HashMap<(ThreadId, String), ScopedCodeMode>>);
+pub(crate) struct Reducers(HashMap<ThreadId, HashMap<(ThreadId, String), Arc<ScopedCodeMode>>>);
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScopedCodeMode {
@@ -239,14 +239,31 @@ impl Reducers {
         display: ThreadId,
         incoming: &CodeModeCell,
     ) -> Result<Arc<dyn HistoryCell>, AdmissionFault> {
-        let incoming = incoming.scoped().ok_or(AdmissionFault::UnownedHydration)?;
+        let CodeModeCell::Scoped(incoming) = incoming else {
+            return Err(AdmissionFault::UnownedHydration);
+        };
         let owner = &incoming.owner;
-        let block = self
+        let slot = self
             .0
             .entry(display)
             .or_default()
-            .entry((owner.thread_id, owner.exec_call_id.clone()))
-            .or_insert_with(|| incoming.clone());
+            .entry((owner.thread_id, owner.exec_call_id.clone()));
+        // A fully prepared block normally needs no merge. Only a live revision
+        // or an overlap with the adjacent page can own newer child state.
+        let mut occupied = match slot {
+            std::collections::hash_map::Entry::Vacant(empty) => {
+                let mut adopted = Arc::clone(incoming);
+                if !adopted.facts.is_sorted_by_key(|fact| fact.created_at) {
+                    Arc::make_mut(&mut adopted)
+                        .facts
+                        .sort_by_key(|fact| fact.created_at);
+                }
+                empty.insert(Arc::clone(&adopted));
+                return Ok(Arc::new(CodeModeCell::Scoped(adopted)));
+            }
+            std::collections::hash_map::Entry::Occupied(occupied) => occupied,
+        };
+        let block = Arc::make_mut(occupied.get_mut());
         let retained = &mut block.owner;
         if retained.started_at_ms != owner.started_at_ms
             || retained
@@ -261,7 +278,7 @@ impl Reducers {
             retained.cell_id.clone_from(&owner.cell_id);
         }
         block.hydrate(incoming);
-        Ok(Arc::new(CodeModeCell::Scoped(block.clone())))
+        Ok(Arc::new(CodeModeCell::Scoped(Arc::clone(occupied.get()))))
     }
 
     pub(crate) fn admit(
@@ -278,12 +295,13 @@ impl Reducers {
             notification,
             source,
         } = admission;
-        let block = self
+        let current = self
             .0
             .entry(display)
             .or_default()
             .entry((owner.thread_id, owner.exec_call_id.clone()))
-            .or_insert_with(|| ScopedCodeMode::new(owner.clone(), animations));
+            .or_insert_with(|| Arc::new(ScopedCodeMode::new(owner.clone(), animations)));
+        let block = Arc::make_mut(current);
         let descriptor = &mut block.owner;
         if descriptor.started_at_ms != owner.started_at_ms
             || descriptor
@@ -412,7 +430,7 @@ impl Reducers {
         }
         Ok(Projection {
             opens_live: !active_before && block.is_active(),
-            block: Arc::new(CodeModeCell::Scoped(block.clone())),
+            block: Arc::new(CodeModeCell::Scoped(Arc::clone(current))),
             wait,
             tokens,
         })

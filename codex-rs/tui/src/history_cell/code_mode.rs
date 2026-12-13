@@ -143,7 +143,7 @@ impl HistoryCell for CodeModeFactCell {
 #[derive(Debug, Clone)]
 pub(crate) enum CodeModeCell {
     Legacy(LegacyCodeMode),
-    Scoped(ScopedCodeMode),
+    Scoped(Arc<ScopedCodeMode>),
 }
 
 #[derive(Debug, Clone)]

@@ -5,8 +5,8 @@ use super::HistoryEntry;
 use super::UserInput;
 use super::realtime;
 use super::user_messages::recalled_mentions_display;
-use crate::app_server_session::HistoryContent;
-use crate::app_server_session::HistoryPage;
+use crate::app_server_session::HistoryItem;
+use crate::bottom_pane::Prompt;
 use crate::prompt_order::PromptAnchor;
 use codex_app_server_protocol::ThreadItemPayload;
 use std::collections::HashSet;
@@ -35,28 +35,34 @@ impl ChatWidget {
         self.bottom_pane.awaiting_prompt()
     }
 
+    pub(crate) fn earlier_prompts(
+        items: &[HistoryItem],
+        hidden: &HashSet<(&str, &str)>,
+    ) -> Vec<Prompt> {
+        items
+            .iter()
+            .filter_map(|item| {
+                let ThreadItemPayload::UserMessage { content, id, .. } = &item.item.payload else {
+                    return None;
+                };
+                if hidden.contains(&item.key()) {
+                    return None;
+                }
+                Some(recall_entry(content).anchored(Some(PromptAnchor {
+                    turn_id: item.turn_id.clone(),
+                    item_id: id.clone(),
+                })))
+            })
+            .collect()
+    }
+
     pub(crate) fn admit_earlier_prompts(
         &mut self,
-        page: &HistoryContent,
+        prompts: Vec<Prompt>,
         hidden: &HashSet<(&str, &str)>,
         focused: bool,
     ) -> bool {
-        let HistoryPage::Items(items) = page else {
-            return false;
-        };
-        let prompts = items.iter().filter_map(|item| {
-            let ThreadItemPayload::UserMessage { content, id, .. } = &item.item.payload else {
-                return None;
-            };
-            if hidden.contains(&item.key()) {
-                return None;
-            }
-            Some(recall_entry(content).anchored(Some(PromptAnchor {
-                turn_id: item.turn_id.clone(),
-                item_id: id.clone(),
-            })))
-        });
         self.bottom_pane
-            .admit_earlier_prompts(prompts, hidden, focused)
+            .admit_earlier_prompts(prompts.into_iter(), hidden, focused)
     }
 }

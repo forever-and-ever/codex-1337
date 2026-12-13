@@ -39,10 +39,13 @@ impl AppServerSession {
         if !self.uses_embedded_app_server() {
             return;
         }
-        self.history_pagination
-            .entry(thread_id)
-            .or_default()
-            .history_mode = history_mode;
+        let page = self.history_pagination.entry(thread_id).or_default();
+        if page.history_mode != history_mode {
+            // A format change invalidates a pending request even if its cursor text survives.
+            let page = std::sync::Arc::make_mut(page);
+            page.history_mode = history_mode;
+            page.loading_older = false;
+        }
     }
 
     pub(crate) async fn resume_thread(

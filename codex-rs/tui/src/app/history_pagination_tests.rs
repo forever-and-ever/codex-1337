@@ -1,8 +1,11 @@
 //! Older pages must preserve newer events and identify repeated hidden prompts precisely.
 
+use super::projection::Projector;
+use super::projection::hidden_review_item_ids;
 use super::*;
 use crate::app::test_support::make_test_app;
 use crate::app_server_session::HistoryItem;
+use crate::app_server_session::HistoryPage;
 use crate::history_cell::ComputerActivityCell;
 use crate::history_cell::FinalMessageSeparator;
 use crate::history_cell::ForkedThreadHistoryCell;
@@ -35,25 +38,20 @@ fn turn(id: &str, status: TurnStatus, item_ids: &[&str]) -> Turn {
     }
 }
 
-#[test]
-fn overlapping_history_keeps_live_turn_state_and_newer_items() {
-    let mut current = vec![turn("shared", TurnStatus::InProgress, &["overlap", "live"])];
-    let older = vec![
-        turn("old", TurnStatus::Completed, &["first"]),
-        turn("shared", TurnStatus::Completed, &["before", "overlap"]),
-    ];
-    merge_older_turns(&mut current, older);
-    assert_eq!(
-        current,
-        vec![
-            turn("old", TurnStatus::Completed, &["first"]),
-            turn(
-                "shared",
-                TurnStatus::InProgress,
-                &["before", "overlap", "live"]
-            ),
-        ],
+fn page_cells(
+    app: &mut App,
+    tui: &mut tui::Tui,
+    thread_id: ThreadId,
+    turns: &[Turn],
+    items: Vec<HistoryItem>,
+) -> Vec<Arc<dyn HistoryCell>> {
+    let projection = Projector::capture(app).project(
+        thread_id,
+        &app.config.cwd,
+        turns,
+        HistoryPage::Items(items),
     );
+    app.seat_history_cells(tui, false, thread_id, turns, projection)
 }
 
 fn user_cell(message: &str) -> Arc<dyn HistoryCell> {
@@ -166,16 +164,14 @@ async fn resume_places_interruption_before_searches_split_across_pages() {
             item: turn.items[0].clone(),
         })
         .to_vec();
-    let cwd = app.config.cwd.clone();
+
     let mut tui = crate::tui::test_support::make_test_tui().expect("test terminal");
-    let older = app.project_older_history_cells(
+    let older = page_cells(
+        &mut app,
         &mut tui,
-        HistoryPage::Items(page),
-        &[canceled, audit],
-        &HashSet::new(),
         ThreadId::new(),
-        &cwd,
-        RawReasoningVisibility::Hidden,
+        &[canceled, audit],
+        page,
     );
     cells.splice(0..0, older);
     let rows = cells
@@ -213,7 +209,7 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
     ] {
         let mut app = make_test_app().await;
         let mut tui = crate::tui::test_support::make_test_tui().unwrap();
-        let cwd = app.config.cwd.clone();
+
         let thread_id = ThreadId::new();
         let expected_completions = usize::from(status == TurnStatus::Completed);
         let mut first = turn("first", status, &[]);
@@ -250,15 +246,7 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
             })
             .collect::<Vec<_>>();
 
-        let cells = app.project_older_history_cells(
-            &mut tui,
-            HistoryPage::Items(items.clone()),
-            &turns,
-            &hidden,
-            thread_id,
-            &cwd,
-            RawReasoningVisibility::Hidden,
-        );
+        let cells = page_cells(&mut app, &mut tui, thread_id, &turns, items.clone());
         let groups = cells
             .iter()
             .filter_map(|cell| cell.as_any().downcast_ref::<ComputerActivityCell>())
@@ -281,15 +269,7 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
             ),
         );
 
-        let repeated = app.project_older_history_cells(
-            &mut tui,
-            HistoryPage::Items(items),
-            &turns,
-            &hidden,
-            thread_id,
-            &cwd,
-            RawReasoningVisibility::Hidden,
-        );
+        let repeated = page_cells(&mut app, &mut tui, thread_id, &turns, items);
         assert_eq!(
             repeated
                 .iter()

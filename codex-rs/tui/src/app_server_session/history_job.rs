@@ -6,6 +6,8 @@ use super::HistoryHydrationScope;
 use super::Result;
 use super::Thread;
 use super::ThreadId;
+pub(crate) use super::history::older::PageAdvance;
+pub(crate) use super::history::older::PageTicket;
 use super::history::preparation::HistoryPaginationUpdate;
 use super::history::preparation::{self};
 use super::session_preparation::RequestPolicy;

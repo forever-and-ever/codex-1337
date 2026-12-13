@@ -243,16 +243,14 @@ async fn history_hydration_metadata_tracks_missing_turns_and_stale_completions_k
             backwards_cursor: None,
         })),
     ] {
-        crate::boxed_future!(app.handle_event(
+        app.handle_older_history_page(
             &mut tui,
             &mut server,
-            AppEvent::OlderThreadHistoryLoaded {
-                thread_id: target.thread_id,
-                cursor: old_cursor.clone(),
-                owner: owner.clone(),
-                result,
-            },
-        ))
+            target.thread_id,
+            &old_cursor,
+            &owner,
+            result,
+        )
         .await?;
         assert!(server.is_older_history_page_pending(target.thread_id, &cursor));
         assert_eq!(

@@ -121,7 +121,7 @@ pub(super) enum ThreadEventAttachment {
 #[derive(Debug)]
 pub(super) struct ThreadEventStore {
     pub(super) session: Option<ThreadSessionState>,
-    pub(super) turns: Vec<Turn>,
+    pub(super) turns: Arc<Vec<Turn>>,
     pub(super) buffer: VecDeque<ThreadBufferedEvent>,
     /// Requests the server is still waiting on, in arrival order. They leave only through
     /// resolution or cancellation, never through transcript eviction.
@@ -184,7 +184,7 @@ impl ThreadEventStore {
     pub(super) fn new(capacity: usize) -> Self {
         Self {
             session: None,
-            turns: Vec::new(),
+            turns: Arc::default(),
             buffer: VecDeque::new(),
             unresolved_requests: Vec::new(),
             attachment_prefix: None,
@@ -268,7 +268,7 @@ impl ThreadEventStore {
             .find(|turn| matches!(turn.status, TurnStatus::InProgress))
             .map(|turn| turn.id.clone());
         self.latest_turn_id = turns.last().map(|turn| turn.id.clone());
-        self.turns = turns;
+        self.turns = Arc::new(turns);
     }
 
     pub(super) fn set_active_turn_id(&mut self, turn_id: String) {
@@ -363,8 +363,7 @@ impl ThreadEventStore {
                 }) {
                     self.active_reasoning_item = None;
                 }
-                for turn in self
-                    .turns
+                for turn in Arc::make_mut(&mut self.turns)
                     .iter_mut()
                     .filter(|turn| turn.id == discarded.turn_id)
                 {
@@ -482,7 +481,7 @@ impl ThreadEventStore {
         let mut snapshot = ThreadEventSnapshot {
             session: self.session.clone(),
             delegated_turns: self.delegated_turns.iter().cloned().collect(),
-            turns: self.turns.clone(),
+            turns: self.turns.as_ref().clone(),
             // Thread switches replay buffered events into a rebuilt ChatWidget. Only replay
             // interactive prompts that are still pending, or answered approvals/input will reappear.
             events: self

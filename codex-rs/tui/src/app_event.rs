@@ -648,12 +648,12 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
     },
 
-    /// One background-loaded page of older Ctrl+T transcript history.
+    /// Prepared page for the requesting transcript or prompt recall.
     OlderThreadHistoryLoaded {
         thread_id: ThreadId,
         cursor: crate::app_server_session::HistoryCursor,
         owner: crate::app::HistoryPageOwner,
-        result: Result<crate::app_server_session::HistoryResponse, String>,
+        result: Result<Box<crate::app::PreparedPage>, String>,
     },
 
     /// Open the filename prompt for an on-demand Markdown transcript export.

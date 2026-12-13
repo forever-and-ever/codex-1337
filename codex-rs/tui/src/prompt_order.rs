@@ -126,7 +126,18 @@ struct Interval {
     cursor: usize,
 }
 
-pub(crate) fn reordered(cells: &[Arc<dyn HistoryCell>]) -> Vec<Arc<dyn HistoryCell>> {
+pub(crate) fn reordered(cells: &[Arc<dyn HistoryCell>]) -> Option<Vec<Arc<dyn HistoryCell>>> {
+    let mut arrivals = cells
+        .iter()
+        .enumerate()
+        .filter_map(|(index, cell)| {
+            cell.as_any()
+                .downcast_ref::<ArrivalCell>()
+                .and_then(ArrivalCell::placement)
+                .map(|placement| (index, placement))
+        })
+        .peekable();
+    arrivals.peek()?;
     let users = cells
         .iter()
         .enumerate()
@@ -148,14 +159,8 @@ pub(crate) fn reordered(cells: &[Arc<dyn HistoryCell>]) -> Vec<Arc<dyn HistoryCe
     let mut intervals = BTreeMap::<Option<usize>, Interval>::new();
     let mut membership = BTreeMap::new();
     let mut unresolved = std::collections::BTreeSet::new();
-    for (index, cell) in cells.iter().enumerate() {
-        let Some(placement) = cell
-            .as_any()
-            .downcast_ref::<ArrivalCell>()
-            .and_then(ArrivalCell::placement)
-        else {
-            continue;
-        };
+    for (index, placement) in arrivals {
+        let cell = &cells[index];
         let Some(&anchor) = source_users.get(placement.user_response_item_id.as_str()) else {
             unresolved.insert(index);
             continue;
@@ -217,6 +222,9 @@ pub(crate) fn reordered(cells: &[Arc<dyn HistoryCell>]) -> Vec<Arc<dyn HistoryCe
             unresolved.extend(interval.arrivals.into_iter().map(|(index, _)| index));
         }
     }
+    if intervals.is_empty() {
+        return None;
+    }
     membership.retain(|_, (right, _)| intervals.contains_key(right));
     // Admission emits peers in source order. Keep that persisted order across
     // batches; sampled indices are not comparable after a history replacement.
@@ -249,9 +257,11 @@ pub(crate) fn reordered(cells: &[Arc<dyn HistoryCell>]) -> Vec<Arc<dyn HistoryCe
                 .map(|(_, cell)| Arc::clone(cell)),
         );
     }
-    ordered
+    Some(ordered)
 }
 
 pub(crate) fn normalize(cells: &mut Vec<Arc<dyn HistoryCell>>) {
-    *cells = reordered(cells);
+    if let Some(ordered) = reordered(cells) {
+        *cells = ordered;
+    }
 }
