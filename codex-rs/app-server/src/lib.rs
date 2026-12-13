@@ -13,6 +13,7 @@ use codex_login::AuthManager;
 #[cfg(debug_assertions)]
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::CliConfigOverrides;
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -35,7 +36,7 @@ use crate::plugin_config_reload::PluginStartupConfig;
 use crate::shutdown::ShutdownAction;
 use crate::shutdown::ShutdownSignal;
 use crate::shutdown::ShutdownState;
-use crate::shutdown::shutdown_signal;
+use crate::shutdown::shutdown_signals;
 use crate::transport::CHANNEL_CAPACITY;
 use crate::transport::ConnectionOrigin;
 use crate::transport::DaemonShutdownAccess;
@@ -723,8 +724,9 @@ pub async fn run_main_with_transport_options(
         WebSocketCompression::Plain
     };
     let single_client_mode = matches!(&transport, AppServerTransport::Stdio);
-    let graceful_signal_restart_enabled =
-        runtime_options.install_shutdown_signal_handler && !single_client_mode;
+    let mut signals =
+        shutdown_signals(runtime_options.install_shutdown_signal_handler && !single_client_mode)?;
+    let (handoff, final_signals) = oneshot::channel();
     let mut app_server_client_name_rx = None;
 
     match &transport {
@@ -967,7 +969,6 @@ pub async fn run_main_with_transport_options(
             let mut snapshot_finished = !managed_daemon;
             let mut client_disconnect = ClientDisconnect::default();
             let mut shutdown_state = ShutdownState::default();
-            let mut shutdown_signal_future = Box::pin(shutdown_signal());
             let exit_reason = loop {
                 let ready_to_exit = matches!(
                     shutdown_state.update(
@@ -999,15 +1000,7 @@ pub async fn run_main_with_transport_options(
                     _ = &mut snapshot, if matches!(shutdown_state, ShutdownState::Draining { .. } | ShutdownState::Forced) && active_admissions_rx.borrow().requests == 0 && !snapshot_finished => {
                         snapshot_finished = true;
                     }
-                    shutdown_signal_result = &mut shutdown_signal_future, if graceful_signal_restart_enabled && !shutdown_state.forced() => {
-                        shutdown_signal_future.set(shutdown_signal());
-                        let signal = match shutdown_signal_result {
-                            Ok(signal) => signal,
-                            Err(err) => {
-                                warn!("failed to listen for shutdown signal during graceful restart drain: {err}");
-                                continue;
-                            }
-                        };
+                    Some(signal) = signals.next() => {
                         if matches!(signal, crate::shutdown::ShutdownSignal::Forceable) {
                             recorder.dump_before_shutdown(&recorder_dumps, codex_flight_recorder::Process::AppServer);
                         }
@@ -1208,6 +1201,9 @@ pub async fn run_main_with_transport_options(
             }
             drop(snapshot);
             drop(thread_listener_tasks);
+            if matches!(shutdown_state, ShutdownState::Draining { .. }) {
+                let _ = handoff.send(signals);
+            }
             if !shutdown_state.forced() {
                 futures::future::join_all(connections.iter().map(|(&connection_id, session)| {
                     processor.connection_closed(connection_id, session)
@@ -1236,18 +1232,14 @@ pub async fn run_main_with_transport_options(
 
     drop(transport_event_tx);
 
-    if matches!(processor_handle.await, Ok(AppServerExit::Forced)) {
-        outbound_handle.abort();
-        return Ok(AppServerExit::Forced);
-    }
-    let _ = outbound_handle.await;
-
-    transport_shutdown_token.cancel();
-    for handle in transport_accept_handles {
-        let _ = handle.await;
-    }
-
-    Ok(AppServerExit::Graceful)
+    Ok(shutdown::finish(
+        final_signals,
+        processor_handle,
+        outbound_handle,
+        transport_shutdown_token,
+        transport_accept_handles,
+    )
+    .await)
 }
 
 struct SqliteRecoveryNotice {

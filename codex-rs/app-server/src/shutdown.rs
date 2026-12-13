@@ -1,9 +1,15 @@
 //! Explicit shutdown drains immediately; installation waits for idle without denying service.
 
+use crate::AppServerExit;
 use crate::turn_admission::Admissions;
 use crate::turn_admission::TurnAdmission;
+use futures::StreamExt;
+use futures::stream::BoxStream;
 use std::io;
+use tokio::sync::oneshot;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 #[derive(Default)]
@@ -31,29 +37,89 @@ pub(crate) enum ShutdownSignal {
     WhenIdle,
 }
 
-pub(crate) async fn shutdown_signal() -> io::Result<ShutdownSignal> {
+/// Subscribe once. A force signal must survive the handoff from dispatch to final cleanup.
+pub(crate) fn shutdown_signals(enabled: bool) -> io::Result<BoxStream<'static, ShutdownSignal>> {
+    if !enabled {
+        return Ok(futures::stream::pending().boxed());
+    }
+
     #[cfg(unix)]
     {
         use tokio::signal::unix::SignalKind;
         use tokio::signal::unix::signal;
 
-        let mut term = signal(SignalKind::terminate())?;
-        let mut hangup = signal(SignalKind::hangup())?;
-        tokio::select! {
-            ctrl_c_result = tokio::signal::ctrl_c() => ctrl_c_result.map(|()| ShutdownSignal::Forceable),
-            _ = term.recv() => Ok(ShutdownSignal::Forceable),
-            _ = hangup.recv() => Ok(ShutdownSignal::WhenIdle),
-        }
+        let interrupt = signal(SignalKind::interrupt())?;
+        let terminate = signal(SignalKind::terminate())?;
+        let hangup = signal(SignalKind::hangup())?;
+        Ok(futures::stream::unfold(
+            (interrupt, terminate, hangup),
+            |(mut interrupt, mut terminate, mut hangup)| async move {
+                let signal = tokio::select! {
+                    Some(()) = interrupt.recv() => ShutdownSignal::Forceable,
+                    Some(()) = terminate.recv() => ShutdownSignal::Forceable,
+                    Some(()) = hangup.recv() => ShutdownSignal::WhenIdle,
+                    else => return None,
+                };
+                Some((signal, (interrupt, terminate, hangup)))
+            },
+        )
+        .fuse()
+        .boxed())
     }
 
     #[cfg(windows)]
     {
-        if tokio::signal::ctrl_c().await.is_err() {
-            // A detached daemon has no console; keep its local control path active.
-            std::future::pending::<()>().await;
-        }
-        Ok(ShutdownSignal::Forceable)
+        Ok(futures::stream::unfold((), |()| async {
+            if tokio::signal::ctrl_c().await.is_err() {
+                // A detached daemon has no console; keep its local control path active.
+                std::future::pending::<()>().await;
+            }
+            Some((ShutdownSignal::Forceable, ()))
+        })
+        .boxed())
     }
+}
+
+/// Only a committed drain hands off the listener. Further installs are never a reason to force.
+pub(crate) async fn finish(
+    handoff: oneshot::Receiver<BoxStream<'static, ShutdownSignal>>,
+    mut processor: JoinHandle<AppServerExit>,
+    mut outbound: JoinHandle<()>,
+    shutdown: CancellationToken,
+    transports: Vec<JoinHandle<()>>,
+) -> AppServerExit {
+    let drain = async {
+        if matches!((&mut processor).await, Ok(AppServerExit::Forced)) {
+            return AppServerExit::Forced;
+        }
+        let _ = (&mut outbound).await;
+        shutdown.cancel();
+        for handle in transports {
+            let _ = handle.await;
+        }
+        AppServerExit::Graceful
+    };
+    let force = async {
+        let Ok(signals) = handoff.await else {
+            return false;
+        };
+        signals
+            .any(|signal| std::future::ready(matches!(signal, ShutdownSignal::Forceable)))
+            .await
+    };
+    let exit = tokio::select! {
+        result = drain => result,
+        true = force => {
+            info!("forcing restart during final cleanup");
+            AppServerExit::Forced
+        }
+    };
+    if exit == AppServerExit::Forced {
+        shutdown.cancel();
+        processor.abort();
+        outbound.abort();
+    }
+    exit
 }
 
 impl ShutdownState {

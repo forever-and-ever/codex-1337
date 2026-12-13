@@ -53,8 +53,8 @@ fn shutdown_waits_for_admitted_requests_but_force_remains_available() {
 }
 
 #[cfg(unix)]
-#[test]
-fn pending_upgrade_keeps_admission_open_until_requests_and_turns_are_idle() {
+#[tokio::test]
+async fn pending_upgrade_keeps_admission_open_until_requests_and_turns_are_idle() {
     let admission = TurnAdmission::default();
     let mut active = admission.subscribe_active();
     let (running_tx, mut running) = watch::channel(/*init*/ 0);
@@ -114,4 +114,24 @@ fn pending_upgrade_keeps_admission_open_until_requests_and_turns_are_idle() {
         ShutdownAction::Finish
     );
     assert!(admission.admit().is_err());
+
+    // The listener has closed. Another install still cannot force a blocked cleanup.
+    let (send, signals) = futures::channel::mpsc::unbounded();
+    let (handoff, cleanup) = oneshot::channel();
+    assert!(handoff.send(signals.boxed()).is_ok());
+    let exit = finish(
+        cleanup,
+        tokio::spawn(std::future::pending()),
+        tokio::spawn(async {}),
+        CancellationToken::new(),
+        Vec::new(),
+    );
+    tokio::pin!(exit);
+    send.unbounded_send(ShutdownSignal::WhenIdle).unwrap();
+    assert!(futures::poll!(&mut exit).is_pending());
+    send.unbounded_send(ShutdownSignal::Forceable).unwrap();
+    assert_eq!(
+        futures::poll!(exit),
+        std::task::Poll::Ready(AppServerExit::Forced)
+    );
 }
