@@ -88,6 +88,11 @@ install:
     cargo fetch
     exit $LASTEXITCODE
 
+# Prove the Rust kernels without compiling the workspace.
+[unix]
+verify:
+    {{ justfile_directory() }}/scripts/verify.py
+
 # Run nextest with --no-fail-fast so all tests are run.
 #
 # Run `cargo install --locked cargo-nextest` if you don't have it installed.

@@ -19,6 +19,7 @@
 //! The whole file is a valid zstd stream. Every byte offset stored elsewhere (thread history,
 //! fork prefixes) is logical: it addresses the decoded JSONL, as plain rollouts store directly.
 
+mod index;
 mod quarantine;
 mod reader;
 mod survey;
@@ -70,6 +71,15 @@ fn u32_le(bytes: &[u8]) -> u32 {
 
 fn u64_le(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes[..8].try_into().unwrap_or_default())
+}
+
+fn advance_logical(start: u64, bytes: usize) -> io::Result<u64> {
+    start.checked_add(bytes as u64).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "rollout logical length overflows u64",
+        )
+    })
 }
 
 /// An offset or length within a rollout as an in-memory index.

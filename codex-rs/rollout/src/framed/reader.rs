@@ -6,9 +6,9 @@ use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 
+use super::index::FrameIndex;
 use super::read_exact_at;
 use super::survey::Remainder;
-use super::survey::Span;
 use super::survey::survey;
 use super::to_index;
 
@@ -16,10 +16,9 @@ use super::to_index;
 /// last read stays decoded, so repeated and backward reads decode each frame at most once in turn.
 pub(crate) struct FramedReader {
     file: File,
-    pub(super) spans: Vec<Span>,
+    pub(super) spans: FrameIndex,
     /// Complete lines after the last trailed frame: the open frame's, or an untrailed frame's.
     pub(super) tail: Vec<u8>,
-    pub(super) tail_start: u64,
     position: u64,
     decoded: Option<(usize, Vec<u8>)>,
 }
@@ -27,21 +26,14 @@ pub(crate) struct FramedReader {
 impl FramedReader {
     pub(crate) fn open(file: File) -> io::Result<Self> {
         let survey = survey(&file)?;
-        let closed_end = survey.closed_logical_end();
-        let (tail_start, tail) = match survey.remainder {
-            Remainder::Closed => (closed_end, Vec::new()),
-            Remainder::Untrailed { span, content } => (span.logical_start, content),
-            Remainder::Open {
-                logical_start,
-                content,
-                ..
-            } => (logical_start, content),
+        let tail = match survey.remainder {
+            Remainder::Closed => Vec::new(),
+            Remainder::Untrailed { content, .. } | Remainder::Open { content, .. } => content,
         };
         Ok(Self {
             file,
             spans: survey.spans,
             tail,
-            tail_start,
             position: 0,
             decoded: None,
         })
@@ -49,18 +41,14 @@ impl FramedReader {
 
     /// Decoded length of the snapshot.
     pub(crate) fn logical_len(&self) -> u64 {
-        self.tail_start + self.tail.len() as u64
+        self.spans.logical_end() + self.tail.len() as u64
     }
 
     /// The decoded bytes from `position` to the end of the piece containing it.
     fn piece(&mut self, position: u64) -> io::Result<&[u8]> {
-        if position >= self.tail_start {
-            return Ok(&self.tail[to_index(position - self.tail_start)?..]);
-        }
-        let index = self
-            .spans
-            .partition_point(|span| span.logical_end() <= position);
-        let span = self.spans[index];
+        let Some((index, span)) = self.spans.locate(position) else {
+            return Ok(&self.tail[to_index(position - self.spans.logical_end())?..]);
+        };
         if self
             .decoded
             .as_ref()

@@ -1,21 +1,11 @@
-use schemars::JsonSchema;
-use serde::Deserialize;
-use serde::Serialize;
+mod identity;
+
+pub use identity::DEFAULT_FUNCTION_NAMESPACE;
+pub use identity::ToolName;
 use std::cmp::Ordering;
 use std::fmt;
 
-/// Namespace used for top-level function and custom tools.
-pub const DEFAULT_FUNCTION_NAMESPACE: &str = "functions";
-
 // TELOS(canonical-tool-identity): Display aliases never replace structured identity in dispatch or hook policy.
-
-/// Identifies a callable tool, preserving the namespace split when the model
-/// provides one.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema, ts_rs::TS)]
-pub struct ToolName {
-    pub name: String,
-    pub namespace: Option<String>,
-}
 
 impl ToolName {
     pub fn new(namespace: Option<String>, name: impl Into<String>) -> Self {
@@ -44,13 +34,6 @@ impl ToolName {
             self.namespace = Some(DEFAULT_FUNCTION_NAMESPACE.to_string());
         }
         self
-    }
-
-    pub fn is_default_namespace(&self) -> bool {
-        matches!(
-            self.namespace.as_deref(),
-            None | Some("") | Some(DEFAULT_FUNCTION_NAMESPACE)
-        )
     }
 }
 

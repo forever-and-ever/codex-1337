@@ -15,26 +15,13 @@ use super::HINT_MAGIC;
 use super::TRAILER_BODY_LEN;
 use super::TRAILER_LEN;
 use super::TRAILER_MAGIC;
+use super::advance_logical;
+use super::index::FrameIndex;
+use super::index::Span;
 use super::read_exact_at;
 use super::to_index;
 use super::u32_le;
 use super::u64_le;
-
-/// One closed frame: its compressed extent and the logical bytes it decodes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Span {
-    pub(super) start: u64,
-    /// Just past the frame: the offset of its trailer.
-    pub(super) end: u64,
-    pub(super) logical_start: u64,
-    pub(super) logical_len: u64,
-}
-
-impl Span {
-    pub(super) fn logical_end(&self) -> u64 {
-        self.logical_start + self.logical_len
-    }
-}
 
 /// What follows the newest valid trailer.
 pub(super) enum Remainder {
@@ -56,7 +43,7 @@ pub(super) enum Remainder {
 
 pub(super) struct Survey {
     /// Trailed frames, oldest first.
-    pub(super) spans: Vec<Span>,
+    pub(super) spans: FrameIndex,
     /// Offset of the newest valid trailer, or 0 when none exists.
     pub(super) last_trailer: u64,
     /// The trailer the hint names, which may be stale.
@@ -64,12 +51,6 @@ pub(super) struct Survey {
     pub(super) remainder: Remainder,
     /// Bytes from here on are torn or foreign.
     pub(super) valid_end: u64,
-}
-
-impl Survey {
-    pub(super) fn closed_logical_end(&self) -> u64 {
-        self.spans.last().map_or(0, Span::logical_end)
-    }
 }
 
 pub(super) fn encode_hint(last_trailer: u64) -> [u8; HINT_LEN] {
@@ -140,7 +121,7 @@ pub(super) fn survey(file: &File) -> io::Result<Survey> {
     let (len, hinted) = read_hint(file)?;
     // A chain that fails verification is ignored; walking from the start recovers the layout.
     let (mut spans, mut last_trailer) = chain(file, hinted, len)?.unwrap_or_default();
-    let mut logical = spans.last().map_or(0, Span::logical_end);
+    let mut logical = spans.logical_end();
     let mut at = if last_trailer == 0 {
         HINT_LEN as u64
     } else {
@@ -166,7 +147,12 @@ pub(super) fn survey(file: &File) -> io::Result<Survey> {
                     .slice(end, TRAILER_LEN as u64)?
                     .and_then(|trailer| decode_trailer(trailer, end));
                 if trailed == Some((span, last_trailer)) {
-                    spans.push(span);
+                    if !spans.push(span) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "discontinuous rollout frame",
+                        ));
+                    }
                     last_trailer = end;
                     logical = span.logical_end();
                     at = end + TRAILER_LEN as u64;
@@ -193,6 +179,9 @@ pub(super) fn survey(file: &File) -> io::Result<Survey> {
             Scanned::Open { .. } => break (Remainder::Closed, at),
         }
     };
+    if let Remainder::Open { content, .. } | Remainder::Untrailed { content, .. } = &remainder {
+        advance_logical(logical, content.len())?;
+    }
     Ok(Survey {
         spans,
         last_trailer,
@@ -203,7 +192,7 @@ pub(super) fn survey(file: &File) -> io::Result<Survey> {
 }
 
 /// The trailed frames the hint names, oldest first, if the whole chain verifies.
-fn chain(file: &File, hinted: u64, len: u64) -> io::Result<Option<(Vec<Span>, u64)>> {
+fn chain(file: &File, hinted: u64, len: u64) -> io::Result<Option<(FrameIndex, u64)>> {
     let mut spans = Vec::new();
     let mut at = hinted;
     while at != 0 {
@@ -230,14 +219,7 @@ fn chain(file: &File, hinted: u64, len: u64) -> io::Result<Option<(Vec<Span>, u6
         at = previous;
     }
     spans.reverse();
-    let mut logical = 0;
-    for span in &spans {
-        if span.logical_start != logical {
-            return Ok(None);
-        }
-        logical = span.logical_end();
-    }
-    Ok(Some((spans, hinted)))
+    Ok(FrameIndex::from_spans(spans).map(|index| (index, hinted)))
 }
 
 enum Scanned {

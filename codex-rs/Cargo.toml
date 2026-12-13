@@ -605,7 +605,7 @@ zstd = "0.13.5"
 wiremock = "0.6"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codex_bazel)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codex_bazel)', 'cfg(verus_keep_ghost)'] }
 
 [workspace.lints.clippy]
 await_holding_invalid_type = "deny"

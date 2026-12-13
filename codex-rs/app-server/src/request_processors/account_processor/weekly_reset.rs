@@ -1,5 +1,8 @@
 //! Only the managed daemon watches reset credits. The durable claim precedes the POST:
 //! a crash may lose an attempt, but cannot turn one authorization into two spends.
+mod automatic;
+
+use self::automatic::claim;
 use super::AccountRequestProcessor;
 use super::quota::QuotaCapability;
 use super::quota_cache::QuotaFreshness;
@@ -48,16 +51,7 @@ struct Record {
     claims: HashMap<String, i64>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-enum Intent {
-    #[default]
-    Off,
-    Armed {
-        credit_id: Option<String>,
-        expires_at: Option<i64>,
-    },
-    Attempt(Option<Outcome>),
-}
+type Intent = automatic::Intent<Outcome>;
 
 enum Change {
     Set(Intent),
@@ -105,16 +99,14 @@ impl Record {
                 credit_id,
                 expires_at,
             } => {
-                if let (Some(id), Some(at)) = (&credit_id, expires_at)
-                    && (at <= now || self.claims.insert(id.clone(), at).is_some())
-                {
+                if !claim(
+                    &mut self.intent,
+                    &mut self.claims,
+                    credit_id,
+                    expires_at,
+                    now,
+                ) {
                     return Ok(false);
-                }
-                // Rescue of a different credit leaves a named weekly arm intact.
-                if !matches!(&self.intent, Intent::Armed { credit_id: Some(armed), .. }
-                    if Some(armed) != credit_id.as_ref())
-                {
-                    self.intent = Intent::Attempt(None);
                 }
             }
             Change::Set(intent) => {

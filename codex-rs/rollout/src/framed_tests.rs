@@ -128,6 +128,7 @@ fn sealing_after_any_crash_keeps_the_acknowledged_lines_and_quarantines_the_rest
         let spans = FramedReader::open(File::open(&path).expect("open"))
             .expect("survey")
             .spans;
+        let spans = spans.as_slice();
         let corrupted = (!spans.is_empty() && rng.random_bool(0.25)).then(|| {
             let span = spans[rng.random_range(0..spans.len())];
             let file = open_for_append(&path);
@@ -192,14 +193,14 @@ fn seeks_cross_closed_frames_and_the_open_frame() {
     }
     // The newest lines stay in the open frame.
     let mut reader = FramedReader::open(File::open(&path).expect("open")).expect("survey");
-    assert!(!reader.tail.is_empty() && reader.spans.len() > 10);
+    assert!(!reader.tail.is_empty() && reader.spans.as_slice().len() > 10);
     let len = expected.len() as u64;
     assert_eq!(reader.seek(SeekFrom::End(0)).expect("seek"), len);
     let mut positions = (0..200)
         .map(|_| rng.random_range(0..len))
         .collect::<Vec<_>>();
     positions.sort_unstable_by(|left, right| right.cmp(left));
-    positions.push(reader.tail_start - 1);
+    positions.push(reader.spans.logical_end() - 1);
     for start in positions {
         let count = rng.random_range(1..40_000u64);
         reader.seek(SeekFrom::Start(start)).expect("seek");
@@ -215,6 +216,17 @@ fn seeks_cross_closed_frames_and_the_open_frame() {
     let mut last = Vec::new();
     reader.read_to_end(&mut last).expect("read tail");
     assert_eq!(last, &expected[expected.len() - 5..]);
+
+    // A torn length can wrap the logical offset even when all physical links match.
+    // The fast index must yield to a forward scan, including the frame before the bad trailer.
+    let second = reader.spans.as_slice()[1];
+    drop(writer);
+    let file = open_for_append(&path);
+    write_all_at(&file, &u64::MAX.to_le_bytes(), second.end + 24).expect("corrupt logical length");
+    assert_eq!(
+        read_all(&path),
+        &expected[..to_index(second.logical_end()).expect("index")]
+    );
 }
 
 #[test]

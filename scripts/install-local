@@ -93,6 +93,7 @@ environment = os.environ | resolve_codex_v8_cargo_env(
 os.execvpe(sys.argv[2], sys.argv[2:], environment)
 PY
 
+    "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local/codex.d"
     for executable in codex codex-code-mode-host codex-wrangler-bridge; do
         install -Dm755 "$CARGO_TARGET_DIR/local/$executable" \
             "$package/bin/$executable"

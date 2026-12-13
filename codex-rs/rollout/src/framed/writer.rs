@@ -40,10 +40,11 @@ use super::HINT_TRAILER_FIELD;
 use super::IDLE_FRAME_CLOSE;
 use super::TRAILER_LEN;
 use super::WINDOW_LOG;
+use super::advance_logical;
+use super::index::Span;
 use super::quarantine::quarantine;
 use super::reader::FramedReader;
 use super::survey::Remainder;
-use super::survey::Span;
 use super::survey::encode_hint;
 use super::survey::encode_trailer;
 use super::survey::survey;
@@ -117,7 +118,7 @@ impl FramedWriter {
     fn seal(&mut self) -> io::Result<()> {
         let survey = survey(&self.file)?;
         self.last_trailer = survey.last_trailer;
-        self.logical_end = survey.closed_logical_end();
+        self.logical_end = survey.spans.logical_end();
         let cut = match &survey.remainder {
             Remainder::Closed => survey.valid_end,
             Remainder::Untrailed { span, .. } => span.end,
@@ -171,6 +172,7 @@ impl FramedWriter {
     /// crash; bulk re-encoding leaves it off for density.
     pub(crate) fn append(&mut self, line: &[u8], flush: bool) -> io::Result<()> {
         self.ensure_unchanged()?;
+        let next = advance_logical(self.logical_end, line.len())?;
         let open = *self.open.get_or_insert(OpenFrame {
             start: self.end,
             logical_start: self.logical_end,
@@ -182,7 +184,7 @@ impl FramedWriter {
             ZSTD_EndDirective::ZSTD_e_continue
         };
         self.compress(line, directive)?;
-        self.logical_end += line.len() as u64;
+        self.logical_end = next;
         self.open = Some(OpenFrame {
             last_append: Instant::now(),
             ..open

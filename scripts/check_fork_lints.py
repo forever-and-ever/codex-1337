@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # dependencies = []
 # ///
-"""Gate fork-owned Rust files on the house lint policy in codex-rs/fork-lints.toml.
+"""Verify the Rust kernels and gate fork-owned Rust files on the house lint policy in codex-rs/fork-lints.toml.
 
 A file is fork-owned when the latest merged or incoming upstream release lacks its path;
 upstream files keep upstream's [workspace.lints]. Clippy runs with every lint capped at
@@ -20,6 +20,8 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+from verify import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT / "codex-rs"
@@ -157,6 +159,7 @@ def main() -> int:
         help="report only fork files under this repo path prefix",
     )
     args = parser.parse_args()
+    verify()
     owner = ownership(args.only)
     scope = [arg for package in args.package for arg in ("-p", package)] or [
         "--workspace"
