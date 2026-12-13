@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
+import sys
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -325,15 +326,23 @@ class Fonts:
 
 
 def paint(
-    capture: Capture, pack: Pack, fonts: Fonts, audit: bool = False
+    capture: Capture,
+    pack: Pack,
+    fonts: Fonts,
+    audit: bool = False,
+    *,
+    rows: slice = slice(None),
 ) -> tuple[Image.Image, Counter[str]]:
+    if rows.stop is not None and rows.stop > len(capture.rows):
+        raise Invalid(f"--rows exceeds the capture's {len(capture.rows)} rows")
+    visible = capture.rows[rows]
     image = Image.new(
         "RGB",
-        (capture.width * fonts.width, len(capture.rows) * fonts.height),
+        (capture.width * fonts.width, len(visible) * fonts.height),
         pack.roles["ground:canvas"],
     )
     counts: Counter[str] = Counter()
-    for row_index, row in enumerate(capture.rows):
+    for row_index, row in enumerate(visible):
         x, y = 0, row_index * fonts.height
         for run in row:
             fg, bg = run.fg.value, run.bg.value
@@ -451,7 +460,16 @@ class Arguments:
     capture: Path | None = None
     out: Path = Path("swatch.png")
     audit: bool = False
-    scale: int = 1
+    scale: float = 1
+    rows: slice = slice(None)
+
+
+def row_window(value: str) -> slice:
+    if match := re.fullmatch(r"([0-9]+):([0-9]+)", value):
+        first, last = map(int, match.groups())
+        if 1 <= first <= last:
+            return slice(first - 1, last)
+    raise argparse.ArgumentTypeError("expected FIRST:LAST, one-based and inclusive")
 
 
 def main() -> None:
@@ -463,7 +481,6 @@ def main() -> None:
         action="store_true",
         help="orange corner marks identify literal-color cells; count each source once per cell",
     )
-    render.add_argument("--scale", type=int, default=1)
     contact = subs.add_parser("contact", help="compare packs side by side")
     contact.add_argument("--packs", type=Path, nargs="+", required=True)
     chip = subs.add_parser("chips", help="show every semantic role")
@@ -471,11 +488,24 @@ def main() -> None:
         sub.add_argument("--pack", type=Path, required=True)
     for sub in (render, contact):
         sub.add_argument("--capture", type=Path, required=True)
+        sub.add_argument(
+            "--scale",
+            type=float,
+            default=argparse.SUPPRESS,
+            help="image scale, e.g. 0.5 or 2",
+        )
+        sub.add_argument(
+            "--rows",
+            type=row_window,
+            default=argparse.SUPPRESS,
+            metavar="FIRST:LAST",
+            help="one-based capture rows, inclusive",
+        )
     for sub in (render, chip, contact):
         sub.add_argument("--out", type=Path, required=True)
     args = Arguments(**vars(parser.parse_args()))
-    if args.scale < 1:
-        parser.error("--scale must be a positive integer")
+    if not math.isfinite(args.scale) or args.scale <= 0:
+        parser.error("--scale must be finite and positive")
     try:
         fonts = Fonts.load()
         if args.command == "contact":
@@ -483,7 +513,9 @@ def main() -> None:
             panels: list[tuple[Pack, Image.Image]] = []
             for path in args.packs:
                 pack = Pack.load(path)
-                panel, _ = paint(Capture.load(args.capture, pack), pack, fonts)
+                panel, _ = paint(
+                    Capture.load(args.capture, pack), pack, fonts, rows=args.rows
+                )
                 panels.append((pack, panel))
             width = sum(panel.width for _, panel in panels) + 16 * (len(panels) - 1)
             result = Image.new(
@@ -509,22 +541,36 @@ def main() -> None:
             else:
                 assert args.capture is not None
                 capture = Capture.load(args.capture, pack)
-                result, counts = paint(capture, pack, fonts, args.audit)
+                result, counts = paint(capture, pack, fonts, args.audit, rows=args.rows)
                 if args.audit:
                     print("Literal color cells (each source counted once per cell):")
                     for source, count in sorted(counts.items()):
                         print(f"  {source}: {count}")
                     if not counts:
                         print("  none")
-                if args.scale != 1:
-                    result = result.resize(
-                        (result.width * args.scale, result.height * args.scale),
-                        Image.Resampling.NEAREST,
-                    )
+        if args.scale != 1:
+            width = round(result.width * args.scale)
+            height = round(result.height * args.scale)
+            if min(width, height) < 1:
+                parser.error("--scale leaves no pixels")
+            if Image.MAX_IMAGE_PIXELS and width * height > Image.MAX_IMAGE_PIXELS:
+                parser.error("--scale exceeds the image pixel budget")
+            result = result.resize(
+                (width, height),
+                Image.Resampling.LANCZOS
+                if args.scale < 1
+                else Image.Resampling.NEAREST,
+            )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         result.save(args.out, format="PNG")
         print(f"{args.out}: {result.width}×{result.height}")
-    except (Invalid, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (
+        Invalid,
+        OSError,
+        ValueError,
+        OverflowError,
+        subprocess.SubprocessError,
+    ) as error:
         parser.exit(2, f"swatch: {error}\n")
 
 

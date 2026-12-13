@@ -110,6 +110,15 @@ draws a smaller flowchart grammar than Mermaid's and rejects `subgraph`, so rend
 | `scripts/warpaint/swatch.py`, `flip.py` | render a capture, a chip sheet, a contact sheet or a flip page under any pack |
 | `scripts/warpaint/captures/<frame>.json` | live frames of a fabricated conversation, exported before binding by `just warpaint-capture` |
 
+To compare part of a frame, pass `--rows FIRST:LAST` (one-based, inclusive) and a positive
+`--scale` to `render` or `contact`. The window excludes the contact sheet's pack labels.
+
+```sh
+p=codex-rs/tui/src/warpaint/packs
+scripts/warpaint/swatch.py contact --packs "$p/slag.toml" "$p/eclipse.toml" \
+  --capture scripts/warpaint/captures/conversation.json --rows 12:28 --scale 0.5 --out swatch.png
+```
+
 A spec makes the decisions that give a palette its character and nothing else: the ground's
 hue, colorfulness and lightness; the ink's contrast; the voice's colorfulness,
 `lean` and `naturalism`; and the hue of each authored role. Every color is derived from them
