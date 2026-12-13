@@ -11,12 +11,12 @@ mod thread_delivery_tests;
 
 #[path = "tests/copy_mode_tests.rs"]
 mod copy_mode_tests;
-#[path = "tests/reply_review_tests.rs"]
-mod reply_review_tests;
 #[path = "tests/math_interruption_tests.rs"]
 mod math_interruption_tests;
 #[path = "tests/mcp_login_tests.rs"]
 mod mcp_login_tests;
+#[path = "tests/reply_review_tests.rs"]
+mod reply_review_tests;
 #[path = "tests/security_setup_tests.rs"]
 mod security_setup_tests;
 

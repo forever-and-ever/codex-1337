@@ -96,15 +96,25 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         Mock::given(method("GET"))
             .and(path("/api/codex/rate-limit-reset-credits"))
             .respond_with(move |request: &wiremock::Request| {
-                let credit = |id: &str, seconds: i64| json!({
-                    "id":id,"reset_type":"codex_rate_limits","status":"available",
-                    "granted_at":"2026-06-17T00:00:00Z",
-                    "expires_at":(Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339()
-                });
+                let credit = |id: &str, seconds: i64| {
+                    json!({
+                        "id":id,"reset_type":"codex_rate_limits","status":"available",
+                        "granted_at":"2026-06-17T00:00:00Z",
+                        "expires_at":(Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339()
+                    })
+                };
                 let credits = if request.headers["chatgpt-account-id"] == "alice" {
-                    vec![credit("chosen", if near.load(Ordering::SeqCst) { 90 } else { 900 })]
+                    vec![credit(
+                        "chosen",
+                        if near.load(Ordering::SeqCst) { 90 } else { 900 },
+                    )]
                 } else {
-                    vec![credit("later", 600), credit("first", 90), credit("expired", -30), credit("second", 240)]
+                    vec![
+                        credit("later", 600),
+                        credit("first", 90),
+                        credit("expired", -30),
+                        credit("second", 240),
+                    ]
                 };
                 ResponseTemplate::new(200).set_body_json(json!({
                     "available_count":credits.len(), "credits":credits
@@ -133,7 +143,8 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
                         } else {
                             assert_eq!(body["credit_id"], "first");
                         }
-                        ResponseTemplate::new(200).set_body_json(json!({"code":"reset","windows_reset":1}))
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({"code":"reset","windows_reset":1}))
                     }
                     _ => panic!("unexpected payer"),
                 }
@@ -186,7 +197,10 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         exhausted.store(false, Ordering::SeqCst);
         let config = home.path().join("config.toml");
         let base = std::fs::read_to_string(&config)?;
-        std::fs::write(config, format!("{base}\n[wrangler]\nreset_safe_expiry = true\n"))?;
+        std::fs::write(
+            config,
+            format!("{base}\n[wrangler]\nreset_safe_expiry = true\n"),
+        )?;
         let mut server = spawn_server(home.path(), &socket)?;
         timeout(Duration::from_secs(15), rescued.notified()).await?;
         let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
