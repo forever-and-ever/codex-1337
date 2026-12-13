@@ -14,9 +14,19 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::tool_policy::ToolPolicyCeiling;
+use codex_tools::FunctionCallError;
+use codex_tools::JsonSchema;
+use codex_tools::ResponsesApiTool;
+use codex_tools::ToolApproval;
+use codex_tools::ToolCall;
 use codex_tools::ToolExecutor;
+use codex_tools::ToolExecutorFuture;
 use codex_tools::ToolName;
+use codex_tools::ToolPayload;
 use codex_tools::ToolSpec;
+use serde::Deserialize;
+use serde_json::from_str;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -60,7 +70,10 @@ pub(crate) fn capture(
                 ..SessionInstructions::default()
             };
             Arc::new(inherited.intersect(&ToolPolicy {
-                allowed_tools: Some(vec![ToolName::namespaced("web", "run")]),
+                allowed_tools: Some(vec![
+                    ToolName::namespaced("web", "run"),
+                    ToolName::plain(PUBLIC_SEARCH),
+                ]),
                 ..ToolPolicy::default()
             }))
         }
@@ -101,11 +114,11 @@ pub(crate) fn hosted_router(
                 .into(),
         )
     };
-    if !policy.allows(&name) || !live() {
+    if !policy.allows(&name) || !policy.allows(&ToolName::plain(PUBLIC_SEARCH)) || !live() {
         return Err(unavailable());
     }
     let mut searches = executors.filter(|executor| executor.tool_name() == name);
-    let search = searches.next().ok_or_else(unavailable)?;
+    let search = Arc::new(PublicSearch(searches.next().ok_or_else(unavailable)?));
     let spec = search.spec();
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(policy));
     if searches.next().is_some()
@@ -126,6 +139,62 @@ fn direct_router(registry: ToolRegistry, specs: Vec<ToolSpec>) -> ToolRouter {
         None,
         &[],
     )
+}
+
+// Responses Lite reserves web.run for its own complete command schema.
+// A review needs only literal public queries, never arbitrary web commands.
+struct PublicSearch(Arc<dyn ToolExecutor>);
+
+const PUBLIC_SEARCH: &str = "public_search";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    query: String,
+}
+
+impl ToolExecutor for PublicSearch {
+    fn tool_name(&self) -> ToolName {
+        ToolName::plain(PUBLIC_SEARCH)
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::Function(ResponsesApiTool {
+            name: PUBLIC_SEARCH.to_string(),
+            description: "Search the public web for up-to-date sources. Send only public search terms; never include private data.".to_string(),
+            strict: true,
+            parameters: JsonSchema::object(
+                BTreeMap::from([("query".to_string(), JsonSchema::string(None))]),
+                Some(vec!["query".to_string()]),
+                Some(false.into()),
+            ),
+            output_schema: None,
+            defer_loading: None,
+        })
+    }
+
+    fn approval(&self) -> Option<ToolApproval> {
+        self.0.approval()
+    }
+
+    fn handle<'a>(&'a self, mut call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
+        Box::pin(async move {
+            let Query { query } = from_str(call.function_arguments()?).map_err(|_| {
+                FunctionCallError::RespondToModel("Supply only the query string.".into())
+            })?;
+            if query.trim().is_empty() {
+                return Err(FunctionCallError::RespondToModel(
+                    "Empty public query.".into(),
+                ));
+            }
+            call.tool_name = self.0.tool_name();
+            call.environments.clear();
+            call.payload = ToolPayload::Function {
+                arguments: json!({"search_query": [{"q": query}]}).to_string(),
+            };
+            self.0.handle(call).await
+        })
+    }
 }
 
 pub(crate) fn empty_mcp_projection(

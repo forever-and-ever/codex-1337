@@ -24,6 +24,11 @@ pub(super) async fn check() -> anyhow::Result<()> {
             responses::sse(vec![
                 responses::ev_function_call("shell", "exec_command", r#"{"cmd":"echo not-run"}"#),
                 responses::ev_function_call("shadow", "web_search", "{}"),
+                responses::ev_function_call(
+                    "mixed",
+                    "public_search",
+                    r#"{"query":"search","open":[{"ref_id":"https://example.org"}]}"#,
+                ),
                 responses::ev_completed("tools"),
             ]),
             responses::sse(vec![
@@ -54,9 +59,9 @@ pub(super) async fn check() -> anyhow::Result<()> {
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("missing tool list"))?;
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0]["type"], "namespace");
-        assert_eq!(tools[0]["name"], "web");
-        assert_eq!(tools[0]["tools"][0]["name"], "run");
+        assert_eq!(tools[0]["type"], "function");
+        assert_eq!(tools[0]["name"], "public_search");
+        assert_eq!(tools[0]["parameters"]["additionalProperties"], false);
         assert_eq!(payload["text"]["format"]["type"], "json_schema");
     }
     for (call, name) in [("shell", "exec_command"), ("shadow", "web_search")] {
@@ -65,5 +70,9 @@ pub(super) async fn check() -> anyhow::Result<()> {
             format!("unsupported call: {name}")
         );
     }
+    assert_eq!(
+        turns[1].function_call_output("mixed")["output"],
+        "Supply only the query string."
+    );
     Ok(())
 }

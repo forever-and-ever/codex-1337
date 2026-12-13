@@ -686,10 +686,10 @@ The grant flows **downward** to existing and future subagents, farms and ordinar
 For untrusted text that needs public research, use
 `codex exec run --web-search-only --output-schema verdict.json -`.
 This ephemeral run ignores user and project configuration and treats skill
-mentions as text. Its only tool is the provider’s live web search. Search
-queries may leave the provider; do not include secrets. Supply the model
-and other trusted settings explicitly. A missing policy receipt or unavailable
-search tool stops the run. The flag limits tool access, not the accuracy of
+mentions as text. Its only tool, `public_search`, accepts one query at a time,
+not a command or URL to open. Queries may leave the provider; do not include
+secrets. Supply the model and other trusted settings explicitly. A missing
+policy receipt or unavailable search tool stops the run. The flag limits tool access, not the accuracy of
 the verdict or whether the model actually consulted a source.
 
 OpenAI, Anthropic and OpenRouter are equally trusted with conversation data. A
