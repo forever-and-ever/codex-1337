@@ -127,11 +127,7 @@ impl ChatWidget {
 
     pub(super) fn startup_submission_has_protected_input(&self) -> bool {
         self.has_active_view()
-            || self
-                .bottom_pane
-                .questions
-                .as_ref()
-                .is_some_and(|q| q.expanded)
+            || self.question_card_is_focused()
             || self.has_pending_protected_request()
     }
 }

@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 async fn reply_annotations_append_rendered_quotes_only_to_the_origin_draft() -> Result<()> {
     let (mut app, mut events, mut ops) = Box::pin(make_test_app_with_channels()).await;
     let mut server = Box::pin(start_config_write_test_app_server(&app)).await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut tui = tui::test_support::make_test_tui()?;
     tui.set_owned_screen(true)?;
     let thread = ThreadId::new();
     app.chat_widget
@@ -15,7 +15,7 @@ async fn reply_annotations_append_rendered_quotes_only_to_the_origin_draft() -> 
     app.handle_event(
         &mut tui,
         &mut server,
-        AppEvent::InsertHistoryCell(Box::new(crate::history_cell::AgentMarkdownCell::new(
+        AppEvent::InsertHistoryCell(Box::new(AgentMarkdownCell::new(
             reply.to_owned(),
             app.config.cwd.as_path(),
         ))),

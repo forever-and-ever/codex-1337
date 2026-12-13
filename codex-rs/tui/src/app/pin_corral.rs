@@ -84,7 +84,7 @@ impl App {
     pub(super) fn handle_question_card_focus_mouse(
         &mut self,
         tui: &Tui,
-        mouse: crossterm::event::MouseEvent,
+        mouse: MouseEvent,
     ) -> bool {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left)
             || !mouse.modifiers.is_empty()

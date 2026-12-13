@@ -338,11 +338,31 @@ By default, Persistent includes the current time at the start of a context
 window and on the next model request after 15 minutes have elapsed since
 the last reminder. The model can check the clock sooner with `clock.curr_time`.
 
+Questions have their own card beside the transcript in wide terminals and
+above it otherwise. A question arriving does not take the keyboard. Click
+the card or press **Alt+↑** or **Shift+←** to answer. Press **Esc** or click
+the prompt to resume typing there. Both drafts keep their place. **Waiting
+for you** means the model cannot continue until you respond.
+
 In Plan mode, questions posted together are answered together. **Save & next**
 holds a response locally; answering or explicitly skipping the last question
 delivers one reply. Skipped questions contribute no text. Leaving the editor
 preserves the bank; it does not submit it. Separate question calls do not wait
 on each other.
+
+## Copy or annotate a response
+
+Use `/copy` and **↑/↓** to choose a response or a passage. **Enter** copies
+the selected text. **r** copies the address of the containing message instead:
+backend, thread, turn, item and any recorded timestamp. It includes no prose
+and grants no access. If the client cannot verify the address, it won't copy
+one.
+
+On a completed response, press **a** to annotate. Select text with Shift+arrow
+and press Enter, or drag and right-click the selection. Enter keeps a comment
+in the open review. **Ctrl+Enter** appends the quotations and comments to your
+ordinary draft. Edit or send it as usual. Unlike plan annotations, comments
+not yet added to the draft live only in the open review.
 
 ## Review a proposed plan
 

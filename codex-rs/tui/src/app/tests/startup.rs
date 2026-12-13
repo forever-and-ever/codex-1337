@@ -405,7 +405,7 @@ fn startup_waiting_gate_not_applied_for_resume_or_fork_session_selection() {
 }
 
 #[tokio::test]
-async fn queued_startup_requests_block_terminal_input_after_draft_handoff() -> Result<()> {
+async fn startup_typeahead_stays_with_the_prompt_unless_an_approval_takes_focus() -> Result<()> {
     use crate::app::startup::ui_schedule;
 
     for user_input in [false, true] {
@@ -482,13 +482,26 @@ async fn queued_startup_requests_block_terminal_input_after_draft_handoff() -> R
         assert_eq!(app.chat_widget.composer_text_with_pending(), "draft");
         let tui = crate::tui::test_support::make_test_tui()?;
         app.request_modal_frame(&tui.frame_requester());
-        assert!(app.startup_pending_protected_request);
-        assert!(!ui_schedule::input_admitted(
-            &app, false, false, false, false
-        ));
-        // A queued paste was typed before the approval appeared. It cannot answer that view.
-        schedule.quarantine();
-        assert!(schedule.next_input(true).is_none());
+        let admitted = ui_schedule::input_admitted(&app, false, false, false, false);
+        if user_input {
+            assert!(!app.startup_pending_protected_request);
+            assert!(!app.chat_widget.question_card_is_focused());
+            assert!(admitted);
+            let Some((_, TuiEvent::Paste(text))) = schedule.next_input(admitted) else {
+                panic!("an unfocused question must leave typeahead in the main draft");
+            };
+            app.chat_widget.handle_paste(text);
+            assert_eq!(
+                app.chat_widget.composer_text_with_pending(),
+                "draftheld paste"
+            );
+        } else {
+            assert!(app.startup_pending_protected_request);
+            assert!(!admitted);
+            // A queued paste was typed before the approval appeared. It cannot answer that view.
+            schedule.quarantine();
+            assert!(schedule.next_input(true).is_none());
+        }
 
         schedule.receive(Some(TuiEvent::Paste("typeahead".into())));
         schedule.receive(Some(TuiEvent::Key(KeyEvent::new(

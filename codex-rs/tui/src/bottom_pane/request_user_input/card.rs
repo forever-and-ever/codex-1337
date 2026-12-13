@@ -29,8 +29,11 @@ impl RequestUserInputOverlay {
     }
 
     pub(in crate::bottom_pane) fn card_progress(&self) -> Option<String> {
-        (self.question_count() > 0)
-            .then(|| format!("{} of {}", self.current_index() + 1, self.question_count()))
+        self.auto_resolution_countdown_text_at(std::time::Instant::now())
+            .or_else(|| {
+                (self.question_count() > 0)
+                    .then(|| format!("{} of {}", self.current_index() + 1, self.question_count()))
+            })
     }
 
     fn card_editor_can_select(&self) -> bool {

@@ -1989,10 +1989,7 @@ impl BottomPane {
     }
 
     pub(crate) fn terminal_title_requires_action(&self) -> bool {
-        self.questions
-            .as_ref()
-            .is_some_and(|q| q.unanswered_count() > 0)
-            || self.sync_questions.is_some()
+        self.has_pending_questions()
             || self
                 .active_view()
                 .is_some_and(bottom_pane_view::BottomPaneView::terminal_title_requires_action)
@@ -2656,11 +2653,7 @@ impl BottomPane {
                 flex.push(/*flex*/ 0, RenderableItem::Borrowed(banner));
             }
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
-            let has_questions = self.sync_questions.is_some()
-                || self
-                    .questions
-                    .as_ref()
-                    .is_some_and(|q| q.unanswered_count() > 0);
+            let has_questions = self.has_pending_questions();
             let has_pending_input = (has_questions && !options.questions_in_corral)
                 || !self.pending_input_preview.queued_messages.is_empty()
                 || self.pending_input_preview.pending_steer.is_some()

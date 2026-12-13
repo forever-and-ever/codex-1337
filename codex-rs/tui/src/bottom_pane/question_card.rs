@@ -133,7 +133,7 @@ impl BottomPane {
 
     pub(crate) fn clipboard_paste_target(
         &self,
-        source: crate::clipboard_copy::SelectionTarget,
+        source: SelectionTarget,
         shortcut: Option<KeyCode>,
     ) -> Option<ClipboardPasteTarget> {
         if self.has_active_view() {
@@ -191,6 +191,10 @@ impl BottomPane {
 }
 
 impl BottomPane {
+    pub(crate) fn has_pending_questions(&self) -> bool {
+        self.sync_questions.is_some() || self.questions.as_deref().is_some_and(|q| !q.is_complete())
+    }
+
     pub(crate) fn question_card(&self) -> Option<QuestionCard<'_>> {
         if self.has_active_view() {
             return None;
@@ -255,7 +259,7 @@ impl QuestionCard<'_> {
     }
 
     fn editor(&self) -> Option<&dyn Renderable> {
-        self.focused().then(|| match self.source {
+        self.focused().then_some(match self.source {
             QuestionSource::Async(question) => question as &dyn Renderable,
             QuestionSource::Server(question) => question as &dyn Renderable,
         })
@@ -321,7 +325,11 @@ impl Renderable for QuestionCard<'_> {
     fn desired_height(&self, width: u16) -> u16 {
         let width = width.saturating_sub(2);
         let content = self.editor().map_or_else(
-            || self.preview(width).len().clamp(1, 4) as u16,
+            || {
+                u16::try_from(self.preview(width).len())
+                    .unwrap_or(u16::MAX)
+                    .clamp(1, 4)
+            },
             |editor| editor.desired_height(width),
         );
         content.saturating_add(2)

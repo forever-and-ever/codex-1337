@@ -185,11 +185,7 @@ impl ChatWidget {
                 .inherit_startup_sparkle(draft.sparkle_draft);
         }
         if self.has_active_view()
-            || self
-                .bottom_pane
-                .questions
-                .as_ref()
-                .is_some_and(|q| q.expanded)
+            || self.question_card_is_focused()
             || self.has_pending_protected_request()
             || !self.bottom_pane.composer_input_enabled()
         {

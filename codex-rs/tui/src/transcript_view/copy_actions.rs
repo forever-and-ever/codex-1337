@@ -1,7 +1,13 @@
 //! Actions operate on a frozen copy target, not a moving tail.
+use super::Arc;
+use super::EntryKey;
+use super::HistoryCell;
+use super::Line;
+use super::Stylize;
+use super::TranscriptView;
+use super::ViewAction;
 use super::copy_mode::CopyMode;
 use super::footer::navigation_line;
-use super::*;
 use crate::bottom_pane::TranscriptFooter;
 use crate::clipboard_copy::CopyFormat;
 use crate::footer_hint::first_fitting_line;

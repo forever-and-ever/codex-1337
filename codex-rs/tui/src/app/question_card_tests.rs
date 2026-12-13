@@ -33,7 +33,7 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
 
     for width in [154, 80, 48] {
         let size = Size::new(width, /*height*/ 24);
-        let mut tui = crate::tui::test_support::make_test_tui_with_size(size)?;
+        let mut tui = tui::test_support::make_test_tui_with_size(size)?;
         tui.set_owned_screen(/*owned*/ true)?;
         let prompt = app.render_owned_transcript(&mut tui, size)?;
         let (_, card) = app
@@ -56,7 +56,7 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
     }
 
     let size = Size::new(/*width*/ 80, /*height*/ 24);
-    let mut tui = crate::tui::test_support::make_test_tui_with_size(size)?;
+    let mut tui = tui::test_support::make_test_tui_with_size(size)?;
     tui.set_owned_screen(/*owned*/ true)?;
     app.render_owned_transcript(&mut tui, size)?;
     let (_, card) = app
@@ -97,8 +97,12 @@ async fn blocking_question_card_beside_or_above_the_prompt_keeps_both_drafts() -
         "main updated draft"
     );
 
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)),
+    )
+    .await?;
     assert!(app.chat_widget.question_card_is_focused());
     app.chat_widget.handle_paste("X".into());
     app.chat_widget.handle_key_event(KeyCode::Enter.into());

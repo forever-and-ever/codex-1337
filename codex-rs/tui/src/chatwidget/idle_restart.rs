@@ -18,11 +18,7 @@ impl ChatWidget {
             && !self.has_pending_protected_request()
             && self.external_editor_state == ExternalEditorState::Closed
             && self.pending_image_submission.is_none()
-            && self
-                .bottom_pane
-                .questions
-                .as_ref()
-                .is_none_or(|q| q.unanswered_count() == 0)
+            && !self.bottom_pane.has_pending_questions()
             && !self.input_queue.has_queued_follow_up_messages()
             && self.input_queue.pending_steer.is_none()
             && self.input_queue.pending_steer.replacement().is_none()

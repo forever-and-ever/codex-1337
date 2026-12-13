@@ -2107,6 +2107,9 @@ impl App {
     }
 
     fn startup_request_may_open_protected_view(&self, request: &ServerRequest) -> bool {
+        if matches!(request, ServerRequest::ToolRequestUserInput { .. }) {
+            return false;
+        }
         let ServerRequest::McpServerElicitationRequest { request_id, params } = request else {
             return true;
         };

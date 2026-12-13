@@ -152,15 +152,20 @@ async fn plan_question_bank_holds_until_the_last_answer_or_skip() {
         chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
         assert!(ops.try_recv().is_err());
 
+        chat.bottom_pane.handle_paste("on ".into());
+        chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
+        assert!(!chat.question_card_is_focused());
+        assert!(ops.try_recv().is_err());
         let saved = chat.bottom_pane.question_editor().capture();
         chat.bottom_pane.questions = None;
         chat.bottom_pane.restore_questions(Some(saved));
+        chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
         assert!(ops.try_recv().is_err());
         if skip_last {
             chat.handle_key_event(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
             assert_answer(ops.try_recv().unwrap(), "> Which way?\n\nnorth");
         } else {
-            chat.bottom_pane.handle_paste("on foot".into());
+            chat.bottom_pane.handle_paste("foot".into());
             chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
             assert_answer(
                 ops.try_recv().unwrap(),

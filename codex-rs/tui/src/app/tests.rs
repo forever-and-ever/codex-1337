@@ -3623,7 +3623,9 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         }
         assert!(app.pending_app_server_requests.note_server_request(&request).is_none());
         app.chat_widget.handle_server_request(request, None);
-        app.chat_widget.finish_prompt_typing_window_for_test();
+        assert!(!app.chat_widget.question_card_is_focused());
+        app.chat_widget.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        assert!(app.chat_widget.question_card_is_focused());
         app.chat_widget.handle_key_event(KeyEvent::from(KeyCode::Enter));
         let answer = std::iter::from_fn(|| app_event_rx.try_recv().ok()).find_map(|event| {
             if let AppEvent::SubmitThreadOp { thread_id, op: op @ AppCommand::UserInputAnswer { .. } } = event {
@@ -3639,6 +3641,10 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         let resolution = app.pending_app_server_requests.take_resolution(&child_thread_ids[1].to_string(), answer).expect("question answer serializes")
             .expect("child server request resolution");
         assert_eq!(resolution.request_id, AppServerRequestId::Integer(2));
+        // A held confirmation must not also submit the user's main draft.
+        let confirm = |kind| KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, kind);
+        assert!(app.chat_widget.consume_view_transition_key_event(confirm(KeyEventKind::Repeat)));
+        assert!(app.chat_widget.consume_view_transition_key_event(confirm(KeyEventKind::Release)));
         app.chat_widget.restore_user_message_to_composer("/fork investigation".into());
         app.chat_widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(std::iter::from_fn(|| app_event_rx.try_recv().ok()).any(|event|
