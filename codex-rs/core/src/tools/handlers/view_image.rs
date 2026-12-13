@@ -1,3 +1,5 @@
+mod code_mode;
+
 use codex_code_mode::CodeModeToolResult;
 use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::ReadFileOptions;
@@ -203,7 +205,8 @@ impl ViewImageHandler {
         };
 
         // Return the original so history can resize it and report the change to the model.
-        let image_url = data_url_from_bytes("application/octet-stream", &file_bytes);
+        let mime = code_mode::media_type(&invocation.source, &file_bytes);
+        let image_url = data_url_from_bytes(mime, &file_bytes);
         if sanitize {
             // Check the image now so view_image can report an error before returning it.
             resize_image(&image_url, &mut Some(image_detail), mode).map_err(|_| invalid_image())?;

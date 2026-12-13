@@ -7817,6 +7817,9 @@ async fn code_mode_can_use_view_image_result_with_image_helper(
     let code = format!(
         r#"
 const out = await tools.view_image({{ path: {image_path_json}, detail: "original" }});
+if (!out.image_url.startsWith("data:image/png;base64,")) {{
+  throw new Error("view_image returned the wrong PNG media type");
+}}
 const keys = Object.keys(out).sort();
 if (JSON.stringify(keys) !== JSON.stringify({expected_output_keys})) {{
   throw new Error(`unexpected view_image output keys: ${{JSON.stringify(keys)}}`);
