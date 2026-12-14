@@ -1290,6 +1290,7 @@ async fn exec_command_allows_sticky_turn_permissions_without_inline_request_perm
         .enable(Feature::RequestPermissionsTool)
         .expect("test setup should allow enabling request permissions tool");
     turn_context_raw.record_granted_permissions(
+        PermissionGrantScope::Turn,
         codex_exec_server::LOCAL_ENVIRONMENT_ID,
         PermissionProfile {
             network: Some(NetworkPermissions {

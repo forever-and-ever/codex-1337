@@ -28,6 +28,7 @@ use crate::protocol::NetworkAccess;
 use crate::protocol::SandboxPolicy;
 use crate::protocol::WritableRoot;
 
+mod access;
 pub mod aws_home;
 mod deny_read_validator;
 mod enforcement;
@@ -37,6 +38,7 @@ pub(crate) mod protected_targets;
 mod target;
 mod windows_glob;
 
+pub use access::FileSystemAccessMode;
 use local_aliases::LocalPolicyContext;
 use path_access::PathAccessMatcher;
 
@@ -133,46 +135,6 @@ pub enum NetworkSandboxPolicy {
 impl NetworkSandboxPolicy {
     pub fn is_enabled(self) -> bool {
         matches!(self, NetworkSandboxPolicy::Enabled)
-    }
-}
-
-/// Access mode for a filesystem entry.
-///
-/// When two equally specific entries target the same path, we compare these by
-/// conflict precedence rather than by capability breadth: `deny` beats
-/// `write`, and `write` beats `read`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Hash,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    Display,
-    JsonSchema,
-    TS,
-)]
-#[serde(rename_all = "lowercase")]
-#[strum(serialize_all = "lowercase")]
-pub enum FileSystemAccessMode {
-    Read,
-    Write,
-    /// `none` is a legacy input alias retained temporarily for compatibility.
-    #[serde(alias = "none")]
-    Deny,
-}
-
-impl FileSystemAccessMode {
-    pub fn can_read(self) -> bool {
-        !matches!(self, FileSystemAccessMode::Deny)
-    }
-
-    pub fn can_write(self) -> bool {
-        matches!(self, FileSystemAccessMode::Write)
     }
 }
 

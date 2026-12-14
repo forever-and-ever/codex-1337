@@ -1308,6 +1308,7 @@ async fn stdin_approval_observes_strict_review_enabled_while_queued() -> anyhow:
     let mut task_context = std::task::Context::from_waker(futures::task::noop_waker_ref());
     assert!(queued.as_mut().poll(&mut task_context).is_pending());
     context.step_context.turn.record_granted_permissions(
+        codex_protocol::request_permissions::PermissionGrantScope::Turn,
         codex_exec_server::LOCAL_ENVIRONMENT_ID,
         Default::default(),
         /*strict_auto_review*/ true,

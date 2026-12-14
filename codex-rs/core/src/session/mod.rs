@@ -3936,7 +3936,7 @@ impl Session {
         response: RequestPermissionsResponse,
         context: &FileSystemSandboxPolicyContext<'_>,
     ) -> RequestPermissionsResponse {
-        if response.strict_auto_review && matches!(response.scope, PermissionGrantScope::Session) {
+        if !response.scope.supports_review(response.strict_auto_review) {
             return RequestPermissionsResponse {
                 permissions: RequestPermissionProfile::default(),
                 scope: PermissionGrantScope::Turn,
@@ -3969,22 +3969,14 @@ impl Session {
         if response.permissions.is_empty() {
             return;
         }
-        match response.scope {
-            PermissionGrantScope::Turn => {
-                let permissions: AdditionalPermissionProfile = response.permissions.clone().into();
-                turn_context.record_granted_permissions(
-                    environment_id,
-                    permissions,
-                    response.strict_auto_review,
-                );
-            }
-            PermissionGrantScope::Session => {
-                self.services.record_granted_permissions(
-                    environment_id,
-                    response.permissions.clone().into(),
-                );
-                self.mark_mcp_runtime_dirty(McpRefreshReason::SessionPermissionsGranted);
-            }
+        turn_context.record_granted_permissions(
+            response.scope,
+            environment_id,
+            response.permissions.clone().into(),
+            response.strict_auto_review,
+        );
+        if response.scope == PermissionGrantScope::Session {
+            self.mark_mcp_runtime_dirty(McpRefreshReason::SessionPermissionsGranted);
         }
     }
 

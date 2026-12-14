@@ -2162,17 +2162,25 @@ enum ApprovalMode {
     InlineFeatureDisabled,
 }
 
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Turn, ApprovalMode::Prompt; "exec_command_turn")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Prompt; "exec_command_session")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Turn, ApprovalMode::Prompt; "apply_patch_turn")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Session, ApprovalMode::Prompt; "apply_patch_session")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Never; "exec_command_session_never")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled; "exec_command_inline_feature_disabled")]
+#[derive(Clone, Copy, Debug)]
+enum ChildLimit {
+    GrantedDeny,
+    RequestedRead,
+}
+
+#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Turn, ApprovalMode::Prompt, ChildLimit::GrantedDeny; "exec_command_turn")]
+#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Prompt, ChildLimit::GrantedDeny; "exec_command_session")]
+#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Turn, ApprovalMode::Prompt, ChildLimit::GrantedDeny; "apply_patch_turn")]
+#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Session, ApprovalMode::Prompt, ChildLimit::GrantedDeny; "apply_patch_session")]
+#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Never, ChildLimit::GrantedDeny; "exec_command_session_never")]
+#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled, ChildLimit::GrantedDeny; "exec_command_inline_feature_disabled")]
+#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Session, ApprovalMode::Prompt, ChildLimit::RequestedRead; "omitted_read_only_child")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_child_permissions_require_fresh_approval(
     tool: WriteTool,
     scope: PermissionGrantScope,
     mode: ApprovalMode,
+    limit: ChildLimit,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
@@ -2213,19 +2221,25 @@ async fn denied_child_permissions_require_fresh_approval(
         .to_abs_path()?;
     let denied_root = root.join("secrets");
     let target = denied_root.join("nested/sentinel.txt");
-    let requested_permissions = requested_directory_write_permissions(root.as_path());
-    let constrained_permissions = RequestPermissionProfile {
-        file_system: Some(FileSystemPermissions {
-            entries: vec![
-                FileSystemSandboxEntry::new(root.clone().into(), FileSystemAccessMode::Write),
-                FileSystemSandboxEntry::new(denied_root.clone().into(), FileSystemAccessMode::Deny),
-            ],
-            glob_scan_max_depth: None,
-        }),
-        ..Default::default()
+    let directory = requested_directory_write_permissions(root.as_path());
+    let child_access = match limit {
+        ChildLimit::RequestedRead => FileSystemAccessMode::Read,
+        ChildLimit::GrantedDeny => FileSystemAccessMode::Deny,
+    };
+    let mut constrained_permissions = directory.clone();
+    let entries = &mut constrained_permissions.file_system.as_mut().context("write grant")?.entries;
+    let child = FileSystemSandboxEntry::new(denied_root.clone().into(), child_access);
+    // The legacy read/write wire form decodes read roots first.
+    match limit {
+        ChildLimit::RequestedRead => entries.insert(0, child),
+        ChildLimit::GrantedDeny => entries.push(child),
+    }
+    let (requested_permissions, granted) = match limit {
+        ChildLimit::RequestedRead => (constrained_permissions.clone(), directory),
+        ChildLimit::GrantedDeny => (directory, constrained_permissions.clone()),
     };
     let approved_response = RequestPermissionsResponse {
-        permissions: constrained_permissions.clone(),
+        permissions: granted,
         scope,
         strict_auto_review: false,
     };
@@ -2331,6 +2345,8 @@ async fn denied_child_permissions_require_fresh_approval(
         return Ok(());
     }
 
+    let content_before_denial = harness.read_file_text(SENTINEL_PATH).await?;
+    assert_eq!(content_before_denial, SENTINEL_CONTENT);
     let (decision, reason) = match (tool, event) {
         (WriteTool::ExecCommand, EventMsg::ExecApprovalRequest(approval)) => {
             assert_eq!(approval.call_id, WRITE_CALL_ID);
@@ -2339,7 +2355,7 @@ async fn denied_child_permissions_require_fresh_approval(
                     entries: vec![
                         FileSystemSandboxEntry::new(target.into(), FileSystemAccessMode::Write),
                         FileSystemSandboxEntry::new(root.into(), FileSystemAccessMode::Write),
-                        FileSystemSandboxEntry::new(denied_root.into(), FileSystemAccessMode::Deny),
+                        FileSystemSandboxEntry::new(denied_root.into(), child_access),
                     ],
                     glob_scan_max_depth: None,
                 }),
@@ -2367,7 +2383,6 @@ async fn denied_child_permissions_require_fresh_approval(
         }
         (_, event) => panic!("expected fresh {tool:?} permission approval, got {event:?}"),
     };
-    let content_before_denial = harness.read_file_text(SENTINEL_PATH).await?;
     test.codex.submit(decision).await?;
     wait_for_completion(test).await;
 
@@ -2375,7 +2390,6 @@ async fn denied_child_permissions_require_fresh_approval(
         reason, None,
         "the first attempt must require approval, not only a retry after sandbox denial"
     );
-    assert_eq!(content_before_denial, SENTINEL_CONTENT);
     assert_eq!(
         harness.read_file_text(SENTINEL_PATH).await?,
         SENTINEL_CONTENT
@@ -2385,7 +2399,10 @@ async fn denied_child_permissions_require_fresh_approval(
             .function_call_output_text(PERMISSIONS_CALL_ID)
             .context("request_permissions response")?,
     )?;
-    assert_eq!(recorded_grant, approved_response);
+    assert_eq!(
+        recorded_grant,
+        RequestPermissionsResponse { permissions: constrained_permissions, ..approved_response }
+    );
     Ok(())
     })
     .await

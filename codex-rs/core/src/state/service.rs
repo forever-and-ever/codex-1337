@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use super::grants::Grants;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
@@ -41,7 +41,6 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_rollout::state_db::StateDbHandle;
 use codex_rollout_trace::ThreadTraceContext;
-use codex_sandboxing::policy_transforms::merge_permission_profiles;
 use codex_skills_extension::HostSkillsService;
 use codex_state::SessionModelIdMapping;
 use codex_thread_store::LiveThread;
@@ -75,7 +74,7 @@ pub(crate) struct SessionServices {
     pub(crate) tool_approvals: Mutex<ApprovalStore>,
     /// Shared with captured steps so later calls observe newly approved permissions.
     pub(crate) granted_permissions_by_environment_id:
-        Arc<StdMutex<HashMap<String, AdditionalPermissionProfile>>>,
+        Arc<StdMutex<Grants<AdditionalPermissionProfile>>>,
     pub(crate) runtime_handle: Handle,
     pub(crate) skills_service: Arc<HostSkillsService>,
     pub(crate) agents_md_manager: Arc<AgentsMdManager>,
@@ -125,25 +124,5 @@ impl SessionServices {
             .expect("session permission grants lock poisoned")
             .get(environment_id)
             .cloned()
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "poisoned grant state must not authorize further operations"
-    )]
-    pub(crate) fn record_granted_permissions(
-        &self,
-        environment_id: &str,
-        permissions: AdditionalPermissionProfile,
-    ) {
-        let mut grants = self
-            .granted_permissions_by_environment_id
-            .lock()
-            .expect("session permission grants lock poisoned");
-        let granted_permissions =
-            merge_permission_profiles(grants.get(environment_id), Some(&permissions));
-        if let Some(granted_permissions) = granted_permissions {
-            grants.insert(environment_id.to_string(), granted_permissions);
-        }
     }
 }

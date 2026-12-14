@@ -72,3 +72,12 @@ mod mail_order;
 
 #[path = "../codex-rs/config/src/types/app_tool_binding.rs"]
 mod app_binding;
+
+#[path = "../codex-rs/protocol/src/permissions/access.rs"]
+mod access;
+
+#[path = "../codex-rs/protocol/src/request_permissions/scope.rs"]
+pub mod request_permissions;
+
+#[path = "../codex-rs/core/src/state/grants.rs"]
+mod grants;

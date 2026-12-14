@@ -18,6 +18,8 @@ use crate::shell_snapshot::ShellSnapshot;
 use crate::shell_snapshot::ShellSnapshotFile;
 use crate::shell_snapshot::ShellSnapshotSandbox;
 use crate::skills::HostSkillDiscovery;
+use crate::state::grants::Grants;
+use crate::state::grants::destination;
 use crate::tools::sandboxing::configured_windows_sandbox_selection;
 use crate::tools::sandboxing::executor_windows_sandbox_selection;
 use crate::turn_metadata::TurnGitEnrichment;
@@ -439,9 +441,9 @@ pub struct TurnContext {
     pub(crate) token_subtotal: Arc<crate::state::token_accounting::TurnSubtotal>,
     pub(crate) terminal_error: Arc<Mutex<Option<ErrorEvent>>>,
     /// Shares the session-owned store; session approvals remain live across turns.
-    session_grants: Arc<StdMutex<HashMap<String, AdditionalPermissionProfile>>>,
+    session_grants: PermissionGrants,
     /// Retained by background cells so a later active turn cannot replace their grants.
-    turn_grants: Arc<StdMutex<TurnGrants>>,
+    turn_grants: PermissionGrants,
     pub(crate) server_model_warning_emitted: AtomicBool,
     pub(crate) model_verification_emitted: AtomicBool,
     /// Effective cyber treatment for this turn, including any child-agent inheritance.
@@ -567,7 +569,6 @@ impl TurnContext {
             .turn_grants
             .lock()
             .expect("turn permission grants lock poisoned")
-            .granted_permissions_by_environment_id
             .get(environment_id)
             .cloned();
         merge_permission_profiles(session_grants.as_ref(), turn_grants.as_ref())
@@ -590,7 +591,6 @@ impl TurnContext {
             .map(|environment| &environment.selection.environment_id)
             .filter(|id| {
                 grants
-                    .granted_permissions_by_environment_id
                     .get(*id)
                     .and_then(|profile| profile.file_system.as_ref())
                     .is_some_and(|fs| !fs.is_empty())
@@ -607,26 +607,22 @@ impl TurnContext {
     )]
     pub(crate) fn record_granted_permissions(
         &self,
+        scope: PermissionGrantScope,
         environment_id: &str,
         permissions: AdditionalPermissionProfile,
         strict_auto_review: bool,
     ) {
-        let mut grants = self
-            .turn_grants
-            .lock()
-            .expect("turn permission grants lock poisoned");
-        let granted_permissions = merge_permission_profiles(
-            grants
-                .granted_permissions_by_environment_id
-                .get(environment_id),
-            Some(&permissions),
-        );
-        if let Some(granted_permissions) = granted_permissions {
-            grants
-                .granted_permissions_by_environment_id
-                .insert(environment_id.to_string(), granted_permissions);
-        }
-        grants.strict_auto_review_enabled |= strict_auto_review;
+        let Some(store) = destination(
+            scope,
+            strict_auto_review,
+            &self.turn_grants,
+            &self.session_grants,
+        ) else {
+            return;
+        };
+        let mut grants = store.lock().expect("permission grants lock poisoned");
+        let merged = merge_permission_profiles(grants.get(environment_id), Some(&permissions));
+        grants.publish(environment_id, merged, strict_auto_review);
     }
 
     #[expect(
@@ -637,7 +633,7 @@ impl TurnContext {
         self.turn_grants
             .lock()
             .expect("turn permission grants lock poisoned")
-            .strict_auto_review_enabled
+            .requires_review()
     }
 
     pub(crate) fn attribution(&self) -> codex_history::TurnAttribution {
@@ -1065,13 +1061,7 @@ impl TurnContext {
     }
 }
 
-/// Grants and their review requirement share a lock so readers cannot see a new grant before
-/// its strict-review requirement.
-#[derive(Debug, Default)]
-struct TurnGrants {
-    granted_permissions_by_environment_id: HashMap<String, AdditionalPermissionProfile>,
-    strict_auto_review_enabled: bool,
-}
+type PermissionGrants = Arc<StdMutex<Grants<AdditionalPermissionProfile>>>;
 
 fn local_time_context() -> (String, String) {
     match iana_time_zone::get_timezone() {
@@ -1180,7 +1170,7 @@ impl Session {
     pub(crate) fn make_turn_context(
         thread_id: ThreadId,
         session_id: SessionId,
-        session_grants: Arc<StdMutex<HashMap<String, AdditionalPermissionProfile>>>,
+        session_grants: PermissionGrants,
         auth_manager: Option<Arc<AuthManager>>,
         session_telemetry: &SessionTelemetry,
         provider: SharedModelProvider,

@@ -314,6 +314,14 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Pressure: upstream sandbox defaults or daemon argument rebuilding must not erase the explicit managed-unit policy or silently apply it to standalone/remote executors.
 - Evidence: 649efc61dc.
 
+### scoped-permission-grants
+
+- Telos: a reply can narrow a permission request, never widen it. A turn's grant cannot authorize a different turn or executor.
+- Holds: a read-only child inside a writable directory constrains the parent even when omitted by the reply. A turn requiring strict review keeps that obligation through subsequent grants. Strict review cannot underwrite a session grant.
+- Owners: `codex-rs/sandboxing/src/policy_transforms/grant_limits.rs`, `codex-rs/protocol/src/permissions/access.rs`, `codex-rs/core/src/state/grants.rs`.
+- Tripwire: `denied_child_permissions_require_fresh_approval` runs a real patch against a disposable file after a client omits a read-only child. See also the [grant proofs](../proofs/README.md).
+- Pressure: access precedence resolves conflicts at the same path. It is not the order of authority for intersection.
+
 ### startup-tool-ceiling
 
 - Telos: an ephemeral utility model receives data without acquiring tool authority through configuration or provider changes.

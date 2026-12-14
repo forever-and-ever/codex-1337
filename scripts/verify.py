@@ -37,6 +37,8 @@ REQUIRED = {
         "partition::split",
     },
     "kernels": {
+        "access::FileSystemAccessMode::admits_grant",
+        "access::FileSystemAccessMode::restriction_on",
         "app_binding::for_tool",
         "appauth::approval",
         "appauth::enabled",
@@ -71,6 +73,9 @@ REQUIRED = {
         "gate::Gate::poll",
         "gate::Gate::release",
         "gate::Gate::signal",
+        "grants::Grants::get",
+        "grants::Grants::publish",
+        "grants::destination",
         "handoff::Handoff::admit",
         "handoff::Handoff::checkpoint",
         "handoff::Handoff::fail",

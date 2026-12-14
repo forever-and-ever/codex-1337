@@ -16,6 +16,8 @@ use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use std::num::NonZeroUsize;
 
+mod grant_limits;
+
 pub fn normalize_additional_permissions(
     additional_permissions: AdditionalPermissionProfile,
 ) -> Result<AdditionalPermissionProfile, String> {
@@ -187,6 +189,7 @@ pub fn intersect_permission_profiles_with_context(
                 context,
                 &mut entries,
             );
+            let entries = grant_limits::constrain(&requested_entries, entries, context)?;
             Some(FileSystemPermissions {
                 glob_scan_max_depth: merge_glob_scan_max_depth(
                     &requested_retained_deny_entries,
@@ -282,7 +285,7 @@ fn granted_file_system_entry_within_request(
         && is_root_entry(granted_entry)
         && !requested.entries.iter().any(|requested_entry| {
             is_root_entry(requested_entry)
-                && access_covers(requested_entry.access, granted_entry.access)
+                && requested_entry.access.admits_grant(granted_entry.access)
         })
     {
         return false;
@@ -295,14 +298,16 @@ fn granted_file_system_entry_within_request(
         {
             return false;
         }
-        return access_covers(
-            requested_policy.resolve_access(&path, context),
-            granted_entry.access,
-        );
+        if granted_entry.access.can_write() {
+            return requested_policy.can_write_path(&path, context);
+        }
+        return requested_policy
+            .resolve_access(&path, context)
+            .admits_grant(granted_entry.access);
     }
 
     requested.entries.iter().any(|requested_entry| {
-        access_covers(requested_entry.access, granted_entry.access)
+        requested_entry.access.admits_grant(granted_entry.access)
             && requested_entry.path == granted_entry.path
     })
 }
@@ -383,14 +388,6 @@ fn glob_static_prefix_path(
 
 fn paths_overlap(left: &PathUri, right: &PathUri) -> bool {
     left.overlaps(right).unwrap_or(true)
-}
-
-fn access_covers(requested: FileSystemAccessMode, granted: FileSystemAccessMode) -> bool {
-    match granted {
-        FileSystemAccessMode::Read => requested.can_read(),
-        FileSystemAccessMode::Write => requested.can_write(),
-        FileSystemAccessMode::Deny => false,
-    }
 }
 
 fn is_root_entry(entry: &FileSystemSandboxEntry) -> bool {

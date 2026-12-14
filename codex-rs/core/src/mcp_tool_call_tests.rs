@@ -3505,6 +3505,7 @@ async fn strict_auto_review_forces_guardian_for_mcp_policy_skip(
         .expect("captured MCP policy should allow updating approval policy");
 
     turn_context.record_granted_permissions(
+        codex_protocol::request_permissions::PermissionGrantScope::Turn,
         codex_exec_server::LOCAL_ENVIRONMENT_ID,
         Default::default(),
         /*strict_auto_review*/ true,

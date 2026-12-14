@@ -205,10 +205,6 @@ pub(crate) async fn discover_tool_gate_skills_for_config(
 }
 
 impl Session {
-    #[expect(
-        clippy::expect_used,
-        reason = "poisoned permission grants must not authorize skill discovery"
-    )]
     pub(super) fn discover_host_skills<'a>(
         &'a self,
         per_turn_config: &'a Config,
@@ -234,11 +230,7 @@ impl Session {
             let access = fs.map(|environment| {
                 let grants = self
                     .services
-                    .granted_permissions_by_environment_id
-                    .lock()
-                    .expect("session permission grants lock poisoned")
-                    .get(&environment.selection.environment_id)
-                    .cloned();
+                    .granted_permissions(&environment.selection.environment_id);
                 environment.fs_accessor(grants)
             });
             let snapshot = self
