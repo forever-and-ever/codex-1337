@@ -67,7 +67,7 @@ pub(super) fn confirmed(
     requested: Option<ToolPolicyCeiling>,
     response: ThreadStartResponse,
 ) -> Result<ThreadStartResponse, String> {
-    if requested.is_some() && response.tool_policy != requested {
+    if requested.is_some_and(|limit| !limit.confirmed_by(response.tool_policy)) {
         return Err(
             "The server did not confirm web-search-only execution. No prompt was sent.".into(),
         );

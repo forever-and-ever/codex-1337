@@ -1,3 +1,5 @@
+pub(crate) mod route;
+
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -17,13 +19,10 @@ pub struct ElicitationApprovalAuthority {
     pub permission_profile: Option<PermissionProfile>,
 }
 
-pub enum PreparedElicitationReview {
-    Human,
-    Issued {
-        authority: ElicitationApprovalAuthority,
-        review: BoxFuture<'static, Result<Option<ElicitationResponse>>>,
-    },
-}
+pub type PreparedElicitationReview = route::Prepared<
+    ElicitationApprovalAuthority,
+    BoxFuture<'static, Result<Option<ElicitationResponse>>>,
+>;
 
 pub trait IssuingElicitationReviewer: ElicitationReviewer {
     // Only hosts without issuing-step authority delegate to connection-wide policy.
@@ -40,10 +39,12 @@ pub(crate) async fn resolve(
     config: &crate::McpConfig,
     request: ElicitationReviewRequest,
 ) -> Result<PreparedElicitationReview> {
-    if let Some(reviewer) = reviewer
-        && let Some(prepared) = Arc::clone(reviewer)
-            .approval_authority(request.clone())
-            .await?
+    let Some(reviewer) = reviewer else {
+        return Ok(PreparedElicitationReview::Connection);
+    };
+    if let Some(prepared) = Arc::clone(reviewer)
+        .approval_authority(request.clone())
+        .await?
     {
         return Ok(prepared);
     }
@@ -53,14 +54,9 @@ pub(crate) async fn resolve(
             .permission_profile_for_server(&request.server_key)
             .cloned(),
     };
-    let reviewer = reviewer.cloned();
+    let reviewer = Arc::clone(reviewer);
     Ok(PreparedElicitationReview::Issued {
         authority,
-        review: Box::pin(async move {
-            match reviewer {
-                Some(reviewer) => reviewer.review(request).await,
-                None => Ok(None),
-            }
-        }),
+        review: Box::pin(async move { reviewer.review(request).await }),
     })
 }

@@ -5,6 +5,12 @@
 #[path = "../codex-rs/protocol/src/tool_name/identity.rs"]
 pub mod identity;
 pub use identity::ToolName;
+extern crate self as codex_protocol;
+#[path = "../codex-rs/protocol/src/tool_policy.rs"]
+pub mod tool_policy;
+
+#[path = "../codex-rs/codex-mcp/src/elicitation_authority/route.rs"]
+mod consent;
 
 extern crate self as codex_history;
 #[path = "../codex-rs/history/src/queued_input_receipt.rs"]

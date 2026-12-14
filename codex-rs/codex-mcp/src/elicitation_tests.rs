@@ -555,10 +555,13 @@ async fn elicitation_without_an_automatic_decision_prompts() {
             reviewer.clone(),
         );
         let mut requests = Vec::from(form_elicitations(/*meta*/ None, json!({})));
-        requests.extend(form_elicitations(
-            Some(json!({"codex_requires_user_input": true})),
-            json!({"answer": {"type": "string"}}),
-        ));
+        let automatic_forms = requests.len();
+        for properties in [json!({}), json!({"answer": {"type": "string"}})] {
+            requests.extend(form_elicitations(
+                Some(json!({"codex_requires_user_input": true})),
+                properties,
+            ));
+        }
         requests.push(Elicitation::Mcp(
             ElicitRequestParams::UrlElicitationParams {
                 meta: None,
@@ -567,7 +570,8 @@ async fn elicitation_without_an_automatic_decision_prompts() {
                 elicitation_id: "test-auth".into(),
             },
         ));
-        let expected_reviews = requests.len() + 1;
+        // Only unmarked forms, the URL and the final strict request reach the reviewer.
+        let expected_reviews = automatic_forms + 2;
         for elicitation in requests {
             let pending = tokio::spawn(sender(RequestId::Number(7), elicitation));
             let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
@@ -708,6 +712,18 @@ async fn strict_auto_review_respects_explicit_elicitation_denials() {
             }
         );
         if policy == AskForApproval::Never {
+            // A blank schema is not consent when the server explicitly asks
+            // for a person, even when both Full Access and a reviewer exist.
+            for strict in [false, true] {
+                let [human, _, _] = form_elicitations(
+                    Some(
+                        json!({"codex_requires_user_input": true, "codex_strict_auto_review": strict}),
+                    ),
+                    json!({}),
+                );
+                let response = sender(RequestId::Number(9), human).await.unwrap();
+                assert_eq!(response.action, ElicitationAction::Decline);
+            }
             for (server_name, marker) in [
                 ("independent-mcp", Some(json!(false))),
                 ("another-independent-mcp", None),

@@ -385,6 +385,37 @@ async fn startup_allowlist_controls_advertising_and_execution(
         let fixture = host_policy_fixture(Arc::new(AtomicBool::new(true)))
             .build_with_auto_env(&server)
             .await?;
+        if tools.is_empty() {
+            // web.run alone cannot serve public_search. Do not issue a
+            // web-only receipt and wait until after disclosure to reject it.
+            let mut incomplete = fixture.start_thread_options().await;
+            incomplete
+                .thread_extension_init
+                .insert(SessionIsolation::Isolated);
+            incomplete
+                .thread_extension_init
+                .insert(codex_protocol::tool_policy::ToolPolicyCeiling::WebSearchOnly);
+            incomplete.thread_extension_init.insert(ToolPolicy {
+                allowed_tools: Some(vec![ToolName::namespaced("web", "run")]),
+                ..ToolPolicy::default()
+            });
+            let stop = CancellationToken::new();
+            let workers = TaskTracker::new();
+            let startup = fixture
+                .thread_manager
+                .start_thread_until(incomplete, stop.clone().cancelled_owned(), &workers)
+                .await;
+            stop.cancel();
+            workers.close();
+            workers.wait().await;
+            match startup {
+                Ok(thread) => panic!(
+                    "unexpected ceiling: {:?}",
+                    thread.thread.tool_policy_ceiling()
+                ),
+                Err(error) => assert!(error.to_string().contains("web-only review"), "{error}"),
+            }
+        }
         let mut options = fixture.start_thread_options().await;
         options
             .thread_extension_init

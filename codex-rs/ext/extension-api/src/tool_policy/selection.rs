@@ -1,6 +1,7 @@
 use crate::ToolName;
 #[cfg(verus_keep_ghost)]
 use crate::identity::namespace;
+use codex_protocol::tool_policy::ToolPolicyCeiling;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -60,6 +61,65 @@ proof fn appended(xs: Seq<ToolName>, t: ToolName)
 }
 
 impl ToolPolicy {
+    #[cfg_attr(verus_keep_ghost, verus_spec(empty =>
+        ensures
+            #![verifier::proof_note("An empty list admits no dispatch and is not an unrestricted policy")]
+            empty == (self.allowed_tools is Some && (self.allowed_tools->Some_0)@.len() == 0),
+            empty ==> forall|k: Key| !#[trigger] permits(self, k),
+    ))]
+    pub fn excludes_all(&self) -> bool {
+        matches!(&self.allowed_tools, Some(tools) if tools.is_empty())
+    }
+
+    /// A literal public query requires both the facade and its native executor.
+    /// A partial match cannot serve a web-only request.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+        ensures
+            #![verifier::proof_note("Both sides of the web binding must be inherited and no other tool survives")]
+            ok == (limit is NoTools || (permits(old(self), ("web"@, "run"@))
+                && permits(old(self), ("functions"@, "public_search"@)))),
+            !ok ==> *final(self) == *old(self),
+            ok ==> forall|k: Key| #[trigger] permits(final(self), k) ==
+                (limit is WebSearchOnly && (k == ("web"@, "run"@) || k == ("functions"@, "public_search"@))),
+            ok ==> forall|k: Key| #[trigger] permits(final(self), k) ==> permits(old(self), k),
+            ok ==> final(self).allowed_tools is Some &&
+                (final(self).allowed_tools->Some_0)@.len() == if limit is NoTools { 0int } else { 2int },
+            final(self).require_managed_sandbox == old(self).require_managed_sandbox,
+            final(self).require_unified_exec == old(self).require_unified_exec,
+            final(self).expose_additional_permissions == old(self).expose_additional_permissions,
+    ))]
+    #[must_use]
+    pub fn restrict_startup(&mut self, limit: ToolPolicyCeiling) -> bool {
+        let mut tools = Vec::new();
+        if let ToolPolicyCeiling::WebSearchOnly = limit {
+            let native = ToolName {
+                namespace: Some("web".to_string()),
+                name: "run".to_string(),
+            };
+            let public = ToolName {
+                namespace: None,
+                name: "public_search".to_string(),
+            };
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                reveal_strlit("web");
+                assert(key(&native) == ("web"@, "run"@));
+                assert(key(&public) == ("functions"@, "public_search"@));
+            }
+            if !self.allows(&native) || !self.allows(&public) {
+                return false;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! { appended(tools@, native); }
+            tools.push(native);
+            #[cfg(verus_keep_ghost)]
+            proof! { appended(tools@, public); }
+            tools.push(public);
+        }
+        self.allowed_tools = Some(tools);
+        true
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures
             #![verifier::proof_note("Match the effective allowlist")]

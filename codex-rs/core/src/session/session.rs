@@ -1260,7 +1260,7 @@ impl Session {
             &mut thread_extension_init,
             &session_configuration.session_source,
             &mut instructions,
-        );
+        )?;
         let prevent_root_enrollment = thread_extension_init
             .remove::<crate::agent::helper_daybreak::PreventRootEnrollment>()
             .is_some();

@@ -16,6 +16,18 @@ pub(super) async fn check() -> anyhow::Result<()> {
         r#"{"type":"object","properties":{},"additionalProperties":false}"#,
     )?;
     let server = responses::start_mock_server().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/v1/alpha/search"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "commands": {"search_query": [{"q": "one literal query"}]}
+        })))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"output":"literal result"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     // An omitted tool is not necessarily unreachable. Challenge dispatch too,
     // including a function masquerading as a provider-hosted search.
     let requests = responses::mount_sse_sequence(
@@ -28,6 +40,11 @@ pub(super) async fn check() -> anyhow::Result<()> {
                     "mixed",
                     "public_search",
                     r#"{"query":"search","open":[{"ref_id":"https://example.org"}]}"#,
+                ),
+                responses::ev_function_call(
+                    "literal",
+                    "public_search",
+                    r#"{"query":"one literal query"}"#,
                 ),
                 responses::ev_completed("tools"),
             ]),
@@ -73,6 +90,12 @@ pub(super) async fn check() -> anyhow::Result<()> {
     assert_eq!(
         turns[1].function_call_output("mixed")["output"],
         "Supply only the query string."
+    );
+    assert!(
+        turns[1]
+            .function_call_output("literal")
+            .to_string()
+            .contains("literal result")
     );
     Ok(())
 }

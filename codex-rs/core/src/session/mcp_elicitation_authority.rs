@@ -182,6 +182,15 @@ async fn review_bound_elicitation(
             &model_info,
         )));
     }
+    // Direct reviewer callers must not convert a demand for input into a verdict either.
+    if request
+        .elicitation
+        .meta()
+        .and_then(|meta| meta.get(codex_protocol::mcp_approval_meta::REQUIRES_USER_INPUT_KEY))
+        .is_some_and(|marker| marker != &Value::Bool(false))
+    {
+        return Ok(None);
+    }
     let turn_context = Arc::clone(review_context.turn());
 
     let is_js_preflight = request.elicitation.meta().is_some_and(|meta| {
@@ -196,7 +205,6 @@ async fn review_bound_elicitation(
             metadata_str(meta, MCP_ELICITATION_APPROVAL_KIND_KEY)
                 == Some(MCP_ELICITATION_APPROVAL_KIND_MCP_TOOL_CALL)
                 && meta.get(MCP_ELICITATION_SENSITIVE_ACTION_KEY) != Some(&Value::Bool(true))
-                && meta.get("codex_requires_user_input") != Some(&Value::Bool(true))
         });
 
     // The invocation identifies the tool event, but a nested elicitation can

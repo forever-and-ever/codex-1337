@@ -541,7 +541,6 @@ impl ElicitationRequestManager {
                     &server_key,
                     &elicitation,
                     &router,
-                    reviewer.is_some(),
                     lifecycle.as_ref(),
                 )
                 .await?
@@ -639,22 +638,6 @@ pub(crate) fn elicitation_is_rejected_by_policy(approval_policy: AskForApproval)
 }
 
 type ResponderMap = HashMap<(String, RequestId), ElicitationResponder>;
-
-fn can_auto_accept_elicitation(elicitation: &Elicitation) -> bool {
-    match elicitation {
-        Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
-            requested_schema,
-            ..
-        }) => {
-            // Auto-accept confirm/approval elicitations without schema requirements.
-            requested_schema.properties.is_empty()
-        }
-        Elicitation::Mcp(_)
-        | Elicitation::OpenAiForm { .. }
-        | Elicitation::OpenAiElicitationForm { .. }
-        | Elicitation::UserVerification { .. } => false,
-    }
-}
 
 #[cfg(test)]
 #[path = "elicitation_tests.rs"]

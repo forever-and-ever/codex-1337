@@ -119,7 +119,7 @@ pub(crate) async fn start_temporary_thread(
     .await
     .map_err(|_| eyre!("temporary structured thread start timed out"))??;
 
-    if response.tool_policy != Some(codex_app_server_protocol::ToolPolicyCeiling::NoTools) {
+    if !codex_app_server_protocol::ToolPolicyCeiling::NoTools.confirmed_by(response.tool_policy) {
         unsubscribe_temporary_thread(request_handle, response.thread.id.clone()).await;
         return Err(eyre!(
             "app server did not enforce the no-tools startup ceiling"
