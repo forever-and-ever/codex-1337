@@ -29,6 +29,7 @@ FIXTURE_BINARIES = (
             "app_test_support",
             "codex-app-server",
             "codex-cli",
+            "codex-plugin-archive-verification",
             "codex-tui",
         ),
     ),
@@ -141,6 +142,7 @@ FIXTURE_BINARIES = (
         ),
     ),
     ("codex-message-board-mcp", "codex-message-board-mcp", ("codex-core",)),
+    ("codex-plugin-host", "codex-plugin-test-helper", ("codex-plugin-host",)),
     (
         "codex-rmcp-client",
         "test_mcp_2026_discovery_stdio_server",
@@ -282,7 +284,7 @@ def main() -> int:
     ]
     commands = []
     if fixtures:
-        build = ["cargo", "build"]
+        build = ["cargo", "build", "--message-format=json-render-diagnostics"]
         for package, binary in fixtures:
             build.extend(("-p", package, "--bin", binary))
         commands.append(build)
@@ -383,7 +385,8 @@ def main() -> int:
             # Separate groups let a signal to this wrapper reach the entire owned run.
             # Waiting precedes directory cleanup; live tests never lose their scratch.
             for command in commands:
-                if command is commands[-1]:
+                testing = command is commands[-1]
+                if testing:
                     # Fixture repositories must not inherit real signing keys,
                     # hooks or URL rewrites. Leave Cargo's fixture build alone.
                     environment.update(
@@ -392,6 +395,7 @@ def main() -> int:
                 with subprocess.Popen(
                     command,
                     env=environment,
+                    stdout=None if testing else subprocess.PIPE,
                     start_new_session=True,
                 ) as child:
 
@@ -419,13 +423,23 @@ def main() -> int:
                         for sig in pending:
                             forward(sig, None)
                         pending.clear()
-                        status = child.wait()
+                        artifacts, _ = child.communicate()
+                        status = child.returncode
                     finally:
                         if sys.platform == "linux":
                             signal.signal(signal.SIGCHLD, previous_child)
                 child = None
                 if status != 0:
                     break
+                if not testing:
+                    # Cargo need not put test executables next to the binaries they spawn.
+                    built = {
+                        record["target"]["name"]: record["executable"]
+                        for record in map(json.loads, artifacts.splitlines())
+                        if record["reason"] == "compiler-artifact" and record["executable"]
+                    }
+                    for _, binary in fixtures:
+                        environment[f"CARGO_BIN_EXE_{binary}"] = built[binary]
         finally:
             if sys.platform == "linux":
                 clean = False

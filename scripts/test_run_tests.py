@@ -14,13 +14,19 @@ LAUNCHER = Path(__file__).with_name("run_tests.py")
 PROBE = """import json, os, signal, subprocess, sys, tomllib
 from pathlib import Path
 
-if sys.argv[1] == 'build':
-    sys.exit(0)  # The runner first builds fixture binaries; only nextest is probed.
 root = Path(os.environ['TMPDIR'])
 arena = root.parent / 'build "arena"'
+if sys.argv[1] == 'build':
+    for i, arg in enumerate(sys.argv):
+        if arg == '--bin':
+            name = sys.argv[i+1]
+            print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': name},
+                              'executable': str(arena / 'artifacts' / name)}))
+    sys.exit(0)
 if sys.argv[1] == 'metadata':
     print(json.dumps({'target_directory': str(arena)}))
     sys.exit(0)
+assert os.environ['CARGO_BIN_EXE_codex-app-server'] == str(arena / 'artifacts' / 'codex-app-server')
 index = sys.argv.index('--tool-config-file')
 config = Path(sys.argv[index + 1].removeprefix('codex:'))
 assert config.parent == root
