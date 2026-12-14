@@ -746,7 +746,7 @@ async fn start_if_idle(
         let _publication = session.terminal_publication.lock().await;
         let mut active_turn = session.active_turn.lock().await;
         if let Some(admission) = &queued_input
-            && let Some(turn_id) = session.known_queued_input_turn_id(&admission.id)
+            && let Some(turn_id) = session.known_queued_input_turn_id(&admission.id)?
         {
             return Ok(TurnInputSubmission::Started {
                 root_turn_id: turn_id.clone(),

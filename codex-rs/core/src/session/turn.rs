@@ -632,7 +632,7 @@ pub(crate) async fn run_turn(
         }
         // Input and turn-start injections are recorded before recovery can continue this turn.
         turn_context.extension_data.insert(RecordedTurnInput);
-        sess.settle_accepted_queue_input(&turn_context).await;
+        sess.settle_accepted_queue_input(&turn_context).await?;
         let window_id = sess.current_window_id().await;
         super::rollout_budget::maybe_record_reminder(
             sess.as_ref(),

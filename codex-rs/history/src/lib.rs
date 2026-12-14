@@ -242,7 +242,10 @@ pub struct CodexHarnessMetadata {
 }
 
 mod queued_input_receipt;
+pub use queued_input_receipt::QueueDisposition;
+pub use queued_input_receipt::QueueReceipts;
 pub use queued_input_receipt::QueuedInputReceipt;
+pub use queued_input_receipt::empty_queue_receipts;
 
 /// Facts that connect an ordinary accepted input to its originating realtime frames.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]

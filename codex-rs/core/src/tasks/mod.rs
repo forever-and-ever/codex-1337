@@ -1024,7 +1024,7 @@ impl Session {
             PersistContext::Standard,
         )
         .await;
-        self.settle_accepted_queue_input(&turn_context).await;
+        let settlement = self.settle_accepted_queue_input(&turn_context).await;
         self.reject_realtime_handoffs_for_turn(&turn_context.sub_id)
             .await;
         if let Some(task) = unadmitted_task {
@@ -1065,7 +1065,11 @@ impl Session {
         }
         drop(finish_recording);
         // A retry on the first error must start a new turn with the denied turn's input in history.
-        for err in task_error.into_iter().chain(record_result.err()) {
+        for err in task_error
+            .into_iter()
+            .chain(record_result.err())
+            .chain(settlement.err().map(CodexErr::from))
+        {
             self.emit_turn_error_lifecycle(
                 turn_context.as_ref(),
                 err.to_codex_protocol_error(),
@@ -1430,7 +1434,13 @@ impl Session {
             .await;
         }
 
-        self.settle_accepted_queue_input(&task.turn_context).await;
+        if let Err(error) = self.settle_accepted_queue_input(&task.turn_context).await {
+            self.send_event(
+                &task.turn_context,
+                EventMsg::Error(CodexErr::from(error).to_error_event(/*message_prefix*/ None)),
+            )
+            .await;
+        }
         crate::session::queued_input::cancel_unrecorded_queued_input(&task.turn_context);
         self.reject_realtime_handoffs_for_turn(&task.turn_context.sub_id)
             .await;

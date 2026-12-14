@@ -1,29 +1,37 @@
 //! A queued submission is not consumed by task registration. Its exact input
 //! must cross the canonical rollout barrier before queue cleanup can proceed.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use codex_history::CodexHarnessMetadata;
+use codex_history::QueueDisposition;
+use codex_history::QueueReceipts;
 use codex_history::QueuedInputReceipt;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RolloutItem;
 use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::protocol::EventMsg;
+use futures::future::Either;
 use tokio::sync::OnceCell;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::SemaphorePermit;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use super::Session;
 use super::TurnContext;
 use super::TurnInput;
 use super::UserInputMetadata;
-
-type QueueCleanup = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+use custody::Custody;
+use custody::Recovery;
 
 mod custody;
-use custody::Custody;
+
+type QueueCleanup = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 pub(crate) struct QueuedInputAdmission {
     pub(crate) id: String,
@@ -54,14 +62,14 @@ pub(super) fn queued_input_awaits_acceptance(turn: &TurnContext) -> bool {
         .is_some_and(|admission| {
             matches!(
                 *admission.pending(),
-                Custody::Awaiting(_) | Custody::Recording(_)
+                Custody::Awaiting(_) | Custody::Writing(..)
             )
         })
 }
 
 pub(crate) fn cancel_unrecorded_queued_input(turn: &TurnContext) {
     if let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() {
-        drop(admission.pending().take());
+        admission.pending().withdraw();
     }
 }
 
@@ -95,7 +103,7 @@ pub(super) fn prompt_envelope_metadata(
 }
 
 #[derive(Default)]
-struct QueuedInputReceipts(OnceCell<Mutex<HashMap<String, String>>>);
+struct ReceiptIndex(OnceCell<Mutex<QueueReceipts>>);
 
 impl Session {
     pub(crate) async fn queued_input_turn_id(&self, id: &str) -> Result<Option<String>, CodexErr> {
@@ -103,43 +111,45 @@ impl Session {
         let live = self
             .live_thread_for_persistence("accept queued input")
             .map_err(io::Error::other)?;
-        let runtime = self
-            .services
+        self.services
             .thread_extension_data
-            .get_or_init::<QueuedInputReceipts>(QueuedInputReceipts::default);
-        let receipts = runtime
+            .get_or_init::<ReceiptIndex>(ReceiptIndex::default)
             .0
             .get_or_try_init(|| async {
-                let receipts = live
-                    .queued_input_receipts()
+                live.queued_input_receipts()
                     .await
-                    .map_err(io::Error::other)?;
-                Ok::<_, io::Error>(Mutex::new(
-                    receipts
-                        .into_iter()
-                        .map(|receipt| (receipt.id, receipt.turn_id))
-                        .collect(),
-                ))
+                    .map(Mutex::new)
+                    .map_err(io::Error::other)
             })
             .await?;
-        Ok(receipts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .cloned())
+        self.known_queued_input_turn_id(id)
     }
 
-    pub(super) fn known_queued_input_turn_id(&self, id: &str) -> Option<String> {
+    // Recheck under terminal publication at admission. An earlier lookup may
+    // predate a cancelled write, and a cold cache is not evidence of absence.
+    pub(super) fn known_queued_input_turn_id(&self, id: &str) -> Result<Option<String>, CodexErr> {
+        self.conversation.check_history_recovery()?;
+        self.with_queue_receipts(|index| Ok(index.get(id).map(|(turn, _)| turn.clone())))
+            .map_err(CodexErr::from)
+    }
+
+    fn with_queue_receipts<T>(
+        &self,
+        apply: impl FnOnce(&mut QueueReceipts) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let missing = || io::Error::other("queue receipt index was not initialized");
         let runtime = self
             .services
             .thread_extension_data
-            .get::<QueuedInputReceipts>()?;
-        let receipts = runtime.0.get()?;
-        receipts
+            .get::<ReceiptIndex>()
+            .ok_or_else(missing)?;
+        let mut index = runtime
+            .0
+            .get()
+            .ok_or_else(missing)?
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .cloned()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        apply(&mut index)
     }
 
     pub(crate) async fn record_queued_tool_output(
@@ -162,10 +172,10 @@ impl Session {
         let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() else {
             return false;
         };
-        match *admission.pending() {
-            Custody::Accepted(..) => return true,
-            Custody::Recording(_) => {}
-            _ => return false,
+        match admission.pending().recovery() {
+            Recovery::Continue => return true,
+            Recovery::InspectHistory => {}
+            Recovery::Skip => return false,
         }
         // Projection can still be acknowledging an already synced append. Inspect
         // the writer-locked canonical generation, not the publication of its index.
@@ -173,9 +183,7 @@ impl Session {
             return false;
         };
         match live.queued_input_receipts().await {
-            Ok(receipts) => receipts
-                .iter()
-                .any(|receipt| receipt.id == admission.id && receipt.turn_id == turn.sub_id),
+            Ok(receipts) => receipts.admitted(&admission.id, &turn.sub_id),
             Err(error) => {
                 tracing::warn!(turn_id = %turn.sub_id, %error, "could not verify queued input for recovery");
                 false
@@ -183,145 +191,163 @@ impl Session {
         }
     }
 
-    /// Only release the queue row after the regular recovery checkpoint is published.
-    pub(crate) async fn settle_accepted_queue_input(&self, turn: &TurnContext) {
+    /// Publish input after its recovery checkpoint. A veto has no checkpoint.
+    pub(crate) async fn settle_accepted_queue_input(&self, turn: &TurnContext) -> io::Result<()> {
         let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() else {
-            return;
+            return Ok(());
         };
-        let released = admission.pending().release();
-        if let Some((cleanup, receipt)) = released {
-            if let Err(error) = self.publish_queue_receipt(receipt) {
+        let released = self
+            .with_queue_receipts(|index| {
+                admission
+                    .pending()
+                    .release(index)
+                    .map_err(|()| io::Error::other("conflicting queue disposition"))
+            })
+            .inspect_err(|_| {
                 self.conversation.mark_history_recovery_required();
-                tracing::error!(%error, "could not publish durable queue receipt");
-                return;
-            }
+            })?;
+        if let Some(cleanup) = released {
             cleanup().await;
         }
+        Ok(())
     }
 
     pub(super) async fn reject_queued_input(&self, turn: &TurnContext, id: &str) -> io::Result<()> {
-        let Some(admission) = turn
-            .extension_data
-            .get::<QueuedInputAdmission>()
-            .filter(|admission| admission.id == id)
-        else {
-            return Err(io::Error::other(
-                "missing queue admission for rejected input",
-            ));
-        };
         let receipt = QueuedInputReceipt {
             id: id.to_owned(),
             turn_id: turn.sub_id.clone(),
         };
-        let write = UncertainQueueWrite::new(self);
-        let live = self
-            .live_thread_for_persistence("record queued input veto")
-            .map_err(io::Error::other)?;
-        live.append_items(&[RolloutItem::QueuedInputRejected(receipt.clone())])
+        let write = QueueWrite::begin(self, turn, receipt.clone(), QueueDisposition::Veto)?;
+        self.live_thread_for_persistence("record queued input veto")
+            .map_err(io::Error::other)?
+            .append_items(&[RolloutItem::QueuedInputRejected(receipt)])
             .await
             .map_err(io::Error::other)?;
-        write.flush().await?.publish_queue_receipt(receipt)?;
-        let cleanup = admission.pending().veto();
-        if let Some(cleanup) = cleanup {
-            cleanup().await;
-        }
-        Ok(())
-    }
-
-    fn publish_queue_receipt(&self, receipt: QueuedInputReceipt) -> io::Result<()> {
-        let missing = || io::Error::other("queue receipt index was not initialized");
-        let runtime = self
-            .services
-            .thread_extension_data
-            .get::<QueuedInputReceipts>()
-            .ok_or_else(missing)?;
-        runtime
-            .0
-            .get()
-            .ok_or_else(missing)?
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(receipt.id, receipt.turn_id);
-        Ok(())
+        write.flush().await?;
+        self.settle_accepted_queue_input(turn).await
     }
 }
 
-/// Keep receipts, turn and cancellation guard together until the writer flushes.
-pub(super) struct QueuedBatch<'a> {
-    write: UncertainQueueWrite<'a>,
-    turn: &'a TurnContext,
-    receipts: Vec<QueuedInputReceipt>,
+/// Own the final envelopes while awaiting settings, append and (for a queue row) sync.
+pub(super) struct PreparedAppend<'a> {
+    session: &'a Session,
+    items: Vec<ResponseItemEnvelope>,
+    queue: Option<QueueWrite<'a>>,
 }
 
-impl<'a> QueuedBatch<'a> {
-    pub(super) fn begin(
+impl<'a> PreparedAppend<'a> {
+    pub(super) fn new(
         session: &'a Session,
-        turn: &'a TurnContext,
-        items: &[ResponseItemEnvelope],
-    ) -> Option<Self> {
-        let receipts: Vec<_> = items
+        turn: &TurnContext,
+        items: Vec<ResponseItemEnvelope>,
+    ) -> io::Result<Self> {
+        let mut receipts = items
             .iter()
-            .filter_map(|item| item.metadata.as_ref()?.queued_input.clone())
-            .collect();
-        if receipts.is_empty() {
-            return None;
-        }
-        if let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() {
-            admission.pending().begin();
-        }
-        Some(Self {
-            write: UncertainQueueWrite::new(session),
-            turn,
-            receipts,
+            .filter_map(|item| item.metadata.as_ref()?.queued_input.as_ref());
+        let queue = if let Some(receipt) = receipts.next() {
+            let write = QueueWrite::begin(session, turn, receipt.clone(), QueueDisposition::Input)?;
+            if receipts.next().is_some() {
+                return Err(io::Error::other(
+                    "multiple queue receipts for one admission",
+                ));
+            }
+            Some(write)
+        } else {
+            None
+        };
+        Ok(Self {
+            session,
+            items,
+            queue,
         })
     }
 
-    pub(super) async fn commit(self, persisted: bool) -> io::Result<()> {
-        if !persisted {
-            return Err(io::Error::other("failed to record queued input"));
-        }
-        let session = self.write.flush().await?;
-        let admission = self.turn.extension_data.get::<QueuedInputAdmission>();
-        for receipt in self.receipts {
-            let unclaimed = match &admission {
-                Some(owner) => owner
-                    .pending()
-                    .accept(&owner.id, &self.turn.sub_id, receipt),
-                None => Some(receipt),
-            };
-            if let Some(receipt) = unclaimed {
-                session.publish_queue_receipt(receipt)?;
+    pub(super) async fn persist(
+        self,
+        initial_settings: Option<EventMsg>,
+        review: Option<TaskTrackerToken>,
+        early_guard: Option<OwnedSemaphorePermit>,
+        settings_guard: Option<SemaphorePermit<'_>>,
+    ) -> io::Result<bool> {
+        let items = initial_settings
+            .into_iter()
+            .map(RolloutItem::EventMsg)
+            .chain(self.items.into_iter().map(RolloutItem::ResponseItem))
+            .collect::<Vec<_>>();
+        let persisted = if let Some(token) = review {
+            match self.session.start_review_write(items, token, early_guard) {
+                Either::Left(result) => result,
+                Either::Right(recording) => recording.await.unwrap_or(false),
             }
+        } else {
+            let _guard = early_guard;
+            self.session.persist_rollout_items(&items).await
+        };
+        drop(settings_guard);
+        if let Some(write) = self.queue {
+            if !persisted {
+                return Err(io::Error::other("failed to record queued input"));
+            }
+            write.flush().await?;
         }
+        Ok(persisted)
+    }
+}
+
+/// Cancellation may leave the append with the writer. Only reopening canonical
+/// history can decide whether the row can be admitted again.
+struct QueueWrite<'a> {
+    session: &'a Session,
+    admission: Arc<QueuedInputAdmission>,
+    confirmed: bool,
+}
+
+impl<'a> QueueWrite<'a> {
+    fn begin(
+        session: &'a Session,
+        turn: &TurnContext,
+        receipt: QueuedInputReceipt,
+        purpose: QueueDisposition,
+    ) -> io::Result<Self> {
+        let Some(admission) = turn.extension_data.get::<QueuedInputAdmission>() else {
+            session.conversation.mark_history_recovery_required();
+            return Err(io::Error::other("missing queue admission"));
+        };
+        let write = Self {
+            session,
+            admission,
+            confirmed: false,
+        };
+        if !write
+            .admission
+            .pending()
+            .begin(&write.admission.id, &turn.sub_id, receipt, purpose)
+        {
+            return Err(io::Error::other(
+                "unexpected queue receipt or duplicate disposition",
+            ));
+        }
+        Ok(write)
+    }
+
+    async fn flush(mut self) -> io::Result<()> {
+        self.session
+            .live_thread_for_persistence("confirm queued input")
+            .map_err(io::Error::other)?
+            .flush()
+            .await
+            .map_err(io::Error::other)?;
+        if !self.admission.pending().confirm() {
+            return Err(io::Error::other("queue admission retired during flush"));
+        }
+        self.confirmed = true;
         Ok(())
     }
 }
 
-/// Cancellation or a write error can leave an append in the writer's custody.
-/// Only reopening canonical history may decide whether it landed.
-struct UncertainQueueWrite<'a> {
-    session: &'a Session,
-    flushed: bool,
-}
-
-impl<'a> UncertainQueueWrite<'a> {
-    fn new(session: &'a Session) -> Self {
-        Self {
-            session,
-            flushed: false,
-        }
-    }
-
-    async fn flush(mut self) -> io::Result<&'a Session> {
-        self.session.flush_rollout().await?;
-        self.flushed = true;
-        Ok(self.session)
-    }
-}
-
-impl Drop for UncertainQueueWrite<'_> {
+impl Drop for QueueWrite<'_> {
     fn drop(&mut self) {
-        if !self.flushed {
+        if !self.confirmed {
             self.session.conversation.mark_history_recovery_required();
         }
     }

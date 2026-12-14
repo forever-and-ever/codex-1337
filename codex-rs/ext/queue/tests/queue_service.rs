@@ -1180,8 +1180,14 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
     )
     .await?
     .expect("explicitly started input should be submitted");
-    assert!(matches!(submission, StartIfIdleSubmission::Started { .. }));
+    let StartIfIdleSubmission::Started { turn_id, .. } = submission else {
+        anyhow::bail!("hook veto did not reach the queue writer");
+    };
     wait_for_hooked_turn(&test).await;
+    assert_eq!(
+        test.codex.queued_input_turn_id(&rejected.id).await?,
+        Some(turn_id.clone())
+    );
     assert_eq!(vec![rejected.clone()], queue.list(thread_id).await?);
     let path = test.codex.rollout_path().context("rollout path missing")?;
     test.codex.shutdown_and_wait().await?;
@@ -1196,6 +1202,10 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
             Default::default(),
         )
         .await?;
+    assert_eq!(
+        reopened.thread.queued_input_turn_id(&rejected.id).await?,
+        Some(turn_id)
+    );
     sqlx::query("DROP TRIGGER fault_queue_cleanup")
         .execute(&sql)
         .await?;

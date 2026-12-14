@@ -1,7 +1,10 @@
 use std::io;
 use std::path::Path;
 
+use codex_history::QueueDisposition;
+use codex_history::QueueReceipts;
 use codex_history::QueuedInputReceipt;
+use codex_history::empty_queue_receipts;
 use serde_json::Value;
 
 use crate::RolloutItem;
@@ -9,9 +12,20 @@ use crate::compression::existing_rollout_path;
 use crate::compression::read_rollout_lines;
 use crate::decode_rollout_line;
 
+/// Classify only the retained record itself, never its context projection.
+pub fn queue_disposition(item: RolloutItem) -> Option<(QueuedInputReceipt, QueueDisposition)> {
+    match item {
+        RolloutItem::ResponseItem(envelope) => {
+            Some((envelope.metadata?.queued_input?, QueueDisposition::Input))
+        }
+        RolloutItem::QueuedInputRejected(receipt) => Some((receipt, QueueDisposition::Veto)),
+        _ => None,
+    }
+}
+
 /// Scans one canonical rollout generation. Legacy event types need not decode,
 /// but malformed JSON or an invalid receipt-bearing input makes absence unknowable.
-pub async fn read_queued_input_receipts(path: &Path) -> io::Result<Vec<QueuedInputReceipt>> {
+pub async fn read_queued_input_receipts(path: &Path) -> io::Result<QueueReceipts> {
     let path = existing_rollout_path(path).await.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -19,7 +33,7 @@ pub async fn read_queued_input_receipts(path: &Path) -> io::Result<Vec<QueuedInp
         )
     })?;
     let receipts = read_rollout_lines(&path, |lines| {
-        let mut receipts = Vec::new();
+        let mut receipts = empty_queue_receipts();
         for line in lines {
             let line = line?;
             if line.trim().is_empty() {
@@ -29,24 +43,20 @@ pub async fn read_queued_input_receipts(path: &Path) -> io::Result<Vec<QueuedInp
             if !value.is_object() {
                 return Err(invalid_history("rollout record is not an object"));
             }
-            if value.pointer("/metadata/queued_input").is_none()
-                && value.get("type").and_then(Value::as_str) != Some("queued_input_rejected")
-            {
+            let input = value.pointer("/metadata/queued_input").is_some();
+            let veto = value.get("type").and_then(Value::as_str) == Some("queued_input_rejected");
+            if !input && !veto {
                 continue;
             }
-            let receipt = match decode_rollout_line(value).map_err(invalid_history)?.item {
-                RolloutItem::ResponseItem(envelope) => envelope
-                    .metadata
-                    .and_then(|metadata| metadata.queued_input)
-                    .ok_or_else(|| invalid_history("invalid canonical queue receipt"))?,
-                RolloutItem::QueuedInputRejected(receipt) => receipt,
-                _ => {
-                    return Err(invalid_history(
-                        "queue receipt has no canonical disposition",
-                    ));
-                }
-            };
-            receipts.push(receipt);
+            if input && veto {
+                return Err(invalid_history("ambiguous queue disposition"));
+            }
+            let item = decode_rollout_line(value).map_err(invalid_history)?.item;
+            let (receipt, disposition) = queue_disposition(item)
+                .ok_or_else(|| invalid_history("invalid canonical queue receipt"))?;
+            if !receipts.record(receipt, disposition) {
+                return Err(invalid_history("conflicting queue disposition"));
+            }
         }
         Ok(receipts)
     })

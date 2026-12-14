@@ -9,6 +9,8 @@ pub use identity::ToolName;
 extern crate self as codex_history;
 #[path = "../codex-rs/history/src/queued_input_receipt.rs"]
 mod receipt;
+pub use receipt::QueueDisposition;
+pub use receipt::QueueReceipts;
 pub use receipt::QueuedInputReceipt;
 
 #[path = "../codex-rs/ext/extension-api/src/tool_policy/selection.rs"]

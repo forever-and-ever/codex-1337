@@ -4277,7 +4277,17 @@ impl Session {
         realtime: Option<RealtimeRecord<'_>>,
         origin: Option<InputOrigin>,
     ) -> std::io::Result<u64> {
-        let queue_write;
+        if realtime.is_some()
+            && items.iter().any(|item| {
+                item.metadata
+                    .as_ref()
+                    .is_some_and(|meta| meta.queued_input.is_some())
+            })
+        {
+            return Err(std::io::Error::other(
+                "realtime input cannot consume queued work",
+            ));
+        }
         // Save the originating history budget for replay.
         // Preserve any existing tool-specific override.
         let policy: codex_utils_output_truncation::TruncationPolicy =
@@ -4357,7 +4367,6 @@ impl Session {
                 }
             }
             let previous_len = state.history.raw_items().len();
-            queue_write = queued_input::QueuedBatch::begin(self, turn_context, &items);
             if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
                 let envelope = if let Some(cached) = &prepared.cached_envelope {
                     cached.clone()
@@ -4435,6 +4444,7 @@ impl Session {
         } else if matches!(&realtime, Some(RealtimeRecord::Chunk)) {
             true
         } else {
+            let append = queued_input::PreparedAppend::new(self, turn_context, items)?;
             let settings_guard = if !prepare_before_recording
                 && has_user_turn_boundary
                 && self.reference_context_item().await.is_none()
@@ -4451,26 +4461,16 @@ impl Session {
             } else {
                 early_settings
             };
-            let rollout_items = initial_settings
-                .into_iter()
-                .map(RolloutItem::EventMsg)
-                .chain(items.into_iter().map(RolloutItem::ResponseItem))
-                .collect::<Vec<_>>();
-            let persisted = if let Some(write) = review_write {
-                match self.start_review_write(rollout_items, write, early_guard.take()) {
-                    futures::future::Either::Left(persisted) => persisted,
-                    futures::future::Either::Right(recording) => recording.await.unwrap_or(false),
-                }
-            } else {
-                self.persist_rollout_items(&rollout_items).await
-            };
-            drop(settings_guard);
-            persisted
+            append
+                .persist(
+                    initial_settings,
+                    review_write,
+                    early_guard.take(),
+                    settings_guard,
+                )
+                .await?
         };
         drop(early_guard);
-        if let Some(batch) = queue_write {
-            batch.commit(persisted).await?;
-        }
         if turn_context.config.memories.disable_on_external_context
             && let Some(item) = response_items
                 .iter()

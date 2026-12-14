@@ -1,9 +1,9 @@
-use std::collections::HashSet;
 use std::path::Path;
 
 use codex_protocol::ThreadId;
-use codex_rollout::QueuedInputReceipt;
+use codex_rollout::QueueReceipts;
 use codex_rollout::StateDbHandle;
+use codex_rollout::empty_queue_receipts;
 use codex_rollout::read_queued_input_receipts;
 
 use super::LocalThreadStore;
@@ -16,7 +16,7 @@ impl LocalThreadStore {
     pub(crate) async fn queued_input_receipts(
         &self,
         thread_id: ThreadId,
-    ) -> ThreadStoreResult<Vec<QueuedInputReceipt>> {
+    ) -> ThreadStoreResult<QueueReceipts> {
         let _writer = self.live_writer_locks.lock(thread_id).await;
         let (recorder, _, _) = live_writer_parts(self, thread_id).await?;
         if recorder
@@ -25,7 +25,7 @@ impl LocalThreadStore {
             .map_err(queue_history_error)?
             .is_some()
         {
-            return Ok(Vec::new());
+            return Ok(empty_queue_receipts());
         }
         read_queued_input_receipts(recorder.rollout_path())
             .await
@@ -48,14 +48,13 @@ impl LocalThreadStore {
         if pending.is_empty() {
             return Ok(());
         }
-        let pending: HashSet<_> = pending.into_iter().map(|record| record.id).collect();
-        for receipt in read_queued_input_receipts(path)
+        let receipts = read_queued_input_receipts(path)
             .await
-            .map_err(queue_history_error)?
-        {
-            if pending.contains(&receipt.id) {
+            .map_err(queue_history_error)?;
+        for row in pending {
+            if receipts.get(&row.id).is_some() {
                 queue
-                    .delete(thread_id, &receipt.id)
+                    .delete(thread_id, &row.id)
                     .await
                     .map_err(queue_history_error)?;
             }
