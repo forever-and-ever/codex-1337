@@ -265,8 +265,7 @@ impl TranscriptView {
             let frames = self
                 .presented
                 .take()
-                .map(|presented| presented.frames)
-                .unwrap_or_default();
+                .map_or_default(|presented| presented.frames);
             self.presented = Some(Presented {
                 buffer: prepared,
                 cells: self

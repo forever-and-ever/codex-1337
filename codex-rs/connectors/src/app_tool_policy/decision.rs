@@ -21,6 +21,7 @@ impl Risk {
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
     ensures
         ok ==> app_enabled,
+        #![verifier::proof_note("Exact enablement including positive overrides")]
         ok == (app_enabled && (
             tool == Some(true)
             || (tool is None && default == Some(true))
@@ -46,6 +47,7 @@ pub(super) fn enabled(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
+        #![verifier::proof_note("Managed policy takes precedence")]
         managed is Some ==> Some(out) == managed,
         managed is None && tool is Some ==> Some(out) == tool,
         managed is None && tool is None && link is Some ==> Some(out) == link,

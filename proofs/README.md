@@ -1,6 +1,6 @@
 # One implementation, two compilers
 
-`just verify` runs Verus on the [same Rust modules](kernels.rs) Cargo builds. No model requests, Cargo rebuild or network access. The [fork lint gate](../scripts/check_fork_lints.py) runs it before Clippy. For a fresh bundle, `scripts/install-local` also checks that every module imported by the proof driver appears in Cargo's dependency file for the actual `codex` binary. This catches modules left behind by a move or upstream merge; inclusion alone does not prove reachability.
+The proof drivers import the Rust modules Cargo builds. `just verify` checks both [application decisions](kernels.rs) and [arithmetic](arithmetic.rs) offline. The [fork lint gate](../scripts/check_fork_lints.py) runs it before Clippy. For a fresh bundle, [the installer](../scripts/install-local) compares the modules against Cargo's dependency lists for the CLI, Code Mode host and Wrangler bridge. Inclusion does not prove reachability.
 
 ## What the proofs cover
 
@@ -28,28 +28,18 @@ These are transition laws, not a proof that a task eventually runs, that every m
 - **[Token attribution](../codex-rs/core/src/session/step_admission/allocation.rs).** Measurement needs a live baseline, usage, matching response ID, model and history version, and a nonshrinking prompt. The captured arrivals travel with the signed delta. Shares minus released context equal current input minus the previous input and output. Unknown shares split the residual; otherwise proportional floors leave rounding to the first contributor, or to the step when there are none. Missing slots and unrepresentable totals do not produce a bill. The proof does not validate provider counts or how history versions are assigned.
 - **[Critical path](../codex-rs/utils/critical-path/src/partition.rs).** Each clipped segment partitions the remaining window into prefix, work and gap. For well-formed child intervals sorted by end, review overhead counts exactly the nanoseconds covered by none of them, including overlaps and retries. The observer supplies the timestamps, ordering and evidence of completeness.
 
-These are deductive proofs over arbitrary inputs satisfying the contracts, not enumerations of example lists or bounded traces. They cover the selection algebra, not every dispatch path; decoded offsets, not the zstd decoder or crash recovery; the claim transition, not the clock, locking, durable commit or provider. The hash-map contract explicitly requires Verus's key model for `String` (deterministic hashing, compatible equality and faithful cloning).
+These are deductive proofs over arbitrary inputs satisfying the contracts, not enumerations of example lists or bounded traces. They cover the selection algebra, not every dispatch path; decoded offsets, not the zstd decoder or crash recovery; the claim transition, not the clock, locking, durable commit or provider. The reset proof requires a well-formed standard map. The account record receives a default or deserialized `HashMap<String, i64>` and uses only standard insertion and retention; no custom hashing, interior key mutation or key-changing clone is involved. Verus supplies the standard string hashing and equality model.
 
 ## Running locally
 
-Use the official [Verus release for Rust 1.99.1](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.02.8bf68ee) with its bundled Z3. From a disposable directory on Linux x86-64:
+Use [verus-1337 at 5bd79e19](https://github.com/forever-and-ever/verus-1337/blob/5bd79e19f316a828cdb30229dfbeb50a2471791b/FORK.md#build-and-run), Rust 1.100.1 and Z3 4.16.0. Build the verifier and its matching `vstd` from a clean checkout using the linked instructions. Name the launcher `verus-1337` on PATH and keep its libraries and Z3 alongside the real executable. The [runner](../scripts/verify.py) checks the release commit and Rust version. It never downloads a toolchain.
 
-```sh
-set -eu
-version=0.2026.11.02.8bf68ee
-gh release download "release/$version" -R verus-lang/verus -p "verus-$version-x86-linux.zip" -O verus.zip
-echo 'f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c  verus.zip' | sha256sum -c -
-unzip -q verus.zip
-mkdir -p "$HOME/.local/opt"
-mv -T verus-x86-linux "$HOME/.local/opt/verus-$version"
-export PATH="$HOME/.local/opt/verus-$version:$PATH"
-verus --version
-```
+Run `just verify` for the full gate or `scripts/verify.py --only kernels` for one complete driver. Each root prohibits trusted descendants. With `--no-cheating`, a successful run must include a labelled proof obligation on every required entry point. A label marks a clause for review; it cannot tell whether someone weakened the formula while keeping the label.
 
-Return to the checkout and run `just verify`. The [runner](../scripts/verify.py) checks the verifier and Rust versions, requires a successful whole-driver run with `--no-cheating` and rejects missing entry points. When changing Rust versions, qualify the corresponding Verus build and update the pin and archive digest together.
+For `attribution::scale`, the verifier also compares the function used in the proof to optimized Rust MIR after both Verus erasure and ordinary Rust macro expansion. Both comparisons must succeed at the local profile's optimizer level. The other functions rely on source sharing, not MIR equivalence. A source lint rejects unexpected uses of `verus_keep_ghost`; it cannot check general macro expansion, caller wiring or machine code.
 
 ## Adding a guarantee
 
-Import a production module by path. Keep its executable bodies and types identical in both builds; `verus_keep_ghost` admits contracts, lemmas and proof hints, not a second algorithm. Cargo alone needs serialization and other integration derives. Register the entry point in `REQUIRED`. Review preconditions at each unverified boundary and check that a plausible wrong edit fails verification.
+Import the production module by path. Use `verus_keep_ghost` for contracts, lemmas, proof hints and import wiring, never alternative execution. Mark the decisive postcondition with `#![verifier::proof_note("…")]` and register its function in `REQUIRED`. For each [product promise](../docs/teleology.md), identify the callers that establish its premises, the trusted adapters and the boundary checks. Challenge the proof with a plausible wrong edit, then change the local contract to match the mistake and check the independent evidence.
 
-The trust boundary includes Verus, its standard-library models, Z3, rustc and the module wiring. A green run does not prove that an unrelated caller uses the module, that allocation succeeds or that optimized machine code implements the source.
+The trust boundary includes Verus, its standard-library models, Z3, rustc and the module wiring. Allocation and external effects remain assumptions unless explicitly checked.

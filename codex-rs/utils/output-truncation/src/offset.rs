@@ -19,6 +19,7 @@ pub(super) open spec fn mapped(head:int, tail:int, marker:int, header:int, bound
         removed.start <= removed.end,
         header + removed.start + marker + (if boundary > removed.end {boundary-removed.end} else {0int}) <= usize::MAX,
     ensures
+        #![verifier::proof_note("Map every boundary through the same replacement")]
         y == mapped(removed.start as int,removed.end as int,marker as int,header as int,boundary as int),
         forall|z:int| 0 <= z <= boundary ==>
             #[trigger] mapped(removed.start as int,removed.end as int,marker as int,header as int,z) <= y,

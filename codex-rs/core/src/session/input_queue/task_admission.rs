@@ -12,8 +12,7 @@ pub(super) fn start_options<'a>(
         .clone()
         .rev()
         .find(|mail| mail.communication.trigger_turn)
-        .map(|mail| mail.start_options.clone())
-        .unwrap_or_default();
+        .map_or_default(|mail| mail.start_options.clone());
     options.parent_turn_id = pending
         .clone()
         .filter(|mail| mail.communication.trigger_turn)

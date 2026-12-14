@@ -105,8 +105,9 @@ impl CommandStarts {
                         item.started_at_ms,
                         SystemTime::now()
                             .duration_since(UNIX_EPOCH)
-                            .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-                            .unwrap_or_default(),
+                            .map_or_default(|duration| {
+                                i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+                            }),
                     ),
                 ))
                 .await;

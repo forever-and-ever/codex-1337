@@ -13,6 +13,7 @@ pub(super) open spec fn ordered<T>(items: Seq<(i64,T)>) -> bool {
     requires ordered(old(items)@),
     ensures
         ordered(final(items)@),
+        #![verifier::proof_note("Insert the answer without reordering source rows")]
         exists|i:int| 0 <= i <= old(items).len() &&
             final(items)@ == #[trigger] old(items)@.insert(i,answer),
 ))]
@@ -44,7 +45,9 @@ pub(super) fn include_answer<T>(items: &mut Vec<(i64, T)>, answer: (i64, T)) {
 /// may point at the lookahead: the next query excludes its anchor.
 #[cfg_attr(verus_keep_ghost, verus_spec(edges =>
     requires size > 0,
-    ensures ({
+    ensures
+        #![verifier::proof_note("Derive boundaries from the returned rows")]
+        ({
         let n = if old(rows).len() > size { size } else { old(rows).len() };
         &&& final(rows)@ == old(rows)@.take(n as int)
         &&& edges.0 == if n == 0 {None} else {Some(&old(rows)@[0])}

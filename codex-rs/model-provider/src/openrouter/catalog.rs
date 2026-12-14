@@ -212,8 +212,7 @@ impl ModelsManager for Catalog {
                     .await
                     .into_iter()
                     .next()
-                    .map(|info| info.slug)
-                    .unwrap_or_default(),
+                    .map_or_default(|info| info.slug),
             }
         })
     }

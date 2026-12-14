@@ -81,24 +81,22 @@ impl FileSearchManager {
                 result = timeout(SEARCH_TIMEOUT, request(&handle, query.clone(), vec![root], &token)) => result.ok(),
             };
             if let Some(result) = response {
-                let matches = result
-                    .map(|response| {
-                        response
-                            .files
-                            .into_iter()
-                            .map(|file| FileMatch {
-                                score: file.score,
-                                path: file.path.into(),
-                                root: file.root.into(),
-                                match_type: match file.match_type {
-                                    FuzzyFileSearchMatchType::File => MatchType::File,
-                                    FuzzyFileSearchMatchType::Directory => MatchType::Directory,
-                                },
-                                indices: file.indices,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let matches = result.map_or_default(|response| {
+                    response
+                        .files
+                        .into_iter()
+                        .map(|file| FileMatch {
+                            score: file.score,
+                            path: file.path.into(),
+                            root: file.root.into(),
+                            match_type: match file.match_type {
+                                FuzzyFileSearchMatchType::File => MatchType::File,
+                                FuzzyFileSearchMatchType::Directory => MatchType::Directory,
+                            },
+                            indices: file.indices,
+                        })
+                        .collect()
+                });
                 events.send(AppEvent::RemoteFileSearchResult {
                     backend,
                     thread_id,

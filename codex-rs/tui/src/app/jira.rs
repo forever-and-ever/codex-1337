@@ -382,8 +382,7 @@ impl App {
                                 let project = self
                                     .jira
                                     .as_ref()
-                                    .map(|browser| browser.project.clone())
-                                    .unwrap_or_default();
+                                    .map_or_default(|browser| browser.project.clone());
                                 let work_order = issue_work_order(&project, &issue, purpose);
                                 match work_order {
                                     Err(error) => {

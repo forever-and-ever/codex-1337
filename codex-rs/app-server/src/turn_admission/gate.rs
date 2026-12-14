@@ -88,6 +88,7 @@ impl Gate {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
             final(self).active == old(self).active,
+            #![verifier::proof_note("A soft signal cannot close admission")]
             final(self).closed == (old(self).closed || signal is Forceable),
             *final(state) == match signal {
                 ShutdownSignal::WhenIdle if (*old(state)) is Running => ShutdownState::UpgradePending,
@@ -117,7 +118,9 @@ impl Gate {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("Finish only after drain or force")]
+            ({
             let idle = old(self).active.requests + old(self).active.turns + running == 0;
             let soft = (*old(state)) is UpgradePending;
             &&& (out is Finish) == ((*old(state)) is Forced || (idle && (soft || (*old(state)) is Draining)))
@@ -158,6 +161,7 @@ impl Gate {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(closed =>
         ensures
+            #![verifier::proof_note("Idle requires all three populations to be empty")]
             closed == (old(self).active.requests + old(self).active.turns + running == 0),
             final(self).closed == (old(self).closed || closed),
             final(self).active == old(self).active,
@@ -172,6 +176,7 @@ impl Gate {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Grant a lease exactly when open and representable")]
             (out is Some) == (!old(self).closed && old(self).active.count(holder) < usize::MAX),
             out is Some ==> out->Some_0.holder() == holder,
             final(self).closed == old(self).closed,
@@ -195,6 +200,7 @@ impl Gate {
         requires old(self).active.count(lease.holder()) > 0,
         ensures
             final(self).closed == old(self).closed,
+            #![verifier::proof_note("Consume one permit of the leased kind")]
             final(self).active.count(lease.holder()) + 1 == old(self).active.count(lease.holder()),
             final(self).active.other(lease.holder()) == old(self).active.other(lease.holder()),
     ))]

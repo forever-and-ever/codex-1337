@@ -40,7 +40,9 @@ impl<R> Stage<R> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures covers(Seq::empty(),0,out.frontier()),
+    ensures
+        #![verifier::proof_note("Cover the empty response history")]
+        covers(Seq::empty(),0,out.frontier()),
 ))]
 fn empty<R>() -> Stage<R> {
     Stage {
@@ -52,6 +54,7 @@ fn empty<R>() -> Stage<R> {
 impl<R> Stage<R> {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+        #![verifier::proof_note("Cover the extended response history")]
         forall|h:Seq<(bool,R)>,s:int| #[trigger] covers(h,s,old(self).frontier()) ==>
             covers(h.push((barrier,receipt)),if barrier {h.len() as int + 1} else {s},final(self).frontier()),
         ({
@@ -109,6 +112,7 @@ pub(super) enum Event {
 impl Work {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
+            #![verifier::proof_note("Detached work cannot regain the foreground")]
             !((*old(self)) is Foreground) ==> !((*final(self)) is Foreground),
             *final(self) == match (event,*old(self)) {
                 (Event::Detached, _) | (_, Work::Detached) => Work::Detached,
@@ -128,6 +132,7 @@ impl Work {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Success requires all foreground work to finish")]
             (out is Ok) == (success && *old(self) == Work::Foreground(0)),
             (*final(self) == Work::Foreground(0)) == (out is Ok),
     ))]

@@ -60,7 +60,11 @@ proof fn appended(xs: Seq<ToolName>, t: ToolName)
 }
 
 impl ToolPolicy {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == permits(self, key(tool))))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures
+            #![verifier::proof_note("Match the effective allowlist")]
+            result == permits(self, key(tool)),
+    ))]
     pub fn allows(&self, tool: &ToolName) -> bool {
         let Some(tools) = &self.allowed_tools else {
             return true;
@@ -88,6 +92,7 @@ impl ToolPolicy {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
             (out.allowed_tools is None) == (self.allowed_tools is None && other.allowed_tools is None),
+            #![verifier::proof_note("Admit exactly the keys allowed by both policies")]
             forall|k: Key| #[trigger] permits(&out, k) == (permits(self, k) && permits(other, k)),
             out.require_managed_sandbox == (self.require_managed_sandbox || other.require_managed_sandbox),
             out.require_unified_exec == (self.require_unified_exec || other.require_unified_exec),

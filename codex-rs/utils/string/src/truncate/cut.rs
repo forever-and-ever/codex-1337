@@ -12,6 +12,7 @@ pub(super) enum Cut {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
+        #![verifier::proof_note("Retain the whole payload whenever it fits")]
         (out is Whole) == (len <= budget),
         (out is Prefix) == (len > budget && marker > budget),
         match out {

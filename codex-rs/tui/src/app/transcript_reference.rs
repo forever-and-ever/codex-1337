@@ -130,13 +130,12 @@ impl<'a> SavedItem<'a> {
         let timestamp = completion
             .map(|time| ("Completed", time))
             .or_else(|| start.map(|time| ("Started", time)))
-            .map(|(label, time)| {
+            .map_or_default(|(label, time)| {
                 format!(
                     "\n{label}: {}",
                     time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
                 )
-            })
-            .unwrap_or_default();
+            });
         Some(format!(
             "Thread: {thread} ({scope})\nTurn: {}\nItem: {}{timestamp}",
             self.turn.escape_debug(),

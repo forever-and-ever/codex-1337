@@ -45,8 +45,7 @@ pub(crate) fn init(
     let telemetry = provider
         .and_then(|otel| otel.metrics())
         .cloned()
-        .map(codex_exec_server::ExecServerTelemetry::new)
-        .unwrap_or_default();
+        .map_or_default(codex_exec_server::ExecServerTelemetry::new);
     let _ = tracing_subscriber::registry()
         .with(fmt_layer)
         .with(otel_tracing_layer)

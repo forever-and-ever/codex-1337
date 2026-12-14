@@ -43,14 +43,18 @@ impl<H> Phase<H> {
     /// An admission transferred from navigation can be older than already
     /// dispatched work. Never let a configuration change overtake that work.
     #[cfg_attr(verus_keep_ghost, verus_spec(block =>
-        ensures !block == ((*self) is Queued && order >= barrier),
+        ensures
+            #![verifier::proof_note("Only later queued work can yield to the barrier")]
+            !block == ((*self) is Queued && order >= barrier),
     ))]
     pub(super) fn blocks_barrier(&self, order: u64, barrier: u64) -> bool {
         order < barrier || !matches!(self, Self::Queued)
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
-        ensures ok == ((*self) is Queued && match fence {
+        ensures
+            #![verifier::proof_note("Admit only queued work past its dependencies")]
+            ok == ((*self) is Queued && match fence {
             Fence::Independent => true,
             Fence::Control {earlier_start} => !earlier_start,
             Fence::Thread{barrier,predecessor} => !predecessor && (barrier is None || order < barrier->Some_0),
@@ -90,7 +94,9 @@ impl<H> Phase<H> {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(keep =>
-        ensures keep == (!read_only && !((*self) is Queued)),
+        ensures
+            #![verifier::proof_note("Retain dispatched mutations")]
+            keep == (!read_only && !((*self) is Queued)),
     ))]
     pub(super) fn needs_owner(&self, read_only: bool) -> bool {
         !matches!(self, Self::Queued) && !read_only
@@ -98,6 +104,7 @@ impl<H> Phase<H> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(effect =>
         ensures
+            #![verifier::proof_note("Only queued work is known unsent")]
             (effect is Unsent) == (self is Queued),
             (effect == Retirement::Sent(identity)) == (self is Uncertain || self is Applying),
             match self { Phase::Running(handle) => effect == Retirement::InFlight(handle,identity), _ => true },
@@ -131,6 +138,7 @@ impl Effect {
     // A rejected write did not land. Lack of a receipt is not rejection.
     #[cfg_attr(verus_keep_ghost, verus_spec(next =>
         ensures
+            #![verifier::proof_note("Advance only when the effect is known or independent")]
             (next is Advance) == (rejected || self is Read || self is Control),
             (next is FenceAndRecover) == (!rejected && self is Mutation),
             (next is FenceReplies) == (!rejected && self is Reply),
@@ -155,7 +163,9 @@ pub(super) struct Ticket {
 
 impl Ticket {
     #[cfg_attr(verus_keep_ghost, verus_spec(current =>
-        ensures current == (self == receipt && receipt.epoch == live),
+        ensures
+            #![verifier::proof_note("Accept only a current ticket on the live connection")]
+            current == (self == receipt && receipt.epoch == live),
     ))]
     pub(super) fn accepts(self, receipt: Self, live: u64) -> bool {
         self.id == receipt.id
@@ -175,14 +185,17 @@ pub(super) struct Relation {
 
 #[cfg(verus_keep_ghost)]
 verus! {
+#[verifier::prophetic]
 pub(super) open spec fn relation<D,F:Fn(&D,&D)->Relation>(f:F,x:D,y:D) -> Relation {
     choose|r:Relation| f.ensures((&x,&y),r)
 }
+#[verifier::prophetic]
 pub(super) open spec fn stable<D,F:Fn(&D,&D)->Relation>(f:F,x:D,y:D) -> bool {
     &&& f.requires((&x,&y))
     &&& f.ensures((&x,&y),relation(f,x,y))
     &&& forall|r:Relation| f.ensures((&x,&y),r) ==> relation(f,x,y) == r
 }
+#[verifier::prophetic]
 pub(super) open spec fn slot<D,F:Fn(&D,&D)->Relation>(f:F,s:Seq<D>,d:D,p:int) -> bool {
     &&& 0 <= p <= s.len()
     &&& forall|j:int| 0 <= j < p ==> !relation(f,#[trigger] s[j],d).appends_to
@@ -193,6 +206,7 @@ pub(super) open spec fn slot<D,F:Fn(&D,&D)->Relation>(f:F,s:Seq<D>,d:D,p:int) ->
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires forall|j:int| 0 <= j < old(kept).len() ==> stable(relates,#[trigger] old(kept)@[j],draft),
     ensures
+        #![verifier::proof_note("Recover once before dependent appends")]
         if cancel && exists|j:int| 0 <= j < old(kept).len() && relation(relates,#[trigger] old(kept)@[j],draft).same_id {
             final(kept)@ == old(kept)@
         } else {

@@ -13,7 +13,9 @@ pub(super) enum Custody<T> {
 
 impl<T> Custody<T> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == match *old(self) {
+        ensures
+            #![verifier::proof_note("Recording keeps the original cleanup")]
+            *final(self) == match *old(self) {
             Custody::Awaiting(token) => Custody::Recording(token),
             other => other,
         },
@@ -27,7 +29,9 @@ impl<T> Custody<T> {
 
     // An unclaimed receipt still belongs to the canonical index, never to this cleanup.
     #[cfg_attr(verus_keep_ghost, verus_spec(unclaimed =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("A receipt belongs to one recording owner or returns unclaimed")]
+            ({
             let matched = (*old(self)) is Recording && expected@ == receipt.id@ && turn@ == receipt.turn_id@;
             &&& unclaimed == if matched {None} else {Some(receipt)}
             &&& *final(self) == match *old(self) {
@@ -59,6 +63,7 @@ impl<T> Custody<T> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Release the cleanup with its accepted receipt")]
             out == match *old(self) { Custody::Accepted(t,r) => Some((t,r)), _ => None },
             *final(self) == if out is Some {Custody::Closed} else {*old(self)},
     ))]
@@ -74,6 +79,7 @@ impl<T> Custody<T> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Only a pending admission can be vetoed")]
             out == match *old(self) { Custody::Awaiting(t) => Some(t), _ => None },
             (*final(self)) is Closed,
     ))]
@@ -85,7 +91,9 @@ impl<T> Custody<T> {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(previous =>
-        ensures previous == *old(self), (*final(self)) is Closed,
+        ensures
+            #![verifier::proof_note("Withdraw the previous owner")]
+            previous == *old(self), (*final(self)) is Closed,
     ))]
     pub(super) fn take(&mut self) -> Self {
         let mut previous = Self::Closed;

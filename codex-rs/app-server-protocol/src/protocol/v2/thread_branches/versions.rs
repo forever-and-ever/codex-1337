@@ -41,7 +41,9 @@ pub struct ThreadBranchSplit {
 
 impl ThreadBranchSplit {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("Locate the matching turn and item together")]
+            ({
             let a = self.alternatives@;
             let hit = |i:int| a[i].turn_id@ == turn@ && a[i].item_id@ == item@;
             match out {
@@ -72,7 +74,9 @@ impl ThreadBranchSplit {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("Move between siblings without wrapping")]
+            ({
             let dest = index as int + distance;
             out == if 0 <= dest < self.alternatives.len() {
                 Some(&self.alternatives@[dest])

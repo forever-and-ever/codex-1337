@@ -288,7 +288,7 @@ fn captured_output_modes_preserve_blocks_lexemes_and_wrapped_copy() {
         if !paint {
             continue;
         }
-        let cells: Vec<Arc<dyn HistoryCell>> = vec![output.clone()];
+        let cells: Vec<Arc<dyn HistoryCell>> = vec![output];
         let mut view = TranscriptView::default();
         view.invocations.apply(
             "unsafe",

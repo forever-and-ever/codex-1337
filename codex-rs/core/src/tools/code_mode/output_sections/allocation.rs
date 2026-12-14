@@ -150,7 +150,9 @@ proof fn certify(a:Seq<usize>, d:Seq<usize>, o:Seq<usize>, b:int, rest:int)
         total(a,o,o.len() as int)+rest==b,
         fair(a,d,o,o.len() as int,rest),
         complete(o),
-    ensures optimal(a,d,b)
+    ensures
+        #![verifier::proof_note("The fair allocation is optimal")]
+        optimal(a,d,b)
 {
     let top = usize::MAX as int;
     let n = o.len() as int;
@@ -210,7 +212,9 @@ proof fn cut_prefix(a:Seq<usize>, c:Seq<usize>, n:int, t:int)
 
 pub(super) proof fn cap(a:Seq<usize>, d:Seq<usize>, b:int, x:Seq<usize>)
     requires optimal(a,d,b), dominates(d,x), rank(x,usize::MAX as int) <= b,
-    ensures dominates(a,x), rank(a,usize::MAX as int) <= b
+    ensures
+        #![verifier::proof_note("The capped allocation dominates every feasible rival")]
+        dominates(a,x), rank(a,usize::MAX as int) <= b
 {
     assert forall|t:int| 0 <= t implies #[trigger] rank(a,t) >= rank(x,t) by {
         compare(x,x,x.len() as int,t,usize::MAX as int);
@@ -226,7 +230,9 @@ pub(super) proof fn append_group(prefix:Seq<usize>, rival:Seq<usize>, a:Seq<usiz
             Some(limit) => optimal(a,d,limit as int) && rank(x,usize::MAX as int) <= limit,
             None => a == d,
         },
-    ensures dominates(prefix+a,rival+x)
+    ensures
+        #![verifier::proof_note("Group caps preserve the prefix comparison")]
+        dominates(prefix+a,rival+x)
 {
     assert forall|t:int| 0 <= t implies #[trigger] rank(d,t) >= rank(x,t) by {
         compare(x,d,x.len() as int,t,t);
@@ -274,6 +280,7 @@ proof fn advance(r:int, n:int, x:int, cap:int, a:int, demand:int)
         final(limits)@.len() == order.len(),
         total(final(limits)@,order@,order.len() as int) + rest == budget,
         fair(final(limits)@,old(limits)@,order@,order.len() as int,rest as int),
+        #![verifier::proof_note("No feasible allocation has greater clipped volume")]
         optimal(final(limits)@,old(limits)@,budget as int),
 ))]
 pub(super) fn fill(limits: &mut [usize], order: &[usize], budget: usize) -> usize {

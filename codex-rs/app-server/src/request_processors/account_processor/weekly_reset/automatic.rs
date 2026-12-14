@@ -30,14 +30,17 @@ pub(super) open spec fn preserve<T>(arm: Intent<T>, id: Option<String>) -> bool 
 
 // The caller has pruned expired receipts under the writer lock. Only a named,
 // expiring credit can be recorded. An unrelated rescue preserves a named arm.
-// Verus requires an explicit key-model premise for std's String equality and hashing.
+// Record obtains a standard String map from serde and only retains or inserts entries.
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
-    requires vstd::std_specs::hash::obeys_key_model::<String>(),
+    requires vstd::std_specs::hash::hash_map_inv(old(claims)),
     ensures
+        vstd::std_specs::hash::hash_map_inv(final(claims)),
         (forall|k: String| #[trigger] old(claims)@.contains_key(k) ==> old(claims)@[k] > now)
             ==> (forall|k: String| #[trigger] final(claims)@.contains_key(k) ==> final(claims)@[k] > now),
+        #![verifier::proof_note("Reject exactly expired or previously claimed named credits")]
         !ok == (id is Some && expires_at is Some &&
-                (expires_at->Some_0 <= now || old(claims)@.contains_key(id->Some_0))),
+                (expires_at->Some_0 <= now || exists|k: String|
+                    #[trigger] old(claims)@.contains_key(k) && k@ == (id->Some_0)@)),
         *final(intent) == if !ok || preserve(*old(intent), id) { *old(intent) } else { Intent::<T>::Attempt(None) },
         final(claims)@ == if ok && id is Some && expires_at is Some {
             old(claims)@.insert(id->Some_0, expires_at->Some_0)

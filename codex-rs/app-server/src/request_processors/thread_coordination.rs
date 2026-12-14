@@ -302,8 +302,7 @@ impl ThreadCoordinationService {
         let sticky = thread
             .thread_extension_data()
             .get::<TurnStartOptions>()
-            .map(|options| options.as_ref().clone())
-            .unwrap_or_default();
+            .map_or_default(|options| options.as_ref().clone());
         let item = TurnToolOutput {
             name: "set".into(),
             retain: false,

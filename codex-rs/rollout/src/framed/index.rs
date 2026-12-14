@@ -49,6 +49,7 @@ pub(super) open spec fn continuous(xs: Seq<Span>, n: int) -> bool {
 impl FrameIndex {
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures
+            #![verifier::proof_note("Accept exactly a contiguous representable prefix")]
             (result is Some) == continuous(spans@, spans@.len() as int),
             result is Some ==> (result->Some_0)@ == spans@,
     ))]
@@ -90,6 +91,7 @@ impl FrameIndex {
         requires continuous(old(self)@, old(self)@.len() as int),
         ensures
             continuous(final(self)@, final(self)@.len() as int),
+            #![verifier::proof_note("Append only the next representable span")]
             result == (span.logical_start == end(old(self)@, old(self)@.len() as int)
                 && span.logical_start as int + span.logical_len <= u64::MAX),
             final(self)@ == if result { old(self)@.push(span) } else { old(self)@ },
@@ -114,6 +116,7 @@ impl FrameIndex {
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         requires continuous(self@, self@.len() as int),
         ensures
+            #![verifier::proof_note("Find every logical byte in the closed prefix")]
             (result is Some) == (pos < end(self@, self@.len() as int)),
             result is Some ==> {
                 let (i, span) = result->Some_0;

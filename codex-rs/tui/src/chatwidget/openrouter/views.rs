@@ -440,8 +440,7 @@ pub(super) fn status_fields(
                         let reset = limit
                             .reset
                             .as_deref()
-                            .map(|reset| format!(" · resets {reset}"))
-                            .unwrap_or_default();
+                            .map_or_default(|reset| format!(" · resets {reset}"));
                         fields.push((
                             "Key limit",
                             format!("{} · {} remaining{reset}", limit.limit, limit.remaining),

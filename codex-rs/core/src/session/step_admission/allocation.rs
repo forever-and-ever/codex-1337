@@ -14,7 +14,9 @@ pub(super) struct Baseline {
 
 impl Baseline {
     #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
-        ensures ok == (self.history_version == history_version && self.model@ == model@ && self.prompt_len <= prompt_len),
+        ensures
+            #![verifier::proof_note("The model and history must match a nonshrinking prompt")]
+            ok == (self.history_version == history_version && self.model@ == model@ && self.prompt_len <= prompt_len),
     ))]
     pub(super) fn extended_by(&self, prompt_len: usize, model: &str, history_version: u64) -> bool {
         self.history_version == history_version
@@ -44,7 +46,9 @@ impl<T> Measurement<T> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures ({
+    ensures
+        #![verifier::proof_note("Accept only a comparable response")]
+        ({
         &&& (out is Some) == (current is Some && baseline is Some && capture is Some
             && baseline->Some_0.model@ == model@ && baseline->Some_0.history_version == version
             && baseline->Some_0.prompt_len <= len && capture->Some_0.response_id@ == previous.0@)
@@ -74,13 +78,19 @@ pub(super) fn measure<T>(
 }
 
 impl<T> Measurement<T> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures *out == self.value().1))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("Carry the captured arrivals unchanged")]
+            *out == self.value().1,
+    ))]
     pub(super) fn admitted(&self) -> &T {
         &self.admitted
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("Bill only a representable measurement")]
+            ({
             let (delta,items) = self.value();
             let known = counts(local@,local.len() as int).0;
             &&& (out is Some) == (local.len()>0 && known <= u64::MAX && delta <= u64::MAX && known-delta <= u64::MAX)
@@ -188,7 +198,9 @@ proof fn bounded(paid:int,k:int,b:int)
 
 #[cfg_attr(verus_keep_ghost, verus_spec(q =>
     requires k > 0, weight <= k,
-    ensures q == (weight as int * budget) / (k as int),
+    ensures
+        #![verifier::proof_note("Round the exact weighted share down")]
+        q == (weight as int * budget) / (k as int),
             q as int * k <= weight as int * budget,
 ))]
 fn scale(weight: u64, budget: u64, k: u64) -> u64 {
@@ -206,16 +218,19 @@ fn scale(weight: u64, budget: u64, k: u64) -> u64 {
     }
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "Weight does not exceed the denominator."
+        clippy::cast_lossless,
+        reason = "The proof bounds the quotient; primitive casts keep the verified MIR free of calls."
     )]
-    let q = (u128::from(weight) * u128::from(budget) / u128::from(k)) as u64;
+    let q = ((weight as u128) * (budget as u128) / (k as u128)) as u64;
     q
 }
 
 /// The first share is the step itself, also the fallback for framing-only deltas.
 /// No measurement is published if the protocol cannot represent it.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures ({
+    ensures
+        #![verifier::proof_note("Attribute the entire signed change")]
+        ({
         let (known,unknown,active) = counts(local@,local.len() as int);
         &&& (out is Some) == (local.len() > 0 && known <= u64::MAX && received <= u64::MAX && known-received <= u64::MAX)
         &&& out is Some ==> {
@@ -314,7 +329,9 @@ proof fn monotone(s:Seq<Option<u64>>, a:int, b:int)
         counts(local@,local.len() as int).1 == unknown,
         (first == 0 && known == 0) || local@[first as int] != Some(0),
         forall|j:int| 0 <= j < first ==> #[trigger] local@[j] == Some(0),
-    ensures distribution(local@,out@,known as int,unknown as int,budget as int),
+    ensures
+        #![verifier::proof_note("Each share receives its due including the residual")]
+        distribution(local@,out@,known as int,unknown as int,budget as int),
             out@.len() == local.len(), sum(out@,out@.len() as int) == budget,
 ))]
 fn divide(budget: u64, local: &[Option<u64>], known: u64, unknown: u64, first: usize) -> Vec<u64> {

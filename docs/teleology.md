@@ -23,6 +23,8 @@ Code marks a telos with `TELOS(slug): <one line>` in a doc or line comment where
 
 During a merge, look up each conflicted path in the index at the end and resolve the conflict so that every entry listed for it still holds. If upstream's change cannot coexist with an entry, ask the fork's maintainer instead of choosing.
 
+The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover) and their contracts, regardless of where their files originated. For those decisions, port upstream requirements and counterexamples, not necessarily the implementation. This does not confer ownership of surrounding adapters. A local proof discharges only the part of a promise it states. Keep the boundary tripwires.
+
 ## Model-context economy
 
 ### terse-exec-envelope

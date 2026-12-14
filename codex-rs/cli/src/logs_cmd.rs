@@ -172,8 +172,7 @@ fn print_record(record: &FlightRecorderRecord) -> anyhow::Result<()> {
     let thread = record
         .thread_id
         .as_deref()
-        .map(|thread_id| format!(" thread_id={thread_id}"))
-        .unwrap_or_default();
+        .map_or_default(|thread_id| format!(" thread_id={thread_id}"));
     println!(
         "{} {:>5} {}{thread}: {}",
         rfc3339(record.unix_ms),

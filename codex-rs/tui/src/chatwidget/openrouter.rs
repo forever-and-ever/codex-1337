@@ -415,9 +415,7 @@ impl ChatWidget {
                     format!(
                         "key …{suffix} · {} this month{}",
                         spend.monthly,
-                        balance
-                            .map(|amount| format!(" · {amount} balance"))
-                            .unwrap_or_default()
+                        balance.map_or_default(|amount| format!(" · {amount} balance"))
                     )
                 }
                 OpenRouterKeyState::Failed { error } => format!("Unavailable: {error}"),

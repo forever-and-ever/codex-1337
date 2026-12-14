@@ -57,16 +57,14 @@ impl AlarmSounding {
     pub fn render(&self) -> String {
         let (cause, detail) = match &self.cause {
             AlarmCause::Clock { late_by_seconds } => {
-                let late = late_by_seconds
-                    .map(|seconds| {
-                        format!(
-                            "; late by {}h{}m{}s; the server was not running",
-                            seconds / 3600,
-                            seconds / 60 % 60,
-                            seconds % 60,
-                        )
-                    })
-                    .unwrap_or_default();
+                let late = late_by_seconds.map_or_default(|seconds| {
+                    format!(
+                        "; late by {}h{}m{}s; the server was not running",
+                        seconds / 3600,
+                        seconds / 60 % 60,
+                        seconds % 60,
+                    )
+                });
                 (format!("the set time came{late}."), String::new())
             }
             AlarmCause::Exited {

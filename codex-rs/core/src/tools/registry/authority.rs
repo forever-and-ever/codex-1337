@@ -28,6 +28,7 @@ impl<'a,T> Grant<'a,T> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Both policies must admit this key")]
             (out is Some) == (permits(router,key(name)) && permits(startup,key(name))),
             out is Some ==> out->Some_0.binding() == (name, registration),
     ))]
@@ -48,13 +49,19 @@ pub(super) fn issue<'a, T>(
 }
 
 impl<'a, T> Grant<'a, T> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == self.binding().1))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("Keep the selected registration")]
+            out == self.binding().1,
+    ))]
     pub(super) fn registration(&self) -> &'a T {
         self.registration
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures out == if key(self.binding().0) == key(invoked) {Some(self.binding().1)} else {None},
+        ensures
+            #![verifier::proof_note("The invoked key selects the original registration or nothing")]
+            out == if key(self.binding().0) == key(invoked) {Some(self.binding().1)} else {None},
     ))]
     pub(super) fn redeem(self, invoked: &ToolName) -> Option<&'a T> {
         if self.key.same_identity(invoked) {

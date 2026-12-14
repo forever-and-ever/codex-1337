@@ -13,6 +13,7 @@ pub(super) struct Slice {
 #[cfg_attr(verus_keep_ghost, verus_spec(s =>
     requires left <= right,
     ensures
+        #![verifier::proof_note("Account for the entire remaining window")]
         s.earlier + s.work + s.gap == end,
         s.earlier == if left < end {left} else {end},
         s.earlier + s.work == if right < end {right} else {end},
@@ -77,7 +78,9 @@ proof fn peel(xs: Seq<(u128,u128)>, n:int, end:int)
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     requires ordered(xs@),
-    ensures out == count(xs@,xs.len() as int,window as int), out <= window,
+    ensures
+        #![verifier::proof_note("Count each uncovered instant once")]
+        out == count(xs@,xs.len() as int,window as int), out <= window,
 ))]
 pub(super) fn gaps(xs: &[(u128, u128)], window: u128) -> u128 {
     let mut end = window;

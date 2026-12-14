@@ -1523,8 +1523,7 @@ impl FeedIndex {
                     .scope
                     .first()
                     .and_then(|index| feed_entry(cell(*index)?))
-                    .map(FeedEntry::feed_title)
-                    .unwrap_or_default(),
+                    .map_or_default(FeedEntry::feed_title),
                 None,
             ),
             (Kind::Steps { .. } | Kind::CodeMode, Title::Owned(index) | Title::Borrowed(index)) => {

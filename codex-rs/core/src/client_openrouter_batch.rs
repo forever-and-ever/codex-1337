@@ -715,9 +715,8 @@ impl ModelClient {
                 (journal, wire, false)
             }
             prior => {
-                let (history, cleanup) = prior
-                    .map(|journal| (journal.history, journal.cleanup))
-                    .unwrap_or_default();
+                let (history, cleanup) =
+                    prior.map_or_default(|journal| (journal.history, journal.cleanup));
                 if history.iter().any(|charge| charge.request == digest) {
                     return Err(fatal(
                         "this step was already consumed; refusing to repeat it",

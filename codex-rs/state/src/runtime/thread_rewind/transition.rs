@@ -14,6 +14,7 @@ pub(super) enum Refusal {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
+        #![verifier::proof_note("Advance only a matching representable generation")]
         (out is Ok) == (current == expected && current < i64::MAX),
         out is Ok ==> out->Ok_0 == current + 1,
         (out == Err(Refusal::Stale)) == (current != expected),
@@ -46,7 +47,9 @@ pub(super) struct Switch<R, P, L> {
 
 impl<R, P, L> Move<R, P, L> {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures ({
+        ensures
+            #![verifier::proof_note("Advance the selected generation with the correct root")]
+            ({
             let head = if current is None {0i64} else {current->Some_0};
             let root = match self { Move::Begin {root,..} => root, _ => None };
             &&& (out is Ok) == (head == expected && head < i64::MAX && (current is None) == (root is Some))
@@ -88,6 +91,7 @@ pub(super) enum Admission<P> {
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
         (out == Err(Refusal::Stale)) == (current != expected),
+        #![verifier::proof_note("Publish only against the expected rollout")]
         (out is Ok) == (current == expected && current < i64::MAX && match pending {
             Some((leaf,_)) => leaf == observed,
             None => true,

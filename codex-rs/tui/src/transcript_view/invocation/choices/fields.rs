@@ -53,6 +53,7 @@ pub(super) enum Gesture<M> {
 impl<M: Copy> Fields<M> {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Take the latest visibility revision")]
             out.visible == winner(self.visible, other.visible),
             out.mode == winner(self.mode, other.mode),
     ))]
@@ -65,6 +66,7 @@ impl<M: Copy> Fields<M> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
+            #![verifier::proof_note("Prefer the winning revision over default visibility")]
             out.0 == read(winner(self.visible, group.visible), visible),
             out.1 == read(winner(self.mode, group.mode), mode),
     ))]
@@ -84,6 +86,7 @@ impl<M: Copy> Fields<M> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
+            #![verifier::proof_note("A group toggle preserves formatting")]
             match action {
                 Gesture::GroupToggle(v) => final(self).visible == Some((revision,v)) && final(self).mode == old(self).mode,
                 Gesture::CallToggle(v,m) => final(self).visible == Some((revision,v)) && final(self).mode == Some((revision,m)),

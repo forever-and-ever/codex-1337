@@ -31,11 +31,8 @@ pub fn normalize(resolved: &ResolvedModel, filter: &EndpointFilter, priority: i3
     let mut info = local(slug.as_str());
     if let Some(suffix) = model.id.as_str().strip_prefix("openai/") {
         static BUNDLED: OnceLock<Vec<ModelInfo>> = OnceLock::new();
-        let bundled = BUNDLED.get_or_init(|| {
-            bundled_models_response()
-                .map(|response| response.models)
-                .unwrap_or_default()
-        });
+        let bundled = BUNDLED
+            .get_or_init(|| bundled_models_response().map_or_default(|response| response.models));
         if let Some(shape) = bundled.iter().find(|info| info.slug == suffix) {
             info.model_messages.clone_from(&shape.model_messages);
             info.tool_mode = shape.tool_mode;

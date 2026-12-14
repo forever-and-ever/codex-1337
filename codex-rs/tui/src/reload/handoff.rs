@@ -19,7 +19,9 @@ pub(super) enum Retry<P, D> {
 
 impl<T, P, D> Handoff<T, P, D> {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures out == match *self {
+        ensures
+            #![verifier::proof_note("A probe cannot expose the checkpoint")]
+            out == match *self {
             Handoff::Replacing(_,t) | Handoff::Failed(t) => Some(&t),
             _ => None,
         },
@@ -32,7 +34,9 @@ impl<T, P, D> Handoff<T, P, D> {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures out == match *old(self) { Handoff::Checking(p,_) => Some(p), _ => None },
+        ensures
+            #![verifier::proof_note("Return the current probe when replacing the worker")]
+            out == match *old(self) { Handoff::Checking(p,_) => Some(p), _ => None },
             *final(self) == match *old(self) {
                 Handoff::Checking(_,t) => Handoff::Replacing(attempt,t),
                 other => other,
@@ -54,7 +58,9 @@ impl<T, P, D> Handoff<T, P, D> {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures out == match *old(self) { Handoff::Checking(p,_) => Some(p), _ => None },
+        ensures
+            #![verifier::proof_note("Only a live probe can be rejected")]
+            out == match *old(self) { Handoff::Checking(p,_) => Some(p), _ => None },
             *final(self) == match *old(self) {
                 Handoff::Checking(_,t) => if recovery { Handoff::Failed(t) } else { Handoff::Idle },
                 other => other,
@@ -78,7 +84,9 @@ impl<T, P, D> Handoff<T, P, D> {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == match *old(self) {
+        ensures
+            #![verifier::proof_note("Failure retains the checkpoint")]
+            *final(self) == match *old(self) {
             Handoff::Failed(t) | Handoff::Checking(_,t) | Handoff::Replacing(_,t) => Handoff::Failed(t),
             Handoff::Idle => Handoff::Failed(empty),
         },
@@ -94,6 +102,7 @@ impl<T, P, D> Handoff<T, P, D> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
         ensures
+            #![verifier::proof_note("Retry only a failed handoff")]
             ok == ((*old(self)) is Failed),
             *final(self) == match *old(self) {
                 Handoff::Failed(t) => match action {
@@ -124,7 +133,9 @@ impl<T, P, D> Handoff<T, P, D> {
     // Ready accepts the initial launch too. Duplicate Ready during a probe
     // cannot drop the proposal or strand the reload caller.
     #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
-        ensures ok == (sender == current && ((*old(self)) is Idle || (*old(self)) is Replacing)),
+        ensures
+            #![verifier::proof_note("Only the current worker may take over")]
+            ok == (sender == current && ((*old(self)) is Idle || (*old(self)) is Replacing)),
             *final(self) == if ok { Handoff::Idle } else { *old(self) },
     ))]
     pub(super) fn ready(&mut self, current: u64, sender: u64) -> bool {

@@ -446,9 +446,7 @@ impl App {
                 matches!(event, crate::app::ThreadBufferedEvent::Notification(notification)
                     if matches!(notification.as_ref(), ServerNotification::ThreadReverted(_)))
             });
-            let after_cut = marker
-                .map(|index| store.buffer.split_off(index + 1))
-                .unwrap_or_default();
+            let after_cut = marker.map_or_default(|index| store.buffer.split_off(index + 1));
             store.buffer.clear();
             if let Some(mut session) = store.session.clone() {
                 session.rollout_path.clone_from(&response.thread.path);
