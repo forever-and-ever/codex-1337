@@ -210,6 +210,15 @@ async fn fifo_dispatch_preserves_edits_reordering_and_pagination() {
         error.downcast_ref::<std::io::Error>().unwrap().kind()
     );
 
+    // Reject a stale permutation after two successful moves. The UPDATEs
+    // and their revision triggers must roll back together.
+    let before = queue.list_page(thread_id, 0, 3).await.unwrap();
+    for last in [third.id.clone(), "no-such-row".to_owned()] {
+        let stale = [third.id.clone(), first.id.clone(), last];
+        assert!(queue.reorder(thread_id, &stale).await.is_err());
+        assert_eq!(before, queue.list_page(thread_id, 0, 3).await.unwrap());
+    }
+
     let ordered_ids = vec![third.id, first.id, second.id];
     queue.reorder(thread_id, &ordered_ids).await.unwrap();
 

@@ -32,6 +32,39 @@ impl LocalThreadStore {
             .map_err(queue_history_error)
     }
 
+    /// An unloaded row may have a durable receipt and a failed cleanup.
+    /// Exclude a concurrent resume from the history check through SQL commit.
+    /// For a loaded thread the caller holds the dispatch gate and checks its
+    /// live index; pin that writer generation until the edit has finished.
+    pub async fn reserve_queue_edit(
+        &self,
+        thread_id: ThreadId,
+        loaded: bool,
+        ids: &[String],
+    ) -> ThreadStoreResult<impl Send + 'static> {
+        let writer = self.live_writer_locks.lock(thread_id).await;
+        if loaded {
+            let recorders = self.live_recorders.lock().await;
+            let entry = recorders
+                .get(&thread_id)
+                .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+            return Ok((None, entry.writer_lock.clone()));
+        }
+        let owner = self.acquire_writer_lock(thread_id)?;
+        let rollout = super::thread_rollout_resolver::resolve_current(self, thread_id)
+            .await?
+            .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+        let receipts = read_queued_input_receipts(&rollout.path)
+            .await
+            .map_err(queue_history_error)?;
+        if let Some(id) = ids.iter().find(|id| receipts.get(id).is_some()) {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: format!("queued submission was already handled: {id}"),
+            });
+        }
+        Ok((Some(writer), owner))
+    }
+
     /// Revert can discard the only receipt for a queue row whose cleanup failed.
     /// Settle those rows while the caller still holds the old generation's writer lock.
     pub(super) async fn clean_queued_input_before_revert(

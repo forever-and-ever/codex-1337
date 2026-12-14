@@ -1,11 +1,13 @@
 use super::*;
 use crate::MAX_QUEUE_ITEMS;
 use crate::QueuedUserSubmissionRecord;
-use crate::sqlite::SqlitePoolWriteExt;
 use crate::sqlite::SqliteWriteQueryExt;
 use sqlx::Connection;
 use tokio::sync::Mutex;
 use uuid::Uuid;
+
+mod order;
+mod reorder;
 
 /// SQLite-backed persistence for durable, thread-scoped user messages.
 #[derive(Clone)]
@@ -161,45 +163,6 @@ impl SqliteQueueStore {
                 .rows_affected()
                 > 0,
         )
-    }
-
-    pub async fn reorder(&self, thread_id: ThreadId, ordered_ids: &[String]) -> anyhow::Result<()> {
-        let mut transaction = self.pool.begin_immediate().await?;
-        let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT id, queue_order FROM queued_items
-             WHERE thread_id = ? ORDER BY queue_order",
-        )
-        .bind(thread_id.to_string())
-        .fetch_all(transaction.as_mut())
-        .await?;
-        let mut expected_ids = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
-        let mut requested_ids = ordered_ids.to_vec();
-        expected_ids.sort();
-        requested_ids.sort();
-        if expected_ids != requested_ids {
-            transaction.rollback().await?;
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "queue reorder must include every queued submission exactly once",
-            )
-            .into());
-        }
-        let now_ms = datetime_to_epoch_millis(Utc::now());
-        let max_queue_order = rows.last().map_or(-1, |(_, queue_order)| *queue_order);
-        for (index, item_id) in ordered_ids.iter().enumerate() {
-            sqlx::query(
-                "UPDATE queued_items SET queue_order = ?, updated_at_ms = ?
-                 WHERE thread_id = ? AND id = ?",
-            )
-            .bind(max_queue_order + i64::try_from(index)? + 1)
-            .bind(now_ms)
-            .bind(thread_id.to_string())
-            .bind(item_id)
-            .execute(transaction.as_mut())
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(())
     }
 
     pub(crate) async fn delete_thread_queue(&self, thread_id: ThreadId) -> anyhow::Result<bool> {

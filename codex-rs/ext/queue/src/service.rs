@@ -34,10 +34,12 @@ use codex_thread_store::QueuedUserSubmissionRecord;
 use codex_thread_store::ThreadStoreError;
 use codex_user_input::snapshot_local_user_input;
 use thiserror::Error;
-use tokio::sync::Mutex;
-use tokio::sync::OwnedMutexGuard;
 use tokio::sync::broadcast::error::TryRecvError;
 use uuid::Uuid;
+
+use access::Dispatch;
+
+mod access;
 
 /// Input and caller options for adding a user message to the queue.
 #[derive(Debug)]
@@ -104,22 +106,6 @@ pub enum QueueServiceError {
     InputTooLarge { actual_chars: usize },
 }
 
-type PendingDispatches = Arc<StdMutex<HashSet<(ThreadId, String)>>>;
-
-struct DispatchPin {
-    key: (ThreadId, String),
-    dispatches: PendingDispatches,
-}
-
-impl Drop for DispatchPin {
-    fn drop(&mut self) {
-        self.dispatches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.key);
-    }
-}
-
 enum QueuedItemDispatch {
     Routed(StartIfIdleSubmission),
     Reconciled(String),
@@ -128,10 +114,8 @@ enum QueuedItemDispatch {
 #[derive(Clone)]
 pub struct QueuedItemService {
     queue: Arc<dyn QueueStore>,
-    pending_dispatches: PendingDispatches,
     thread_manager: Weak<ThreadManager>,
     event_sink: Arc<dyn ExtensionEventSink>,
-    dispatch_locks: Arc<StdMutex<HashMap<ThreadId, Weak<Mutex<()>>>>>,
     resumed_threads: Arc<StdMutex<HashSet<ThreadId>>>,
 }
 
@@ -143,10 +127,8 @@ impl QueuedItemService {
     ) -> Self {
         Self {
             queue,
-            pending_dispatches: Arc::default(),
             thread_manager,
             event_sink,
-            dispatch_locks: Arc::new(StdMutex::new(HashMap::new())),
             resumed_threads: Arc::new(StdMutex::new(HashSet::new())),
         }
     }
@@ -309,24 +291,6 @@ impl QueuedItemService {
         }
     }
 
-    fn dispatch_lock(&self, thread_id: ThreadId) -> Arc<Mutex<()>> {
-        let mut locks = self
-            .dispatch_locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.retain(|_, lock| lock.strong_count() != 0);
-        if let Some(lock) = locks.get(&thread_id).and_then(Weak::upgrade) {
-            return lock;
-        }
-        let lock = Arc::new(Mutex::new(()));
-        locks.insert(thread_id, Arc::downgrade(&lock));
-        lock
-    }
-
-    async fn dispatch_guard(&self, thread_id: ThreadId) -> OwnedMutexGuard<()> {
-        self.dispatch_lock(thread_id).lock_owned().await
-    }
-
     pub async fn enqueue_item(
         &self,
         request: EnqueueRequest,
@@ -343,12 +307,8 @@ impl QueuedItemService {
             responsesapi_client_metadata.as_ref(),
             client_turn_id.as_deref(),
         )?;
-        let item = {
-            let _dispatch_guard = self.dispatch_guard(thread_id).await;
-            let item = QueuedItem::try_from(self.queue.enqueue(thread_id, payload).await?)?;
-            self.emit_changed(thread_id);
-            item
-        };
+        let item = QueuedItem::try_from(self.queue.enqueue(thread_id, payload).await?)?;
+        self.emit_changed(thread_id);
         self.wake_if_loaded(thread_id).await;
         Ok(item)
     }
@@ -416,68 +376,54 @@ impl QueuedItemService {
         &self,
         thread_id: ThreadId,
         queued_item_id: String,
-        mut input: TurnInput,
+        input: TurnInput,
         responsesapi_client_metadata: Option<HashMap<String, String>>,
     ) -> Result<Option<QueuedItem>, QueueServiceError> {
-        let _dispatch_guard = self.dispatch_guard(thread_id).await;
-        self.check_not_dispatched(thread_id, &queued_item_id)?;
-        if let Some(manager) = self.thread_manager.upgrade()
-            && let Ok(thread) = manager.get_thread(thread_id).await
-            && thread
-                .queued_input_turn_id(&queued_item_id)
-                .await?
-                .is_some()
-        {
-            return Err(ThreadStoreError::InvalidRequest {
-                message: format!("queued submission was already handled: {queued_item_id}"),
-            }
-            .into());
-        }
-        let previous = self
-            .list(thread_id)
-            .await?
-            .into_iter()
-            .find(|item| item.id == queued_item_id);
-        if previous
-            .as_ref()
-            .is_some_and(|item| !matches!(item.input, TurnInput::UserInput { .. }))
-        {
-            return Err(QueueServiceError::ToolOutputReadOnly);
-        }
-        let (previous_client_id, previous_metadata, client_turn_id) = previous
-            .map(|item| {
-                let client_id = if let TurnInput::UserInput { client_id, .. } = item.input {
-                    client_id
-                } else {
-                    None
+        let mut input = prepare_queued_input(input).await?;
+        self.edit(
+            thread_id,
+            [queued_item_id],
+            move |service, thread_id, [id]| async move {
+                let Some(previous) = service
+                    .list(thread_id)
+                    .await?
+                    .into_iter()
+                    .find(|item| item.id == id)
+                else {
+                    return Ok(None);
                 };
-                (
-                    client_id,
-                    item.responsesapi_client_metadata,
-                    item.client_turn_id,
-                )
-            })
-            .unwrap_or_default();
-        if let TurnInput::UserInput { client_id, .. } = &mut input {
-            *client_id = previous_client_id;
-        } else {
-            return Err(QueueServiceError::ToolOutputReadOnly);
-        }
-        let metadata = responsesapi_client_metadata
-            .filter(|metadata| !metadata.is_empty())
-            .or(previous_metadata);
-        let input = prepare_queued_input(input).await?;
-        let payload = queued_input_payload(&input, metadata.as_ref(), client_turn_id.as_deref())?;
-        let item = self
-            .queue
-            .update(thread_id, queued_item_id, payload)
-            .await?
-            .map(QueuedItem::try_from)
-            .transpose()?;
-        if item.is_some() {
-            self.emit_changed(thread_id);
-        }
-        Ok(item)
+                let (
+                    TurnInput::UserInput { client_id, .. },
+                    TurnInput::UserInput {
+                        client_id: original,
+                        ..
+                    },
+                ) = (&mut input, previous.input)
+                else {
+                    return Err(QueueServiceError::ToolOutputReadOnly);
+                };
+                *client_id = original;
+                let metadata = responsesapi_client_metadata
+                    .filter(|metadata| !metadata.is_empty())
+                    .or(previous.responsesapi_client_metadata);
+                let payload = queued_input_payload(
+                    &input,
+                    metadata.as_ref(),
+                    previous.client_turn_id.as_deref(),
+                )?;
+                let item = service
+                    .queue
+                    .update(thread_id, id, payload)
+                    .await?
+                    .map(QueuedItem::try_from)
+                    .transpose()?;
+                if item.is_some() {
+                    service.emit_changed(thread_id);
+                }
+                Ok(item)
+            },
+        )
+        .await
     }
 
     pub async fn delete(
@@ -485,9 +431,12 @@ impl QueuedItemService {
         thread_id: ThreadId,
         queued_item_id: String,
     ) -> Result<bool, QueueServiceError> {
-        let _dispatch_guard = self.dispatch_guard(thread_id).await;
-        self.check_not_dispatched(thread_id, &queued_item_id)?;
-        self.delete_locked(thread_id, queued_item_id).await
+        self.edit(
+            thread_id,
+            [queued_item_id],
+            |service, thread_id, [id]| async move { service.delete_locked(thread_id, id).await },
+        )
+        .await
     }
 
     async fn delete_locked(
@@ -507,35 +456,31 @@ impl QueuedItemService {
         thread_id: ThreadId,
         ordered_ids: Vec<String>,
     ) -> Result<(), QueueServiceError> {
-        let _dispatch_guard = self.dispatch_guard(thread_id).await;
-        self.queue.reorder(thread_id, ordered_ids).await?;
-        self.emit_changed(thread_id);
-        Ok(())
-    }
-
-    fn is_dispatched(&self, thread_id: ThreadId, id: &str) -> bool {
-        self.pending_dispatches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(thread_id, id.to_owned()))
-    }
-
-    fn check_not_dispatched(&self, thread_id: ThreadId, id: &str) -> Result<(), QueueServiceError> {
-        if self.is_dispatched(thread_id, id) {
+        if ordered_ids.len() > MAX_QUEUE_ITEMS {
             return Err(ThreadStoreError::InvalidRequest {
-                message: format!("queued submission is being dispatched: {id}"),
+                message: "queue reorder exceeds capacity".to_owned(),
             }
             .into());
         }
-        Ok(())
+        self.edit(
+            thread_id,
+            ordered_ids,
+            |service, thread_id, ids| async move {
+                service.queue.reorder(thread_id, ids).await?;
+                service.emit_changed(thread_id);
+                Ok(())
+            },
+        )
+        .await
     }
 
     async fn route(
         &self,
-        thread: &CodexThread,
+        dispatch: &mut Dispatch<'_>,
         item: QueuedItem,
         trace: Option<W3cTraceContext>,
     ) -> Result<QueuedItemDispatch, QueueServiceError> {
+        let thread = dispatch.thread;
         let thread_id = thread.startup_metadata().thread_id;
         let QueuedItem {
             id,
@@ -547,25 +492,15 @@ impl QueuedItemService {
             self.delete_locked(thread_id, id).await?;
             return Ok(QueuedItemDispatch::Reconciled(turn_id));
         }
-        let key = (thread_id, id.clone());
-        if !self
-            .pending_dispatches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key.clone())
-        {
+        let Some(claim) = dispatch.claim(&id) else {
             return Ok(QueuedItemDispatch::Routed(
                 StartIfIdleSubmission::NotSubmitted {
                     reason: NotSubmittedReason::NotIdle,
                 },
             ));
-        }
-        let pin = DispatchPin {
-            key,
-            dispatches: self.pending_dispatches.clone(),
         };
+        let gate = dispatch.gate();
         let service = self.clone();
-        let cleanup_id = id.clone();
         let submission = thread.start_queued_input_if_idle(
                 TurnInputRequest::new(input)
                     .from_direct_user(true)
@@ -578,15 +513,14 @@ impl QueuedItemService {
                     }),
                 id.clone(),
                 move || async move {
-                    let _guard = service.dispatch_guard(thread_id).await;
-                    if let Err(error) = service.delete_locked(thread_id, cleanup_id.clone()).await {
-                        tracing::warn!(%thread_id, id = %cleanup_id, %error, "failed to clean up accepted queued input");
+                    let _guard = gate.lock().await;
+                    if let Err(error) = service.delete_locked(thread_id, claim.as_ref().clone()).await {
+                        tracing::warn!(%thread_id, id = %claim, %error, "failed to clean up accepted queued input");
                     }
-                    drop(pin);
                 },
             ).await?;
         if matches!(&submission, StartIfIdleSubmission::Started { .. })
-            && !self.is_dispatched(thread_id, &id)
+            && !dispatch.claimed()
             && let Some(turn_id) = thread.queued_input_turn_id(&id).await?
         {
             self.delete_locked(thread_id, id).await?;
@@ -603,7 +537,7 @@ impl QueuedItemService {
         trace: Option<W3cTraceContext>,
     ) -> Result<StartIfIdleSubmission, QueueServiceError> {
         let thread_id = thread.startup_metadata().thread_id;
-        let _dispatch_guard = self.dispatch_guard(thread_id).await;
+        let mut dispatch = self.dispatch(thread).await?;
         let item = self
             .list(thread_id)
             .await?
@@ -618,7 +552,7 @@ impl QueuedItemService {
         if !supported_queue_input(&item.input) {
             return Err(QueueServiceError::InvalidInput);
         }
-        match self.route(thread, item, trace).await? {
+        match self.route(&mut dispatch, item, trace).await? {
             QueuedItemDispatch::Routed(submission) => Ok(submission),
             QueuedItemDispatch::Reconciled(turn_id) => Err(ThreadStoreError::InvalidRequest {
                 message: format!("queued submission was already handled by turn {turn_id}"),
@@ -635,6 +569,7 @@ impl QueuedItemService {
             return Ok(());
         };
 
+        let mut dispatch = self.dispatch(&thread).await?;
         loop {
             let Some(record) = self
                 .queue
@@ -661,7 +596,7 @@ impl QueuedItemService {
                 continue;
             }
 
-            match self.route(&thread, item, /*trace*/ None).await {
+            match self.route(&mut dispatch, item, /*trace*/ None).await {
                 Ok(QueuedItemDispatch::Reconciled(_)) => continue,
                 Ok(QueuedItemDispatch::Routed(StartIfIdleSubmission::Started { .. })) => {
                     return Ok(());
@@ -792,7 +727,6 @@ where
                 );
                 return;
             };
-            let _guard = self.dispatch_guard(thread_id).await;
             if let Err(error) = self.dispatch_if_idle(thread_id).await {
                 tracing::warn!(%thread_id, %error, "failed to dispatch queued input");
             }

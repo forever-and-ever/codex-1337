@@ -620,6 +620,22 @@ async fn queued_input_survives_both_sides_of_the_canonical_handoff() -> anyhow::
             .await
             .is_err()
     );
+    let peer = QueuedItemService::new(
+        loaded_thread_queue(&test)?,
+        Arc::downgrade(&test.thread_manager),
+        Arc::new(NoopExtensionEventSink),
+    );
+    assert!(
+        peer.update(thread_id, item.id.clone(), user_input("racing edit"))
+            .await
+            .is_err()
+    );
+    assert!(peer.delete(thread_id, item.id.clone()).await.is_err());
+    assert!(
+        peer.reorder(thread_id, vec![editable.id.clone(), item.id.clone()])
+            .await
+            .is_err()
+    );
     assert!(queue.delete(thread_id, item.id.clone()).await.is_err());
     assert!(queue.delete(thread_id, editable.id).await?);
     test.codex
@@ -637,6 +653,26 @@ async fn queued_input_survives_both_sides_of_the_canonical_handoff() -> anyhow::
     test.codex.flush_rollout().await?;
     test.codex.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&thread_id).await;
+    let other_store = codex_thread_store::LocalThreadStore::new(
+        codex_thread_store::LocalThreadStoreConfig::from_config(&test.config),
+        None,
+    );
+    let writer = other_store
+        .reserve_queue_edit(thread_id, false, std::slice::from_ref(&item.id))
+        .await?;
+    assert!(matches!(
+        peer.delete(thread_id, item.id.clone()).await,
+        Err(QueueServiceError::Storage(
+            ThreadStoreError::Conflict { .. }
+        ))
+    ));
+    drop(writer);
+    assert_eq!(
+        Some(item.clone()),
+        queue
+            .update(thread_id, item.id.clone(), item.input.clone())
+            .await?
+    );
     let resumed = test
         .thread_manager
         .resume_legacy_thread_from_rollout(
@@ -704,6 +740,13 @@ async fn queued_input_survives_both_sides_of_the_canonical_handoff() -> anyhow::
     assert_eq!(1, model.requests().len());
     resumed.thread.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&thread_id).await;
+    // A cold edit cannot reuse the ID whose cleanup rolled back. Otherwise
+    // the old receipt silently consumes the edited text when the chat resumes.
+    assert!(matches!(
+        queue.update(thread_id, item.id.clone(), user_input("lost cold edit")).await,
+        Err(QueueServiceError::Storage(ThreadStoreError::InvalidRequest { message }))
+            if message.contains("already handled")
+    ));
     let reopened = test
         .thread_manager
         .resume_legacy_thread_from_rollout(
