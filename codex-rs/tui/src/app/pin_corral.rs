@@ -1,4 +1,5 @@
 use crate::custom_terminal::output::FrameRecords;
+use crate::terminal_aspect::AspectCache;
 use codex_protocol::ThreadId;
 use std::iter::once;
 use std::sync::Arc;
@@ -43,13 +44,13 @@ impl App {
             .is_some_and(|layout| layout.contains_card(point))
     }
 
-    pub(super) fn prepare_pin_corral(&mut self, width: u16) -> u16 {
+    pub(super) fn prepare_pin_corral(&mut self, viewport: Rect) -> u16 {
         let mut corral = std::mem::take(&mut self.conversation_frame.pins);
         corral.replace(
             self.visible_pin_board()
                 .map_or(&[], |board| board.pins.as_slice()),
         );
-        let width = corral.transcript_width(width);
+        let width = corral.transcript_width(viewport);
         self.conversation_frame.pins = corral;
         width
     }
@@ -146,6 +147,7 @@ const OVERFLOW_WIDTH: u16 = 7;
 #[derive(Default)]
 pub(super) struct PinCorral {
     bodies: Vec<String>,
+    aspect: AspectCache,
     // The composer separator can change the transcript's height within a single frame.
     layouts: [Option<Arc<Layout>>; 2],
     targets: FrameRecords<Option<CardTargets>>,
@@ -181,22 +183,29 @@ impl PinCorral {
         }));
     }
 
-    fn rail_width(&self, width: u16) -> u16 {
-        if self.bodies.is_empty() || width < MIN_TRANSCRIPT_WIDTH + MIN_RAIL_WIDTH {
-            return 0;
+    fn transcript_width(&mut self, viewport: Rect) -> u16 {
+        // Choose once before the composer and questions take rows from the transcript.
+        let width = viewport.width;
+        if self.bodies.is_empty()
+            || width < MIN_TRANSCRIPT_WIDTH + MIN_RAIL_WIDTH
+            || !self.aspect.get(viewport).favors_rail(viewport)
+        {
+            return width;
         }
-        (width / 3)
-            .min(width - MIN_TRANSCRIPT_WIDTH)
-            .min(MAX_BOX_WIDTH)
+        width
+            - (width / 3)
+                .min(width - MIN_TRANSCRIPT_WIDTH)
+                .min(MAX_BOX_WIDTH)
     }
 
-    pub(super) fn transcript_width(&self, width: u16) -> u16 {
-        width - self.rail_width(width)
-    }
-
-    pub(super) fn paint(&mut self, area: Rect, buffer: &mut Buffer) -> (Rect, Option<Rect>) {
+    pub(super) fn paint(
+        &mut self,
+        area: Rect,
+        transcript_width: u16,
+        buffer: &mut Buffer,
+    ) -> (Rect, Option<Rect>) {
         let area = area.intersection(buffer.area);
-        let rail_width = self.rail_width(area.width);
+        let rail_width = area.width.saturating_sub(transcript_width);
         if self.bodies.is_empty() {
             return (area, None);
         }

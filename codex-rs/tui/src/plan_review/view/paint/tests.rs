@@ -163,7 +163,7 @@ fn rail_notes_align_to_anchors_without_extending_the_document() {
     let area = Rect::new(1, 2, 70, 19);
     let mut buf = Buffer::empty(area);
     let mut document = Document::new(&source);
-    document.area = area;
+    document.aspect = AspectCache::new(area, Aspect::default());
     let geometry = document.paint(
         area,
         &mut buf,

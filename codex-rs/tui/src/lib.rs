@@ -251,6 +251,7 @@ mod subscription;
 mod system_motion;
 mod task_mentions;
 mod temporary_structured_request;
+mod terminal_aspect;
 pub(crate) mod terminal_capabilities;
 mod terminal_hyperlinks;
 pub use terminal_capabilities::interactive_terminal_warning;
