@@ -40,7 +40,6 @@ pub use agent_mail::ACCEPTED_AGENT_MAIL_ID_KIND;
 pub use agent_mail::AgentMailCommit;
 pub use agent_mail::AgentMailPersistence;
 pub use agent_mail::is_accepted_agent_mail_id;
-pub use agent_mail::validate_accepted_agent_mail;
 
 /// Handle for an active thread's persistence lifecycle.
 ///

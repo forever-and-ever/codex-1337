@@ -13,8 +13,6 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::Op;
 use codex_state::AgentMailState;
-use sha2::Digest;
-use sha2::Sha256;
 use std::sync::Arc;
 use tracing::warn;
 
@@ -102,10 +100,6 @@ impl LocalAgentControl {
             .next_item(codex_thread_store::ACCEPTED_AGENT_MAIL_ID_KIND);
         let origin = context.durable_origin(id.as_str());
         communication.id = None;
-        let payload = serde_json::to_string(&communication).map_err(|error| {
-            CodexErr::Fatal(format!("cannot encode accepted agent mail: {error}"))
-        })?;
-        let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
         let record = db
             .thread_queue()
             .accept_agent_mail(
@@ -114,14 +108,13 @@ impl LocalAgentControl {
                 context.sender_thread_id,
                 recipient,
                 &origin,
-                &digest,
-                &payload,
+                &communication,
             )
             .await
             .map_err(|error| {
                 CodexErr::Fatal(format!("cannot accept ordinary agent mail: {error:#}"))
             })?;
-        match record.state {
+        let communication = match record.state {
             AgentMailState::Admitted => return Ok(record.id.to_string()),
             AgentMailState::Cancelled => {
                 return Err(CodexErr::InvalidRequest(
@@ -129,9 +122,8 @@ impl LocalAgentControl {
                         .into(),
                 ));
             }
-            AgentMailState::Pending(_) => {}
-        }
-        communication.id = Some(record.id.clone());
+            AgentMailState::Pending(pending) => pending.into_message(),
+        };
         let delivery = thread.session.agent_mail.publications.publish(
             context.sender_thread_id,
             &record.id,

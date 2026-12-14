@@ -6,8 +6,6 @@ use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::UpdateThreadMetadataParams;
 use codex_protocol::ResponseItemId;
-use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::RolloutItem;
 use codex_rollout::persisted_rollout_items;
@@ -83,38 +81,8 @@ impl AgentMailPersistence for LiveThread {
     }
 }
 
-pub fn validate_accepted_agent_mail(
-    envelope: &ResponseItemEnvelope,
-    communication: &InterAgentCommunication,
-) -> ThreadStoreResult<()> {
-    if communication.trigger_turn
-        || communication.id.is_none()
-        || envelope.id() != communication.id.as_ref()
-        || !same_agent_mail(&envelope.item, &communication.to_model_input_item())
-    {
-        return Err(ThreadStoreError::Conflict {
-            message: format!(
-                "canonical agent-mail identity {:?} has conflicting attribution, content or mode",
-                communication.id
-            ),
-        });
-    }
-    Ok(())
-}
-
-pub const ACCEPTED_AGENT_MAIL_ID_KIND: &str = "amsg_mail";
-
-pub fn is_accepted_agent_mail_id(id: &ResponseItemId) -> bool {
-    id.strip_prefix(ACCEPTED_AGENT_MAIL_ID_KIND)
-        .is_some_and(|suffix| suffix.starts_with('_'))
-}
-
-fn same_agent_mail(left: &ResponseItem, right: &ResponseItem) -> bool {
-    matches!((left, right), (
-        ResponseItem::AgentMessage { author: left_author, recipient: left_recipient, content: left_content, .. },
-        ResponseItem::AgentMessage { author: right_author, recipient: right_recipient, content: right_content, .. },
-    ) if left_author == right_author && left_recipient == right_recipient && left_content == right_content)
-}
+pub use codex_state::ACCEPTED_AGENT_MAIL_ID_KIND;
+pub use codex_state::is_accepted_agent_mail_id;
 
 pub(crate) fn retain_accepted_agent_mail(
     found: &mut HashMap<ResponseItemId, ResponseItemEnvelope>,
@@ -125,7 +93,7 @@ pub(crate) fn retain_accepted_agent_mail(
         return Ok(());
     };
     if let Some(previous) = found.get(&id) {
-        if !same_agent_mail(&previous.item, &envelope.item) {
+        if !codex_state::PendingMail::same_message(&previous.item, &envelope.item) {
             return Err(ThreadStoreError::Conflict {
                 message: format!(
                     "canonical agent-mail identity {id} has conflicting attribution or content"

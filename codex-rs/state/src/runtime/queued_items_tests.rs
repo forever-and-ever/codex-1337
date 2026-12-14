@@ -41,6 +41,36 @@ async fn competing_runtimes_preserve_fifo_queue_order() {
         .unwrap();
     actual.sort_by(|first, second| first.id.cmp(&second.id));
     assert_eq!(expected, actual);
+
+    // A concurrent retry must converge on one ID; neither a different family
+    // nor a damaged payload under the same digest can acquire that receipt.
+    let sender = ThreadId::new();
+    let mail = codex_protocol::protocol::InterAgentCommunication::new(
+        codex_protocol::AgentPath::root().join("worker").unwrap(),
+        codex_protocol::AgentPath::root(),
+        Vec::new(),
+        "report".into(),
+        false,
+    );
+    let submit = |db: &Arc<StateRuntime>, root| {
+        let db = db.clone();
+        let mail = mail.clone();
+        async move {
+            let id = codex_protocol::ResponseItemId::with_suffix("amsg_mail", uuid::Uuid::now_v7());
+            db.thread_queue()
+                .accept_agent_mail(&id, root, sender, thread_id, "origin", &mail)
+                .await
+        }
+    };
+    let (first, retry) = tokio::join!(submit(&runtime, thread_id), submit(&other, thread_id));
+    let accepted = first.unwrap();
+    assert_eq!(accepted, retry.unwrap());
+    assert!(submit(&runtime, ThreadId::new()).await.is_err());
+    sqlx::query("UPDATE agent_mail SET payload_json = replace(payload_json, 'report', 'forged') WHERE id = ?")
+        .bind(accepted.id.as_str())
+        .execute(queue.pool.as_ref()).await.unwrap();
+    assert!(submit(&other, thread_id).await.is_err());
+    assert!(queue.pending_agent_mail(thread_id).await.is_err());
 }
 
 #[tokio::test]

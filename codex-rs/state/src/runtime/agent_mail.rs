@@ -1,18 +1,27 @@
 //! Authoritative accepted ordinary mail; canonical rollout admission retires its payload.
 //! Terminal origin identities survive with their originating durable conversation.
 
+mod identity;
+
 use super::SqliteQueueStore;
 use crate::MAX_QUEUE_ITEMS;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_history::ResponseItemEnvelope;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
+use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::InterAgentCommunication;
+use identity::Origin;
+use sha2::Digest;
+use sha2::Sha256;
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentMailState {
-    Pending(String),
+    Pending(Box<PendingMail>),
     Admitted,
     Cancelled,
 }
@@ -22,24 +31,164 @@ pub struct AgentMailRecord {
     pub id: ResponseItemId,
     pub root: ThreadId,
     pub sender: ThreadId,
-    pub recipient: ThreadId,
     pub state: AgentMailState,
 }
 
-fn from_row(row: &SqliteRow) -> Result<AgentMailRecord> {
-    let state: String = row.try_get("state")?;
-    let payload: Option<String> = row.try_get("payload_json")?;
-    let state = match (state.as_str(), payload) {
-        ("pending", Some(payload)) => AgentMailState::Pending(payload),
+/// The row generation and replay commitment never travel separately from the
+/// decoded message. A stale witness cannot retire a reinserted item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingMail {
+    sequence: i64,
+    recipient: ThreadId,
+    digest: String,
+    message: InterAgentCommunication,
+}
+
+/// Evidence from a successful append or retained canonical history.
+pub struct MatchedMail<'a>(&'a PendingMail);
+
+impl PendingMail {
+    pub fn message(&self) -> &InterAgentCommunication {
+        &self.message
+    }
+
+    pub fn into_message(self) -> InterAgentCommunication {
+        self.message
+    }
+
+    pub fn same_message(left: &ResponseItem, right: &ResponseItem) -> bool {
+        matches!((left, right), (
+            ResponseItem::AgentMessage { author: sender, recipient, content, .. },
+            ResponseItem::AgentMessage { author: other_sender, recipient: other_recipient, content: other_content, .. },
+        ) if sender == other_sender && recipient == other_recipient && content == other_content)
+    }
+
+    fn id(&self) -> Result<&ResponseItemId> {
+        self.message
+            .id
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("pending mail has no inbox identity"))
+    }
+
+    pub fn find_in(
+        &self,
+        history: &HashMap<ResponseItemId, ResponseItemEnvelope>,
+    ) -> Result<Option<MatchedMail<'_>>> {
+        history
+            .get(self.id()?)
+            .map(|item| self.match_item(item))
+            .transpose()
+    }
+
+    pub async fn persist(
+        &self,
+        item: &ResponseItemEnvelope,
+        append: impl AsyncFnOnce(&ResponseItemEnvelope) -> Result<()>,
+    ) -> Result<MatchedMail<'_>> {
+        let matched = self.match_item(item)?;
+        append(item).await?;
+        Ok(matched)
+    }
+
+    fn match_item(&self, envelope: &ResponseItemEnvelope) -> Result<MatchedMail<'_>> {
+        ensure!(
+            envelope.id() == Some(self.id()?)
+                && Self::same_message(&envelope.item, &self.message.to_model_input_item()),
+            "canonical agent-mail identity {:?} has conflicting attribution, content or mode",
+            self.message.id
+        );
+        Ok(MatchedMail(self))
+    }
+}
+
+impl MatchedMail<'_> {
+    pub async fn acknowledge(self, queue: &SqliteQueueStore) -> Result<()> {
+        let pending = self.0;
+        let result = sqlx::query(
+            "UPDATE agent_mail SET state = 'admitted', payload_json = NULL
+             WHERE sequence = ? AND recipient_thread_id = ? AND id = ? AND payload_sha256 = ?
+             AND state IN ('pending', 'admitted')",
+        )
+        .bind(pending.sequence)
+        .bind(pending.recipient.to_string())
+        .bind(pending.id()?.as_str())
+        .bind(&pending.digest)
+        .execute(queue.pool.as_ref())
+        .await?;
+        ensure!(
+            result.rows_affected() == 1,
+            "accepted agent-mail identity disappeared, changed or was cancelled"
+        );
+        Ok(())
+    }
+}
+
+pub const ACCEPTED_AGENT_MAIL_ID_KIND: &str = "amsg_mail";
+
+pub fn is_accepted_agent_mail_id(id: &ResponseItemId) -> bool {
+    id.strip_prefix(ACCEPTED_AGENT_MAIL_ID_KIND)
+        .is_some_and(|suffix| suffix.starts_with('_'))
+}
+
+fn digest(payload: &str) -> String {
+    format!("{:x}", Sha256::digest(payload.as_bytes()))
+}
+
+fn from_row(row: &SqliteRow, proposal: Option<(&Origin<'_>, &str)>) -> Result<AgentMailRecord> {
+    let stored = Origin {
+        root: row.try_get("root_thread_id")?,
+        sender: row.try_get("sender_thread_id")?,
+        recipient: row.try_get("recipient_thread_id")?,
+        key: row.try_get("origin")?,
+        digest: row.try_get("payload_sha256")?,
+    };
+    let payload: Option<&str> = row.try_get("payload_json")?;
+    let stored_id = row.try_get("id")?;
+    let winner = if let Some((origin, proposed)) = proposal {
+        origin
+            .recognize(proposed, &stored, stored_id, payload)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "agent-mail origin was already accepted with different content or authority"
+                )
+            })?
+    } else {
+        if let Some(json) = payload {
+            ensure!(
+                digest(json) == stored.digest,
+                "agent-mail payload digest mismatch"
+            );
+        }
+        stored_id
+    };
+    let id = ResponseItemId::from_server(winner.to_owned());
+    ensure!(
+        is_accepted_agent_mail_id(&id),
+        "invalid agent-mail identity"
+    );
+    let state = match (row.try_get::<&str, _>("state")?, payload) {
+        ("pending", Some(json)) => {
+            let mut message: InterAgentCommunication = serde_json::from_str(json)?;
+            ensure!(
+                message.id.is_none() && !message.trigger_turn,
+                "invalid ordinary mail"
+            );
+            message.id = Some(id.clone());
+            AgentMailState::Pending(Box::new(PendingMail {
+                sequence: row.try_get("sequence")?,
+                recipient: ThreadId::try_from(stored.recipient)?,
+                digest: stored.digest.to_owned(),
+                message,
+            }))
+        }
         ("admitted", None) => AgentMailState::Admitted,
         ("cancelled", None) => AgentMailState::Cancelled,
         _ => anyhow::bail!("invalid authoritative agent-mail record"),
     };
     Ok(AgentMailRecord {
-        id: ResponseItemId::from_server(row.try_get("id")?),
-        root: ThreadId::try_from(row.try_get::<String, _>("root_thread_id")?)?,
-        sender: ThreadId::try_from(row.try_get::<String, _>("sender_thread_id")?)?,
-        recipient: ThreadId::try_from(row.try_get::<String, _>("recipient_thread_id")?)?,
+        id,
+        root: ThreadId::try_from(stored.root)?,
+        sender: ThreadId::try_from(stored.sender)?,
         state,
     })
 }
@@ -52,9 +201,20 @@ impl SqliteQueueStore {
         sender: ThreadId,
         recipient: ThreadId,
         origin: &str,
-        payload_sha256: &str,
-        payload_json: &str,
+        message: &InterAgentCommunication,
     ) -> Result<AgentMailRecord> {
+        ensure!(
+            message.id.is_none() && !message.trigger_turn,
+            "invalid ordinary mail"
+        );
+        let json = serde_json::to_string(message)?;
+        let proposal = Origin {
+            root: &root.to_string(),
+            sender: &sender.to_string(),
+            recipient: &recipient.to_string(),
+            key: origin,
+            digest: &digest(&json),
+        };
         let mut tx = self.pool.begin().await?;
         // The write reserves SQLite's writer before reading the existing identity.
         // AUTOINCREMENT preserves acceptance order even after payload/tombstone cleanup.
@@ -68,13 +228,13 @@ impl SqliteQueueStore {
              ON CONFLICT(sender_thread_id, recipient_thread_id, origin) DO NOTHING",
         )
         .bind(id.as_str())
-        .bind(root.to_string())
-        .bind(sender.to_string())
-        .bind(recipient.to_string())
-        .bind(origin)
-        .bind(payload_sha256)
-        .bind(payload_json)
-        .bind(recipient.to_string())
+        .bind(proposal.root)
+        .bind(proposal.sender)
+        .bind(proposal.recipient)
+        .bind(proposal.key)
+        .bind(proposal.digest)
+        .bind(&json)
+        .bind(proposal.recipient)
         .bind(i64::try_from(MAX_QUEUE_ITEMS)?)
         .execute(tx.as_mut())
         .await?;
@@ -82,18 +242,13 @@ impl SqliteQueueStore {
             "SELECT * FROM agent_mail
              WHERE sender_thread_id = ? AND recipient_thread_id = ? AND origin = ?",
         )
-        .bind(sender.to_string())
-        .bind(recipient.to_string())
-        .bind(origin)
+        .bind(proposal.sender)
+        .bind(proposal.recipient)
+        .bind(proposal.key)
         .fetch_optional(tx.as_mut())
         .await?
         .ok_or_else(|| anyhow::anyhow!("ordinary agent-mail inbox is full"))?;
-        ensure!(
-            row.try_get::<String, _>("payload_sha256")? == payload_sha256
-                && row.try_get::<String, _>("root_thread_id")? == root.to_string(),
-            "agent-mail origin was already accepted with different content or authority"
-        );
-        let record = from_row(&row)?;
+        let record = from_row(&row, Some((&proposal, &json)))?;
         tx.commit().await?;
         Ok(record)
     }
@@ -109,7 +264,7 @@ impl SqliteQueueStore {
             .fetch_optional(self.pool.as_ref())
             .await?
             .as_ref()
-            .map(from_row)
+            .map(|row| from_row(row, None))
             .transpose()
     }
 
@@ -122,7 +277,7 @@ impl SqliteQueueStore {
         .fetch_all(self.pool.as_ref())
         .await?
         .iter()
-        .map(from_row)
+        .map(|row| from_row(row, None))
         .collect()
     }
 
@@ -139,22 +294,6 @@ impl SqliteQueueStore {
                 Ok((ThreadId::try_from(root)?, ThreadId::try_from(recipient)?))
             })
             .collect()
-    }
-
-    pub async fn admit_agent_mail(&self, recipient: ThreadId, id: &ResponseItemId) -> Result<()> {
-        let result = sqlx::query(
-            "UPDATE agent_mail SET state = 'admitted', payload_json = NULL
-             WHERE recipient_thread_id = ? AND id = ? AND state IN ('pending', 'admitted')",
-        )
-        .bind(recipient.to_string())
-        .bind(id.as_str())
-        .execute(self.pool.as_ref())
-        .await?;
-        ensure!(
-            result.rows_affected() == 1,
-            "accepted agent-mail identity disappeared or was cancelled"
-        );
-        Ok(())
     }
 
     pub async fn cancel_agent_mail_recipients(&self, recipients: &[ThreadId]) -> Result<()> {

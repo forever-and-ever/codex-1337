@@ -2104,10 +2104,9 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
         /*trigger_turn*/ false,
     );
 
-    let payload = serde_json::to_string(&communication).unwrap();
+    let original = communication.clone();
     let sender = ThreadId::new();
     let accepted_id = ResponseItemId::with_suffix("amsg_mail", uuid::Uuid::now_v7());
-    let digest = "a".repeat(64);
     let record = db
         .thread_queue()
         .accept_agent_mail(
@@ -2116,8 +2115,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "original-turn/original-call",
-            &digest,
-            &payload,
+            &original,
         )
         .await
         .unwrap();
@@ -2142,8 +2140,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "original-turn/original-call",
-            &digest,
-            &payload,
+            &original,
         )
         .await
         .unwrap();
@@ -2157,8 +2154,10 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
                 sender,
                 session.thread_id,
                 "original-turn/original-call",
-                &"b".repeat(64),
-                &payload,
+                &InterAgentCommunication {
+                    content: "different".into(),
+                    ..original.clone()
+                },
             )
             .await
             .is_err()
@@ -2280,8 +2279,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "original-turn/original-call",
-            &digest,
-            &payload,
+            &original,
         )
         .await
         .unwrap();
@@ -2316,8 +2314,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
                 sender,
                 session.thread_id,
                 content,
-                &digest,
-                &serde_json::to_string(&mail).unwrap(),
+                &mail,
             )
             .await
             .unwrap();
@@ -2391,8 +2388,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "compacted origin",
-            &digest,
-            &serde_json::to_string(&compacted_mail).unwrap(),
+            &compacted_mail,
         )
         .await
         .unwrap();
@@ -2463,8 +2459,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "uncertain origin",
-            &digest,
-            &serde_json::to_string(&uncertain).unwrap(),
+            &uncertain,
         )
         .await
         .unwrap();
@@ -2773,8 +2768,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             session.thread_id,
             "abandoned registration",
-            &digest,
-            &serde_json::to_string(&deferred).unwrap(),
+            &deferred,
         )
         .await
         .unwrap();
@@ -2903,8 +2897,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             resumed_session.thread_id,
             "shutdown settlement",
-            &digest,
-            &serde_json::to_string(&settling).unwrap(),
+            &settling,
         )
         .await
         .unwrap();
@@ -2958,8 +2951,7 @@ async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resum
             sender,
             resumed_session.thread_id,
             "after shutdown seal",
-            &digest,
-            &serde_json::to_string(&settling).unwrap(),
+            &settling,
         )
         .await
         .unwrap();

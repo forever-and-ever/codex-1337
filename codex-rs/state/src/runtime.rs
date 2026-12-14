@@ -49,8 +49,12 @@ mod memory_versions;
 pub(crate) mod model_ids;
 mod projects;
 mod warpaint;
+pub use agent_mail::ACCEPTED_AGENT_MAIL_ID_KIND;
 pub use agent_mail::AgentMailRecord;
 pub use agent_mail::AgentMailState;
+pub use agent_mail::MatchedMail;
+pub use agent_mail::PendingMail;
+pub use agent_mail::is_accepted_agent_mail_id;
 
 mod queued_items;
 pub(crate) mod recovery;

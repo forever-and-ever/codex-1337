@@ -11,7 +11,6 @@ use std::sync::Mutex;
 
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::AppendWitness;
 use codex_rollout::ResponseItemEnvelope;
@@ -30,7 +29,6 @@ use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::is_accepted_agent_mail_id;
 use crate::live_thread::agent_mail::retain_accepted_agent_mail;
-use crate::validate_accepted_agent_mail;
 
 impl LocalThreadStore {
     pub(crate) async fn find_accepted_agent_mail(
@@ -154,19 +152,13 @@ impl LocalThreadStore {
             .find_accepted_agent_mail_from_lineage(lineage.clone(), &ids)
             .await?;
         for record in pending {
-            let AgentMailState::Pending(payload) = record.state else {
+            let AgentMailState::Pending(pending) = record.state else {
                 unreachable!()
             };
-            let mut communication: InterAgentCommunication =
-                serde_json::from_str(&payload).map_err(mail_history_error)?;
-            communication.id = Some(record.id.clone());
-            if let Some(envelope) = found.get(&record.id) {
-                validate_accepted_agent_mail(envelope, &communication)?;
-                // This monotonic acknowledgment must precede discarding the canonical witness.
-                // Rows accepted after our snapshot cannot be admitted under our writer lock.
-                state_db
-                    .thread_queue()
-                    .admit_agent_mail(thread_id, &record.id)
+            if let Some(matched) = pending.find_in(&found).map_err(mail_history_error)? {
+                // The writer lock excludes additional admissions until cutover.
+                matched
+                    .acknowledge(state_db.thread_queue())
                     .await
                     .map_err(mail_history_error)?;
             }

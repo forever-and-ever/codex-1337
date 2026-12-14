@@ -1,6 +1,8 @@
 //! Durable ordinary mail owns acceptance until its stable ID enters canonical history.
 //! Runtime queues are disposable projections; replay never requires a frontend.
 
+mod recovery;
+
 use super::session::Session;
 use super::turn_context::TurnContext;
 use crate::TurnStartOptions;
@@ -17,6 +19,8 @@ use codex_rollout::ResponseItemEnvelope;
 use codex_state::AgentMailState;
 use codex_thread_store::AgentMailPersistence;
 use futures::FutureExt;
+use recovery::MailProjection;
+use recovery::Prefix;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -125,13 +129,6 @@ enum AdmissionHealth {
     },
 }
 
-enum MailProjection {
-    Submitting,
-    Projecting,
-    Published,
-    Admitting,
-}
-
 pub(crate) fn is_accepted_agent_mail(communication: &InterAgentCommunication) -> bool {
     communication
         .id
@@ -148,18 +145,6 @@ pub(super) fn accepted_mail_submission_id(op: &codex_protocol::protocol::Op) -> 
         }
         _ => None,
     }
-}
-
-fn canonical_agent_mail(
-    history: &HashMap<ResponseItemId, ResponseItemEnvelope>,
-    communication: &InterAgentCommunication,
-) -> CodexResult<bool> {
-    let Some(envelope) = communication.id.as_ref().and_then(|id| history.get(id)) else {
-        return Ok(false);
-    };
-    codex_thread_store::validate_accepted_agent_mail(envelope, communication)
-        .map_err(|error| CodexErr::Fatal(error.to_string()))?;
-    Ok(true)
 }
 
 impl Session {
@@ -203,15 +188,12 @@ impl Session {
             .ok_or_else(|| {
                 CodexErr::Fatal(format!("accepted agent-mail identity {id} disappeared"))
             })?;
-        let AgentMailState::Pending(payload) = record.state else {
+        let AgentMailState::Pending(pending) = record.state else {
             return Ok(false);
         };
-        let mut accepted: InterAgentCommunication =
-            serde_json::from_str(&payload).map_err(|error| {
-                CodexErr::Fatal(format!("invalid accepted agent-mail payload: {error}"))
-            })?;
-        accepted.id = Some(record.id);
-        if &accepted != communication {
+        if pending.message() != communication
+            || self.services.local_agent_runtime.agent_mail_family_root() != Some(record.root)
+        {
             return Err(CodexErr::Fatal(format!(
                 "accepted agent-mail identity {id} has conflicting content"
             )));
@@ -264,7 +246,7 @@ impl Session {
             .map_err(|error| {
                 CodexErr::Fatal(format!("cannot recover accepted agent mail: {error:#}"))
             })?;
-        let mut publication_blocked = false;
+        let mut prefix = Prefix::Ready;
         {
             let active_turn = self.active_turn.lock().await;
             let mut received = self.agent_mail.received.lock().await;
@@ -277,28 +259,10 @@ impl Session {
             {
                 received.retain(|_, projection| !matches!(projection, MailProjection::Published));
             }
-            let mut in_flight = false;
-            pending.retain(|mail| match received.get(&mail.id) {
-                Some(
-                    MailProjection::Submitting
-                    | MailProjection::Projecting
-                    | MailProjection::Admitting,
-                ) => {
-                    in_flight = true;
-                    false
-                }
-                Some(MailProjection::Published) => false,
-                None if in_flight => {
-                    // Do not directly enqueue past an earlier actor submission whose
-                    // batching decision is not yet known. Fresh sends defer as well.
-                    publication_blocked = true;
-                    false
-                }
-                None => true,
-            });
+            pending.retain(|mail| prefix.replay(received.get(&mail.id)));
         }
         if pending.is_empty() {
-            return Ok(!publication_blocked);
+            return Ok(!matches!(prefix, Prefix::Blocked));
         }
         let live_thread = self.live_thread().ok_or_else(|| {
             CodexErr::Fatal("accepted agent mail requires canonical recipient history".into())
@@ -325,23 +289,21 @@ impl Session {
                     "accepted mail belongs to a different family authority".into(),
                 ));
             }
-            let AgentMailState::Pending(payload) = record.state else {
+            let AgentMailState::Pending(pending) = record.state else {
                 unreachable!()
             };
-            let mut communication: InterAgentCommunication = serde_json::from_str(&payload)
-                .map_err(|error| {
-                    CodexErr::Fatal(format!("invalid accepted agent-mail payload: {error}"))
-                })?;
-            communication.id = Some(record.id.clone());
-            if canonical_agent_mail(&history, &communication)? {
+            if let Some(matched) = pending
+                .find_in(&history)
+                .map_err(|error| CodexErr::Fatal(error.to_string()))?
+            {
                 if let Some(delivery) = self.agent_mail.publications.get(&record.id) {
                     delivery.consumed(self.thread_id);
                 }
                 // Identity proves past admission, not current context membership.
                 // Owned admission or ordinary resume owns effective history;
                 // compaction/rollback removal must never be undone here.
-                db.thread_queue()
-                    .admit_agent_mail(self.thread_id, &record.id)
+                matched
+                    .acknowledge(db.thread_queue())
                     .await
                     .map_err(|error| {
                         CodexErr::Fatal(format!(
@@ -365,7 +327,7 @@ impl Session {
                     .borrow();
                 self.input_queue
                     .enqueue_batched_mailbox_communication(
-                        crate::PendingAgentMessage::new(communication, delivery),
+                        crate::PendingAgentMessage::new(pending.into_message(), delivery),
                         TurnStartOptions::default(),
                         config.multi_agent_v2.wait_agent_batch_window_ms,
                         execution,
@@ -374,7 +336,7 @@ impl Session {
                 projection.insert(MailProjection::Published);
             }
         }
-        Ok(!publication_blocked)
+        Ok(!matches!(prefix, Prefix::Blocked))
     }
 
     fn check_agent_mail_health(&self) -> CodexResult<()> {
@@ -599,8 +561,8 @@ impl Session {
             .ok_or_else(|| {
                 CodexErr::Fatal(format!("accepted agent-mail identity {id} disappeared"))
             })?;
-        let payload = match record.state {
-            AgentMailState::Pending(payload) => payload,
+        let pending = match record.state {
+            AgentMailState::Pending(pending) => pending,
             AgentMailState::Admitted => {
                 if let Some(delivery) = &communication.delivery {
                     delivery.consumed(self.thread_id);
@@ -609,12 +571,9 @@ impl Session {
             }
             AgentMailState::Cancelled => return Ok(None),
         };
-        let mut accepted: InterAgentCommunication =
-            serde_json::from_str(&payload).map_err(|error| {
-                CodexErr::Fatal(format!("invalid accepted agent-mail payload: {error}"))
-            })?;
-        accepted.id = Some(record.id);
-        if accepted != **communication || communication.trigger_turn {
+        if pending.message() != &**communication
+            || self.services.local_agent_runtime.agent_mail_family_root() != Some(record.root)
+        {
             return Err(CodexErr::Fatal(format!(
                 "accepted agent-mail identity {id} has conflicting content or mode"
             )));
@@ -631,14 +590,17 @@ impl Session {
                     "cannot inspect canonical agent-mail admission: {error}"
                 ))
             })?;
-        if canonical_agent_mail(&history, communication)? {
+        if let Some(matched) = pending
+            .find_in(&history)
+            .map_err(|error| CodexErr::Fatal(error.to_string()))?
+        {
             if let Some(delivery) = &communication.delivery {
                 delivery.consumed(self.thread_id);
             }
             // Resume owns effective context; past canonical admission must never
             // resurrect an item subsequently removed by compaction or rollback.
-            db.thread_queue()
-                .admit_agent_mail(self.thread_id, id)
+            matched
+                .acknowledge(db.thread_queue())
                 .await
                 .map_err(|error| {
                     CodexErr::Fatal(format!("cannot acknowledge admitted agent mail: {error:#}"))
@@ -654,7 +616,7 @@ impl Session {
                 "accepted agent mail did not prepare to one history item".to_owned(),
             ));
         };
-        let (order, pending) = {
+        let (order, recordings) = {
             let mut state = self.state.lock().await;
             (
                 state.history.reserve_input_order(),
@@ -663,7 +625,7 @@ impl Session {
         };
         envelope.metadata.get_or_insert_default().user_input_order = Some(order);
         // Those workers own boundary -> settings too. Never wait for them under settings/state.
-        for mut recording in pending {
+        for mut recording in recordings {
             let _ = recording.changed().await;
         }
         let settings = super::thread_settings::acquire_persistence_lock(self).await;
@@ -673,22 +635,22 @@ impl Session {
             std::slice::from_mut(&mut envelope),
             model_info.truncation_policy.into(),
         );
-        let outcome = live_thread.append_accepted_agent_mail(&envelope).await;
-        #[cfg(test)]
-        let outcome = self.agent_mail_append_outcome_for_test(outcome);
-        match outcome {
-            Ok(codex_thread_store::AgentMailCommit::Complete) => {}
-            Ok(codex_thread_store::AgentMailCommit::MetadataPending(error)) => {
-                tracing::warn!(%error, mail_id = %id,
+        let matched = pending
+            .persist(&envelope, async |item| {
+                let outcome = live_thread.append_accepted_agent_mail(item).await;
+                #[cfg(test)]
+                let outcome = self.agent_mail_append_outcome_for_test(outcome);
+                if let codex_thread_store::AgentMailCommit::MetadataPending(error) = outcome? {
+                    tracing::warn!(%error, mail_id = %id,
                     "canonical agent mail committed; rebuildable thread metadata remains pending");
-            }
-            Err(error) => {
-                self.fence_agent_mail(id, format!("{error:#}"));
-                // Err is not evidence of an absent write. Keep Pending and prevent
-                // all model/compaction starts until ordinary canonical resume.
-                return self.check_agent_mail_health().map(|()| None);
-            }
-        }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|error| {
+                // The runtime owner fences inference on every failure. Err never proves absence.
+                CodexErr::Fatal(format!("cannot commit accepted agent mail: {error:#}"))
+            })?;
         state
             .current_time_reminder
             .note_recorded_items(std::slice::from_ref(&envelope.item));
@@ -708,8 +670,8 @@ impl Session {
         if let Some(delivery) = &communication.delivery {
             delivery.consumed(self.thread_id);
         }
-        db.thread_queue()
-            .admit_agent_mail(self.thread_id, id)
+        matched
+            .acknowledge(db.thread_queue())
             .await
             .map_err(|error| {
                 CodexErr::Fatal(format!("cannot acknowledge accepted agent mail: {error:#}"))

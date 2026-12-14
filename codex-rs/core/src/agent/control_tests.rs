@@ -1263,8 +1263,7 @@ async fn send_inter_agent_communication_without_turn_preserves_message_attributi
             root_thread_id,
             thread_id,
             "older origin",
-            &"a".repeat(64),
-            &serde_json::to_string(&older).unwrap(),
+            &older,
         )
         .await
         .unwrap();

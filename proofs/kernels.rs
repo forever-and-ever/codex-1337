@@ -57,3 +57,9 @@ mod versions;
 
 #[path = "../codex-rs/state/src/runtime/queued_items/order.rs"]
 mod queue_order;
+
+#[path = "../codex-rs/state/src/runtime/agent_mail/identity.rs"]
+mod inbox;
+
+#[path = "../codex-rs/core/src/session/agent_mail/recovery.rs"]
+mod mail_order;

@@ -251,8 +251,7 @@ async fn managed_force_shutdown_exits_with_active_work(accepted_mail: bool) -> R
                 codex_protocol::ThreadId::new(),
                 root,
                 "crash-cut",
-                &"a".repeat(64),
-                &serde_json::to_string(&mail)?,
+                &mail,
             )
             .await?;
         assert_eq!(db.thread_queue().pending_agent_mail(root).await?.len(), 1);

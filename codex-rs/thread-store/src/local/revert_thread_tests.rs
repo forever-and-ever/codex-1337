@@ -32,7 +32,6 @@ use crate::ThreadMetadataPatch;
 use crate::ThreadPersistenceMetadata;
 use crate::ThreadStore;
 use crate::UpdateThreadMetadataParams;
-use crate::validate_accepted_agent_mail;
 
 #[tokio::test]
 async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
@@ -62,18 +61,9 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
             false,
         );
         let id = ResponseItemId::with_suffix("amsg_mail", uuid::Uuid::now_v7());
-        let payload = serde_json::to_string(&communication).expect("serialize accepted mail");
         state_db
             .thread_queue()
-            .accept_agent_mail(
-                &id,
-                thread_id,
-                sender,
-                thread_id,
-                content,
-                &"0".repeat(64),
-                &payload,
-            )
+            .accept_agent_mail(&id, thread_id, sender, thread_id, content, &communication)
             .await
             .expect("accept mail before process-crash boundary");
         communication.id = Some(id);
@@ -304,11 +294,7 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
         .await
         .expect("scan retained lineage across compressed source");
     assert_eq!(retained.len(), 1);
-    validate_accepted_agent_mail(
-        retained.get(&ids[0]).expect("retained canonical mail"),
-        &mail[0],
-    )
-    .expect("canonical attribution and content");
+    assert_eq!(retained[&ids[0]].item, mail[0].to_model_input_item());
     assert!(
         !retained.contains_key(&ids[1]),
         "discarded suffix is not canonical merely because its file survives"
@@ -473,6 +459,9 @@ async fn revert_preserves_legacy_scope_and_resolved_multi_agent_version() {
     ] {
         let thread_id = ThreadId::new();
         create_paginated_thread(&store, thread_id).await;
+        let queue = state_db.thread_queue();
+        let veto = queue.enqueue(thread_id, "{}").await.unwrap();
+        let untouched = queue.enqueue(thread_id, "{}").await.unwrap();
         store
             .append_items(AppendThreadItemsParams {
                 thread_id,
@@ -480,6 +469,10 @@ async fn revert_preserves_legacy_scope_and_resolved_multi_agent_version() {
                     turn_started("turn-1"),
                     turn_completed("turn-1"),
                     turn_started("turn-2"),
+                    RolloutItem::QueuedInputRejected(codex_rollout::QueuedInputReceipt {
+                        id: veto.id,
+                        turn_id: "turn-2".into(),
+                    }),
                     turn_completed("turn-2"),
                 ],
             })
@@ -522,6 +515,10 @@ async fn revert_preserves_legacy_scope_and_resolved_multi_agent_version() {
                 })
                 .await
                 .expect("revert thread");
+            assert_eq!(
+                queue.list_page(thread_id, 0, 2).await.unwrap(),
+                vec![untouched.clone()]
+            );
             let path = state_db
                 .get_thread(thread_id)
                 .await
@@ -929,6 +926,42 @@ async fn rewind_preserves_nested_variants_and_tracks_admission_across_reopen() {
         .read_rewind_tree(thread_id, Some(root))
         .await
         .expect("browse original with an empty draft");
+    let mail_id = ResponseItemId::with_suffix("amsg_mail", uuid::Uuid::now_v7());
+    let pending = db
+        .thread_queue()
+        .accept_agent_mail(
+            &mail_id,
+            thread_id,
+            ThreadId::new(),
+            thread_id,
+            "late mail",
+            &InterAgentCommunication::new(
+                AgentPath::root().join("worker").unwrap(),
+                AgentPath::root(),
+                Vec::new(),
+                "hold".into(),
+                false,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .checkout_rewind_branch(thread_id, original.selection.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        db.thread_queue()
+            .pending_agent_mail(thread_id)
+            .await
+            .unwrap(),
+        vec![pending]
+    );
+    db.thread_queue()
+        .cancel_agent_mail_recipients(&[thread_id])
+        .await
+        .unwrap();
     store
         .checkout_rewind_branch(thread_id, original.selection)
         .await

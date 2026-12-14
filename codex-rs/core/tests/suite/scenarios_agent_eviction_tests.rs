@@ -8,7 +8,6 @@ use codex_core::ThreadEvictionOutcome;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_history::InitialHistory;
 use codex_history::ResumedHistory;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnSettingsUpdate;
@@ -501,7 +500,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(
         let codex_state::AgentMailState::Pending(payload) = &report.state else {
             anyhow::bail!("worker report was already admitted");
         };
-        let report: InterAgentCommunication = serde_json::from_str(payload)?;
+        let report = payload.message();
         assert_eq!(
             report.encrypted_content.as_deref(),
             Some("I will continue with Mira using the new API.")
