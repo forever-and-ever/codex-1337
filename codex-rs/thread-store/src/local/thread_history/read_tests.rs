@@ -1916,6 +1916,7 @@ async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
     .await
     .expect("rebuild cold archived ancestor and locate replacement");
     assert_eq!(turn_ids(&center), ["replacement"]);
+    assert_eq!(center.turns[0].status, StoredTurnStatus::Interrupted);
     assert_eq!(
         center.editable_prompts.into_iter().collect::<Vec<_>>(),
         [("replacement".to_owned(), "replacement-user".to_owned())]
@@ -1926,7 +1927,7 @@ async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
             .iter()
             .map(|item| item.item_id.as_str())
             .collect::<Vec<_>>(),
-        ["replacement-user", "steer", "replacement-agent"],
+        ["replacement-user", "replacement-agent", "steer"],
     );
     append_dialogue(&root, thread_id, 9, "live-append", &["live-user"]);
     crate::local::thread_history_materialization::materialize_to_sqlite(&store, thread_id, &root)
@@ -2009,7 +2010,7 @@ async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
     )
     .await
     .expect("page typed items on the selected branch");
-    assert_eq!(item_ids(&items), ["replacement-agent"]);
+    assert_eq!(item_ids(&items), ["steer"]);
     let item_page = super::super::branch_pages::list_branch_items_at(
         &store,
         item_params(
@@ -2024,7 +2025,10 @@ async fn archived_branch_pages_rebuild_only_the_selected_lineage() {
     )
     .await
     .expect("continue item page without revisiting its edge");
-    assert_eq!(item_ids(&item_page), ["steer", "replacement-user"]);
+    assert_eq!(
+        item_ids(&item_page),
+        ["replacement-agent", "replacement-user"]
+    );
 
     // An anchored ascending read inside the selected leaf neither reopens nor projects its ancestors.
     fs::remove_file(sibling).expect("hide sibling ancestor");
@@ -2072,6 +2076,8 @@ fn append_dialogue(
     use codex_protocol::items::UserMessageItem;
     use codex_protocol::models::MessagePhase;
     use codex_protocol::protocol::ItemCompletedEvent;
+    use codex_protocol::protocol::TurnAbortReason;
+    use codex_protocol::protocol::TurnAbortedEvent;
     use codex_protocol::protocol::TurnCompleteEvent;
     use codex_protocol::protocol::TurnStartedEvent;
     use codex_protocol::user_input::UserInput;
@@ -2087,7 +2093,7 @@ fn append_dialogue(
             completed_at_ms: 1,
         })
     };
-    let prompts = users.iter().map(|&user| {
+    let mut prompts = users.iter().map(|&user| {
         completed(TurnItem::UserMessage(UserMessageItem {
             id: user.to_string(),
             client_id: None,
@@ -2119,20 +2125,36 @@ fn append_dialogue(
         delivery: None,
         questions: None,
     }));
-    let complete = EventMsg::TurnComplete(TurnCompleteEvent {
-        root_turn_id: None,
-        turn_id: turn_id.clone(),
-        client_turn_id: None,
-        last_agent_message: None,
-        error: None,
-        started_at: None,
-        completed_at: None,
-        duration_ms: None,
-        time_to_first_token_ms: None,
-    });
+    let ending = if users.len() > 1 {
+        EventMsg::TurnAborted(TurnAbortedEvent {
+            root_turn_id: None,
+            turn_id: Some(turn_id.clone()),
+            client_turn_id: None,
+            reason: TurnAbortReason::Interrupted,
+            error: None,
+            started_at: None,
+            completed_at: None,
+            duration_ms: None,
+        })
+    } else {
+        EventMsg::TurnComplete(TurnCompleteEvent {
+            root_turn_id: None,
+            turn_id: turn_id.clone(),
+            client_turn_id: None,
+            last_agent_message: None,
+            error: None,
+            started_at: None,
+            completed_at: None,
+            duration_ms: None,
+            time_to_first_token_ms: None,
+        })
+    };
     let items = std::iter::once(started)
+        .chain(prompts.next())
+        .chain([response])
+        // A late steer is still part of this turn, after the final answer.
         .chain(prompts)
-        .chain([response, complete]);
+        .chain([ending]);
     let mut file = fs::OpenOptions::new()
         .append(true)
         .open(path)

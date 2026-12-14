@@ -59,12 +59,6 @@ proof fn appended(xs: Seq<ToolName>, t: ToolName)
 }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (key(x) == key(y))))]
-fn same(x: &ToolName, y: &ToolName) -> bool {
-    x.name == y.name
-        && (x.namespace == y.namespace || (x.is_default_namespace() && y.is_default_namespace()))
-}
-
 impl ToolPolicy {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == permits(self, key(tool))))]
     pub fn allows(&self, tool: &ToolName) -> bool {
@@ -80,7 +74,9 @@ impl ToolPolicy {
             decreases tools.len() - i,
         ))]
         while i < tools.len() {
-            if same(&tools[i], tool) {
+            if tools[i].same_identity(tool) {
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(key(&tools@[i as int]) == key(tool)); }
                 return true;
             }
             i += 1;

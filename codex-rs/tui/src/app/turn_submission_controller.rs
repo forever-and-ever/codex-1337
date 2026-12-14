@@ -705,7 +705,7 @@ impl App {
                     }
                     self.cleanup_unsent_operations(lane.waiting.iter(), &protected_starts)
                         .await;
-                    let uncertain_id = match lane.state.retire() {
+                    let uncertain_id = match lane.state.retire(lane.active.client_id()) {
                         Retirement::Unsent => {
                             self.cleanup_unsent_operations(
                                 std::iter::once(&lane.active),
@@ -714,11 +714,11 @@ impl App {
                             .await;
                             None
                         }
-                        Retirement::InFlight(task) => {
+                        Retirement::InFlight(task, id) => {
                             task.abort();
-                            lane.active.client_id().map(str::to_owned)
+                            id.map(str::to_owned)
                         }
-                        Retirement::Sent => lane.active.client_id().map(str::to_owned),
+                        Retirement::Sent(id) => id.map(str::to_owned),
                     };
                     if matches!(&lane.active.request, SubmissionRequest::Operation(operation)
                         if matches!(&**operation, ServerOperation::Control(ControlOperation::Interrupt { .. } | ControlOperation::InterruptActive { .. })))

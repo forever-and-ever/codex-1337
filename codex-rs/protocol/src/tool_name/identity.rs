@@ -46,6 +46,16 @@ pub open spec fn namespace(x: &ToolName) -> Seq<char> {
 }
 
 impl ToolName {
+    /// Compare wire identities, including omitted and empty default namespaces.
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures out == (self.name@ == other.name@ && namespace(self) == namespace(other))
+    ))]
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.name == other.name
+            && (self.namespace == other.namespace
+                || (self.is_default_namespace() && other.is_default_namespace()))
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures result == (namespace(self) == "functions"@)
     ))]

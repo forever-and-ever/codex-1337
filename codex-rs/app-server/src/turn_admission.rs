@@ -14,6 +14,10 @@ mod gate;
 pub(crate) use gate::Admissions;
 use gate::Gate;
 use gate::Holder;
+use gate::Lease;
+pub(crate) use gate::ShutdownAction;
+pub(crate) use gate::ShutdownSignal;
+pub(crate) use gate::ShutdownState;
 
 #[derive(Clone, Debug)]
 pub(crate) struct TurnAdmission {
@@ -32,23 +36,29 @@ impl Default for TurnAdmission {
 
 pub(crate) struct TurnPermit {
     admission: TurnAdmission,
-    holder: Holder,
+    lease: Option<Lease>,
 }
 
 impl TurnAdmission {
+    #[cfg(test)]
     pub(crate) fn begin_drain(&self) {
-        self.lock().closed = true;
+        self.signal(&mut ShutdownState::Running, ShutdownSignal::Forceable);
     }
 
-    /// Check quiescence and close admission atomically with respect to new work.
-    #[cfg(unix)]
-    pub(crate) fn begin_idle_drain(&self, running_turns: &watch::Receiver<usize>) -> bool {
-        let mut state = self.lock();
-        // Core holds an admitted start's permit until its turn ends, so a turn the
-        // running count has yet to observe still holds admission. Read the running
-        // count under this lock: an earlier snapshot can miss a request that acquires
-        // and releases its permit before we close the gate.
-        state.close_if_idle(*running_turns.borrow())
+    pub(crate) fn signal(&self, state: &mut ShutdownState, signal: ShutdownSignal) {
+        self.lock().signal(state, signal);
+    }
+
+    pub(crate) fn poll_shutdown(
+        &self,
+        state: &mut ShutdownState,
+        running_turns: &mut watch::Receiver<usize>,
+    ) -> (ShutdownAction, Admissions, usize) {
+        let mut gate = self.lock();
+        // A permit bridges the interval before Core publishes a new running turn.
+        // Read the watch inside the same lock that linearizes admission and closure.
+        let running = *running_turns.borrow_and_update();
+        (gate.poll(state, running), gate.active, running)
     }
 
     pub(crate) fn subscribe_active(&self) -> watch::Receiver<Admissions> {
@@ -70,13 +80,11 @@ impl TurnAdmission {
 
     fn acquire(&self, holder: Holder) -> Result<TurnPermit, JSONRPCErrorError> {
         let mut state = self.lock();
-        if !state.acquire(holder) {
-            return Err(server_draining_error());
-        }
+        let lease = state.acquire(holder).ok_or_else(server_draining_error)?;
         self.active_tx.send_replace(state.active);
         Ok(TurnPermit {
             admission: self.clone(),
-            holder,
+            lease: Some(lease),
         })
     }
 
@@ -98,7 +106,10 @@ impl TurnStartAdmission for TurnAdmission {
 impl Drop for TurnPermit {
     fn drop(&mut self) {
         let mut state = self.admission.lock();
-        state.release(self.holder);
+        let Some(lease) = self.lease.take() else {
+            return;
+        };
+        state.release(lease);
         self.admission.active_tx.send_replace(state.active);
     }
 }

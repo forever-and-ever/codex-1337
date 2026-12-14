@@ -39,6 +39,7 @@ mod admission;
 mod broker;
 #[cfg(target_os = "linux")]
 mod control;
+mod handoff;
 #[cfg(target_os = "linux")]
 mod host;
 #[cfg(target_os = "linux")]

@@ -15,6 +15,7 @@ use crate::ThreadStoreResult;
 
 mod branch_pages;
 mod page_segments;
+mod projection;
 mod read;
 mod realtime;
 mod realtime_stream;

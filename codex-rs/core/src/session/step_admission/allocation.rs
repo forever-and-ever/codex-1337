@@ -3,6 +3,102 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// The measured request, never a mark reconstructed from replay.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct Baseline {
+    pub(super) model: String,
+    pub(super) history_version: u64,
+    pub(super) prompt_len: usize,
+    pub(super) output_tokens: u64,
+}
+
+impl Baseline {
+    #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+        ensures ok == (self.history_version == history_version && self.model@ == model@ && self.prompt_len <= prompt_len),
+    ))]
+    pub(super) fn extended_by(&self, prompt_len: usize, model: &str, history_version: u64) -> bool {
+        self.history_version == history_version
+            && self.model.as_str() == model
+            && self.prompt_len <= prompt_len
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct Capture<T> {
+    pub(super) response_id: String,
+    pub(super) admitted: T,
+}
+
+/// The delta and the items it pays for cross the asynchronous tokenizer together.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct Measurement<T> {
+    delta: i128,
+    admitted: T,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl<T> Measurement<T> {
+    pub(super) closed spec fn value(&self) -> (int,T) { (self.delta as int, self.admitted) }
+}
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures ({
+        &&& (out is Some) == (current is Some && baseline is Some && capture is Some
+            && baseline->Some_0.model@ == model@ && baseline->Some_0.history_version == version
+            && baseline->Some_0.prompt_len <= len && capture->Some_0.response_id@ == previous.0@)
+        &&& out is Some ==> out->Some_0.value() == (
+            current->Some_0 as int - previous.1 - baseline->Some_0.output_tokens, capture->Some_0.admitted)
+    }),
+))]
+pub(super) fn measure<T>(
+    baseline: Option<&Baseline>,
+    previous: (&str, u64),
+    capture: Option<Capture<T>>,
+    model: &str,
+    version: u64,
+    len: usize,
+    current: Option<u64>,
+) -> Option<Measurement<T>> {
+    let baseline = baseline?;
+    let capture = capture?;
+    if !baseline.extended_by(len, model, version) || capture.response_id.as_str() != previous.0 {
+        return None;
+    }
+    let delta = i128::from(current?) - i128::from(previous.1) - i128::from(baseline.output_tokens);
+    Some(Measurement {
+        delta,
+        admitted: capture.admitted,
+    })
+}
+
+impl<T> Measurement<T> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures *out == self.value().1))]
+    pub(super) fn admitted(&self) -> &T {
+        &self.admitted
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures ({
+            let (delta,items) = self.value();
+            let known = counts(local@,local.len() as int).0;
+            &&& (out is Some) == (local.len()>0 && known <= u64::MAX && delta <= u64::MAX && known-delta <= u64::MAX)
+            &&& out is Some ==> {
+                let (bill, admitted) = out->Some_0;
+                let released = match bill.basis { Basis::Shortfall(x) => x as int, _ => 0int };
+                &&& admitted == items
+                &&& bill.shares@.len() == local.len()
+                &&& sum(bill.shares@,local.len() as int) - released == delta
+            }
+        }),
+    ))]
+    pub(super) fn bill(self, local: &[Option<u64>]) -> Option<(Bill, T)> {
+        let bill = apportion(self.delta, local)?;
+        Some((bill, self.admitted))
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) enum Basis {
     Single,
@@ -135,7 +231,7 @@ fn scale(weight: u64, budget: u64, k: u64) -> u64 {
         }
     }),
 ))]
-pub(super) fn apportion(received: i128, local: &[Option<u64>]) -> Option<Bill> {
+fn apportion(received: i128, local: &[Option<u64>]) -> Option<Bill> {
     if local.is_empty() {
         return None;
     }

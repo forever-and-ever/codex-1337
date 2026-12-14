@@ -1,4 +1,5 @@
 //! The phase owns the actual one-shot cleanup, not a prediction of its state.
+use codex_history::QueuedInputReceipt;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -6,14 +7,8 @@ use vstd::prelude::*;
 pub(super) enum Custody<T> {
     Awaiting(T),
     Recording(T),
-    Accepted(T),
+    Accepted(T, QueuedInputReceipt),
     Closed,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(super) enum Evidence {
-    Checkpoint,
-    Veto,
 }
 
 impl<T> Custody<T> {
@@ -30,40 +25,61 @@ impl<T> Custody<T> {
         };
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
-        ensures
-            ok == ((*old(self)) is Recording && expected@ == id@ && turn@ == owner@),
-            *final(self) == match *old(self) {
-                 Custody::Recording(t) if ok => Custody::Accepted(t),
-                 other => other,
-            },
+    // An unclaimed receipt still belongs to the canonical index, never to this cleanup.
+    #[cfg_attr(verus_keep_ghost, verus_spec(unclaimed =>
+        ensures ({
+            let matched = (*old(self)) is Recording && expected@ == receipt.id@ && turn@ == receipt.turn_id@;
+            &&& unclaimed == if matched {None} else {Some(receipt)}
+            &&& *final(self) == match *old(self) {
+                Custody::Recording(t) if matched => Custody::Accepted(t, receipt),
+                other => other,
+            }
+        }),
     ))]
-    pub(super) fn accept(&mut self, expected: &str, turn: &str, id: &str, owner: &str) -> bool {
-        if expected != id || turn != owner || !matches!(self, Self::Recording(_)) {
-            return false;
+    pub(super) fn accept(
+        &mut self,
+        expected: &str,
+        turn: &str,
+        receipt: QueuedInputReceipt,
+    ) -> Option<QueuedInputReceipt> {
+        if expected != receipt.id.as_str() || turn != receipt.turn_id.as_str() {
+            return Some(receipt);
         }
-        if let Self::Recording(token) = self.take() {
-            *self = Self::Accepted(token);
+        match self.take() {
+            Self::Recording(t) => {
+                *self = Self::Accepted(t, receipt);
+                None
+            }
+            other => {
+                *self = other;
+                Some(receipt)
+            }
         }
-        true
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
-            out == match (*old(self),evidence) {
-                (Custody::Accepted(t),Evidence::Checkpoint) | (Custody::Awaiting(t),Evidence::Veto) => Some(t),
-                _ => None,
-            },
-            *final(self) == if out is Some || evidence is Veto { Custody::Closed } else { *old(self) },
+            out == match *old(self) { Custody::Accepted(t,r) => Some((t,r)), _ => None },
+            *final(self) == if out is Some {Custody::Closed} else {*old(self)},
     ))]
-    pub(super) fn release(&mut self, evidence: Evidence) -> Option<T> {
-        if matches!(evidence, Evidence::Checkpoint) && !matches!(self, Self::Accepted(_)) {
-            return None;
-        }
-        match (self.take(), evidence) {
-            (Self::Accepted(t), Evidence::Checkpoint) | (Self::Awaiting(t), Evidence::Veto) => {
-                Some(t)
+    pub(super) fn release(&mut self) -> Option<(T, QueuedInputReceipt)> {
+        match self.take() {
+            Self::Accepted(t, r) => Some((t, r)),
+            other => {
+                *self = other;
+                None
             }
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            out == match *old(self) { Custody::Awaiting(t) => Some(t), _ => None },
+            (*final(self)) is Closed,
+    ))]
+    pub(super) fn veto(&mut self) -> Option<T> {
+        match self.take() {
+            Self::Awaiting(t) => Some(t),
             _ => None,
         }
     }

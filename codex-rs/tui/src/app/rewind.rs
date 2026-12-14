@@ -499,19 +499,12 @@ impl App {
         };
         let Some((split, index)) = metadata.splits.iter().find_map(|split| {
             split
-                .alternatives
-                .iter()
-                .position(|alternative| {
-                    alternative.turn_id == anchor.turn_id && alternative.item_id == anchor.item_id
-                })
+                .position(&anchor.turn_id, &anchor.item_id)
                 .map(|index| (split, index))
         }) else {
             return;
         };
-        let Some(alternative) = index
-            .checked_add_signed(count)
-            .and_then(|index| split.alternatives.get(index))
-        else {
+        let Some(alternative) = split.relative(index, count) else {
             return;
         };
         let anchor = PromptAnchor {

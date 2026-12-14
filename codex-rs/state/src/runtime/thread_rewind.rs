@@ -347,11 +347,13 @@ impl StateRuntime {
             .try_get::<Option<String>, _>("pending_json")?
             .map(|raw| serde_json::from_str::<RewindPending>(&raw))
             .transpose()?
-            .map(|edit| {
-                let matches = edit.rollout.id == prompt.rollout_id;
-                (edit, matches)
-            });
-        let (next, admission) = match transition::observe(generation, watch.generation, pending) {
+            .map(|edit| (edit.rollout.id.as_u128(), edit));
+        let (next, admission) = match transition::observe(
+            generation,
+            watch.generation,
+            prompt.rollout_id.as_u128(),
+            pending,
+        ) {
             Err(Refusal::Stale) => return Ok(false),
             result => result?,
         };

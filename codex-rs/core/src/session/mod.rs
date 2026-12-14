@@ -4277,8 +4277,7 @@ impl Session {
         realtime: Option<RealtimeRecord<'_>>,
         origin: Option<InputOrigin>,
     ) -> std::io::Result<u64> {
-        let queued_receipts = queued_input::receipts_in(&items);
-        let mut queue_write = queued_input::UncertainQueueWrite::default();
+        let queue_write;
         // Save the originating history budget for replay.
         // Preserve any existing tool-specific override.
         let policy: codex_utils_output_truncation::TruncationPolicy =
@@ -4358,6 +4357,7 @@ impl Session {
                 }
             }
             let previous_len = state.history.raw_items().len();
+            queue_write = queued_input::QueuedBatch::begin(self, turn_context, &items);
             if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
                 let envelope = if let Some(cached) = &prepared.cached_envelope {
                     cached.clone()
@@ -4397,10 +4397,6 @@ impl Session {
                     .await?;
                 response_items = vec![envelope.item];
             } else {
-                if !queued_receipts.is_empty() {
-                    queued_input::begin_queued_input_recording(turn_context);
-                    queue_write.arm(self);
-                }
                 state
                     .pending_audio_duration_ids
                     .extend(file_audio::file_ids(&items).cloned());
@@ -4472,15 +4468,8 @@ impl Session {
             persisted
         };
         drop(early_guard);
-        if !queued_receipts.is_empty() {
-            if !persisted {
-                return Err(std::io::Error::other("failed to record queued input"));
-            }
-            self.flush_rollout().await?;
-            queue_write.confirm();
-            for receipt in queued_receipts {
-                self.accept_queued_input(turn_context, receipt)?;
-            }
+        if let Some(batch) = queue_write {
+            batch.commit(persisted).await?;
         }
         if turn_context.config.memories.disable_on_external_context
             && let Some(item) = response_items

@@ -600,35 +600,18 @@ fn finish_page<T: HasPosition>(
     mut rows: Vec<T>,
     page_size: usize,
 ) -> ThreadStoreResult<SegmentPage<T>> {
-    let has_more = rows.len() > page_size;
-    rows.truncate(page_size);
-    let backwards_cursor = rows
-        .first()
-        .map(|row| {
-            serialize_cursor(
-                requested_thread_id,
-                leaf_id,
-                scope.clone(),
-                row.position().rollout_ordinal,
-                /*include_anchor*/ true,
-            )
-        })
-        .transpose()?;
-    let next_cursor = if has_more {
-        rows.last()
-            .map(|row| {
-                serialize_cursor(
-                    requested_thread_id,
-                    leaf_id,
-                    scope,
-                    row.position().rollout_ordinal,
-                    /*include_anchor*/ false,
-                )
-            })
-            .transpose()?
-    } else {
-        None
+    let (first, continuation) = super::projection::window(&mut rows, page_size);
+    let cursor = |row: &T, include_anchor| {
+        serialize_cursor(
+            requested_thread_id,
+            leaf_id,
+            scope.clone(),
+            row.position().rollout_ordinal,
+            include_anchor,
+        )
     };
+    let backwards_cursor = first.map(|row| cursor(row, true)).transpose()?;
+    let next_cursor = continuation.map(|row| cursor(row, false)).transpose()?;
     Ok(SegmentPage {
         rows,
         next_cursor,

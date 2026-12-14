@@ -45,7 +45,117 @@ impl Admissions {
 }
 }
 
+#[derive(Default)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ShutdownState {
+    #[default]
+    Running,
+    #[cfg(unix)]
+    UpgradePending,
+    Draining {
+        last_logged_running_turn_count: Option<usize>,
+    },
+    Forced,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ShutdownAction {
+    Noop,
+    Finish,
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ShutdownSignal {
+    Forceable,
+    #[cfg(unix)]
+    WhenIdle,
+}
+
+// Only acquisition can mint a lease. The RAII guard consumes it on drop.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct Lease(Holder);
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl Lease {
+    pub(super) closed spec fn holder(&self) -> Holder { self.0 }
+}
+}
+
 impl Gate {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            final(self).active == old(self).active,
+            final(self).closed == (old(self).closed || signal is Forceable),
+            *final(state) == match signal {
+                ShutdownSignal::WhenIdle if (*old(state)) is Running => ShutdownState::UpgradePending,
+                ShutdownSignal::WhenIdle => *old(state),
+                ShutdownSignal::Forceable if (*old(state)) is Draining || (*old(state)) is Forced => ShutdownState::Forced,
+                ShutdownSignal::Forceable => ShutdownState::Draining {last_logged_running_turn_count: None},
+            },
+    ))]
+    pub(super) fn signal(&mut self, state: &mut ShutdownState, signal: ShutdownSignal) {
+        match signal {
+            #[cfg(unix)]
+            ShutdownSignal::WhenIdle => {
+                if matches!(state, ShutdownState::Running) {
+                    *state = ShutdownState::UpgradePending;
+                }
+            }
+            ShutdownSignal::Forceable => {
+                self.closed = true;
+                *state = match state {
+                    ShutdownState::Draining { .. } | ShutdownState::Forced => ShutdownState::Forced,
+                    _ => ShutdownState::Draining {
+                        last_logged_running_turn_count: None,
+                    },
+                };
+            }
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures ({
+            let idle = old(self).active.requests + old(self).active.turns + running == 0;
+            let soft = (*old(state)) is UpgradePending;
+            &&& (out is Finish) == ((*old(state)) is Forced || (idle && (soft || (*old(state)) is Draining)))
+            &&& final(self).active == old(self).active
+            &&& final(self).closed == (old(self).closed || (soft && idle) || (*old(state)) is Draining || (*old(state)) is Forced)
+            &&& out is Finish ==> final(self).closed
+            &&& *final(state) == if soft && idle {ShutdownState::Draining {last_logged_running_turn_count: None}} else {*old(state)}
+        }),
+    ))]
+    pub(super) fn poll(&mut self, state: &mut ShutdownState, running: usize) -> ShutdownAction {
+        match state {
+            ShutdownState::Running => ShutdownAction::Noop,
+            #[cfg(unix)]
+            ShutdownState::UpgradePending => {
+                if self.close_if_idle(running) {
+                    *state = ShutdownState::Draining {
+                        last_logged_running_turn_count: None,
+                    };
+                    ShutdownAction::Finish
+                } else {
+                    ShutdownAction::Noop
+                }
+            }
+            ShutdownState::Draining { .. } => {
+                self.closed = true;
+                if self.active.is_empty() && running == 0 {
+                    ShutdownAction::Finish
+                } else {
+                    ShutdownAction::Noop
+                }
+            }
+            ShutdownState::Forced => {
+                self.closed = true;
+                ShutdownAction::Finish
+            }
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(closed =>
         ensures
             closed == (old(self).active.requests + old(self).active.turns + running == 0),
@@ -60,38 +170,40 @@ impl Gate {
         true
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
-            ok == (!old(self).closed && old(self).active.count(holder) < usize::MAX),
+            (out is Some) == (!old(self).closed && old(self).active.count(holder) < usize::MAX),
+            out is Some ==> out->Some_0.holder() == holder,
             final(self).closed == old(self).closed,
-            final(self).active.count(holder) == old(self).active.count(holder) + if ok {1int} else {0int},
+            final(self).active.count(holder) == old(self).active.count(holder) + if out is Some {1int} else {0int},
             final(self).active.other(holder) == old(self).active.other(holder),
     ))]
-    pub(super) fn acquire(&mut self, holder: Holder) -> bool {
+    pub(super) fn acquire(&mut self, holder: Holder) -> Option<Lease> {
         if self.closed {
-            return false;
+            return None;
         }
         let counter = match holder {
             Holder::Request => &mut self.active.requests,
             Holder::Turn => &mut self.active.turns,
         };
-        let Some(next) = counter.checked_add(1) else {
-            return false;
-        };
-        *counter = next;
-        true
+        *counter = counter.checked_add(1)?;
+        Some(Lease(holder))
     }
 
     // The outer RAII guard is the sole releaser and cannot be cloned.
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        requires old(self).active.count(holder) > 0,
+        requires old(self).active.count(lease.holder()) > 0,
         ensures
             final(self).closed == old(self).closed,
-            final(self).active.count(holder) + 1 == old(self).active.count(holder),
-            final(self).active.other(holder) == old(self).active.other(holder),
+            final(self).active.count(lease.holder()) + 1 == old(self).active.count(lease.holder()),
+            final(self).active.other(lease.holder()) == old(self).active.other(lease.holder()),
     ))]
-    pub(super) fn release(&mut self, holder: Holder) {
-        match holder {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "a permit must not be redeemable twice"
+    )]
+    pub(super) fn release(&mut self, lease: Lease) {
+        match lease.0 {
             Holder::Request => self.active.requests -= 1,
             Holder::Turn => self.active.turns -= 1,
         }

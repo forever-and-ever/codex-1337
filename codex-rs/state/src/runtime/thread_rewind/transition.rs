@@ -89,24 +89,25 @@ pub(super) enum Admission<P> {
     ensures
         (out == Err(Refusal::Stale)) == (current != expected),
         (out is Ok) == (current == expected && current < i64::MAX && match pending {
-            Some((_,matches_leaf)) => matches_leaf,
+            Some((leaf,_)) => leaf == observed,
             None => true,
         }),
         out is Ok ==> {
             let (next,action) = out->Ok_0;
             &&& next == current+1
-            &&& action == match pending { Some((p,_)) => Admission::Publish(p), None => Admission::Touch }
+            &&& action == match pending { Some((_,p)) => Admission::Publish(p), None => Admission::Touch }
         },
 ))]
 pub(super) fn observe<P>(
     current: i64,
     expected: i64,
-    pending: Option<(P, bool)>,
+    observed: u128,
+    pending: Option<(u128, P)>,
 ) -> Result<(i64, Admission<P>), Refusal> {
     let next = advance(current, expected)?;
     let action = match pending {
-        Some((p, true)) => Admission::Publish(p),
-        Some((_, false)) => return Err(Refusal::WrongLeaf),
+        Some((leaf, p)) if leaf == observed => Admission::Publish(p),
+        Some(_) => return Err(Refusal::WrongLeaf),
         None => Admission::Touch,
     };
     Ok((next, action))

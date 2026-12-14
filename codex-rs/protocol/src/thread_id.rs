@@ -8,6 +8,8 @@ use serde::Serialize;
 use ts_rs::TS;
 use uuid::Uuid;
 
+mod ordinal;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TS, Hash)]
 #[ts(type = "string")]
 /// Identifier for a Codex thread.

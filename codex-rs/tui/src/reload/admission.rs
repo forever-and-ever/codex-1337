@@ -14,14 +14,11 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 use tokio::sync::oneshot;
 
-pub(super) enum Reload {
-    Idle,
-    Failed,
-    Checking(Admission),
-    Replacing {
-        deadline: Deadline,
-        idle_candidate: Option<PathBuf>,
-    },
+pub(super) type Reload = super::handoff::Handoff<Value, Admission, Attempt>;
+
+pub(super) struct Attempt {
+    pub(super) deadline: Deadline,
+    pub(super) idle_candidate: Option<PathBuf>,
 }
 
 impl Reload {
@@ -30,17 +27,20 @@ impl Reload {
     }
 
     pub(super) fn replacing(&self) -> bool {
-        matches!(self, Self::Replacing { .. })
+        matches!(self, Self::Replacing(..))
     }
 
     pub(super) fn failed(&self) -> bool {
         matches!(
             self,
-            Self::Failed
-                | Self::Checking(Admission {
-                    origin: Origin::Recovery,
-                    ..
-                })
+            Self::Failed(_)
+                | Self::Checking(
+                    Admission {
+                        origin: Origin::Recovery,
+                        ..
+                    },
+                    _
+                )
         )
     }
 }
@@ -54,7 +54,6 @@ pub(super) enum Origin {
 }
 
 pub(super) struct Admission {
-    pub(super) checkpoint: Value,
     pub(super) origin: Origin,
     pub(super) expires: Instant,
     pub(super) result: oneshot::Receiver<io::Result<PathBuf>>,
@@ -62,13 +61,13 @@ pub(super) struct Admission {
 
 impl Admission {
     pub(super) fn new(
-        checkpoint: Value,
+        checkpoint: &Value,
         candidate: PathBuf,
         origin: Origin,
         slots: &Arc<AtomicUsize>,
     ) -> Self {
         let expires = Instant::now() + probe::BUDGET;
-        let version = checkpoint_version(&checkpoint);
+        let version = checkpoint_version(checkpoint);
         let (reply, result) = oneshot::channel();
         if let Some(slot) = Slot::reserve(slots) {
             // Even canonicalization and spawn can stall in the kernel. The host's
@@ -83,7 +82,6 @@ impl Admission {
             let _ = reply.send(Err(io::Error::other("No UI probe slot available")));
         }
         Self {
-            checkpoint,
             origin,
             expires,
             result,

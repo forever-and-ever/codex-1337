@@ -12,30 +12,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
-#[derive(Default)]
-pub(crate) enum ShutdownState {
-    #[default]
-    Running,
-    #[cfg(unix)]
-    UpgradePending,
-    Draining {
-        last_logged_running_turn_count: Option<usize>,
-    },
-    Forced,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) enum ShutdownAction {
-    Noop,
-    Finish,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum ShutdownSignal {
-    Forceable,
-    #[cfg(unix)]
-    WhenIdle,
-}
+pub(crate) use crate::turn_admission::ShutdownAction;
+pub(crate) use crate::turn_admission::ShutdownSignal;
+pub(crate) use crate::turn_admission::ShutdownState;
 
 /// Subscribe once. A force signal must survive the handoff from dispatch to final cleanup.
 pub(crate) fn shutdown_signals(enabled: bool) -> io::Result<BoxStream<'static, ShutdownSignal>> {
@@ -138,29 +117,17 @@ impl ShutdownState {
         running_turn_count: usize,
         turn_admission: &TurnAdmission,
     ) {
+        let pending = self.requested();
+        turn_admission.signal(self, signal);
         match signal {
             #[cfg(unix)]
-            ShutdownSignal::WhenIdle => {
-                if matches!(self, Self::Running) {
-                    *self = Self::UpgradePending;
-                    info!(
-                        "upgrade pending: waiting for idle without rejecting new work (connections={connection_count}, runningAssistantTurns={running_turn_count})"
-                    );
-                }
-            }
-            ShutdownSignal::Forceable => {
-                if matches!(self, Self::Draining { .. } | Self::Forced) {
-                    *self = Self::Forced;
-                    return;
-                }
-                turn_admission.begin_drain();
-                *self = Self::Draining {
-                    last_logged_running_turn_count: None,
-                };
-                info!(
-                    "received shutdown signal; entering graceful restart drain (connections={connection_count}, runningAssistantTurns={running_turn_count}, new client turns rejected)"
-                );
-            }
+            ShutdownSignal::WhenIdle if !pending => info!(
+                "upgrade pending: waiting for idle without rejecting new work (connections={connection_count}, runningAssistantTurns={running_turn_count})"
+            ),
+            ShutdownSignal::Forceable if !self.forced() => info!(
+                "received shutdown signal; entering graceful restart drain (connections={connection_count}, runningAssistantTurns={running_turn_count}, new client turns rejected)"
+            ),
+            _ => {}
         }
     }
 
@@ -171,48 +138,35 @@ impl ShutdownState {
         connection_count: usize,
         turn_admission: &TurnAdmission,
     ) -> ShutdownAction {
-        #[cfg(unix)]
-        if matches!(self, Self::UpgradePending) && turn_admission.begin_idle_drain(running_turns) {
-            *self = Self::Draining {
-                last_logged_running_turn_count: None,
-            };
+        if !self.requested() {
+            return ShutdownAction::Noop;
         }
-        #[cfg(not(unix))]
-        let _ = turn_admission;
-
-        // Read admissions first: once admission closes they only fall, and Core
-        // releases an admitted turn's permit only as that turn ends.
-        let active_admissions = *active_admissions.borrow_and_update();
-        let running_turn_count = *running_turns.borrow_and_update();
-        match self {
-            Self::Running => ShutdownAction::Noop,
-            #[cfg(unix)]
-            Self::UpgradePending => ShutdownAction::Noop,
-            Self::Forced => {
+        // Wakeup only. Sampling the authoritative counts afterwards cannot miss a release.
+        active_admissions.borrow_and_update();
+        let (action, active_admissions, running_turn_count) =
+            turn_admission.poll_shutdown(self, running_turns);
+        if action == ShutdownAction::Finish {
+            if self.forced() {
                 info!(
                     "received second shutdown signal; forcing restart with {running_turn_count} running assistant turn(s) and {connection_count} connection(s)"
                 );
-                ShutdownAction::Finish
+            } else {
+                info!(
+                    "shutdown signal restart: no assistant turns running; stopping acceptor and disconnecting {connection_count} connection(s)"
+                );
             }
-            Self::Draining {
-                last_logged_running_turn_count,
-            } => {
-                if running_turn_count == 0 && active_admissions.is_empty() {
-                    info!(
-                        "shutdown signal restart: no assistant turns running; stopping acceptor and disconnecting {connection_count} connection(s)"
-                    );
-                    return ShutdownAction::Finish;
-                }
-                if *last_logged_running_turn_count != Some(running_turn_count) {
-                    info!(
-                        "shutdown signal restart: waiting for {running_turn_count} running assistant turn(s), {} admitted turn(s) and {} admitted request(s) to finish",
-                        active_admissions.turns, active_admissions.requests
-                    );
-                    *last_logged_running_turn_count = Some(running_turn_count);
-                }
-                ShutdownAction::Noop
-            }
+        } else if let Self::Draining {
+            last_logged_running_turn_count,
+        } = self
+            && *last_logged_running_turn_count != Some(running_turn_count)
+        {
+            info!(
+                "shutdown signal restart: waiting for {running_turn_count} running assistant turn(s), {} admitted turn(s) and {} admitted request(s) to finish",
+                active_admissions.turns, active_admissions.requests
+            );
+            *last_logged_running_turn_count = Some(running_turn_count);
         }
+        action
     }
 }
 

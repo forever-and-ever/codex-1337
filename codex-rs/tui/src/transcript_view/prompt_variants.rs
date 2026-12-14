@@ -48,9 +48,7 @@ impl TranscriptView {
                     if versions < 2 {
                         return None;
                     }
-                    let version = split.alternatives.iter().position(|alternative| {
-                        alternative.turn_id == split.turn_id && alternative.item_id == split.item_id
-                    })? + 1;
+                    let version = split.position(&split.turn_id, &split.item_id)? + 1;
                     Some((
                         PromptAnchor {
                             turn_id: split.turn_id.clone(),

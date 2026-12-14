@@ -5,6 +5,11 @@
 pub mod identity;
 pub use identity::ToolName;
 
+extern crate self as codex_history;
+#[path = "../codex-rs/history/src/queued_input_receipt.rs"]
+mod receipt;
+pub use receipt::QueuedInputReceipt;
+
 #[path = "../codex-rs/ext/extension-api/src/tool_policy/selection.rs"]
 pub mod selection;
 
@@ -44,5 +49,20 @@ mod head;
 #[path = "../codex-rs/tui/src/app/dispatch_law.rs"]
 mod dispatch;
 
+#[path = "../codex-rs/core/src/tools/registry/authority.rs"]
+mod authority;
+
+#[path = "../codex-rs/tui/src/reload/handoff.rs"]
+mod handoff;
+
 #[path = "../codex-rs/utils/output-truncation/src/offset.rs"]
 mod offset;
+
+#[path = "../codex-rs/core/src/tools/fence/barrier.rs"]
+mod barrier;
+
+#[path = "../codex-rs/thread-store/src/local/thread_history/projection.rs"]
+mod projection;
+
+#[path = "../codex-rs/app-server-protocol/src/protocol/v2/thread_branches/versions.rs"]
+mod versions;

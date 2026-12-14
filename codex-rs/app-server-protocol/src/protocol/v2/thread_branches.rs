@@ -19,26 +19,9 @@ pub struct ThreadBranchHead {
     pub revision: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadBranchAlternative {
-    /// An existing continuation through this version.
-    pub leaf_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadBranchSplit {
-    /// The prompt occurrence on the displayed path.
-    pub turn_id: String,
-    pub item_id: String,
-    /// In creation order, including the displayed version.
-    pub alternatives: Vec<ThreadBranchAlternative>,
-}
+mod versions;
+pub use versions::ThreadBranchAlternative;
+pub use versions::ThreadBranchSplit;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

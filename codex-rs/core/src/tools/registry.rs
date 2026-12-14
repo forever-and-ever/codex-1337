@@ -54,6 +54,8 @@ use indexmap::IndexMap;
 use indexmap::map::Entry;
 use serde_json::Value;
 
+mod authority;
+
 #[path = "registry_input_kind.rs"]
 mod input_kind;
 
@@ -806,15 +808,27 @@ impl ToolRegistry {
         }
 
         let dispatch_trace = ToolDispatchTrace::start(&invocation);
-        let registered_tool = self.registered_tool(&tool_name).filter(|_| {
-            // TELOS(startup-tool-ceiling): dispatch cannot exceed captured startup authority.
-            self.tool_policy.allows(&tool_name) && invocation.session.tool_policy.allows(&tool_name)
-        });
-        let registered_tool = match registered_tool {
-            Some(tool)
-                if crate::mcp_tool_exposure::gates::allows_invocation(&invocation, tool).await =>
+        // TELOS(startup-tool-ceiling): issue for the actual registry entry, not a client-supplied alias.
+        let grant = self
+            .tools
+            .get_key_value(&tool_name)
+            .and_then(|(name, tool)| {
+                authority::issue(
+                    &self.tool_policy,
+                    &invocation.session.tool_policy,
+                    name,
+                    tool,
+                )
+            });
+        let grant = match grant {
+            Some(grant)
+                if crate::mcp_tool_exposure::gates::allows_invocation(
+                    &invocation,
+                    grant.registration(),
+                )
+                .await =>
             {
-                tool
+                grant
             }
             _ => {
                 let message = unsupported_tool_call_message(&invocation.payload, &tool_name);
@@ -836,6 +850,7 @@ impl ToolRegistry {
                 return Err(err);
             }
         };
+        let registered_tool = grant.registration();
         let tool = Arc::clone(&registered_tool.runtime);
         let telemetry_tags = tool.telemetry_tags(&invocation);
         let mut tool_result_tags = Vec::with_capacity(2 + telemetry_tags.len() + 1);
@@ -1022,7 +1037,7 @@ impl ToolRegistry {
                 log_payload.as_ref(),
                 &tool_result_tags,
                 &extra_trace_fields,
-                || handle_any_tool(registered_tool, invocation.clone(), call_state.as_deref()),
+                || handle_any_tool(grant, invocation.clone(), call_state.as_deref()),
                 |result| {
                     (
                         result.result.log_output(),
@@ -1147,10 +1162,13 @@ async fn notify_tool_finish_if_unclaimed(
 }
 
 async fn handle_any_tool(
-    registered_tool: &RegisteredTool,
+    grant: authority::Grant<'_, RegisteredTool>,
     invocation: ToolInvocation,
     call_state: Option<&ToolCallState>,
 ) -> Result<AnyToolResult, FunctionCallError> {
+    let registered_tool = grant
+        .redeem(&invocation.tool_name)
+        .ok_or_else(|| FunctionCallError::Fatal("tool identity changed during dispatch".into()))?;
     let call_id = invocation.call_id.clone();
     let payload = invocation.payload.clone();
     if let Some(state) = call_state {

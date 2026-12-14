@@ -2,12 +2,14 @@
 //! All output is gated by generation; stale workers only own private PTYs.
 
 use super::admission::Admission;
+use super::admission::Attempt;
 use super::admission::Origin;
 use super::admission::Reload;
 use super::broker;
 use super::control;
 use super::deadline::Deadline;
 use super::deadline::Transition;
+use super::handoff::Retry;
 use super::retained::PROTOCOL;
 use super::terminal::RESET_TERMINAL;
 use super::terminal::RealTerminal;
@@ -61,7 +63,6 @@ pub(super) async fn run(explicit_ssh: Option<SshAlias>) -> io::Result<i32> {
         installed: installed_entrypoint()?,
         worker: None,
         generation: 0,
-        checkpoint: None,
         recovery: RecoveryReport::default(),
         receipts,
         rejected_candidate: None,
@@ -132,7 +133,7 @@ async fn supervise(
         }
         // This always precedes input/output work, even under a continuous event flood.
         let mut wake_after = match &mut host.reload {
-            Reload::Checking(admission) => {
+            Reload::Checking(admission, _) => {
                 let now = Instant::now();
                 if now >= admission.expires {
                     host.reject_admission(io::Error::new(
@@ -144,7 +145,7 @@ async fn supervise(
                     Some(admission.expires.saturating_duration_since(now))
                 }
             }
-            Reload::Replacing { deadline, .. } => match deadline.poll(Instant::now()) {
+            Reload::Replacing(Attempt { deadline, .. }, _) => match deadline.poll(Instant::now()) {
                 Transition::Wait(duration) => Some(duration),
                 Transition::Rollback => {
                     host.rollback(host.deadline_failure(), &launched);
@@ -155,7 +156,7 @@ async fn supervise(
                     None
                 }
             },
-            Reload::Idle | Reload::Failed => None,
+            Reload::Idle | Reload::Failed(_) => None,
         };
         if let Some((_, deadline)) = exiting {
             wake_after = Some(deadline.saturating_duration_since(Instant::now()));
@@ -174,31 +175,28 @@ async fn supervise(
                     && let Some(status) = worker.exit_status()?
                 {
                     if !host.reload.replacing() && !host.reload.failed() {
-                        if !status.success() && host.checkpoint.is_some() { host.fail(Failure::Exited(status)); }
-                        else { exiting = Some((status.code().unwrap_or(1), Instant::now() + Duration::from_millis(/*millis*/ 200))); }
+                        exiting = Some((status.code().unwrap_or(1), Instant::now() + Duration::from_millis(/*millis*/ 200)));
                     } else { host.reject(Failure::Exited(status), &launched); }
                 }
             }
             result = async {
                 match &mut host.reload {
-                    Reload::Checking(admission) => (&mut admission.result).await,
+                    Reload::Checking(admission, _) => (&mut admission.result).await,
                     _ => std::future::pending().await,
                 }
             } => {
                 match result.unwrap_or_else(|_| Err(io::Error::other("UI probe task stopped"))) {
                     Ok(candidate) if exiting.is_none() => {
-                        let Reload::Checking(admission) = std::mem::replace(&mut host.reload, Reload::Idle) else { unreachable!() };
-                        let (idle_candidate, reply) = match admission.origin {
-                            Origin::Worker { idle_candidate, reply } => (idle_candidate, Some(reply)),
-                            Origin::Recovery => (None, None),
+                        let idle_candidate = match &mut host.reload {
+                            Reload::Checking(Admission { origin: Origin::Worker { idle_candidate, .. }, .. }, _) => idle_candidate.take(),
+                            _ => None,
                         };
-                        host.checkpoint = Some(admission.checkpoint);
+                        let Some(admission) = host.reload.admit(Attempt {deadline: Deadline::new(Instant::now()), idle_candidate}) else { continue };
                         if let Some(worker) = &host.worker { host.previous = worker.executable.clone(); }
-                        host.reload = Reload::Replacing { deadline: Deadline::new(Instant::now()), idle_candidate };
                         host.launch(candidate, &launched);
                         // Releasing the old call before retiring its worker could let it
                         // consume queued input that is also present in the checkpoint.
-                        drop(reply);
+                        drop(admission);
                     }
                     Ok(_) => host.reject_admission(io::Error::other("UI exited during reload admission")),
                     Err(error) => host.reject_admission(error),
@@ -235,12 +233,12 @@ async fn supervise(
                         host.receipts.reached(Stage::Hello);
                         if rejection_handoff {
                             control::Response::State(Some(control::StatePayload::Handoff(control::State {
-                                checkpoint: host.checkpoint.clone().unwrap_or(serde_json::Value::Null),
+                                checkpoint: host.reload.checkpoint().cloned().unwrap_or(serde_json::Value::Null),
                                 rejected_candidate: host.rejected_candidate.clone(),
                                 ssh_broker: true,
                             })))
                         } else {
-                            control::Response::State(host.checkpoint.clone().map(control::StatePayload::Legacy))
+                            control::Response::State(host.reload.checkpoint().cloned().map(control::StatePayload::Legacy))
                         }
                     }
                     control::Request::Hello { .. } => control::Response::Error("Incompatible UI reload protocol".into()),
@@ -263,18 +261,20 @@ async fn supervise(
                         };
                         host.receipts.begin(if candidate.is_some() {"idle"} else {"manual"});
                         let executable = candidate.clone().unwrap_or_else(|| host.installed.clone());
-                        host.reload = Reload::Checking(Admission::new(checkpoint, executable,
-                            Origin::Worker { reply, idle_candidate: candidate }, &host.slots));
+                        let probe = Admission::new(&checkpoint, executable,
+                            Origin::Worker { reply, idle_candidate: candidate }, &host.slots);
+                        host.reload = Reload::Checking(probe, checkpoint);
                         // The writer remains live until the checkpoint reader is admitted.
                         continue;
                     }
                     control::Request::Reload(_) => control::Response::Error("UI reload already in progress".into()),
                     control::Request::Ready => {
-                        if host.reload.replacing() { host.receipts.finish("ready", None); }
-                        host.reload = Reload::Idle;
-                        // Input ownership has transferred. Never recover a later crash
-                        // from this now-stale snapshot and resend already-used queues.
-                        host.checkpoint = None;
+                        let replacing = host.reload.replacing();
+                        if !host.reload.ready(host.generation, envelope.generation) {
+                            let _ = reply.send(control::Response::Error("Unexpected UI readiness".into()));
+                            continue;
+                        }
+                        if replacing { host.receipts.finish("ready", None); }
                         host.recovery = RecoveryReport::default();
                         // Show a replacement only once it can accept input. A
                         // half-ready frame must not invite keystrokes we discard.
@@ -315,17 +315,16 @@ async fn supervise(
                             host.paint(CONFIRM_EXIT);
                             continue;
                         }
-                        if matches!(host.reload, Reload::Failed) && let Some(key) = bytes[..count].iter().find(|key| matches!(key, b'r' | b'R' | b'b' | b'B')) {
+                        if let Reload::Failed(checkpoint) = &host.reload && let Some(key) = bytes[..count].iter().find(|key| matches!(key, b'r' | b'R' | b'b' | b'B')) {
                             host.receipts.begin(if matches!(key, b'b' | b'B') { "previous" } else { "retry" });
                             let executable = if matches!(key, b'b' | b'B') { &host.previous } else { &host.installed };
                             let executable = executable.clone();
                             if matches!(key, b'r' | b'R') {
-                                if let Some(checkpoint) = host.checkpoint.clone() {
-                                    host.reload = Reload::Checking(Admission::new(checkpoint, executable, Origin::Recovery, &host.slots));
-                                }
+                                let probe = Admission::new(checkpoint, executable, Origin::Recovery, &host.slots);
+                                host.reload.retry(Retry::Probe(probe));
                             } else {
                                 // The previous writer can read its own checkpoint.
-                                host.reload = Reload::Replacing { deadline: Deadline::new(Instant::now()), idle_candidate: None };
+                                host.reload.retry(Retry::Previous(Attempt {deadline: Deadline::new(Instant::now()), idle_candidate: None}));
                                 host.launch(executable, &launched);
                             }
                         }
@@ -397,7 +396,6 @@ struct Host {
     installed: PathBuf,
     worker: Option<Worker>,
     generation: u64,
-    checkpoint: Option<serde_json::Value>,
     recovery: RecoveryReport,
     receipts: Receipts,
     rejected_candidate: Option<PathBuf>,
@@ -462,7 +460,7 @@ impl Host {
 
     fn reject(&mut self, failure: Failure, launched: &Launched) {
         let transition = match &mut self.reload {
-            Reload::Replacing { deadline, .. } => Some(deadline.reject(Instant::now())),
+            Reload::Replacing(Attempt { deadline, .. }, _) => Some(deadline.reject(Instant::now())),
             _ => None,
         };
         match transition {
@@ -482,7 +480,7 @@ impl Host {
     fn rollback(&mut self, failure: Failure, launched: &Launched) {
         self.receipts.rollback(&failure);
         self.recovery.record(failure);
-        if let Reload::Replacing { idle_candidate, .. } = &mut self.reload
+        if let Reload::Replacing(Attempt { idle_candidate, .. }, _) = &mut self.reload
             && let Some(candidate) = idle_candidate.take()
         {
             self.rejected_candidate = Some(candidate);
@@ -491,7 +489,7 @@ impl Host {
     }
 
     fn reject_admission(&mut self, error: io::Error) {
-        if let Reload::Checking(admission) = std::mem::replace(&mut self.reload, Reload::Idle) {
+        if let Some(admission) = self.reload.reject(self.reload.failed()) {
             match admission.origin {
                 Origin::Worker {
                     reply,
@@ -525,7 +523,7 @@ impl Host {
         self.worker = None;
         self.pending_output.clear();
         self.generation += 1;
-        self.reload = Reload::Failed;
+        self.reload.fail(serde_json::Value::Null);
         self.input.clear();
         self.paint_failure();
     }

@@ -195,18 +195,15 @@ pub(super) struct Opening {
 }
 
 impl Opening {
-    pub(super) fn visible(
+    pub(super) fn visible<'a>(
         segment: &RolloutLineageSegment,
         offset: Option<i64>,
         first: Option<&String>,
-        items: &[crate::StoredThreadItem],
+        mut items: impl Iterator<Item = &'a crate::StoredThreadItem>,
     ) -> Option<Self> {
         let first = first?;
         // Dialogue queries enforce the source segment's creation and update boundaries.
-        items
-            .iter()
-            .any(|item| &item.item_id == first)
-            .then_some(())?;
+        items.any(|item| &item.item_id == first).then_some(())?;
         Some(Self {
             path: segment.rollout_path.clone(),
             offset: u64::try_from(offset?).ok()?,
@@ -372,21 +369,25 @@ pub(super) async fn load_dialogue_items(
     drop(query);
     let mut by_turn = HashMap::<_, Vec<_>>::new();
     for row in rows {
-        let item = stored_thread_item_row(row)?.item;
-        by_turn.entry(item.turn_id.clone()).or_default().push(item);
+        let row = stored_thread_item_row(row)?;
+        by_turn
+            .entry(row.item.turn_id.clone())
+            .or_default()
+            .push((row.position.rollout_ordinal, row.item));
     }
     for turn in turns {
         let mut items = by_turn.remove(&turn.turn_id).unwrap_or_default();
-        items.extend(
-            std::mem::take(&mut turn.summary_items)
-                .into_iter()
-                .filter(|item| Some(&item.item_id) == turn.final_agent_item_id.as_ref()),
-        );
+        if let Some(answer) = std::mem::take(&mut turn.summary_items)
+            .into_iter()
+            .find(|(_, item)| Some(&item.item_id) == turn.final_agent_item_id.as_ref())
+        {
+            super::projection::include_answer(&mut items, answer);
+        }
         turn.opening = Opening::visible(
             segment,
             turn.byte_offset,
             turn.first_user_item_id.as_ref(),
-            &items,
+            items.iter().map(|(_, item)| item),
         );
         turn.summary_items = items;
     }

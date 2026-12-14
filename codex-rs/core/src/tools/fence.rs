@@ -27,16 +27,17 @@ use super::router::ToolCall;
 type Verdict = Result<(), String>;
 type Receipt = watch::Receiver<Option<Verdict>>;
 
-#[derive(Default)]
-pub(crate) struct ResponseBatch(Mutex<Stage>);
+mod barrier;
+use barrier::Dependencies;
+use barrier::Event;
+use barrier::Stage;
+use barrier::Work;
 
 #[derive(Default)]
-struct Stage {
-    gate: Option<Receipt>,
-    pending: Vec<Receipt>,
-}
+pub(crate) struct ResponseBatch(Mutex<Stage<Receipt>>);
 
 pub(crate) struct Admission {
+    gate: Option<Receipt>,
     requirements: Vec<Receipt>,
     completion: watch::Sender<Option<Verdict>>,
     call_id: String,
@@ -49,14 +50,12 @@ impl ResponseBatch {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (completion, receipt) = watch::channel(None);
-        let mut requirements = stage.gate.iter().cloned().collect::<Vec<_>>();
-        if is_fence(&call.tool_name) {
-            requirements.append(&mut stage.pending);
-            stage.gate = Some(receipt);
-        } else {
-            stage.pending.push(receipt);
-        }
+        let (gate, requirements) = match stage.register(is_fence(&call.tool_name), receipt) {
+            Dependencies::Parallel(gate) => (gate.cloned(), Vec::new()),
+            Dependencies::Barrier(gate, pending) => (gate, pending),
+        };
         Admission {
+            gate,
             requirements,
             completion,
             call_id: call.call_id.to_string(),
@@ -70,13 +69,8 @@ impl ResponseBatch {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if matches!(item, codex_protocol::models::ResponseItem::RejectedToolCall { call, .. } if call.name() == "fence")
-        {
-            stage.pending.clear();
-            stage.gate = Some(receipt);
-        } else {
-            stage.pending.push(receipt);
-        }
+        let barrier = matches!(item, codex_protocol::models::ResponseItem::RejectedToolCall { call, .. } if call.name() == "fence");
+        stage.register(barrier, receipt);
     }
 }
 
@@ -86,7 +80,7 @@ impl Admission {
         reason = "watch::wait_for returns a borrow satisfying Option::is_some"
     )]
     pub(super) async fn wait(&mut self) -> Result<(), FunctionCallError> {
-        for requirement in &mut self.requirements {
+        for requirement in self.gate.iter_mut().chain(&mut self.requirements) {
             let verdict = requirement
                 .wait_for(Option::is_some)
                 .await
@@ -105,7 +99,11 @@ impl Admission {
         Ok(())
     }
 
-    pub(super) fn finish(&self, verdict: Verdict) {
+    pub(super) fn finish(self, verdict: Verdict) {
+        self.publish(verdict);
+    }
+
+    fn publish(&self, verdict: Verdict) {
         self.completion.send_replace(Some(
             verdict.map_err(|reason| format!("{}: {reason}", self.call_id)),
         ));
@@ -115,7 +113,7 @@ impl Admission {
 impl Drop for Admission {
     fn drop(&mut self) {
         if self.completion.borrow().is_none() {
-            self.finish(Err("dispatch failed or was cancelled".into()));
+            self.publish(Err("dispatch failed or was cancelled".into()));
         }
     }
 }
@@ -123,19 +121,7 @@ impl Drop for Admission {
 /// A foreground call owns its verdict. Nested work contributes lifetime and
 /// detachment, while handled tool errors remain data for the enclosing cell.
 #[derive(Clone, Default)]
-pub(crate) struct Prerequisite(Arc<Mutex<CallState>>);
-
-enum CallState {
-    Foreground(usize),
-    Failed,
-    Detached,
-}
-
-impl Default for CallState {
-    fn default() -> Self {
-        Self::Foreground(0)
-    }
-}
+pub(crate) struct Prerequisite(Arc<Mutex<Work>>);
 
 enum Dispatch {
     Direct(Prerequisite),
@@ -155,9 +141,7 @@ impl CallMember {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let CallState::Foreground(pending) = &mut *state {
-            *pending -= 1;
-        }
+        state.apply(Event::Returned);
     }
 }
 
@@ -206,7 +190,7 @@ impl Prerequisite {
         .await;
         let failed =
             cancellation.is_cancelled() || matches!(&result, Err(FunctionCallError::Fatal(_)));
-        if let Some(admission) = &admission {
+        if let Some(admission) = admission {
             admission.finish(
                 self.finish(
                     !failed
@@ -224,10 +208,10 @@ impl Prerequisite {
     pub(crate) fn detached() {
         let _ = CURRENT_CALL.try_with(|dispatch| {
             let (Dispatch::Direct(call) | Dispatch::Nested(call)) = dispatch;
-            *call
-                .0
+            call.0
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = CallState::Detached;
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .apply(Event::Detached);
         });
     }
 
@@ -236,17 +220,7 @@ impl Prerequisite {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !success && matches!(*state, CallState::Foreground(_)) {
-            *state = CallState::Failed;
-        }
-        match *state {
-            CallState::Foreground(0) => Ok(()),
-            CallState::Foreground(_) => Err("nested work was not awaited".into()),
-            CallState::Failed => Err("a prerequisite failed".into()),
-            CallState::Detached => {
-                Err("background or yielded work is not a foreground prerequisite".into())
-            }
-        }
+        state.finish(success).map_err(str::to_owned)
     }
 
     pub(crate) fn member(&self) -> CallMember {
@@ -254,9 +228,7 @@ impl Prerequisite {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let CallState::Foreground(pending) = &mut *state {
-            *pending += 1;
-        }
+        state.apply(Event::Join);
         CallMember(Some(self.clone()))
     }
 

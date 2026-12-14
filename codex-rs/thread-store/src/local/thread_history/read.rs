@@ -79,7 +79,7 @@ pub(super) struct StoredTurnRow {
     pub duration_ms: Option<i64>,
     pub first_user_item_id: Option<String>,
     pub final_agent_item_id: Option<String>,
-    pub summary_items: Vec<StoredThreadItem>,
+    pub summary_items: Vec<(i64, StoredThreadItem)>,
 }
 
 #[derive(sqlx_macros::FromRow)]
@@ -190,7 +190,11 @@ pub(super) async fn list_turns_in_lineage(
                 // Load their summary from the earliest visible source turn.
                 load_inherited_summary_items(pool, lineage, &mut turn, view).await?
             }
-            StoredTurnItemsView::Summary => turn.summary_items,
+            StoredTurnItemsView::Summary => turn
+                .summary_items
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect(),
         };
         if turn.status != StoredTurnStatus::InProgress
             && let Some(opening) = turn.opening
@@ -421,7 +425,7 @@ ORDER BY rollout_ordinal ASC
             segment,
             source.rollout_byte_offset,
             source.first_user_item_id.as_ref(),
-            &items,
+            items.iter(),
         );
     }
     Ok(items)
@@ -502,7 +506,7 @@ pub(super) fn stored_turn_row(row: sqlx::sqlite::SqliteRow) -> ThreadStoreResult
 }
 
 impl StoredSummaryColumns {
-    pub(super) fn into_stored_items(self) -> ThreadStoreResult<Vec<StoredThreadItem>> {
+    pub(super) fn into_stored_items(self) -> ThreadStoreResult<Vec<(i64, StoredThreadItem)>> {
         let mut summary_items = [
             StoredSummaryItemColumns {
                 turn_id: self.summary_first_user_turn_id,
@@ -531,7 +535,7 @@ impl StoredSummaryColumns {
         .flatten()
         .collect::<Vec<_>>();
         summary_items.sort_by_key(|(rollout_ordinal, _)| *rollout_ordinal);
-        Ok(summary_items.into_iter().map(|(_, item)| item).collect())
+        Ok(summary_items)
     }
 }
 

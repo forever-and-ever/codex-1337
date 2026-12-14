@@ -51,23 +51,7 @@ enum StepBasis {
     Replayed(Option<codex_protocol::ResponseItemId>),
 }
 
-/// The marked request as this process sent it.
-struct Baseline {
-    model: String,
-    history_version: u64,
-    prompt_len: usize,
-    /// The response's whole output, which the next request re-sends.
-    output_tokens: u64,
-}
-
-impl Baseline {
-    /// Whether `prompt` extends the marked request's context unchanged.
-    fn extended_by(&self, prompt_len: usize, model: &str, history_version: u64) -> bool {
-        self.history_version == history_version
-            && self.model == model
-            && self.prompt_len <= prompt_len
-    }
-}
+use allocation::Baseline;
 
 impl StepMark {
     pub(super) fn orphaned(
@@ -148,12 +132,7 @@ impl Default for Admitted {
 /// Text-only admission evidence; request attachments are released before streaming.
 pub(super) struct PreparedStepAdmission {
     prompt_len: usize,
-    previous: Option<CapturedAdmission>,
-}
-
-struct CapturedAdmission {
-    response_id: String,
-    admitted: Admitted,
+    previous: Option<allocation::Capture<Admitted>>,
 }
 
 /// The calls and assistant messages one response produced, observed as its items complete.
@@ -213,7 +192,7 @@ impl Session {
         };
         PreparedStepAdmission {
             prompt_len: prompt.input.len(),
-            previous: previous.map(|(response_id, start)| CapturedAdmission {
+            previous: previous.map(|(response_id, start)| allocation::Capture {
                 response_id,
                 admitted: admit(&prompt.input[start..]),
             }),
@@ -282,15 +261,19 @@ impl Session {
         let Some(mut previous) = previous else {
             return;
         };
-        let measured = read_tokens
-            .zip(match &previous.basis {
+        let measured = allocation::measure(
+            match &previous.basis {
                 StepBasis::Measured(baseline) => Some(baseline),
                 StepBasis::Replayed(_) => None,
-            })
-            .filter(|(_, baseline)| baseline.extended_by(prompt.prompt_len, model, history_version))
-            .zip(prompt.previous)
-            .filter(|(_, captured)| captured.response_id == previous.item.response_id);
-        let Some(((read_tokens, baseline), captured)) = measured else {
+            },
+            (&previous.item.response_id, previous.item.read_tokens),
+            prompt.previous,
+            model,
+            history_version,
+            prompt.prompt_len,
+            read_tokens,
+        );
+        let Some(measured) = measured else {
             previous.item.admission = Admission::Severed;
             self.emit_step_item(
                 turn_context,
@@ -300,15 +283,11 @@ impl Session {
             .await;
             return;
         };
-        let received = i128::from(read_tokens)
-            - i128::from(previous.item.read_tokens)
-            - i128::from(baseline.output_tokens);
-        let admitted = captured.admitted;
         let session = Arc::clone(self);
         let turn_context = Arc::clone(turn_context);
         // Tokenizing large or pathological text must not hold up the turn.
         tokio::spawn(async move {
-            match tokio::task::spawn_blocking(move || seal(previous, received, admitted)).await {
+            match tokio::task::spawn_blocking(move || seal(previous, measured)).await {
                 Ok((turn_id, item)) => {
                     session
                         .emit_step_item(&turn_context, &turn_id, TurnItem::StepAdmission(item))
@@ -579,7 +558,11 @@ fn admit(items: &[ResponseItem]) -> Admitted {
 }
 
 /// Counts the step's shares and splits what it received among them.
-fn seal(mut mark: StepMark, received: i128, admitted: Admitted) -> (String, StepAdmissionItem) {
+fn seal(
+    mut mark: StepMark,
+    measurement: allocation::Measurement<Admitted>,
+) -> (String, StepAdmissionItem) {
+    let admitted = measurement.admitted();
     let local = std::iter::once(admitted.results.as_ref().map(|results| {
         results.iter().fold(0u64, |total, text| {
             total.saturating_add(count_o200k_text(text))
@@ -592,7 +575,7 @@ fn seal(mut mark: StepMark, received: i128, admitted: Admitted) -> (String, Step
             .map(|arrival| count_o200k_arrival(&arrival.source)),
     )
     .collect::<Vec<_>>();
-    let Some(allocation::Bill { shares, basis }) = allocation::apportion(received, &local) else {
+    let Some((allocation::Bill { shares, basis }, admitted)) = measurement.bill(&local) else {
         mark.item.admission = Admission::Severed;
         return (mark.turn_id, mark.item);
     };

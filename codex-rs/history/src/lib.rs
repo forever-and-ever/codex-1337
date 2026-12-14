@@ -241,12 +241,8 @@ pub struct CodexHarnessMetadata {
     pub tool_failed: bool,
 }
 
-/// Links a durable queue disposition to its row and turn.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
-pub struct QueuedInputReceipt {
-    pub id: String,
-    pub turn_id: String,
-}
+mod queued_input_receipt;
+pub use queued_input_receipt::QueuedInputReceipt;
 
 /// Facts that connect an ordinary accepted input to its originating realtime frames.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]

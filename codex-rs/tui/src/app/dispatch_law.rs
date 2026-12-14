@@ -33,10 +33,10 @@ pub(super) enum Fence {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(super) enum Retirement<H> {
+pub(super) enum Retirement<H, I> {
     Unsent,
-    InFlight(H),
-    Sent,
+    InFlight(H, I),
+    Sent(I),
 }
 
 impl<H> Phase<H> {
@@ -99,14 +99,14 @@ impl<H> Phase<H> {
     #[cfg_attr(verus_keep_ghost, verus_spec(effect =>
         ensures
             (effect is Unsent) == (self is Queued),
-            (effect is Sent) == (self is Uncertain || self is Applying),
-            match self { Phase::Running(handle) => effect == Retirement::InFlight(handle), _ => true },
+            (effect == Retirement::Sent(identity)) == (self is Uncertain || self is Applying),
+            match self { Phase::Running(handle) => effect == Retirement::InFlight(handle,identity), _ => true },
     ))]
-    pub(super) fn retire(self) -> Retirement<H> {
+    pub(super) fn retire<I>(self, identity: I) -> Retirement<H, I> {
         match self {
             Self::Queued => Retirement::Unsent,
-            Self::Running(handle) => Retirement::InFlight(handle),
-            Self::Uncertain | Self::Applying { .. } => Retirement::Sent,
+            Self::Running(handle) => Retirement::InFlight(handle, identity),
+            Self::Uncertain | Self::Applying { .. } => Retirement::Sent(identity),
         }
     }
 }
