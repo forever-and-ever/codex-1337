@@ -40,7 +40,6 @@ use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::openai_models::ToolDescriptionPrefixes;
 use codex_protocol::parse_command::ParsedCommand;
 use codex_protocol::protocol::EventMsg;
-use codex_rollout::state_db;
 use codex_rollout_trace::ExecutionStatus;
 use codex_shell_command::parse_command::parse_shell_script;
 use codex_tool_call_id::ToolCallId;
@@ -54,7 +53,7 @@ use indexmap::IndexMap;
 use indexmap::map::Entry;
 use serde_json::Value;
 
-mod authority;
+mod dispatch;
 
 #[path = "registry_input_kind.rs"]
 mod input_kind;
@@ -554,10 +553,9 @@ impl ToolRegistry {
         exposure: ToolExposure,
         native_review: NativeReview,
     ) {
-        let tool_name = runtime.tool_name().with_default_namespace();
-        if !self.tool_policy.allows(&tool_name) {
+        let Some(tool_name) = self.tool_policy.registration_key(runtime.tool_name()) else {
             return;
-        }
+        };
         let mut tool = self.prepare_tool(runtime, exposure);
         tool.native_review = native_review;
         tool.is_trusted = true;
@@ -573,10 +571,9 @@ impl ToolRegistry {
     }
 
     pub(crate) fn prepend_trusted(&mut self, runtime: Arc<dyn CoreToolRuntime>) {
-        let tool_name = runtime.tool_name().with_default_namespace();
-        if !self.tool_policy.allows(&tool_name) {
+        let Some(tool_name) = self.tool_policy.registration_key(runtime.tool_name()) else {
             return;
-        }
+        };
         if self.tools.contains_key(&tool_name) {
             error_or_panic(format!("tool {tool_name} already registered"));
             return;
@@ -598,10 +595,9 @@ impl ToolRegistry {
         runtime: Arc<dyn CoreToolRuntime>,
         exposure: ToolExposure,
     ) -> bool {
-        let tool_name = runtime.tool_name().with_default_namespace();
-        if !self.tool_policy.allows(&tool_name) {
+        let Some(tool_name) = self.tool_policy.registration_key(runtime.tool_name()) else {
             return false;
-        }
+        };
         if super::fence::reject_external(self, &tool_name) {
             return false;
         }
@@ -809,50 +805,27 @@ impl ToolRegistry {
 
         let dispatch_trace = ToolDispatchTrace::start(&invocation);
         // TELOS(startup-tool-ceiling): issue for the actual registry entry, not a client-supplied alias.
-        let grant = self
-            .tools
-            .get_key_value(&tool_name)
-            .and_then(|(name, tool)| {
-                authority::issue(
-                    &self.tool_policy,
-                    &invocation.session.tool_policy,
-                    name,
-                    tool,
-                )
-            });
-        let grant = match grant {
-            Some(grant)
-                if crate::mcp_tool_exposure::gates::allows_invocation(
-                    &invocation,
-                    grant.registration(),
-                )
-                .await =>
-            {
-                grant
-            }
-            _ => {
-                let message = unsupported_tool_call_message(&invocation.payload, &tool_name);
-                let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
-                let mut tool_result_tags = Vec::with_capacity(2);
-                sandbox_tags.append_metric_tags(&mut tool_result_tags);
-                otel.tool_result_with_tags(
-                    &tool_name,
-                    &call_id_owned,
-                    log_payload.as_ref(),
-                    Duration::ZERO,
-                    /*success*/ false,
-                    &message,
-                    &tool_result_tags,
-                    /*extra_trace_fields*/ &[],
-                );
-                let err = FunctionCallError::RespondToModel(message);
-                dispatch_trace.record_failed(&err);
-                return Err(err);
-            }
+        let Some(selected) = dispatch::Dispatch::select(self, &mut invocation).await else {
+            let message = unsupported_tool_call_message(&invocation.payload, &tool_name);
+            let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
+            let mut tool_result_tags = Vec::with_capacity(2);
+            sandbox_tags.append_metric_tags(&mut tool_result_tags);
+            otel.tool_result_with_tags(
+                &tool_name,
+                &call_id_owned,
+                log_payload.as_ref(),
+                Duration::ZERO,
+                /*success*/ false,
+                &message,
+                &tool_result_tags,
+                /*extra_trace_fields*/ &[],
+            );
+            let err = FunctionCallError::RespondToModel(message);
+            dispatch_trace.record_failed(&err);
+            return Err(err);
         };
-        let registered_tool = grant.registration();
-        let tool = Arc::clone(&registered_tool.runtime);
-        let telemetry_tags = tool.telemetry_tags(&invocation);
+        let (tool, call) = selected.inspect();
+        let telemetry_tags = tool.telemetry_tags(call);
         let mut tool_result_tags = Vec::with_capacity(2 + telemetry_tags.len() + 1);
         let mut extra_trace_fields = Vec::new();
         sandbox_tags.append_metric_tags(&mut tool_result_tags);
@@ -863,10 +836,9 @@ impl ToolRegistry {
                 tool_result_tags.push((*key, value.as_str()));
             }
         }
-        if !tool.matches_kind(&invocation.payload) {
-            let message =
-                input_kind::mismatch_message(&tool.spec(), &tool_name, &invocation.payload)?;
-            let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
+        if !tool.matches_kind(&call.payload) {
+            let message = input_kind::mismatch_message(&tool.spec(), &tool_name, &call.payload)?;
+            let log_payload = tool_log_payload(&call.payload, &call.source);
             otel.tool_result_with_tags(
                 &tool_name,
                 &call_id_owned,
@@ -882,7 +854,7 @@ impl ToolRegistry {
             return Err(err);
         }
 
-        crate::tools::code_mode::transcript::capture_input(&invocation).await;
+        crate::tools::code_mode::transcript::capture_input(call).await;
 
         let fail_before_execution =
             async |dispatch_trace: ToolDispatchTrace,
@@ -914,22 +886,8 @@ impl ToolRegistry {
                 .await;
                 err
             };
-        let environments = match tool.live_environment_resolver() {
-            Some(resolve) => resolve(&invocation).await,
-            None => tool.environments_for_input(&invocation),
-        };
-        invocation.environments = match environments {
-            Ok(environments) => environments,
-            Err(err) => return Err(fail_before_execution(dispatch_trace, &invocation, err).await),
-        };
-        match apply_pre_tool_use(
-            tool.as_ref(),
-            &mut invocation,
-            crate::hook_runtime::PreToolUseContextPolicy::Publish,
-        )
-        .await
-        {
-            Ok(()) => {}
+        let ready = match selected.prepare().await {
+            Ok(ready) => ready,
             Err(PreToolUseError::Blocked(message)) => {
                 if tool.is_builtin_control_tool() {
                     let mut analytics = ControlToolCallGuard::new(&invocation);
@@ -949,31 +907,16 @@ impl ToolRegistry {
                 return Err(fail_before_execution(dispatch_trace, &invocation, err).await);
             }
             Err(PreToolUseError::Cancelled(err)) => return Err(err),
-        }
-
-        if let Some(assessment) = &invocation.step_context.serving_assessment {
-            let mut assessment = assessment.as_ref().clone();
-            match crate::guardian::tool_permission_context(&invocation) {
-                Ok(permissions) => assessment.authorization.permissions = permissions,
-                Err(_) => assessment.requires_review = true,
-            }
-            Arc::make_mut(&mut invocation.step_context).serving_assessment =
-                Some(Arc::new(assessment));
-        }
-
-        if registered_tool.native_review == NativeReview::Required
-            && let Err(err) = super::review_native_tool_call(&invocation).await
-        {
-            return Err(fail_before_execution(dispatch_trace, &invocation, err).await);
-        }
+        };
+        let invocation = ready.invocation();
 
         // Environment resolution, pre-tool hooks and Guardian may all have waited.
         let mut start_denial = invocation.session.tool_start_denial();
         let mut invocation_guard = None;
         if matches!(start_denial, Ok(None)) {
-            invocation_guard = reservation.activate(&invocation);
+            invocation_guard = reservation.activate(invocation);
             if tool.mcp_server_name().is_none() {
-                notify_tool_start(&invocation, /*mcp_tool*/ None)
+                notify_tool_start(invocation, /*mcp_tool*/ None)
                     .or_cancel_tool(&cancellation_token)
                     .await?;
             }
@@ -984,7 +927,7 @@ impl ToolRegistry {
             Ok(reason) => reason,
             Err(error) => {
                 let err = FunctionCallError::Fatal(error.to_string());
-                return Err(fail_before_execution(dispatch_trace, &invocation, err).await);
+                return Err(fail_before_execution(dispatch_trace, invocation, err).await);
             }
         };
         if let Some(reason) = reason {
@@ -997,9 +940,9 @@ impl ToolRegistry {
                 }),
                 post_tool_use_payload: None,
             };
-            dispatch_trace.record_result(&invocation, &result, ExecutionStatus::Aborted);
+            dispatch_trace.record_result(invocation, &result, ExecutionStatus::Aborted);
             notify_tool_finish_if_unclaimed(
-                &invocation,
+                invocation,
                 call_state.as_deref(),
                 ToolCallOutcome::Aborted,
             )
@@ -1009,9 +952,9 @@ impl ToolRegistry {
 
         let mut control_tool_analytics = tool
             .is_builtin_control_tool()
-            .then(|| ControlToolCallGuard::new(&invocation));
+            .then(|| ControlToolCallGuard::new(invocation));
 
-        if let Some(command) = shell_script_for_invocation(&invocation) {
+        if let Some(command) = shell_script_for_invocation(invocation) {
             let parsed = parse_shell_script(&command);
             let mut categories = parsed.iter().map(|command| match command {
                 ParsedCommand::Read { .. } => "read",
@@ -1037,7 +980,7 @@ impl ToolRegistry {
                 log_payload.as_ref(),
                 &tool_result_tags,
                 &extra_trace_fields,
-                || handle_any_tool(grant, invocation.clone(), call_state.as_deref()),
+                || ready.handle(call_state.as_deref()),
                 |result| {
                     (
                         result.result.log_output(),
@@ -1057,7 +1000,7 @@ impl ToolRegistry {
                 ControlToolCallStatus::Failed
             });
         }
-        emit_metric_for_tool_read(&invocation, success);
+        emit_metric_for_tool_read(invocation, success);
         // A PostToolUse block rejects the result, not the already-completed tool execution.
         let lifecycle_outcome = match &result {
             Ok(result) if result.result.was_aborted() => ToolCallOutcome::Aborted,
@@ -1077,14 +1020,14 @@ impl ToolRegistry {
                 lifecycle_outcome
             };
             drop(invocation_guard);
-            notify_tool_finish_if_unclaimed(&invocation, call_state.as_deref(), outcome).await;
+            notify_tool_finish_if_unclaimed(invocation, call_state.as_deref(), outcome).await;
         };
         let payload = if success && let Ok(output) = &mut result {
             output.post_tool_use_payload.take()
         } else {
             None
         };
-        let post = apply_post_tool_use(&invocation, payload);
+        let post = apply_post_tool_use(invocation, payload);
         let post_tool_use_outcome = if let Ok(output) = &mut result
             && output.result.committed_tool_name().is_some()
         {
@@ -1108,7 +1051,7 @@ impl ToolRegistry {
 
         match result {
             Ok(result) if result.result.was_aborted() => {
-                dispatch_trace.record_result(&invocation, &result, ExecutionStatus::Aborted);
+                dispatch_trace.record_result(invocation, &result, ExecutionStatus::Aborted);
                 Ok(result)
             }
             Ok(mut result) => {
@@ -1131,13 +1074,13 @@ impl ToolRegistry {
                         });
                     }
                 }
-                tool.on_tool_result_accepted(&invocation, result.result.as_ref());
+                tool.on_tool_result_accepted(invocation, result.result.as_ref());
                 let status = if success {
                     ExecutionStatus::Completed
                 } else {
                     ExecutionStatus::Failed
                 };
-                dispatch_trace.record_result(&invocation, &result, status);
+                dispatch_trace.record_result(invocation, &result, status);
                 Ok(result)
             }
             Err(err) => {
@@ -1161,44 +1104,6 @@ async fn notify_tool_finish_if_unclaimed(
     true
 }
 
-async fn handle_any_tool(
-    grant: authority::Grant<'_, RegisteredTool>,
-    invocation: ToolInvocation,
-    call_state: Option<&ToolCallState>,
-) -> Result<AnyToolResult, FunctionCallError> {
-    let registered_tool = grant
-        .redeem(&invocation.tool_name)
-        .ok_or_else(|| FunctionCallError::Fatal("tool identity changed during dispatch".into()))?;
-    let call_id = invocation.call_id.clone();
-    let payload = invocation.payload.clone();
-    if let Some(state) = call_state {
-        let _ = state.handler_started_at.set(Instant::now());
-    }
-    let tool = registered_tool.runtime.as_ref();
-    let output = tool.handle(invocation.clone()).await?;
-    let post_tool_use_payload =
-        CoreToolRuntime::post_tool_use_payload(tool, &invocation, output.as_ref());
-    let result = AnyToolResult {
-        call_id,
-        payload,
-        result: output,
-        post_tool_use_payload,
-    };
-    super::user_messaging::capture_delivery(registered_tool, &invocation, &result, call_state);
-    if result.result.contains_external_context()
-        && invocation.turn.config.memories.disable_on_external_context
-    {
-        state_db::mark_thread_memory_mode_polluted(
-            invocation.session.services.state_db.as_deref(),
-            invocation.session.thread_id,
-            "tool_output",
-        )
-        .or_cancel_tool(&invocation.cancellation_token)
-        .await?;
-    }
-    Ok(result)
-}
-
 pub(crate) enum PreToolUseError {
     Blocked(String),
     Failed(FunctionCallError),
@@ -1216,7 +1121,7 @@ pub(crate) async fn apply_pre_tool_use(
     let cwd = tool
         .pre_tool_use_cwd(invocation)
         .map_err(PreToolUseError::Failed)?;
-    let outcome = run_pre_tool_use_hooks(
+    let outcome = Box::pin(run_pre_tool_use_hooks(
         &invocation.session,
         &invocation.step_context,
         &invocation.call_id,
@@ -1225,7 +1130,7 @@ pub(crate) async fn apply_pre_tool_use(
         cwd,
         &invocation.environments.hook_ids(),
         context_policy,
-    )
+    ))
     .or_cancel_tool(&invocation.cancellation_token)
     .await
     .map_err(PreToolUseError::Cancelled)?;

@@ -449,7 +449,14 @@ fn registry_allows_identical_names_in_different_namespaces() {
             "second", "lookup",
         )))
     );
+    let namespaced = codex_tools::ToolName::namespaced("first", "lookup");
+    let dotted = codex_tools::ToolName::plain("first.lookup");
+    assert_eq!(namespaced.to_string(), dotted.to_string());
+    assert!(registry.register_external(handler(dotted.clone())));
     assert_eq!(registry.first_collision(), None);
+    for name in [namespaced, dotted] {
+        assert_eq!(registry.tool(&name).unwrap().tool_name(), name);
+    }
 }
 
 #[tokio::test]

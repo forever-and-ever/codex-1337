@@ -296,21 +296,10 @@ impl ToolSearchHandler {
         // Apply the exact step's nested-tool policy before limiting ranked results.
         for entry in self.search_entries(query).await? {
             for candidate_name in entry.tool_names() {
-                let candidate_name = candidate_name.with_default_namespace();
-                let name = codex_code_mode::normalize_code_mode_identifier(
-                    &codex_tools::code_mode_name_for_tool_name(&candidate_name),
-                );
-                let Some(tool_name) =
-                    router
-                        .code_mode_tool_names()
-                        .get(&name)
-                        .filter(|tool_name| {
-                            (*tool_name).clone().with_default_namespace() == candidate_name
-                        })
-                else {
+                let Some(name) = router.nested_member(&candidate_name) else {
                     continue;
                 };
-                let Some(tool) = router.registered_tool(tool_name) else {
+                let Some(tool) = router.registered_tool(&candidate_name) else {
                     continue;
                 };
                 let definitions = prepare_code_mode_tool_definitions(
@@ -318,9 +307,10 @@ impl ToolSearchHandler {
                     || Cow::Owned(Arc::unwrap_or_clone(tool.spec())),
                     schema_options,
                 );
-                let Some(definition) = definitions.iter().find(|definition| {
-                    definition.tool_name.clone().with_default_namespace() == candidate_name
-                }) else {
+                let Some(definition) = definitions
+                    .iter()
+                    .find(|definition| definition.tool_name.same_identity(&candidate_name))
+                else {
                     continue;
                 };
                 tools.push(CodeModeSearchResult {

@@ -88,6 +88,23 @@ impl ToolPolicy {
         false
     }
 
+    /// Admission and indexing must use the same structured key.
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("Index exactly the tools permitted under their own names")]
+            (out is Some) == permits(self, key(&tool)),
+            out is Some ==> key(&(out->Some_0)) == key(&tool)
+                && (out->Some_0).namespace is Some
+                && ((out->Some_0).namespace->Some_0)@ == namespace(&tool),
+    ))]
+    pub fn registration_key(&self, tool: ToolName) -> Option<ToolName> {
+        if self.allows(&tool) {
+            Some(tool.with_default_namespace())
+        } else {
+            None
+        }
+    }
+
     /// Combine restrictions without granting access denied by either policy.
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures

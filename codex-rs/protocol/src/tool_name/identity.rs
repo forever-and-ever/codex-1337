@@ -46,6 +46,34 @@ pub open spec fn namespace(x: &ToolName) -> Seq<char> {
 }
 
 impl ToolName {
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("A registry key has exactly the canonical namespace and original local name")]
+            out.name == self.name,
+            out.namespace is Some && (out.namespace->Some_0)@ == namespace(&self),
+            namespace(&out) == namespace(&self),
+    ))]
+    pub fn with_default_namespace(mut self) -> Self {
+        match &self.namespace {
+            Some(value) if !value.as_str().is_empty() => {}
+            _ => self.namespace = Some(DEFAULT_FUNCTION_NAMESPACE.to_string()),
+        }
+        self
+    }
+
+    /// Borrow the dispatch namespace without flattening a dotted local name.
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("Hooks and registry keys see the same namespace")]
+            out@ == namespace(self),
+    ))]
+    pub fn canonical_namespace(&self) -> &str {
+        match &self.namespace {
+            Some(value) if !value.as_str().is_empty() => value.as_str(),
+            _ => DEFAULT_FUNCTION_NAMESPACE,
+        }
+    }
+
     /// Compare wire identities, including omitted and empty default namespaces.
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
@@ -53,9 +81,7 @@ impl ToolName {
             out == (self.name@ == other.name@ && namespace(self) == namespace(other))
     ))]
     pub fn same_identity(&self, other: &Self) -> bool {
-        self.name == other.name
-            && (self.namespace == other.namespace
-                || (self.is_default_namespace() && other.is_default_namespace()))
+        self.name == other.name && self.canonical_namespace() == other.canonical_namespace()
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -64,9 +90,6 @@ impl ToolName {
             result == (namespace(self) == "functions"@)
     ))]
     pub fn is_default_namespace(&self) -> bool {
-        match &self.namespace {
-            None => true,
-            Some(value) => value.is_empty() || value.as_str() == DEFAULT_FUNCTION_NAMESPACE,
-        }
+        self.canonical_namespace() == DEFAULT_FUNCTION_NAMESPACE
     }
 }

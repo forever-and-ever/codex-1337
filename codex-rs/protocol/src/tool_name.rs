@@ -28,13 +28,6 @@ impl ToolName {
             namespace: Some(namespace.into()),
         }
     }
-
-    pub fn with_default_namespace(mut self) -> Self {
-        if self.namespace.as_deref().is_none_or(str::is_empty) {
-            self.namespace = Some(DEFAULT_FUNCTION_NAMESPACE.to_string());
-        }
-        self
-    }
 }
 
 impl fmt::Display for ToolName {

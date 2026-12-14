@@ -476,6 +476,8 @@ fn submit_nested_tool(
     );
     let payload = if is_exec_tool_name(&tool_name) {
         Err(format!("{PUBLIC_TOOL_NAME} cannot invoke itself"))
+    } else if step_context.tool_router.nested_member(&tool_name).is_none() {
+        Err(format!("tool `{tool_name}` is not available in this cell"))
     } else {
         build_nested_tool_payload(tool_kind, &tool_name, input)
     };

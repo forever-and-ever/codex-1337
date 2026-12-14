@@ -1,4 +1,3 @@
-use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
 use codex_protocol::HookSelector;
 use codex_protocol::ToolName;
 use codex_protocol::protocol::HookEventName;
@@ -33,10 +32,7 @@ impl ToolMatcher {
     }
 
     fn matches(&self, tool: &ToolName) -> bool {
-        let namespace = match tool.namespace.as_deref() {
-            Some(namespace) if !tool.is_default_namespace() => namespace,
-            _ => DEFAULT_FUNCTION_NAMESPACE,
-        };
+        let namespace = tool.canonical_namespace();
         self.namespace
             .as_ref()
             .is_none_or(|pattern| pattern.matches(Some(namespace)))

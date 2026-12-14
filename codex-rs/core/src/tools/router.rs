@@ -257,17 +257,16 @@ impl ToolRouter {
 
     // Answers if the tool plan lets the model invoke the tool directly, through code mode, or deferred tool search.
     pub(crate) fn exposes_tool(&self, name: &ToolName) -> bool {
-        let name = name.clone().with_default_namespace();
         if self
             .code_mode_tool_names
             .values()
-            .any(|nested| nested.clone().with_default_namespace() == name)
+            .any(|nested| nested.same_identity(name))
             || self.model_visible_specs.iter().any(|spec| match spec {
                 ToolSpec::Function(_) | ToolSpec::Freeform(_) => {
                     name.is_default_namespace() && spec.name() == name.name
                 }
                 ToolSpec::Namespace(namespace) => {
-                    name.namespace.as_deref() == Some(namespace.name.as_str())
+                    name.canonical_namespace() == namespace.name.as_str()
                         && namespace.tools.iter().any(|tool| match tool {
                             ResponsesApiNamespaceTool::Function(tool) => tool.name == name.name,
                             ResponsesApiNamespaceTool::Custom(tool) => tool.name == name.name,
@@ -283,7 +282,7 @@ impl ToolRouter {
             .any(|spec| matches!(spec, ToolSpec::ToolSearch { .. }))
             && self.registry.entries().any(|tool| {
                 tool.exposure.is_deferred()
-                    && tool.runtime.tool_name().with_default_namespace() == name
+                    && tool.runtime.tool_name().same_identity(name)
                     && (tool.runtime.immutable_spec().is_some()
                         || tool.runtime.search_info().is_some())
             })

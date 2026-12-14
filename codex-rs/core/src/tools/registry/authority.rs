@@ -29,16 +29,18 @@ impl<'a,T> Grant<'a,T> {
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
             #![verifier::proof_note("Both policies must admit this key")]
-            (out is Some) == (permits(router,key(name)) && permits(startup,key(name))),
-            out is Some ==> out->Some_0.binding() == (name, registration),
+            (out is Some) == (key(requested) == key(entry.0) &&
+                permits(router,key(requested)) && permits(startup,key(requested))),
+            out is Some ==> out->Some_0.binding() == entry,
     ))]
 pub(super) fn issue<'a, T>(
     router: &ToolPolicy,
     startup: &ToolPolicy,
-    name: &'a ToolName,
-    registration: &'a T,
+    requested: &ToolName,
+    entry: (&'a ToolName, &'a T),
 ) -> Option<Grant<'a, T>> {
-    if router.allows(name) && startup.allows(name) {
+    let (name, registration) = entry;
+    if name.same_identity(requested) && router.allows(name) && startup.allows(name) {
         Some(Grant {
             key: name,
             registration,
@@ -60,12 +62,12 @@ impl<'a, T> Grant<'a, T> {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
-            #![verifier::proof_note("The invoked key selects the original registration or nothing")]
-            out == if key(self.binding().0) == key(invoked) {Some(self.binding().1)} else {None},
+            #![verifier::proof_note("Redeem only for the original key, keeping both the handler and the prepared input")]
+            out == if key(self.binding().0) == key(invoked) {Some((self.binding().1, input))} else {None},
     ))]
-    pub(super) fn redeem(self, invoked: &ToolName) -> Option<&'a T> {
+    pub(super) fn redeem<'b, I>(self, invoked: &ToolName, input: &'b I) -> Option<(&'a T, &'b I)> {
         if self.key.same_identity(invoked) {
-            Some(self.registration)
+            Some((self.registration, input))
         } else {
             None
         }

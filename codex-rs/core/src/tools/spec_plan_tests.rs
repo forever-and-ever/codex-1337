@@ -3871,13 +3871,13 @@ async fn search_mcp_code_mode_defers_only_in_strict_mode() -> anyhow::Result<()>
             Some(strict),
             "ordinary Search deferral with strict={strict}"
         );
-        assert!(
-            router
-                .code_mode_tool_names()
-                .values()
-                .any(|name| name == &tool),
-            "{tool} must be callable through Code Mode with strict={strict}"
-        );
+        let member = router
+            .nested_member(&tool)
+            .expect("Search must be callable");
+        // A stale call with this member as its *local* name must not get the
+        // namespaced registration, even though the JS spelling is identical.
+        assert!(!tool.is_default_namespace());
+        assert!(router.nested_member(&ToolName::plain(member)).is_none());
         assert_search_mcp_plan_has_no_native_search(&step);
     }
     Ok(())

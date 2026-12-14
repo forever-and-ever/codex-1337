@@ -1,5 +1,7 @@
 //! Callback tracing identity and originating-step lifetime coverage.
 
+use crate::session::tests::update_turn_settings_for_test;
+use codex_protocol::openai_models::ToolMode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -142,7 +144,11 @@ impl CoreToolRuntime for TestHandler {}
 
 #[tokio::test(flavor = "current_thread")]
 async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyhow::Result<()> {
-    let (session, turn) = make_session_and_context().await;
+    let (session, mut turn) = make_session_and_context().await;
+    turn.code_mode_available = true;
+    update_turn_settings_for_test(&mut turn, |settings| {
+        Arc::make_mut(&mut settings.model_info).tool_mode = Some(ToolMode::CodeModeOnly);
+    });
     let session = Arc::new(session);
     let thread_id = session.thread_id.to_string();
     let turn = Arc::new(turn);

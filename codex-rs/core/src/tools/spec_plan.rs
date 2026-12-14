@@ -260,11 +260,7 @@ pub(crate) async fn build_tool_router(
     )?;
     // The skill calls both tools by their Code Mode names. Check what those
     // names resolve to after exclusions and collisions.
-    let exposes = |tool: ConfigTool| {
-        let name = tool.tool_name();
-        let key = codex_tools::code_mode_name_for_tool_name(&name);
-        router.code_mode_tool_names().get(&key) == Some(&name)
-    };
+    let exposes = |tool: ConfigTool| router.nested_member(&tool.tool_name()).is_some();
     if turn_context.config.features.enabled(Feature::ConfigTools)
         && exposes(ConfigTool::List)
         && exposes(ConfigTool::Update)
@@ -664,7 +660,7 @@ pub(crate) fn finalize_tool_router(
 
     if turn_context.config.tool_registry.error_on_tool_collisions {
         if let Some(tool_name) = registry.first_collision() {
-            let namespace = tool_name.namespace.as_deref().unwrap_or("functions");
+            let namespace = tool_name.canonical_namespace();
             let name = format!("{namespace}.{}", tool_name.name);
             return Err(CodexErrorDetails::ToolCollision(name).into());
         }
