@@ -16,7 +16,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMIT = "5bd79e19f316a828cdb30229dfbeb50a2471791b"
+COMMIT = "de8ca4c3668950dff442bdaf203f70030135b74a"
 TRANSLATE = {"arithmetic": ("attribution::scale",)}
 REQUIRED = {
     "arithmetic": {
@@ -37,8 +37,10 @@ REQUIRED = {
         "partition::split",
     },
     "kernels": {
+        "app_binding::for_tool",
         "appauth::approval",
         "appauth::enabled",
+        "appauth::setting",
         "authority::Grant::redeem",
         "authority::Grant::registration",
         "authority::issue",

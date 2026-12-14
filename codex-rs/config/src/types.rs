@@ -532,12 +532,12 @@ pub struct AppToolsConfig {
     pub tools: HashMap<String, AppToolConfig>,
 }
 
+mod app_tool_binding;
+
 impl AppToolsConfig {
     /// Match a tool by its raw name first and use its title as a fallback.
     pub fn for_tool(&self, name: &str, title: Option<&str>) -> Option<&AppToolConfig> {
-        self.tools
-            .get(name)
-            .or_else(|| title.and_then(|title| self.tools.get(title)))
+        app_tool_binding::for_tool(&self.tools, name, title)
     }
 }
 

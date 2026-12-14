@@ -8,9 +8,9 @@ use std::time::Instant;
 pub use codex_connectors::AppBranding;
 pub use codex_connectors::AppInfo;
 pub use codex_connectors::AppMetadata;
+use codex_connectors::AppToolPolicyEvaluator;
 use codex_connectors::ConnectorDirectoryCacheContext;
 use codex_connectors::ConnectorDirectoryCacheKey;
-use codex_connectors::apps_config_from_layer_stack;
 use codex_connectors::connector_runtime_context_key;
 use codex_exec_server::EnvironmentManager;
 use codex_tools::DiscoverableConnectorInfo;
@@ -494,22 +494,7 @@ pub(crate) fn mcp_approvals_reviewer_from_layers(
     }
 
     let app_reviewer = if server_name == CODEX_APPS_MCP_SERVER_NAME {
-        apps_config_from_layer_stack(config_layer_stack).and_then(|apps_config| {
-            let app = connector_id.and_then(|connector_id| apps_config.apps.get(connector_id));
-            tool.and_then(|(name, title)| app?.tools.as_ref()?.for_tool(name, title))
-                .and_then(|tool| tool.approvals_reviewer)
-                .or_else(|| {
-                    link_id
-                        .and_then(|link_id| app?.links.as_ref()?.links.get(link_id))
-                        .and_then(|link| link.approvals_reviewer)
-                })
-                .or_else(|| app.and_then(|app| app.approvals_reviewer))
-                .or_else(|| {
-                    apps_config
-                        .default
-                        .and_then(|defaults| defaults.approvals_reviewer)
-                })
-        })
+        AppToolPolicyEvaluator::new(config_layer_stack).reviewer(connector_id, link_id, tool)
     } else {
         None
     };

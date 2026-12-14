@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
+use vstd::hash_map::key_view;
+#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd::std_specs::borrow::BorrowSpec;
-#[cfg(verus_keep_ghost)]
-use vstd::std_specs::cmp::PartialEqSpec;
 
 /// Links a durable queue disposition to its row and turn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -40,23 +38,27 @@ pub struct QueueReceipts(HashMap<String, (String, QueueDisposition)>);
 
 #[cfg(verus_keep_ghost)]
 verus! {
+broadcast use vstd::hash_map::group_key_view;
+
 impl QueueReceipts {
-    pub closed spec fn entries(self) -> Map<String, (String, QueueDisposition)> { self.0@ }
+    pub closed spec fn entries(self) -> Map<Seq<char>, (String, QueueDisposition)> { key_view(&self.0) }
     pub closed spec fn valid(&self) -> bool { vstd::std_specs::hash::hash_map_inv(&self.0) }
 
     pub open spec fn agrees(self, receipt: QueuedInputReceipt, d: QueueDisposition) -> bool {
-        forall|k: String| #[trigger] self.entries().contains_key(k) && k@ == receipt.id@ ==>
-            self.entries()[k].0@ == receipt.turn_id@ && self.entries()[k].1 == d
+        match self.entries().get(receipt.id@) {
+            None => true,
+            Some((turn, disposition)) => turn@ == receipt.turn_id@ && disposition == d,
+        }
     }
 
     pub open spec fn contains(self, id: Seq<char>) -> bool {
-        exists|k: String| #[trigger] self.entries().contains_key(k) && k@ == id
+        self.entries().contains_key(id)
     }
 }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures out.valid(), out.entries() == Map::<String, (String, QueueDisposition)>::empty(),
+    ensures out.valid(), out.entries() == Map::<Seq<char>, (String, QueueDisposition)>::empty(),
 ))]
 pub fn empty_queue_receipts() -> QueueReceipts {
     QueueReceipts(HashMap::new())
@@ -76,28 +78,20 @@ impl QueueReceipts {
         ensures
             #![verifier::proof_note("Read exactly the recorded turn and disposition for this row")]
             out is Some == self.contains(id@),
-            forall|k: String| #[trigger] self.entries().contains_key(k) && k@ == id@ ==>
-                out is Some && self.entries()[k] == *(out->Some_0),
+            out is Some ==> self.entries()[id@] == *(out->Some_0),
     ))]
     pub fn get(&self, id: &str) -> Option<&(String, QueueDisposition)> {
-        let found = self.0.get(id);
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            if found is None && self.contains(id@) {
-                let key = choose|k: String| #[trigger] self.0@.contains_key(k) && k@ == id@;
-                assert(id.eq_spec(<String as BorrowSpec<str>>::borrow_spec(&key)));
-            }
-        }
-        found
+        self.0.get(id)
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
         requires self.valid(),
         ensures
             #![verifier::proof_note("A veto cannot witness a resumable prompt")]
-            ok == (exists|key: String| #[trigger] self.entries().contains_key(key)
-                && key@ == id@ && self.entries()[key].0@ == turn@
-                && self.entries()[key].1 is Input),
+            ok == match self.entries().get(id@) {
+                Some((recorded, QueueDisposition::Input)) => recorded@ == turn@,
+                _ => false,
+            },
     ))]
     pub fn admitted(&self, id: &str, turn: &str) -> bool {
         matches!(self.get(id), Some((recorded, QueueDisposition::Input)) if recorded.as_str() == turn)
@@ -114,7 +108,7 @@ impl QueueReceipts {
             final(self).entries() == if old(self).contains(receipt.id@) {
                 old(self).entries()
             } else {
-                old(self).entries().insert(receipt.id, (receipt.turn_id, disposition))
+                old(self).entries().insert(receipt.id@, (receipt.turn_id, disposition))
             },
             ok ==> final(self).contains(receipt.id@) && final(self).agrees(receipt, disposition),
     ))]
@@ -129,12 +123,6 @@ impl QueueReceipts {
                 );
         }
         self.0.insert(receipt.id, (receipt.turn_id, disposition));
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(!old(self).contains(receipt.id@));
-            assert(self.entries() == old(self).entries().insert(receipt.id, (receipt.turn_id, disposition)));
-            assert(self.entries().contains_key(receipt.id));
-        }
         true
     }
 }

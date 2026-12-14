@@ -203,16 +203,7 @@ fn apps_config_overlays(config: &TomlValue) -> Vec<(String, TomlValue)> {
 }
 
 pub fn app_is_enabled(apps_config: &AppsConfigToml, connector_id: Option<&str>) -> bool {
-    let default_enabled = apps_config
-        .default
-        .as_ref()
-        .map(|defaults| defaults.enabled)
-        .unwrap_or(true);
-
-    connector_id
-        .and_then(|connector_id| apps_config.apps.get(connector_id))
-        .map(|app| app.enabled)
-        .unwrap_or(default_enabled)
+    binding::Binding::resolve(Some(apps_config), connector_id, None, None).enabled()
 }
 
 fn effective_apps_config(
@@ -261,6 +252,7 @@ fn managed_app_tool_approval(
         .approval_mode
 }
 
+mod binding;
 mod decision;
 
 fn app_tool_policy_from_apps_config(
@@ -268,49 +260,40 @@ fn app_tool_policy_from_apps_config(
     input: AppToolPolicyInput<'_>,
     managed_approval: Option<AppToolApproval>,
 ) -> AppToolPolicy {
-    let app = input
-        .connector_id
-        .and_then(|connector_id| apps_config?.apps.get(connector_id));
-    let tools = app.and_then(|app| app.tools.as_ref());
-    let tool_config = tools.and_then(|tools| tools.for_tool(input.tool_name, input.tool_title));
-    let app_defaults = apps_config.and_then(|config| config.default.as_ref());
+    let binding = binding::Binding::resolve(
+        apps_config,
+        input.connector_id,
+        input.link_id,
+        Some((input.tool_name, input.tool_title)),
+    );
     let approval = decision::approval(
         managed_approval,
-        tool_config.and_then(|tool| tool.approval_mode),
-        input
-            .link_id
-            .and_then(|id| app?.links.as_ref()?.links.get(id))
+        binding.tool.and_then(|tool| tool.approval_mode),
+        binding
+            .link
             .and_then(|link| link.default_tools_approval_mode),
-        app.and_then(|app| app.default_tools_approval_mode),
+        binding.app.and_then(|app| app.default_tools_approval_mode),
         input.connector_id.is_some(),
-        app_defaults.and_then(|defaults| defaults.default_tools_approval_mode),
+        binding.defaults.and_then(|d| d.default_tools_approval_mode),
         AppToolApproval::Auto,
     );
-    let destructive_enabled = app
-        .and_then(|app| app.destructive_enabled)
-        .unwrap_or_else(|| {
-            app_defaults
-                .map(|defaults| defaults.destructive_enabled)
-                .unwrap_or(true)
-        });
-    let open_world_enabled = app
-        .and_then(|app| app.open_world_enabled)
-        .unwrap_or_else(|| {
-            app_defaults
-                .map(|defaults| defaults.open_world_enabled)
-                .unwrap_or(true)
-        });
     let enabled = decision::enabled(
-        apps_config.is_none_or(|config| app_is_enabled(config, input.connector_id)),
-        tool_config.and_then(|tool| tool.enabled),
-        app.and_then(|app| app.default_tools_enabled),
+        binding.enabled(),
+        binding.tool.and_then(|tool| tool.enabled),
+        binding.app.and_then(|app| app.default_tools_enabled),
         decision::Risk {
             hint: input.destructive_hint,
-            enabled: destructive_enabled,
+            enabled: decision::setting(
+                binding.app.and_then(|app| app.destructive_enabled),
+                binding.defaults.map(|d| d.destructive_enabled),
+            ),
         },
         decision::Risk {
             hint: input.open_world_hint,
-            enabled: open_world_enabled,
+            enabled: decision::setting(
+                binding.app.and_then(|app| app.open_world_enabled),
+                binding.defaults.map(|d| d.open_world_enabled),
+            ),
         },
     );
     AppToolPolicy { enabled, approval }

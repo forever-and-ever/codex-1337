@@ -3,6 +3,19 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// App and risk settings inherit independently; an absent global permits.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures
+        #![verifier::proof_note("An explicit setting wins even when it is false")]
+        out == match local { Some(value) => value, None => global != Some(false) },
+))]
+pub(super) fn setting(local: Option<bool>, global: Option<bool>) -> bool {
+    match local {
+        Some(value) => value,
+        None => global.unwrap_or(true),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct Risk {
     pub(super) hint: Option<bool>,

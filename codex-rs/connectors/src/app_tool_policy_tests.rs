@@ -751,7 +751,7 @@ fn evaluator_prefers_app_default_tools_approval_mode_over_apps_default() {
 
 #[test]
 fn evaluator_matches_tool_title_for_user_config() {
-    let apps_config = AppsConfigToml {
+    let mut apps_config = AppsConfigToml {
         default: None,
         apps: HashMap::from([(
             "calendar".to_string(),
@@ -789,6 +789,31 @@ fn evaluator_matches_tool_title_for_user_config() {
         AppToolPolicy {
             enabled: true,
             approval: AppToolApproval::Approve,
+        }
+    );
+    // The same displayed title cannot override a raw-name veto.
+    apps_config
+        .apps
+        .get_mut("calendar")
+        .unwrap()
+        .tools
+        .as_mut()
+        .unwrap()
+        .tools
+        .insert(
+            "calendar_events/create".into(),
+            AppToolConfig {
+                enabled: Some(false),
+                ..AppToolConfig::default()
+            },
+        );
+    let policy = AppToolPolicyEvaluator::from_parts(Some(apps_config), None)
+        .policy(input("calendar_events/create", Some("events/create")));
+    assert_eq!(
+        policy,
+        AppToolPolicy {
+            enabled: false,
+            approval: AppToolApproval::Auto
         }
     );
 }

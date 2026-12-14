@@ -63,3 +63,6 @@ mod inbox;
 
 #[path = "../codex-rs/core/src/session/agent_mail/recovery.rs"]
 mod mail_order;
+
+#[path = "../codex-rs/config/src/types/app_tool_binding.rs"]
+mod app_binding;

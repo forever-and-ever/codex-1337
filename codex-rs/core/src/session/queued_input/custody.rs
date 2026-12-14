@@ -99,7 +99,7 @@ impl<T> Custody<T> {
                     &&& final(index).entries() == if old(index).contains(r.id@) {
                         old(index).entries()
                     } else {
-                        old(index).entries().insert(r.id, (r.turn_id, d))
+                        old(index).entries().insert(r.id@, (r.turn_id, d))
                     }
                     &&& if old(index).agrees(r,d) {
                         &&& out == Ok(Some(t))
