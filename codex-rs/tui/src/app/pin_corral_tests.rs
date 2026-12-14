@@ -1,3 +1,7 @@
+use crate::terminal_aspect::AspectCache;
+
+use crate::terminal_aspect::Aspect;
+
 use std::io;
 
 use ratatui::style::Color;
@@ -19,9 +23,18 @@ use ratatui::layout::Rect;
 #[test]
 fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()> {
     let mut corral = PinCorral::default();
+    let paint = |corral: &mut PinCorral, viewport, transcript, buf: &mut Buffer| {
+        corral.aspect = AspectCache::new(viewport, Aspect::default());
+        let width = corral.transcript_width(viewport);
+        corral.paint(transcript, width, buf)
+    };
     let deck = Rect::new(5, 3, 111, 12);
     let mut deck_frame = Buffer::empty(deck);
-    assert_eq!(corral.paint(deck, &mut deck_frame), (deck, None));
+    assert_eq!(corral.transcript_width(Rect { width: 120, ..deck }), 120);
+    assert_eq!(
+        paint(&mut corral, deck, deck, &mut deck_frame),
+        (deck, None)
+    );
     assert_eq!(deck_frame, Buffer::empty(deck));
 
     let emoji = "👩‍💻";
@@ -35,7 +48,7 @@ fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()
             text: format!("{}{emoji}Z", "a".repeat(29)),
         },
     ]);
-    let (transcript, overflow) = corral.paint(deck, &mut deck_frame);
+    let (transcript, overflow) = paint(&mut corral, deck, deck, &mut deck_frame);
     assert_eq!(transcript, Rect::new(5, 6, 111, 9));
     assert_eq!(overflow, Some(Rect::new(40, 3, 7, 1)));
     assert_eq!(deck_frame[(35, 4)].symbol(), emoji);
@@ -44,7 +57,7 @@ fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()
     let rail = Rect { width: 112, ..deck };
     let mut rail_frame = Buffer::empty(rail);
     assert_eq!(
-        corral.paint(rail, &mut rail_frame),
+        paint(&mut corral, rail, rail, &mut rail_frame),
         (Rect { width: 80, ..rail }, None)
     );
     assert_eq!(rail_frame[(85, 3)].symbol(), "┌");
@@ -52,10 +65,17 @@ fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()
     assert_eq!(rail_frame[(86, 12)].symbol(), emoji);
     assert_eq!(rail_frame[(88, 12)].symbol(), "Z");
 
+    // The same transcript rectangle can sit above a tall composer in portrait.
+    let portrait = Rect { height: 80, ..rail };
+    let mut portrait_frame = Buffer::empty(portrait);
+    let (transcript, _) = paint(&mut corral, portrait, rail, &mut portrait_frame);
+    assert_eq!(transcript, Rect::new(5, 6, 112, 9));
+    assert_eq!(portrait_frame[(5, 3)].symbol(), "┌");
+
     let shallow = Rect { height: 7, ..rail };
     let mut shallow_frame = Buffer::empty(shallow);
     assert_eq!(
-        corral.paint(rail, &mut shallow_frame),
+        paint(&mut corral, rail, rail, &mut shallow_frame),
         (
             Rect {
                 width: 80,
@@ -94,7 +114,7 @@ fn pin_corral_keeps_complete_cards_across_the_rail_breakpoint() -> io::Result<()
     }]);
     let tiny = Rect::new(3, 2, 8, 18);
     let mut buf = Buffer::empty(tiny);
-    corral.paint(tiny, &mut buf);
+    paint(&mut corral, tiny, tiny, &mut buf);
     let link = |x, y| super::super::link_hover::painted_web_link(&buf, (x, y).into());
     assert_eq!(link(4, 3), None);
     assert!(

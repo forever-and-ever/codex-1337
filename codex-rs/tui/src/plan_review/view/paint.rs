@@ -1,4 +1,7 @@
 //! Review layout maps displayed graphemes back to the immutable Markdown source.
+use crate::terminal_aspect::Aspect;
+use crate::terminal_aspect::AspectCache;
+
 mod marks;
 mod projection;
 mod text;
@@ -7,7 +10,6 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crossterm::terminal::window_size;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 use ratatui::layout::Rect;
@@ -31,8 +33,7 @@ pub(super) struct Document {
     pub(super) presentation: Presentation,
     source: Arc<Layout>,
     scroll: Option<Scroll>,
-    area: Rect,
-    aspect: Aspect,
+    aspect: AspectCache,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -144,8 +145,7 @@ impl Document {
             presentation: Presentation::Rendered,
             source: Arc::default(),
             scroll: None,
-            area: Rect::ZERO,
-            aspect: Aspect::default(),
+            aspect: AspectCache::default(),
         }
     }
 
@@ -183,11 +183,7 @@ impl Document {
         if area.is_empty() {
             return Geometry::default();
         }
-        if self.area != area {
-            self.area = area;
-            self.aspect = Aspect::detect();
-        }
-        let panes = Panes::split(area, self.aspect);
+        let panes = Panes::split(area, self.aspect.get(area));
         let width = panes.source.width - gutter_width(panes.source.width);
         let source_top = if self.source.width == width {
             state.source_top
@@ -362,41 +358,6 @@ struct Scroll {
 
 fn scroll_top(requested: usize, rows: usize, height: u16) -> usize {
     requested.min(rows.saturating_sub(usize::from(height.max(1))))
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Aspect {
-    width: u64,
-    height: u64,
-}
-
-impl Default for Aspect {
-    fn default() -> Self {
-        Self {
-            width: 1,
-            height: 2,
-        }
-    }
-}
-
-impl Aspect {
-    fn detect() -> Self {
-        let Ok(size) = window_size() else {
-            return Self::default();
-        };
-        let width = u64::from(size.width) * u64::from(size.rows);
-        let height = u64::from(size.height) * u64::from(size.columns);
-        if width == 0 || height == 0 {
-            Self::default()
-        } else {
-            Self { width, height }
-        }
-    }
-
-    fn favors_rail(self, area: Rect) -> bool {
-        area.width >= 3
-            && u64::from(area.width) * self.width * 4 >= u64::from(area.height) * self.height * 5
-    }
 }
 
 struct Panes {

@@ -570,7 +570,7 @@ impl App {
         self.conversation_frame.sidebar = None;
         self.conversation_frame.chat_strip = None;
         let area = self.conversation_area(viewport);
-        let transcript_width = self.prepare_pin_corral(area.width).max(1);
+        let transcript_width = self.prepare_pin_corral(area).max(1);
         if let Some((previous, reflowed)) =
             self.chat_widget.resize_owned_conversation(transcript_width)
         {
@@ -768,7 +768,7 @@ impl App {
             .as_ref()
             .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
         let corral = &mut self.conversation_frame.pins;
-        let (view_area, _) = corral.paint(transcript_area, frame.buffer);
+        let (view_area, _) = corral.paint(transcript_area, transcript_width, frame.buffer);
         let mut completion_tip_area =
             view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
         if let Some(gap) = composer_gap.as_mut() {
@@ -815,7 +815,7 @@ impl App {
             question_area = question
                 .as_ref()
                 .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
-            let (view_area, _) = corral.paint(transcript_area, frame.buffer);
+            let (view_area, _) = corral.paint(transcript_area, transcript_width, frame.buffer);
             completion_tip_area =
                 view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
             needs_redraw = false;
