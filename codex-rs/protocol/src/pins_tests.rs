@@ -33,7 +33,7 @@ fn pin_limits_are_terminal_safe_and_fail_atomically() -> Result<(), String> {
     assert!(board.set("status", &"👩‍💻".repeat(24))?);
     assert!(board.set("status", &"ｶﾞ".repeat(24))?);
     assert!(board.set("status", &format!("{exact}b"))?);
-    assert!(board.set("status", &format!("progress{}", "\n".repeat(19)))?);
+    assert!(board.set("status", &format!("progress{}", "\n".repeat(MAX_LINES - 1)))?);
     let url = format!("https://example.org/{}", "a".repeat(200));
     let label = "界".repeat(24);
     let linked = format!("[**{label}**]({url})");
@@ -61,7 +61,7 @@ fn pin_limits_are_terminal_safe_and_fail_atomically() -> Result<(), String> {
         ("status", "👩‍💻".repeat(25)),
         ("status", "ｶﾞ".repeat(25)),
         ("status", format!("{exact}bc")),
-        ("status", format!("progress{}", "\n".repeat(20))),
+        ("status", format!("progress{}", "\n".repeat(MAX_LINES))),
     ] {
         assert!(board.set(key, &text).is_err(), "{key:?} {text:?}");
         assert_eq!(board, before);

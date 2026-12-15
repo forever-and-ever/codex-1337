@@ -310,7 +310,7 @@ Recall does not change launch defaults or switch providers.
 
 Ask the model to pin text in the current chat. Up to four notes stay visible
 above the transcript or beside it in a wide terminal. Select **+N pins** or
-type `/pins` to read the whole board. Each note can use 20 lines of 48 terminal
+type `/pins` to read the whole board. Each note can use 40 lines of 48 terminal
 columns, measured after rendering. Use `**bold**`, `*italic*`, inline code, or
 `[label](https://example.org)`; click a web link in either view to open it.
 Only HTTP(S) destinations are active. The 4 KiB source limit includes URLs and markup.

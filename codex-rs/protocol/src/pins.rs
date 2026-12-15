@@ -19,7 +19,7 @@ pub mod inline;
 pub const MAX_PINS: usize = 4;
 pub const MAX_KEY_BYTES: usize = 32;
 pub const MAX_TEXT_BYTES: usize = 4096;
-pub const MAX_LINES: usize = 20;
+pub const MAX_LINES: usize = 40;
 pub const MAX_COLUMNS: usize = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
