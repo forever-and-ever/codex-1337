@@ -1,7 +1,7 @@
 //! A tool's title is a fallback for user settings, never a second vote.
 use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
-use vstd::hash_map::key_view;
+use crate::key_view::key_view;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -19,7 +19,7 @@ pub(super) fn for_tool<'a, T>(
     title: Option<&str>,
 ) -> Option<&'a T> {
     #[cfg(verus_keep_ghost)]
-    proof! { broadcast use vstd::hash_map::group_key_view; }
+    proof! { broadcast use crate::key_view::group_key_view; }
     if let Some(value) = tools.get(name) {
         return Some(value);
     }

@@ -3,7 +3,7 @@
 use codex_protocol::request_permissions::PermissionGrantScope;
 use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
-use vstd::hash_map::key_view;
+use crate::key_view::key_view;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -16,7 +16,7 @@ pub(crate) struct Grants<P> {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-broadcast use vstd::hash_map::group_key_view;
+broadcast use crate::key_view::group_key_view;
 
 impl<P> Grants<P> {
     pub(crate) closed spec fn entries(&self) -> Map<Seq<char>, P> { key_view(&self.profiles) }

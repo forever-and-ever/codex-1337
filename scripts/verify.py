@@ -7,6 +7,7 @@
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -16,8 +17,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMIT = "de8ca4c3668950dff442bdaf203f70030135b74a"
-TRANSLATE = {"arithmetic": ("attribution::scale",)}
+COMMIT = "c2ee7483d80a0141c54b29955b53c1b4f8774bf6"
+COMPANION = "e2c800057a8b9d15d32ee56e861b378819096f0c"
 REQUIRED = {
     "arithmetic": {
         "allocation::append_group",
@@ -138,8 +139,7 @@ def dependencies(depfile: Path) -> set[Path]:
     return {(ROOT / name).resolve() for name in shlex.split(rule.split(": ", 1)[1])}
 
 
-# This is a source convention, not a substitute for translation checking.
-# Keep conditional execution out of kernels, even on types the MIR pass cannot lower.
+# Permit proof wiring, not conditional execution. This is not an erasure proof.
 GHOST = re.compile(
     r"#\s*\[\s*cfg\s*\(\s*verus_keep_ghost\s*\)\s*\]\s*(?=use\b|(?:verus|proof|proof_decl)!)"
     r"|#\s*\[\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*\]\s*(?=use\b)"
@@ -159,15 +159,53 @@ def check_sources(sources: set[Path]) -> None:
             )
 
 
+def stage_kernels(work: Path) -> Path:
+    """Read the immutable proof module, never the companion's working files."""
+    repo = os.getenv(
+        "VERUS_COMPANION_ROOT", Path.home() / "programming/projects/verus-1337"
+    )
+    keys = work / "key_view.rs"
+    keys.write_bytes(
+        subprocess.check_output(
+            [
+                "git",
+                "--no-replace-objects",
+                "-C",
+                repo,
+                "cat-file",
+                "blob",
+                f"{COMPANION}:support/key_view.rs",
+            ]
+        )
+    )
+    (work / "kernels.rs").symlink_to(ROOT / "proofs/kernels.rs")
+    (work.parent / "codex-rs").symlink_to(ROOT / "codex-rs", target_is_directory=True)
+    return keys
+
+
 def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
+    if not (ROOT / "semantics.md").read_text(encoding="utf-8").strip():
+        sys.exit("Expected a nonempty semantics.md at the project root")
+    if any(os.getenv(k) for k in ("VERUS_Z3_PATH", "VERUS_EXTRA_ARGS", "VERUS_ROOT")):
+        sys.exit("Use the pinned Verus release without overrides.")
     if binary_deps and only:
         sys.exit("A release requires every proof driver.")
     with tempfile.TemporaryDirectory() as work:
+        proofs = Path(work) / "proofs"
+        proofs.mkdir()
         modules: set[Path] = set()
         for driver in [only] if only else REQUIRED:
             depfile = Path(work) / f"{driver}.d"
-            prove(driver, depfile)
-            sources = dependencies(depfile) - {ROOT / f"proofs/{driver}.rs"}
+            source = ROOT / f"proofs/{driver}.rs"
+            inputs = {source}
+            if driver == "kernels":
+                inputs.add(stage_kernels(proofs))
+                source = proofs / source.name
+            prove(source, depfile)
+            sources = dependencies(depfile)
+            if not inputs <= sources:
+                sys.exit(f"Missing proof inputs: {inputs - sources}")
+            sources -= inputs
             if not sources:
                 sys.exit(f"No production inputs in {driver}")
             check_sources(sources)
@@ -201,29 +239,18 @@ def check_build(modules: set[Path], directory: Path) -> None:
         print(f"{binary}: {len(required)} proof inputs match Cargo.")
 
 
-def prove(driver: str, depfile: Path) -> None:
-    translations = TRANSLATE.get(driver, ())
-    flags = []
-    if translations:
-        # Match the optimizer level of workspace crates in the installed build.
-        profile = tomllib.loads((ROOT / "codex-rs/Cargo.toml").read_text())["profile"]
-        flags.extend(
-            ["--check-plain", "-C", f"opt-level={profile['local']['opt-level']}"]
-        )
-        for target in translations:
-            flags.extend(["--check-translation", target])
+def prove(source: Path, depfile: Path) -> None:
+    driver = source.stem
     try:
         run = subprocess.run(
             [
-                "verus-1337",
+                "verus",
                 "--no-cheating",
                 "--output-json",
                 "--edition=2024",
                 "--crate-type=lib",
-                # dep-info alone exits before rustc builds the MIR.
                 f"--emit=dep-info={depfile},metadata={depfile.with_suffix('.rmeta')}",
-                *flags,
-                f"proofs/{driver}.rs",
+                source,
             ],
             check=False,
             cwd=ROOT,
@@ -231,7 +258,7 @@ def prove(driver: str, depfile: Path) -> None:
             text=True,
         )
     except FileNotFoundError:
-        sys.exit("verus-1337 is required. See proofs/README.md.")
+        sys.exit("verus is required. See proofs/README.md.")
     if run.returncode:
         sys.exit(f"Verus failed on {driver} (exit {run.returncode})")
     report = json.loads(run.stdout)
@@ -246,7 +273,7 @@ def prove(driver: str, depfile: Path) -> None:
         or tool["version"].endswith(".dirty")
     ):
         sys.exit(
-            f"Expected verus-1337 {COMMIT} on Rust {channel}. See proofs/README.md."
+            f"Expected upstream Verus {COMMIT} on Rust {channel}. See proofs/README.md."
         )
     result = report["verification-results"]
     if not (
@@ -254,7 +281,6 @@ def prove(driver: str, depfile: Path) -> None:
         and result["is-verifying-entire-crate"]
         and result["verified"] > 0
         and not result["errors"]
-        and result.get("mir-checks", 0) == 2 * len(translations)
     ):
         sys.exit(f"Incomplete verification: {result}")
     obligations = {
@@ -267,8 +293,7 @@ def prove(driver: str, depfile: Path) -> None:
             f"{driver}: labelled obligations changed: {sorted(REQUIRED[driver] ^ obligations)}"
         )
     print(
-        f"{driver}: {result['verified']} verified, {len(obligations)} labelled targets, "
-        f"{2 * len(translations)} MIR checks, 0 errors",
+        f"{driver}: {result['verified']} verified, {len(obligations)} labelled targets, 0 errors",
         flush=True,
     )
 

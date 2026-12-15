@@ -1,15 +1,16 @@
 codex-1337: downstream fork of openai/codex; Linux and fullscreen TUI only
 
 ## gate
-- Tests: `just test`, never bare `cargo test`; narrowest filter while iterating; whole-crate and full-workspace runs for validation
+- Tests: `just test`, never `cargo test`; iterate narrowly; validate whole crate and workspace
 - `codex-tui` changes land only after full `just test -p codex-tui --lib` passes
-- Fork-owned Rust changes land only after `scripts/check_fork_lints.py` passes; policy `codex-rs/fork-lints.toml`, never relaxed to pass
-- No `--all-features` unless that matrix is needed
+- Fork Rust: `scripts/check_fork_lints.py` must pass; never weaken `codex-rs/fork-lints.toml`
+- `--all-features` only if needed
 - Install: `scripts/install-local` (`local` profile); focused checks on default dev/test profiles; no ad hoc profiles
-- Never rerun broad suites to chase timing failures on loaded machine
+- No broad reruns for timing failures under load
 - Consequential agent-logic change: extend an existing integration case before adding a test
 
 ## invariants
+- Under formalization: `semantics.md` alone defines correctness within its scope; presume conflicting code or proofs wrong
 - Merge upstream release tags, never upstream `main`; baseline: `git tag --merged HEAD 'rust-v[0-9]*' | sort -V | tail -1`; `origin/main` ≠ baseline
 - Fork features in fork-owned files; upstream files get only seams: module decl, call, match arm, field holding fork state
 - Fork methods on upstream types: fork-owned submodules; fork behavior: fork-owned traits, never new methods on upstream traits
@@ -17,7 +18,7 @@ codex-1337: downstream fork of openai/codex; Linux and fullscreen TUI only
 - Dead fork-owned code always deleted
 - Merge conflict: apply fork intent to upstream's new code; never delete upstream code until tree compiles
 - macOS and Windows code kept only to shrink merges: never validated or repaired; delete only for another reason
-- Most-broken doctrine rule here: exclusive states are one enum; no flag or `Option` restates a fact another value owns
+- Exclusive states: one enum; no flag or `Option` restates a fact another value owns
 - Realtime voice: maintenance only; keep compiling, no further fork investment
 - No inline-renderer parity; keep upstream legacy code where it eases merges; legacy-only presentation tests not release gates
 - Shared rendering contracts, headless `codex exec`, server behavior, model-visible output stay supported and correct

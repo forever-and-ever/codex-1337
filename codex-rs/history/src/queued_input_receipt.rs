@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
-use vstd::hash_map::key_view;
+use crate::key_view::key_view;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -38,7 +38,7 @@ pub struct QueueReceipts(HashMap<String, (String, QueueDisposition)>);
 
 #[cfg(verus_keep_ghost)]
 verus! {
-broadcast use vstd::hash_map::group_key_view;
+broadcast use crate::key_view::group_key_view;
 
 impl QueueReceipts {
     pub closed spec fn entries(self) -> Map<Seq<char>, (String, QueueDisposition)> { key_view(&self.0) }

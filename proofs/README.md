@@ -1,6 +1,6 @@
 # One implementation, two compilers
 
-The proof drivers import the Rust modules Cargo builds. `just verify` checks both [application decisions](kernels.rs) and [arithmetic](arithmetic.rs) offline. The [fork lint gate](../scripts/check_fork_lints.py) runs it before Clippy. For a fresh bundle, [the installer](../scripts/install-local) compares the modules against Cargo's dependency lists for the CLI, Code Mode host and Wrangler bridge. Inclusion does not prove reachability.
+[Decision semantics](../semantics.md) defines the laws. The proof drivers import the Rust modules Cargo builds. `just verify` checks both [application decisions](kernels.rs) and [arithmetic](arithmetic.rs) offline. The [fork lint gate](../scripts/check_fork_lints.py) runs it before Clippy. For a fresh bundle, [the installer](../scripts/install-local) compares the modules against Cargo's dependency lists for the CLI, Code Mode host and Wrangler bridge. Inclusion does not prove reachability.
 
 ## What the proofs cover
 
@@ -42,14 +42,14 @@ These are deductive proofs over arbitrary inputs satisfying the contracts, not e
 
 ## Running locally
 
-Use [verus-1337 at de8ca4c3](https://github.com/forever-and-ever/verus-1337/blob/de8ca4c3668950dff442bdaf203f70030135b74a/FORK.md#build-and-run), Rust 1.100.1 and Z3 4.16.0. Build the verifier and its matching `vstd` from a clean checkout using the linked instructions. Name the launcher `verus-1337` on PATH and keep its libraries and Z3 alongside the real executable. The [runner](../scripts/verify.py) checks the release commit and Rust version. It never downloads a toolchain.
+Use upstream Verus `c2ee7483`, unmodified vstd, Rust 1.100.1 and Z3 4.16.0. Put the clean release launcher `verus` on PATH. The [companion](https://github.com/forever-and-ever/verus-1337/tree/e2c800057a8b9d15d32ee56e861b378819096f0c) supplies the build recipe and the untrusted string-key lemmas. Clone it to `~/programming/projects/verus-1337` or set `VERUS_COMPANION_ROOT` to a clone containing that commit. The [runner](../scripts/verify.py) reads its pinned Git blob offline and checks the verifier release and Rust version.
 
 Run `just verify` for the full gate or `scripts/verify.py --only kernels` for one complete driver. Each root prohibits trusted descendants. With `--no-cheating`, a successful run must include a labelled proof obligation on every required entry point. A label marks a clause for review; it cannot tell whether someone weakened the formula while keeping the label.
 
-For `attribution::scale`, the verifier also compares the function used in the proof to optimized Rust MIR after both Verus erasure and ordinary Rust macro expansion. Both comparisons must succeed at the local profile's optimizer level. The other functions rely on source sharing, not MIR equivalence. A source lint rejects unexpected uses of `verus_keep_ghost`; it cannot check general macro expansion, caller wiring or machine code.
+The proofs share source with Cargo, including `attribution::scale`. They do not compare optimized MIR. A source lint rejects unexpected uses of `verus_keep_ghost`; it cannot check general macro expansion, caller wiring or machine code.
 
 ## Adding a guarantee
 
-Import the production module by path. Use `verus_keep_ghost` for contracts, lemmas, proof hints and import wiring, never alternative execution. Mark the decisive postcondition with `#![verifier::proof_note("…")]` and register its function in `REQUIRED`. For each [product promise](../docs/teleology.md), identify the callers that establish its premises, the trusted adapters and the boundary checks. Challenge the proof with a plausible wrong edit, then change the local contract to match the mistake and check the independent evidence.
+Derive the guarantee in [semantics.md](../semantics.md) before choosing a representation. Import the production module by path. Use `verus_keep_ghost` for contracts, lemmas, proof hints and import wiring, never alternative execution. Mark the decisive postcondition with `#![verifier::proof_note("…")]` and register its function in `REQUIRED`. For each [product promise](../docs/teleology.md), identify the callers that establish its premises, the trusted adapters and the boundary checks. Challenge the proof with a plausible wrong edit, then change the local contract to match the mistake and check the independent evidence.
 
 The trust boundary includes Verus, its standard-library models, Z3, rustc and the module wiring. Allocation and external effects remain assumptions unless explicitly checked.

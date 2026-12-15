@@ -2,6 +2,8 @@
 #![feature(proc_macro_hygiene)]
 #![verus::untrusted]
 
+mod key_view;
+
 #[path = "../codex-rs/protocol/src/tool_name/identity.rs"]
 pub mod identity;
 pub use identity::ToolName;

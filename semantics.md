@@ -1,0 +1,139 @@
+# Codex decision semantics
+
+This file defines correctness for the decisions below. It incorporates the
+**Holds** clauses of [fork policy](docs/teleology.md) for the user-visible
+promises they serve. The [proof index](proofs/README.md) records evidence
+and assumptions, not a second definition of correctness. A path that skips
+a decision still owes its result.
+
+## Histories
+
+A history is a sequence of requests, decisions, effects and observations.
+A client can disappear between any two. A receipt is evidence of one
+particular decision about one particular operation, not a reusable vote.
+A turn, thread, connection, generation, executor and registration are
+different identities. Equal text, equal display names or a reused wire ID
+do not identify equal operations.
+
+Two prefixes are interchangeable only if every permitted continuation has
+the same possible observations: what can run, which human can answer, which
+effect may have landed, what remains owed, and what the user or model sees.
+For example a request lost before dispatch and one whose reply was lost
+can leave identical screens. Only the first is safe to resend on that basis.
+
+## Authority
+
+- A tool key is a pair (namespace, local name). Missing, empty and
+  `functions` denote the same namespace. Never split punctuation out of a
+  local name. Admission is intersection: absent allowlist = universe, empty
+  list = ∅. Requirements accumulate; optional powers require both policies.
+  A utility with no tools admits none. Web-only requires and admits exactly
+  the public query and its native executor. Neither can relax the sandbox.
+  Startup must confirm the exact requested ceiling.
+- Dispatch requires a registration admitted both at startup and in the
+  issuing step. Redemption binds that registration to the final reviewed
+  invocation of the same key. A Code Mode name selects the structured winner
+  of that step, not a later interpretation of the spelling.
+- A raw app tool setting shadows the title, even for a veto. A disabled app
+  stays disabled. Resolve app and risk independently; explicit tool and app
+  defaults outrank risk hints. Approval precedence is managed, tool, link,
+  app, then connector default or automatic.
+- For a resolved path, intersect read and write rights separately. Turn
+  grants belong to the originating turn. A session grant cannot depend on
+  turn-only review. Publishing a grant changes only its executor's profile
+  and never clears strict review.
+- Only a person may answer a human-only prompt. A strict review belongs to
+  the issuing reviewer. Full Access can settle an ordinary blank confirmation,
+  never invent requested input. Only an ordinary human or hook decision may
+  carry over to a local retry. A network retry requires a resolved denial,
+  retains its target and keeps the sandbox if needed to deny reads.
+
+## Custody
+
+Think of a pending set as a partial map from identity to payload and
+owner. Fresh insertion never displaces an owner. Answer and withdrawal
+consume only the matching registration, at most once. Replay cannot
+replace the live handle. Responses must match kind and MCP server as well
+as identity. Addressing and ordinary replay admit recipients; disconnect
+removes one. A private wait ends with its owner. Human-only additionally
+requires the active recipient capability.
+
+- A question call releases one ordered batch of its non-skipped answers
+  when the last question is settled. Until then advance to the first
+  unanswered sibling. A queued answer queues the batch. Send no empty batch.
+- A bound draft cannot change destination. Recovery precedes the old queue
+  in lane order and restores a parent before its appends without duplication.
+  A recovery hold or any uncertain send blocks automatic dispatch. Only
+  the matching receipt resolves that send. Respect dependencies and require
+  a current navigation ticket (ID, generation, epoch). Restore text only
+  in its thread.
+- A queued input reserves its own row and turn. A receipt fixes the owner
+  and disposition. An equal replay is inert; a contradiction fails without
+  mutation. Only confirmed agreement enables one cleanup. A veto never
+  resumes the turn. Reordering is a permutation of the original band with
+  enough fresh ranks or has no effect. At most one removal per thread may
+  await its receipt; return the edit on success or uncertainty, not refusal.
+- Agent mail retries must identify the stored row and agree on authority,
+  origin, digest and any retained bytes. Recover only unowned rows before
+  the first unfinished projection. Acknowledge the exact row generation
+  only against a matching retained item or successful append.
+- An automatic reset of a named expiring credit is possible exactly before
+  expiry and before its first claim on that account. Refusal changes
+  nothing. Claim records it and preserves an arm for a different credit;
+  otherwise the attempt is unconfirmed. No per-credit receipt without
+  both ID and expiry.
+
+## Order, continuity and visibility
+
+- In registration order, a fence depends on the preceding fence and all
+  members since it. Parallel members depend only on that preceding fence.
+  Thus by induction each fence covers its entire prefix. Foreground success
+  needs an affirmative result and no outstanding member; detachment or
+  abandonment cannot turn into success.
+- A UI probe cannot transfer a proposed checkpoint. Keep the same payload
+  across failure, retry and fallback. Only a ready current generation in
+  an idle or replacing phase may take ownership.
+- Idle rollover closes admission and finishes only when request permits,
+  turn permits and observed running turns are all zero. A soft signal
+  leaves admission open. Explicit shutdown closes immediately but still
+  waits for zero unless forced by a second forceable signal. Each permit
+  accounts for one acquisition and at most one release of its own kind.
+- Rewind moves a head only at its expected generation, with a representable
+  successor and a root exactly at initialization. A checkout watch commits
+  an edit only on its generation and physical rollout's prompt. Project
+  each ordered source row once, inserting the separately indexed answer.
+  Page edges exclude lookahead. Versions match both turn and item; relative
+  navigation never wraps.
+- Logical frame ranges form a contiguous prefix [0, n) with n fitting in
+  u64. Failure to extend leaves it unchanged. Lookup finds the containing
+  frame exactly on that prefix. Empty frames contain no byte. Search at
+  least halves the remaining interval at each step.
+- Resolve transcript format and visibility independently by latest
+  revision, breaking ties to the right. A visibility toggle preserves format.
+
+## Accounting
+
+For byte demands dᵢ, choose integer grants 0 ≤ gᵢ ≤ dᵢ subject to per-emission
+and global caps. For **every** integer k ≥ 0, maximize Σᵢ min(gᵢ, k) among
+all feasible allocations. This rules out starving one section to fill
+another even when both allocations spend the full budget. Ties are free.
+The optimum precedes UTF-8 rounding and notices. Before inward rounding,
+a middle cut spends its budget and balances ends to within one byte.
+Boundary remapping preserves order and zero; interior deleted offsets go
+to the marker's end.
+
+Charge a token delta only against a live baseline with usage, matching
+response, model and history version, and a nonshrinking prompt. Carry the
+captured arrivals with it. Shares less released context equal current input
+less previous input and output. Unknown shares split the residual; otherwise
+use proportional floors with the remainder to the first contributor, or
+to the step if none. Missing slots or overflow give no bill.
+
+Review overhead in a window W is the duration of W ∖ ⋃ child intervals,
+not W minus the sum of their durations. Overlapping work counts once.
+
+These laws require stable identities, faithful inputs, timestamps and
+receipts, and serialized updates where the decision is atomic. They do
+not imply that a provider reports usage correctly, a scheduler eventually
+runs a task, or a process survives a crash. Storage, transport and adapter
+obligations still apply wherever policy promises them.
