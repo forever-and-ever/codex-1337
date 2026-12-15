@@ -244,3 +244,26 @@ pub(super) fn recover<D, F: Fn(&D, &D) -> Relation>(
     proof! { assert(slot(relates,kept@,draft,pos as int)); }
     kept.insert(pos, draft);
 }
+
+// Thread IDs are scoped to the backend whose mailbox is being retired.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) enum Destination<D> {
+    Editor(D),
+    Park { thread: u128, draft: D },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures
+        #![verifier::proof_note("No recovery into another thread's editor")]
+        out == if visible == Some(owner) { Destination::Editor(draft) }
+               else { Destination::Park {thread: owner, draft} },
+))]
+pub(super) fn destination<D>(owner: u128, visible: Option<u128>, draft: D) -> Destination<D> {
+    match visible {
+        Some(id) if id == owner => Destination::Editor(draft),
+        _ => Destination::Park {
+            thread: owner,
+            draft,
+        },
+    }
+}

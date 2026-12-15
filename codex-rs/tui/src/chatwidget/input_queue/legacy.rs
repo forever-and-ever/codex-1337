@@ -180,7 +180,7 @@ impl LegacyInput {
                 rate_limit_recovery_pending: false,
             },
             reconnect_pending: self.reconnect_pending,
-            current_collaboration_mode: self.current_collaboration_mode,
+            current_collaboration_mode: Some(self.current_collaboration_mode),
             active_collaboration_mask: self.active_collaboration_mask,
             plan_mode_reasoning_effort: self.plan_mode_reasoning_effort,
             task_running: self.task_running,

@@ -277,6 +277,7 @@ mod work_status;
 use self::goal_status::GoalStatusState;
 #[cfg(test)]
 use self::goal_status::goal_status_indicator_from_app_goal;
+mod delivery;
 pub(crate) mod goal_command;
 mod goal_menu;
 mod input_queue;
@@ -454,8 +455,8 @@ mod prompt_order;
 mod usage;
 mod user_messages;
 mod working_directory;
+use self::delivery::MessageDelivery;
 pub(crate) use self::input_restore::ThreadInputSettingsAuthority;
-use self::user_messages::MessageDelivery;
 pub(crate) use self::user_messages::PendingSteer;
 #[cfg(test)]
 use self::user_messages::PendingSteerCompareKey;

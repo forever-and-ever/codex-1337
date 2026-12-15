@@ -501,16 +501,7 @@ impl App {
             .and_then(|index| self.agents_overview.visible_threads.get(index).copied());
         let displayed = self.current_displayed_thread_id();
         let restoring_draft = self.chat_widget.session_draft.is_some();
-        self.handle_submission_event(app_server, super::turn_submissions::SubmissionEvent::Retire)
-            .await;
-        self.sync_frontend_requests();
-        let queued_edits = self.queued_messages.retire();
-        self.chat_widget.project_server_queue_mutation(false);
-        for (thread_id, item) in queued_edits {
-            self.restore_queued_edit(thread_id, item).await;
-        }
-        self.recover_mailbox_user_turns(app_server.backend_id(), app_event_rx)
-            .await;
+        self.retire_connection_input(app_server, app_event_rx).await;
         let startup_submission = self.chat_widget.take_startup_submission();
         let mut input = self.chat_widget.capture_thread_input_state();
         if let Some(input) = input.as_mut() {

@@ -38,6 +38,7 @@ use super::SubmissionReceipt;
 use super::SubmissionRequest;
 use super::ThreadEventStore;
 use super::ThreadId;
+use super::ThreadInputState;
 use super::ThreadMutation;
 #[cfg(test)]
 use super::ThreadStartSource;
@@ -50,20 +51,35 @@ use super::UserTurnReplay;
 use super::Uuid;
 use super::VecDeque;
 use super::WorkerRequest;
+use super::dispatch::Destination;
 use super::dispatch::Effect;
 use super::dispatch::Failure;
 use super::dispatch::Fence;
 use super::dispatch::Retirement;
+use super::dispatch::destination;
 use super::recoverable_drafts;
 use super::requests;
 use super::tui;
 use super::ui_requests;
 use super::voice_preferences;
 use super::worker;
-#[cfg(test)]
 use crate::chatwidget::UserMessage;
 #[cfg(test)]
 use std::time::Duration;
+
+enum RecoveredInput {
+    Submissions(Vec<SubmissionDraft>, DraftDisposition),
+    Edits(Vec<UserMessage>),
+}
+
+impl RecoveredInput {
+    fn park(self, input: &mut ThreadInputState) {
+        match self {
+            Self::Submissions(drafts, action) => input.recover_submission_drafts(drafts, action),
+            Self::Edits(messages) => input.restore_submission_messages(messages),
+        }
+    }
+}
 
 enum RecoveryNotice {
     Rejected(String),
@@ -1204,30 +1220,73 @@ impl App {
         drafts: Vec<SubmissionDraft>,
         action: DraftDisposition,
     ) {
-        if drafts.is_empty() {
+        if !drafts.is_empty() {
+            self.restore_captured_input(
+                thread_id,
+                origin_store,
+                RecoveredInput::Submissions(drafts, action),
+            )
+            .await;
+        }
+    }
+
+    pub(in crate::app) async fn restore_message_edits(
+        &mut self,
+        thread_id: ThreadId,
+        messages: Vec<UserMessage>,
+    ) {
+        self.restore_captured_input(thread_id, None, RecoveredInput::Edits(messages))
+            .await;
+    }
+
+    async fn restore_captured_input(
+        &mut self,
+        owner: ThreadId,
+        origin: Option<&Arc<Mutex<ThreadEventStore>>>,
+        draft: RecoveredInput,
+    ) {
+        let visible = self.chat_widget.thread_id().map(ThreadId::as_u128);
+        let (thread_id, draft) = match destination(owner.as_u128(), visible, draft) {
+            Destination::Editor(draft) => {
+                match draft {
+                    RecoveredInput::Submissions(drafts, action) => {
+                        self.chat_widget.recover_submission_drafts(drafts, action);
+                    }
+                    RecoveredInput::Edits(messages) => {
+                        self.chat_widget.restore_submission_messages(messages);
+                    }
+                }
+                return;
+            }
+            Destination::Park { thread, draft } => (ThreadId::from_u128(thread), draft),
+        };
+        // Selection consumes the channel snapshot first. Keep any overview fallback
+        // synchronized so that closing the channel cannot undo this recovery.
+        let channel = self
+            .thread_event_channels
+            .get(&thread_id)
+            .map(|channel| &channel.store);
+        if let Some(store) = channel
+            && let Some(input) = store.lock().await.input_state.as_mut()
+        {
+            draft.park(input);
+            if let Some(retained) = self.agents_overview.input_states.get_mut(&thread_id) {
+                *retained = input.clone();
+            }
             return;
         }
-        if self.chat_widget.thread_id() == Some(thread_id) {
-            self.chat_widget.recover_submission_drafts(drafts, action);
-        } else if let Some(input) = self.agents_overview.input_states.get_mut(&thread_id) {
-            input.recover_submission_drafts(drafts, action);
-        } else if let Some(channel) = self.thread_event_channels.get(&thread_id)
-            && let Some(input) = channel.store.lock().await.input_state.as_mut()
-        {
-            input.recover_submission_drafts(drafts, action);
-        } else if let Some(origin_store) = origin_store
-            && let Some(input) = origin_store.lock().await.input_state.as_mut()
-        {
-            // The retained original store outlives channel-map removal. Child question
-            // submissions seed it from their exact emitter only when no state survived.
-            input.recover_submission_drafts(drafts, action);
-            self.agents_overview
-                .input_states
-                .insert(thread_id, input.clone());
-        } else {
-            self.chat_widget.recover_submission_drafts(drafts, action);
-            self.chat_widget.add_warning_message(format!("The original thread {thread_id} is no longer open. Its unsent messages were recovered into this draft."));
+        if let Some(input) = self.agents_overview.input_states.get_mut(&thread_id) {
+            draft.park(input);
+            return;
         }
+        // A closed child may still own the only copy of its unanswered questions.
+        // With no snapshot, retain just the draft: never borrow another chat's settings.
+        let mut input = match origin {
+            Some(store) => store.lock().await.input_state.clone().unwrap_or_default(),
+            None => ThreadInputState::default(),
+        };
+        draft.park(&mut input);
+        self.agents_overview.input_states.insert(thread_id, input);
     }
 
     async fn finish_submission_replacement(

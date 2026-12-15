@@ -27,6 +27,7 @@ use codex_utils_plugins::mention_syntax::PLUGIN_TEXT_MENTION_SIGIL;
 use codex_utils_plugins::mention_syntax::TOOL_MENTION_SIGIL;
 
 use super::ChatWidget;
+use super::MessageDelivery;
 use super::StatusSurfaceOverrides;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -69,30 +70,14 @@ pub(crate) enum UserMessageSource {
     QuestionAnswer,
 }
 
-/// Whether a recovered message can be submitted without risking a duplicate.
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
-pub(super) enum MessageDelivery {
-    #[default]
-    Unsent,
-    Unconfirmed(Option<String>),
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(super) struct QueuedUserMessage {
-    pub(super) user_message: UserMessage,
-    pub(super) prepared_images: Option<Vec<UserInput>>,
-    pub(super) action: QueuedInputAction,
-    #[serde(default)]
-    pub(super) delivery: MessageDelivery,
-    pub(super) pending_pastes: Vec<(String, String)>,
-    pub(super) source: UserMessageSource,
-    #[serde(
-        default,
-        skip_serializing_if = "super::submission_dispatch::UserTurnDispatch::is_frontend"
-    )]
-    pub(super) dispatch: super::submission_dispatch::UserTurnDispatch,
-    pub(super) history_record: UserMessageHistoryRecord,
-}
+pub(super) type QueuedUserMessage = super::delivery::Queued<
+    UserMessage,
+    UserInput,
+    QueuedInputAction,
+    UserMessageSource,
+    codex_protocol::ThreadId,
+    UserMessageHistoryRecord,
+>;
 
 impl QueuedUserMessage {
     pub(super) fn unconfirmed_user_message_id(&self) -> Option<&str> {
@@ -166,7 +151,7 @@ impl ThreadComposerState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ThreadInputState {
     pub(crate) provider_error: Option<codex_app_server_protocol::ModelProviderError>,
@@ -180,7 +165,8 @@ pub(crate) struct ThreadInputState {
     /// Reconcile delivery after transport recovery, not after a fork or ordinary thread switch.
     #[serde(default)]
     pub(crate) reconnect_pending: bool,
-    pub(super) current_collaboration_mode: CollaborationMode,
+    /// None for drafts recovered after their entire view was evicted.
+    pub(super) current_collaboration_mode: Option<CollaborationMode>,
     pub(super) active_collaboration_mask: Option<CollaborationModeMask>,
     pub(super) plan_mode_reasoning_effort: Option<ReasoningEffortConfig>,
     #[serde(default)]
@@ -1002,23 +988,6 @@ impl ChatWidget {
 }
 
 impl ThreadInputState {
-    #[cfg(test)]
-    pub(crate) fn reconcile_confirmed_messages(&mut self, confirmed_ids: &[String]) {
-        if self
-            .input_queue
-            .pending_steer
-            .client_id()
-            .is_some_and(|id| confirmed_ids.iter().any(|confirmed| confirmed == id))
-        {
-            self.input_queue.pending_steer.set(None);
-        }
-        self.input_queue.queued_user_messages.retain(|message| {
-            !message
-                .unconfirmed_user_message_id()
-                .is_some_and(|id| confirmed_ids.iter().any(|confirmed| confirmed == id))
-        });
-    }
-
     pub(crate) fn has_unconfirmed_messages(&self) -> bool {
         self.input_queue.has_unconfirmed_messages()
     }

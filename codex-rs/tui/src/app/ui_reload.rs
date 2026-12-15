@@ -69,7 +69,7 @@ impl App {
             && (crate::reload::ssh_alias(&self.app_server_target).is_none()
                 || self.chat_widget.session_draft.is_none())
             && matches!(self.farm.state, farm::FarmRequestState::Idle)
-            && self.queued_messages.mutations.is_empty()
+            && !self.queued_messages.has_pending_removals()
             && self.server_operations.is_empty()
             && self.active_export.is_none()
             && self.pending_revert.is_none()

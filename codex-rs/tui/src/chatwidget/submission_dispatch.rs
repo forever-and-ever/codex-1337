@@ -13,26 +13,7 @@ use super::input_queue;
 use crate::chatwidget::UserMessage;
 use codex_protocol::user_input::TextElement;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum UserTurnDispatch {
-    #[default]
-    Frontend,
-    Thread(ThreadId),
-    Prepared,
-}
-
-impl UserTurnDispatch {
-    pub(super) fn is_frontend(&self) -> bool {
-        matches!(self, Self::Frontend)
-    }
-
-    pub(super) fn capture(self, thread_id: Option<ThreadId>) -> Self {
-        match (self, thread_id) {
-            (Self::Frontend, Some(thread_id)) => Self::Thread(thread_id),
-            _ => self,
-        }
-    }
-}
+pub(super) type UserTurnDispatch = super::delivery::Dispatch<ThreadId>;
 
 impl ChatWidget {
     pub(super) fn submit_app_command(&mut self, op: AppCommand) -> bool {

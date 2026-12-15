@@ -21,7 +21,6 @@ use super::session_draft::ParkedSessionDraft;
 use super::thread_delivery::ThreadDelivery;
 use super::thread_events::ThreadEventChannel;
 use super::turn_submissions::SelectionAfter;
-use super::turn_submissions::SubmissionEvent;
 use crate::AppServerTarget;
 use crate::app::visit_history::VisitId;
 use crate::app_event::AppEvent;
@@ -378,7 +377,7 @@ impl App {
             && matches!(self.farm.state, farm::FarmRequestState::Idle)
             && self.server_operations.is_empty()
             && !self.thread_delivery.has_pending_work()
-            && self.queued_messages.mutations.is_empty()
+            && !self.queued_messages.has_pending_removals()
             && self.pending_server_profiles.is_empty()
             && self.pending_plugin_enabled_writes.is_empty()
             && self.pending_hook_enabled_writes.is_empty()
@@ -460,13 +459,7 @@ impl App {
         }
     }
 
-    async fn park_backend(&mut self, server: &AppServerSession) {
-        self.handle_submission_event(server, SubmissionEvent::Retire)
-            .await;
-        self.sync_frontend_requests();
-        for (thread_id, item) in self.queued_messages.retire() {
-            self.restore_queued_edit(thread_id, item).await;
-        }
+    async fn park_backend(&mut self) {
         self.retain_overview_origin().await;
         self.store_active_thread_receiver().await;
         self.abort_all_thread_event_listeners();
@@ -530,9 +523,9 @@ impl App {
         {
             parked.state.abandon_disconnected_epoch().await;
         }
-        self.recover_mailbox_user_turns(backend.owner(), event_rx)
+        self.retire_connection_input(backend.session(), event_rx)
             .await;
-        self.park_backend(backend.session()).await;
+        self.park_backend().await;
         let pending = self.mount_backend(
             tui,
             backend,

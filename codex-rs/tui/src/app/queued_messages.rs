@@ -4,7 +4,6 @@ use super::App;
 use crate::app_command::PendingSteerCancelAction;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
-use crate::chatwidget::UserMessage;
 use crate::chatwidget::queued_message_text;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::QueuedSubmission;
@@ -19,29 +18,58 @@ use std::collections::HashSet;
 use std::time::Duration;
 use uuid::Uuid;
 
+mod removal;
+
 #[derive(Default)]
 pub(super) struct QueuedMessages {
     reads: HashMap<ThreadId, Uuid>,
     read_again: HashSet<ThreadId>,
-    pub(super) mutations: HashMap<ThreadId, QueueMutation>,
-}
-
-pub(super) struct QueueMutation {
-    pub(super) item: QueuedSubmission,
-    pub(super) action: PendingSteerCancelAction,
+    mutations: HashMap<u128, removal::Removal>,
 }
 
 impl QueuedMessages {
+    pub(super) fn has_pending_removals(&self) -> bool {
+        !self.mutations.is_empty()
+    }
+
+    pub(super) fn begin(
+        &mut self,
+        thread: ThreadId,
+        request: Uuid,
+        item: &QueuedSubmission,
+        action: PendingSteerCancelAction,
+    ) -> bool {
+        let edit = match action {
+            PendingSteerCancelAction::Edit => {
+                let Some(text) = queued_message_text(item) else {
+                    return false;
+                };
+                Some(text)
+            }
+            PendingSteerCancelAction::Remove => None,
+        };
+        removal::begin(
+            &mut self.mutations,
+            thread.as_u128(),
+            removal::Removal {
+                item: item.id.clone(),
+                request: request.as_u128(),
+                edit,
+            },
+        )
+    }
+
     /// Drops every operation started on the current connection and returns the edits whose
     /// outcome is unknown, so they can return to their drafts; nothing is resubmitted.
-    pub(super) fn retire(&mut self) -> Vec<(ThreadId, QueuedSubmission)> {
+    pub(super) fn retire(&mut self) -> Vec<(ThreadId, String)> {
         self.reads.clear();
         self.read_again.clear();
         self.mutations
             .drain()
             .filter_map(|(thread_id, mutation)| {
-                (mutation.action == PendingSteerCancelAction::Edit)
-                    .then_some((thread_id, mutation.item))
+                mutation
+                    .recover(None)
+                    .map(|text| (ThreadId::from_u128(thread_id), text))
             })
             .collect()
     }
@@ -61,6 +89,7 @@ pub(crate) enum QueueEvent {
         action: PendingSteerCancelAction,
     },
     Removed {
+        request: Uuid,
         thread_id: ThreadId,
         result: Result<bool, String>,
     },
@@ -127,7 +156,9 @@ impl App {
                     match result {
                         Ok(items) => self.chat_widget.update_server_queue(
                             items,
-                            self.queued_messages.mutations.contains_key(&thread_id),
+                            self.queued_messages
+                                .mutations
+                                .contains_key(&thread_id.as_u128()),
                         ),
                         Err(error) => {
                             tracing::warn!(%thread_id, %error, "could not refresh queued messages");
@@ -144,13 +175,14 @@ impl App {
                 item,
                 action,
             } => {
-                if self.queued_messages.mutations.contains_key(&thread_id) {
+                let request = Uuid::new_v4();
+                if !self
+                    .queued_messages
+                    .begin(thread_id, request, &item, action)
+                {
                     return;
                 }
-                let queued_submission_id = item.id.clone();
-                self.queued_messages
-                    .mutations
-                    .insert(thread_id, QueueMutation { item, action });
+                let queued_submission_id = item.id;
                 if self.chat_widget.thread_id() == Some(thread_id) {
                     self.chat_widget.project_server_queue_mutation(true);
                 }
@@ -161,10 +193,7 @@ impl App {
                         Duration::from_secs(/*secs*/ 15),
                         handle.request_typed::<ThreadQueueDeleteResponse>(
                             ClientRequest::ThreadQueueDelete {
-                                request_id: RequestId::String(format!(
-                                    "queue-remove-{}",
-                                    Uuid::new_v4()
-                                )),
+                                request_id: RequestId::String(format!("queue-remove-{request}")),
                                 params: ThreadQueueDeleteParams {
                                     thread_id: thread_id.to_string(),
                                     queued_submission_id,
@@ -179,13 +208,23 @@ impl App {
                             .map(|response| response.deleted)
                             .map_err(|error| error.to_string())
                     });
-                    events.send(AppEvent::Queue(QueueEvent::Removed { thread_id, result }));
+                    events.send(AppEvent::Queue(QueueEvent::Removed {
+                        request,
+                        thread_id,
+                        result,
+                    }));
                 });
             }
-            QueueEvent::Removed { thread_id, result } => {
-                let Some(QueueMutation { item, action }) =
-                    self.queued_messages.mutations.remove(&thread_id)
-                else {
+            QueueEvent::Removed {
+                request,
+                thread_id,
+                result,
+            } => {
+                let Some(removal) = removal::claim(
+                    &mut self.queued_messages.mutations,
+                    thread_id.as_u128(),
+                    request.as_u128(),
+                ) else {
                     return;
                 };
                 // Ignore any pre-cancellation snapshot still in flight.
@@ -195,10 +234,11 @@ impl App {
                 // Never submit it automatically: the original may already have been sent.
                 if self.chat_widget.thread_id() == Some(thread_id) {
                     self.chat_widget
-                        .finish_server_queue_removal(&item.id, &result);
+                        .finish_server_queue_removal(&removal.item, &result);
                 }
-                if action == PendingSteerCancelAction::Edit && result != Ok(false) {
-                    self.restore_queued_edit(thread_id, item).await;
+                if let Some(text) = removal.recover(result.as_ref().ok().copied()) {
+                    self.restore_message_edits(thread_id, vec![text.into()])
+                        .await;
                 }
                 if let Err(error) = result {
                     self.chat_widget.add_error_message(format!("Could not confirm queue cancellation for {thread_id}: {error}. Any requested edit was recovered as a draft; check before resending."));
@@ -206,28 +246,6 @@ impl App {
                 self.app_event_tx
                     .send(AppEvent::Queue(QueueEvent::Refresh(thread_id)));
             }
-        }
-    }
-
-    pub(super) async fn restore_queued_edit(
-        &mut self,
-        thread_id: ThreadId,
-        item: QueuedSubmission,
-    ) {
-        let Some(text) = queued_message_text(&item) else {
-            return;
-        };
-        if self.chat_widget.thread_id() == Some(thread_id) {
-            self.chat_widget
-                .restore_user_message_to_composer(UserMessage::from(text));
-        } else if let Some(channel) = self.thread_event_channels.get(&thread_id)
-            && let Some(input) = channel.store.lock().await.input_state.as_mut()
-        {
-            input.restore_queued_text(text);
-        } else {
-            self.chat_widget
-                .restore_user_message_to_composer(UserMessage::from(text));
-            self.chat_widget.add_warning_message(format!("The original thread {thread_id} is no longer open. Its queued edit was recovered into this draft."));
         }
     }
 }

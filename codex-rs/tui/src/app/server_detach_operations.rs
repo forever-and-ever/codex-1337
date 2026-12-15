@@ -13,6 +13,7 @@ use super::ThreadId;
 use super::TypedRequestError;
 use super::Uuid;
 use super::active_turn_interrupt_race;
+use crate::app_server_session::SideChatStorage;
 use crate::app_server_session::typed_requests::SessionRpc;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol as api;
@@ -286,14 +287,33 @@ impl App {
                         .take_unsent_thread_operations(target.thread_id, &target.store)
                         .await;
                     self.pause_detached_thread_input(target).await;
+                    let parent = self
+                        .side_threads
+                        .get(&target.thread_id)
+                        .filter(|side| side.storage == SideChatStorage::Temporary)
+                        .map(|side| side.parent_thread_id);
                     self.discard_thread_local_state(target.thread_id).await;
-                    self.restore_submission_drafts(
-                        target.thread_id,
-                        Some(&target.store),
-                        drafts,
-                        DraftDisposition::Edit,
-                    )
-                    .await;
+                    if drafts.is_empty() {
+                        continue;
+                    }
+                    if let Some(parent) = parent {
+                        // The temporary editor is gone. Return just the text and attachments
+                        // to its own parent, never the side's submission identities.
+                        self.restore_message_edits(
+                            parent,
+                            drafts.into_iter().map(|draft| draft.message).collect(),
+                        )
+                        .await;
+                        self.chat_widget.add_warning_message("The temporary side chat closed. Its unsent messages are in the parent draft.".into());
+                    } else {
+                        self.restore_submission_drafts(
+                            target.thread_id,
+                            Some(&target.store),
+                            drafts,
+                            DraftDisposition::Edit,
+                        )
+                        .await;
+                    }
                 }
                 (DetachKind::Side { .. } | DetachKind::FailedSide, Err(error)) => {
                     self.add_agents_overview_error(format!(

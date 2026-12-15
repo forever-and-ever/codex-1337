@@ -22,26 +22,17 @@ pub(crate) enum ThreadInputSettingsAuthority {
 }
 
 impl ThreadInputState {
-    pub(crate) fn restore_queued_text(&mut self, text: String) {
-        self.composer = Some(
-            self.composer
-                .take()
-                .unwrap_or_default()
-                .prepend_messages(vec![UserMessage::from(text)]),
-        );
-    }
-
     pub(crate) fn same_pending_input(&self, other: &Self) -> bool {
+        fn mode_key(mode: &CollaborationMode) -> (&ModeKind, &str, Option<ReasoningEffortConfig>) {
+            (&mode.mode, mode.model(), mode.reasoning_effort())
+        }
         // Server snapshots may refresh instruction templates and lifecycle bookkeeping
         // without changing the human's pending input or selected model/mode controls.
         self.composer == other.composer
             && self.questions == other.questions
             && self.input_queue == other.input_queue
-            && self.current_collaboration_mode.mode == other.current_collaboration_mode.mode
-            && self.current_collaboration_mode.settings.model
-                == other.current_collaboration_mode.settings.model
-            && self.current_collaboration_mode.settings.reasoning_effort
-                == other.current_collaboration_mode.settings.reasoning_effort
+            && self.current_collaboration_mode.as_ref().map(mode_key)
+                == other.current_collaboration_mode.as_ref().map(mode_key)
             && self
                 .active_collaboration_mask
                 .as_ref()
@@ -460,18 +451,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn restore_user_message_to_composer(&mut self, user_message: UserMessage) {
-        let draft = self.bottom_pane.composer_draft_snapshot();
-        let composer = ThreadComposerState {
-            shell_mode: Some(draft.shell_mode().unwrap_or(false)),
-            text: draft.text,
-            disconnected_command: None,
-            text_elements: draft.text_elements,
-            local_images: draft.local_images,
-            remote_image_urls: draft.remote_image_urls,
-            mention_bindings: draft.mention_bindings,
-            pending_pastes: draft.pending_pastes,
-        };
-        self.restore_composer_state(composer.prepend_messages(vec![user_message]));
+        self.restore_submission_messages(vec![user_message]);
     }
 
     pub(super) fn restore_composer_state(&mut self, composer: ThreadComposerState) {
@@ -563,7 +543,7 @@ impl ChatWidget {
             composer: composer.has_content().then_some(composer),
             input_queue: self.input_queue.clone(),
             reconnect_pending: false,
-            current_collaboration_mode: self.current_collaboration_mode.clone(),
+            current_collaboration_mode: Some(self.current_collaboration_mode.clone()),
             active_collaboration_mask: self.active_collaboration_mask.clone(),
             plan_mode_reasoning_effort: self.config.plan_mode_reasoning_effort.clone(),
             status_surface_overrides: self.status_surface_overrides.clone(),
@@ -584,7 +564,9 @@ impl ChatWidget {
             return;
         };
         if let Some(input) = input_state.as_mut() {
-            input.current_collaboration_mode = self.current_collaboration_mode.clone();
+            if let Some(mode) = &mut input.current_collaboration_mode {
+                mode.clone_from(&self.current_collaboration_mode);
+            }
             if let Some(mask) = input.active_collaboration_mask.as_mut() {
                 // Absence inherits the confirmed base instead of duplicating it.
                 mask.model = None;
@@ -617,10 +599,12 @@ impl ChatWidget {
         if let Some(input_state) = input_state {
             self.bottom_pane.restore_questions(input_state.questions);
             self.initial_user_message = input_state.initial_user_message;
-            self.current_collaboration_mode = input_state.current_collaboration_mode;
-            self.active_collaboration_mask = input_state.active_collaboration_mask;
-            self.config.plan_mode_reasoning_effort = input_state.plan_mode_reasoning_effort;
-            self.restore_status_surface_overrides(input_state.status_surface_overrides);
+            if let Some(mode) = input_state.current_collaboration_mode {
+                self.current_collaboration_mode = mode;
+                self.active_collaboration_mask = input_state.active_collaboration_mask;
+                self.config.plan_mode_reasoning_effort = input_state.plan_mode_reasoning_effort;
+                self.restore_status_surface_overrides(input_state.status_surface_overrides);
+            }
             self.turn_lifecycle
                 .restore_running(restored_agent_turn_running, Instant::now());
             self.input_queue = input_state.input_queue;

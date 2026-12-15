@@ -322,9 +322,11 @@ impl InputQueueState {
 
 impl InputQueueState {
     pub(crate) fn has_unconfirmed_messages(&self) -> bool {
-        self.queued_user_messages
-            .iter()
-            .any(|message| matches!(message.delivery, MessageDelivery::Unconfirmed(_)))
+        QueuedUserMessage::blocks_autosend(&self.queued_user_messages, /*recovered*/ false)
+    }
+
+    pub(super) fn blocks_autosend(&self) -> bool {
+        QueuedUserMessage::blocks_autosend(&self.queued_user_messages, self.recovered_queue)
     }
 
     pub(super) fn has_queued_follow_up_messages(&self) -> bool {

@@ -4,12 +4,13 @@ use super::App;
 use super::AppCommand;
 use super::AppRunControl;
 use super::AppServerSession;
+use super::QueueEvent;
 use super::Result;
 use super::ThreadId;
 use super::TypedRequestError;
+use super::turn_submissions::SubmissionEvent;
 use crate::app_event::AppEvent;
 use crate::app_server_session::UnsupportedLegacyPermissionProfile;
-use crate::backend_id::BackendId;
 use crate::tui;
 use tokio::sync::mpsc;
 
@@ -29,12 +30,15 @@ impl App {
         .await;
     }
 
-    /// Rotate the app mailbox without discarding prompts which never reached admission.
-    pub(super) async fn recover_mailbox_user_turns(
+    /// Finish receipts already delivered to this mailbox before classifying
+    /// outstanding requests as uncertain. Never dispatch more work on the old connection.
+    pub(super) async fn retire_connection_input(
         &mut self,
-        owner: BackendId,
+        server: &AppServerSession,
         events: &mut mpsc::UnboundedReceiver<AppEvent>,
     ) {
+        let owner = server.backend_id();
+        let mut unsent = Vec::new();
         for _ in 0..events.len() {
             let Ok(event) = events.try_recv() else {
                 break;
@@ -48,13 +52,32 @@ impl App {
                 }
                 event => event,
             };
-            if let AppEvent::SubmitThreadOp { thread_id, op } = event
-                && matches!(&op, AppCommand::UserTurn { .. })
-                && (self.current_displayed_thread_id() == Some(thread_id)
-                    || self.retained_thread_on_backend(thread_id, owner))
-            {
-                self.recover_captured_user_turn(thread_id, &op).await;
+            match event {
+                AppEvent::Queue(receipt @ QueueEvent::Removed { .. }) => {
+                    self.handle_queue_event(server, receipt).await;
+                }
+                AppEvent::SubmitThreadOp {
+                    thread_id,
+                    op: op @ AppCommand::UserTurn { .. },
+                } if self.current_displayed_thread_id() == Some(thread_id)
+                    || self.retained_thread_on_backend(thread_id, owner)
+                    || self.agents_overview.input_states.contains_key(&thread_id) =>
+                {
+                    unsent.push((thread_id, op));
+                }
+                _ => {}
             }
+        }
+        // Each recovery prepends. Admitted work preceded the unadmitted mailbox tail.
+        for (thread, op) in unsent.into_iter().rev() {
+            self.recover_captured_user_turn(thread, &op).await;
+        }
+        self.handle_submission_event(server, SubmissionEvent::Retire)
+            .await;
+        self.sync_frontend_requests();
+        self.chat_widget.project_server_queue_mutation(false);
+        for (thread, text) in self.queued_messages.retire() {
+            self.restore_message_edits(thread, vec![text.into()]).await;
         }
     }
 

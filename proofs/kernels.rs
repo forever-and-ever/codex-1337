@@ -87,3 +87,9 @@ mod slots;
 
 #[path = "../codex-rs/core/src/tools/orchestrator/retry.rs"]
 mod retry;
+
+#[path = "../codex-rs/tui/src/chatwidget/delivery.rs"]
+mod delivery;
+
+#[path = "../codex-rs/tui/src/app/queued_messages/removal.rs"]
+mod removal;

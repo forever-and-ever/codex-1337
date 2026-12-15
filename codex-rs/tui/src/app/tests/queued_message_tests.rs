@@ -34,44 +34,93 @@ async fn queued_edit_acknowledgement_preserves_the_original_threads_draft() -> R
     };
     // A response may arrive after switching threads, or after dispatch won the race.
     // Uncertain removal recovers a draft, never an automatic resubmission.
-    for (result, expected) in [
-        (Ok(true), "follow-up\noriginal draft"),
-        (Ok(false), "original draft"),
-        (Err("connection lost".into()), "follow-up\noriginal draft"),
+    for (detached, result, expected) in [
+        (false, Ok(true), "follow-up\noriginal draft"),
+        (false, Ok(false), "original draft"),
+        (
+            true,
+            Err("connection lost".into()),
+            "follow-up\noriginal draft",
+        ),
     ] {
         app.chat_widget.apply_external_edit(expected.into());
         let expected = app.chat_widget.capture_thread_input_state();
         app.chat_widget.apply_external_edit("original draft".into());
-        let input = app.chat_widget.capture_thread_input_state();
-        app.ensure_thread_channel(original)
-            .store
-            .lock()
-            .await
-            .input_state = input;
+        let input = app.chat_widget.capture_thread_input_state().unwrap();
+        if detached {
+            app.thread_event_channels.remove(&original);
+            app.agents_overview.input_states.insert(original, input);
+        } else {
+            app.ensure_thread_channel(original)
+                .store
+                .lock()
+                .await
+                .input_state = Some(input);
+        }
         app.chat_widget.apply_external_edit("current draft".into());
-        app.queued_messages.mutations.insert(
+        let request = Uuid::new_v4();
+        assert!(app.queued_messages.begin(
             original,
-            queued_messages::QueueMutation {
-                item: item.clone(),
-                action: PendingSteerCancelAction::Edit,
-            },
-        );
+            request,
+            &item,
+            PendingSteerCancelAction::Edit
+        ));
         app.handle_queue_event(
             &server,
             QueueEvent::Removed {
+                request,
                 thread_id: original,
                 result,
             },
         )
         .await;
-        assert!(app.queued_messages.mutations.is_empty());
+        assert!(!app.queued_messages.has_pending_removals());
         assert_eq!(
             app.chat_widget.composer_text_with_pending(),
             "current draft"
         );
-        let store = app.thread_event_channels[&original].store.lock().await;
-        assert_eq!(store.input_state, expected);
+        let restored = if detached {
+            app.agents_overview.input_states.remove(&original)
+        } else {
+            app.thread_event_channels[&original]
+                .store
+                .lock()
+                .await
+                .input_state
+                .take()
+        };
+        assert_eq!(restored, expected);
     }
+    // With no view left, even the current model and prompt belong to someone else.
+    let request = Uuid::new_v4();
+    assert!(
+        app.queued_messages
+            .begin(original, request, &item, PendingSteerCancelAction::Edit)
+    );
+    app.handle_queue_event(
+        &server,
+        QueueEvent::Removed {
+            request,
+            thread_id: original,
+            result: Ok(true),
+        },
+    )
+    .await;
+    let orphan = app.agents_overview.input_states.remove(&original).unwrap();
+    let wire = serde_json::to_vec(&orphan)?;
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "current draft"
+    );
+    let mode = app.chat_widget.current_collaboration_mode().clone();
+    app.chat_widget.restore_thread_input_state(
+        Some(serde_json::from_slice(&wire)?),
+        crate::chatwidget::ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: false,
+        },
+    );
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "follow-up");
+    assert_eq!(app.chat_widget.current_collaboration_mode(), &mode);
     server.shutdown().await?;
     proxy.await??;
     Ok(())
@@ -391,6 +440,16 @@ async fn stalled_submission_does_not_block_queued_edit_or_typing() -> Result<()>
             text_elements: Vec::new(),
         }],
         turn_submissions::SubagentTextSource::Prompt,
+    );
+    // A detach can park the in-flight message before the receipt times out.
+    let mut parked = app.chat_widget.capture_thread_input_state().unwrap();
+    parked.pause_unavailable_thread();
+    assert!(parked.has_unconfirmed_messages());
+    app.chat_widget.restore_thread_input_state(
+        Some(parked),
+        crate::chatwidget::ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: true,
+        },
     );
     time::pause();
     time::advance(Duration::from_secs(31)).await;

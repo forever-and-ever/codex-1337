@@ -468,8 +468,7 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
 }
 
 #[tokio::test]
-async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permissions() -> Result<()>
-{
+async fn reconnect_restores_offscreen_edits_and_reconciles_the_pending_profile() -> Result<()> {
     let (mut app, mut events, _) = make_test_app_with_channels().await;
     let primary = ThreadId::new();
     let displayed = ThreadId::new();
@@ -513,10 +512,23 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     );
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
     app.app_server_target = AppServerTarget::Remote {
-        endpoint: crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?,
+        endpoint: endpoint.clone(),
     };
     let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await?;
+        serve_reconnect_requests(tokio_tungstenite::accept_async(stream).await?, |request| {
+            assert_eq!(request.method, "thread/queue/delete");
+            let params = request.params.unwrap();
+            if params["threadId"] == displayed.to_string() {
+                return std::future::ready(Some(json!({"result":{"deleted":false}})));
+            }
+            assert_eq!(params["threadId"], primary.to_string());
+            assert_eq!(params["queuedSubmissionId"], "first");
+            std::future::ready(None)
+        })
+        .await?;
         let (stream, _) = listener.accept().await?;
         serve_reconnect_requests(tokio_tungstenite::accept_async(stream).await?, |request| {
             let id = request.params.as_ref().and_then(|params| params["threadId"].as_str());
@@ -527,6 +539,10 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
                 "source": "cli", "turns": []
             });
             std::future::ready(Some(match request.method.as_str() {
+                "thread/queue/delete" => {
+                    assert_eq!(request.params.as_ref().unwrap()["queuedSubmissionId"], "second");
+                    json!({"result":{"deleted":false}})
+                }
                 "thread/resume" => {
                     let pending = id == Some(primary.to_string().as_str());
                     json!({"result": {"thread": thread(if pending { primary } else { displayed }),
@@ -558,8 +574,57 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         })
         .await
     });
-    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let mut session = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        crate::connect_remote_app_server(endpoint).await?,
+        crate::app_server_session::ThreadParamsMode::Remote,
+    );
     let mut tui = crate::tui::test_support::make_test_tui()?;
+    let edit = |thread_id, name: &str| QueueEvent::Remove {
+        thread_id,
+        item: codex_app_server_protocol::QueuedSubmission {
+            id: name.into(),
+            client_user_message_id: name.into(),
+            tool_output: None,
+            responsesapi_client_metadata: None,
+            input: vec![UserInput::Text {
+                text: name.into(),
+                text_elements: Vec::new(),
+            }],
+        },
+        action: crate::app_command::PendingSteerCancelAction::Edit,
+    };
+    // The displayed edit already lost to dispatch. Its receipt is sitting in
+    // the old mailbox. The other edit lost its connection before a reply.
+    async fn next_receipt(
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+    ) -> Result<QueueEvent> {
+        Ok(tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AppEvent::Queue(event @ QueueEvent::Removed { .. }) =
+                    events.recv().await.expect("queue receipt")
+                {
+                    break event;
+                }
+            }
+        })
+        .await?)
+    }
+    app.handle_queue_event(&session, edit(displayed, "already sent"))
+        .await;
+    let refused = next_receipt(&mut events).await?;
+    assert!(matches!(
+        refused,
+        QueueEvent::Removed {
+            result: Ok(false),
+            ..
+        }
+    ));
+    app.handle_queue_event(&session, edit(primary, "first"))
+        .await;
+    let late = next_receipt(&mut events).await?;
+    assert!(matches!(late, QueueEvent::Removed { result: Err(_), .. }));
+    app.app_event_tx.send(AppEvent::Queue(refused));
     app.begin_reconnect();
     let connected = reconnect(
         session.backend_id(),
@@ -581,6 +646,20 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     .await?;
     app.settle_navigation(&mut tui, &mut session).await?;
     assert!(app.pending_server_profiles.contains_key(&primary));
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+    app.handle_queue_event(&session, edit(primary, "second"))
+        .await;
+    app.handle_queue_event(&session, late).await;
+    assert!(app.queued_messages.has_pending_removals());
+    let receipt = next_receipt(&mut events).await?;
+    assert!(matches!(
+        receipt,
+        QueueEvent::Removed {
+            result: Ok(false),
+            ..
+        }
+    ));
+    app.handle_queue_event(&session, receipt).await;
 
     app.select_agent_thread_and_settle(&mut tui, &mut session, primary)
         .await?;
@@ -602,6 +681,10 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
             .map(|profile| profile.id.as_str()),
         Some("server-only")
     );
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "first");
+    assert!(!app.chat_widget.maybe_send_next_queued_input());
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     app.chat_widget
         .restore_user_message_to_composer("safe follow-up".into());
     app.chat_widget

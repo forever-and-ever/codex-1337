@@ -10,7 +10,6 @@ use super::KeyEvent;
 use super::KeyEventKind;
 use super::KeyModifiers;
 use super::LocalImageAttachment;
-use super::MessageDelivery;
 use super::PendingSteer;
 use super::QueuedUserMessage;
 use super::ThreadComposerState;
@@ -286,7 +285,7 @@ impl ChatWidget {
         self.refresh_pending_input_preview();
     }
 
-    fn restore_submission_messages(&mut self, messages: Vec<UserMessage>) {
+    pub(crate) fn restore_submission_messages(&mut self, messages: Vec<UserMessage>) {
         if messages.is_empty() {
             return;
         }
@@ -346,6 +345,10 @@ impl ThreadInputState {
         action: DraftDisposition,
     ) {
         let messages = self.input_queue.recover_submission_drafts(drafts, action);
+        self.restore_submission_messages(messages);
+    }
+
+    pub(crate) fn restore_submission_messages(&mut self, messages: Vec<UserMessage>) {
         if !messages.is_empty() {
             self.composer = Some(
                 self.composer
@@ -365,12 +368,7 @@ impl ThreadInputState {
             .input_queue
             .finish_submission_cancel(client_id, action, cancelled)
         {
-            self.composer = Some(
-                self.composer
-                    .take()
-                    .unwrap_or_default()
-                    .prepend_messages(vec![message]),
-            );
+            self.restore_submission_messages(vec![message]);
         }
     }
 }
@@ -537,41 +535,41 @@ fn recover_into_queue(
     drafts: Vec<SubmissionDraft>,
     uncertain_id: Option<&str>,
 ) {
-    // A detach can park the same submission before its refusal reaches App.
-    // Reconcile it in place, preserving its position and original attachments.
-    let mut parked = queue
-        .iter_mut()
-        .filter_map(|entry| {
-            let id = entry.unconfirmed_user_message_id()?.to_owned();
-            Some((id, &mut entry.delivery))
+    let mut batch: Vec<_> = drafts
+        .into_iter()
+        .map(|draft| {
+            let source = match &draft.origin {
+                DraftOrigin::Append { appended, .. } => appended.source,
+                DraftOrigin::Message { source } => *source,
+            };
+            (
+                draft.client_id,
+                QueuedUserMessage {
+                    source,
+                    ..draft.message.into()
+                },
+            )
         })
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut drafts = drafts;
-    drafts.retain(|draft| {
-        let Some(delivery) = parked.remove(&draft.client_id) else {
-            return true;
-        };
-        if uncertain_id != Some(draft.client_id.as_str()) {
-            *delivery = MessageDelivery::Unsent;
-        }
-        false
-    });
-    for draft in drafts.into_iter().rev() {
-        let delivery = if uncertain_id == Some(draft.client_id.as_str()) {
-            MessageDelivery::Unconfirmed(Some(draft.client_id))
-        } else {
-            MessageDelivery::Unsent
-        };
-        let source = match &draft.origin {
-            DraftOrigin::Append { appended, .. } => appended.source,
-            DraftOrigin::Message { source } => *source,
-        };
-        queue.push_front(QueuedUserMessage {
-            delivery,
-            source,
-            ..QueuedUserMessage::from(draft.message)
+        .collect();
+    // Detach can park a richer copy before the worker retires. Move that copy
+    // into its slot in the batch, not behind the drafts that followed it.
+    if !queue.is_empty() {
+        let mut slots = batch
+            .iter_mut()
+            .map(|(id, message)| (id.as_str(), message))
+            .collect::<std::collections::HashMap<_, _>>();
+        queue.retain_mut(|parked| {
+            let Some(slot) = parked
+                .unconfirmed_user_message_id()
+                .and_then(|id| slots.remove(id))
+            else {
+                return true;
+            };
+            std::mem::swap(slot, parked);
+            false
         });
     }
+    QueuedUserMessage::prepend(queue, batch, uncertain_id);
 }
 fn steer_draft(steer: &PendingSteer) -> SubmissionDraft {
     SubmissionDraft {

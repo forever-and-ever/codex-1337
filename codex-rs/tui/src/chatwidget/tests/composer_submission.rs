@@ -2340,15 +2340,11 @@ async fn resumed_steers_reconcile_by_client_id_and_hold_unmatched_admissions() {
     chat.input_queue
         .queued_user_messages
         .push_back(UserMessage::from("next draft").into());
-    let mut input = chat
-        .capture_thread_input_state()
-        .expect("saved session input");
-    input.reconcile_confirmed_messages(&["confirmed".into()]);
-    chat.restore_thread_input_state(
-        Some(input),
-        ThreadInputStateRestoreMode {
-            preserve_in_flight_turn: false,
-        },
+    let input = chat.capture_thread_input_state();
+    chat.restore_reconnected_input(
+        input,
+        &["confirmed".into()],
+        crate::chatwidget::ThreadInputSettingsAuthority::Retained,
     );
     assert_eq!(
         chat.queued_user_message_texts(),
@@ -2405,7 +2401,7 @@ async fn restore_thread_input_state_applies_running_state_policy() {
             ..Default::default()
         },
         reconnect_pending: false,
-        current_collaboration_mode: chat.current_collaboration_mode.clone(),
+        current_collaboration_mode: Some(chat.current_collaboration_mode.clone()),
         active_collaboration_mask: chat.active_collaboration_mask.clone(),
         plan_mode_reasoning_effort: chat.config.plan_mode_reasoning_effort.clone(),
         status_surface_overrides: StatusSurfaceOverrides::default(),

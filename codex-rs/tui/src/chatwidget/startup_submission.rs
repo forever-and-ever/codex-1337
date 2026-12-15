@@ -61,8 +61,7 @@ impl ChatWidget {
             || self.is_user_turn_pending_or_running()
             || self.input_queue_frontend.submissions_paused()
             || self.submission_settings_pending()
-            || self.input_queue.recovered_queue
-            || self.input_queue.has_unconfirmed_messages()
+            || self.input_queue.blocks_autosend()
         {
             return;
         }

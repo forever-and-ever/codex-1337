@@ -144,10 +144,9 @@ impl ChatWidget {
     }
 
     pub(super) fn reconcile_recovered_messages(&mut self, confirmed_message_ids: &[String]) {
-        self.input_queue.queued_user_messages.retain(|message| {
-            !matches!(&message.delivery,
-        MessageDelivery::Unconfirmed(Some(id)) if confirmed_message_ids.contains(id))
-        });
+        self.input_queue
+            .queued_user_messages
+            .retain(|message| !message.confirmed(confirmed_message_ids));
         self.refresh_pending_input_preview();
     }
 

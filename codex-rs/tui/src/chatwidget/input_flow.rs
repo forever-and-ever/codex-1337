@@ -338,8 +338,7 @@ impl ChatWidget {
             || self.has_misalignment_policy_violation()
             || self.input_queue_frontend.submissions_paused()
             || self.submission_settings_pending()
-            || self.input_queue.recovered_queue
-            || self.input_queue.has_unconfirmed_messages()
+            || self.input_queue.blocks_autosend()
         {
             return false;
         }
