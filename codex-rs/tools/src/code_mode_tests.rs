@@ -46,7 +46,7 @@ fn code_mode_materializes_mcp_output_schemas() {
 }
 
 #[test]
-fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
+fn code_mode_keeps_input_constraints_when_native_compaction_drops_them() {
     use codex_code_mode::SchemaComposition;
 
     let source = json!({
@@ -54,8 +54,13 @@ fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
         "properties": {
             "a/~": {"allOf": [{"properties": {}}, {"type": "object", "properties": {}}]},
             "timeoutMs": {"type": "integer", "minimum": 0, "maximum": 120000},
-            "targets": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1}}
-        }
+            "targets": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1}},
+            "ops": {"type": "array", "items": {"$ref": "#/$defs/Op"}}
+        },
+        "$defs": {"Op": {"oneOf": [
+            {"type": "object", "properties": {"op": {"type": "string", "enum": ["start"]}}, "required": ["op"]},
+            {"type": "object", "properties": {"op": {"type": "string", "enum": ["stop"]}}, "required": ["op"]}
+        ]}}
     });
     let options = super::CodeModeSchemaOptions {
         composition: SchemaComposition::IntersectSiblings,
@@ -96,7 +101,10 @@ fn code_mode_restores_only_omitted_mcp_types_that_survive_compaction() {
     );
 
     let compacted = parse(Some(1));
-    assert!(compacted.inferred_type_paths.is_empty());
+    let native = serde_json::to_value(&compacted).unwrap();
+    assert_eq!(native["properties"]["ops"]["items"], json!({}));
+    assert!(native.get("$defs").is_none());
+    assert_eq!(options.input_schema(&compacted), Some(source));
 }
 
 #[test]

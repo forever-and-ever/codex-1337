@@ -84,8 +84,8 @@ pub(crate) fn parse_external_tool_input_schema(
 ) -> Result<JsonSchema, serde_json::Error> {
     let budget = max_bytes.unwrap_or(DEFAULT_COMPACT_TOOL_SCHEMA_BYTES);
     let (mut value, mut inferred_types) = prepare_tool_input_schema(input_schema);
-    let mut schema = compact_large_tool_schema(&mut value, budget)?;
-    // Compaction and definition pruning can discard a whole subtree, but never move one.
+    let mut schema = JsonSchema::project_external(&mut value, budget)?;
+    // Only pruning of unreachable definitions can remove paths from discovery.
     inferred_types.retain(|path| {
         value
             .pointer(path.as_str())

@@ -54,7 +54,12 @@ Settings:
 -- request 2 (turn) --
 04:custom_tool_call/exec:
     const results = ["default_schema", "expanded_schema"].map(server => {
-      const description = describe_tool(`mcp__${server}__search`);
+      const name = `mcp__${server}__search`;
+      const description = describe_tool(name);
+      const {input} = JSON.parse(describe_tool(name, {detail: "schema"}));
+      if (input.properties.ops.items.$ref !== '#/$defs/Op') throw Error(name + ": missing reference");
+      if (input.$defs.Op.oneOf.length !== 48) throw Error(name + ": missing variants");
+      if (!description.includes("step_47")) throw Error(name + ": missing description");
       return [description.includes("budget_description_marker"), description.includes("query (required): string")];
     });
     const shared = describe_tool("mcp__default_schema__shared");

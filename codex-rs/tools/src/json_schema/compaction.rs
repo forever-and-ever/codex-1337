@@ -25,25 +25,46 @@ pub(super) fn compact_large_tool_schema(
     value: &mut JsonValue,
     max_bytes: usize,
 ) -> serde_json::Result<JsonSchema> {
-    for pass in LARGE_SCHEMA_COMPACTION_PASSES {
-        let schema = JsonSchema::deserialize(&*value)?;
-        if serialized_json_bytes(&schema).is_ok_and(|bytes| bytes > max_bytes) {
-            pass(value);
-        } else {
+    match fit_descriptions(value, max_bytes)? {
+        Some(schema) => Ok(schema),
+        None => compact_structure(value, max_bytes),
+    }
+}
+
+fn fits(value: &JsonValue, max_bytes: usize) -> serde_json::Result<Option<JsonSchema>> {
+    let schema = JsonSchema::deserialize(value)?;
+    let oversized = serialized_json_bytes(&schema).is_ok_and(|bytes| bytes > max_bytes);
+    Ok((!oversized).then_some(schema))
+}
+
+/// This is the last point at which the arguments still have their full shape.
+pub(super) fn fit_descriptions(
+    value: &mut JsonValue,
+    max_bytes: usize,
+) -> serde_json::Result<Option<JsonSchema>> {
+    if let Some(schema) = fits(value, max_bytes)? {
+        return Ok(Some(schema));
+    }
+    strip_schema_descriptions(value);
+    fits(value, max_bytes)
+}
+
+pub(super) fn compact_structure(
+    value: &mut JsonValue,
+    max_bytes: usize,
+) -> serde_json::Result<JsonSchema> {
+    for pass in [
+        drop_schema_definitions,
+        collapse_deep_schema_objects_from_root,
+    ] {
+        pass(value);
+        if let Some(schema) = fits(value, max_bytes)? {
             return Ok(schema);
         }
     }
+    prune_schema_compositions(value);
     JsonSchema::deserialize(&*value)
 }
-
-type LargeSchemaCompactionPass = fn(&mut JsonValue);
-
-const LARGE_SCHEMA_COMPACTION_PASSES: &[LargeSchemaCompactionPass] = &[
-    strip_schema_descriptions,
-    drop_schema_definitions,
-    collapse_deep_schema_objects_from_root,
-    prune_schema_compositions,
-];
 
 fn collapse_deep_schema_objects_from_root(value: &mut JsonValue) {
     collapse_deep_schema_objects(value, /*depth*/ 0);

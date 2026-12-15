@@ -1085,6 +1085,20 @@ pub(super) async fn mcp_schema_max_bytes_scenario() -> Result<Vec<ResponsesReque
         "{}budget_description_marker",
         "parameter guidance ".repeat(2_500)
     );
+    // This input needs structural compaction even after parameter prose is stripped.
+    let operations = (0..48)
+        .map(|i| {
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "const": format!("step_{i}")},
+                    "size": {"type": "integer", "minimum": 1}
+                },
+                "required": ["op", "size"],
+                "additionalProperties": false
+            })
+        })
+        .collect::<Vec<_>>();
     let shared_description = format!(
         "{}code_mode_description_marker",
         "reference guidance ".repeat(120)
@@ -1110,7 +1124,11 @@ pub(super) async fn mcp_schema_max_bytes_scenario() -> Result<Vec<ResponsesReque
                     "description": "Search for matching content.",
                     "inputSchema": {
                         "type": "object",
-                        "properties": {"query": {"type": "string", "description": parameter_description}},
+                        "properties": {
+                            "query": {"type": "string", "description": parameter_description},
+                            "ops": {"type": "array", "items": {"$ref": "#/$defs/Op"}}
+                        },
+                        "$defs": {"Op": {"oneOf": operations}},
                         "required": ["query"],
                         "additionalProperties": false,
                     },
@@ -1154,7 +1172,12 @@ pub(super) async fn mcp_schema_max_bytes_scenario() -> Result<Vec<ResponsesReque
     wait_for_mcp_server(&test.codex, "expanded_schema").await?;
     let lookup = r#"
 const results = ["default_schema", "expanded_schema"].map(server => {
-  const description = describe_tool(`mcp__${server}__search`);
+  const name = `mcp__${server}__search`;
+  const description = describe_tool(name);
+  const {input} = JSON.parse(describe_tool(name, {detail: "schema"}));
+  if (input.properties.ops.items.$ref !== '#/$defs/Op') throw Error(name + ": missing reference");
+  if (input.$defs.Op.oneOf.length !== 48) throw Error(name + ": missing variants");
+  if (!description.includes("step_47")) throw Error(name + ": missing description");
   return [description.includes("budget_description_marker"), description.includes("query (required): string")];
 });
 const shared = describe_tool("mcp__default_schema__shared");
