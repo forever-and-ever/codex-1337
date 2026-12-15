@@ -276,7 +276,7 @@ impl App {
         }
         let thread_label = Some(self.thread_label(thread_id));
         Ok(match request {
-            ServerRequest::CommandExecutionRequestApproval { params, .. } => {
+            ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
                 let network_approval_context = params.network_approval_context.clone();
                 let additional_permissions = params.additional_permissions.clone();
                 let proposed_execpolicy_amendment = params.proposed_execpolicy_amendment.clone();
@@ -286,10 +286,7 @@ impl App {
                     kind: params.kind,
                     thread_id,
                     thread_label,
-                    id: params
-                        .approval_id
-                        .clone()
-                        .unwrap_or_else(|| params.item_id.clone()),
+                    id: request_id.clone(),
                     environment_id: params.environment_id.clone(),
                     command: params
                         .command
@@ -312,12 +309,13 @@ impl App {
                     approval,
                 )))
             }
-            ServerRequest::FileChangeRequestApproval { params, .. } => Some(
+            ServerRequest::FileChangeRequestApproval { request_id, params } => Some(
                 ThreadInteractiveRequest::Approval(ApprovalRequest::ApplyPatch(
                     ApplyPatchApprovalRequest {
                     thread_id,
                     thread_label,
-                    id: params.item_id.clone(),
+                    id: request_id.clone(),
+                    item_id: params.item_id.clone(),
                     reason: params.reason.clone(),
                     cwd: self
                         .thread_cwd(thread_id)
@@ -463,7 +461,8 @@ impl App {
                 history_cell::new_patch_events(request.changes.clone(), &request.cwd)
                     .into_iter()
                     .map(|cell| {
-                        Arc::new(cell.with_activity_id(request.id.clone())) as Arc<dyn HistoryCell>
+                        Arc::new(cell.with_activity_id(request.item_id.clone()))
+                            as Arc<dyn HistoryCell>
                     }),
             ));
     }
@@ -1095,13 +1094,10 @@ impl App {
             .take_resolution_record(&thread_id.to_string(), op)
             .map_err(|err| color_eyre::eyre::eyre!(err))?
         else {
-            // A stale consent callback cannot resolve a different pending request.
-            return Ok(matches!(
-                op,
-                AppCommand::UserInputAnswer { .. } | AppCommand::RequestPermissionsResponse { .. }
-            ));
+            // A late answer is consumed here. It cannot fall through to another transport.
+            return Ok(super::app_server_requests::answer_for(op).is_some());
         };
-        let Some(reply) = resolution.request.reply else {
+        let Some(reply) = resolution.reply else {
             return Err(color_eyre::eyre::eyre!(
                 "Missing original app-server connection for pending request"
             ));

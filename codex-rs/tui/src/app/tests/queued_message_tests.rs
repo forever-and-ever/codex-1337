@@ -932,18 +932,17 @@ async fn stalled_submission_does_not_block_queued_edit_or_typing() -> Result<()>
             .is_none()
     );
     let decision = AppCommand::PatchApproval {
-        id: "response-patch".into(),
+        id: approval.id().clone(),
         decision: codex_app_server_protocol::FileChangeApprovalDecision::Cancel,
     };
     let responses_before = recorded_params(&requests, "server/request/response").len();
-    assert!(
-        app.try_resolve_app_server_request(&server, other_id, &decision)
-            .await?
-    );
-    assert!(
-        !app.try_resolve_app_server_request(&server, other_id, &decision)
-            .await?
-    );
+    // The dispatcher absorbs both clicks, but only the first has a live recipient.
+    for _ in 0..2 {
+        assert!(
+            app.try_resolve_app_server_request(&server, other_id, &decision)
+                .await?
+        );
+    }
     let delivery = time::timeout(
         Duration::from_secs(5),
         app.server_operations.control_rx.recv(),

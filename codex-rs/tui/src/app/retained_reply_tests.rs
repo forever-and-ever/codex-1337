@@ -115,7 +115,7 @@ fn command_request(thread_id: ThreadId) -> ServerRequest {
 
 #[tokio::test]
 async fn direct_and_buffered_colliding_ids_reply_on_their_origin() -> color_eyre::Result<()> {
-    let (mut app, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+    let (mut app, mut events, _ops) = crate::app::tests::make_test_app_with_channels().await;
     let (command_server, mut command_replies, command_task) = connection().await?;
     let (mut patch_server, mut patch_replies, patch_task) = connection().await?;
     let command_thread = ThreadId::new();
@@ -129,6 +129,39 @@ async fn direct_and_buffered_colliding_ids_reply_on_their_origin() -> color_eyre
         .entry(patch_thread)
         .or_default();
 
+    // The click has left the widget but the old prompt is withdrawn before
+    // the mailbox drains. Its label is reused and even the RPC IDs print alike.
+    app.chat_widget
+        .handle_thread_session(crate::app::tests::test_thread_session(
+            command_thread,
+            app.config.cwd.to_path_buf(),
+        ));
+    let mut expired = command_request(command_thread);
+    let ServerRequest::CommandExecutionRequestApproval { request_id, .. } = &mut expired else {
+        unreachable!()
+    };
+    *request_id = AppServerRequestId::String("7".into());
+    app.pending_app_server_requests
+        .note_buffered_request(&BufferedServerRequest::new(
+            expired.clone(),
+            &command_server.request_handle(),
+        ));
+    app.chat_widget.handle_server_request(expired.clone(), None);
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyCode::Char('y').into());
+    let delayed = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::SubmitThreadOp {
+                thread_id,
+                op: op @ AppCommand::ExecApproval { .. },
+            } if thread_id == command_thread => Some(op),
+            _ => None,
+        })
+        .expect("approval from previous prompt");
+    app.pending_app_server_requests
+        .resolve_notification(&command_thread.to_string(), expired.id())
+        .unwrap();
+
     app.handle_app_server_event(
         &command_server,
         AppServerEvent::ServerRequest(Box::new(command_request(command_thread))),
@@ -140,12 +173,33 @@ async fn direct_and_buffered_colliding_ids_reply_on_their_origin() -> color_eyre
     )
     .await;
 
+    // Neither a duplicate from a different worker nor a wrong-kind response
+    // can replace or consume the outstanding command.
+    app.pending_app_server_requests
+        .note_buffered_request(&BufferedServerRequest::new(
+            command_request(command_thread),
+            &patch_server.request_handle(),
+        ));
+    app.submit_thread_op(
+        &mut patch_server,
+        command_thread,
+        AppCommand::PatchApproval {
+            id: AppServerRequestId::Integer(7),
+            decision: FileChangeApprovalDecision::Accept,
+        },
+    )
+    .await?;
+    app.submit_thread_op(&mut patch_server, command_thread, delayed)
+        .await?;
+    assert!(
+        app.pending_app_server_requests
+            .contains_server_request(&command_request(command_thread))
+    );
     app.submit_thread_op(
         &mut patch_server,
         command_thread,
         AppCommand::ExecApproval {
-            id: "command".into(),
-            turn_id: None,
+            id: AppServerRequestId::Integer(7),
             decision: CommandExecutionApprovalDecision::Decline,
         },
     )
@@ -158,7 +212,7 @@ async fn direct_and_buffered_colliding_ids_reply_on_their_origin() -> color_eyre
         &mut patch_server,
         patch_thread,
         AppCommand::PatchApproval {
-            id: "patch".into(),
+            id: AppServerRequestId::Integer(7),
             decision: FileChangeApprovalDecision::Accept,
         },
     )
@@ -203,7 +257,7 @@ async fn closed_origin_consumes_reply_without_falling_through() -> color_eyre::R
             &current,
             thread,
             &AppCommand::PatchApproval {
-                id: "patch".into(),
+                id: AppServerRequestId::Integer(7),
                 decision: FileChangeApprovalDecision::Accept,
             },
         )

@@ -44,6 +44,7 @@ fn make_view_for_request(
     let (decision_tx, decision_rx) = unbounded_channel();
     let keymap = crate::keymap::RuntimeKeymap::defaults();
     let view = UserVerificationView::new(
+        codex_protocol::ThreadId::new(),
         request,
         AppEventSender::new(app_tx),
         keymap.approval,
@@ -118,16 +119,18 @@ fn resolved_request_dismisses_the_matching_waiting_view() {
     let (mut view, _app_rx) = make_view();
     view.state = UserVerificationState::Waiting;
     assert!(
-        !view.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-            server_name: "other".to_string(),
-            request_id: RequestId::Integer(12)
-        })
+        !view.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+            view.thread_id,
+            RequestId::Integer(12),
+            "other".to_string()
+        ))
     );
     assert!(
-        view.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-            server_name: "deployments".to_string(),
-            request_id: RequestId::Integer(12)
-        })
+        view.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+            view.thread_id,
+            RequestId::Integer(12),
+            "deployments".to_string()
+        ))
     );
     assert!(view.is_complete());
 }

@@ -1011,19 +1011,12 @@ impl ChatWidget {
     pub(crate) fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) {
         // A remotely resolved request must not remain user-actionable. It may be
         // materialized in the bottom pane or still deferred behind active streaming.
-        let request_thread_id = match request {
-            ResolvedAppServerRequest::ExecApproval { thread_id, .. }
-            | ResolvedAppServerRequest::FileChangeApproval { thread_id, .. }
-            | ResolvedAppServerRequest::PermissionsApproval { thread_id, .. } => {
-                Some(thread_id.as_str())
-            }
-            ResolvedAppServerRequest::UserInput { .. }
-            | ResolvedAppServerRequest::McpElicitation { .. } => None,
-        };
-        let removed_deferred = request_thread_id.is_none_or(|request_thread_id| {
-            self.thread_id
-                .is_some_and(|thread_id| thread_id.to_string() == request_thread_id)
-        }) && self.interrupts.remove_resolved_prompt(request);
+        // Deferred events belong to this widget's thread. Visible prompts may instead
+        // belong to a background agent; each view checks its own thread and request.
+        let removed_deferred = self
+            .thread_id
+            .is_some_and(|thread| thread.to_string() == request.thread_id)
+            && self.interrupts.remove_resolved_prompt(request);
         let had_modal_or_popup = !self.bottom_pane.no_modal_or_popup_active();
         let removed_visible = self.bottom_pane.dismiss_app_server_request(request);
         if removed_visible && had_modal_or_popup && self.bottom_pane.no_modal_or_popup_active() {

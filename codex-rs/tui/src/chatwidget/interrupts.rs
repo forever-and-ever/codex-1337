@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 
+use crate::app::app_server_requests::Prompt;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::approval_events::ApplyPatchApprovalRequestEvent;
 use crate::approval_events::ExecApprovalRequestEvent;
@@ -18,8 +19,8 @@ use super::ChatWidget;
 
 #[derive(Debug)]
 pub(crate) enum QueuedInterrupt {
-    ExecApproval(ExecApprovalRequestEvent),
-    ApplyPatchApproval(ApplyPatchApprovalRequestEvent),
+    ExecApproval((AppServerRequestId, ExecApprovalRequestEvent)),
+    ApplyPatchApproval((AppServerRequestId, ApplyPatchApprovalRequestEvent)),
     Elicitation {
         request_id: AppServerRequestId,
         params: McpServerElicitationRequestParams,
@@ -61,11 +62,17 @@ impl InterruptManager {
         })
     }
 
-    pub(crate) fn push_exec_approval(&mut self, ev: ExecApprovalRequestEvent) {
+    pub(crate) fn push_exec_approval(
+        &mut self,
+        ev: (AppServerRequestId, ExecApprovalRequestEvent),
+    ) {
         self.queue.push_back(QueuedInterrupt::ExecApproval(ev));
     }
 
-    pub(crate) fn push_apply_patch_approval(&mut self, ev: ApplyPatchApprovalRequestEvent) {
+    pub(crate) fn push_apply_patch_approval(
+        &mut self,
+        ev: (AppServerRequestId, ApplyPatchApprovalRequestEvent),
+    ) {
         self.queue
             .push_back(QueuedInterrupt::ApplyPatchApproval(ev));
     }
@@ -148,31 +155,17 @@ impl InterruptManager {
 
 impl QueuedInterrupt {
     fn matches_resolved_prompt(&self, request: &ResolvedAppServerRequest) -> bool {
-        match self {
-            QueuedInterrupt::ExecApproval(ev) => {
-                matches!(request, ResolvedAppServerRequest::ExecApproval { id, .. }
-                    if ev.effective_approval_id() == id.as_str())
+        let (id, prompt) = match self {
+            Self::ExecApproval((id, _)) => (id, Prompt::Command),
+            Self::ApplyPatchApproval((id, _)) => (id, Prompt::Patch),
+            Self::Elicitation { request_id, params } => {
+                (request_id, Prompt::Mcp(params.server_name.as_str()))
             }
-            QueuedInterrupt::ApplyPatchApproval(ev) => {
-                matches!(request, ResolvedAppServerRequest::FileChangeApproval { id, .. }
-                    if ev.call_id == id.as_str())
-            }
-            QueuedInterrupt::Elicitation { request_id, params } => {
-                matches!(request, ResolvedAppServerRequest::McpElicitation {
-                    server_name,
-                    request_id: resolved_request_id,
-                } if params.server_name == server_name.as_str() && request_id == resolved_request_id)
-            }
-            QueuedInterrupt::RequestPermissions(ev) => {
-                matches!(request, ResolvedAppServerRequest::PermissionsApproval { request_id, .. }
-                    if &ev.request_id == request_id)
-            }
-            QueuedInterrupt::RequestUserInput(ev) => {
-                matches!(request, ResolvedAppServerRequest::UserInput { request_id }
-                    if &ev.request_id == request_id)
-            }
-            QueuedInterrupt::ItemStarted(_) | QueuedInterrupt::ItemCompleted(_) => false,
-        }
+            Self::RequestPermissions(ev) => (&ev.request_id, Prompt::Permissions),
+            Self::RequestUserInput(ev) => (&ev.request_id, Prompt::Question(())),
+            Self::ItemStarted(_) | Self::ItemCompleted(_) => return false,
+        };
+        &request.request_id == id && request.prompt.matches(&prompt)
     }
 }
 
@@ -240,11 +233,11 @@ mod tests {
         manager.push_user_input(user_input("call-b"));
         assert!(manager.has_pending_prompt());
 
-        assert!(
-            manager.remove_resolved_prompt(&ResolvedAppServerRequest::UserInput {
-                request_id: AppServerRequestId::String("call-b".to_string()),
-            })
-        );
+        assert!(manager.remove_resolved_prompt(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: AppServerRequestId::String("call-b".to_string()),
+            prompt: crate::app::app_server_requests::Prompt::Question(()),
+        }));
 
         assert_eq!(manager.queue.len(), 1);
         assert!(manager.has_pending_prompt());
@@ -255,33 +248,34 @@ mod tests {
             remaining.request_id,
             AppServerRequestId::String("call-a".into())
         );
-        assert!(
-            manager.remove_resolved_prompt(&ResolvedAppServerRequest::UserInput {
-                request_id: AppServerRequestId::String("call-a".to_string()),
-            })
-        );
+        assert!(manager.remove_resolved_prompt(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: AppServerRequestId::String("call-a".to_string()),
+            prompt: crate::app::app_server_requests::Prompt::Question(()),
+        }));
         assert!(!manager.has_pending_prompt());
     }
 
     #[test]
-    fn remove_resolved_prompt_matches_exec_approval_id() {
+    fn remove_resolved_prompt_matches_exec_request_id() {
         let mut manager = InterruptManager::new();
-        manager.push_exec_approval(exec_approval("call", Some("approval")));
+        manager.push_exec_approval((
+            AppServerRequestId::Integer(7),
+            exec_approval("call", Some("approval")),
+        ));
 
-        assert!(
-            !manager.remove_resolved_prompt(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: "thread-1".to_string(),
-                id: "call".to_string(),
-            })
-        );
+        assert!(!manager.remove_resolved_prompt(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: AppServerRequestId::String("call".into()),
+            prompt: Prompt::Command,
+        }));
         assert_eq!(manager.queue.len(), 1);
 
-        assert!(
-            manager.remove_resolved_prompt(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: "thread-1".to_string(),
-                id: "approval".to_string(),
-            })
-        );
+        assert!(manager.remove_resolved_prompt(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: AppServerRequestId::Integer(7),
+            prompt: Prompt::Command,
+        }));
         assert!(manager.queue.is_empty());
     }
 
@@ -291,12 +285,11 @@ mod tests {
         manager.push_item_started(command_execution("call"));
         assert!(!manager.has_pending_prompt());
 
-        assert!(
-            !manager.remove_resolved_prompt(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: "thread-1".to_string(),
-                id: "call".to_string(),
-            })
-        );
+        assert!(!manager.remove_resolved_prompt(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: AppServerRequestId::String("call".into()),
+            prompt: Prompt::Command,
+        }));
 
         assert_eq!(manager.queue.len(), 1);
         assert!(matches!(

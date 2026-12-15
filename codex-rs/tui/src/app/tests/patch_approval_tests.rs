@@ -149,7 +149,7 @@ fn assert_decision(
             submitted.push((thread_id, op));
         }
     }
-    let expected_op = AppCommand::patch_approval(ITEM_ID.to_string(), decision.clone());
+    let expected_op = AppCommand::patch_approval(AppServerRequestId::Integer(17), decision.clone());
     assert_eq!(submitted, vec![(thread_id, expected_op.clone())]);
     let thread_id = thread_id.to_string();
     assert_eq!(
@@ -231,7 +231,7 @@ async fn active_patch_approval_pager_preserves_changes_and_accepts_once() -> Res
     });
     let request = open_patch(&mut app, &mut rx);
     assert_eq!(request.changes, expected_changes());
-    assert_eq!(request.id, ITEM_ID);
+    assert_eq!(request.id, AppServerRequestId::Integer(17));
     app.handle_event(
         &mut tui,
         &mut app_server,
@@ -269,7 +269,7 @@ async fn active_patch_approval_pager_preserves_changes_and_accepts_once() -> Res
     );
     let mut next_patch = open_patch(&mut app, &mut rx);
     assert_eq!(next_patch.changes, expected_changes());
-    next_patch.id = "next-patch".into();
+    next_patch.id = AppServerRequestId::Integer(18);
     app.chat_widget
         .push_approval_request(ApprovalRequest::ApplyPatch(next_patch));
     app.handle_tui_event(
@@ -284,7 +284,10 @@ async fn active_patch_approval_pager_preserves_changes_and_accepts_once() -> Res
         thread_id,
         FileChangeApprovalDecision::Accept,
     );
-    assert_eq!(open_patch(&mut app, &mut rx).id, "next-patch");
+    assert_eq!(
+        open_patch(&mut app, &mut rx).id,
+        AppServerRequestId::Integer(18)
+    );
     let mut output = vec!["more output".into(); usize::from(size.height)];
     output.push("after approval".into());
     app.insert_history_cell(

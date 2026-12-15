@@ -315,11 +315,8 @@ impl App {
                 if let Some(resolved) = self
                     .pending_app_server_requests
                     .resolve_notification(&notification.thread_id, &notification.request_id)
-                    && self.chat_widget.thread_id().map(|id| id.to_string())
-                        == Some(resolved.thread_id)
                 {
-                    self.chat_widget
-                        .dismiss_app_server_request(&resolved.request);
+                    self.chat_widget.dismiss_app_server_request(&resolved);
                     if self.startup_pending_protected_request {
                         self.startup_pending_protected_request =
                             self.chat_widget.has_active_modal()

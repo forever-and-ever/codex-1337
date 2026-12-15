@@ -15,18 +15,17 @@ impl ChatWidget {
             return;
         }
 
-        let id = request.id().to_string();
         match request {
-            ServerRequest::CommandExecutionRequestApproval { params, .. } => {
+            ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
                 let fallback_cwd = self.config.cwd.clone();
                 self.on_exec_approval_request(
-                    id,
+                    request_id,
                     exec_approval_request_from_params(params, &fallback_cwd),
                 );
             }
-            ServerRequest::FileChangeRequestApproval { params, .. } => {
+            ServerRequest::FileChangeRequestApproval { request_id, params } => {
                 self.on_apply_patch_approval_request(
-                    id,
+                    request_id,
                     patch_approval_request_from_params(params),
                 );
             }

@@ -620,11 +620,29 @@ async fn reconnect_restores_offscreen_edits_and_reconciles_the_pending_profile()
             ..
         }
     ));
+    // The old UI also owns a live prompt. Its decision has not left the
+    // mailbox when the connection is lost during the offscreen edit.
+    let prompt = exec_approval_request(displayed, "turn", "command", None);
+    app.handle_app_server_event(
+        &session,
+        codex_app_server_client::AppServerEvent::ServerRequest(Box::new(prompt.clone())),
+    )
+    .await;
+    assert!(
+        app.pending_app_server_requests
+            .contains_server_request(&prompt)
+    );
+    let old = app.app_event_tx.clone();
     app.handle_queue_event(&session, edit(primary, "first"))
         .await;
     let late = next_receipt(&mut events).await?;
     assert!(matches!(late, QueueEvent::Removed { result: Err(_), .. }));
     app.app_event_tx.send(AppEvent::Queue(refused));
+    old.exec_approval(
+        displayed,
+        prompt.id().clone(),
+        codex_app_server_protocol::CommandExecutionApprovalDecision::Accept,
+    );
     app.begin_reconnect();
     let connected = reconnect(
         session.backend_id(),
@@ -645,6 +663,39 @@ async fn reconnect_restores_offscreen_edits_and_reconciles_the_pending_profile()
     )
     .await?;
     app.settle_navigation(&mut tui, &mut session).await?;
+    // Even the same thread, item and numeric RPC ID on the replacement
+    // connection cannot receive the old click or a late callback.
+    assert!(
+        !app.pending_app_server_requests
+            .contains_server_request(&prompt)
+    );
+    app.handle_app_server_event(
+        &session,
+        codex_app_server_client::AppServerEvent::ServerRequest(Box::new(prompt.clone())),
+    )
+    .await;
+    assert!(old.channel().is_closed());
+    assert!(
+        app.pending_app_server_requests
+            .contains_server_request(&prompt)
+    );
+    assert!(app.server_operations.is_empty());
+    app.handle_app_server_event(
+        &session,
+        codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
+            ServerNotification::ServerRequestResolved(
+                codex_app_server_protocol::ServerRequestResolvedNotification {
+                    thread_id: displayed.to_string(),
+                    request_id: prompt.id().clone(),
+                },
+            ),
+        )),
+    )
+    .await;
+    assert!(
+        !app.pending_app_server_requests
+            .contains_server_request(&prompt)
+    );
     assert!(app.pending_server_profiles.contains_key(&primary));
     assert_eq!(app.chat_widget.composer_text_with_pending(), "");
     app.handle_queue_event(&session, edit(primary, "second"))

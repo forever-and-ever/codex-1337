@@ -127,10 +127,11 @@ impl App {
             }
         };
         self.chat_widget
-            .dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-                server_name: server_name.clone(),
-                request_id: request_id.clone(),
-            });
+            .dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+                thread_id,
+                request_id.clone(),
+                server_name.clone(),
+            ));
         self.submit_thread_op(
             app_server,
             thread_id,

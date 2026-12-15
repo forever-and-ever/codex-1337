@@ -13,6 +13,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Wrap;
 
+use crate::app::app_server_requests::Prompt;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPaneView;
@@ -61,6 +62,7 @@ enum UserVerificationState {
 }
 
 pub(crate) struct UserVerificationView {
+    thread_id: codex_protocol::ThreadId,
     request: UserVerificationRequest,
     on_decision: Box<dyn Fn(UserVerificationDecision)>,
     list: ListSelectionView,
@@ -73,6 +75,7 @@ pub(crate) struct UserVerificationView {
 
 impl UserVerificationView {
     pub(crate) fn new(
+        thread_id: codex_protocol::ThreadId,
         request: UserVerificationRequest,
         app_event_tx: AppEventSender,
         approval_keymap: ApprovalKeymap,
@@ -107,6 +110,7 @@ impl UserVerificationView {
             ..SelectionViewParams::picker()
         };
         Self {
+            thread_id,
             request,
             on_decision,
             list: ListSelectionView::new(params, app_event_tx.clone(), list_keymap.clone()),
@@ -203,8 +207,11 @@ impl BottomPaneView for UserVerificationView {
     }
 
     fn matches_app_server_request(&self, request: &ResolvedAppServerRequest) -> bool {
-        matches!(request, ResolvedAppServerRequest::McpElicitation { server_name, request_id }
-            if server_name == &self.request.server_name && request_id == &self.request.request_id)
+        request.targets(
+            self.thread_id,
+            &self.request.request_id,
+            Prompt::Mcp(&self.request.server_name),
+        )
     }
 
     fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
@@ -328,11 +335,11 @@ impl super::BottomPane {
         thread_id: codex_protocol::ThreadId,
         request: UserVerificationRequest,
     ) {
-        // App-server request IDs are shared across threads, unlike raw MCP request IDs.
-        let request_key = ResolvedAppServerRequest::McpElicitation {
-            server_name: request.server_name.clone(),
-            request_id: request.request_id.clone(),
-        };
+        let request_key = ResolvedAppServerRequest::mcp(
+            thread_id,
+            request.request_id.clone(),
+            request.server_name.clone(),
+        );
         if self
             .view_stack
             .iter()
@@ -344,6 +351,7 @@ impl super::BottomPane {
         let server_name = request.server_name.clone();
         let request_id = request.request_id.clone();
         let view = UserVerificationView::new(
+            thread_id,
             request,
             self.app_event_tx.clone(),
             self.keymap.approval.clone(),

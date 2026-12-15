@@ -1,7 +1,6 @@
 use crate::app::app_server_requests::AppServerRequestResolution;
 use crate::app::app_server_requests::PendingAppServerRequests;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
-use crate::app::app_server_requests::ResolvedThreadAppServerRequest;
 use crate::app_command::AppCommand;
 use crate::app_command::UserVerificationResponse;
 use codex_app_server_protocol::McpServerElicitationRequest;
@@ -178,13 +177,11 @@ fn user_verification_server_resolution_invalidates_the_inflight_result() {
         .expect("pending request");
     assert_eq!(
         pending.resolve_notification(thread_id(&request), request.id()),
-        Some(ResolvedThreadAppServerRequest {
-            thread_id: thread_id(&request).to_string(),
-            request: ResolvedAppServerRequest::McpElicitation {
-                server_name: "deployments".to_string(),
-                request_id: request.id().clone(),
-            },
-        })
+        Some(ResolvedAppServerRequest::mcp(
+            ThreadId::from_string(thread_id(&request)).unwrap(),
+            request.id().clone(),
+            "deployments".into()
+        ))
     );
     assert!(!pending.user_verification.is_pending(
         thread_id(&request),

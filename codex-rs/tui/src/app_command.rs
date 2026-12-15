@@ -165,12 +165,11 @@ pub(crate) enum AppCommand {
         collaboration_mode: Option<CollaborationMode>,
     },
     ExecApproval {
-        id: String,
-        turn_id: Option<String>,
+        id: AppServerRequestId,
         decision: CommandExecutionApprovalDecision,
     },
     PatchApproval {
-        id: String,
+        id: AppServerRequestId,
         decision: FileChangeApprovalDecision,
     },
     ResolveElicitation {
@@ -325,18 +324,16 @@ impl AppCommand {
     }
 
     pub(crate) fn exec_approval(
-        id: String,
-        turn_id: Option<String>,
+        id: AppServerRequestId,
         decision: CommandExecutionApprovalDecision,
     ) -> Self {
-        Self::ExecApproval {
-            id,
-            turn_id,
-            decision,
-        }
+        Self::ExecApproval { id, decision }
     }
 
-    pub(crate) fn patch_approval(id: String, decision: FileChangeApprovalDecision) -> Self {
+    pub(crate) fn patch_approval(
+        id: AppServerRequestId,
+        decision: FileChangeApprovalDecision,
+    ) -> Self {
         Self::PatchApproval { id, decision }
     }
 

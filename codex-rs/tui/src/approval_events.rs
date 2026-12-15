@@ -47,12 +47,6 @@ pub(crate) struct ExecApprovalRequestEvent {
 }
 
 impl ExecApprovalRequestEvent {
-    pub(crate) fn effective_approval_id(&self) -> String {
-        self.approval_id
-            .clone()
-            .unwrap_or_else(|| self.call_id.clone())
-    }
-
     pub(crate) fn effective_available_decisions(&self) -> Vec<CommandExecutionApprovalDecision> {
         match &self.available_decisions {
             Some(decisions) => decisions.clone(),

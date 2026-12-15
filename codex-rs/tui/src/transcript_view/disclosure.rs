@@ -10,6 +10,7 @@ use crate::bottom_pane::TranscriptFooter;
 use crate::key_hint::KeyBindingListExt;
 use crate::keymap::ListAction;
 use crate::keymap::RuntimeKeymap;
+use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use crossterm::event::KeyEvent;
 
@@ -22,7 +23,7 @@ pub(super) struct Disclosure {
     output_modes: HashMap<String, OutputChoice>,
     output_revision: u64,
     pub(super) focused: Option<ActivityFocus>,
-    pub(super) resume_after_approval: Option<(ThreadId, String)>,
+    pub(super) resume_after_approval: Option<(ThreadId, RequestId)>,
     pub(super) clamp_after_collapse: bool,
     pub(super) live_ids: Vec<String>,
     pub(super) keymap: RuntimeKeymap,
@@ -70,9 +71,9 @@ impl Disclosure {
 }
 
 impl TranscriptView {
-    pub(crate) fn sync_patch_approval(&mut self, current: Option<(ThreadId, &str)>) {
+    pub(crate) fn sync_patch_approval(&mut self, current: Option<(ThreadId, &RequestId)>) {
         if let Some((thread_id, id)) = &self.disclosure.resume_after_approval
-            && current != Some((*thread_id, id.as_str()))
+            && current != Some((*thread_id, id))
         {
             self.jump_to_latest();
         }

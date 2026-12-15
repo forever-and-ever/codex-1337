@@ -1530,7 +1530,7 @@ async fn apply_patch_approval_sends_op_with_call_id() {
             ..
         } = app_ev
         {
-            assert_eq!(id, "call-999");
+            assert_eq!(id, AppServerRequestId::String("sub-123".into()));
             assert_matches!(
                 decision,
                 codex_app_server_protocol::FileChangeApprovalDecision::Accept
@@ -1582,7 +1582,7 @@ async fn apply_patch_full_flow_integration_like() {
         .expect("expected op forwarded to codex channel");
     match forwarded {
         Op::PatchApproval { id, decision } => {
-            assert_eq!(id, "call-1");
+            assert_eq!(id, AppServerRequestId::String("sub-xyz".into()));
             assert_matches!(
                 decision,
                 codex_app_server_protocol::FileChangeApprovalDecision::Accept

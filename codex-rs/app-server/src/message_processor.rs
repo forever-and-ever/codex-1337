@@ -1052,7 +1052,7 @@ impl MessageProcessor {
             .gateway_connection_closed(connection_id);
         self.request_serialization_queues.discard_closed().await;
         self.outgoing
-            .disconnect_user_verification_connection(connection_id)
+            .disconnect_request_recipient(connection_id)
             .await;
         session_state.mcp_event_streams.clear().await;
         if timeout(

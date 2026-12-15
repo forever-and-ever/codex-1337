@@ -92,10 +92,16 @@ impl CodexThread {
 /// One reply to a live prompt. Dropping an unused handle releases the waiting
 /// tool. Keeping a handle does not keep the thread alive.
 pub struct ReplyTo<T> {
+    prompt: BoundPrompt,
+    closed: CancellationToken,
+    answer: Box<dyn FnOnce(T) -> Answer + Send + Sync>,
+}
+
+/// Only the registration addresses the waiter. A call label and turn, if
+/// present, travel with the answer for diagnostics, never for dispatch.
+struct BoundPrompt {
     thread: Weak<CodexThread>,
     id: Uuid,
-    answer: fn(Uuid, T) -> Answer,
-    closed: CancellationToken,
     abandon: DropGuard,
 }
 
@@ -104,14 +110,16 @@ impl<T> ReplyTo<T> {
         thread: &Arc<CodexThread>,
         id: Uuid,
         closed: CancellationToken,
-        answer: fn(Uuid, T) -> Answer,
+        answer: impl FnOnce(T) -> Answer + Send + Sync + 'static,
     ) -> Self {
         Self {
-            thread: Arc::downgrade(thread),
-            id,
-            answer,
-            abandon: closed.clone().drop_guard(),
+            prompt: BoundPrompt {
+                thread: Arc::downgrade(thread),
+                id,
+                abandon: closed.clone().drop_guard(),
+            },
             closed,
+            answer: Box::new(answer),
         }
     }
 
@@ -122,10 +130,11 @@ impl<T> ReplyTo<T> {
 
     /// Queue an answer. Core checks that the request is still live at dispatch.
     pub async fn send(self, response: T) -> CodexResult<()> {
-        let answer = (self.answer)(self.id, response);
-        self.enqueue(answer).await
+        self.prompt.enqueue((self.answer)(response)).await
     }
+}
 
+impl BoundPrompt {
     async fn enqueue(self, answer: Answer) -> CodexResult<()> {
         let thread = self.thread.upgrade().ok_or(CodexErr::InternalAgentDied)?;
         thread
@@ -133,6 +142,7 @@ impl<T> ReplyTo<T> {
             .submit_with_id(Box::new(Submission {
                 id: super::new_submission_id(),
                 op: SubmissionOp::Answer(Box::new(QueuedAnswer {
+                    id: self.id,
                     answer,
                     _abandon: self.abandon,
                 })),
@@ -151,30 +161,63 @@ impl ReplyTo<RequestPermissionsResponse> {
     /// Reject paths that could not be localized. Only a live request may
     /// report the error for its original turn and interrupt the turn serving it.
     pub async fn invalid_paths(self, message: String) -> CodexResult<()> {
-        let id = self.id;
-        self.enqueue(Answer::InvalidPaths(id, message)).await
+        self.prompt.enqueue(Answer::InvalidPaths(message)).await
     }
 }
 
 enum Answer {
-    Command(Uuid, Option<ReviewDecision>),
-    Patch(Uuid, ReviewDecision),
-    Permissions(Uuid, RequestPermissionsResponse),
-    InvalidPaths(Uuid, String),
-    Question(Uuid, RequestUserInputResponse),
+    Command {
+        label: String,
+        turn_id: String,
+        decision: Option<ReviewDecision>,
+    },
+    Patch {
+        label: String,
+        decision: ReviewDecision,
+    },
+    Permissions(RequestPermissionsResponse),
+    InvalidPaths(String),
+    Question(RequestUserInputResponse),
 }
 
 pub(crate) struct QueuedAnswer {
+    id: Uuid,
     answer: Answer,
     // A discarded submission must release the tool just like a lost callback.
     _abandon: DropGuard,
 }
 
+impl std::fmt::Debug for QueuedAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.answer {
+            Answer::Command {
+                label,
+                turn_id,
+                decision: Some(decision),
+            } => write!(
+                f,
+                "ExecApproval {{ id: {label:?}, turn_id: {:?}, decision: {} }}",
+                Some(turn_id),
+                decision.to_opaque_string()
+            ),
+            Answer::Patch { label, decision } => write!(
+                f,
+                "PatchApproval {{ id: {label:?}, decision: {} }}",
+                decision.to_opaque_string()
+            ),
+            Answer::Question(_)
+            | Answer::Permissions(_)
+            | Answer::InvalidPaths(_)
+            | Answer::Command { decision: None, .. } => f.write_str("Answer"),
+        }
+    }
+}
+
 impl QueuedAnswer {
     pub(super) fn kind(&self) -> &'static str {
         match self.answer {
-            Answer::Command(..) => "exec_approval",
-            Answer::Patch(..) => "patch_approval",
+            Answer::Command { .. } => "exec_approval",
+            Answer::Patch { .. } => "patch_approval",
             Answer::Permissions(..) | Answer::InvalidPaths(..) => "request_permissions_response",
             Answer::Question(..) => "user_input_answer",
         }
@@ -182,9 +225,10 @@ impl QueuedAnswer {
 
     pub(super) fn command_decline(&self) -> Option<(approval::Target<'_>, &ReviewDecision)> {
         match &self.answer {
-            Answer::Command(id, Some(decision @ ReviewDecision::Denied { .. })) => {
-                Some((approval::Target::Bound(*id), decision))
-            }
+            Answer::Command {
+                decision: Some(decision @ ReviewDecision::Denied { .. }),
+                ..
+            } => Some((approval::Target::Bound(self.id), decision)),
             _ => None,
         }
     }
@@ -194,21 +238,25 @@ impl QueuedAnswer {
         session: &Arc<Session>,
         submissions: Option<super::handlers::SubmissionQueue<'_>>,
     ) {
+        let id = self.id;
         match self.answer {
-            Answer::Command(id, Some(decision)) => {
+            Answer::Command {
+                decision: Some(decision),
+                ..
+            } => {
                 session
                     .resolve_command_reply(approval::Target::Bound(id), decision, submissions)
                     .await;
             }
-            Answer::Command(id, None) => session.fail_exec_approval(id).await,
-            Answer::Patch(id, decision) => {
+            Answer::Command { decision: None, .. } => session.fail_exec_approval(id).await,
+            Answer::Patch { decision, .. } => {
                 session
                     .resolve_patch_approval(approval::Target::Bound(id), decision)
                     .await
             }
-            Answer::Permissions(id, response) => session.answer_permissions(id, response).await,
-            Answer::InvalidPaths(id, message) => session.reject_permission_paths(id, message).await,
-            Answer::Question(id, response) => session.answer_question(id, response).await,
+            Answer::Permissions(response) => session.answer_permissions(id, response).await,
+            Answer::InvalidPaths(message) => session.reject_permission_paths(id, message).await,
+            Answer::Question(response) => session.answer_question(id, response).await,
         }
     }
 }

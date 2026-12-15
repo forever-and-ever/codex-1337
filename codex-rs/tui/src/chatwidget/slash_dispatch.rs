@@ -762,7 +762,7 @@ impl ChatWidget {
                 use crate::diff_model::FileChange;
 
                 self.on_apply_patch_approval_request(
-                    "1".to_string(),
+                    AppServerRequestId::String("test-approval".into()),
                     ApplyPatchApprovalRequestEvent {
                         call_id: "1".to_string(),
                         turn_id: "turn-1".to_string(),

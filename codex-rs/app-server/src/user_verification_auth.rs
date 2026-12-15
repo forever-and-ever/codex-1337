@@ -10,7 +10,20 @@ pub(super) struct Identity {
     account_id: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Binding {
+    revision: Option<u64>,
+    identity: Option<Identity>,
+}
+
 impl OutgoingMessageSender {
+    pub(super) fn verification_binding(&self) -> Binding {
+        Binding {
+            revision: self.verification_auth_revision(),
+            identity: self.verification_identity(),
+        }
+    }
+
     /// Trusted host activation enables a UI integration after its signing path is available.
     pub(crate) async fn enable_user_verification_connection(&self, connection_id: ConnectionId) {
         self.verification_connections
@@ -19,11 +32,8 @@ impl OutgoingMessageSender {
             .insert(connection_id);
     }
 
-    /// Stop routing ceremonies immediately, without waiting for unrelated RPCs to drain.
-    pub(crate) async fn disconnect_user_verification_connection(
-        &self,
-        connection_id: ConnectionId,
-    ) {
+    /// Revoke this connection's outstanding prompts before unrelated RPCs drain.
+    pub(crate) async fn disconnect_request_recipient(&self, connection_id: ConnectionId) {
         self.verification_connections
             .lock()
             .await
@@ -31,7 +41,7 @@ impl OutgoingMessageSender {
         self.request_id_to_callback
             .lock()
             .await
-            .retain(|_, entry| entry.verification_owner != Some(connection_id));
+            .retain(|_, entry| entry.audience.disconnect(connection_id.0));
     }
 
     pub(crate) fn watch_user_verification_auth(self: &Arc<Self>, auth_manager: Arc<AuthManager>) {
@@ -50,8 +60,10 @@ impl OutgoingMessageSender {
                 let mut callbacks = outgoing.request_id_to_callback.lock().await;
                 let revision = outgoing.verification_auth_revision();
                 callbacks.retain(|_, entry| {
-                    entry.verification_owner.is_none()
-                        || entry.verification_auth_revision == revision
+                    entry
+                        .audience
+                        .binding()
+                        .is_none_or(|saved| saved.revision == revision)
                 });
             }
         });

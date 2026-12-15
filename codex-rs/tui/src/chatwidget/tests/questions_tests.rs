@@ -156,9 +156,19 @@ async fn plan_question_bank_holds_until_the_last_answer_or_skip() {
         chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
         assert!(!chat.question_card_is_focused());
         assert!(ops.try_recv().is_err());
-        let saved = chat.bottom_pane.question_editor().capture();
-        chat.bottom_pane.questions = None;
-        chat.bottom_pane.restore_questions(Some(saved));
+        let mut saved = chat.capture_thread_input_state().unwrap();
+        saved.reconnect_pending = true;
+        let saved = serde_json::to_vec(&saved).unwrap();
+        chat.pause_for_disconnect();
+        let (mut restored, _events, mut ops) = make_chatwidget_manual(None).await;
+        restored.thread_id = chat.thread_id;
+        restored.add_async_questions("bank", &questions());
+        restored.restore_reconnected_input(
+            Some(serde_json::from_slice(&saved).unwrap()),
+            &[],
+            ThreadInputSettingsAuthority::Retained,
+        );
+        let mut chat = restored;
         chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
         assert!(ops.try_recv().is_err());
         if skip_last {

@@ -1089,8 +1089,7 @@ async fn resolved_buffered_approval_does_not_become_actionable_after_drain() -> 
         .pending_app_server_requests
         .resolve_notification(&thread_id.to_string(), &AppServerRequestId::Integer(1))
         .expect("matching app-server request should resolve");
-    app.chat_widget
-        .dismiss_app_server_request(&resolved.request);
+    app.chat_widget.dismiss_app_server_request(&resolved);
     while app_event_rx.try_recv().is_ok() {}
 
     let rx = app
@@ -7717,16 +7716,13 @@ async fn inactive_thread_approval_bubbles_into_active_view() -> Result<()> {
         /*is_closed*/ false,
     );
 
-    app.enqueue_thread_request(
-        agent_thread_id,
-        exec_approval_request(
-            agent_thread_id,
-            "turn-approval",
-            "call-approval",
-            /*approval_id*/ None,
-        ),
+    let app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let request = exec_approval_request(agent_thread_id, "turn-approval", "call-approval", None);
+    app.handle_app_server_event(
+        &app_server,
+        codex_app_server_client::AppServerEvent::ServerRequest(Box::new(request.clone())),
     )
-    .await?;
+    .await;
 
     assert_eq!(app.chat_widget.has_active_view(), true);
     assert_eq!(
@@ -7734,6 +7730,24 @@ async fn inactive_thread_approval_bubbles_into_active_view() -> Result<()> {
         &["Robie [explorer]".to_string()]
     );
 
+    app.handle_app_server_event(
+        &app_server,
+        codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
+            ServerNotification::ServerRequestResolved(
+                codex_app_server_protocol::ServerRequestResolvedNotification {
+                    thread_id: agent_thread_id.to_string(),
+                    request_id: request.id().clone(),
+                },
+            ),
+        )),
+    )
+    .await;
+    assert!(app.chat_widget.pending_thread_approvals().is_empty());
+    assert!(
+        !app.chat_widget.has_active_view(),
+        "resolved background prompt still covers the active chat"
+    );
+    app_server.shutdown().await?;
     Ok(())
 }
 
@@ -9758,8 +9772,7 @@ async fn background_side_cleanup_removes_local_state_and_ignores_late_events() -
         .take_resolution(
             &side_thread_id.to_string(),
             Op::ExecApproval {
-                id: "approval-1".to_string(),
-                turn_id: None,
+                id: AppServerRequestId::Integer(1),
                 decision: codex_app_server_protocol::CommandExecutionApprovalDecision::Accept,
             },
         )

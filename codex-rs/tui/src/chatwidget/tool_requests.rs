@@ -7,9 +7,13 @@ use super::*;
 use codex_app_server_protocol::CommandExecutionApprovalKind;
 
 impl ChatWidget {
-    pub(super) fn on_exec_approval_request(&mut self, _id: String, ev: ExecApprovalRequestEvent) {
+    pub(super) fn on_exec_approval_request(
+        &mut self,
+        id: AppServerRequestId,
+        ev: ExecApprovalRequestEvent,
+    ) {
         self.defer_or_handle(
-            ev,
+            (id, ev),
             InterruptManager::push_exec_approval,
             Self::handle_exec_approval_now,
         );
@@ -17,11 +21,11 @@ impl ChatWidget {
 
     pub(crate) fn on_apply_patch_approval_request(
         &mut self,
-        _id: String,
+        id: AppServerRequestId,
         ev: ApplyPatchApprovalRequestEvent,
     ) {
         self.defer_or_handle(
-            ev,
+            (id, ev),
             InterruptManager::push_apply_patch_approval,
             Self::handle_apply_patch_approval_now,
         );
@@ -281,7 +285,10 @@ impl ChatWidget {
         );
     }
 
-    pub(crate) fn handle_exec_approval_now(&mut self, ev: ExecApprovalRequestEvent) {
+    pub(crate) fn handle_exec_approval_now(
+        &mut self,
+        (id, ev): (AppServerRequestId, ExecApprovalRequestEvent),
+    ) {
         self.flush_answer_stream_with_separator();
         let subject = if ev.kind == CommandExecutionApprovalKind::WriteStdin {
             "send terminal input".to_string()
@@ -297,7 +304,7 @@ impl ChatWidget {
             kind: ev.kind,
             thread_id: self.thread_id.unwrap_or_default(),
             thread_label: None,
-            id: ev.effective_approval_id(),
+            id,
             environment_id: ev.environment_id,
             command: ev.command,
             reason: ev.reason,
@@ -310,14 +317,18 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(crate) fn handle_apply_patch_approval_now(&mut self, ev: ApplyPatchApprovalRequestEvent) {
+    pub(crate) fn handle_apply_patch_approval_now(
+        &mut self,
+        (id, ev): (AppServerRequestId, ApplyPatchApprovalRequestEvent),
+    ) {
         self.flush_answer_stream_with_separator();
 
         let changed_paths = ev.changes.keys().cloned().collect();
         let request = ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
             thread_id: self.thread_id.unwrap_or_default(),
             thread_label: None,
-            id: ev.call_id,
+            id,
+            item_id: ev.call_id,
             reason: ev.reason,
             changes: ev.changes,
             cwd: self.config.cwd.clone(),

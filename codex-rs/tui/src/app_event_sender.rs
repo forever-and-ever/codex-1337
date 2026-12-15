@@ -271,12 +271,12 @@ impl AppEventSender {
     pub(crate) fn exec_approval(
         &self,
         thread_id: ThreadId,
-        id: String,
+        id: AppServerRequestId,
         decision: CommandExecutionApprovalDecision,
     ) {
         self.send(AppEvent::SubmitThreadOp {
             thread_id,
-            op: AppCommand::exec_approval(id, /*turn_id*/ None, decision),
+            op: AppCommand::exec_approval(id, decision),
         });
     }
 
@@ -295,7 +295,7 @@ impl AppEventSender {
     pub(crate) fn patch_approval(
         &self,
         thread_id: ThreadId,
-        id: String,
+        id: AppServerRequestId,
         decision: FileChangeApprovalDecision,
     ) {
         self.send(AppEvent::SubmitThreadOp {

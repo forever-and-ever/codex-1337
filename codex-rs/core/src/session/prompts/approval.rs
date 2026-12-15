@@ -65,7 +65,15 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.commands.bind(id)?;
-        Some(ReplyTo::new(self, id, closed, Answer::Command))
+        let label = request.effective_approval_id();
+        let turn_id = request.turn_id.clone();
+        Some(ReplyTo::new(self, id, closed, move |decision| {
+            Answer::Command {
+                label,
+                turn_id,
+                decision,
+            }
+        }))
     }
 
     pub async fn patch_reply(
@@ -75,7 +83,10 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.patches.bind(id)?;
-        Some(ReplyTo::new(self, id, closed, Answer::Patch))
+        let label = request.call_id.clone();
+        Some(ReplyTo::new(self, id, closed, move |decision| {
+            Answer::Patch { label, decision }
+        }))
     }
 }
 

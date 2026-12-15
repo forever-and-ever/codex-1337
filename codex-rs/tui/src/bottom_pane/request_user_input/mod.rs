@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
+use crate::app::app_server_requests::Prompt;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -827,14 +828,12 @@ impl RequestUserInputOverlay {
     }
 
     fn dismiss_resolved_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
-        let ResolvedAppServerRequest::UserInput { request_id } = request else {
-            return false;
+        let matches = |pending: &UserInputRequest| {
+            request.targets(pending.thread_id, &pending.request_id, Prompt::Question(()))
         };
-
         let queue_len = self.queue.len();
-        self.queue
-            .retain(|queued_request| queued_request.request_id != *request_id);
-        if self.request.request_id == *request_id {
+        self.queue.retain(|pending| !matches(pending));
+        if matches(&self.request) {
             self.advance_queue_or_complete();
             return true;
         }
@@ -1713,8 +1712,10 @@ mod tests {
         );
 
         assert!(
-            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest {
+                thread_id: overlay.request.thread_id.to_string(),
                 request_id: RequestId::String("call-1".to_string()),
+                prompt: crate::app::app_server_requests::Prompt::Question(()),
             })
         );
         assert!(overlay.done, "resolved request should close the overlay");
@@ -1747,8 +1748,10 @@ mod tests {
         }
         assert!(overlay.is_in_paste_burst());
         assert!(
-            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest {
+                thread_id: overlay.request.thread_id.to_string(),
                 request_id: RequestId::String("call-1".to_string()),
+                prompt: crate::app::app_server_requests::Prompt::Question(()),
             })
         );
 
@@ -1786,8 +1789,10 @@ mod tests {
         ));
 
         assert!(
-            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest {
+                thread_id: overlay.request.thread_id.to_string(),
                 request_id: RequestId::String("call-2".to_string()),
+                prompt: crate::app::app_server_requests::Prompt::Question(()),
             })
         );
 
@@ -1960,11 +1965,11 @@ mod tests {
         pane.key_chord_pending = true;
         let request = request_event("turn-1", vec![question_with_options("q1", "Pick one")]);
         pane.push_user_input_request(request.clone());
-        assert!(
-            pane.dismiss_app_server_request(&ResolvedAppServerRequest::UserInput {
-                request_id: request.request_id.clone(),
-            })
-        );
+        assert!(pane.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: request.thread_id.to_string(),
+            request_id: request.request_id.clone(),
+            prompt: crate::app::app_server_requests::Prompt::Question(()),
+        }));
         assert!(!pane.key_chord_reset_requested);
 
         pane.push_user_input_request(request);

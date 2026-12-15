@@ -93,3 +93,12 @@ mod delivery;
 
 #[path = "../codex-rs/tui/src/app/queued_messages/removal.rs"]
 mod removal;
+
+#[path = "../codex-rs/app-server/src/reply_audience.rs"]
+mod audience;
+
+#[path = "../codex-rs/tui/src/bottom_pane/async_questions/cohort.rs"]
+mod cohort;
+
+#[path = "../codex-rs/tui/src/app/reply_book.rs"]
+mod reply_book;

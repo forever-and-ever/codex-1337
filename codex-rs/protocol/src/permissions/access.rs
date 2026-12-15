@@ -3,8 +3,9 @@ use vstd::prelude::*;
 
 /// Access mode for a filesystem entry.
 ///
-/// Conflict precedence (Deny > Write > Read) breaks ties at a single path.
-/// Intersections use capability order (Write > Read > Deny) instead.
+/// When two equally specific entries target the same path, we compare these by
+/// conflict precedence rather than by capability breadth: `deny` beats
+/// `write`, and `write` beats `read`.
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(
@@ -28,7 +29,7 @@ use vstd::prelude::*;
 pub enum FileSystemAccessMode {
     Read,
     Write,
-    /// Legacy input alias.
+    /// `none` is a legacy input alias retained temporarily for compatibility.
     #[cfg_attr(not(verus_keep_ghost), serde(alias = "none"))]
     Deny,
 }

@@ -802,17 +802,14 @@ impl BottomPaneView for AppLinkView {
     }
 
     fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
-        let ResolvedAppServerRequest::McpElicitation {
-            server_name,
-            request_id,
-        } = request
-        else {
-            return false;
-        };
         let Some(target) = self.elicitation_target.as_ref() else {
             return false;
         };
-        if target.server_name != *server_name || target.request_id != *request_id {
+        if !request.targets(
+            target.thread_id,
+            &target.request_id,
+            crate::app::app_server_requests::Prompt::Mcp(&target.server_name),
+        ) {
             return false;
         }
 
@@ -1585,10 +1582,11 @@ mod tests {
         );
 
         assert!(
-            view.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-                server_name: "codex_apps".to_string(),
-                request_id: AppServerRequestId::String("request-1".to_string()),
-            })
+            view.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+                suggestion_target().thread_id,
+                AppServerRequestId::String("request-1".to_string()),
+                "codex_apps".to_string()
+            ))
         );
         assert!(view.is_complete());
     }
@@ -1614,10 +1612,11 @@ mod tests {
         );
 
         assert!(
-            !view.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-                server_name: "other_server".to_string(),
-                request_id: AppServerRequestId::String("request-1".to_string()),
-            })
+            !view.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+                suggestion_target().thread_id,
+                AppServerRequestId::String("request-1".to_string()),
+                "other_server".to_string()
+            ))
         );
         assert!(!view.is_complete());
     }

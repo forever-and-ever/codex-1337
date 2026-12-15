@@ -2918,6 +2918,7 @@ mod tests {
     mod picker_hint_tests;
 
     use super::*;
+    use crate::app::app_server_requests::Prompt;
     use crate::app::app_server_requests::ResolvedAppServerRequest;
     use crate::app_command::AppCommand as Op;
     use crate::app_event::AppEvent;
@@ -2997,7 +2998,7 @@ mod tests {
             kind: Default::default(),
             thread_id: codex_protocol::ThreadId::new(),
             thread_label: None,
-            id: "1".to_string(),
+            id: codex_app_server_protocol::RequestId::String("1".to_string()),
             environment_id: None,
             command: vec!["echo".into(), "ok".into()],
             reason: None,
@@ -3194,7 +3195,12 @@ mod tests {
         }
 
         fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
-            let ResolvedAppServerRequest::ExecApproval { id, .. } = request else {
+            let ResolvedAppServerRequest {
+                prompt: Prompt::Command,
+                request_id: codex_app_server_protocol::RequestId::String(id),
+                ..
+            } = request
+            else {
                 return false;
             };
             if self.dismiss_exec_id != Some(id.as_str()) {
@@ -3597,12 +3603,11 @@ mod tests {
             Some(ProgramStatusKind::Permission)
         );
 
-        assert!(
-            pane.dismiss_app_server_request(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: thread_id.to_string(),
-                id: "1".to_string(),
-            })
-        );
+        assert!(pane.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: thread_id.to_string(),
+            request_id: codex_app_server_protocol::RequestId::String("1".to_string()),
+            prompt: Prompt::Command,
+        }));
         assert!(pane.delayed_approval_requests.is_empty());
         assert_eq!(pane.program_status_blocked_kind(), None);
 
@@ -3627,12 +3632,11 @@ mod tests {
             complete: false,
         }));
 
-        assert!(
-            pane.dismiss_app_server_request(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: "thread-1".to_string(),
-                id: "request-1".to_string(),
-            })
-        );
+        assert!(pane.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: codex_app_server_protocol::RequestId::String("request-1".to_string()),
+            prompt: Prompt::Command,
+        }));
         assert_eq!(pane.view_stack.len(), 1);
         assert_eq!(
             pane.view_stack.last().and_then(|view| view.view_id()),
@@ -3737,12 +3741,11 @@ mod tests {
             complete: false,
         }));
 
-        assert!(
-            !pane.dismiss_app_server_request(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: "thread-1".to_string(),
-                id: "request-1".to_string(),
-            })
-        );
+        assert!(!pane.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: "thread-1".to_string(),
+            request_id: codex_app_server_protocol::RequestId::String("request-1".to_string()),
+            prompt: Prompt::Command,
+        }));
         assert_eq!(pane.view_stack.len(), 2);
         assert_eq!(
             pane.view_stack.last().and_then(|view| view.view_id()),

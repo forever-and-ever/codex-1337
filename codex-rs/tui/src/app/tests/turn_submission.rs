@@ -289,8 +289,7 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
             op: queued_turn,
         },
         AppEvent::CodexOp(crate::app_command::AppCommand::ExecApproval {
-            id: "queued-approval".to_string(),
-            turn_id: None,
+            id: AppServerRequestId::String("queued-approval".into()),
             decision: codex_app_server_protocol::CommandExecutionApprovalDecision::Accept,
         }),
         AppEvent::SetThreadGoalStatus {

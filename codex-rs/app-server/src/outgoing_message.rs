@@ -60,6 +60,10 @@ pub(crate) use account_notifications::AccountNotification;
 #[path = "user_verification_auth.rs"]
 mod user_verification_auth;
 
+#[path = "reply_audience.rs"]
+mod reply_audience;
+use reply_audience::Audience;
+
 #[path = "outgoing_rewind_fence.rs"]
 mod rewind_fence;
 use rewind_fence::RewindRequestFences;
@@ -223,10 +227,7 @@ pub(crate) struct ThreadScopedOutgoingMessageSender {
 }
 
 struct PendingCallbackEntry {
-    human_approval_recipients: HashSet<ConnectionId>,
-    verification_owner: Option<ConnectionId>,
-    verification_auth_revision: Option<u64>,
-    verification_identity: Option<user_verification_auth::Identity>,
+    audience: Audience<user_verification_auth::Binding>,
     callback: oneshot::Sender<ClientRequestResult>,
     thread_id: Option<ThreadId>,
     request: ServerRequest,
@@ -464,8 +465,7 @@ impl OutgoingMessageSender {
             .lock()
             .await
             .remove(&connection_id);
-        self.disconnect_user_verification_connection(connection_id)
-            .await;
+        self.disconnect_request_recipient(connection_id).await;
         let mut request_contexts = self.request_contexts.lock().await;
         request_contexts.retain(|request_id, context| {
             if request_id.connection_id != connection_id {
@@ -546,17 +546,7 @@ impl OutgoingMessageSender {
         );
         // Snapshot before waiting on eligibility or callback locks. A request cannot inherit
         // whichever account happens to be current after an unrelated operation releases a lock.
-        let verification_auth_revision = user_verification
-            .then(|| self.verification_auth_revision())
-            .flatten();
-        let verification_identity = user_verification
-            .then(|| self.verification_identity())
-            .flatten();
-        let auth_changed = || {
-            user_verification
-                && (verification_auth_revision != self.verification_auth_revision()
-                    || verification_identity != self.verification_identity())
-        };
+        let binding = user_verification.then(|| self.verification_binding());
         let (tx_approve, rx_approve) = oneshot::channel();
         let human_connections;
         let connection_ids = if requires_human_approval(&request) {
@@ -575,21 +565,34 @@ impl OutgoingMessageSender {
             connection_ids
         };
         // One app owns this ceremony. Reconnect and other subscribers cannot answer it.
-        let verification_owner = if user_verification {
+        let private = if let Some(binding) = binding {
             let eligible = self.verification_connections.lock().await;
-            connection_ids
+            let Some(owner) = connection_ids
                 .and_then(|ids| ids.iter().find(|id| eligible.contains(*id)))
                 .copied()
+            else {
+                return (outgoing_message_id, rx_approve);
+            };
+            if binding != self.verification_binding() {
+                return (outgoing_message_id, rx_approve);
+            }
+            Some((owner, binding))
         } else {
             None
         };
-        if user_verification && (verification_owner.is_none() || auth_changed()) {
-            return (outgoing_message_id, rx_approve);
-        }
-        let connection_ids = if user_verification {
-            verification_owner.as_ref().map(std::slice::from_ref)
-        } else {
-            connection_ids
+        let (connection_ids, audience) = match (&private, connection_ids) {
+            (Some((owner, binding)), _) => (
+                Some(std::slice::from_ref(owner)),
+                Audience::Private {
+                    owner: owner.0,
+                    binding: binding.clone(),
+                },
+            ),
+            (None, Some(ids)) => (
+                Some(ids),
+                Audience::Addressed(ids.iter().map(|id| id.0).collect()),
+            ),
+            (None, None) => (None, Audience::Broadcast),
         };
         {
             let mut request_id_to_callback = self.request_id_to_callback.lock().await;
@@ -599,14 +602,7 @@ impl OutgoingMessageSender {
             request_id_to_callback.insert(
                 id,
                 PendingCallbackEntry {
-                    human_approval_recipients: if requires_human_approval(&request) {
-                        connection_ids.unwrap_or_default().iter().copied().collect()
-                    } else {
-                        HashSet::new()
-                    },
-                    verification_owner,
-                    verification_auth_revision,
-                    verification_identity: verification_identity.clone(),
+                    audience,
                     callback: tx_approve,
                     thread_id,
                     request: request.clone(),
@@ -616,9 +612,9 @@ impl OutgoingMessageSender {
         }
         // Disconnect may finish its callback cleanup before registration acquires the lock.
         // Recheck afterward so that ordering cannot leave an orphaned verification callback.
-        if let Some(owner) = verification_owner {
-            let eligible = self.verification_connections.lock().await.contains(&owner);
-            if !eligible || auth_changed() {
+        if let Some((owner, binding)) = &private {
+            let eligible = self.verification_connections.lock().await.contains(owner);
+            if !eligible || *binding != self.verification_binding() {
                 self.request_id_to_callback
                     .lock()
                     .await
@@ -722,8 +718,8 @@ impl OutgoingMessageSender {
                 if replay.disconnect.is_cancelled() {
                     return;
                 }
-                if approval {
-                    entry.human_approval_recipients.insert(connection_id);
+                if !entry.audience.replay(connection_id.0) {
+                    continue;
                 }
                 let (tx, receipt) = oneshot::channel();
                 permit.send(OutgoingEnvelope::ToConnection {
@@ -753,7 +749,7 @@ impl OutgoingMessageSender {
         match entry {
             Some((id, entry)) => {
                 let completed_at_ms = now_unix_timestamp_ms();
-                if entry.verification_owner.is_none()
+                if entry.audience.binding().is_none()
                     && let Ok(response) = entry.request.response_from_result(result.clone())
                 {
                     tracing::info!("<- response for {id:?}");
@@ -848,21 +844,18 @@ impl OutgoingMessageSender {
             .contains(&connection_id);
         let mut callbacks = self.request_id_to_callback.lock().await;
         let entry = callbacks.get(id)?;
-        if requires_human_approval(&entry.request)
-            && (!human_approval || !entry.human_approval_recipients.contains(&connection_id))
-        {
+        if !entry.audience.accepts(
+            connection_id.0,
+            requires_human_approval(&entry.request),
+            human_approval,
+        ) {
             return None;
         }
-        if let Some(owner) = entry.verification_owner {
-            if owner != connection_id {
-                return None;
-            }
-            if entry.verification_identity != self.verification_identity()
-                || entry.verification_auth_revision != self.verification_auth_revision()
-            {
-                callbacks.remove(id);
-                return None;
-            }
+        if let Some(binding) = entry.audience.binding()
+            && binding != &self.verification_binding()
+        {
+            callbacks.remove(id);
+            return None;
         }
         callbacks.remove_entry(id)
     }
@@ -875,7 +868,7 @@ impl OutgoingMessageSender {
         let mut requests = request_id_to_callback
             .values()
             .filter_map(|entry| {
-                (entry.thread_id == Some(thread_id) && entry.verification_owner.is_none())
+                (entry.thread_id == Some(thread_id) && entry.audience.binding().is_none())
                     .then_some(entry.request.clone())
             })
             .collect::<Vec<_>>();
@@ -1930,7 +1923,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_requests_for_thread_returns_thread_requests_in_request_id_order() {
-        let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(8);
+        let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(8);
         let outgoing = Arc::new(OutgoingMessageSender::new(
             tx,
             codex_analytics::AnalyticsEventsClient::disabled(),
@@ -1957,7 +1950,7 @@ mod tests {
                 },
             ))
             .await;
-        let (first_request_id, _first_waiter) = thread_outgoing
+        let (first_request_id, mut first_waiter) = thread_outgoing
             .send_request(ServerRequestPayload::ToolRequestUserInput(
                 ToolRequestUserInputParams {
                     thread_id: thread_id.to_string(),
@@ -1993,6 +1986,57 @@ mod tests {
                 &second_request_id
             ]
         );
+        // A question outlives its original connection. A new subscriber can
+        // answer it only when the server addresses the replay to it.
+        let reader = ConnectionId(2);
+        outgoing.connection_initialized(reader).await;
+        outgoing
+            .notify_client_error(
+                reader,
+                first_request_id.clone(),
+                internal_error("not delivered"),
+            )
+            .await;
+        assert!(matches!(
+            first_waiter.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        outgoing.connection_closed(ConnectionId(1)).await;
+        outgoing
+            .notify_client_response(ConnectionId(1), first_request_id.clone(), json!({}))
+            .await;
+        assert!(matches!(
+            first_waiter.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let replay =
+            outgoing.replay_requests_to_connection(reader, vec![pending_requests[1].clone()]);
+        let receive = async {
+            while let Some(envelope) = rx.recv().await {
+                if let OutgoingEnvelope::ToConnection {
+                    connection_id,
+                    write_complete_tx: Some(done),
+                    ..
+                } = envelope
+                {
+                    assert_eq!(connection_id, reader);
+                    done.send(()).unwrap();
+                    return;
+                }
+            }
+            panic!("replay closed before delivery")
+        };
+        timeout(Duration::from_secs(5), async {
+            tokio::join!(replay, receive)
+        })
+        .await
+        .unwrap();
+        let answer = json!({"answers":{}});
+        outgoing
+            .notify_client_response(reader, first_request_id.clone(), answer.clone())
+            .await;
+        assert_eq!(first_waiter.try_recv().unwrap(), Ok(answer));
+        assert!(!outgoing.cancel_request(&first_request_id).await);
     }
 
     #[tokio::test]

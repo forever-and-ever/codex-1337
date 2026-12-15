@@ -9,6 +9,7 @@
 use crate::key_hint::KeyBindingListExt;
 use crate::keymap::START_TRANSCRIPT_SELECTION;
 use crate::terminal_hyperlinks::TerminalHyperlink;
+use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -47,7 +48,7 @@ impl ViewAction {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MouseMode<'a> {
     Interactive,
-    Selection(Option<(ThreadId, &'a str)>),
+    Selection(Option<(ThreadId, &'a RequestId)>),
 }
 
 /// Transcript jumps shared with input routing so legacy terminals preserve their Alt modifier.
@@ -311,7 +312,7 @@ impl TranscriptView {
         &mut self,
         event: MouseEvent,
         cells: &[Arc<dyn HistoryCell>],
-        patch_approval: Option<(ThreadId, &str)>,
+        patch_approval: Option<(ThreadId, &RequestId)>,
     ) -> Option<ViewAction> {
         let endpoint_changed = matches!(
             event.kind,

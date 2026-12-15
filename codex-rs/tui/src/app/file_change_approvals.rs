@@ -50,11 +50,11 @@ impl App {
         request: ServerRequest,
         changes: Vec<codex_app_server_protocol::FileUpdateChange>,
     ) {
-        let ServerRequest::FileChangeRequestApproval { params, .. } = request else {
+        let ServerRequest::FileChangeRequestApproval { request_id, params } = request else {
             return;
         };
         self.chat_widget.on_apply_patch_approval_request(
-            params.item_id.clone(),
+            request_id,
             crate::approval_events::ApplyPatchApprovalRequestEvent {
                 call_id: params.item_id,
                 turn_id: params.turn_id,

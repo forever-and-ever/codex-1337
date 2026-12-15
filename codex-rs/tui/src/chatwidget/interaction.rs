@@ -23,7 +23,7 @@ impl ChatWidget {
         self.input_queue.pending_steer.client_id()
     }
 
-    pub(crate) fn current_patch_approval(&self) -> Option<(ThreadId, &str)> {
+    pub(crate) fn current_patch_approval(&self) -> Option<(ThreadId, &AppServerRequestId)> {
         let patch = self.bottom_pane.current_patch_approval()?;
         Some((patch.thread_id, &patch.id))
     }

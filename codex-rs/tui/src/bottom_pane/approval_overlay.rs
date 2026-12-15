@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::app::app_server_requests::Prompt;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 #[cfg(test)]
 use crate::app_command::AppCommand as Op;
@@ -83,7 +84,7 @@ pub(crate) struct ExecApprovalRequest {
     pub kind: CommandExecutionApprovalKind,
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
-    pub id: String,
+    pub id: RequestId,
     pub environment_id: Option<String>,
     pub command: Vec<String>,
     pub reason: Option<String>,
@@ -124,7 +125,8 @@ impl PermissionsApprovalRequest {
 pub(crate) struct ApplyPatchApprovalRequest {
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
-    pub id: String,
+    pub id: RequestId,
+    pub item_id: String,
     pub reason: Option<String>,
     pub cwd: AbsolutePathBuf,
     pub changes: HashMap<PathBuf, FileChange>,
@@ -173,33 +175,23 @@ impl ApprovalRequest {
     }
 
     pub(super) fn matches_resolved_request(&self, request: &ResolvedAppServerRequest) -> bool {
-        match (self, request) {
-            (
-                ApprovalRequest::Exec(request),
-                ResolvedAppServerRequest::ExecApproval { thread_id, id },
-            ) => request.thread_id.to_string() == *thread_id && request.id == *id,
-            (
-                ApprovalRequest::Permissions(request),
-                ResolvedAppServerRequest::PermissionsApproval {
-                    thread_id,
-                    request_id,
-                },
-            ) => request.thread_id.to_string() == *thread_id && request.request_id == *request_id,
-            (
-                ApprovalRequest::ApplyPatch(request),
-                ResolvedAppServerRequest::FileChangeApproval { thread_id, id },
-            ) => request.thread_id.to_string() == *thread_id && request.id == *id,
-            (
-                ApprovalRequest::McpElicitation(request),
-                ResolvedAppServerRequest::McpElicitation {
-                    server_name: resolved_server_name,
-                    request_id: resolved_request_id,
-                },
-            ) => {
-                request.server_name == *resolved_server_name
-                    && request.request_id == *resolved_request_id
+        match self {
+            Self::Exec(approval) => {
+                request.targets(approval.thread_id, &approval.id, Prompt::Command)
             }
-            _ => false,
+            Self::Permissions(approval) => request.targets(
+                approval.thread_id,
+                &approval.request_id,
+                Prompt::Permissions,
+            ),
+            Self::ApplyPatch(approval) => {
+                request.targets(approval.thread_id, &approval.id, Prompt::Patch)
+            }
+            Self::McpElicitation(approval) => request.targets(
+                approval.thread_id,
+                &approval.request_id,
+                Prompt::Mcp(&approval.server_name),
+            ),
         }
     }
 }
@@ -410,7 +402,7 @@ impl ApprovalOverlay {
 
     fn handle_exec_decision(
         &self,
-        id: &str,
+        id: &RequestId,
         command: &[String],
         decision: CommandExecutionApprovalDecision,
     ) {
@@ -444,7 +436,7 @@ impl ApprovalOverlay {
         }
         let thread_id = request.thread_id();
         self.app_event_tx
-            .exec_approval(thread_id, id.to_string(), decision);
+            .exec_approval(thread_id, id.clone(), decision);
     }
 
     fn handle_permissions_decision(
@@ -478,7 +470,7 @@ impl ApprovalOverlay {
         );
     }
 
-    fn handle_patch_decision(&self, id: &str, decision: FileChangeApprovalDecision) {
+    fn handle_patch_decision(&self, id: &RequestId, decision: FileChangeApprovalDecision) {
         let Some(thread_id) = self
             .current_request
             .as_ref()
@@ -487,7 +479,7 @@ impl ApprovalOverlay {
             return;
         };
         self.app_event_tx
-            .patch_approval(thread_id, id.to_string(), decision);
+            .patch_approval(thread_id, id.clone(), decision);
     }
 
     fn handle_elicitation_decision(
@@ -1268,7 +1260,7 @@ mod tests {
             kind: Default::default(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".to_string(),
+            id: RequestId::String("test".to_string()),
             environment_id: None,
             command: vec!["echo".to_string(), "hi".to_string()],
             reason: Some("reason".to_string()),
@@ -1468,7 +1460,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["echo".to_string(), "hi".to_string()],
                 reason: None,
@@ -1510,7 +1502,8 @@ mod tests {
             ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "patch".into(),
+                id: RequestId::String("patch".into()),
+                item_id: "item".into(),
                 reason: None,
                 cwd: absolute_path("/tmp"),
                 changes: HashMap::new(),
@@ -1567,7 +1560,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["curl".to_string(), "https://example.com".to_string()],
                 reason: None,
@@ -1620,19 +1613,17 @@ mod tests {
         let thread_id = request.thread_id();
         let mut view = make_overlay(request, tx, Features::with_defaults());
 
-        assert!(
-            !view.dismiss_app_server_request(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: ThreadId::new().to_string(),
-                id: "test".to_string(),
-            })
-        );
+        assert!(!view.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: ThreadId::new().to_string(),
+            request_id: RequestId::String("test".to_string()),
+            prompt: Prompt::Command,
+        }));
         assert!(!view.is_complete());
-        assert!(
-            view.dismiss_app_server_request(&ResolvedAppServerRequest::ExecApproval {
-                thread_id: thread_id.to_string(),
-                id: "test".to_string(),
-            })
-        );
+        assert!(view.dismiss_app_server_request(&ResolvedAppServerRequest {
+            thread_id: thread_id.to_string(),
+            request_id: RequestId::String("test".to_string()),
+            prompt: Prompt::Command,
+        }));
         assert!(
             view.is_complete(),
             "resolved request should close the overlay"
@@ -1653,7 +1644,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id,
                 thread_label: Some("Robie [explorer]".to_string()),
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["echo".to_string(), "hi".to_string()],
                 reason: None,
@@ -1689,7 +1680,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id,
                 thread_label: Some("Robie [explorer]".to_string()),
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["echo".to_string(), "hi".to_string()],
                 reason: None,
@@ -1729,7 +1720,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: Some("Robie [explorer]".to_string()),
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["echo".to_string(), "hi".to_string()],
                 reason: None,
@@ -1759,7 +1750,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["echo".to_string()],
                 reason: None,
@@ -1813,7 +1804,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "test".to_string(),
+                id: RequestId::String("test".to_string()),
                 environment_id: None,
                 command: vec!["curl".to_string(), "https://example.com".to_string()],
                 reason: None,
@@ -1854,7 +1845,7 @@ mod tests {
             kind: Default::default(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".into(),
+            id: RequestId::String("test".into()),
             environment_id: None,
             command,
             reason: None,
@@ -2150,7 +2141,7 @@ mod tests {
             kind: Default::default(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".into(),
+            id: RequestId::String("test".into()),
             environment_id: None,
             command: vec!["cat".into(), "/tmp/readme.txt".into()],
             reason: None,
@@ -2208,7 +2199,7 @@ mod tests {
             kind: Default::default(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".into(),
+            id: RequestId::String("test".into()),
             environment_id: None,
             command: vec!["cat".into(), "/tmp/readme.txt".into()],
             reason: Some("need filesystem access".into()),
@@ -2279,9 +2270,10 @@ mod tests {
             },
         );
         let request = ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
+            item_id: "item".into(),
             thread_id: ThreadId::new(),
             thread_label: Some("Banach [worker]".to_string()),
-            id: "test".to_string(),
+            id: RequestId::String("test".to_string()),
             reason: None,
             cwd: test_path_buf("/tmp").abs(),
             changes,
@@ -2312,9 +2304,10 @@ mod tests {
         let (tx, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
         let request = ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
+            item_id: "item".into(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".to_string(),
+            id: RequestId::String("test".to_string()),
             reason: None,
             cwd: absolute_path("/tmp"),
             changes: HashMap::new(),
@@ -2334,7 +2327,7 @@ mod tests {
             kind: Default::default(),
             thread_id: ThreadId::new(),
             thread_label: None,
-            id: "test".into(),
+            id: RequestId::String("test".into()),
             environment_id: None,
             command: vec!["curl".into(), "https://example.com".into()],
             reason: Some("network request blocked".into()),
@@ -2472,7 +2465,7 @@ mod tests {
                 kind: Default::default(),
                 thread_id: ThreadId::new(),
                 thread_label: None,
-                id: "test".into(),
+                id: RequestId::String("test".into()),
                 environment_id: None,
                 command: vec![
                     "network-access".to_string(),

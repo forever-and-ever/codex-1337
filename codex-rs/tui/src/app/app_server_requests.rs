@@ -1,5 +1,5 @@
 //! Tracks pending approvals and questions on their originating connections.
-//! A question or permission reply consumes only the matching thread and RPC ID.
+//! The typed RPC ID names a wait. An item label is never a reply address.
 
 use std::collections::HashMap;
 
@@ -32,34 +32,18 @@ pub(super) struct UnsupportedAppServerRequest {
     pub(super) message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResolvedAppServerRequest {
-    ExecApproval {
-        thread_id: String,
-        id: String,
-    },
-    FileChangeApproval {
-        thread_id: String,
-        id: String,
-    },
-    PermissionsApproval {
-        thread_id: String,
-        request_id: AppServerRequestId,
-    },
-    UserInput {
-        request_id: AppServerRequestId,
-    },
-    McpElicitation {
-        server_name: String,
-        request_id: AppServerRequestId,
-    },
-}
+#[path = "reply_book.rs"]
+mod reply_book;
+#[path = "reply_identity.rs"]
+mod reply_identity;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResolvedThreadAppServerRequest {
-    pub(crate) thread_id: String,
-    pub(crate) request: ResolvedAppServerRequest,
-}
+pub(crate) use reply_book::Prompt;
+use reply_book::Wait;
+pub(crate) use reply_identity::ResolvedAppServerRequest;
+pub(super) use reply_identity::answer_for;
+pub(super) use reply_identity::prompt_for;
+
+type Pending = Wait<PendingUserInputRequest, Option<AppServerReplyHandle>>;
 
 pub(in crate::app) struct BufferedServerRequest {
     pub(in crate::app) request: ServerRequest,
@@ -77,21 +61,13 @@ impl BufferedServerRequest {
 
 #[derive(Debug, Default)]
 pub(super) struct PendingAppServerRequests {
-    exec_approvals: HashMap<(String, String), PendingServerRequest>,
-    file_change_approvals: HashMap<(String, String), PendingServerRequest>,
-    permissions_approvals: HashMap<(String, AppServerRequestId), PendingServerRequest>,
-    user_inputs: HashMap<(String, AppServerRequestId), PendingUserInputRequest>,
-    mcp_requests: HashMap<McpRequestKey, PendingServerRequest>,
+    requests: HashMap<(String, AppServerRequestId), Pending>,
     pub(super) user_verification: super::user_verification_requests::UserVerificationRequests,
 }
 
 impl PendingAppServerRequests {
     pub(super) fn is_empty(&self) -> bool {
-        self.exec_approvals.is_empty()
-            && self.file_change_approvals.is_empty()
-            && self.permissions_approvals.is_empty()
-            && self.user_inputs.is_empty()
-            && self.mcp_requests.is_empty()
+        self.requests.is_empty()
     }
 
     fn canonical_thread_id(thread_id: &str) -> String {
@@ -112,29 +88,21 @@ impl PendingAppServerRequests {
     /// A verification belongs to its original connection. The server excludes it
     /// from thread/resume replay, so it lives until resolved or its owner disconnects.
     pub(super) fn retain_replayable_requests(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.exec_approvals.retain(|(thread, _), _| keep(thread));
-        self.file_change_approvals
-            .retain(|(thread, _), _| keep(thread));
-        self.permissions_approvals
-            .retain(|(thread, _), _| keep(thread));
-        self.user_inputs.retain(|(thread, _), _| keep(thread));
-        self.mcp_requests.retain(|key, _| {
-            keep(&key.thread_id)
-                || self.user_verification.contains(
-                    &key.thread_id,
-                    &key.server_name,
-                    &key.request_id,
-                )
+        self.requests.retain(|(thread, id), pending| {
+            keep(thread)
+                || matches!(&pending.prompt, Prompt::Mcp(server)
+                if self.user_verification.contains(thread, server, id))
         });
     }
 
     pub(super) fn cancel_thread_verification(&mut self, thread_id: &str) {
-        for (server_name, request_id) in self.user_verification.cancel_thread(thread_id) {
-            self.mcp_requests.remove(&McpRequestKey {
-                thread_id: Self::canonical_thread_id(thread_id),
-                server_name,
-                request_id,
-            });
+        let thread = Self::canonical_thread_id(thread_id);
+        for (server_name, request_id) in self.user_verification.cancel_thread(&thread) {
+            reply_book::claim(
+                &mut self.requests,
+                (thread.clone(), request_id),
+                Some(Prompt::Mcp(&server_name)),
+            );
         }
     }
 
@@ -151,38 +119,15 @@ impl PendingAppServerRequests {
         request: &ServerRequest,
         reply: Option<AppServerReplyHandle>,
     ) -> Option<UnsupportedAppServerRequest> {
-        let pending = |request_id: &AppServerRequestId| PendingServerRequest {
-            request_id: request_id.clone(),
-            reply: reply.clone(),
-        };
-        match request {
-            ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
-                let approval_id = params
-                    .approval_id
-                    .clone()
-                    .unwrap_or_else(|| params.item_id.clone());
-                self.exec_approvals.insert(
-                    (Self::canonical_thread_id(&params.thread_id), approval_id),
-                    pending(request_id),
-                );
-                None
+        let (thread_id, prompt) = match request {
+            ServerRequest::CommandExecutionRequestApproval { params, .. } => {
+                (&params.thread_id, Prompt::Command)
             }
-            ServerRequest::FileChangeRequestApproval { request_id, params } => {
-                self.file_change_approvals.insert(
-                    (
-                        Self::canonical_thread_id(&params.thread_id),
-                        params.item_id.clone(),
-                    ),
-                    pending(request_id),
-                );
-                None
+            ServerRequest::FileChangeRequestApproval { params, .. } => {
+                (&params.thread_id, Prompt::Patch)
             }
             ServerRequest::PermissionsRequestApproval { request_id, params } => {
-                // TODO(anp): Remove this duplicate validation once core permission paths remain
-                // PathUri after crossing the app-server boundary. Native permission paths do not
-                // yet have an ingress validation step, so validate them here before recording the
-                // request as pending. Discovering an invalid path later in a UI delivery path
-                // would leave the app-server RPC waiting without a clean rejection path.
+                // Validate while the server can still receive an explicit rejection.
                 if let Err(err) = CoreRequestPermissionProfile::try_from(params.permissions.clone())
                 {
                     return Some(UnsupportedAppServerRequest {
@@ -190,66 +135,50 @@ impl PendingAppServerRequests {
                         message: format!("failed to localize requested filesystem paths: {err}"),
                     });
                 }
-                self.permissions_approvals.insert(
-                    (
-                        Self::canonical_thread_id(&params.thread_id),
-                        request_id.clone(),
-                    ),
-                    pending(request_id),
-                );
-                None
+                (&params.thread_id, Prompt::Permissions)
             }
-            ServerRequest::ToolRequestUserInput { request_id, params } => {
-                self.user_inputs.insert(
-                    (
-                        Self::canonical_thread_id(&params.thread_id),
-                        request_id.clone(),
-                    ),
-                    PendingUserInputRequest {
-                        request: pending(request_id),
-                        item_id: params.item_id.clone(),
-                        questions: params.questions.clone(),
-                    },
-                );
-                None
+            ServerRequest::ToolRequestUserInput { params, .. } => (
+                &params.thread_id,
+                Prompt::Question(PendingUserInputRequest {
+                    item_id: params.item_id.clone(),
+                    questions: params.questions.clone(),
+                }),
+            ),
+            ServerRequest::McpServerElicitationRequest { params, .. } => {
+                (&params.thread_id, Prompt::Mcp(params.server_name.clone()))
             }
-            ServerRequest::McpServerElicitationRequest { request_id, params } => {
-                let thread_id = Self::canonical_thread_id(&params.thread_id);
-                self.user_verification
-                    .note_request(&thread_id, request_id, params);
-                self.mcp_requests.insert(
-                    McpRequestKey {
-                        thread_id,
-                        server_name: params.server_name.clone(),
-                        request_id: request_id.clone(),
-                    },
-                    pending(request_id),
-                );
-                None
-            }
-            ServerRequest::DynamicToolCall { .. } => None,
-            ServerRequest::ChatgptAuthTokensRefresh { .. } => None,
+            ServerRequest::DynamicToolCall { .. } => return None,
+            ServerRequest::ChatgptAuthTokensRefresh { .. } => return None,
             ServerRequest::AttestationGenerate { request_id, .. } => {
-                Some(UnsupportedAppServerRequest {
+                return Some(UnsupportedAppServerRequest {
                     request_id: request_id.clone(),
                     message: "Attestation generation is not available in TUI.".to_string(),
-                })
+                });
             }
             ServerRequest::ApplyPatchApproval { request_id, .. } => {
-                Some(UnsupportedAppServerRequest {
+                return Some(UnsupportedAppServerRequest {
                     request_id: request_id.clone(),
                     message: "Legacy patch approval requests are not available in TUI yet."
                         .to_string(),
-                })
+                });
             }
             ServerRequest::ExecCommandApproval { request_id, .. } => {
-                Some(UnsupportedAppServerRequest {
+                return Some(UnsupportedAppServerRequest {
                     request_id: request_id.clone(),
                     message: "Legacy command approval requests are not available in TUI yet."
                         .to_string(),
-                })
+                });
             }
+        };
+        let thread = Self::canonical_thread_id(thread_id);
+        let key = (thread.clone(), request.id().clone());
+        if reply_book::register(&mut self.requests, key, Wait { prompt, reply })
+            && let ServerRequest::McpServerElicitationRequest { request_id, params } = request
+        {
+            self.user_verification
+                .note_request(&thread, request_id, params);
         }
+        None
     }
 
     pub(in crate::app) fn note_buffered_request(
@@ -271,7 +200,7 @@ impl PendingAppServerRequests {
         Ok(self
             .take_resolution_record(thread_id, op)?
             .map(|resolution| AppServerRequestResolution {
-                request_id: resolution.request.request_id,
+                request_id: resolution.request_id,
                 result: resolution.result,
             }))
     }
@@ -328,197 +257,107 @@ impl PendingAppServerRequests {
             }
             op => op,
         };
-        if let AppCommand::ResolveElicitation {
-            server_name,
-            request_id,
-            ..
-        } = &op
-        {
-            self.user_verification
-                .remove(&thread_id, server_name, request_id);
-        }
-        let resolution = match &op {
-            AppCommand::ExecApproval { id, decision, .. } => self
-                .exec_approvals
-                .remove(&(thread_id.clone(), id.clone()))
-                .map(|request| {
-                    Ok::<PendingResolution, String>(PendingResolution {
-                        request,
-                        history: None,
-                        result: serde_json::to_value(CommandExecutionRequestApprovalResponse {
-                            decision: decision.clone(),
-                        })
-                        .map_err(|err| {
-                            format!(
-                                "failed to serialize command execution approval response: {err}"
-                            )
-                        })?,
-                    })
+        let Some((request_id, kind)) = answer_for(&op) else {
+            return Ok(None);
+        };
+        let key = (thread_id.clone(), request_id.clone());
+        let Some(Wait { prompt, reply }) = reply_book::claim(&mut self.requests, key, Some(kind))
+        else {
+            return Ok(None);
+        };
+        let mut history = None;
+        let result = match &op {
+            AppCommand::ExecApproval { decision, .. } => {
+                serde_json::to_value(CommandExecutionRequestApprovalResponse {
+                    decision: decision.clone(),
                 })
-                .transpose()?,
-            AppCommand::PatchApproval { id, decision } => self
-                .file_change_approvals
-                .remove(&(thread_id.clone(), id.clone()))
-                .map(|request| {
-                    Ok::<PendingResolution, String>(PendingResolution {
-                        request,
-                        history: None,
-                        result: serde_json::to_value(FileChangeRequestApprovalResponse {
-                            decision: decision.clone(),
-                        })
-                        .map_err(|err| {
-                            format!("failed to serialize file change approval response: {err}")
-                        })?,
-                    })
+            }
+            AppCommand::PatchApproval { decision, .. } => {
+                serde_json::to_value(FileChangeRequestApprovalResponse {
+                    decision: decision.clone(),
                 })
-                .transpose()?,
-            AppCommand::RequestPermissionsResponse { id, response } => self
-                .permissions_approvals
-                .remove(&(thread_id.clone(), id.clone()))
-                .map(|request| {
-                    let message = if response.permissions.is_empty() {
-                        "You did not grant additional permissions"
-                    } else if response.strict_auto_review {
-                        "You granted additional permissions with strict auto review"
-                    } else if response.scope == PermissionGrantScope::Session {
-                        "You granted additional permissions for this session"
-                    } else {
-                        "You granted additional permissions"
-                    };
-                    Ok::<PendingResolution, String>(PendingResolution {
-                        request,
-                        history: Some(PromptResolutionHistory::Permissions(message)),
-                        result: serde_json::to_value(PermissionsRequestApprovalResponse {
-                            permissions: granted_permission_profile_from_request(
-                                response.permissions.clone(),
-                            ),
-                            scope: response.scope.into(),
-                            strict_auto_review: response.strict_auto_review.then_some(true),
-                        })
-                        .map_err(|err| {
-                            format!("failed to serialize permissions approval response: {err}")
-                        })?,
-                    })
+            }
+            AppCommand::RequestPermissionsResponse { response, .. } => {
+                let message = if response.permissions.is_empty() {
+                    "You did not grant additional permissions"
+                } else if response.strict_auto_review {
+                    "You granted additional permissions with strict auto review"
+                } else if response.scope == PermissionGrantScope::Session {
+                    "You granted additional permissions for this session"
+                } else {
+                    "You granted additional permissions"
+                };
+                history = Some(PromptResolutionHistory::Permissions(message));
+                serde_json::to_value(PermissionsRequestApprovalResponse {
+                    permissions: granted_permission_profile_from_request(
+                        response.permissions.clone(),
+                    ),
+                    scope: response.scope.into(),
+                    strict_auto_review: response.strict_auto_review.then_some(true),
                 })
-                .transpose()?,
-            AppCommand::UserInputAnswer { id, response } => self
-                .user_inputs
-                .remove(&(thread_id.clone(), id.clone()))
-                .map(|pending| {
-                    Ok::<PendingResolution, String>(PendingResolution {
-                        request: pending.request,
-                        history: Some(PromptResolutionHistory::Question {
-                            item_id: pending.item_id,
-                            questions: pending.questions,
-                            answers: response.answers.clone(),
-                        }),
-                        result: serde_json::to_value(response).map_err(|err| {
-                            format!("failed to serialize request_user_input response: {err}")
-                        })?,
-                    })
-                })
-                .transpose()?,
+            }
+            AppCommand::UserInputAnswer { response, .. } => {
+                let Prompt::Question(question) = prompt else {
+                    unreachable!("a question answer can claim only a question");
+                };
+                history = Some(PromptResolutionHistory::Question {
+                    item_id: question.item_id,
+                    questions: question.questions,
+                    answers: response.answers.clone(),
+                });
+                serde_json::to_value(response)
+            }
             AppCommand::ResolveElicitation {
                 server_name,
-                request_id,
                 decision,
                 content,
                 meta,
-            } => self
-                .mcp_requests
-                .remove(&McpRequestKey {
-                    thread_id: thread_id.clone(),
-                    server_name: server_name.to_string(),
-                    request_id: request_id.clone(),
+                ..
+            } => {
+                self.user_verification
+                    .remove(&thread_id, server_name, request_id);
+                serde_json::to_value(McpServerElicitationRequestResponse {
+                    action: *decision,
+                    content: content.clone(),
+                    meta: meta.clone(),
                 })
-                .map(|request| {
-                    Ok::<PendingResolution, String>(PendingResolution {
-                        request,
-                        history: None,
-                        result: serde_json::to_value(McpServerElicitationRequestResponse {
-                            action: *decision,
-                            content: content.clone(),
-                            meta: meta.clone(),
-                        })
-                        .map_err(|err| {
-                            format!("failed to serialize MCP elicitation response: {err}")
-                        })?,
-                    })
-                })
-                .transpose()?,
-            _ => None,
-        };
-        Ok(resolution)
+            }
+            _ => unreachable!("only a reply can claim a request"),
+        }
+        .map_err(|err| format!("failed to serialize prompt response: {err}"))?;
+        Ok(Some(PendingResolution {
+            #[cfg(test)]
+            request_id: request_id.clone(),
+            reply,
+            result,
+            history,
+        }))
     }
 
     pub(super) fn resolve_notification(
         &mut self,
         thread_id: &str,
         request_id: &AppServerRequestId,
-    ) -> Option<ResolvedThreadAppServerRequest> {
+    ) -> Option<ResolvedAppServerRequest> {
         let thread_id = Self::canonical_thread_id(thread_id);
-        if let Some(key) = self.exec_approvals.iter().find_map(|(key, value)| {
-            (key.0 == thread_id && &value.request_id == request_id).then(|| key.clone())
-        }) {
-            self.exec_approvals.remove(&key);
-            return Some(ResolvedThreadAppServerRequest {
-                thread_id: key.0.clone(),
-                request: ResolvedAppServerRequest::ExecApproval {
-                    thread_id: key.0,
-                    id: key.1,
-                },
-            });
-        }
-
-        if let Some(key) = self.file_change_approvals.iter().find_map(|(key, value)| {
-            (key.0 == thread_id && &value.request_id == request_id).then(|| key.clone())
-        }) {
-            self.file_change_approvals.remove(&key);
-            return Some(ResolvedThreadAppServerRequest {
-                thread_id: key.0.clone(),
-                request: ResolvedAppServerRequest::FileChangeApproval {
-                    thread_id: key.0,
-                    id: key.1,
-                },
-            });
-        }
-
         let key = (thread_id.clone(), request_id.clone());
-        if self.permissions_approvals.remove(&key).is_some() {
-            return Some(ResolvedThreadAppServerRequest {
-                thread_id: thread_id.clone(),
-                request: ResolvedAppServerRequest::PermissionsApproval {
-                    thread_id,
-                    request_id: request_id.clone(),
-                },
-            });
-        }
-
-        if self.user_inputs.remove(&key).is_some() {
-            return Some(ResolvedThreadAppServerRequest {
-                thread_id,
-                request: ResolvedAppServerRequest::UserInput {
-                    request_id: request_id.clone(),
-                },
-            });
-        }
-
-        if let Some(key) = self.mcp_requests.iter().find_map(|(key, value)| {
-            (key.thread_id == thread_id && &value.request_id == request_id).then(|| key.clone())
-        }) {
-            self.mcp_requests.remove(&key);
-            self.user_verification
-                .remove(&key.thread_id, &key.server_name, &key.request_id);
-            return Some(ResolvedThreadAppServerRequest {
-                thread_id: key.thread_id,
-                request: ResolvedAppServerRequest::McpElicitation {
-                    server_name: key.server_name,
-                    request_id: key.request_id,
-                },
-            });
-        }
-
-        None
+        let wait = reply_book::claim(&mut self.requests, key, None)?;
+        let prompt = match wait.prompt {
+            Prompt::Command => Prompt::Command,
+            Prompt::Patch => Prompt::Patch,
+            Prompt::Permissions => Prompt::Permissions,
+            Prompt::Question(_) => Prompt::Question(()),
+            Prompt::Mcp(server) => {
+                self.user_verification
+                    .remove(&thread_id, &server, request_id);
+                Prompt::Mcp(server)
+            }
+        };
+        Some(ResolvedAppServerRequest {
+            thread_id,
+            request_id: request_id.clone(),
+            prompt,
+        })
     }
 
     pub(super) fn contains_server_request(&self, request: &ServerRequest) -> bool {
@@ -526,50 +365,11 @@ impl PendingAppServerRequests {
             || self.pending_request(request).is_some()
     }
 
-    fn pending_request(&self, request: &ServerRequest) -> Option<&PendingServerRequest> {
-        match request {
-            ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
-                let approval_id = params.approval_id.as_ref().unwrap_or(&params.item_id);
-                self.exec_approvals
-                    .get(&(
-                        Self::canonical_thread_id(&params.thread_id),
-                        approval_id.clone(),
-                    ))
-                    .filter(|pending| &pending.request_id == request_id)
-            }
-            ServerRequest::FileChangeRequestApproval { request_id, params } => self
-                .file_change_approvals
-                .get(&(
-                    Self::canonical_thread_id(&params.thread_id),
-                    params.item_id.clone(),
-                ))
-                .filter(|pending| &pending.request_id == request_id),
-            ServerRequest::PermissionsRequestApproval { request_id, params } => {
-                self.permissions_approvals.get(&(
-                    Self::canonical_thread_id(&params.thread_id),
-                    request_id.clone(),
-                ))
-            }
-            ServerRequest::ToolRequestUserInput { request_id, params } => self
-                .user_inputs
-                .get(&(
-                    Self::canonical_thread_id(&params.thread_id),
-                    request_id.clone(),
-                ))
-                .map(|pending| &pending.request),
-            ServerRequest::McpServerElicitationRequest { request_id, params } => {
-                self.mcp_requests.get(&McpRequestKey {
-                    thread_id: Self::canonical_thread_id(&params.thread_id),
-                    server_name: params.server_name.clone(),
-                    request_id: request_id.clone(),
-                })
-            }
-            ServerRequest::ChatgptAuthTokensRefresh { .. } => None,
-            ServerRequest::DynamicToolCall { .. }
-            | ServerRequest::AttestationGenerate { .. }
-            | ServerRequest::ApplyPatchApproval { .. }
-            | ServerRequest::ExecCommandApproval { .. } => None,
-        }
+    fn pending_request(&self, request: &ServerRequest) -> Option<&Pending> {
+        let (thread, prompt) = prompt_for(request)?;
+        self.requests
+            .get(&(Self::canonical_thread_id(thread), request.id().clone()))
+            .filter(|wait| wait.prompt.matches(&prompt))
     }
 
     pub(in crate::app) fn buffered_request(
@@ -585,17 +385,12 @@ impl PendingAppServerRequests {
 struct PendingUserInputRequest {
     item_id: String,
     questions: Vec<ToolRequestUserInputQuestion>,
-    request: PendingServerRequest,
-}
-
-#[derive(Debug)]
-pub(in crate::app) struct PendingServerRequest {
-    pub(in crate::app) request_id: AppServerRequestId,
-    pub(in crate::app) reply: Option<AppServerReplyHandle>,
 }
 
 pub(in crate::app) struct PendingResolution {
-    pub(in crate::app) request: PendingServerRequest,
+    #[cfg(test)]
+    pub(in crate::app) request_id: AppServerRequestId,
+    pub(in crate::app) reply: Option<AppServerReplyHandle>,
     pub(in crate::app) result: serde_json::Value,
     /// Only publish the decision after the original connection accepts the reply.
     pub(in crate::app) history: Option<PromptResolutionHistory>,
@@ -631,18 +426,11 @@ impl PromptResolutionHistory {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct McpRequestKey {
-    thread_id: String,
-    server_name: String,
-    request_id: AppServerRequestId,
-}
-
 #[cfg(test)]
 mod tests {
     use super::PendingAppServerRequests;
+    use super::Prompt;
     use super::ResolvedAppServerRequest;
-    use super::ResolvedThreadAppServerRequest;
     use super::UnsupportedAppServerRequest;
     use crate::app_command::AppCommand as Op;
     use codex_app_server_protocol::AdditionalFileSystemPermissions;
@@ -704,8 +492,7 @@ mod tests {
             .take_resolution(
                 "thread-1",
                 &Op::ExecApproval {
-                    id: "approval-1".to_string(),
-                    turn_id: None,
+                    id: AppServerRequestId::Integer(41),
                     decision: CommandExecutionApprovalDecision::Accept,
                 },
             )
@@ -722,15 +509,14 @@ mod tests {
             (
                 "item/commandExecution/requestApproval",
                 Op::ExecApproval {
-                    id: "shared-id".to_string(),
-                    turn_id: None,
+                    id: AppServerRequestId::Integer(1),
                     decision: CommandExecutionApprovalDecision::Accept,
                 },
             ),
             (
                 "item/fileChange/requestApproval",
                 Op::PatchApproval {
-                    id: "shared-id".to_string(),
+                    id: AppServerRequestId::Integer(1),
                     decision: FileChangeApprovalDecision::Accept,
                 },
             ),
@@ -1078,7 +864,7 @@ mod tests {
             .take_resolution(
                 "thread-1",
                 &Op::PatchApproval {
-                    id: "patch-1".to_string(),
+                    id: AppServerRequestId::Integer(13),
                     decision: FileChangeApprovalDecision::Cancel,
                 },
             )
@@ -1123,12 +909,10 @@ mod tests {
                 &thread_id.replace('-', ""),
                 &AppServerRequestId::Integer(41)
             ),
-            Some(ResolvedThreadAppServerRequest {
+            Some(ResolvedAppServerRequest {
                 thread_id: thread_id.clone(),
-                request: ResolvedAppServerRequest::ExecApproval {
-                    thread_id: thread_id.clone(),
-                    id: "approval-1".to_string(),
-                },
+                request_id: AppServerRequestId::Integer(41),
+                prompt: Prompt::Command
             })
         );
         assert_eq!(
@@ -1165,12 +949,10 @@ mod tests {
 
         assert_eq!(
             pending.resolve_notification("thread-1", &AppServerRequestId::Integer(12)),
-            Some(ResolvedThreadAppServerRequest {
-                thread_id: "thread-1".to_string(),
-                request: ResolvedAppServerRequest::McpElicitation {
-                    server_name: "example".to_string(),
-                    request_id: AppServerRequestId::Integer(12),
-                },
+            Some(ResolvedAppServerRequest {
+                thread_id: "thread-1".into(),
+                request_id: AppServerRequestId::Integer(12),
+                prompt: Prompt::Mcp("example".into()),
             })
         );
     }
@@ -1192,11 +974,10 @@ mod tests {
 
         assert_eq!(
             pending.resolve_notification("thread-1", &AppServerRequestId::Integer(8)),
-            Some(ResolvedThreadAppServerRequest {
-                thread_id: "thread-1".to_string(),
-                request: ResolvedAppServerRequest::UserInput {
-                    request_id: AppServerRequestId::Integer(8),
-                },
+            Some(ResolvedAppServerRequest {
+                thread_id: "thread-1".into(),
+                request_id: AppServerRequestId::Integer(8),
+                prompt: Prompt::Question(())
             })
         );
     }

@@ -810,7 +810,7 @@ pub(super) fn handle_exec_approval_request(
     id: impl Into<String>,
     event: ExecApprovalRequestEvent,
 ) {
-    chat.on_exec_approval_request(id.into(), event);
+    chat.on_exec_approval_request(AppServerRequestId::String(id.into()), event);
 }
 
 pub(super) fn handle_apply_patch_approval_request(
@@ -818,7 +818,7 @@ pub(super) fn handle_apply_patch_approval_request(
     id: impl Into<String>,
     event: ApplyPatchApprovalRequestEvent,
 ) {
-    chat.on_apply_patch_approval_request(id.into(), event);
+    chat.on_apply_patch_approval_request(AppServerRequestId::String(id.into()), event);
 }
 
 fn file_update_changes_from_tui(changes: HashMap<PathBuf, FileChange>) -> Vec<FileUpdateChange> {

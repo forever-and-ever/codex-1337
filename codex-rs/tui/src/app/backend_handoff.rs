@@ -234,13 +234,13 @@ impl App {
             }
             AppServerEvent::ServerNotification(notification) => {
                 if let ServerNotification::ServerRequestResolved(resolved) = notification.as_ref() {
-                    parked
-                        .state
-                        .pending_requests
-                        .retain(|pending| pending.request.id() != &resolved.request_id);
-                    if let Some(requests) = ThreadId::from_string(&resolved.thread_id)
-                        .ok()
-                        .and_then(|id| parked.state.dispatched_requests.get_mut(&id))
+                    let resolved_thread = ThreadId::from_string(&resolved.thread_id).ok();
+                    parked.state.pending_requests.retain(|pending| {
+                        pending.request.id() != &resolved.request_id
+                            || server_request_thread_id(&pending.request) != resolved_thread
+                    });
+                    if let Some(requests) =
+                        resolved_thread.and_then(|id| parked.state.dispatched_requests.get_mut(&id))
                     {
                         requests.retain(|pending| pending.request.id() != &resolved.request_id);
                     }

@@ -40,6 +40,7 @@ use serde_json::Number;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+use crate::app::app_server_requests::Prompt;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
@@ -1312,19 +1313,16 @@ impl McpServerElicitationOverlay {
     }
 
     fn dismiss_resolved_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
-        let ResolvedAppServerRequest::McpElicitation {
-            server_name,
-            request_id,
-        } = request
-        else {
-            return false;
+        let matches = |pending: &McpServerElicitationFormRequest| {
+            request.targets(
+                pending.thread_id,
+                &pending.request_id,
+                Prompt::Mcp(&pending.server_name),
+            )
         };
-
         let queue_len = self.queue.len();
-        self.queue.retain(|queued_request| {
-            queued_request.server_name != *server_name || queued_request.request_id != *request_id
-        });
-        if self.request.server_name == *server_name && self.request.request_id == *request_id {
+        self.queue.retain(|pending| !matches(pending));
+        if matches(&self.request) {
             self.advance_queue_or_complete();
             return true;
         }
@@ -2782,10 +2780,11 @@ mod tests {
         );
 
         assert!(
-            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-                server_name: "server-1".to_string(),
-                request_id: request_id("request-1"),
-            })
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+                thread_id,
+                request_id("request-1"),
+                "server-1".to_string()
+            ))
         );
         assert_eq!(overlay.request.message, "Second");
         assert!(matches!(
@@ -2794,10 +2793,11 @@ mod tests {
         ));
 
         assert!(
-            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::McpElicitation {
-                server_name: "server-1".to_string(),
-                request_id: request_id("request-2"),
-            })
+            overlay.dismiss_app_server_request(&ResolvedAppServerRequest::mcp(
+                thread_id,
+                request_id("request-2"),
+                "server-1".to_string()
+            ))
         );
         assert!(overlay.is_complete());
         assert!(matches!(

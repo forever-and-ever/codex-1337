@@ -2,6 +2,7 @@
 //! Local submissions and committed desktop replies remove questions; arrival never steals focus.
 //! Ordinary prompts and turn completion preserve pending questions and their drafts.
 
+use self::cohort::BankAnswer;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::ChatComposer;
@@ -28,6 +29,7 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 mod bank;
+mod cohort;
 mod input;
 mod layout;
 mod options;
@@ -38,33 +40,7 @@ const OTHER_OPTION_LABEL: &str = "Other";
 pub(super) const TIP_SEPARATOR: &str = "   ";
 pub(super) const DESIRED_SPACERS_BETWEEN_SECTIONS: u16 = 2;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct PendingQuestion {
-    message_id: String,
-    question_id: String,
-    question: AsyncUserInputQuestion,
-    options_state: ScrollState,
-    draft: ComposerDraft,
-    #[serde(default, skip_serializing_if = "BankAnswer::individual")]
-    bank: BankAnswer,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-enum BankAnswer {
-    #[default]
-    Individual,
-    Pending,
-    Held {
-        text: String,
-        queued: bool,
-    },
-}
-
-impl BankAnswer {
-    fn individual(&self) -> bool {
-        matches!(self, Self::Individual)
-    }
-}
+type PendingQuestion = cohort::Member<AsyncUserInputQuestion, ScrollState, ComposerDraft>;
 
 /// Locally retained async questions; replayed message IDs cannot resurrect handled answers.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]

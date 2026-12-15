@@ -3,7 +3,6 @@
 //! Message previews retain Markdown until the details panel's width is known.
 
 use super::App;
-use super::ThreadBufferedEvent;
 use super::ThreadEventAttachment;
 use super::agents_overview_view::AgentsOverviewGroup;
 use codex_app_server_protocol::ItemCompletedNotification;
@@ -259,17 +258,11 @@ impl App {
                     .get(&thread_id)
                     .filter(|channel| channel.attachment() == ThreadEventAttachment::Live)?;
                 let store = channel.store.try_lock().ok()?;
-                store.buffer.iter().find_map(|event| {
-                    if let ThreadBufferedEvent::Request(request) = event
-                        && store
-                            .pending_interactive_replay
-                            .should_replay_snapshot_request(request)
-                    {
-                        request_preview(request)
-                    } else {
-                        None
-                    }
-                })
+                store
+                    .pending_interactive_replay
+                    .requests()
+                    .iter()
+                    .find_map(request_preview)
             })
     }
 }

@@ -620,7 +620,6 @@ impl App {
             );
             store.at_connection_epoch(self.reconnect.connection_epoch);
             store.pending_interactive_replay = Default::default();
-            store.unresolved_requests.clear();
             store.pending_interrupt_turn_id = None;
             store.active = false;
             store

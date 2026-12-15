@@ -63,7 +63,7 @@ impl std::fmt::Debug for SubmissionOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Protocol { op, .. } => std::fmt::Debug::fmt(op, f),
-            Self::Answer(_) => f.write_str("Answer"),
+            Self::Answer(reply) => reply.fmt(f),
             Self::StopWorker(_) => f.write_str("StopWorker"),
             Self::AttachEnvironment(_) => f.write_str("AttachEnvironment"),
             Self::TurnInput { request, .. } => f

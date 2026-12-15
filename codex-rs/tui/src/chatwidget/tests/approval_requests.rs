@@ -393,7 +393,7 @@ fn app_server_request_permissions_preserves_file_system_permissions() {
 }
 
 #[tokio::test]
-async fn exec_approval_uses_approval_id_when_present() {
+async fn exec_approval_uses_request_id_even_with_approval_id() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
     handle_exec_approval_request(
@@ -427,7 +427,7 @@ async fn exec_approval_uses_approval_id_when_present() {
             ..
         } = app_ev
         {
-            assert_eq!(id, "approval-subcommand");
+            assert_eq!(id, AppServerRequestId::String("sub-short".into()));
             assert_matches!(
                 decision,
                 codex_app_server_protocol::CommandExecutionApprovalDecision::Accept

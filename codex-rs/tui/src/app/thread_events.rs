@@ -123,9 +123,6 @@ pub(super) struct ThreadEventStore {
     pub(super) session: Option<ThreadSessionState>,
     pub(super) turns: Arc<Vec<Turn>>,
     pub(super) buffer: VecDeque<ThreadBufferedEvent>,
-    /// Requests the server is still waiting on, in arrival order. They leave only through
-    /// resolution or cancellation, never through transcript eviction.
-    pub(super) unresolved_requests: Vec<ServerRequest>,
     pub(super) attachment_prefix: Option<usize>,
     pub(super) pending_interactive_replay: PendingInteractiveReplayState,
     pub(super) active_turn_id: Option<String>,
@@ -186,7 +183,6 @@ impl ThreadEventStore {
             session: None,
             turns: Arc::default(),
             buffer: VecDeque::new(),
-            unresolved_requests: Vec::new(),
             attachment_prefix: None,
             pending_interactive_replay: PendingInteractiveReplayState::default(),
             active_turn_id: None,
@@ -312,10 +308,6 @@ impl ThreadEventStore {
         }
         self.pending_interactive_replay
             .note_server_notification(notification.as_ref().native_notification());
-        self.unresolved_requests.retain(|request| {
-            self.pending_interactive_replay
-                .should_replay_snapshot_request(request)
-        });
         match notification.as_ref().native_notification() {
             ServerNotification::TurnStarted(turn) => {
                 self.set_active_turn_id(turn.turn.id.clone());
@@ -453,20 +445,11 @@ impl ThreadEventStore {
     }
 
     pub(super) fn push_request(&mut self, request: ServerRequest) {
-        self.pending_interactive_replay
-            .note_server_request(&request);
-        self.unresolved_requests.push(request);
+        self.pending_interactive_replay.note_server_request(request);
     }
 
     pub(super) fn pending_replay_requests(&self) -> Vec<ServerRequest> {
-        self.unresolved_requests
-            .iter()
-            .filter(|request| {
-                self.pending_interactive_replay
-                    .should_replay_snapshot_request(request)
-            })
-            .cloned()
-            .collect()
+        self.pending_interactive_replay.requests().to_vec()
     }
 
     pub(super) fn file_change_changes(
@@ -487,23 +470,11 @@ impl ThreadEventStore {
             events: self
                 .buffer
                 .iter()
-                .filter(|event| match event {
-                    ThreadBufferedEvent::Request(request) => self
-                        .pending_interactive_replay
-                        .should_replay_snapshot_request(request.as_ref()),
-                    ThreadBufferedEvent::Notification(_)
-                    | ThreadBufferedEvent::HistoryEntryResponse(_)
-                    | ThreadBufferedEvent::InterruptFailure(_)
-                    | ThreadBufferedEvent::FarmReceipt { .. } => true,
-                })
                 .cloned()
                 .chain(
-                    self.unresolved_requests
+                    self.pending_interactive_replay
+                        .requests()
                         .iter()
-                        .filter(|&request| {
-                            self.pending_interactive_replay
-                                .should_replay_snapshot_request(request)
-                        })
                         .map(|request| ThreadBufferedEvent::Request(Box::new(request.clone()))),
                 )
                 .collect(),
@@ -637,10 +608,6 @@ impl ThreadEventStore {
         T: Into<AppCommand>,
     {
         self.pending_interactive_replay.note_outbound_op(op);
-        self.unresolved_requests.retain(|request| {
-            self.pending_interactive_replay
-                .should_replay_snapshot_request(request)
-        });
     }
 
     pub(super) fn op_can_change_pending_replay_state<T>(op: T) -> bool
