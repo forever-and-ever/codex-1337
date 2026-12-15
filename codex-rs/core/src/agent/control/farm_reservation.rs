@@ -81,7 +81,6 @@ impl LocalAgentControl {
             mut spawn,
             user_request,
             payload_sha256,
-            task_name,
             authorization,
             task_preview,
             turn,
@@ -128,23 +127,12 @@ impl LocalAgentControl {
                 .session_source
                 .get_agent_path()
                 .unwrap_or_else(AgentPath::root);
-            if let Some(name) = &task_name {
-                parent_path
-                    .join(name)
-                    .map_err(CodexErr::InvalidRequest)
-                    .map_err(FarmAttemptError::Preclaim)?;
-            }
             let requested_path = spawn
                 .source
                 .get_agent_path()
                 .ok_or_else(|| CodexErr::InvalidRequest("farm requires a child path".into()))
                 .map_err(FarmAttemptError::Preclaim)?;
-            let stem = task_name.as_deref().unwrap_or_else(|| {
-                requested_path
-                    .as_str()
-                    .rsplit_once('/')
-                    .map_or(requested_path.as_str(), |(_, name)| name)
-            });
+            let stem = requested_path.name();
             let mut reserved = None;
             for suffix in 0..10_000 {
                 let tail = if suffix == 0 {
@@ -157,15 +145,10 @@ impl LocalAgentControl {
                 if capacity == 0 {
                     break;
                 }
-                let path = parent_path
-                    .join(&format!("{}{tail}", &stem[..stem.len().min(capacity)]))
-                    .map_err(CodexErr::InvalidRequest)
-                    .map_err(FarmAttemptError::Preclaim)?;
-                if path.as_str().len() > MAX_DELEGATION_RECEIPT_PATH_BYTES {
-                    return Err(FarmAttemptError::Preclaim(CodexErr::InvalidRequest(
-                        "farm child path exceeds receipt limit".into(),
-                    )));
-                }
+                let Ok(path) = parent_path.join(&format!("{}{tail}", &stem[..stem.len().min(capacity)])) else {
+                    // Truncation to the reserved stem "root" can only occur without a suffix.
+                    continue;
+                };
                 let mut reservation = self
                     .runtime
                     .registry

@@ -7,6 +7,7 @@ use crate::chatgpt_delegate::borrow_chatgpt;
 use crate::chatgpt_delegate::uses_chatgpt_login;
 use crate::config::Config;
 use crate::thread_title::THREAD_TITLE_MODEL;
+use crate::thread_title::farm_title_prompt;
 use crate::thread_title::parse_thread_title;
 use crate::thread_title::thread_title_output_schema;
 use crate::thread_title::thread_title_prompt;
@@ -61,8 +62,15 @@ use url::Url;
 use uuid::Uuid;
 
 const TITLE_DEADLINE: Duration = Duration::from_secs(15);
+const FARM_NAME_DEADLINE: Duration = Duration::from_secs(2);
 const TITLE_OUTPUT_MAX_BYTES: usize = 4096;
 const CLAUDE_TITLE_OUTPUT_TOKENS: u32 = 256;
+
+#[derive(Clone, Copy)]
+enum TitlePurpose {
+    Thread,
+    Farm,
+}
 
 #[derive(Clone, Copy)]
 enum ChatgptAuthority {
@@ -103,21 +111,34 @@ impl CodexThread {
         }
         tokio::time::timeout(
             TITLE_DEADLINE,
-            Box::pin(self.sample_automatic_title(source_text)),
+            Box::pin(self.sample_title(source_text, TitlePurpose::Thread)),
         )
         .await
         .ok()?
     }
 
-    async fn sample_automatic_title(&self, source_text: &str) -> Option<String> {
+    pub(crate) async fn generate_farm_title(&self, source_text: &str) -> Option<String> {
+        tokio::time::timeout(
+            FARM_NAME_DEADLINE,
+            Box::pin(self.sample_title(source_text, TitlePurpose::Farm)),
+        )
+        .await
+        .ok()?
+    }
+
+    async fn sample_title(&self, source_text: &str, purpose: TitlePurpose) -> Option<String> {
         let session = &self.session;
         let config = session.get_config().await;
         let caller = config
             .http_client_factory()
             .with_sensitive_header_protection();
+        let prompt = match purpose {
+            TitlePurpose::Thread => thread_title_prompt(source_text),
+            TitlePurpose::Farm => farm_title_prompt(source_text),
+        };
         let mut input: ResponseItem = ResponseInputItem::Message {
             role: "user".to_owned(),
-            content: vec![input_text(thread_title_prompt(source_text))],
+            content: vec![input_text(prompt)],
             phase: None,
         }
         .into();
@@ -134,7 +155,10 @@ impl CodexThread {
                     let manager = credentials.models_manager(&config).ok()?;
                     let model = match admitted_luna(&manager, &config).await {
                         Some(model) => model,
-                        None => session.selected_model_info().await,
+                        None if matches!(purpose, TitlePurpose::Thread) => {
+                            session.selected_model_info().await
+                        }
+                        None => return None,
                     };
                     let routing = session
                         .services
@@ -153,7 +177,7 @@ impl CodexThread {
                     .await;
                 }
             }
-            ModelProviderAdapter::ClaudeSubscription => {
+            ModelProviderAdapter::ClaudeSubscription if matches!(purpose, TitlePurpose::Thread) => {
                 let model = session.selected_model_info().await;
                 if model
                     .anthropic
@@ -164,7 +188,9 @@ impl CodexThread {
                     return sample_claude(&credentials, &model, input, &caller).await;
                 }
             }
-            ModelProviderAdapter::OpenRouter | ModelProviderAdapter::OpenaiCompatible => {}
+            ModelProviderAdapter::OpenRouter
+            | ModelProviderAdapter::OpenaiCompatible
+            | ModelProviderAdapter::ClaudeSubscription => {}
         }
 
         // Resolve the payer before discovering models. The borrowed account can rotate its

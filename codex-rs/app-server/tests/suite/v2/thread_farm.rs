@@ -232,6 +232,12 @@ async fn farm_spawns_and_replays_without_steering_parent(
     assert_eq!(replay, receipt);
     if params.task_name.is_some() {
         assert_eq!(receipt.agent_path, "/root/farm_impl_staging");
+    } else {
+        // Without a title route, the local excerpt still names the same child on replay.
+        assert_eq!(
+            receipt.agent_path,
+            "/root/inspect_only_the_delegated_staging_task"
+        );
     }
     timeout(
         Duration::from_secs(10),

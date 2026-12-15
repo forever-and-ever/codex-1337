@@ -1,4 +1,6 @@
 use super::THREAD_TITLE_MODEL;
+use super::TitlePurpose;
+use super::farm_title_prompt;
 use super::thread_title_prompt;
 use crate::CodexAppsToolsCache;
 use crate::StartThreadOptions;
@@ -44,8 +46,12 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
+#[test_case::test_case(TitlePurpose::Thread; "thread")]
+#[test_case::test_case(TitlePurpose::Farm; "farm")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> anyhow::Result<()> {
+async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch(
+    purpose: TitlePurpose,
+) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let chatgpt = MockServer::start().await;
     let openrouter = MockServer::start().await;
@@ -164,7 +170,10 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
         );
         let thread = Box::pin(manager.start_thread(StartThreadOptions::new(config))).await?.thread;
         let text = "Fix the widget that emits duplicate rows";
-        let title = thread.generate_automatic_title(text).await;
+        let (title, prompt) = match purpose {
+            TitlePurpose::Thread => (thread.generate_automatic_title(text).await, thread_title_prompt(text)),
+            TitlePurpose::Farm => (thread.generate_farm_title(text).await, farm_title_prompt(text)),
+        };
         anyhow::ensure!(title.as_deref() == Some("Fix the widget"), "wrong title: {title:?}");
         let requests = chatgpt.received_requests().await.context("ChatGPT requests")?;
         let inference = requests
@@ -192,16 +201,16 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch() -> an
         );
         assert_eq!(
             body["input"][0]["content"],
-            json!([{"type":"input_text","text":thread_title_prompt(text)}])
+            json!([{"type":"input_text","text":prompt}])
         );
 
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Restricted {
             allowed_hosts: BTreeSet::new(),
         }));
-        assert_eq!(thread.generate_automatic_title(text).await, None);
+        assert_eq!(Box::pin(thread.sample_title(text, purpose)).await, None);
         assert!(caller.publish(caller.policy().revision(), DestinationPolicy::Unrestricted));
         std::fs::remove_file(auth_file)?;
-        assert_eq!(thread.generate_automatic_title(text).await, None);
+        assert_eq!(Box::pin(thread.sample_title(text, purpose)).await, None);
         thread.shutdown_and_wait().await?;
         Ok(())
     }))
