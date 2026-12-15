@@ -1974,7 +1974,6 @@ async fn v2_family_survives_unload_until_idle_subtree_retirement() {
             fork_history: None,
         },
         payload_sha256: "a".repeat(64),
-        task_name: Some("rejected_farm".into()),
         authorization: codex_history::RetainedUserMessage {
             turn_id: String::new(),
             message_id: Some(format!("farm:{request_id}")),

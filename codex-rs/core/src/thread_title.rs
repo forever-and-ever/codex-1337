@@ -75,9 +75,18 @@ pub fn fallback_thread_title(message: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-/// Build a bounded title request without truncating a Unicode character.
 pub fn thread_title_prompt(user_message: &str) -> String {
-    let instructions = thread_title_instructions();
+    title_prompt(&thread_title_instructions(), user_message)
+}
+
+pub(crate) fn farm_title_prompt(user_message: &str) -> String {
+    title_prompt(
+        "Name the task in a few short English words. Describe the requested work; do not answer it.",
+        user_message,
+    )
+}
+
+fn title_prompt(instructions: &str, user_message: &str) -> String {
     let prefix = format!("{instructions}\n\nUser prompt:\n");
     let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES.saturating_sub(prefix.len());
     let user_message = user_message

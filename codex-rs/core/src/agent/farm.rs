@@ -16,6 +16,7 @@ use super::types::SpawnAgentOptions;
 use super::types::UserSpawnRequest;
 use crate::codex_thread::CodexThread;
 use crate::session::thread_settings;
+use crate::thread_title::fallback_thread_title;
 use codex_history::RetainedUserMessage;
 use codex_history::UserInputOrigin;
 use codex_protocol::AgentPath;
@@ -56,7 +57,6 @@ pub struct FarmSpawnRequest {
     /// Authoritative captured user boundary, transferred into spawn options by the controller.
     pub user_request: UserSpawnRequest,
     pub payload_sha256: String,
-    pub task_name: Option<String>,
     pub authorization: RetainedUserMessage,
     pub task_preview: String,
     pub turn: Arc<crate::TurnContext>,
@@ -92,6 +92,22 @@ pub(crate) fn apply_farm_instructions(config: &mut crate::config::Config, instru
         });
     }
     config.multi_agent_v2.subagent_developer_instructions = config.developer_instructions.clone();
+}
+
+fn farm_title_path(parent: &AgentPath, title: &str) -> Option<AgentPath> {
+    let mut stem = String::new();
+    for word in title
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if !stem.is_empty() {
+            stem.push('_');
+        }
+        for c in word.chars() {
+            stem.push(c.to_ascii_lowercase());
+        }
+    }
+    parent.join(&stem).ok()
 }
 
 pub(crate) fn replay(
@@ -335,11 +351,20 @@ impl CodexThread {
                 .session_source
                 .get_agent_path()
                 .unwrap_or_else(AgentPath::root);
-            let agent_path = parent_path
-                .join(&request.task_name.clone().unwrap_or_else(|| {
-                    format!("farm_{}", &request_uuid.simple().to_string()[..12])
-                }))
-                .map_err(CodexErr::InvalidRequest)?;
+            let agent_path = if let Some(name) = request.task_name {
+                parent_path.join(&name)
+            } else {
+                let path = |title: String| farm_title_path(&parent_path, &title);
+                self.generate_farm_title(&task)
+                    .await
+                    .and_then(path)
+                    .or_else(|| fallback_thread_title(&task).and_then(path))
+                    .map_or_else(
+                        || parent_path.join(&format!("farm_{}", &request_uuid.simple().to_string()[..12])),
+                        Ok,
+                    )
+            }
+            .map_err(CodexErr::InvalidRequest)?;
             let source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: self.session.thread_id,
                 depth,
@@ -373,7 +398,6 @@ impl CodexThread {
                     fork_history,
                 },
                 payload_sha256: payload_sha256.clone(),
-                task_name: request.task_name,
                 authorization,
                 task_preview: task,
                 turn,

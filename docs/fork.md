@@ -725,6 +725,13 @@ for the upstream-pinned title model. Without an eligible route or a usable
 result, the server saves a first-message excerpt. An existing name wins; resume
 and fork do not schedule a title.
 
+For an unnamed farm, the server gives the pinned title model up to two
+seconds to name the task from its opening text, without history or attachments.
+It converts the result to lowercase words joined by underscores. If that fails,
+it uses a local excerpt, then the request ID if the excerpt yields no valid
+name. Explicit names skip inference. The first reservation fixes the path,
+including any collision suffix, for every replay.
+
 The experimental `thread/sample` RPC asks for one response against a snapshot
 of a saved root thread. It does not switch the parent model or launch a
 persistent worker. Omitting `model` inherits the source; an explicit alternate
