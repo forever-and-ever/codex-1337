@@ -437,7 +437,8 @@ Click a name or use the arrows or mouse Back/Forward buttons. Opening a differen
 conversation after going Back replaces the forward branch. Viewing a subagent does
 not add a visit or discard that branch; mouse Back returns to the last conversation.
 Archiving or deleting a conversation removes all its visits on that backend.
-Stopping or unloading it leaves them intact. History is not saved on exit;
+Closing a `/btw` tab also removes its visits. Hiding the pane, stopping a
+conversation or unloading it leaves its visits intact. History is not saved on exit;
 Alt+Left/Right still cycle through agents.
 
 ## Saved-thread links

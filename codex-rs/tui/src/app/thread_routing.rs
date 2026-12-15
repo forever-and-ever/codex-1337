@@ -2281,7 +2281,8 @@ impl App {
         {
             self.mark_agent_picker_thread_closed(closed_thread_id);
             if self.side_threads.contains_key(&closed_thread_id) {
-                self.discard_closed_side_thread(closed_thread_id).await;
+                self.discard_closed_side_thread(app_server.backend_id(), closed_thread_id)
+                    .await;
             }
             self.select_agent_thread(tui, app_server, primary_thread_id)
                 .await?;

@@ -530,7 +530,13 @@ impl App {
         self.discard_side_thread(app_server, thread_id).await;
     }
 
-    pub(super) async fn discard_closed_side_thread(&mut self, thread_id: ThreadId) {
+    pub(super) async fn discard_closed_side_thread(
+        &mut self,
+        backend: crate::backend_id::BackendId,
+        thread_id: ThreadId,
+    ) {
+        self.abandoned_side_threads.insert(thread_id);
+        self.forget_visits(backend, thread_id);
         self.discard_thread_local_state(thread_id).await;
     }
 

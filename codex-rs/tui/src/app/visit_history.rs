@@ -96,6 +96,7 @@ impl App {
         let key = AgentsOverviewThread { backend, thread_id };
         if self.visit_history.thread_at(self.visit_history.cursor) == Some(key)
             || self.agents_overview.removed_threads.contains(&thread_id)
+            || self.abandoned_side_threads.contains(&thread_id)
         {
             return false;
         }

@@ -6602,6 +6602,8 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     keys!(KeyCode::Esc.into());
     app.select_agent_thread(&mut tui, &mut app_server, sibling)
         .await?;
+    let backend = app_server.backend_id();
+    assert!(app.observe_displayed_visit(backend));
     keys!(prefix, KeyCode::Char('w').into());
     side_frame(&mut app, &mut tui, even)?;
     keys!(KeyCode::Right.into(), enter);
@@ -6612,6 +6614,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         boxed_future!(app.handle_event(&mut tui, &mut app_server, event)).await?;
     }
     assert_eq!(app.current_displayed_thread_id(), Some(side_thread_id));
+    assert_eq!(app.visit_history.len(), 0);
     app.select_agent_thread(&mut tui, &mut app_server, parent_thread_id)
         .await?;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
@@ -9799,7 +9802,8 @@ async fn discard_closed_side_thread_removes_local_state_without_server_rpc() {
         /*is_closed*/ false,
     );
 
-    app.discard_closed_side_thread(side_thread_id).await;
+    app.discard_closed_side_thread(app.agents_overview_owner(), side_thread_id)
+        .await;
 
     assert_eq!(app.active_thread_id, None);
     assert!(!app.side_threads.contains_key(&side_thread_id));

@@ -282,7 +282,6 @@ impl App {
             }
             match (&target.kind, result.result) {
                 (DetachKind::Side { .. } | DetachKind::FailedSide, Ok(())) => {
-                    self.abandoned_side_threads.insert(target.thread_id);
                     let drafts = self
                         .take_unsent_thread_operations(target.thread_id, &target.store)
                         .await;
@@ -292,7 +291,11 @@ impl App {
                         .get(&target.thread_id)
                         .filter(|side| side.storage == SideChatStorage::Temporary)
                         .map(|side| side.parent_thread_id);
-                    self.discard_thread_local_state(target.thread_id).await;
+                    let backend = self
+                        .thread_backend_id(target.thread_id)
+                        .unwrap_or_else(|| self.agents_overview_owner());
+                    self.discard_closed_side_thread(backend, target.thread_id)
+                        .await;
                     if drafts.is_empty() {
                         continue;
                     }

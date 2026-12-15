@@ -2910,8 +2910,7 @@ impl App {
                             sidebar_close::forget_archived(self, tui, app_server, target).await?;
                         }
                         (sidebar_close::Action::CloseTab, Ok(())) => {
-                            self.abandoned_side_threads.insert(target);
-                            self.discard_thread_local_state(target).await;
+                            self.discard_closed_side_thread(backend_id, target).await;
                         }
                         (_, Err(message)) => {
                             if action == sidebar_close::Action::Archive {
