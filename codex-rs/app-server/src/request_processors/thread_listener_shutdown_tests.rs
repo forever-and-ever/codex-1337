@@ -523,7 +523,7 @@ async fn listener_shutdown_releases_runtime_and_preserves_other_subscribers(
             .await
             .network_approvals
             .insert(
-                "network-approval".to_string(),
+                uuid::Uuid::now_v7(),
                 PendingNetworkApproval {
                     request_id: network_request_id.clone(),
                     permission_guard,

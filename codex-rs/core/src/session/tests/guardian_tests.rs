@@ -1006,11 +1006,13 @@ async fn delayed_exec_command_uses_its_captured_authority_after_next_turn_starts
     assert!(expect_text_output(output.as_ref()).contains("captured-action-authority"));
 }
 
+#[test_case(false; "approved")]
+#[test_case(true; "cancelled_while_reviewing")]
 #[tokio::test]
-async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
-    #[derive(Default)]
+async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer(cancel: bool) {
     struct DeniedOnceRuntime {
         attempts: usize,
+        port: u16,
     }
 
     impl Approvable<TurnEnvironment> for DeniedOnceRuntime {
@@ -1073,7 +1075,7 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
                         source: NetworkDecisionSource::Decider,
                         protocol: Some(NetworkApprovalProtocol::Https),
                         host: Some("example.com".to_string()),
-                        port: Some(443),
+                        port: Some(self.port),
                         reason: None,
                     }),
                 })));
@@ -1114,7 +1116,10 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
         /*managed_allowed_domains_only*/ false,
     ));
     let mut orchestrator = ToolOrchestrator::new();
-    let mut runtime = DeniedOnceRuntime::default();
+    let mut runtime = DeniedOnceRuntime {
+        attempts: 0,
+        port: 443,
+    };
     let approve = async {
         let approval = next_exec_approval(&events).await;
         assert_eq!(approval.call_id, call_id);
@@ -1134,11 +1139,18 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
                 /*submissions*/ None,
             )
             .await;
+        if cancel {
+            context.cancellation_token.cancel();
+        }
         session
             .resolve_exec_approval(
                 approval.call_id,
                 Some(approval.turn_id),
-                ReviewDecision::Approved,
+                if cancel {
+                    ReviewDecision::Approved
+                } else {
+                    ReviewDecision::ApprovedForSession
+                },
                 /*submissions*/ None,
             )
             .await;
@@ -1148,6 +1160,11 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
         orchestrator.run(&mut runtime, &environment, &context),
         approve
     );
+    if cancel {
+        assert_eq!(runtime.attempts, 1);
+        assert!(output.is_err());
+        return;
+    }
     assert_eq!(
         output
             .expect("approved sandbox retry should succeed")
@@ -1155,6 +1172,30 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
         "sandbox-retry-succeeded"
     );
     assert_eq!(runtime.attempts, 2);
+
+    // The session answer covered one destination, not all subsequent
+    // retries of this command. A different port gets its own decision.
+    let mut other = DeniedOnceRuntime {
+        attempts: 0,
+        port: 8443,
+    };
+    let decline = async {
+        let approval = next_exec_approval(&events).await;
+        session
+            .resolve_exec_approval(
+                approval.call_id,
+                Some(approval.turn_id),
+                ReviewDecision::denied("other destination"),
+                None,
+            )
+            .await;
+    };
+    let (output, ()) = tokio::join!(
+        orchestrator.run(&mut other, &environment, &context),
+        decline
+    );
+    assert_eq!(other.attempts, 1);
+    assert!(matches!(output, Err(ToolError::Rejected(reason)) if reason == "other destination"));
 }
 
 #[tokio::test]

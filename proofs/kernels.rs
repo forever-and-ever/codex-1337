@@ -81,3 +81,9 @@ pub mod request_permissions;
 
 #[path = "../codex-rs/core/src/state/grants.rs"]
 mod grants;
+
+#[path = "../codex-rs/core/src/session/prompts/slots.rs"]
+mod slots;
+
+#[path = "../codex-rs/core/src/tools/orchestrator/retry.rs"]
+mod retry;

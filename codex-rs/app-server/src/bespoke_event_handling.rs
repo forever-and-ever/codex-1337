@@ -667,15 +667,16 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
         }
         EventMsg::ApplyPatchApprovalRequest(event) => {
+            let Some(reply) = conversation.patch_reply(&event).await else {
+                return;
+            };
             let permission_guard = thread_watch_manager
                 .note_permission_requested(&conversation_id.to_string())
                 .await;
-            let item_id = event.call_id.clone();
-
             let params = FileChangeRequestApprovalParams {
                 thread_id: conversation_id.to_string(),
                 turn_id: event.turn_id.clone(),
-                item_id: item_id.clone(),
+                item_id: event.call_id,
                 started_at_ms: event.started_at_ms,
                 reason: event.reason.clone(),
                 grant_root: event.grant_root.clone(),
@@ -685,18 +686,23 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
             tokio::spawn(async move {
                 on_file_change_request_approval_response(
-                    item_id,
-                    event.turn_id,
+                    outgoing,
+                    reply,
                     pending_request_id,
                     rx,
-                    conversation,
-                    thread_state.clone(),
+                    thread_state,
                     permission_guard,
                 )
                 .await;
             });
         }
         EventMsg::ExecApprovalRequest(ev) => {
+            let Some(reply_id) = ev.reply_id else {
+                return;
+            };
+            let Some(reply) = conversation.command_reply(&ev).await else {
+                return;
+            };
             let permission_guard = thread_watch_manager
                 .note_permission_requested(&conversation_id.to_string())
                 .await;
@@ -726,12 +732,8 @@ pub(crate) async fn apply_bespoke_event_handling(
                 Ok(cwd) => cwd,
                 Err(err) => {
                     error!(%err, "invalid command approval cwd");
-                    if let Err(err) = conversation
-                        .submit(Op::ExecApproval {
-                            id: approval_id.unwrap_or(call_id),
-                            turn_id: Some(turn_id),
-                            decision: ReviewDecision::denied("invalid command approval cwd"),
-                        })
+                    if let Err(err) = reply
+                        .send(Some(ReviewDecision::denied("invalid command approval cwd")))
                         .await
                     {
                         error!(%err, "failed to reject invalid command approval");
@@ -795,7 +797,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
             let permission_guard = if is_network_approval {
                 thread_state.lock().await.network_approvals.insert(
-                    approval_id.as_ref().unwrap_or(&call_id).clone(),
+                    reply_id,
                     PendingNetworkApproval {
                         request_id: pending_request_id.clone(),
                         permission_guard,
@@ -808,23 +810,23 @@ pub(crate) async fn apply_bespoke_event_handling(
             tokio::spawn(async move {
                 on_command_execution_request_approval_response(
                     event_turn_id,
-                    approval_id.unwrap_or_else(|| call_id.clone()),
+                    reply,
                     call_id,
                     pending_request_id,
                     rx,
-                    conversation,
+                    outgoing,
                     thread_state,
                     permission_guard,
                 )
                 .await;
             });
         }
-        EventMsg::NetworkApprovalResolved { approval_id } => {
+        EventMsg::NetworkApprovalResolved { reply_id } => {
             let pending = thread_state
                 .lock()
                 .await
                 .network_approvals
-                .remove(&approval_id);
+                .remove(&reply_id);
             if let Some(pending) = pending {
                 outgoing.resolve_server_request(pending.request_id).await;
                 drop(pending.permission_guard);
@@ -2036,19 +2038,26 @@ fn map_file_change_approval_decision(decision: FileChangeApprovalDecision) -> Re
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn on_file_change_request_approval_response(
-    item_id: String,
-    turn_id: String,
+    outgoing: ThreadScopedOutgoingMessageSender,
+    reply: codex_core::ReplyTo<ReviewDecision>,
     pending_request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
-    codex: Arc<CodexThread>,
     thread_state: Arc<Mutex<ThreadState>>,
     permission_guard: ThreadWatchActiveGuard,
 ) {
-    let response = receiver.await;
-    resolve_server_request_on_thread_listener(&thread_state, pending_request_id).await;
-    drop(permission_guard);
+    let Some(response) = finish_prompt(
+        &outgoing,
+        reply.closed(),
+        pending_request_id,
+        receiver,
+        &thread_state,
+        Some(permission_guard),
+    )
+    .await
+    else {
+        return;
+    };
     let decision = match response {
         Ok(Ok(value)) => match serde_json::from_value::<FileChangeRequestApprovalResponse>(value) {
             Ok(response) => map_file_change_approval_decision(response.decision),
@@ -2068,45 +2077,43 @@ async fn on_file_change_request_approval_response(
         }
     };
 
-    let op = match decision {
-        ReviewDecision::Abort => Op::CancelPatchApproval {
-            id: item_id,
-            turn_id,
-        },
-        decision => Op::PatchApproval {
-            id: item_id,
-            decision,
-        },
-    };
-    if let Err(err) = codex.submit(op).await {
+    if let Err(err) = reply.send(decision).await {
         error!("failed to submit PatchApproval: {err}");
     }
 }
 
 async fn on_command_execution_request_approval_response(
     event_turn_id: String,
-    approval_id: String,
+    reply: codex_core::ReplyTo<Option<ReviewDecision>>,
     item_id: String,
     pending_request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
-    conversation: Arc<CodexThread>,
+    outgoing: ThreadScopedOutgoingMessageSender,
     thread_state: Arc<Mutex<ThreadState>>,
     permission_guard: Option<ThreadWatchActiveGuard>,
 ) {
-    let response = receiver.await;
-    // Core resolves network prompts in event order, including when the execution disappears.
-    if let Some(permission_guard) = permission_guard {
-        resolve_server_request_on_thread_listener(&thread_state, pending_request_id).await;
-        drop(permission_guard);
-    } else if response.is_err()
-        && !thread_state
-            .lock()
-            .await
-            .network_approvals
-            .contains_key(&approval_id)
-    {
-        return;
-    }
+    let response = if let Some(guard) = permission_guard {
+        let Some(response) = finish_prompt(
+            &outgoing,
+            reply.closed(),
+            pending_request_id,
+            receiver,
+            &thread_state,
+            Some(guard),
+        )
+        .await
+        else {
+            return;
+        };
+        response
+    } else {
+        // The network resolution event owns withdrawal and publication order.
+        tokio::select! {
+            biased;
+            () = reply.closed() => return,
+            result = receiver => result,
+        }
+    };
     let response = match response {
         Ok(Ok(value)) => serde_json::from_value::<CommandExecutionRequestApprovalResponse>(value)
             .map_err(|_| "invalid approval response"),
@@ -2135,9 +2142,7 @@ async fn on_command_execution_request_approval_response(
         },
         Err(message) => {
             error!("{message}");
-            conversation
-                .fail_exec_approval(&approval_id, &event_turn_id)
-                .await;
+            let _ = reply.send(None).await;
             return;
         }
     };
@@ -2151,14 +2156,7 @@ async fn on_command_execution_request_approval_response(
         crate::command_lifecycle::note_decision(&thread_state, &event_turn_id, &item_id, None)
             .await;
     }
-    if let Err(err) = conversation
-        .submit(Op::ExecApproval {
-            id: approval_id,
-            turn_id: Some(event_turn_id),
-            decision,
-        })
-        .await
-    {
+    if let Err(err) = reply.send(Some(decision)).await {
         error!("failed to submit ExecApproval: {err}");
     }
 }

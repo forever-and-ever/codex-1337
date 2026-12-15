@@ -16,15 +16,18 @@ use uuid::Uuid;
 use super::Prompts;
 use crate::session::Session;
 
+use super::slots::Slot;
+use super::slots::claim;
+use super::slots::park;
+
 struct Entry<T> {
     value: T,
-    // Taking the token binds the sole host callback. Removing the entry wakes
-    // that callback even if the tool future is never polled again.
-    callback: Option<CancellationToken>,
     _withdraw: DropGuard,
 }
 
-pub(in crate::session) struct Pending<T>(Mutex<HashMap<Uuid, Entry<T>>>);
+type Entries<T> = HashMap<u128, Slot<Entry<T>, CancellationToken>>;
+
+pub(in crate::session) struct Pending<T>(Mutex<Entries<T>>);
 
 impl<T> Default for Pending<T> {
     fn default() -> Self {
@@ -33,7 +36,7 @@ impl<T> Default for Pending<T> {
 }
 
 impl<T> Pending<T> {
-    fn entries(&self) -> MutexGuard<'_, HashMap<Uuid, Entry<T>>> {
+    fn entries(&self) -> MutexGuard<'_, Entries<T>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -46,10 +49,12 @@ impl<T> Pending<T> {
         let closed = CancellationToken::new();
         let entry = Entry {
             value: build(sender),
-            callback: Some(closed.clone()),
             _withdraw: closed.clone().drop_guard(),
         };
-        self.entries().insert(id, entry);
+        assert!(
+            park(&mut self.entries(), id.as_u128(), entry, closed.clone()),
+            "duplicate live prompt UUID"
+        );
         Wait {
             id,
             entries: Arc::downgrade(self),
@@ -59,12 +64,25 @@ impl<T> Pending<T> {
     }
 
     pub(in crate::session) fn bind(&self, id: Uuid) -> Option<CancellationToken> {
-        self.entries().get_mut(&id)?.callback.take()
+        self.entries().get_mut(&id.as_u128())?.bind()
     }
 
     pub(in crate::session) fn take(&self, id: Uuid) -> Option<T> {
-        let entry = self.entries().remove(&id)?;
-        Some(entry.value)
+        Some(claim(&mut self.entries(), id.as_u128())?.value)
+    }
+
+    /// Direct in-process Op callers do not bind callbacks. Never resolve a
+    /// bound wait by display label, or guess between matching direct waits.
+    pub(super) fn take_direct(&self, matches: impl Fn(&T) -> bool) -> Option<T> {
+        let mut entries = self.entries();
+        let mut candidates = entries
+            .iter()
+            .filter(|(_, slot)| slot.unbound() && matches(&slot.owner.value));
+        let id = *candidates.next()?.0;
+        if candidates.next().is_some() {
+            return None;
+        }
+        Some(claim(&mut entries, id)?.value)
     }
 
     pub(in crate::session) fn clear(&self) {

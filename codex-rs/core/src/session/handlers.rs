@@ -1,4 +1,5 @@
 use super::Submission;
+use super::prompts::approval::Target;
 use super::sampling_interrupt::SamplingInterrupt;
 use super::submission::SubmissionOp;
 use crate::McpRefreshReason;
@@ -69,7 +70,7 @@ use tracing::debug;
 use tracing::info;
 use tracing::warn;
 
-type SubmissionQueue<'a> = Pin<&'a mut Peekable<Receiver<Box<Submission>>>>;
+pub(super) type SubmissionQueue<'a> = Pin<&'a mut Peekable<Receiver<Box<Submission>>>>;
 
 /// Only the front write is polled. It stays here if another decline or Stop
 /// arrives while we are waiting for it to reach history.
@@ -99,10 +100,6 @@ impl PendingDeclines {
         }
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "claim consecutive declines only while the same turn owns the approval registry"
-    )]
     async fn publish_with_interrupt(
         mut self,
         session: &Arc<Session>,
@@ -119,12 +116,19 @@ impl PendingDeclines {
                 sub = submissions.as_mut().peek() => sub,
             };
             let Some(sub) = next else { break };
-            match sub.op.as_protocol() {
-                Some(Op::ExecApproval {
-                    id,
-                    turn_id,
-                    decision: decision @ ReviewDecision::Denied { .. },
-                }) => {
+            let decline = match &sub.op {
+                SubmissionOp::Answer(reply) => reply.command_decline(),
+                op => match op.as_protocol() {
+                    Some(Op::ExecApproval {
+                        id,
+                        turn_id,
+                        decision: decision @ ReviewDecision::Denied { .. },
+                    }) => Some((Target::Direct(id, turn_id.as_deref()), decision)),
+                    _ => None,
+                },
+            };
+            match decline {
+                Some((target, decision)) => {
                     let active = session.active_turn.lock().await;
                     let Some(turn) = active.as_ref().filter(|turn| {
                         turn.task
@@ -133,14 +137,13 @@ impl PendingDeclines {
                     }) else {
                         break;
                     };
-                    if let Some(pending) = turn.take_pending_approval(id, turn_id.as_deref()).await
-                    {
+                    if let Some(pending) = turn.prompts.take_command(target) {
                         self.push(pending, decision.clone(), submission_dispatch_span(sub));
                     }
                     drop(active);
                     submissions.next().await;
                 }
-                Some(Op::Interrupt) => {
+                None if matches!(sub.op.as_protocol(), Some(Op::Interrupt)) => {
                     if session
                         .abort_turn_if_active_with_publication(
                             active_turn_id,
@@ -292,7 +295,6 @@ pub async fn resolve_elicitation(
 }
 
 impl Session {
-    /// Claim the prompt before applying a decision that can outlive the requesting execution.
     pub(crate) async fn resolve_exec_approval(
         self: &Arc<Self>,
         approval_id: String,
@@ -300,10 +302,22 @@ impl Session {
         decision: ReviewDecision,
         submissions: Option<SubmissionQueue<'_>>,
     ) {
-        let Some((mut pending, active_turn_id)) = self
-            .take_pending_approval(&approval_id, turn_id.as_deref())
-            .await
-        else {
+        self.resolve_command_reply(
+            Target::Direct(&approval_id, turn_id.as_deref()),
+            decision,
+            submissions,
+        )
+        .await;
+    }
+
+    /// Claim the prompt before applying a decision that can outlive the requesting execution.
+    pub(super) async fn resolve_command_reply(
+        self: &Arc<Self>,
+        target: Target<'_>,
+        decision: ReviewDecision,
+        submissions: Option<SubmissionQueue<'_>>,
+    ) {
+        let Some((mut pending, active_turn_id)) = self.take_pending_approval(target).await else {
             return;
         };
         let decision = pending.validate(decision);
@@ -346,26 +360,13 @@ impl Session {
             let message = format!("Failed to apply execpolicy amendment: {err}");
             tracing::warn!("{message}");
             self.send_event_raw(Event {
-                id: turn_id.unwrap_or(approval_id),
+                id: pending.turn_id.clone(),
                 msg: EventMsg::Warning(WarningEvent { message }),
             })
             .await;
         }
         pending.reply(decision);
     }
-}
-
-async fn cancel_patch_approval(sess: &Arc<Session>, id: &str, expected_turn_id: Option<&str>) {
-    let Some((pending, _)) = sess.take_pending_approval(id, expected_turn_id).await else {
-        return;
-    };
-    sess.abort_turn_if_active(
-        &pending.turn_id,
-        TurnAbortReason::Interrupted,
-        /*error*/ None,
-    )
-    .await;
-    pending.reply(ReviewDecision::Abort);
 }
 
 pub async fn dynamic_tool_response(
@@ -725,7 +726,7 @@ pub(super) async fn submission_loop(
         let dispatch_span = submission_dispatch_span(&sub);
         let should_exit = async {
             let (op, admission) = match sub.op {
-                SubmissionOp::Answer(reply) => {reply.dispatch(&sess).await;return false;}
+                SubmissionOp::Answer(reply) => {reply.dispatch(&sess, Some(submissions.as_mut())).await;return false;}
                 SubmissionOp::TurnInput {
                     request,
                     mode,
@@ -970,18 +971,11 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::CancelPatchApproval { id, turn_id } => {
-                    cancel_patch_approval(&sess, &id, Some(&turn_id)).await;
-                    false
-                }
-                Op::PatchApproval {
-                    id,
-                    decision: ReviewDecision::Abort,
-                } => {
-                    cancel_patch_approval(&sess, &id, /*expected_turn_id*/ None).await;
+                    sess.resolve_patch_approval(Target::Direct(&id, Some(&turn_id)), ReviewDecision::Abort).await;
                     false
                 }
                 Op::PatchApproval { id, decision } => {
-                    sess.notify_approval(&id, decision).await;
+                    sess.resolve_patch_approval(Target::Direct(&id, None), decision).await;
                     false
                 }
                 Op::DynamicToolResponse { id, response } => {

@@ -314,6 +314,14 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Pressure: upstream sandbox defaults or daemon argument rebuilding must not erase the explicit managed-unit policy or silently apply it to standalone/remote executors.
 - Evidence: 649efc61dc.
 
+### execution-review
+
+- Telos: an answer belongs to one request. A retry may reuse only authority intended to cover it.
+- Holds: app-server callbacks bind once to a pending command, patch, permission request or question, not a reusable call label. A withdrawn prompt can't authorize a later attempt. Ordinary human and hook approvals cover a local retry. Guardian, strict and explicit one-time approvals do not. Network retries keep host, protocol and port in the session cache key and retain read restrictions.
+- Owners: `codex-rs/core/src/session/prompts`, `codex-rs/core/src/tools/orchestrator/retry.rs`, `codex-rs/app-server/src/bespoke_event_handling.rs`.
+- Tripwire: `patch_approval_cancel_only_interrupts_its_requesting_turn`, `sandbox_denied_retry_uses_the_action_policy_and_reviewer`, `guardian_sandbox_retry` and the [reply and retry proofs](../proofs/README.md).
+- Pressure: event display identity and server request identity are not interchangeable. Neither transport failure nor timeout counts as approval.
+
 ### scoped-permission-grants
 
 - Telos: a reply can narrow a permission request, never widen it. A turn's grant cannot authorize a different turn or executor.

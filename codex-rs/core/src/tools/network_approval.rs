@@ -863,7 +863,7 @@ impl NetworkApprovalService {
             strict_auto_review,
             approval_reason: Some(prompt_reason),
             retry_reason: Some(policy_denial_message.clone()),
-            network_approval_context: Some(network_approval_context.clone()),
+            network_approval_context: Some((network_approval_context.clone(), Some(key.port))),
         };
         let user_prompt = pending_owner.review_user_prompt(
             &session,

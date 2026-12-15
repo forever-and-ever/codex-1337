@@ -282,14 +282,14 @@ async fn execution_cancellation_respects_network_approval_boundary(
     let mut resolved = Vec::new();
     while let Ok(event) = events.try_recv() {
         match event.msg {
-            EventMsg::NetworkApprovalResolved { approval_id } => resolved.push(approval_id),
+            EventMsg::NetworkApprovalResolved { reply_id } => resolved.push(reply_id),
             EventMsg::ExecApprovalRequest(_) | EventMsg::GuardianAssessment(_) => {
                 panic!("unexpected review after cancellation")
             }
             _ => {}
         }
     }
-    assert_eq!(resolved, [approval.effective_approval_id()]);
+    assert_eq!(resolved, [approval.reply_id.expect("live approval")]);
     // The app-server may already have received Cancel when it learns this prompt was withdrawn.
     session
         .resolve_exec_approval(

@@ -1689,7 +1689,7 @@ pub enum EventMsg {
     #[schemars(skip)]
     #[ts(skip)]
     NetworkApprovalResolved {
-        approval_id: String,
+        reply_id: uuid::Uuid,
     },
 
     /// Live client diagnostic. It belongs to the requesting turn and does not fail it.

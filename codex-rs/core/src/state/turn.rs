@@ -2,9 +2,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex as SyncMutex;
-use std::sync::PoisonError;
-use std::sync::Weak;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -19,7 +16,6 @@ use tokio::sync::oneshot;
 
 use super::TurnTokenUsage;
 use crate::agent::types::AgentExecutionGuard;
-use crate::elicitation::PauseGuard;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInputQueue;
 use crate::session::command_approval::CommandApproval;
@@ -27,8 +23,6 @@ use crate::session::prompts::Prompts;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tasks::AnySessionTask;
-use codex_protocol::protocol::Event;
-use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::TokenUsage;
 
@@ -91,20 +85,6 @@ impl Default for ActiveTurn {
     }
 }
 
-impl ActiveTurn {
-    pub(crate) async fn take_pending_approval(
-        &self,
-        approval_id: &str,
-        expected_turn_id: Option<&str>,
-    ) -> Option<PendingApproval> {
-        self.turn_state
-            .lock()
-            .await
-            .remove_pending_approval(approval_id, expected_turn_id)
-            .filter(|pending| !pending.sender.is_closed())
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TaskKind {
     Regular,
@@ -135,7 +115,6 @@ pub(crate) struct RunningTask {
 /// Mutable state for a single turn.
 #[derive(Default)]
 pub(crate) struct TurnState {
-    pending_approvals: Arc<PendingApprovals>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolCallResult>>,
     pub(crate) pending_input: TurnInputQueue,
@@ -176,106 +155,8 @@ impl PendingApproval {
     }
 }
 
-struct RegisteredApproval {
-    approval: PendingApproval,
-    _timeout_pause: Option<PauseGuard>,
-}
-
-type PendingApprovals = SyncMutex<HashMap<String, RegisteredApproval>>;
-
-/// Remove the pending approval from its original registry if the caller goes away.
-pub(crate) struct ApprovalPrompt<'a> {
-    approvals: Weak<PendingApprovals>,
-    network_events: Option<&'a async_channel::Sender<Event>>,
-    pub(crate) reply: oneshot::Receiver<(ReviewDecision, CommandApproval)>,
-    turn_id: &'a str,
-    approval_id: &'a str,
-}
-
-impl Drop for ApprovalPrompt<'_> {
-    fn drop(&mut self) {
-        self.reply.close();
-        if let Some(approvals) = self.approvals.upgrade() {
-            let mut approvals = approvals.lock().unwrap_or_else(PoisonError::into_inner);
-            // A retry can already have a live waiter under the same command ID.
-            if approvals
-                .get(self.approval_id)
-                .is_some_and(|entry| entry.approval.sender.is_closed())
-            {
-                approvals.remove(self.approval_id);
-            }
-        }
-        // The session channel is unbounded. Enqueue resolution before a same-host waiter can prompt.
-        let Some(events) = self.network_events else {
-            return;
-        };
-        let _ = events.try_send(Event {
-            id: self.turn_id.to_owned(),
-            msg: EventMsg::NetworkApprovalResolved {
-                approval_id: self.approval_id.to_owned(),
-            },
-        });
-    }
-}
-
 impl TurnState {
-    pub(crate) fn track_prompt<'a>(
-        &self,
-        network_events: Option<&'a async_channel::Sender<Event>>,
-        reply: oneshot::Receiver<(ReviewDecision, CommandApproval)>,
-        turn_id: &'a str,
-        approval_id: &'a str,
-    ) -> ApprovalPrompt<'a> {
-        ApprovalPrompt {
-            approvals: Arc::downgrade(&self.pending_approvals),
-            network_events,
-            reply,
-            turn_id,
-            approval_id,
-        }
-    }
-
-    pub(crate) fn insert_pending_approval(
-        &mut self,
-        key: String,
-        approval: PendingApproval,
-        timeout_pause: Option<PauseGuard>,
-    ) -> Option<PendingApproval> {
-        self.pending_approvals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                key,
-                RegisteredApproval {
-                    approval,
-                    _timeout_pause: timeout_pause,
-                },
-            )
-            .map(|entry| entry.approval)
-    }
-
-    fn remove_pending_approval(
-        &mut self,
-        key: &str,
-        expected_turn_id: Option<&str>,
-    ) -> Option<PendingApproval> {
-        let mut approvals = self
-            .pending_approvals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(expected) = expected_turn_id
-            && approvals.get(key)?.approval.turn_id != expected
-        {
-            return None;
-        }
-        approvals.remove(key).map(|entry| entry.approval)
-    }
-
     pub(crate) fn clear_pending_waiters(&mut self) {
-        self.pending_approvals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
         self.pending_elicitations.clear();
         self.pending_dynamic_tools.clear();
     }

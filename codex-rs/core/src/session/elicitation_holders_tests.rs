@@ -178,7 +178,10 @@ async fn patch_approval_holds_an_elicitation_until_response(capture: bool) {
     events.recv().await.expect("approval event");
     wait_until_held(&mut pause_state).await;
     session
-        .notify_approval("call-1", ReviewDecision::Approved)
+        .resolve_patch_approval(
+            super::prompts::approval::Target::Direct("call-1", None),
+            ReviewDecision::Approved,
+        )
         .await;
     request.await.expect("approval task");
     wait_until_released(&mut pause_state).await;
@@ -394,7 +397,7 @@ async fn withdrawing_a_question_closes_only_its_callback() {
     let super::SubmissionOp::Answer(answer) = submissions.recv().await.unwrap().op else {
         panic!("expected reply")
     };
-    answer.dispatch(&session).await;
+    answer.dispatch(&session, None).await;
     assert!(futures::poll!(&mut second).is_pending());
     drop(current);
     assert_eq!(second.now_or_never(), Some(None));
@@ -473,17 +476,17 @@ async fn permission_grant_commits_when_core_accepts_the_reply(first: FirstAction
             drop(request);
             // Reuse the call ID before Core dispatches the old grant.
             let (mut replacement, reply) = request_permissions(CancellationToken::new()).await;
-            answer.dispatch(&session).await;
+            answer.dispatch(&session, None).await;
             assert!(reply.closed().now_or_never().is_none());
             assert!(futures::poll!(&mut replacement).is_pending());
         }
         FirstAction::CancelTool => {
             cancel.cancel();
-            answer.dispatch(&session).await;
+            answer.dispatch(&session, None).await;
             assert_eq!(request.await, None);
         }
         FirstAction::AcceptReply => {
-            answer.dispatch(&session).await;
+            answer.dispatch(&session, None).await;
             drop(request);
         }
     }

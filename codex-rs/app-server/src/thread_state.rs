@@ -131,7 +131,7 @@ pub(crate) struct TurnSummary {
 pub(crate) struct ThreadState {
     goal_resume_lock: Arc<Mutex<()>>,
     pub(crate) pending_interrupts: PendingInterruptQueue,
-    pub(crate) network_approvals: HashMap<String, PendingNetworkApproval>,
+    pub(crate) network_approvals: HashMap<uuid::Uuid, PendingNetworkApproval>,
     pub(crate) turn_summaries: HashMap<String, TurnSummary>,
     // A background command can emit events even after its originating turn finishes.
     pub(crate) command_start_times: HashMap<String, HashMap<String, i64>>,

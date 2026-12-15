@@ -64,7 +64,7 @@ pub(crate) struct ApprovalContext {
     pub(crate) strict_auto_review: bool,
     pub(crate) approval_reason: Option<String>,
     pub(crate) retry_reason: Option<String>,
-    pub(crate) network_approval_context: Option<NetworkApprovalContext>,
+    pub(crate) network_approval_context: Option<(NetworkApprovalContext, Option<u16>)>,
 }
 
 impl ApprovalContext {
@@ -448,12 +448,7 @@ impl ApprovalAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ApprovalResolutionSource {
-    Hook,
-    Guardian,
-    User,
-}
+pub(crate) use crate::tools::orchestrator::retry::ApprovalResolutionSource;
 
 /// Preserves the approval path even when the decision becomes a tool error.
 /// The source identifies the reviewer, not the actor that caused cancellation.
@@ -825,7 +820,7 @@ impl Session {
                         } else {
                             ctx.network_approval_context
                                 .clone()
-                                .map(|context| (context, NetworkApprovalTurn::AnyActive))
+                                .map(|(context, _)| (context, NetworkApprovalTurn::AnyActive))
                         },
                         if human_once {
                             None
@@ -856,7 +851,7 @@ impl Session {
                     let cache_keys = action
                         .cache_keys()
                         .into_iter()
-                        .map(|key| (key, &policy_fingerprint))
+                        .map(|key| (key, &policy_fingerprint, &ctx.network_approval_context))
                         .collect();
                     with_cached_approval(&self.services, tool_name, cache_keys, request).await
                 }
@@ -965,7 +960,7 @@ impl Session {
                     ctx.approval_reason.clone(),
                     ctx.network_approval_context
                         .clone()
-                        .map(|context| (context, NetworkApprovalTurn::Originating)),
+                        .map(|(context, _)| (context, NetworkApprovalTurn::Originating)),
                     /*proposed_execpolicy_amendment*/ None,
                     /*additional_permissions*/ None,
                     /*available_decisions*/ None,

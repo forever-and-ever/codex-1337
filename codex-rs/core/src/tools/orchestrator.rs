@@ -7,7 +7,6 @@ use crate::network_policy_decision::network_approval_context_from_payload;
 use crate::sandboxing::SandboxPermissions;
 use crate::tools::approvals::ApprovalAction;
 use crate::tools::approvals::ApprovalContext;
-use crate::tools::approvals::ApprovalResolutionSource;
 use crate::tools::network_approval::ActiveNetworkApproval;
 use crate::tools::network_approval::DeferredNetworkApproval;
 use crate::tools::network_approval::NetworkApprovalSpec;
@@ -38,8 +37,13 @@ use codex_sandboxing::SandboxSelection;
 use codex_sandboxing::SandboxType;
 use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use codex_utils_path_uri::PathConvention;
+use retry::Allowed;
+use retry::Denial;
+use retry::Retry;
 use std::sync::Arc;
 use std::time::Instant;
+
+pub(super) mod retry;
 
 pub(crate) struct ToolOrchestrator;
 
@@ -63,6 +67,15 @@ impl ToolOrchestrator {
     where
         T: ToolRuntime<Rq, Out>,
     {
+        // A decision can arrive after the caller withdrew the operation.
+        if tool_ctx.cancellation_token.is_cancelled() {
+            return (
+                Err(ToolError::Codex(
+                    codex_protocol::error::CodexErr::TurnAborted,
+                )),
+                None,
+            );
+        }
         let network_approval = match begin_network_approval(
             &tool_ctx.session,
             &tool_ctx.step_context.turn,
@@ -386,138 +399,107 @@ impl ToolOrchestrator {
                     }
                     return Err(err);
                 };
-                let network_approval_context = if managed_network_active {
-                    network_policy_decision
-                        .as_ref()
-                        .and_then(network_approval_context_from_payload)
-                } else {
-                    None
-                };
-                if network_policy_decision.is_some() && network_approval_context.is_none() {
-                    otel.sandbox_outcome(
-                        &otel_tn,
-                        otel_ci,
-                        "denied",
-                        initial_duration,
-                        /*escalated_duration*/ None,
-                    );
-                    return Err(ToolError::Codex(err));
-                }
-                if !tool.escalate_on_failure() {
-                    otel.sandbox_outcome(
-                        &otel_tn,
-                        otel_ci,
-                        "denied",
-                        initial_duration,
-                        /*escalated_duration*/ None,
-                    );
-                    return Err(ToolError::Codex(err));
-                }
-                // Under `Never` or `OnRequest`, do not retry without sandbox;
-                // surface a concise sandbox denial that preserves the
-                // original output.
-                if !tool.wants_no_sandbox_approval(approval_policy) {
-                    let allow_on_request_network_prompt =
-                        matches!(approval_policy, AskForApproval::OnRequest)
-                            && network_approval_context.is_some()
-                            && matches!(
-                                default_exec_approval_requirement(
-                                    approval_policy,
-                                    &file_system_sandbox_policy
-                                ),
-                                ExecApprovalRequirement::NeedsApproval { .. }
-                            );
-                    if !allow_on_request_network_prompt {
-                        otel.sandbox_outcome(
-                            &otel_tn,
-                            otel_ci,
-                            "denied",
-                            initial_duration,
-                            /*escalated_duration*/ None,
-                        );
-                        return Err(ToolError::Codex(err));
+                let denial = match network_policy_decision {
+                    None => Denial::Local,
+                    Some(target) if managed_network_active => {
+                        match network_approval_context_from_payload(target) {
+                            Some(context) => Denial::Network((context, target.port)),
+                            None => Denial::Unresolved,
+                        }
                     }
-                }
-                if has_denied_reads && network_approval_context.is_none() {
-                    otel.sandbox_outcome(
-                        &otel_tn,
-                        otel_ci,
-                        "denied",
-                        initial_duration,
-                        /*escalated_duration*/ None,
-                    );
-                    return Err(ToolError::Codex(err));
-                }
-                let retry_reason =
-                    if let Some(network_approval_context) = network_approval_context.as_ref() {
-                        format!(
-                            "Network access to \"{}\" is blocked by policy.",
-                            network_approval_context.host
-                        )
-                    } else {
-                        build_denial_reason_from_output(output.as_ref())
-                    };
-
-                // Human and policy approvals keep their existing retry scope. A
-                // Guardian verdict only covers the authority of the reviewed action.
-                let retry_preapproved = !human_once
+                    Some(_) => Denial::Unresolved,
+                };
+                let allowed = if !tool.escalate_on_failure() {
+                    Allowed::Neither
+                } else if tool.wants_no_sandbox_approval(approval_policy) {
+                    Allowed::Either
+                } else if matches!(approval_policy, AskForApproval::OnRequest)
                     && matches!(
-                        initial_approval_source,
-                        Some(ApprovalResolutionSource::User | ApprovalResolutionSource::Hook)
-                    );
-                let bypass_retry_approval = !human_once
-                    && !strict_auto_review
-                    && tool.should_bypass_approval(approval_policy, retry_preapproved)
-                    && network_approval_context.is_none();
-                let mut retry_action = if bypass_retry_approval {
-                    None
+                        default_exec_approval_requirement(
+                            approval_policy,
+                            &file_system_sandbox_policy
+                        ),
+                        ExecApprovalRequirement::NeedsApproval { .. }
+                    )
+                {
+                    Allowed::NetworkOnly
                 } else {
-                    Some(
+                    Allowed::Neither
+                };
+                let Some(retry) = retry::plan(
+                    denial,
+                    allowed,
+                    has_denied_reads,
+                    initial_approval_source,
+                    human_once,
+                    strict_auto_review,
+                ) else {
+                    otel.sandbox_outcome(&otel_tn, otel_ci, "denied", initial_duration, None);
+                    return Err(ToolError::Codex(err));
+                };
+                let retain_sandbox = matches!(
+                    &retry,
+                    Retry::Network {
+                        retain_sandbox: true,
+                        ..
+                    }
+                );
+                if !matches!(retry, Retry::Inherit) {
+                    let (network_approval_context, human_checkpoint) = match retry {
+                        Retry::Network {
+                            context,
+                            human_checkpoint,
+                            ..
+                        } => (Some(context), human_checkpoint),
+                        _ => (None, false),
+                    };
+                    let retry_reason = match &network_approval_context {
+                        Some((target, _)) => format!(
+                            "Network access to \"{}\" is blocked by policy.",
+                            target.host
+                        ),
+                        None => build_denial_reason_from_output(output.as_ref()),
+                    };
+                    let mut action =
                         tool.approval_action(req, &tool_ctx.call_id)
                             .map_err(|err| {
                                 ToolError::Rejected(format!(
                                     "could not prepare approval action: {err}"
                                 ))
-                            })?,
-                    )
-                };
-
-                let retry_attempt = if !has_denied_reads {
-                    // Review and cache the same escalation that the executor will run.
-                    if let Some(ApprovalAction::ExecCommand {
-                        sandbox_permissions,
-                        additional_permissions,
-                        ..
-                    }) = &mut retry_action
+                            })?;
+                    // Review and cache the authority of the actual second attempt.
+                    if !retain_sandbox
+                        && let ApprovalAction::ExecCommand {
+                            sandbox_permissions,
+                            additional_permissions,
+                            ..
+                        } = &mut action
                     {
                         *sandbox_permissions = SandboxPermissions::RequireEscalated;
                         *additional_permissions = None;
                     }
-                    SandboxAttempt {
-                        local_selection: SandboxSelection::Explicit(SandboxType::None),
-                        sandbox_requested: false,
-                        sandbox_exe: None,
-                        ..initial_attempt
-                    }
-                } else {
-                    // A network retry must preserve the sandbox enforcing denied reads.
-                    initial_attempt
-                };
-
-                if let Some(action) = retry_action {
                     let approval_ctx = ApprovalContext {
                         retry_reason: Some(retry_reason),
                         network_approval_context,
                         ..approval_context()
                     };
-
-                    if human_once && approval_ctx.network_approval_context.is_some() {
+                    if human_checkpoint {
                         let mut network_ctx = approval_ctx.clone();
                         network_ctx.exec_requirement = None;
                         request_approval(tool, action.clone(), network_ctx).await?;
                     }
                     request_approval(tool, action, approval_ctx).await?;
                 }
+                let retry_attempt = if retain_sandbox {
+                    initial_attempt
+                } else {
+                    SandboxAttempt {
+                        local_selection: SandboxSelection::Explicit(SandboxType::None),
+                        sandbox_requested: false,
+                        sandbox_exe: None,
+                        ..initial_attempt
+                    }
+                };
 
                 // Second attempt.
                 let network_approval_spec = tool.network_approval_spec(req, tool_ctx);

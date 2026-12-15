@@ -181,8 +181,10 @@ impl PendingApproval {
 }
 
 impl Session {
-    pub(crate) async fn fail_exec_approval(&self, approval_id: &str, turn_id: &str) {
-        if let Some((mut pending, _)) = self.take_pending_approval(approval_id, Some(turn_id)).await
+    pub(super) async fn fail_exec_approval(&self, id: uuid::Uuid) {
+        if let Some((mut pending, _)) = self
+            .take_pending_approval(super::prompts::approval::Target::Bound(id))
+            .await
         {
             pending.command.fail().await;
             pending.reply(ReviewDecision::denied("approval request failed"));

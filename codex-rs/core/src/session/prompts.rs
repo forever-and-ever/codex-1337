@@ -2,7 +2,9 @@
 //! queue so Stop and answers are admitted in order. Model call IDs and turn IDs
 //! describe the request but cannot identify a particular wait.
 
+pub(super) mod approval;
 mod pending;
+mod slots;
 
 use super::PendingUserInput;
 use super::Session;
@@ -15,6 +17,7 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::WarningEvent;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsEvent;
@@ -40,6 +43,8 @@ pub(super) struct PendingRequestPermissions {
 
 #[derive(Clone, Default)]
 pub(crate) struct Prompts {
+    pub(super) commands: Arc<Pending<approval::Command>>,
+    pub(super) patches: Arc<Pending<approval::Patch>>,
     pub(super) permissions: Arc<Pending<PendingRequestPermissions>>,
     pub(super) questions: Arc<Pending<PendingUserInput>>,
 }
@@ -53,6 +58,8 @@ impl Prompts {
     }
 
     pub(crate) fn clear(&self) {
+        self.commands.clear();
+        self.patches.clear();
         self.questions.clear();
         self.permissions.clear();
     }
@@ -150,6 +157,8 @@ impl ReplyTo<RequestPermissionsResponse> {
 }
 
 enum Answer {
+    Command(Uuid, Option<ReviewDecision>),
+    Patch(Uuid, ReviewDecision),
     Permissions(Uuid, RequestPermissionsResponse),
     InvalidPaths(Uuid, String),
     Question(Uuid, RequestUserInputResponse),
@@ -164,13 +173,39 @@ pub(crate) struct QueuedAnswer {
 impl QueuedAnswer {
     pub(super) fn kind(&self) -> &'static str {
         match self.answer {
+            Answer::Command(..) => "exec_approval",
+            Answer::Patch(..) => "patch_approval",
             Answer::Permissions(..) | Answer::InvalidPaths(..) => "request_permissions_response",
             Answer::Question(..) => "user_input_answer",
         }
     }
 
-    pub(super) async fn dispatch(self, session: &Arc<Session>) {
+    pub(super) fn command_decline(&self) -> Option<(approval::Target<'_>, &ReviewDecision)> {
+        match &self.answer {
+            Answer::Command(id, Some(decision @ ReviewDecision::Denied { .. })) => {
+                Some((approval::Target::Bound(*id), decision))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) async fn dispatch(
+        self,
+        session: &Arc<Session>,
+        submissions: Option<super::handlers::SubmissionQueue<'_>>,
+    ) {
         match self.answer {
+            Answer::Command(id, Some(decision)) => {
+                session
+                    .resolve_command_reply(approval::Target::Bound(id), decision, submissions)
+                    .await;
+            }
+            Answer::Command(id, None) => session.fail_exec_approval(id).await,
+            Answer::Patch(id, decision) => {
+                session
+                    .resolve_patch_approval(approval::Target::Bound(id), decision)
+                    .await
+            }
             Answer::Permissions(id, response) => session.answer_permissions(id, response).await,
             Answer::InvalidPaths(id, message) => session.reject_permission_paths(id, message).await,
             Answer::Question(id, response) => session.answer_question(id, response).await,

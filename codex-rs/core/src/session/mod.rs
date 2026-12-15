@@ -3420,19 +3420,13 @@ impl Session {
 
     /// Emit an exec approval request event and await the user's decision.
     ///
-    /// The request is keyed by `call_id` + `approval_id` so matching responses
-    /// are delivered to the correct in-flight turn. If the pending approval is
-    /// cleared before a response arrives, treat it as an abort so interrupted
-    /// turns do not continue on a synthetic denial.
+    /// The app server answers a live registration. The same call may ask
+    /// again after a sandbox denial; each attempt has its own callback.
     ///
     /// Note that if `available_decisions` is `None`, then the other fields will
     /// be used to derive the available decisions via
     /// [ExecApprovalRequestEvent::default_available_decisions].
     #[allow(clippy::too_many_arguments)]
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "active turn checks and turn state updates must remain atomic"
-    )]
     pub(crate) async fn request_command_approval(
         self: &Arc<Self>,
         turn_context: &Arc<TurnContext>,
@@ -3500,7 +3494,8 @@ impl Session {
             .as_ref()
             .map(PluginCommandAttribution::serialized_fields)
             .unzip();
-        let request = ExecApprovalRequestEvent {
+        let mut request = ExecApprovalRequestEvent {
+            reply_id: None,
             model_context: Some(model_context),
             kind,
             call_id,
@@ -3547,10 +3542,8 @@ impl Session {
         } else {
             None
         };
-        // Add the tx_approve callback to the map before sending the request.
-        let (tx_approve, rx_approve) = oneshot::channel();
-        let (prev_entry, mut prompt) = {
-            let mut active = self.active_turn.lock().await;
+        let registration = {
+            let active = self.active_turn.lock().await;
             // The proxy reviews with the active turn's settings. A sandbox retry
             // keeps its originating step's settings even after a background cell yields.
             if let Some(binding) = turn_binding
@@ -3564,46 +3557,40 @@ impl Session {
             {
                 return ReviewDecision::Abort;
             }
-            match active.as_mut() {
-                Some(at) => {
-                    // Publishing item/started can outlive the turn servicing this prompt.
-                    if serving_turn.is_some_and(|state| !Arc::ptr_eq(&state, &at.turn_state)) {
-                        return ReviewDecision::Abort;
-                    }
-                    let mut ts = at.turn_state.lock().await;
-                    let prev = ts.insert_pending_approval(
-                        effective_approval_id.clone(),
-                        PendingApproval {
-                            sender: tx_approve,
-                            kind,
-                            turn_id: turn_context.sub_id.clone(),
-                            command,
-                        },
-                        proposing_command.then(pause_timeouts),
-                    );
-                    let prompt = ts.track_prompt(
-                        request
-                            .network_approval_context
-                            .as_ref()
-                            .map(|_| &self.tx_event),
-                        rx_approve,
-                        &turn_context.sub_id,
-                        &effective_approval_id,
-                    );
-                    (prev, prompt)
-                }
-                // Without an active turn there is no owner to receive a reply.
-                None => return ReviewDecision::Abort,
+            let Some(at) = active.as_ref() else {
+                return ReviewDecision::Abort;
+            };
+            // Publishing item/started can outlive the turn servicing this prompt.
+            if serving_turn.is_some_and(|state| !Arc::ptr_eq(&state, &at.turn_state)) {
+                return ReviewDecision::Abort;
             }
+            at.prompts
+                .commands
+                .register(|sender| prompts::approval::Command {
+                    label: effective_approval_id,
+                    approval: PendingApproval {
+                        sender,
+                        kind,
+                        turn_id: turn_context.sub_id.clone(),
+                        command,
+                    },
+                    _pause: proposing_command.then(pause_timeouts),
+                })
         };
-        if prev_entry.is_some() {
-            warn!("Overwriting existing pending approval for call_id: {effective_approval_id}");
-        }
-
+        request.reply_id = Some(registration.id);
+        let _network =
+            request
+                .network_approval_context
+                .as_ref()
+                .map(|_| prompts::approval::NetworkPrompt {
+                    events: &self.tx_event,
+                    turn_id: &turn_context.sub_id,
+                    reply_id: registration.id,
+                });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, EventMsg::ExecApprovalRequest(request))
             .await;
-        let Ok((decision, command)) = (&mut prompt.reply).await else {
+        let Some((decision, command)) = registration.recv(self, |p| &p.commands).await else {
             return ReviewDecision::Abort;
         };
         if let Some(owner) = command_approval {
@@ -3612,10 +3599,6 @@ impl Session {
         decision
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "active turn checks and turn state updates must remain atomic"
-    )]
     pub async fn request_patch_approval(
         &self,
         turn_context: &TurnContext,
@@ -3626,33 +3609,21 @@ impl Session {
     ) -> ReviewDecision {
         let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
         let _elicitation = self.services.elicitations.register();
-        // Add the tx_approve callback to the map before sending the request.
-        let (tx_approve, rx_approve) = oneshot::channel();
-        let approval_id = call_id.clone();
-        let prev_entry = {
-            let mut active = self.active_turn.lock().await;
-            match active.as_mut() {
-                Some(at) => {
-                    let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_approval(
-                        approval_id.clone(),
-                        PendingApproval {
-                            sender: tx_approve,
-                            kind: ExecApprovalKind::Command,
-                            turn_id: turn_context.sub_id.clone(),
-                            command: Default::default(),
-                        },
-                        /*timeout_pause*/ None,
-                    )
-                }
-                None => None,
-            }
+        let registration = {
+            let active = self.active_turn.lock().await;
+            let Some(turn) = active.as_ref() else {
+                return ReviewDecision::Abort;
+            };
+            turn.prompts
+                .patches
+                .register(|sender| prompts::approval::Patch {
+                    label: call_id.clone(),
+                    turn_id: turn_context.sub_id.clone(),
+                    sender,
+                })
         };
-        if prev_entry.is_some() {
-            warn!("Overwriting existing pending approval for call_id: {approval_id}");
-        }
-
         let event = EventMsg::ApplyPatchApprovalRequest(ApplyPatchApprovalRequestEvent {
+            reply_id: Some(registration.id),
             call_id,
             turn_id: turn_context.sub_id.clone(),
             started_at_ms: now_unix_timestamp_ms(),
@@ -3662,9 +3633,9 @@ impl Session {
         });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
-        rx_approve
+        registration
+            .recv(self, |p| &p.patches)
             .await
-            .map(|(decision, _)| decision)
             .unwrap_or(ReviewDecision::Abort)
     }
 
@@ -4027,35 +3998,29 @@ impl Session {
         }
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "active turn checks and turn state updates must remain atomic"
-    )]
     async fn take_pending_approval(
         &self,
-        approval_id: &str,
-        expected_turn_id: Option<&str>,
+        target: prompts::approval::Target<'_>,
     ) -> Option<(PendingApproval, Option<String>)> {
         let active = self.active_turn.lock().await;
         let turn = active.as_ref()?;
         // A live Cancel interrupts the turn servicing the prompt, which can differ from its origin.
-        let turn_id = turn.task.as_ref().map(|task| &task.turn_context.sub_id);
-        let pending = turn
-            .take_pending_approval(approval_id, expected_turn_id)
-            .await?;
-        Some((pending, turn_id.cloned()))
+        let turn_id = turn
+            .task
+            .as_ref()
+            .map(|task| task.turn_context.sub_id.clone());
+        Some((turn.prompts.take_command(target)?, turn_id))
     }
 
-    pub async fn notify_approval(&self, approval_id: &str, decision: ReviewDecision) {
+    #[cfg(test)]
+    pub(crate) async fn notify_approval(&self, approval_id: &str, decision: ReviewDecision) {
         if let Some((mut pending, _)) = self
-            .take_pending_approval(approval_id, /*expected_turn_id*/ None)
+            .take_pending_approval(prompts::approval::Target::Direct(approval_id, None))
             .await
         {
             let decision = pending.validate(decision);
             pending.resolve_command(&decision).await;
             pending.reply(decision);
-        } else {
-            warn!("No pending approval found for call_id: {approval_id}");
         }
     }
 
