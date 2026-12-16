@@ -60,6 +60,9 @@ mod barrier;
 #[path = "../codex-rs/thread-store/src/local/thread_history/projection.rs"]
 mod projection;
 
+#[path = "../codex-rs/tui/src/transcript_view/dialogue/visibility.rs"]
+mod visibility;
+
 #[path = "../codex-rs/app-server-protocol/src/protocol/v2/thread_branches/versions.rs"]
 mod versions;
 

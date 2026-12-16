@@ -2285,11 +2285,14 @@ pub enum ThreadItemsListCursor {
     Anchor(ThreadItemsListAnchor),
 }
 
-/// An exclusive item position within the requested visible turn.
+/// An item position or a projection of an existing history frontier.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(tag = "type", rename_all = "camelCase", export_to = "v2/")]
 pub enum ThreadItemsListAnchor {
+    /// Continue a descending thread-wide page, returning dialogue candidates and their
+    /// display evidence. The cursor remains a physical item boundary, not a full read.
+    Dialogue { before: String },
     Item {
         #[serde(rename = "itemId")]
         #[ts(rename = "itemId")]

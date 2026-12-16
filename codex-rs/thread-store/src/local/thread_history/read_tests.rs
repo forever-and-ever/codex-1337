@@ -425,6 +425,67 @@ async fn list_items_pages_whole_thread_and_per_turn_rows() {
     assert_eq!(item_ids(&next_turn_page), vec!["item-3"]);
 }
 
+/// The cursor names a physical position. The limit counts candidates, not work.
+#[tokio::test]
+async fn dialogue_continuations_keep_display_evidence_across_gaps() {
+    let (_home, store, id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let db = history_db(&store).await;
+    let rows = [
+        ("userMessage", "{}"),
+        ("enteredReviewMode", "{}"),
+        ("exitedReviewMode", "{}"),
+        ("toolInput", r#"{"name":{"name":"request_user_input"}}"#),
+        ("functionCallOutput", r#"{"name":"request_user_input"}"#),
+        ("functionCallOutput", r#"{"name":"exec"}"#),
+        ("thought", r#"{"responseId":"tool"}"#),
+        ("stepAdmission", r#"{"responseId":"tool","messageIds":[]}"#),
+        (
+            "stepAdmission",
+            r#"{"responseId":"steer","admission":{"arrivals":[{"kind":"user"}]}}"#,
+        ),
+        ("thought", r#"{"responseId":"reply"}"#),
+        (
+            "stepAdmission",
+            r#"{"responseId":"reply","messageIds":["answer"]}"#,
+        ),
+        ("agentMessage", "{}"),
+        ("codeModeOwned", "{}"),
+    ];
+    for (ordinal, (kind, json)) in (1_i64..).zip(rows) {
+        sqlx::query("INSERT INTO thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_type,item_json)
+            VALUES (?, 'turn', ?, ?, 0, ?, ?)")
+            .bind(id.to_string()).bind(ordinal.to_string()).bind(ordinal).bind(kind).bind(json)
+            .execute(db).await.expect("write item");
+    }
+    let page = |size| item_params(id, None, None, size, SortDirection::Desc);
+    let head = store
+        .list_items(page(1))
+        .await
+        .expect("full head")
+        .next_cursor
+        .expect("edge");
+    let sparse = |before| ListItemsParams {
+        position: Some(ListItemsPosition::Dialogue { before }),
+        ..page(5)
+    };
+    let a = store
+        .list_items(sparse(head.clone()))
+        .await
+        .expect("sparse");
+    assert_eq!(item_ids(&a), ["12", "11", "10", "9", "5"]);
+    let b = store
+        .list_items(sparse(a.next_cursor.expect("older")))
+        .await
+        .expect("sparse continuation");
+    assert_eq!(item_ids(&b), ["4", "3", "2", "1"]);
+    assert_eq!(b.next_cursor, None);
+    let full = store
+        .list_items(item_params(id, None, Some(head), 12, SortDirection::Desc))
+        .await
+        .expect("work");
+    assert_eq!(full.items.len(), 12);
+}
+
 #[tokio::test]
 async fn item_anchors_page_exclusively_while_the_turn_grows() {
     let (_home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;

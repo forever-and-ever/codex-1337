@@ -48,10 +48,14 @@ fn page_cells(
     let projection = Projector::capture(app).project(
         thread_id,
         &app.config.cwd,
-        turns,
+        super::window::Window {
+            heads: turns,
+            prefix: &[],
+            tail: &[],
+        },
         HistoryPage::Items(items),
     );
-    app.seat_history_cells(tui, false, thread_id, turns, projection)
+    app.seat_history_cells(tui, false, thread_id, Some(turns), projection)
 }
 
 fn user_cell(message: &str) -> Arc<dyn HistoryCell> {
@@ -234,7 +238,11 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
         let mut second = turn("second", TurnStatus::InProgress, &[]);
         second.items = vec![computer("hidden")];
         let turns = vec![first, second];
-        let hidden = hidden_review_item_ids(&turns);
+        let hidden = hidden_review_item_ids(super::window::Window {
+            heads: &turns,
+            prefix: &[],
+            tail: &[],
+        });
         assert_eq!(hidden, HashSet::from([("first", "hidden")]));
         let items = turns
             .iter()

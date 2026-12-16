@@ -21,6 +21,13 @@ use pretty_assertions::assert_eq;
 pub(super) async fn completed_history_app(
     names: &[&str],
 ) -> Result<(Box<App>, tempfile::TempDir, ThreadId)> {
+    history_with_work(names, 0).await
+}
+
+async fn history_with_work(
+    names: &[&str],
+    work: usize,
+) -> Result<(Box<App>, tempfile::TempDir, ThreadId)> {
     let mut app = make_test_app().await;
     let codex_home = tempdir()?;
     app.config.codex_home = codex_home.path().to_path_buf().abs();
@@ -89,16 +96,29 @@ pub(super) async fn completed_history_app(
                 questions: None,
             }),
         ];
-        events.extend(items.into_iter().map(|item| {
-            EventMsg::ItemCompleted(ItemCompletedEvent {
-                content_token_count: None,
-                thread_id,
-                turn_id: turn_id.clone(),
-                item,
-                started_at_ms: None,
-                completed_at_ms: finished * 1_000,
+        let [prompt, answer] = items;
+        let hidden = (0..work).map(|n| {
+            TurnItem::Reasoning(codex_protocol::items::ReasoningItem {
+                id: format!("work-{index}-{n}"),
+                summary_text: vec!["hidden".to_string()],
+                raw_content: Vec::new(),
             })
-        }));
+        });
+        events.extend(
+            std::iter::once(prompt)
+                .chain(hidden)
+                .chain([answer])
+                .map(|item| {
+                    EventMsg::ItemCompleted(ItemCompletedEvent {
+                        content_token_count: None,
+                        thread_id,
+                        turn_id: turn_id.clone(),
+                        item,
+                        started_at_ms: None,
+                        completed_at_ms: finished * 1_000,
+                    })
+                }),
+        );
         events.push(EventMsg::TurnComplete(TurnCompleteEvent {
             client_turn_id: None,
             root_turn_id: None,
@@ -126,6 +146,111 @@ pub(super) async fn completed_history_app(
         .join("\n");
     std::fs::write(path, format!("{records}\n"))?;
     Ok((app, codex_home, thread_id))
+}
+
+/// One item request crosses several full pages without advancing the work edge.
+/// Reopening work must recover every skipped occurrence without replaying the live tail.
+#[tokio::test]
+async fn dialogue_pages_skip_work_and_rejoin_the_same_prompt() -> Result<()> {
+    let (mut app, _home, id) = history_with_work(&["Oldest", "Newest"], 251).await?;
+    let (mut server, requests, proxy) = start_recording_app_server(&app.config, None, None).await?;
+    app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+    let prepared = server
+        .prepare_resume_thread(
+            crate::app_server_session::session_preparation::RequestPolicy::Interactive,
+            &app.local_settings,
+            app.config.clone(),
+            id,
+            crate::app_server_session::ResumeModelSettings::RestoreFromThread,
+            crate::resume_permissions::ResumePermissions::default(),
+        )
+        .for_lens(true)
+        .run()
+        .await;
+    server.apply_session_observations(prepared.observations)?;
+    let started = prepared.result?;
+    let before = started
+        .turns
+        .iter()
+        .map(|turn| turn.items.len())
+        .sum::<usize>();
+    assert_eq!(before, 8);
+    app.enqueue_primary_thread_session(started.session, started.turns)
+        .await?;
+    app.scrollback_has_older_history = true;
+    app.transcript_view.history = TranscriptHistoryState::Partial;
+    let live = plain_line_cell("live suffix");
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let (tx, mut events) = unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    requests.lock().unwrap().clear();
+    app.transcript_view.toggle_lens(&app.transcript_cells);
+    assert!(app.request_older_history_page(&mut server, id));
+    app.insert_retained_history_cell(&mut tui, Arc::clone(&live));
+    while server.has_pending_older_history_page(id) {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await?
+            .unwrap();
+        Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+    }
+    let pages = super::session_lifecycle_requests::recorded_params(&requests, "thread/items/list");
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["cursor"]["type"], "dialogue");
+    assert!(!app.scrollback_has_older_history);
+    assert!(server.has_older_items(id));
+    let store = Arc::clone(&app.thread_event_channels[&id].store);
+    assert_eq!(
+        store
+            .lock()
+            .await
+            .turns
+            .iter()
+            .map(|t| t.items.len())
+            .sum::<usize>(),
+        before
+    );
+    assert_eq!(crate::app_backtrack::user_count(&app.transcript_cells), 2);
+    let oldest = crate::app_backtrack::nth_user_position(&app.transcript_cells, 0).unwrap();
+    app.transcript_view
+        .jump_to_entry(&app.transcript_cells, oldest);
+    app.transcript_view.toggle_lens(&app.transcript_cells);
+    app.reconcile_history_lens(&mut tui, &server);
+    assert!(app.transcript_view.extension.seeking());
+    app.request_owned_history(&mut tui, &mut server);
+    while server.has_pending_older_history_page(id) {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await?
+            .unwrap();
+        Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+    }
+    assert_eq!(
+        store
+            .lock()
+            .await
+            .turns
+            .iter()
+            .map(|t| t.items.len())
+            .sum::<usize>(),
+        506
+    );
+    assert!(!app.transcript_view.extension.seeking());
+    assert!(!app.transcript_view.is_following());
+    let area = ratatui::layout::Rect::new(0, 0, 80, 2);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    app.transcript_view
+        .render(area, &mut buffer, &app.transcript_cells);
+    let visible = buffer
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(visible.contains("Oldest prompt"), "rejoined: {visible:?}");
+    assert_eq!(crate::app_backtrack::user_count(&app.transcript_cells), 2);
+    assert!(Arc::ptr_eq(&live, app.transcript_cells.last().unwrap()));
+    server.shutdown().await?;
+    proxy.await??;
+    Ok(())
 }
 
 #[tokio::test]

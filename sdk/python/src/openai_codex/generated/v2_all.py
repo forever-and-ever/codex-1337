@@ -7204,6 +7204,14 @@ class ContextCompactionThreadItemPayload(BaseModel):
     ]
 
 
+class DialogueThreadItemsListAnchor(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    before: str
+    type: Annotated[Literal["dialogue"], Field(title="DialogueThreadItemsListAnchorType")]
+
+
 class ItemThreadItemsListAnchor(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -7212,10 +7220,10 @@ class ItemThreadItemsListAnchor(BaseModel):
     type: Annotated[Literal["item"], Field(title="ItemThreadItemsListAnchorType")]
 
 
-class ThreadItemsListAnchor(RootModel[ItemThreadItemsListAnchor]):
+class ThreadItemsListAnchor(RootModel[DialogueThreadItemsListAnchor | ItemThreadItemsListAnchor]):
     root: Annotated[
-        ItemThreadItemsListAnchor,
-        Field(description="An exclusive item position within the requested visible turn."),
+        DialogueThreadItemsListAnchor | ItemThreadItemsListAnchor,
+        Field(description="An item position or a projection of an existing history frontier."),
     ]
 
 

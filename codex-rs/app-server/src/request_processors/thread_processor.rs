@@ -1197,6 +1197,9 @@ impl ThreadRequestProcessor {
         let cursor_kind = match &params.cursor {
             None => "none",
             Some(ThreadItemsListCursor::Opaque(_)) => "opaque",
+            Some(ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Dialogue { .. })) => {
+                "dialogue"
+            }
             Some(ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Item { .. })) => {
                 "item_anchor"
             }
@@ -3919,10 +3922,19 @@ impl ThreadRequestProcessor {
         let defer_output = defer_output.filter(|_| turn_id.is_some());
         let position = cursor.map(|cursor| match cursor {
             ThreadItemsListCursor::Opaque(cursor) => StoreListItemsPosition::Cursor(cursor),
+            ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Dialogue { before }) => {
+                StoreListItemsPosition::Dialogue { before }
+            }
             ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Item { item_id }) => {
                 StoreListItemsPosition::ItemAnchor { item_id }
             }
         });
+        let dialogue = matches!(position, Some(StoreListItemsPosition::Dialogue { .. }));
+        if dialogue && (turn_id.is_some() || sort_direction != Some(SortDirection::Desc)) {
+            return Err(invalid_params(
+                "dialogue requires descending thread history",
+            ));
+        }
         let has_anchor = matches!(position, Some(StoreListItemsPosition::ItemAnchor { .. }));
         if has_anchor && turn_id.as_deref().is_none_or(str::is_empty) {
             return Err(invalid_params(
@@ -3986,7 +3998,11 @@ impl ThreadRequestProcessor {
             // only items this build cannot read.
             match page.next_cursor {
                 Some(cursor) if data.is_empty() => {
-                    position = Some(StoreListItemsPosition::Cursor(cursor));
+                    position = Some(if dialogue {
+                        StoreListItemsPosition::Dialogue { before: cursor }
+                    } else {
+                        StoreListItemsPosition::Cursor(cursor)
+                    });
                 }
                 next_cursor => {
                     return Ok(ThreadItemsListResponse {

@@ -166,6 +166,7 @@ pub(crate) struct TranscriptView {
     invocations: invocation::Invocations,
     feed: feed::FeedIndex,
     dialogue: dialogue::Dialogue,
+    pub(crate) extension: dialogue::Extension,
     lens: dialogue::Lens,
     prompt_variants: prompt_variants::PromptVariants,
 }
@@ -223,6 +224,7 @@ impl Default for TranscriptView {
             invocations: Default::default(),
             feed: Default::default(),
             dialogue: Default::default(),
+            extension: Default::default(),
             lens: Default::default(),
             prompt_variants: Default::default(),
         }
@@ -594,6 +596,7 @@ impl TranscriptView {
     }
 
     pub(crate) fn jump_to_latest(&mut self) {
+        self.extension.cancel_seek();
         self.cancel_deferred_navigation();
         self.disclosure.resume_after_approval = None;
         self.cancel_search();
@@ -609,6 +612,10 @@ impl TranscriptView {
 
     fn scroll_prepared(&mut self, cells: &[Arc<dyn HistoryCell>], rows: isize) {
         if rows != 0 {
+            if self.extension.seeking() {
+                self.release_live_reading();
+                self.extension.cancel_seek();
+            }
             self.disclosure.resume_after_approval = None;
             self.last_click = None;
             self.cancel_beginning();
@@ -677,6 +684,7 @@ impl TranscriptView {
 
     fn jump_to_entry_at(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize, heading: bool) {
         self.cancel_beginning();
+        self.extension.cancel_seek();
         self.release_live_reading();
         let snapshot = self.snapshot_cells();
         let cells = snapshot.as_deref().unwrap_or(cells);

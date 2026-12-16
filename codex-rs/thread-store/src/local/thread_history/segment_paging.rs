@@ -300,6 +300,20 @@ pub(super) async fn page_item_rows(
     window: ItemReadWindow,
 ) -> ThreadStoreResult<SegmentPage<StoredThreadItemRow>> {
     let (cursor, anchor_item_id) = match params.position.as_ref() {
+        Some(ListItemsPosition::Dialogue { before }) => {
+            if params.turn_id.is_some()
+                || params.sort_direction != SortDirection::Desc
+                || params.after_updated_at_ordinal.is_some()
+                || params.before_updated_at_ordinal.is_some()
+                || params.sort_key != ItemSortKey::CreatedAtOrdinal
+                || window != ItemReadWindow::CreatedPositions
+            {
+                return Err(ThreadStoreError::InvalidRequest {
+                    message: "dialogue requires descending thread history".into(),
+                });
+            }
+            (Some(before.as_str()), None)
+        }
         Some(ListItemsPosition::Cursor(cursor)) => (Some(cursor.as_str()), None),
         Some(ListItemsPosition::ItemAnchor { item_id }) => (None, Some(item_id.as_str())),
         None => (None, None),
@@ -399,7 +413,9 @@ pub(super) async fn page_item_rows(
 SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json
 FROM thread_items"#,
         );
-        if params.item_ids.is_some() {
+        if matches!(params.position, Some(ListItemsPosition::Dialogue { .. })) {
+            query.push(" INDEXED BY idx_thread_items_dialogue");
+        } else if params.item_ids.is_some() {
             // Seek each requested ID instead of scanning the turn in rollout order.
             query.push(" INDEXED BY sqlite_autoindex_thread_items_1");
         } else if params.turn_id.is_some() && update_boundary.is_none() {
@@ -410,6 +426,9 @@ FROM thread_items"#,
             .push(" WHERE thread_id = ")
             .push_bind(segment.rollout_id().to_string());
         push_segment_range(&mut query, segment, ordinal_column)?;
+        if matches!(params.position, Some(ListItemsPosition::Dialogue { .. })) {
+            query.push(super::dialogue::CANDIDATES);
+        }
         if window == ItemReadWindow::FrozenSnapshots {
             push_inherited_snapshot_end(&mut query, segment)?;
         }

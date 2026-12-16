@@ -505,6 +505,7 @@ impl App {
         if let Some(prompt) = prompt {
             self.chat_widget.restore_user_message_to_composer(prompt);
         }
+        self.transcript_view.extension = crate::transcript_view::dialogue::Extension::Tail;
         let history_start = self
             .transcript_cells
             .iter()

@@ -714,20 +714,32 @@ pub(crate) fn backtrack_revert_before_turn_id(
 
 /// Returns whether a turn is the reconstructed inline-review child with duplicated prompt inputs.
 pub(crate) fn is_hidden_nested_review_turn(previous: &Turn, turn: &Turn) -> bool {
+    hidden_review_pair(
+        previous,
+        turn,
+        previous.items.iter().map(|item| &item.payload),
+        turn.item_payloads(),
+    )
+}
+
+pub(crate) fn hidden_review_pair<'a>(
+    previous: &Turn,
+    turn: &Turn,
+    mut previous_items: impl Iterator<Item = &'a ThreadItemPayload> + Clone,
+    turn_items: impl Iterator<Item = &'a ThreadItemPayload>,
+) -> bool {
     if previous.status != TurnStatus::Completed
         || turn.status != TurnStatus::Interrupted
         || turn.completed_at.is_some()
-        || !previous
-            .item_payloads()
+        || !previous_items
+            .clone()
             .any(|item| matches!(item, ThreadItemPayload::EnteredReviewMode { .. }))
-        || !previous
-            .item_payloads()
-            .any(|item| matches!(item, ThreadItemPayload::ExitedReviewMode { .. }))
+        || !previous_items.any(|item| matches!(item, ThreadItemPayload::ExitedReviewMode { .. }))
     {
         return false;
     }
 
-    let mut user_messages = turn.item_payloads().filter_map(|item| match item {
+    let mut user_messages = turn_items.filter_map(|item| match item {
         ThreadItemPayload::UserMessage { content, .. } => Some(content),
         _ => None,
     });

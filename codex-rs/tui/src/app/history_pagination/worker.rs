@@ -1,5 +1,4 @@
-//! Page work owns no UI state. A snapshot shares the attached turns only
-//! long enough to copy them off-thread. Live notifications keep their own
+//! Borrow immutable turns while reducing the page. Live notifications keep their own
 //! buffer; replacing or editing the retained turns invalidates publication.
 
 use super::App;
@@ -21,11 +20,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Weak;
 
+/// Only a complete page owns turn boundaries, failures and activity groups.
+pub(super) enum Coverage {
+    Work(Arc<Vec<Turn>>),
+    Dialogue { more: bool },
+}
+
 pub(crate) struct PreparedPage {
     source: Weak<Vec<Turn>>,
     cwd: PathBuf,
     raw_reasoning: bool,
-    turns: Arc<Vec<Turn>>,
+    turns: Vec<Turn>,
+    route: Route,
     advance: PageAdvance,
     projection: Projection,
 }
@@ -49,6 +55,14 @@ fn page_cwd(
     )
 }
 
+/// Read through the full ticket to start, then through the view's independent
+/// continuation. The full ticket still guards attachment replacement.
+enum Route {
+    Full,
+    Fallback,
+    Dialogue(Option<super::PageTicket>),
+}
+
 impl HistoryPageOwner {
     async fn prepare(
         &self,
@@ -56,7 +70,8 @@ impl HistoryPageOwner {
         thread_id: ThreadId,
         cursor: &HistoryCursor,
         projector: Projector,
-        response: impl Future<Output = Result<HistoryResponse>>,
+        prefix: Arc<Vec<Turn>>,
+        response: impl Future<Output = Result<(Route, HistoryResponse)>>,
     ) -> Result<Box<PreparedPage>> {
         let (retained, cwd) = {
             let store = self
@@ -70,20 +85,33 @@ impl HistoryPageOwner {
             )
         };
         let source = Arc::downgrade(&retained);
-        let copy = tokio::task::spawn_blocking(move || retained.as_ref().clone());
-        let (mut turns, response) = tokio::try_join!(async { Ok(copy.await?) }, response)?;
-        let (page, advance) = self
-            .ticket
+        let (route, mut response) = response.await?;
+        let (mut turns, response, retained, prefix) = tokio::task::spawn_blocking(move || {
+            let turns = super::window::begin(&prefix, &retained, &mut response);
+            (turns, response, retained, prefix)
+        })
+        .await?;
+        let ticket = match &route {
+            Route::Dialogue(Some(prior)) => prior,
+            _ => &self.ticket,
+        };
+        let (page, advance) = ticket
             .prepare(handle, thread_id, cursor, response, &mut turns)
             .await?;
         Ok(tokio::task::spawn_blocking(move || {
-            let mut projection = projector.project(thread_id, &cwd, &turns, page);
+            let window = super::window::Window {
+                heads: &turns,
+                prefix: &prefix,
+                tail: &retained,
+            };
+            let mut projection = projector.project(thread_id, &cwd, window, page);
             projection.stamp(&advance);
             Box::new(PreparedPage {
                 source,
                 cwd,
                 raw_reasoning: projector.config.show_raw_agent_reasoning,
-                turns: Arc::new(turns),
+                turns,
+                route,
                 advance,
                 projection,
             })
@@ -122,14 +150,46 @@ impl App {
         let handle = server.request_handle();
         let events = self.app_event_tx.clone();
         let projector = Projector::capture(self);
+        let view = &self.transcript_view;
+        let sparse = self.chat_widget.thread_id() == Some(thread_id)
+            && self.wants_dialogue_history()
+            && matches!(cursor, HistoryCursor::Items(_));
+        let (prefix, previous) = if sparse {
+            view.extension.read()
+        } else {
+            (Arc::default(), None)
+        };
+        let actual = previous
+            .as_ref()
+            .and_then(PageAdvance::older_candidates)
+            .unwrap_or_else(|| cursor.clone());
         tokio::spawn(async move {
             let response = async {
-                Ok(cursor
+                if sparse {
+                    match actual
+                        .dialogue_page(&handle, request_id.clone(), thread_id)
+                        .await
+                    {
+                        Ok(page) => {
+                            return Ok((
+                                Route::Dialogue(previous.as_ref().map(PageAdvance::ticket)),
+                                page,
+                            ));
+                        }
+                        // A pre-projection peer cannot decode the tagged cursor.
+                        Err(codex_app_server_client::TypedRequestError::Server {
+                            source, ..
+                        }) if previous.is_none() && matches!(source.code, -32602 | -32600) => {}
+                        Err(err) => return Err(err.into()),
+                    }
+                }
+                let page = actual
                     .load(&handle, request_id, thread_id, HISTORY_ITEM_PAGE_LIMIT)
-                    .await?)
+                    .await?;
+                Ok((if sparse { Route::Fallback } else { Route::Full }, page))
             };
             let result = owner
-                .prepare(&handle, thread_id, &cursor, projector, response)
+                .prepare(&handle, thread_id, &actual, projector, prefix, response)
                 .await
                 .map_err(|error| error.to_string());
             events.send(AppEvent::OlderThreadHistoryLoaded {
@@ -142,12 +202,12 @@ impl App {
     }
 
     pub(super) fn publish_history_page(
-        &self,
+        &mut self,
         server: &mut AppServerSession,
         thread_id: ThreadId,
         store: &mut super::ThreadEventStore,
         page: PreparedPage,
-    ) -> Option<(Arc<Vec<Turn>>, Projection)> {
+    ) -> Option<(Coverage, Projection)> {
         if !page.source.ptr_eq(&Arc::downgrade(&store.turns))
             || page.cwd != page_cwd(store, &self.config)
             || page.raw_reasoning != self.config.show_raw_agent_reasoning
@@ -155,11 +215,36 @@ impl App {
             tokio::task::spawn_blocking(move || drop(page));
             return None;
         }
-        let old = std::mem::replace(&mut store.turns, Arc::clone(&page.turns));
+        match page.route {
+            Route::Dialogue(prior) => {
+                if self.chat_widget.thread_id() != Some(thread_id) || !self.wants_dialogue_history()
+                {
+                    return None;
+                }
+                let more = page.advance.has_candidates();
+                let turns = self.transcript_view.extension.advance(
+                    prior.as_ref(),
+                    page.advance,
+                    page.source,
+                )?;
+                super::window::commit(turns, page.turns);
+                return Some((Coverage::Dialogue { more }, page.projection));
+            }
+            _ if self.chat_widget.thread_id() == Some(thread_id)
+                && self.transcript_view.extension.has_older().is_some() =>
+            {
+                return None;
+            }
+            Route::Fallback if self.chat_widget.thread_id() == Some(thread_id) => {
+                self.transcript_view.extension =
+                    crate::transcript_view::dialogue::Extension::FullOnly;
+            }
+            Route::Full | Route::Fallback => {}
+        }
+        super::window::commit(&mut store.turns, page.turns);
         let previous = page.advance.publish(server, thread_id);
-        // A retired window can own megabytes of tool results. Drop it off the dispatcher too.
-        tokio::task::spawn_blocking(move || drop((old, previous)));
-        Some((page.turns, page.projection))
+        tokio::task::spawn_blocking(move || drop(previous));
+        Some((Coverage::Work(Arc::clone(&store.turns)), page.projection))
     }
 
     /// Inject a transport response into the same preparation and publication paths.
@@ -179,7 +264,12 @@ impl App {
                 thread_id,
                 cursor,
                 Projector::capture(self),
-                async { response.map_err(|error| eyre!(error)) },
+                Arc::default(),
+                async {
+                    response
+                        .map(|page| (Route::Full, page))
+                        .map_err(|error| eyre!(error))
+                },
             )
             .await
             .map_err(|error| error.to_string());

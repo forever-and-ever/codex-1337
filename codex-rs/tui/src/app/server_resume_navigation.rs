@@ -879,14 +879,18 @@ impl App {
                         self.resume_permission_overrides(&context.config),
                     ),
                 };
-                ResumeEffect::Acquire(Box::new(server.prepare_resume_thread(
-                    RequestPolicy::Interactive,
-                    &context.settings,
-                    config,
-                    context.target.thread_id,
-                    model,
-                    permissions,
-                )))
+                ResumeEffect::Acquire(Box::new(
+                    server
+                        .prepare_resume_thread(
+                            RequestPolicy::Interactive,
+                            &context.settings,
+                            config,
+                            context.target.thread_id,
+                            model,
+                            permissions,
+                        )
+                        .for_lens(self.transcript_view.dialogue_only()),
+                ))
             }
         };
         let effect = match context.startup_bootstrap.as_deref() {

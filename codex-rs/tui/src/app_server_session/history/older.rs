@@ -22,7 +22,25 @@ use std::sync::Weak;
 #[derive(Clone, Debug)]
 pub(crate) struct PageTicket(Weak<ThreadHistoryPagination>);
 
+#[derive(Clone)]
 pub(crate) struct PageAdvance(Arc<ThreadHistoryPagination>);
+
+impl PageAdvance {
+    pub(crate) fn ticket(&self) -> PageTicket {
+        PageTicket(Arc::downgrade(&self.0))
+    }
+
+    pub(crate) fn has_candidates(&self) -> bool {
+        self.0.next_item_cursor.is_some()
+    }
+
+    pub(crate) fn older_candidates(&self) -> Option<HistoryCursor> {
+        self.0
+            .next_item_cursor
+            .as_ref()
+            .map(|s| HistoryPage::Items(s.clone()))
+    }
+}
 
 impl AppServerSession {
     pub(crate) fn page_ticket(&self, thread_id: ThreadId) -> Option<PageTicket> {

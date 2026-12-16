@@ -147,7 +147,7 @@ pub(super) struct FeedIndex {
     pub(super) revision: u64,
     roles: Vec<Role>,
     /// Which cells the dialogue lens keeps (`Dialogue::keeps`).
-    dialogue: Vec<bool>,
+    dialogue: Vec<super::dialogue::Mark>,
     items: Vec<Item>,
     folds: HashMap<String, usize>,
     /// How many of each step's user inputs the feed placed on users' own items.
@@ -779,7 +779,9 @@ impl FeedIndex {
 
     /// Whether the dialogue lens keeps the cell at `index`.
     pub(super) fn in_dialogue(&self, index: usize) -> bool {
-        self.dialogue.get(index) == Some(&true)
+        self.dialogue
+            .get(index)
+            .is_some_and(|mark| *mark != super::dialogue::Mark::Work)
     }
 
     /// Thought and accounting rows are part of their answer, not the preceding gap.

@@ -6279,8 +6279,29 @@
       "type": "object"
     },
     "ThreadItemsListAnchor": {
-      "description": "An exclusive item position within the requested visible turn.",
+      "description": "An item position or a projection of an existing history frontier.",
       "oneOf": [
+        {
+          "description": "Continue a descending thread-wide page, returning dialogue candidates and their display evidence. The cursor remains a physical item boundary, not a full read.",
+          "properties": {
+            "before": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "dialogue"
+              ],
+              "title": "DialogueThreadItemsListAnchorType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "before",
+            "type"
+          ],
+          "title": "DialogueThreadItemsListAnchor",
+          "type": "object"
+        },
         {
           "properties": {
             "itemId": {

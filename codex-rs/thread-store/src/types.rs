@@ -611,6 +611,8 @@ pub struct TurnPage {
 /// Starting position for listing persisted items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ListItemsPosition {
+    /// A physical item cursor, filtering out work before applying the page limit.
+    Dialogue { before: String },
     /// Opaque cursor returned by a previous list call.
     Cursor(String),
     /// Exclusive item anchor within the visible non-empty turn.

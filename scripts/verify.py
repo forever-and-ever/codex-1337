@@ -129,6 +129,7 @@ REQUIRED = {
         "tool_policy::ToolPolicyCeiling::confirmed_by",
         "versions::ThreadBranchSplit::position",
         "versions::ThreadBranchSplit::relative",
+        "visibility::project",
     },
 }
 

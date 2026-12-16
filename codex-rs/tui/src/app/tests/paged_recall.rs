@@ -1,7 +1,9 @@
 //! A delayed page must not rewind a newer edit or move the viewport.
 
 use super::pagination_completion_tests::completed_history_app;
-use super::session_lifecycle_requests::start_recording_app_server;
+use super::session_lifecycle_requests::HistoryCapabilities;
+use super::session_lifecycle_requests::recorded_params;
+use super::session_lifecycle_requests::start_recording_app_server_with_history;
 use super::*;
 use crate::app_server_session::HISTORY_ITEM_PAGE_LIMIT;
 use crate::pager_overlay::TranscriptHistoryState;
@@ -9,12 +11,30 @@ use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn up_pages_past_equal_prompts_but_never_overwrites_an_edit() -> Result<()> {
+    for (dialogue, peer) in [
+        (false, HistoryCapabilities::Current),
+        (true, HistoryCapabilities::Current),
+        (true, HistoryCapabilities::NoDialogue),
+    ] {
+        Box::pin(recall_across_pages(dialogue, peer)).await?;
+    }
+    Ok(())
+}
+
+async fn recall_across_pages(dialogue: bool, peer: HistoryCapabilities) -> Result<()> {
     let mut prompts = vec!["Middle"; HISTORY_ITEM_PAGE_LIMIT as usize + 5];
     prompts[0] = "First";
     prompts.push("Last");
     let (mut app, _home, thread_id) = completed_history_app(&prompts).await?;
-    let (mut server, _requests, proxy) =
-        Box::pin(start_recording_app_server(&app.config, None, None)).await?;
+    let (mut server, requests, proxy) = Box::pin(start_recording_app_server_with_history(
+        &app.config,
+        peer,
+        None,
+        None,
+        crate::app_server_session::ThreadParamsMode::Embedded,
+        LoaderOverrides::without_managed_config_for_tests(),
+    ))
+    .await?;
     let started = server
         .resume_thread(
             &app.local_settings,
@@ -27,6 +47,10 @@ async fn up_pages_past_equal_prompts_but_never_overwrites_an_edit() -> Result<()
         .await?;
     app.scrollback_has_older_history = server.has_older_history(thread_id);
     app.transcript_view.history = TranscriptHistoryState::Partial;
+    if dialogue {
+        app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+        app.transcript_view.toggle_lens(&app.transcript_cells);
+    }
     let (tx, mut events) = unbounded_channel();
     app.app_event_tx = AppEventSender::new(tx);
     let mut tui = tui::test_support::make_test_tui()?;
@@ -58,6 +82,18 @@ async fn up_pages_past_equal_prompts_but_never_overwrites_an_edit() -> Result<()
         }
         assert_eq!(app.chat_widget.composer_text_with_pending(), expected);
         assert!(app.transcript_view.is_following());
+    }
+    let pages = recorded_params(&requests, "thread/items/list");
+    let sparse = pages
+        .iter()
+        .filter(|p| p["cursor"]["type"] == "dialogue")
+        .count();
+    if peer == HistoryCapabilities::NoDialogue {
+        assert_eq!(sparse, 1);
+    } else if dialogue {
+        assert!(sparse > 1);
+    } else {
+        assert_eq!(sparse, 0);
     }
     tui.set_owned_screen(false)?;
     server.shutdown().await?;

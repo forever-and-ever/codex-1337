@@ -7,6 +7,7 @@ use super::transcript_splice::TranscriptSplice;
 mod failed_turns;
 mod projection;
 mod recall;
+mod window;
 mod worker;
 pub(crate) use worker::PreparedPage;
 
@@ -102,12 +103,66 @@ impl App {
         tui.frame_requester().schedule_frame();
     }
 
+    fn wants_dialogue_history(&self) -> bool {
+        self.local_settings.transcript_mode.is_owned()
+            && self.transcript_view.wants_dialogue_history()
+            && !self.chat_widget.raw_output_mode()
+            && !matches!(self.overlay, Some(Overlay::Transcript(_)))
+    }
+
+    pub(super) fn reconcile_history_lens(&mut self, tui: &mut tui::Tui, server: &AppServerSession) {
+        if self.transcript_view.extension.has_older().is_some()
+            && (!self.wants_dialogue_history() || self.transcript_view.stale_dialogue())
+            && let Some(id) = self.chat_widget.thread_id()
+        {
+            self.withdraw_dialogue_history(tui, server, id);
+        }
+    }
+
+    pub(super) fn withdraw_dialogue_history(
+        &mut self,
+        tui: &mut tui::Tui,
+        server: &AppServerSession,
+        id: ThreadId,
+    ) {
+        if self.transcript_view.extension.has_older().is_none() {
+            return;
+        }
+        for range in self
+            .transcript_view
+            .withdraw_dialogue(&self.transcript_cells)
+        {
+            self.commit_transcript_splice(
+                tui,
+                TranscriptSplice::Members {
+                    range,
+                    cells: Vec::new(),
+                    retained: Vec::new(),
+                },
+            );
+        }
+        self.transcript_view.finish_withdrawal();
+        self.scrollback_has_older_history = server.has_older_history(id);
+        if !self.scrollback_has_older_history {
+            self.transcript_view.extension.cancel_seek();
+            self.transcript_view.history = TranscriptHistoryState::Complete;
+        } else if self.transcript_view.history != TranscriptHistoryState::LoadingBeginning {
+            self.transcript_view.history = TranscriptHistoryState::Partial;
+        }
+    }
+
     /// Start one bounded page request shared by scrollback refill and the transcript overlay.
     pub(crate) fn request_older_history_page(
         &self,
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
     ) -> bool {
+        if self.chat_widget.thread_id() == Some(thread_id)
+            && let Some(more) = self.transcript_view.extension.has_older()
+            && (!more || !self.wants_dialogue_history() || self.transcript_view.stale_dialogue())
+        {
+            return false;
+        }
         let Some(cursor) = app_server.begin_older_history_page(thread_id) else {
             return false;
         };
@@ -199,20 +254,29 @@ impl App {
             let mut store = store.lock().await;
             self.publish_history_page(app_server, thread_id, &mut store, *page)
         };
-        let Some((turns, projection)) = published else {
+        let Some((coverage, projection)) = published else {
             // Rebuild against a changed replay window, never resurrect discarded items.
             app_server.cancel_older_history_page(thread_id, cursor);
+            if !parked {
+                self.reconcile_history_lens(tui, app_server);
+            }
             self.request_older_history_page(app_server, thread_id);
+            tui.frame_requester().schedule_frame();
             return Ok(());
         };
+        let (turns, more_items, more_history) = match &coverage {
+            worker::Coverage::Work(turns) => (
+                Some(turns.as_slice()),
+                app_server.has_older_items(thread_id),
+                app_server.has_older_history(thread_id),
+            ),
+            worker::Coverage::Dialogue { more } => {
+                app_server.cancel_older_history_page(thread_id, cursor);
+                (None, *more, *more)
+            }
+        };
         let width = tui.terminal.last_known_screen_size.width;
-        let cells = self.seat_history_cells(
-            tui,
-            app_server.has_older_items(thread_id),
-            thread_id,
-            &turns,
-            projection,
-        );
+        let cells = self.seat_history_cells(tui, more_items, thread_id, turns, projection);
         if parked && self.side_companions.contains_key(&thread_id) {
             let index = history_prefix_len(&self.side_companions[&thread_id].cells);
             let inserted = index..index + cells.len();
@@ -254,15 +318,24 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(());
         }
+        self.transcript_view.extension.prepend(&cells);
         let inserted = self.prepend_older_transcript_cells(cells);
         self.transcript_view
-            .history_loaded(&self.transcript_cells, inserted.clone());
-        if !inserted.is_empty() {
-            self.join_older_activity_group(tui, inserted.end, &turns);
+            .rejoin_work(&self.transcript_cells, inserted.clone(), more_items);
+        // A held dialogue viewport already contains these prompts. Do not
+        // prepend them again while collecting the intervening work.
+        if !self.transcript_view.holding_dialogue() {
+            self.transcript_view
+                .history_loaded(&self.transcript_cells, inserted.clone());
         }
-        self.reconcile_prompt_order(tui);
+        if let Some(turns) = turns {
+            if !inserted.is_empty() {
+                self.join_older_activity_group(tui, inserted.end, turns);
+            }
+            self.reconcile_prompt_order(tui);
+        }
 
-        self.scrollback_has_older_history = app_server.has_older_history(thread_id);
+        self.scrollback_has_older_history = more_history;
         if self.backtrack.overlay_preview_active
             && self.backtrack.nth_user_message == usize::MAX
             && !self.scrollback_has_older_history

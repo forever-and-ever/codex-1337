@@ -207,7 +207,8 @@ impl App {
     }
 
     pub(super) fn transcript_needs_history(&mut self) -> bool {
-        self.transcript_view.needs_history(&self.transcript_cells)
+        self.transcript_view.extension.seeking()
+            || self.transcript_view.needs_history(&self.transcript_cells)
     }
 
     pub(super) fn begin_transcript_selection(&mut self) -> bool {
@@ -1422,6 +1423,7 @@ impl App {
         let browsing_needs_history = self.browsing_needs_history();
         let view = &mut self.transcript_view;
         if !browsing_needs_history
+            && !view.extension.seeking()
             && !view.needs_history(&self.transcript_cells)
             && view.history != TranscriptHistoryState::LoadingBeginning
         {

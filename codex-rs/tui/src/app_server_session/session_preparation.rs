@@ -141,6 +141,7 @@ pub(crate) async fn prepare_thread_history(
     local_settings: LocalSettings,
     image_origin: crate::history_cell::ImagePathOrigin,
     backend_id: crate::backend_id::BackendId,
+    dialogue: bool,
 ) -> PreparedHistory {
     let mut update = HistoryPaginationUpdate::Untracked;
     let mut receipt = None;
@@ -156,7 +157,7 @@ pub(crate) async fn prepare_thread_history(
             None,
             Some(&config),
             Some(&local_settings),
-            HistoryHydrationScope::Initial,
+            HistoryHydrationScope::initial(&local_settings, dialogue),
             image_origin,
         )
         .await;
@@ -501,6 +502,7 @@ pub(crate) struct ResumePreparation {
     mode: ThreadParamsMode,
     history_support: ThreadHistorySupport,
     known_legacy: bool,
+    initial_scope: HistoryHydrationScope<'static>,
     anchored: bool,
     metadata: Option<ThreadMetadata>,
     confirm_preset: bool,
@@ -625,6 +627,7 @@ impl AppServerSession {
             local_settings: local_settings.clone(),
             mode: self.thread_params_mode(),
             history_support: self.history_support,
+            initial_scope: HistoryHydrationScope::Initial,
             known_legacy: self
                 .history_pagination
                 .get(&thread_id)
@@ -666,6 +669,11 @@ impl AppServerSession {
 }
 
 impl ResumePreparation {
+    pub(crate) fn for_lens(mut self, dialogue: bool) -> Self {
+        self.initial_scope = HistoryHydrationScope::initial(&self.local_settings, dialogue);
+        self
+    }
+
     pub(crate) fn with_metadata(mut self, metadata: ThreadMetadata) -> Self {
         self.metadata = Some(metadata);
         self
@@ -683,6 +691,7 @@ impl ResumePreparation {
             mode,
             history_support,
             known_legacy,
+            initial_scope,
             anchored,
             metadata,
             confirm_preset,
@@ -815,7 +824,7 @@ impl ResumePreparation {
                 response.items_backwards_cursor.clone(),
                 Some(&config),
                 Some(&local_settings),
-                HistoryHydrationScope::Initial,
+                initial_scope,
                 anchored,
                 if mode == ThreadParamsMode::Remote { crate::history_cell::ImagePathOrigin::Remote } else { crate::history_cell::ImagePathOrigin::Local },
             )

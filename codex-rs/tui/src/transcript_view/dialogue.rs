@@ -3,6 +3,11 @@
 //! and so is any message no final answer follows before the next prompt: what a running,
 //! interrupted or steered turn has said stands until an answer supersedes it.
 //! Completion evidence is independent of rendering: a prepared answer may arrive later.
+mod pages;
+pub(crate) use pages::Extension;
+mod visibility;
+pub(super) use visibility::Mark;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,8 +23,15 @@ use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::UserHistoryCell;
 
 pub(crate) fn final_response(turn: &Turn) -> Option<&str> {
+    final_in(turn, turn.items.iter())
+}
+
+pub(crate) fn final_in<'a>(
+    turn: &Turn,
+    items: impl DoubleEndedIterator<Item = &'a codex_app_server_protocol::ThreadItem>,
+) -> Option<&'a str> {
     (turn.status == TurnStatus::Completed).then_some(())?;
-    turn.item_payloads().rev().find_map(|item| match item {
+    items.rev().find_map(|item| match &item.payload {
         ThreadItemPayload::AgentMessage {
             id,
             phase: Some(MessagePhase::FinalAnswer) | None,
@@ -54,23 +66,27 @@ impl Dialogue {
 
     /// Which cells the lens keeps: prompts, final answers, and the messages no final answer
     /// follows before the next prompt.
-    pub(super) fn keeps(&self, cells: &[Arc<dyn HistoryCell>]) -> Vec<bool> {
-        let mut answered = false;
-        let mut kept = vec![false; cells.len()];
-        for (index, cell) in cells.iter().enumerate().rev() {
-            let any = cell.as_any();
-            if any.is::<UserHistoryCell>()
-                || crate::history_cell::RequestUserInputResultCell::in_cell(cell.as_ref()).is_some()
-            {
-                answered = false;
-                kept[index] = true;
-            } else if any.is::<AgentMarkdownCell>() {
-                let closes = self.closes(cell.as_ref());
-                kept[index] = closes || !answered;
-                answered |= closes;
-            }
-        }
-        kept
+    pub(super) fn keeps(&self, cells: &[Arc<dyn HistoryCell>]) -> Vec<Mark> {
+        let mut marks = cells
+            .iter()
+            .map(|cell| {
+                let any = cell.as_any();
+                if any.is::<UserHistoryCell>()
+                    || crate::history_cell::RequestUserInputResultCell::in_cell(cell.as_ref())
+                        .is_some()
+                {
+                    Mark::Boundary
+                } else if self.closes(cell.as_ref()) {
+                    Mark::Answer
+                } else if any.is::<AgentMarkdownCell>() {
+                    Mark::Speech
+                } else {
+                    Mark::Work
+                }
+            })
+            .collect::<Vec<_>>();
+        visibility::project(&mut marks, false);
+        marks
     }
 }
 

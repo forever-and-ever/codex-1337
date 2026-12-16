@@ -616,6 +616,7 @@ impl App {
             }
             AppEvent::ParkSideCompanion { pair, thread_id, display } => {
                 if self.side_threads.contains_key(&pair) {
+                    self.withdraw_dialogue_history(tui, app_server, thread_id);
                     self.transcript_view.sync_history_tail(&self.transcript_cells);
                     let companion = SideCompanion::new(display,
                         std::mem::take(&mut self.transcript_cells), std::mem::take(&mut self.transcript_view));

@@ -1482,6 +1482,7 @@ impl App {
                         self.request_prompt_badges(app_server);
                     }
                     self.refresh_agents_overview_usage(app_server, tui.frame_requester());
+                    self.reconcile_history_lens(tui, app_server);
                     if self.spare_full_frame(tui, &event, screen_size)? {
                         return Ok(AppRunControl::Continue);
                     }

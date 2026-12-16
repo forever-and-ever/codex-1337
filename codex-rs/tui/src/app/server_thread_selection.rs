@@ -181,6 +181,7 @@ impl App {
             crate::history_cell::ImagePathOrigin::Local
         };
         let completions = self.server_operations.control_tx.clone();
+        let dialogue = self.transcript_view.dialogue_only();
         let (id, epoch, generation) = (operation.id, operation.epoch, operation.generation);
         operation.state = LaneState::Running(AbortOnDropHandle::new(tokio::spawn(async move {
             let receipt = Box::pin(std::panic::AssertUnwindSafe(async {
@@ -225,6 +226,7 @@ impl App {
                             *local_settings,
                             image_origin,
                             backend_id,
+                            dialogue,
                         ))
                         .await,
                     )),
@@ -550,14 +552,16 @@ impl App {
             None
         };
         if let Some(kind) = kind {
-            let mut plan = server.prepare_resume_thread(
-                RequestPolicy::Interactive,
-                &self.local_settings,
-                self.config.clone(),
-                thread_id,
-                crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
-                crate::resume_permissions::ResumePermissions::default(),
-            );
+            let mut plan = server
+                .prepare_resume_thread(
+                    RequestPolicy::Interactive,
+                    &self.local_settings,
+                    self.config.clone(),
+                    thread_id,
+                    crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
+                    crate::resume_permissions::ResumePermissions::default(),
+                )
+                .for_lens(self.transcript_view.dialogue_only());
             if let Some(metadata) = context.metadata.take() {
                 plan = plan.with_metadata(metadata);
             }

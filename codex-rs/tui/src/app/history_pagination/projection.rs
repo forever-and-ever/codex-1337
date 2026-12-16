@@ -69,10 +69,11 @@ impl Projector {
         &self,
         thread_id: ThreadId,
         cwd: &Path,
-        turns: &[Turn],
+        window: super::window::Window<'_>,
         page: HistoryContent,
     ) -> Projection {
-        let hidden = hidden_review_item_ids(turns);
+        let turns = window.heads;
+        let hidden = hidden_review_item_ids(window);
         // The retained suffix already owns its answer receipts; only a turn
         // touched by this page can have acquired a terminal item.
         let affected: HashSet<&str> = match &page {
@@ -81,8 +82,11 @@ impl Projector {
         };
         let responses = turns
             .iter()
-            .filter(|turn| affected.contains(turn.id.as_str()))
-            .filter_map(crate::transcript_view::dialogue::final_response)
+            .enumerate()
+            .filter(|(_, turn)| affected.contains(turn.id.as_str()))
+            .filter_map(|(index, turn)| {
+                crate::transcript_view::dialogue::final_in(turn, window.items(index))
+            })
             .map(str::to_owned)
             .collect();
         let content = match page {
@@ -101,7 +105,7 @@ impl Projector {
                     RawReasoningVisibility::Hidden
                 };
                 let mut groups = Vec::new();
-                for (range, boundary) in completion::group_turn_items(&items, turns) {
+                for (range, boundary) in completion::group_window(&items, window) {
                     let mut cells = Vec::new();
                     // A hidden review prompt still divides adjacent tool groups.
                     for visible in items[range].split(|item| hidden.contains(&item.key())) {
@@ -160,7 +164,8 @@ impl Projection {
 }
 
 /// Classify internal review prompts across page boundaries before rendering any older items.
-pub(super) fn hidden_review_item_ids(turns: &[Turn]) -> HashSet<(&str, &str)> {
+pub(super) fn hidden_review_item_ids(window: super::window::Window<'_>) -> HashSet<(&str, &str)> {
+    let turns = window.heads;
     let mut hidden = HashSet::new();
     let mut review_mode = false;
     for (index, turn) in turns.iter().enumerate() {
@@ -168,9 +173,14 @@ pub(super) fn hidden_review_item_ids(turns: &[Turn]) -> HashSet<(&str, &str)> {
             .checked_sub(/*rhs*/ 1)
             .and_then(|previous| turns.get(previous))
             .is_some_and(|previous| {
-                crate::app_backtrack::is_hidden_nested_review_turn(previous, turn)
+                crate::app_backtrack::hidden_review_pair(
+                    previous,
+                    turn,
+                    window.items(index - 1).map(|item| &item.payload),
+                    window.items(index).map(|item| &item.payload),
+                )
             });
-        for item in &turn.items {
+        for item in window.items(index) {
             match &item.payload {
                 ThreadItemPayload::EnteredReviewMode { .. } => review_mode = true,
                 ThreadItemPayload::ExitedReviewMode { .. } => review_mode = false,
@@ -194,7 +204,7 @@ impl App {
         tui: &mut tui::Tui,
         has_older_items: bool,
         thread_id: ThreadId,
-        turns: &[Turn],
+        turns: Option<&[Turn]>,
         projection: Projection,
     ) -> Vec<Arc<dyn HistoryCell>> {
         let parked = (self.chat_widget.thread_id() != Some(thread_id)
@@ -263,7 +273,7 @@ impl App {
                     cells.push(cell);
                 }
             }
-            if let Some(turn) = group.boundary.and_then(|index| turns.get(index)) {
+            if let Some(turn) = group.boundary.and_then(|index| turns?.get(index)) {
                 if turn.status == TurnStatus::Interrupted
                     && !self.side_threads.contains_key(&thread_id)
                 {

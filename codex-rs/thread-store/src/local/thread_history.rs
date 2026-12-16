@@ -14,6 +14,7 @@ use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
 mod branch_pages;
+mod dialogue;
 mod page_segments;
 mod projection;
 mod read;

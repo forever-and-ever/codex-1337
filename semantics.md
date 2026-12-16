@@ -111,6 +111,32 @@ requires the active recipient capability.
 - Resolve transcript format and visibility independently by latest
   revision, breaking ties to the right. A visibility toggle preserves format.
 
+### Dialogue and work
+
+Fix the attachment, branch and history boundary. An occurrence has a
+position, not just text. In chronological order, classify the ordinary
+transcript after review suppression and question pairing:
+
+- A visible prompt (including a steer) or question exchange is a boundary.
+- A witnessed final reply is an answer. Other assistant messages are speech.
+- Everything else is work.
+
+Dialogue retains boundaries, answers and precisely the speech with no
+answer before the next boundary. A running or interrupted turn need not
+have an answer. Preserve order and multiplicity. Rendering dialogue from
+pages must give the same result as hiding work in the ordinary transcript.
+A partial page may need older evidence to settle review or question identity.
+
+Two histories with equal dialogue need not have equal work. A sparse read
+may skip work, never evidence needed by the classifier, and cannot advance
+the full-history frontier. Read older dialogue in bounded pages of candidate
+items, not one request per stretch of hidden work. Opening work recovers
+the omitted interval on demand, preserving the reader's source position
+or follow mode. Live events belong to neither read; never replace them
+with a historical snapshot. Discard superseded results. Failure leaves
+the last accepted boundary retryable. On a fixed finite history each
+successful continuation advances or ends. Older peers may supply full pages.
+
 ## Accounting
 
 For byte demands dᵢ, choose integer grants 0 ≤ gᵢ ≤ dᵢ subject to per-emission

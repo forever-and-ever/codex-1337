@@ -88,8 +88,20 @@ impl ChatComposerHistory {
             });
         }
         let before = history.len();
-        for prompt in prompts.rev().filter(|prompt| !prompt.entry.is_empty()) {
-            history.push_front(prompt);
+        // Only a prompt page can revisit dialogue occurrences. Equal text
+        // at different source positions remains independently recallable.
+        let mut pending = prompts.rev().filter(|p| !p.entry.is_empty()).peekable();
+        if pending.peek().is_some() {
+            let existing = history
+                .iter()
+                .filter_map(|p| p.anchor.as_ref())
+                .collect::<HashSet<_>>();
+            let fresh = pending
+                .filter(|p| p.anchor.as_ref().is_none_or(|a| !existing.contains(a)))
+                .collect::<Vec<_>>();
+            for prompt in fresh {
+                history.push_front(prompt);
+            }
         }
         let added = history.len() - before;
         if added == 0 && removed.is_empty() {

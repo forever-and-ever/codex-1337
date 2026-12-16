@@ -39,10 +39,23 @@ pub(crate) const HISTORY_ITEM_SCAN_LIMIT: usize = 4 * HISTORY_ITEM_PAGE_LIMIT as
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryHydrationScope<'a> {
     Initial,
+    /// Keep the tip contiguous for live event reconciliation. The visible
+    /// transcript will fill the remainder from the dialogue index.
+    Dialogue,
     Complete,
     /// Include older turns that have no items.
     FullTranscript,
     ThroughTurn(&'a str),
+}
+
+impl HistoryHydrationScope<'static> {
+    pub(crate) fn initial(settings: &LocalSettings, dialogue: bool) -> Self {
+        if dialogue && settings.transcript_mode.is_owned() {
+            Self::Dialogue
+        } else {
+            Self::Initial
+        }
+    }
 }
 
 /// Limits initial hydration independently from the number of items retained by later paging.
@@ -58,6 +71,12 @@ impl HistoryLoadBudget {
         local_settings: Option<&crate::local_settings::LocalSettings>,
         terminal_height: u16,
     ) -> Self {
+        if scope == HistoryHydrationScope::Dialogue {
+            return Self {
+                rows: None,
+                items: Some(8),
+            };
+        }
         if scope != HistoryHydrationScope::Initial {
             // An explicit history read stops at its cursor or requested turn,
             // never at the terminal's scrollback boundary.
@@ -159,6 +178,27 @@ impl HistoryItem {
 }
 
 impl HistoryCursor {
+    pub(crate) async fn dialogue_page(
+        &self,
+        handle: &codex_app_server_client::AppServerRequestHandle,
+        request_id: codex_app_server_protocol::RequestId,
+        thread_id: ThreadId,
+    ) -> std::result::Result<HistoryResponse, codex_app_server_client::TypedRequestError> {
+        let Self::Items(before) = self else {
+            unreachable!("dialogue starts only at a physical item edge");
+        };
+        let mut params = thread_items_page_params(thread_id, None, None, 32);
+        params.cursor = Some(ThreadItemsListCursor::Anchor(
+            codex_app_server_protocol::ThreadItemsListAnchor::Dialogue {
+                before: before.clone(),
+            },
+        ));
+        handle
+            .request_typed(ClientRequest::ThreadItemsList { request_id, params })
+            .await
+            .map(HistoryPage::Items)
+    }
+
     pub(crate) async fn load(
         &self,
         handle: &codex_app_server_client::AppServerRequestHandle,
