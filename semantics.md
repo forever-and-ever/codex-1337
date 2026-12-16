@@ -108,7 +108,12 @@ requires the active recipient capability.
   an edit only on its generation and physical rollout's prompt. Project
   each ordered source row once, inserting the separately indexed answer.
   Page edges exclude lookahead. Versions match both turn and item; relative
-  navigation never wraps.
+  navigation never wraps. A split is visible only at a prompt in the
+  selected page lineage. Siblings keep creation order. A version's
+  default continuation is the most recently used admitted leaf containing
+  it. A leaf contains its own prompts and inherits each source strictly
+  before the recorded cut, including that source's inherited prefix.
+  Merely browsing a leaf does not make it more recent.
 - Logical frame ranges form a contiguous prefix [0, n) with n fitting in
   u64. Failure to extend leaves it unchanged. Lookup finds the containing
   frame exactly on that prefix. Empty frames contain no byte. Search at

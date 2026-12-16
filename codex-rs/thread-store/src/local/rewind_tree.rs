@@ -505,18 +505,29 @@ async fn split_projection(
     let [root, _second, ..] = snapshot.catalog.branches.as_slice() else {
         return Ok(Vec::new());
     };
-    let paths = CatalogPaths::new(&snapshot.catalog.branches);
     let owner = snapshot.metadata.id;
     let root_path = snapshot
         .path(store, RewindBranchId(root.branch.rollout().id))
         .await?;
-    let root_lineage = store
-        .resolve_rollout_lineage(owner, Some(root_path))
-        .await?;
+    let same_path = selected_path == root_path;
     let selected = store
         .resolve_rollout_lineage(owner, Some(selected_path))
         .await?;
-    let visible = selected.for_history_page().await?;
+    let separate_root = if same_path {
+        None
+    } else {
+        Some(
+            store
+                .resolve_rollout_lineage(owner, Some(root_path))
+                .await?,
+        )
+    };
+    let page = selected.for_history_page().await?;
+    let visible = page
+        .segments()
+        .iter()
+        .map(|segment| (segment.rollout_id(), segment))
+        .collect::<HashMap<_, _>>();
     let mut groups: HashMap<&RewindPrompt, Vec<&RewindPrompt>> = HashMap::new();
     for record in &snapshot.catalog.branches {
         if let RewindBranch::Alternative { fork, .. } = &record.branch {
@@ -526,31 +537,35 @@ async fn split_projection(
                 .push(&fork.replacement);
         }
     }
+    let leaves = default_leaves(
+        &snapshot.catalog.branches,
+        separate_root.as_ref().unwrap_or(&selected),
+        groups.values().flatten().copied(),
+    );
     let mut splits = Vec::new();
     for prompts in groups.into_values() {
+        // The catalog alone is not authority to show an invisible inherited prefix.
         let Some(current) = prompts.iter().find(|prompt| {
-            visible.segments().iter().any(|segment| {
-                segment.rollout_id() == prompt.rollout_id && segment.contains(prompt.ordinal)
-            })
+            visible
+                .get(&prompt.rollout_id)
+                .is_some_and(|segment| segment.contains(prompt.ordinal))
         }) else {
             continue;
         };
         let mut alternatives = Vec::with_capacity(prompts.len());
         for prompt in prompts.iter().copied() {
-            let leaf = paths.default_leaf(prompt, &root_lineage).ok_or_else(|| {
+            let &leaf = leaves.get(prompt).ok_or_else(|| {
                 internal(format!(
                     "rewind prompt {} has no admitted branch",
                     prompt.item_id
                 ))
             })?;
             alternatives.push(RewindAlternative {
-                leaf: RewindBranchId(leaf),
+                leaf,
                 turn_id: prompt.turn_id.clone(),
                 item_id: prompt.item_id.clone(),
             });
         }
-        // Check the chosen anchor against the real bounded projection. A catalog entry is not
-        // authority to show a prompt removed by an invisible inherited prefix.
         splits.push((
             current.ordinal,
             RewindSplit {
@@ -564,62 +579,65 @@ async fn split_projection(
     Ok(splits.into_iter().map(|(_, split)| split).collect())
 }
 
-struct CatalogPaths<'a> {
-    by_id: HashMap<ThreadId, &'a RewindRollout>,
-    by_recency: Vec<&'a RewindBranchRecord>,
-}
-
-impl<'a> CatalogPaths<'a> {
-    fn new(records: &'a [RewindBranchRecord]) -> Self {
-        let by_id = records
-            .iter()
-            .map(|record| {
-                let rollout = record.branch.rollout();
-                (rollout.id, rollout)
-            })
-            .collect();
-        let mut by_recency: Vec<_> = records.iter().collect();
-        by_recency.sort_unstable_by_key(|record| std::cmp::Reverse(record.last_used));
-        Self { by_id, by_recency }
+/// Process leaves newest first. A prompt's first claimant is its default
+/// continuation. A later visit may reach farther into the same rollout,
+/// but never changes what *that rollout* inherited. Consume its parent
+/// edge on first use: each edge and each prompt is taken at most once.
+fn default_leaves<'a>(
+    records: &[RewindBranchRecord],
+    root: &RolloutLineage,
+    prompts: impl Iterator<Item = &'a RewindPrompt>,
+) -> HashMap<&'a RewindPrompt, RewindBranchId> {
+    let mut pending: HashMap<_, Vec<_>> = HashMap::new();
+    for prompt in prompts {
+        pending.entry(prompt.rollout_id).or_default().push(prompt);
+    }
+    for group in pending.values_mut() {
+        group.sort_unstable_by_key(|prompt| std::cmp::Reverse(prompt.ordinal));
     }
 
-    fn default_leaf(&self, prompt: &RewindPrompt, root: &RolloutLineage) -> Option<ThreadId> {
-        self.by_recency
-            .iter()
-            .map(|record| record.branch.rollout())
-            .find(|rollout| self.contains(rollout, prompt, root))
-            .map(|rollout| rollout.id)
-    }
-
-    fn contains(&self, leaf: &RewindRollout, prompt: &RewindPrompt, root: &RolloutLineage) -> bool {
-        if leaf.id == prompt.rollout_id {
-            return true;
-        }
-        let mut base = leaf.history_base;
-        // Each admitted reference was checked against the source lineage and predates its child.
-        // The bound also fails closed if a damaged catalog describes a cycle.
-        for _ in 0..self.by_id.len() {
-            let Some(position) = base else { break };
-            if position.thread_id == prompt.rollout_id {
-                return prompt.ordinal < position.end_ordinal_exclusive;
+    // A chat that was itself forked can have prompts in rollouts that
+    // predate its branch catalog. They form the root's immutable prefix.
+    let mut parents = HashMap::new();
+    for [parent, child] in root.segments().array_windows() {
+        if let Some(end) = parent.end {
+            if let Some(group) = pending.get_mut(&parent.rollout_id()) {
+                group.retain(|prompt| parent.contains(prompt.ordinal));
             }
-            if let Some(parent) = self.by_id.get(&position.thread_id) {
-                base = parent.history_base;
-            } else {
-                // Inherited rollouts outside this catalog come from the root's original prefix.
-                return root
-                    .segments()
-                    .iter()
-                    .position(|part| part.rollout_id() == position.thread_id)
-                    .is_some_and(|limit| {
-                        root.segments()[..limit].iter().any(|part| {
-                            part.rollout_id() == prompt.rollout_id && part.contains(prompt.ordinal)
-                        })
-                    });
-            }
+            parents.insert(child.rollout_id(), end);
         }
-        false
     }
+    let mut leaves = Vec::with_capacity(records.len());
+    for record in records {
+        let rollout = record.branch.rollout();
+        if let Some(base) = rollout.history_base {
+            parents.insert(rollout.id, base);
+        }
+        leaves.push(record);
+    }
+    leaves.sort_unstable_by_key(|record| std::cmp::Reverse(record.last_used));
+
+    let mut winners = HashMap::new();
+    for record in leaves {
+        let leaf = RewindBranchId(record.branch.rollout().id);
+        let mut id = leaf.0;
+        let mut end = None;
+        loop {
+            if let Some(group) = pending.get_mut(&id) {
+                while let Some(prompt) =
+                    group.pop_if(|prompt| end.is_none_or(|cut| prompt.ordinal < cut))
+                {
+                    winners.insert(prompt, leaf);
+                }
+            }
+            let Some(parent) = parents.remove(&id) else {
+                break;
+            };
+            id = parent.thread_id;
+            end = Some(parent.end_ordinal_exclusive);
+        }
+    }
+    winners
 }
 
 async fn refresh_admission(store: &LocalThreadStore, thread_id: ThreadId) -> ThreadStoreResult<()> {
