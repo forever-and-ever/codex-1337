@@ -13,6 +13,7 @@ use super::history::load_agent_model_context;
 use super::next_thread_spawn_depth;
 use super::types::SpawnAgentForkMode;
 use super::types::SpawnAgentOptions;
+use super::types::SpawnProgramSource;
 use super::types::UserSpawnRequest;
 use crate::codex_thread::CodexThread;
 use crate::session::thread_settings;
@@ -388,6 +389,7 @@ impl CodexThread {
                         parent_thread_id: Some(self.session.thread_id),
                         environments: Some(turn.initial_environments.clone()),
                         cyber_access_program: turn.cyber_access_program,
+                        cyber_access_program_source: SpawnProgramSource::ParentTurn,
                         ..Default::default()
                     },
                 },

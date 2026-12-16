@@ -5,6 +5,7 @@ use crate::ThreadStoreBuilder;
 use crate::agent::child_config::apply_spawn_agent_service_tier;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::child_config::build_agent_spawn_config;
+use crate::agent::types::SpawnProgramSource;
 use crate::config::AgentRoleConfig;
 use crate::config::DEFAULT_AGENT_MAX_DEPTH;
 use crate::config::PermissionProfileSnapshot;
@@ -74,6 +75,7 @@ use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
+use codex_protocol::turn_input::CyberAccessProgram;
 use codex_protocol::user_input::UserInput;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_user_input::ResolvedUserInput;
@@ -1316,20 +1318,54 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
     after.sort_by_cached_key(ToString::to_string);
     assert_eq!(after, before);
 
+    let foreign_request = |source, program| SpawnRequest {
+        caller: session.thread_id,
+        config: foreign_config.clone(),
+        input: AgentInput::Message {
+            message: AgentMessage::Plaintext("plain foreign work order".into()),
+            mode: MessageDeliveryMode::TriggerTurn,
+            source_tool_call_id: None,
+        },
+        source: foreign_source.clone(),
+        options: SpawnAgentOptions {
+            cyber_access_program: Some(program),
+            cyber_access_program_source: source,
+            ..Default::default()
+        },
+    };
+    // Only an inherited Standard selection can be omitted. A mandatory program
+    // must reject the spawn, not return a task name and fail on the first turn.
+    for (source, program) in [
+        (SpawnProgramSource::Explicit, CyberAccessProgram::Standard),
+        (
+            SpawnProgramSource::ParentTurn,
+            CyberAccessProgram::DaybreakBlue,
+        ),
+        (
+            SpawnProgramSource::ParentTurn,
+            CyberAccessProgram::DaybreakRed,
+        ),
+    ] {
+        let error = session
+            .services
+            .agent_control
+            .spawn(foreign_request(source, program))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not support explicit access programs")
+        );
+        assert_eq!(manager.list_thread_ids().await.len(), before.len());
+    }
     let (foreign, _) = session
         .services
         .agent_control
-        .spawn(SpawnRequest {
-            caller: session.thread_id,
-            config: foreign_config,
-            input: AgentInput::Message {
-                message: AgentMessage::Plaintext("plain foreign work order".into()),
-                mode: MessageDeliveryMode::TriggerTurn,
-                source_tool_call_id: None,
-            },
-            source: foreign_source,
-            options: SpawnAgentOptions::default(),
-        })
+        .spawn(foreign_request(
+            SpawnProgramSource::ParentTurn,
+            CyberAccessProgram::Standard,
+        ))
         .await
         .expect("plaintext foreign work order should start the child");
     assert!(manager.captured_ops().iter().any(|(id, op)| {
@@ -1460,6 +1496,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             .agent_control
             .send(crate::agent::api::SendRequest {
                 message_origin: None,
+                cyber_access_program_source: SpawnProgramSource::Explicit,
                 caller: session.thread_id,
                 target: crate::agent::api::AgentTarget::Id(native.thread_id),
                 resume_config: (*turn.config).clone(),

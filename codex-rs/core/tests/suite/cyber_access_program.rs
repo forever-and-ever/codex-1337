@@ -445,13 +445,17 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             responses::ev_completed(id),
         ])
     };
-    for (namespace, fork_turns) in [
-        ("wrangler_agents", "none"),
-        ("wrangler_agents", "all"),
-        ("multi_agent_v1", "none"),
+    for (namespace, fork_turns, foreign) in [
+        ("wrangler_agents", "none", true),
+        ("wrangler_agents", "none", false),
+        ("wrangler_agents", "all", false),
+        ("multi_agent_v1", "none", false),
     ] {
         let is_v2 = namespace == "wrangler_agents";
-        let spawn_arguments = if is_v2 {
+        let spawn_arguments = if foreign {
+            json!({"plaintext_message": "inspect the repository", "task_name": "worker",
+                   "fork_turns": fork_turns, "model": "foreign/gpt-5.6-sol"})
+        } else if is_v2 {
             json!({"message": "inspect the repository", "task_name": "worker", "fork_turns": fork_turns})
         } else {
             json!({"message": "inspect the repository"})
@@ -543,15 +547,27 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                             .enable(Feature::MultiAgentV2)
                             .expect("enable v2 tools");
                     }
+                    if foreign {
+                        // Same mock endpoint and model; only the recipient's provider ID differs.
+                        config.multi_agent_v2.expose_spawn_agent_model_overrides = true;
+                        config.model_providers.insert("foreign".into(), config.model_provider.clone());
+                    }
                 })
                 .build_with_auto_env(&server)
                 .await?;
             let mut created_threads = test.thread_manager.subscribe_thread_created();
-            let submitted =
-                submit(&test, Some(CyberAccessProgram::DaybreakRed), initial_prompt).await?;
-            let child_id = created_threads.recv().await?;
+            let initial = if foreign {
+                CyberAccessProgram::Standard
+            } else {
+                CyberAccessProgram::DaybreakRed
+            };
+            let submitted = submit(&test, Some(initial), initial_prompt).await?;
+            let child_id = created_threads.try_recv()?;
             let child = test.thread_manager.get_thread(child_id).await?;
-            wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+            wait_for_successful_turn(&child).await;
+            if foreign {
+                assert_eq!(child.config_snapshot().await.model_provider_id, "foreign");
+            }
 
             let child_programs = |requests: &responses::ResponseMock| {
                 requests
@@ -565,7 +581,11 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             };
             assert_eq!(
                 child_programs(&initial_child_request),
-                vec![json!({"cyber": "daybreak_red"})],
+                vec![if foreign {
+                    json!(null)
+                } else {
+                    json!({"cyber": "daybreak_red"})
+                }],
                 "namespace={namespace}, fork_turns={fork_turns}"
             );
 
@@ -594,6 +614,9 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             .into_iter()
             .enumerate()
             {
+                if foreign && program != Some(CyberAccessProgram::Standard) {
+                    continue;
+                }
                 let prompt = format!("exercise-child-program-{index}");
                 let child_result = child_results[index + 1];
                 if reload {
@@ -620,7 +643,7 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                     if is_v2 { "followup_task" } else { "send_input" },
                     &json!({
                         "target": if is_v2 { "worker".to_string() } else { child_id.to_string() },
-                        "message": "inspect the tests too",
+                        (if foreign { "plaintext_message" } else { "message" }): "inspect the tests too",
                     })
                     .to_string(),
                 ),
@@ -647,10 +670,10 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                 .await;
                 let submitted = submit(&test, program, &prompt).await?;
                 let child = test.thread_manager.get_thread(child_id).await?;
-                wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+                wait_for_successful_turn(&child).await;
                 assert_eq!(
                     child_programs(&followup_child_request),
-                    vec![expected],
+                    vec![if foreign { json!(null) } else { expected }],
                     "namespace={namespace}, fork_turns={fork_turns}, reload={reload}"
                 );
                 if is_v2 {

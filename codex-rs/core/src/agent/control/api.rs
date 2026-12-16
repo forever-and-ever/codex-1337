@@ -153,6 +153,7 @@ impl AgentControl for LocalAgentControl {
                 resume_config,
                 input,
                 mut start_options,
+                cyber_access_program_source,
             } = request;
             let target = self.resolve_target(caller, &target)?;
             let (metadata, submission_id) = match input {
@@ -164,6 +165,12 @@ impl AgentControl for LocalAgentControl {
                     } else {
                         None
                     };
+                    self.resolve_followup_program(
+                        target,
+                        cyber_access_program_source,
+                        &mut start_options,
+                    )
+                    .await?;
                     let submission_id = self.send_input(target, input, start_options).await?;
                     (receiver.unwrap_or_default(), submission_id)
                 }
@@ -224,7 +231,15 @@ impl AgentControl for LocalAgentControl {
                             start_options.parent_turn_id = None;
                             AgentCommunicationKind::Message
                         }
-                        MessageDeliveryMode::TriggerTurn => AgentCommunicationKind::Followup,
+                        MessageDeliveryMode::TriggerTurn => {
+                            self.resolve_followup_program(
+                                target,
+                                cyber_access_program_source,
+                                &mut start_options,
+                            )
+                            .await?;
+                            AgentCommunicationKind::Followup
+                        }
                     };
                     let submission_id = self
                         .send_inter_agent_communication(

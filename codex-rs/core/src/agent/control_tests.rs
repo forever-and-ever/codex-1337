@@ -1181,6 +1181,7 @@ async fn send_input_submits_user_message() {
         .send(SendRequest {
             caller: ThreadId::new(),
             message_origin: None,
+            cyber_access_program_source: Default::default(),
             target: AgentTarget::Id(thread_id),
             resume_config: harness.config.clone(),
             input: AgentInput::UserInput(text_input("hello from tests")),
@@ -1440,6 +1441,7 @@ async fn cancelled_v2_send_finishes_reload_registration() {
     sender_config.requested_approvals_reviewer = Some(ApprovalsReviewer::AutoReview);
     let followup_request = |message: &str| SendRequest {
         message_origin: None,
+        cyber_access_program_source: Default::default(),
         caller: parent_id,
         target: AgentTarget::Id(child_id),
         resume_config: sender_config.clone(),
@@ -2651,6 +2653,7 @@ async fn v2_reload_preserves_shared_instructions_after_root_unloads(
         .agent_control
         .send(crate::SendRequest {
             message_origin: None,
+            cyber_access_program_source: crate::SpawnProgramSource::ParentTurn,
             caller: sender_id,
             target: crate::AgentTarget::Id(target_id),
             resume_config: crate::agent::child_config::build_agent_resume_config(&sender_turn)

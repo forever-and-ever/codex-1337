@@ -12,6 +12,7 @@ use crate::agent::types::ListedAgent;
 use crate::agent::types::LiveAgent;
 use crate::agent::types::MessageDeliveryMode;
 use crate::agent::types::SpawnAgentOptions;
+use crate::agent::types::SpawnProgramSource;
 use crate::codex_thread::GuardianRootSnapshot;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::config::Config;
@@ -273,6 +274,7 @@ pub struct SendRequest {
     pub resume_config: Config,
     pub input: AgentInput,
     pub start_options: TurnStartOptions,
+    pub cyber_access_program_source: SpawnProgramSource,
 }
 
 pub struct DeliveryReceipt {

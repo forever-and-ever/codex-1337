@@ -9,6 +9,7 @@ use crate::agent::api::SendRequest;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::types::AgentMessage;
 use crate::agent::types::MessageDeliveryMode;
+use crate::agent::types::SpawnProgramSource;
 use crate::tools::context::FunctionToolOutput;
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +65,7 @@ pub(super) async fn handle_agent_message_tool(
                     .is_enabled()
                     .then(|| call_id.clone()),
             },
+            cyber_access_program_source: SpawnProgramSource::ParentTurn,
             start_options: TurnStartOptions {
                 parent_turn_id: Some(turn.sub_id.clone()),
                 root_turn_id: turn.turn_metadata_state.root_turn_id(),

@@ -26,7 +26,8 @@ pub enum SpawnAgentForkMode {
     FullHistory,
 }
 
-/// Whether a spawn program was chosen for the child or copied from its parent turn.
+/// Whether a program was chosen for the recipient or copied from the initiating turn.
+/// On a follow-up the parent turn can belong to a sibling, not the parent thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpawnProgramSource {
     #[default]

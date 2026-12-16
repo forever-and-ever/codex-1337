@@ -718,6 +718,10 @@ impl LocalAgentControl {
         options: SpawnAgentOptions,
         admission: super::farm_reservation::SpawnAdmission,
     ) -> CodexResult<(LiveAgent, ThreadConfigSnapshot)> {
+        let mut cyber_access_program = options
+            .cyber_access_program_source
+            .for_recipient(&config, options.cyber_access_program)
+            .map_err(|err| err.with_agent_context(AgentErrorContext::ChildStartup))?;
         let _lifecycle = self.runtime.lifecycle.read().await;
         let membership = self.runtime.admit_start()?;
         let spawn_started_at = Instant::now();
@@ -845,7 +849,6 @@ impl LocalAgentControl {
             disabled_plugin_ids,
             ..StartThreadOptions::new(config.clone())
         };
-        let mut cyber_access_program = options.cyber_access_program;
         let mut inherited_program_to_resolve = None;
         if let Some(parent_id) = session_source
             .as_ref()
