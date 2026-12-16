@@ -121,6 +121,20 @@ requires the active recipient capability.
 - Resolve transcript format and visibility independently by latest
   revision, breaking ties to the right. A visibility toggle preserves format.
 
+### Live work
+
+The projection belongs to one attached thread. An operation has one
+custodian, a turn or an execution. An execution can claim a turn's
+operation, never the reverse. A concrete item supersedes a bare call;
+a bare result retires only the bare call. Owner completion retires
+every remaining child. A completed wait supersedes its start.
+
+Capacity limits replay evidence, never live work. Keep the most recent
+item completions, the finished executions with the latest start times
+and, per live execution, the most recent completed waits. A remembered
+terminal excludes a late start. Reconnection discards the live projection
+before rebuilding it. No finished execution needs its script to do this.
+
 ### Dialogue and work
 
 Within one feed index, classify a scope by its distinct invocation IDs:

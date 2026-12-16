@@ -11,10 +11,8 @@ use crate::code_mode_transcript::Source;
 use crate::exec_command::split_command_string;
 use crate::exec_command::strip_bash_lc_and_escape;
 use crate::history_cell::code_mode_owner_label;
-use crate::history_cell::insert_code_mode_fact;
 use crate::history_cell::sanitize_user_text;
 use codex_app_server_protocol::CodeModeEvent;
-use codex_app_server_protocol::CodeModeItem;
 use codex_app_server_protocol::CodeModeOwner;
 use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::CollabAgentToolCallStatus;
@@ -30,19 +28,23 @@ use codex_protocol::ThreadId;
 use codex_protocol::models::ResponseItem;
 use ratatui::text::Line;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::collections::HashSet;
-use std::collections::VecDeque;
 use std::collections::btree_map::Entry;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Debug)]
 pub(crate) struct Operations {
     stage: Stage,
     active_turn: Option<String>,
-    closed_turns: VecDeque<String>,
+    closed_turns: Recent<Instant, ()>,
     capacity: usize,
-    items: BTreeMap<String, Revision>,
+    items: BTreeMap<String, Operation>,
+    completed: Recent<Instant, ()>,
     executions: BTreeMap<String, Execution>,
+    finished: Recent<i64, CodeModeOwner>,
 }
 
 #[derive(Debug, Default)]
@@ -66,50 +68,68 @@ enum Custody {
 }
 
 #[derive(Debug)]
-enum Revision {
-    Pending {
-        custody: Custody,
-        source: Source,
-        work: Pending,
-    },
-    Terminal(Instant),
+struct Operation {
+    custody: Custody,
+    source: Source,
+    work: Pending,
 }
 
-impl Revision {
-    fn admit(slot: &mut Self, work: Option<Pending>, source: Source, custody: Custody) {
-        if matches!(slot, Self::Terminal(_)) {
-            return;
+/// A replay window has two orders: lookup by identity and eviction by
+/// (rank, identity). Keep a single allocation for the key in both indexes.
+#[derive(Debug)]
+struct Recent<R, T> {
+    by_id: HashMap<Arc<str>, (R, T)>,
+    by_age: BTreeSet<(R, Arc<str>)>,
+}
+
+impl<R, T> Default for Recent<R, T> {
+    fn default() -> Self {
+        Self {
+            by_id: HashMap::new(),
+            by_age: BTreeSet::new(),
         }
-        let Some(work) = work else {
-            *slot = Self::Terminal(Instant::now());
-            return;
-        };
-        if let Self::Pending {
-            custody: previous, ..
-        } = slot
-            && matches!(custody, Custody::Execution(_))
-        {
-            *previous = custody;
+    }
+}
+
+impl<R: Copy + Ord, T> Recent<R, T> {
+    fn contains(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut T> {
+        self.by_id.get_mut(id).map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, id: &str, rank: R, value: T) {
+        let id = Arc::<str>::from(id);
+        if let Some((previous, _)) = self.by_id.insert(Arc::clone(&id), (rank, value)) {
+            self.by_age.remove(&(previous, Arc::clone(&id)));
         }
-        if source == Source::Historical
-            && matches!(
-                slot,
-                Self::Pending {
-                    source: Source::Live,
-                    ..
-                }
-            )
-        {
-            return;
+        self.by_age.insert((rank, id));
+    }
+
+    fn trim(&mut self, capacity: usize) {
+        while self.by_age.len() > capacity {
+            let Some((_, id)) = self.by_age.pop_first() else {
+                break;
+            };
+            self.by_id.remove(&id);
         }
-        if let Self::Pending {
-            source: previous_source,
-            work: previous_work,
-            ..
-        } = slot
-        {
-            *previous_source = source;
-            *previous_work = work;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Observation {
+    Snapshot,
+    Started,
+    Completed,
+}
+
+impl Observation {
+    fn source(self) -> Source {
+        match self {
+            Self::Snapshot => Source::Historical,
+            Self::Started | Self::Completed => Source::Live,
         }
     }
 }
@@ -117,7 +137,14 @@ impl Revision {
 #[derive(Debug)]
 struct Execution {
     owner: CodeModeOwner,
-    facts: Vec<CodeModeItem>,
+    progress: Progress,
+}
+
+#[derive(Debug, Default)]
+struct Progress {
+    started: bool,
+    waits: Vec<(String, Option<CodeModeOwner>)>,
+    completed: Recent<Instant, ()>,
 }
 
 impl Operations {
@@ -125,10 +152,12 @@ impl Operations {
         Self {
             stage: Stage::Unbound,
             active_turn: None,
-            closed_turns: VecDeque::default(),
+            closed_turns: Recent::default(),
             capacity,
             items: BTreeMap::new(),
+            completed: Recent::default(),
             executions: BTreeMap::new(),
+            finished: Recent::default(),
         }
     }
 
@@ -139,65 +168,52 @@ impl Operations {
         if let Some(previous) = self.active_turn.take() {
             self.close_turn(&previous);
             self.reap(&Custody::Turn(previous));
+            self.completed.trim(self.capacity);
         }
         self.active_turn = turn;
     }
 
     fn close_turn(&mut self, turn: &str) {
-        if !self.closed_turns.iter().any(|closed| closed == turn) {
-            self.closed_turns.push_back(turn.to_owned());
-        }
-        while self.closed_turns.len() > self.capacity {
-            self.closed_turns.pop_front();
+        if !self.closed_turns.contains(turn) {
+            self.closed_turns.insert(turn, Instant::now(), ());
+            self.closed_turns.trim(self.capacity);
         }
     }
 
     fn reap(&mut self, owner: &Custody) {
-        for revision in self.items.values_mut() {
-            if matches!(revision, Revision::Pending { custody, .. } if custody == owner) {
-                *revision = Revision::Terminal(Instant::now());
+        self.items.retain(|id, operation| {
+            if &operation.custody != owner {
+                return true;
             }
+            self.completed.insert(id, Instant::now(), ());
+            false
+        });
+    }
+
+    fn retire(&mut self, id: &str) {
+        self.items.remove(id);
+        self.completed.insert(id, Instant::now(), ());
+    }
+
+    fn finish_call(&mut self, id: &str) {
+        if !self.completed.contains(id)
+            && !self
+                .items
+                .get(id)
+                .is_some_and(|item| matches!(item.work, Pending::Item(_)))
+        {
+            self.retire(id);
         }
     }
 
     fn trim(&mut self) {
-        trim_revisions(&mut self.items, self.capacity);
-        for execution in self.executions.values_mut() {
-            let completed = execution
-                .facts
-                .iter()
-                .filter_map(|fact| match &fact.event {
-                    CodeModeEvent::WaitCompleted { call_id, .. } => Some(call_id.clone()),
-                    _ => None,
-                })
-                .collect::<HashSet<_>>();
-            let mut excess = completed.len().saturating_sub(self.capacity);
-            execution.facts.retain(|fact| match &fact.event {
-                CodeModeEvent::WaitStarted { call_id, .. } => !completed.contains(call_id),
-                CodeModeEvent::WaitCompleted { .. } if excess > 0 => {
-                    excess -= 1;
-                    false
-                }
-                _ => true,
-            });
-        }
-        let mut retired = self
-            .executions
-            .iter()
-            .filter(|(_, execution)| execution.finished())
-            .map(|(id, execution)| (execution.owner.started_at_ms, id.clone()))
-            .collect::<Vec<_>>();
-        retired.sort_unstable();
-        let excess = retired.len().saturating_sub(self.capacity);
-        for (_, id) in retired.into_iter().take(excess) {
-            self.executions.remove(&id);
-        }
+        self.completed.trim(self.capacity);
+        self.finished.trim(self.capacity);
     }
 
     pub(crate) fn reap_connection(&mut self) {
-        self.items
-            .retain(|_, revision| matches!(revision, Revision::Terminal(_)));
-        self.executions.retain(|_, execution| execution.finished());
+        self.items.clear();
+        self.executions.clear();
         self.active_turn = None;
     }
 
@@ -242,8 +258,8 @@ impl Operations {
             .map(|owned| owned.owner.exec_call_id.clone())
             .collect::<HashSet<_>>();
         for (id, owned) in &finished {
-            if recent.contains(id) || self.executions.contains_key(id) {
-                self.owned_item(&owned.owner, owned.payload(), Source::Historical, None);
+            if recent.contains(id) || self.finished.contains(id) {
+                self.owned_item(&owned.owner, owned.payload(), Observation::Snapshot);
             }
         }
         for turn in turns {
@@ -252,12 +268,17 @@ impl Operations {
                     if owned.owner.thread_id == thread_id
                         && !finished.contains_key(&owned.owner.exec_call_id)
                     {
-                        self.owned_item(&owned.owner, owned.payload(), Source::Historical, None);
+                        self.owned_item(&owned.owner, owned.payload(), Observation::Snapshot);
                     }
                 } else if self.active_turn.as_ref() == Some(&turn.id) {
-                    self.direct_item(&turn.id, item, Source::Historical, None);
+                    self.direct_item(&turn.id, item, Observation::Snapshot);
                 }
             }
+        }
+        // A refresh is a single observation: see all completions before
+        // evicting any that might suppress a start from the same snapshot.
+        for execution in self.executions.values_mut() {
+            execution.progress.completed.trim(self.capacity);
         }
         self.trim();
     }
@@ -301,10 +322,10 @@ impl Operations {
         if let Some(admission) = admission {
             match admission.native_notification() {
                 ServerNotification::ItemStarted(n) => {
-                    self.owned_item(&admission.owner, &n.item.payload, Source::Live, Some(true));
+                    self.owned_item(&admission.owner, &n.item.payload, Observation::Started);
                 }
                 ServerNotification::ItemCompleted(n) => {
-                    self.owned_item(&admission.owner, &n.item.payload, Source::Live, Some(false));
+                    self.owned_item(&admission.owner, &n.item.payload, Observation::Completed);
                 }
                 _ => {}
             }
@@ -315,7 +336,7 @@ impl Operations {
             ServerNotification::TurnStarted(n) if !self.closed_turns.contains(&n.turn.id) => {
                 self.reconcile_turn(Some(n.turn.id.clone()));
                 for item in n.turn.item_payloads() {
-                    self.direct_item(&n.turn.id, item, Source::Historical, None);
+                    self.direct_item(&n.turn.id, item, Observation::Snapshot);
                 }
             }
             ServerNotification::TurnCompleted(n) => {
@@ -326,25 +347,24 @@ impl Operations {
                 }
             }
             ServerNotification::ItemStarted(n) if self.accepts_turn(&n.turn_id) => {
-                self.direct_item(&n.turn_id, &n.item.payload, Source::Live, Some(true));
+                self.direct_item(&n.turn_id, &n.item.payload, Observation::Started);
             }
             ServerNotification::ItemCompleted(n) => {
-                self.direct_item(&n.turn_id, &n.item.payload, Source::Live, Some(false));
+                self.direct_item(&n.turn_id, &n.item.payload, Observation::Completed);
             }
             ServerNotification::RawResponseItemCompleted(n) if self.accepts_turn(&n.turn_id) => {
                 self.raw_call(&n.turn_id, &n.item);
             }
             ServerNotification::StreamItemsDiscarded(n) => {
                 for id in &n.item_ids {
-                    self.items
-                        .insert(id.clone(), Revision::Terminal(Instant::now()));
+                    self.retire(id);
                 }
             }
             ServerNotification::ThreadClosed(_) => {
                 self.stage = Stage::Closed(thread_id);
-                self.active_turn = None;
-                self.items.clear();
-                self.executions.clear();
+                self.reap_connection();
+                self.completed = Recent::default();
+                self.finished = Recent::default();
             }
             _ => {}
         }
@@ -352,62 +372,76 @@ impl Operations {
     }
 
     fn accepts_turn(&self, turn: &str) -> bool {
-        !self.closed_turns.iter().any(|closed| closed == turn)
+        !self.closed_turns.contains(turn)
             && self
                 .active_turn
                 .as_deref()
                 .is_none_or(|active| active == turn)
     }
 
-    fn direct_item(
-        &mut self,
-        turn: &str,
-        item: &ThreadItemPayload,
-        source: Source,
-        started: Option<bool>,
-    ) {
-        if pending(item, started) == Some(true) && !self.accepts_turn(turn) {
+    fn direct_item(&mut self, turn: &str, item: &ThreadItemPayload, observation: Observation) {
+        self.item(Custody::Turn(turn.to_owned()), item, observation);
+    }
+
+    fn item(&mut self, custody: Custody, item: &ThreadItemPayload, observation: Observation) {
+        let id = item.id();
+        if let Some(call) = output_call(item) {
+            self.finish_call(call);
             return;
         }
-        self.item(Custody::Turn(turn.to_owned()), item, source, started);
-    }
-
-    fn item(
-        &mut self,
-        custody: Custody,
-        item: &ThreadItemPayload,
-        source: Source,
-        started: Option<bool>,
-    ) {
-        if let Some(call) = output_call(item) {
-            finish_call(&mut self.items, &call.to_owned());
-        } else if let Some(pending) = pending(item, started) {
-            admit(
-                &mut self.items,
-                item.id().to_owned(),
-                pending.then(|| Pending::Item(Box::new(item.clone()))),
-                source,
-                custody,
-            );
+        match item_lifetime(item, observation) {
+            None => {}
+            Some(Lifetime::Closed) => {
+                if !self.completed.contains(id) {
+                    self.retire(id);
+                }
+            }
+            Some(Lifetime::Open) => {
+                match &custody {
+                    Custody::Turn(turn) if !self.accepts_turn(turn) => return,
+                    Custody::Execution(exec) if self.finished.contains(exec) => {
+                        self.retire(id);
+                        return;
+                    }
+                    _ => {}
+                }
+                self.admit(custody, id, observation.source(), || {
+                    Pending::Item(Box::new(item.clone()))
+                });
+            }
         }
     }
 
-    fn call(&mut self, custody: Custody, id: String, name: String, source: Source) {
-        match self.items.entry(id) {
+    /// A call identifies an operation before the concrete item is available.
+    /// Either kind of observation can supply a more precise custodian.
+    fn admit(
+        &mut self,
+        custody: Custody,
+        id: &str,
+        source: Source,
+        work: impl FnOnce() -> Pending,
+    ) {
+        if self.completed.contains(id) {
+            return;
+        }
+        match self.items.entry(id.to_owned()) {
             Entry::Vacant(slot) => {
-                slot.insert(Revision::Pending {
+                slot.insert(Operation {
                     custody,
                     source,
-                    work: Pending::Call(name),
+                    work: work(),
                 });
             }
             Entry::Occupied(mut slot) => {
-                if let Revision::Pending {
-                    custody: previous, ..
-                } = slot.get_mut()
-                    && matches!(custody, Custody::Execution(_))
+                let previous = slot.get_mut();
+                if matches!(custody, Custody::Execution(_)) {
+                    previous.custody = custody;
+                }
+                if !(source == Source::Historical && previous.source == Source::Live)
+                    && let Pending::Item(item) = work()
                 {
-                    *previous = custody;
+                    previous.work = Pending::Item(item);
+                    previous.source = source;
                 }
             }
         }
@@ -427,16 +461,19 @@ impl Operations {
                 namespace,
                 ..
             } => {
-                if self.executions.contains_key(call_id) {
+                if self.executions.contains_key(call_id) || self.finished.contains(call_id) {
                     return;
                 }
-                self.call(
+                self.admit(
                     Custody::Turn(turn.to_owned()),
-                    call_id.clone(),
-                    namespace
-                        .as_ref()
-                        .map_or_else(|| name.clone(), |namespace| format!("{namespace}.{name}")),
+                    call_id,
                     Source::Live,
+                    || {
+                        Pending::Call(namespace.as_ref().map_or_else(
+                            || name.clone(),
+                            |namespace| format!("{namespace}.{name}"),
+                        ))
+                    },
                 );
             }
             ResponseItem::FunctionCallOutput {
@@ -444,7 +481,7 @@ impl Operations {
                 ..
             }
             | ResponseItem::CustomToolCallOutput { call_id: call, .. } => {
-                finish_call(&mut self.items, call);
+                self.finish_call(call);
             }
             _ => {}
         }
@@ -454,172 +491,146 @@ impl Operations {
         &mut self,
         owner: &CodeModeOwner,
         item: &ThreadItemPayload,
-        source: Source,
-        started: Option<bool>,
+        observation: Observation,
     ) {
-        let execution = self
-            .executions
-            .entry(owner.exec_call_id.clone())
-            .or_insert_with(|| Execution {
-                owner: owner.clone(),
-                facts: Vec::new(),
-            });
-        if execution.owner.started_at_ms != owner.started_at_ms
-            || execution
-                .owner
+        let id = &owner.exec_call_id;
+        let (known, progress) = if let Some(finished) = self.finished.get_mut(id) {
+            (finished, None)
+        } else {
+            let execution = self
+                .executions
+                .entry(id.clone())
+                .or_insert_with(|| Execution {
+                    owner: owner.clone(),
+                    progress: Progress::default(),
+                });
+            (&mut execution.owner, Some(&mut execution.progress))
+        };
+        if known.started_at_ms != owner.started_at_ms
+            || known
                 .cell_id
                 .as_ref()
                 .zip(owner.cell_id.as_ref())
                 .is_some_and(|(old, new)| old != new)
         {
-            tracing::warn!(
-                exec_call_id = owner.exec_call_id,
-                "conflicting live-work execution owner"
-            );
+            tracing::warn!(exec_call_id = id, "conflicting live-work execution owner");
             return;
         }
-        if execution.owner.cell_id.is_none() {
-            execution.owner.cell_id.clone_from(&owner.cell_id);
+        if known.cell_id.is_none() {
+            known.cell_id.clone_from(&owner.cell_id);
         }
-        if let ThreadItemPayload::CodeMode(fact) = item {
-            if fact.exec_call_id != owner.exec_call_id
-                || fact
-                    .cell_id
-                    .as_ref()
-                    .zip(execution.owner.cell_id.as_ref())
-                    .is_some_and(|(fact, owner)| fact != owner)
-            {
-                return;
+        let ThreadItemPayload::CodeMode(fact) = item else {
+            self.item(Custody::Execution(id.clone()), item, observation);
+            return;
+        };
+        if fact.exec_call_id != *id
+            || fact
+                .cell_id
+                .as_ref()
+                .zip(known.cell_id.as_ref())
+                .is_some_and(|(fact, owner)| fact != owner)
+        {
+            return;
+        }
+        match &fact.event {
+            CodeModeEvent::Started { .. } => {
+                if let Some(live) = progress {
+                    live.started = true;
+                }
             }
-            if !matches!(fact.event, CodeModeEvent::ToolCall { .. }) {
-                insert_code_mode_fact(&mut execution.facts, fact.clone());
+            CodeModeEvent::Allocated => {}
+            CodeModeEvent::ToolCall { call_id } => {
+                if progress.is_some() {
+                    self.admit(
+                        Custody::Execution(id.clone()),
+                        call_id,
+                        observation.source(),
+                        || Pending::Call("Tool call".to_owned()),
+                    );
+                } else {
+                    self.retire(call_id);
+                }
             }
-            let finished = execution.finished();
-            let custody = Custody::Execution(owner.exec_call_id.clone());
-            match &fact.event {
-                CodeModeEvent::ToolCall { call_id } => {
-                    if finished {
-                        self.items
-                            .insert(call_id.clone(), Revision::Terminal(Instant::now()));
-                    } else {
-                        self.call(custody, call_id.clone(), "Tool call".to_owned(), source);
+            CodeModeEvent::WaitStarted { call_id, target } => {
+                if let Some(live) = progress
+                    && !live.completed.contains(call_id)
+                    && !live.waits.iter().any(|(id, _)| id == call_id)
+                {
+                    live.waits.push((call_id.clone(), target.clone()));
+                }
+            }
+            CodeModeEvent::WaitCompleted { call_id, .. } => {
+                if let Some(live) = progress
+                    && !live.completed.contains(call_id)
+                {
+                    live.waits.retain(|(id, _)| id != call_id);
+                    live.completed.insert(call_id, Instant::now(), ());
+                    if observation.source() == Source::Live {
+                        live.completed.trim(self.capacity);
                     }
                 }
-                CodeModeEvent::WaitCompleted { call_id, .. } => {
-                    finish_call(&mut self.items, call_id);
+                self.finish_call(call_id);
+            }
+            CodeModeEvent::Finished { .. } => {
+                if let Some(execution) = self.executions.remove(id) {
+                    self.finished
+                        .insert(id, execution.owner.started_at_ms, execution.owner);
+                    self.reap(&Custody::Execution(id.clone()));
                 }
-                _ => {}
             }
-            if finished {
-                self.reap(&Custody::Execution(owner.exec_call_id.clone()));
-            }
-            // The typed execution supersedes the provider call, without deleting its capture.
-            finish_call(&mut self.items, &owner.exec_call_id);
-        } else if execution.finished() && pending(item, started) == Some(true) {
-            self.items
-                .insert(item.id().to_owned(), Revision::Terminal(Instant::now()));
-        } else {
-            self.item(
-                Custody::Execution(owner.exec_call_id.clone()),
-                item,
-                source,
-                started,
-            );
         }
+        // The typed execution supersedes the provider call, not a concrete child.
+        self.finish_call(id);
     }
 
     pub(crate) fn rows(&self, thread_id: ThreadId) -> Vec<Row> {
         if !matches!(self.stage, Stage::Attached(id) if id == thread_id) {
             return Vec::new();
         }
-        let mut rows = self
-            .items
-            .iter()
-            .filter_map(|(id, revision)| {
-                let Revision::Pending {
-                    custody: Custody::Turn(turn),
-                    ..
-                } = revision
-                else {
-                    return None;
-                };
-                if !self.accepts_turn(turn) {
-                    return None;
-                }
-                revision_row(
-                    thread_id,
+        let mut rows = Vec::new();
+        let mut children: HashMap<&str, Vec<Row>> = HashMap::new();
+        for (id, operation) in &self.items {
+            let (group, key) = match &operation.custody {
+                Custody::Turn(turn) if self.accepts_turn(turn) => (
+                    &mut rows,
                     Key::Operation {
                         thread_id,
                         id: id.clone(),
                     },
-                    id,
-                    revision,
-                )
-            })
-            .collect::<Vec<_>>();
-        rows.extend(
-            self.executions
-                .values()
-                .flat_map(|execution| execution.rows(&self.items)),
-        );
+                ),
+                Custody::Turn(_) => continue,
+                Custody::Execution(exec) => (
+                    children.entry(exec).or_default(),
+                    Key::CodeModeCall {
+                        thread_id,
+                        exec_call_id: exec.clone(),
+                        call_id: id.clone(),
+                    },
+                ),
+            };
+            if let Some(row) = operation_row(thread_id, key, id, &operation.work) {
+                group.push(row);
+            }
+        }
+        for (id, execution) in &self.executions {
+            rows.extend(execution.rows(children.remove(id.as_str()).unwrap_or_default()));
+        }
         rows
     }
 }
 
 impl Execution {
-    fn finished(&self) -> bool {
-        self.facts
-            .iter()
-            .any(|fact| matches!(fact.event, CodeModeEvent::Finished { .. }))
-    }
-
-    fn rows(&self, items: &BTreeMap<String, Revision>) -> Vec<Row> {
+    fn rows(&self, mut children: Vec<Row>) -> Vec<Row> {
         let owner = &self.owner;
-        // Finishing reaps this execution's children; late starts cannot reopen them.
-        if self.finished() {
-            return Vec::new();
+        let waits = &self.progress.waits;
+        if !waits.is_empty() {
+            let waiting = waits.iter().map(|(call, _)| call).collect::<HashSet<_>>();
+            children.retain(|child| {
+                !matches!(&child.key, Key::CodeModeCall { call_id, .. } if waiting.contains(call_id))
+            });
         }
-        let mut children = items
-            .iter()
-            .filter(|(_, revision)| matches!(revision, Revision::Pending { custody: Custody::Execution(id), .. } if id == &owner.exec_call_id))
-            .filter_map(|(id, revision)| {
-                revision_row(
-                    owner.thread_id,
-                    Key::CodeModeCall {
-                        thread_id: owner.thread_id,
-                        exec_call_id: owner.exec_call_id.clone(),
-                        call_id: id.clone(),
-                    },
-                    id,
-                    revision,
-                )
-            })
-            .collect::<Vec<_>>();
-        let waits = self
-            .facts
-            .iter()
-            .filter_map(|fact| match &fact.event {
-                CodeModeEvent::WaitStarted { call_id, target }
-                    if !self.facts.iter().any(|fact| {
-                        matches!(&fact.event,
-                    CodeModeEvent::WaitCompleted { call_id: completed, .. } if completed == call_id)
-                    }) =>
-                {
-                    Some((call_id, target))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        children.retain(|child| {
-            !matches!(&child.key, Key::CodeModeCall { call_id, .. }
-            if waits.iter().any(|(waiting, _)| *waiting == call_id))
-        });
         let running = !children.is_empty()
-            || (self
-                .facts
-                .iter()
-                .any(|fact| matches!(fact.event, CodeModeEvent::Started { .. }))
-                && !waits.iter().any(|(_, target)| target.is_some()));
+            || (self.progress.started && !waits.iter().any(|(_, target)| target.is_some()));
         for (call_id, target) in waits {
             let target = target.as_ref().unwrap_or(owner);
             children.push(row(
@@ -658,62 +669,6 @@ impl Execution {
     }
 }
 
-fn admit(
-    items: &mut BTreeMap<String, Revision>,
-    key: String,
-    work: Option<Pending>,
-    source: Source,
-    custody: Custody,
-) {
-    match items.entry(key) {
-        Entry::Occupied(mut slot) => Revision::admit(slot.get_mut(), work, source, custody),
-        Entry::Vacant(slot) => {
-            slot.insert(work.map_or_else(
-                || Revision::Terminal(Instant::now()),
-                |work| Revision::Pending {
-                    custody,
-                    source,
-                    work,
-                },
-            ));
-        }
-    }
-}
-
-fn trim_revisions<K: Ord + Clone>(items: &mut BTreeMap<K, Revision>, capacity: usize) {
-    let mut retired = items
-        .iter()
-        .filter_map(|(key, revision)| match revision {
-            Revision::Terminal(at) => Some((*at, key.clone())),
-            Revision::Pending { .. } => None,
-        })
-        .collect::<Vec<_>>();
-    retired.sort_unstable();
-    let excess = retired.len().saturating_sub(capacity);
-    for (_, key) in retired.into_iter().take(excess) {
-        items.remove(&key);
-    }
-}
-
-fn finish_call<K: Ord + Clone>(items: &mut BTreeMap<K, Revision>, key: &K) {
-    match items.entry(key.clone()) {
-        Entry::Vacant(slot) => {
-            slot.insert(Revision::Terminal(Instant::now()));
-        }
-        Entry::Occupied(mut slot) => {
-            if matches!(
-                slot.get(),
-                Revision::Pending {
-                    work: Pending::Call(_),
-                    ..
-                }
-            ) {
-                slot.insert(Revision::Terminal(Instant::now()));
-            }
-        }
-    }
-}
-
 fn output_call(item: &ThreadItemPayload) -> Option<&str> {
     match item {
         ThreadItemPayload::FunctionCallOutput { call_id, .. } => call_id.as_deref(),
@@ -722,8 +677,13 @@ fn output_call(item: &ThreadItemPayload) -> Option<&str> {
     }
 }
 
-fn pending(item: &ThreadItemPayload, started: Option<bool>) -> Option<bool> {
-    Some(match item {
+enum Lifetime {
+    Open,
+    Closed,
+}
+
+fn item_lifetime(item: &ThreadItemPayload, observation: Observation) -> Option<Lifetime> {
+    let pending = match item {
         ThreadItemPayload::CommandExecution { status, .. } => {
             *status == CommandExecutionStatus::InProgress
         }
@@ -735,21 +695,33 @@ fn pending(item: &ThreadItemPayload, started: Option<bool>) -> Option<bool> {
         ThreadItemPayload::CollabAgentToolCall { status, .. } => {
             *status == CollabAgentToolCallStatus::InProgress
         }
-        ThreadItemPayload::WebSearch(item) => started.unwrap_or(item.action.is_none()),
-        ThreadItemPayload::ImageGeneration(item) => {
-            started.unwrap_or(item.status.is_empty() || item.status == "in_progress")
-        }
+        ThreadItemPayload::WebSearch(item) => match observation {
+            Observation::Snapshot => item.action.is_none(),
+            Observation::Started => true,
+            Observation::Completed => false,
+        },
+        ThreadItemPayload::ImageGeneration(item) => match observation {
+            Observation::Snapshot => item.status.is_empty() || item.status == "in_progress",
+            Observation::Started => true,
+            Observation::Completed => false,
+        },
         ThreadItemPayload::Sleep(_)
         | ThreadItemPayload::ImageView { .. }
-        | ThreadItemPayload::ContextCompaction { .. } => started?,
+        | ThreadItemPayload::ContextCompaction { .. } => match observation {
+            Observation::Snapshot => return None,
+            Observation::Started => true,
+            Observation::Completed => false,
+        },
         _ => return None,
+    };
+    Some(if pending {
+        Lifetime::Open
+    } else {
+        Lifetime::Closed
     })
 }
 
-fn revision_row(thread: ThreadId, key: Key, id: &str, revision: &Revision) -> Option<Row> {
-    let Revision::Pending { work, .. } = revision else {
-        return None;
-    };
+fn operation_row(thread: ThreadId, key: Key, id: &str, work: &Pending) -> Option<Row> {
     let mut details = vec![line(format!("Call {id}"))];
     let summary = match work {
         Pending::Call(name) => name.clone(),
