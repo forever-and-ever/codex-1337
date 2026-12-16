@@ -163,7 +163,7 @@ fn content_recorded_during_a_tool_call_follows_its_batch() {
 }
 
 #[test]
-fn salvage_always_yields_an_encodable_history() {
+fn salvage_respects_the_encoded_message_budget() {
     // Two images outgrow the ceiling, so the older one yields its media.
     let image = format!("data:image/png;base64,{}", "A".repeat(100_000));
     let input: Vec<ResponseItem> = serde_json::from_value(json!([
@@ -182,11 +182,13 @@ fn salvage_always_yields_an_encodable_history() {
         {"type":"message","role":"user","content":[{"type":"input_text","text":"Hear."},{"type":"input_audio","audio_url":"data:audio/wav;base64,AA=="}]},
         {"type":"function_call_output","output":"anonymous"},
         {"type":"compaction","encrypted_content":"opaque"},
-        {"type":"function_call","call_id":"d","name":"f","arguments":"{}"}
+        {"type":"function_call","call_id":"d","name":"f","arguments":"{}"},
+        {"type":"function_call","call_id":"e","name":"f","arguments":"{}"}
     ]))
     .unwrap();
     let modalities = [InputModality::Text, InputModality::Image];
-    let salvage = salvage_within(input, &modalities, 150_000);
+    assert!(salvage_within(input.clone(), &modalities, 100).is_err());
+    let salvage = salvage_within(input, &modalities, 150_000).unwrap();
     assert_eq!(
         salvage.repairs,
         vec![
@@ -197,7 +199,7 @@ fn salvage_always_yields_an_encodable_history() {
             AnthropicRepair::Omitted(
                 "history item has no supported native Anthropic representation".into()
             ),
-            AnthropicRepair::Closed(1),
+            AnthropicRepair::Closed(2),
             AnthropicRepair::Shed(1),
         ]
     );
@@ -211,4 +213,25 @@ fn salvage_always_yields_an_encodable_history() {
     );
     let history = encode_history(&salvage.items, "", &[], &modalities).unwrap();
     assert!(serde_json::to_vec(&history.messages).unwrap().len() <= 150_000);
+    let closed = &history.messages.last().unwrap().content;
+    assert_eq!(
+        (&closed[0]["tool_use_id"], &closed[1]["tool_use_id"]),
+        (&json!("d"), &json!("e"))
+    );
+
+    // JSON escaping and the separator between adjacent text blocks count.
+    let text: Vec<ResponseItem> = serde_json::from_value(json!([
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"\n\""},{"type":"input_text","text":"\\"}]}
+    ])).unwrap();
+    let messages = encode_history(&text, "", &[], &modalities)
+        .unwrap()
+        .messages;
+    let size = serde_json::to_vec(&messages).unwrap().len();
+    let exact = salvage_within(text.clone(), &modalities, size).unwrap();
+    assert_eq!(exact.repairs, Vec::<AnthropicRepair>::new());
+    assert!(matches!(
+        salvage_within(text, &modalities, size - 1),
+        Err(crate::ApiError::InvalidPrompt { .. })
+    ));
+    assert!(salvage_within(Vec::new(), &modalities, size).is_err());
 }

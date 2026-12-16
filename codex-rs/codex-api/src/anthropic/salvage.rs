@@ -3,6 +3,9 @@
 use super::AnthropicRequest;
 use super::history::CallKind;
 use super::history::Encoder;
+use super::history::History;
+use super::history::encode_history;
+use super::history::invalid;
 use crate::ApiError;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -11,6 +14,7 @@ use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
+use codex_utils_string::serialized_json_bytes;
 
 /// Canonical history narrowed to what the native encoder accepts.
 #[derive(Debug)]
@@ -36,20 +40,18 @@ pub enum AnthropicRepair {
 
 /// Narrows canonical history, item by item, to what the native encoder accepts.
 ///
-/// The result encodes unless it holds no conversation at all, and its messages leave a request
-/// room for instructions and tool declarations, shedding the oldest media first. Accepted items
-/// keep their exact encoding, so the cacheable prefix before the first repair is undisturbed.
+/// Sheds the oldest media first. Refuses a history with no conversation or one that
+/// still exceeds the message budget. Items before the first repair retain their encoding.
 /// Tool declarations only choose replay aliases and never decide acceptance, so none are
 /// consulted.
 pub fn salvage_anthropic_history(
     input: Vec<ResponseItem>,
     modalities: &[InputModality],
-) -> AnthropicSalvage {
+) -> Result<AnthropicSalvage, ApiError> {
     salvage_within(input, modalities, MESSAGE_CEILING)
 }
 
-/// Encoded messages may fill a request but for room for instructions, tool declarations and
-/// parameters, which never approach 2 MB.
+/// Reserve 2 MB for instructions, tool declarations and request parameters.
 const MESSAGE_CEILING: usize = AnthropicRequest::MAX_BODY_BYTES - 2_000_000;
 
 /// [`salvage_anthropic_history`] under an explicit ceiling on encoded message bytes.
@@ -57,13 +59,13 @@ pub(super) fn salvage_within(
     input: Vec<ResponseItem>,
     modalities: &[InputModality],
     ceiling: usize,
-) -> AnthropicSalvage {
+) -> Result<AnthropicSalvage, ApiError> {
     let mut encoder = Encoder::new("", &[], modalities);
     let mut salvage = AnthropicSalvage {
         items: Vec::with_capacity(input.len()),
         repairs: Vec::new(),
     };
-    for item in input {
+    for mut item in input {
         if matches!(
             item,
             ResponseItem::FunctionCall { .. }
@@ -84,31 +86,42 @@ pub(super) fn salvage_within(
             }
             Err(error) => error.to_string(),
         };
-        if let Some(degraded) = degrade(&item)
-            && encoder.push(&degraded).is_ok()
-        {
-            salvage.items.push(degraded);
+        if degrade(&mut item) && encoder.push(&item).is_ok() {
+            salvage.items.push(item);
             salvage.repairs.push(AnthropicRepair::Degraded(reason));
         } else {
             salvage.repairs.push(AnthropicRepair::Omitted(reason));
         }
     }
-    if !encoder.pending().is_empty() {
-        salvage.close(&mut encoder);
+    salvage.close(&mut encoder);
+    let mut bytes = message_bytes(&encoder.finish()?)?;
+    if bytes > ceiling && salvage.shed(bytes - ceiling) {
+        // A URL's length is a shedding estimate, never an acceptance test.
+        bytes = message_bytes(&encode_history(&salvage.items, "", &[], modalities)?)?;
     }
-    if let Ok(history) = encoder.finish()
-        && let Ok(encoded) = serde_json::to_vec(&history.messages)
-    {
-        salvage.shed(encoded.len().saturating_sub(ceiling));
+    if bytes > ceiling {
+        return Err(invalid(format!(
+            "Anthropic history needs {bytes} message bytes after repair; limit is {ceiling}"
+        )));
     }
-    salvage
+    Ok(salvage)
+}
+
+fn message_bytes(history: &History) -> Result<usize, ApiError> {
+    serialized_json_bytes(&history.messages).map_err(|error| ApiError::InvalidRequest {
+        message: format!("cannot measure Anthropic history: {error}"),
+    })
 }
 
 impl AnthropicSalvage {
     /// Answers every call of the open batch with a synthetic error result.
     fn close(&mut self, encoder: &mut Encoder<'_>) {
-        let pending = encoder.pending().to_vec();
-        for (call_id, kind) in &pending {
+        let pending = encoder.pending();
+        let count = pending.len();
+        if count == 0 {
+            return;
+        }
+        for (call_id, kind) in pending {
             let output = FunctionCallOutputPayload {
                 body: FunctionCallOutputBody::Text("No result was recorded for this call.".into()),
                 success: Some(false),
@@ -116,14 +129,14 @@ impl AnthropicSalvage {
             let item = match kind {
                 CallKind::Custom => ResponseItem::CustomToolCallOutput {
                     id: None,
-                    call_id: call_id.clone(),
+                    call_id,
                     name: None,
                     output,
                     internal_chat_message_metadata_passthrough: None,
                 },
                 CallKind::Function | CallKind::Rejected => ResponseItem::FunctionCallOutput {
                     id: None,
-                    call_id: Some(call_id.clone()),
+                    call_id: Some(call_id),
                     name: None,
                     namespace: None,
                     output,
@@ -135,21 +148,18 @@ impl AnthropicSalvage {
             };
             self.items.push(item);
         }
-        self.repairs.push(AnthropicRepair::Closed(pending.len()));
+        self.repairs.push(AnthropicRepair::Closed(count));
     }
 
-    /// Replaces the media of the oldest items until `excess` encoded bytes are gone.
-    fn shed(&mut self, mut excess: usize) {
+    /// Replace media in history order. Return whether the encoding changed.
+    fn shed(&mut self, mut excess: usize) -> bool {
         let mut shed = 0;
         for item in &mut self.items {
             if excess == 0 {
                 break;
             }
             let bytes = image_bytes(item);
-            if bytes > 0
-                && let Some(degraded) = degrade(item)
-            {
-                *item = degraded;
+            if bytes > 0 && degrade(item) {
                 excess = excess.saturating_sub(bytes);
                 shed += 1;
             }
@@ -157,14 +167,14 @@ impl AnthropicSalvage {
         if shed > 0 {
             self.repairs.push(AnthropicRepair::Shed(shed));
         }
+        shed > 0
     }
 }
 
 /// Replaces every media or opaque part of a message or tool result with a text placeholder.
-fn degrade(item: &ResponseItem) -> Option<ResponseItem> {
-    let mut item = item.clone();
+fn degrade(item: &mut ResponseItem) -> bool {
     let mut degraded = false;
-    match &mut item {
+    match item {
         ResponseItem::Message { content, .. } => {
             for part in content {
                 let placeholder = match part {
@@ -197,11 +207,10 @@ fn degrade(item: &ResponseItem) -> Option<ResponseItem> {
         }
         _ => {}
     }
-    degraded.then_some(item)
+    degraded
 }
 
-/// Bytes of the image references in a message or tool result. Each is shorter than the encoded
-/// block its placeholder replaces, so shedding the item saves at least this many bytes.
+/// Weigh the old media without encoding it again.
 fn image_bytes(item: &ResponseItem) -> usize {
     let bytes = |image: &ImageReference| match image {
         ImageReference::Inline { image_url } => image_url.len(),

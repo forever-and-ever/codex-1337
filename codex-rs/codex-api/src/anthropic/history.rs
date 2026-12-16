@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 const USER: &str = "user";
@@ -95,9 +96,10 @@ pub(super) struct Encoder<'a> {
     tools: &'a [AnthropicTool],
     modalities: &'a [InputModality],
     history: History,
-    calls: HashSet<String>,
-    /// The open batch's calls that await results, in call order.
-    pending: Vec<(String, CallKind)>,
+    answered: HashSet<String>,
+    /// Until the first result, all calls in this batch are pending and
+    /// its length is the next issue ordinal. No calls can join it later.
+    pending: HashMap<String, (usize, CallKind)>,
     /// Content recorded while the open batch awaited results. Canonical history is
     /// chronological, and hosts record goal updates and delegation receipts the moment they
     /// are accepted, even during a long tool call. A `tool_result` must directly answer its
@@ -123,8 +125,8 @@ impl<'a> Encoder<'a> {
                 system,
                 messages: Vec::new(),
             },
-            calls: HashSet::new(),
-            pending: Vec::new(),
+            answered: HashSet::new(),
+            pending: HashMap::new(),
             deferred: Vec::new(),
         }
     }
@@ -147,8 +149,13 @@ impl<'a> Encoder<'a> {
     }
 
     /// The open batch's calls that await results, in call order.
-    pub(super) fn pending(&self) -> &[(String, CallKind)] {
-        &self.pending
+    pub(super) fn pending(&self) -> Vec<(String, CallKind)> {
+        let mut calls = self.pending.iter().collect::<Vec<_>>();
+        calls.sort_unstable_by_key(|(_, (ordinal, _))| *ordinal);
+        calls
+            .into_iter()
+            .map(|(id, (_, kind))| (id.clone(), *kind))
+            .collect()
     }
 
     /// Some results of the open batch are encoded and others are outstanding.
@@ -172,7 +179,7 @@ impl<'a> Encoder<'a> {
                 }
             }
             Entry::Call { id, kind, tool_use } => {
-                if self.calls.contains(&id) {
+                if self.answered.contains(&id) || self.pending.contains_key(&id) {
                     return Err(invalid("duplicate Anthropic tool call ID"));
                 }
                 if self.awaits_partial_results() {
@@ -180,8 +187,7 @@ impl<'a> Encoder<'a> {
                         "Anthropic assistant interrupts incomplete tool result batch",
                     ));
                 }
-                self.calls.insert(id.clone());
-                self.pending.push((id, kind));
+                self.pending.insert(id, (self.pending.len(), kind));
                 self.append(ASSISTANT, vec![tool_use]);
             }
             Entry::Result {
@@ -189,13 +195,13 @@ impl<'a> Encoder<'a> {
                 kind,
                 mut result,
             } => {
-                let Some(index) = self.pending.iter().position(|(call, _)| *call == id) else {
+                let Some(&(_, call)) = self.pending.get(&id) else {
                     return Err(invalid(match kind {
                         ResultKind::Function => "unpaired Anthropic tool result",
                         ResultKind::Custom => "unpaired Anthropic custom tool result",
                     }));
                 };
-                match (kind, self.pending[index].1) {
+                match (kind, call) {
                     (ResultKind::Function, CallKind::Custom) => {
                         return Err(invalid("function result paired with custom Anthropic tool"));
                     }
@@ -208,7 +214,8 @@ impl<'a> Encoder<'a> {
                     (ResultKind::Function, CallKind::Function)
                     | (ResultKind::Custom, CallKind::Custom) => {}
                 }
-                self.pending.remove(index);
+                self.pending.remove(&id);
+                self.answered.insert(id);
                 self.append(USER, vec![result]);
                 if self.pending.is_empty() {
                     for Message { role, content } in std::mem::take(&mut self.deferred) {

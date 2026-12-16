@@ -33,6 +33,8 @@ use crate::session::turn::get_last_assistant_message_from_turn;
 use crate::session::turn_context::TurnContext;
 use codex_api::AnthropicRepair;
 use codex_api::AnthropicSalvage;
+use codex_api::ApiError;
+use codex_api::map_api_error;
 use codex_api::salvage_anthropic_history;
 use codex_history::ResponseItemEnvelope;
 use codex_model_provider::RemoteCompactionSupport;
@@ -86,7 +88,7 @@ struct Checkpoint {
 }
 
 /// Whether a native sampling failure lies with the history, which compaction replaces: the
-/// provider refused the request, or the encoder rejected a history that salvage would repair.
+/// provider refused the request, or the encoder rejected a history that needs repair or reduction.
 /// Configuration faults also surface as invalid prompts; they must not cost the history.
 pub(crate) async fn history_rejected(
     sess: &Session,
@@ -112,9 +114,23 @@ pub(crate) async fn history_rejected(
         .await
         .for_prompt(modalities, sess.services.image_store.as_ref())
         .await;
-    !salvage_anthropic_history(input, modalities)
-        .repairs
-        .is_empty()
+    match prepare_history(input, modalities) {
+        Ok(salvage) => !salvage.repairs.is_empty(),
+        Err(Miss::Refused(_)) => true,
+        Err(Miss::Failed(_) | Miss::Unfinished(_)) => false,
+    }
+}
+
+// Only a refusal of the history itself warrants a smaller rung. Other local
+// errors (such as faulty tool configuration) must not cost the conversation.
+fn prepare_history(
+    input: Vec<ResponseItem>,
+    modalities: &[InputModality],
+) -> Result<AnthropicSalvage, Miss> {
+    salvage_anthropic_history(input, modalities).map_err(|error| match error {
+        ApiError::InvalidPrompt { .. } => Miss::Refused(map_api_error(error)),
+        _ => Miss::Failed(map_api_error(error)),
+    })
 }
 
 pub(crate) async fn run_native_compaction(
@@ -282,7 +298,7 @@ async fn attempt(
         Rung::Whole | Rung::Tail => &turn_context.model_info().input_modalities,
         Rung::Recent => &[InputModality::Text],
     };
-    let AnthropicSalvage { items, repairs } = salvage_anthropic_history(input, modalities);
+    let AnthropicSalvage { items, repairs } = prepare_history(input, modalities)?;
     let tool_router = &step_context.tool_router;
     let prompt = Arc::new(Prompt {
         input: items,

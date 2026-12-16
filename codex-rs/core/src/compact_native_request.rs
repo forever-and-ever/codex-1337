@@ -36,7 +36,7 @@ const ATTEMPT_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Why an attempt produced no checkpoint.
 pub(super) enum Miss {
-    /// The provider refused the request outright, as invalid or oversized.
+    /// The history encoder or provider refused the request as invalid or oversized.
     Refused(CodexErr),
     /// The provider accepted the request but returned no usable checkpoint.
     Unfinished(CodexErr),
