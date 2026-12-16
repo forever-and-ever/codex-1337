@@ -25,6 +25,9 @@
 //! member with that step's own figures; the one fold drives both levels. A Thought shows only
 //! when it has text to read: otherwise its tokens are its step's thought figure.
 
+mod calls;
+
+use self::calls::Calls;
 use super::Anchor;
 use super::Arc;
 use super::EntryKey;
@@ -172,6 +175,8 @@ struct Membership {
     /// The steps whose first member this is.
     opens: Vec<usize>,
     contribution: Contribution,
+    calls: Calls,
+    has_source: bool,
 }
 
 /// What a member brings to its item.
@@ -215,8 +220,13 @@ struct Item {
     fold: String,
     /// Records the reader's deviation from this kind's default disclosure.
     fold_mark: String,
-    steps: Vec<String>,
+    steps: Vec<Step>,
     segments: Vec<Vec<usize>>,
+}
+
+struct Step {
+    response: String,
+    calls: Calls,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -230,18 +240,11 @@ pub(crate) enum EntryKind {
     Farm,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WorkKind {
-    CodeMode,
-    Command,
-    Response,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 enum Kind {
     /// Seals attest calls even when their activity cells are not loaded yet.
     /// `work` classifies retained cells, independently of seal evidence.
-    Steps { sealed_calls: bool, work: WorkKind },
+    Steps { sealed_calls: bool, work: Calls },
     /// The step whose seal admitted the input, and the input's place among its user inputs.
     User { admitted: Option<(String, usize)> },
     Entry {
@@ -276,35 +279,39 @@ impl Kind {
         }
     }
 }
-impl WorkKind {
+impl Calls {
     fn fold_group(self) -> crate::history_cell::activity_parts::FoldGroup {
         use crate::history_cell::activity_parts::FoldGroup;
         match self {
-            Self::CodeMode => FoldGroup::CodeMode,
-            Self::Command => FoldGroup::Command,
-            Self::Response => FoldGroup::Response,
+            Self::One { code: true, .. } => FoldGroup::CodeMode,
+            Self::One { code: false, .. } | Self::Many => FoldGroup::Command,
+            Self::None => FoldGroup::Response,
         }
     }
+}
 
-    fn of<'a>(cells: impl Iterator<Item = &'a dyn HistoryCell>) -> Self {
-        let calls: Vec<_> = cells
-            .flat_map(crate::history_cell::invocation::collect)
-            .collect();
-        let ids: HashSet<_> = calls.iter().map(|call| call.id).collect();
-        if ids.len() > 1 {
-            Self::Command
-        } else if calls.iter().any(|call| {
-            matches!(
-                call.source,
-                crate::history_cell::invocation::Source::Code(_)
-            )
-        }) {
-            Self::CodeMode
-        } else if calls.is_empty() {
-            Self::Response
-        } else {
-            Self::Command
+/// Intern a call once per index, including IDs that appear in more than
+/// one cell. An output without its source still contributes to the count.
+#[derive(Default)]
+struct CallIndex<'a>(HashMap<&'a str, usize>);
+
+impl<'a> CallIndex<'a> {
+    fn classify(&mut self, cell: &'a dyn HistoryCell) -> (Calls, bool) {
+        use crate::history_cell::invocation::Source;
+        let mut calls = Calls::None;
+        let mut has_source = false;
+        for call in crate::history_cell::invocation::collect(cell) {
+            has_source |= !matches!(call.source, Source::Output);
+            let next = self.0.len();
+            calls = calls.merge(Calls::One {
+                id: *self.0.entry(call.id).or_insert(next),
+                code: matches!(call.source, Source::Code(_)),
+            });
+            if has_source && calls == Calls::Many {
+                break;
+            }
         }
+        (calls, has_source)
     }
 }
 
@@ -393,17 +400,27 @@ pub(super) struct Header {
     pub(super) spacious: bool,
 }
 
+/// A layout worker needs the header's evidence, not another feed index.
 pub(super) struct HeaderPreparation {
-    feed: FeedIndex,
-    cells: Vec<Arc<dyn HistoryCell>>,
-    header: Header,
-    bills: StepBills,
+    kind: Kind,
+    fold: FoldTarget,
+    multiple_steps: bool,
+    scope: Vec<Arc<dyn HistoryCell>>,
+    title: Title<Arc<dyn HistoryCell>>,
+    disclosure: HeaderDisclosure,
+    clock: Option<HistoryTimestamp>,
+    thoughts: Vec<String>,
+    figures: Option<Figures>,
     badge: Option<VariantBadge>,
 }
 
 impl HeaderPreparation {
     pub(super) fn sources(&self) -> impl Iterator<Item = &dyn HistoryCell> {
-        self.cells.iter().map(AsRef::as_ref)
+        let borrowed = match &self.title {
+            Title::Borrowed(cell) => Some(cell),
+            _ => None,
+        };
+        self.scope.iter().chain(borrowed).map(AsRef::as_ref)
     }
 
     pub(super) fn keep_empty_code_mode_open(
@@ -414,12 +431,10 @@ impl HeaderPreparation {
         full: bool,
         width: u16,
     ) -> bool {
-        let Title::Owned(index) = self.header.title else {
+        let Title::Owned(cell) = &self.title else {
             return false;
         };
-        let cell = &self.cells[index];
-        if self.feed.items[self.header.item].steps.len() > 1 || !cell.as_any().is::<CodeModeCell>()
-        {
+        if self.multiple_steps || !cell.as_any().is::<CodeModeCell>() {
             return false;
         }
         let call = crate::history_cell::invocation::collect(cell.as_ref()).remove(0);
@@ -443,34 +458,9 @@ impl HeaderPreparation {
         {
             return false;
         }
-        self.header.disclosure = HeaderDisclosure::FixedOpen;
+        self.disclosure = HeaderDisclosure::FixedOpen;
         // The shared header may live on a Thought; only its owner supplies this body.
         Arc::ptr_eq(cell, host)
-    }
-
-    pub(super) fn render(
-        &self,
-        output_tokens: &tool_output_tokens::ToolOutputTokens,
-        expanded: &FoldState,
-        mode: OutputMode,
-        plan_view: Option<PlanView>,
-        invocations: &invocation::Invocations,
-        full: bool,
-        width: u16,
-    ) -> HeaderRows {
-        self.feed.header_rows(
-            &self.cells,
-            &self.header,
-            &self.bills,
-            self.badge,
-            output_tokens,
-            expanded,
-            mode,
-            plan_view,
-            invocations,
-            full,
-            width,
-        )
     }
 }
 
@@ -489,11 +479,11 @@ impl HeaderDisclosure {
 
 /// What a steps header shows as its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Title {
+enum Title<T = usize> {
     /// The first row of an activity under this header, which yields the row to it.
-    Owned(usize),
+    Owned(T),
     /// The first row of the item's first activity, which another header owns.
-    Borrowed(usize),
+    Borrowed(T),
     /// Nothing the item did besides respond.
     Response,
     Command,
@@ -525,6 +515,7 @@ impl FeedIndex {
         header: &Header,
         bills: &StepBills,
         variants: &PromptVariants,
+        output_tokens: &tool_output_tokens::ToolOutputTokens,
     ) -> HeaderPreparation {
         let item = &self.items[header.item];
         let badge = if matches!(item.kind, Kind::User { .. }) {
@@ -535,52 +526,60 @@ impl FeedIndex {
         } else {
             None
         };
-        let mut sources = Vec::new();
-        let mut remap = |index: usize| {
-            let next = sources.len();
-            sources.push(Arc::clone(&cells[index]));
-            next
-        };
-        let mut header = header.clone();
-        header.item = 0;
-        header.scope = header.scope.iter().map(|index| remap(*index)).collect();
-        header.title = match header.title {
-            Title::Owned(index) => Title::Owned(remap(index)),
-            Title::Borrowed(index) => Title::Borrowed(remap(index)),
-            title => title,
-        };
-        let mut billed_steps = item.steps.clone();
-        if let Kind::User {
-            admitted: Some((step, _)),
-        } = &item.kind
-        {
-            billed_steps.push(step.clone());
-        }
-        billed_steps.extend(sources.iter().filter_map(|cell| {
-            cell.as_any()
-                .downcast_ref::<ArrivalCell>()
-                .map(|arrival| arrival.response_id().to_owned())
-        }));
+        let clock = header
+            .scope
+            .iter()
+            .find_map(|index| cells.get(*index)?.transcript_timestamp())
+            .or_else(|| {
+                header.steps.iter().find_map(|step| {
+                    HistoryTimestamp::from_millis(
+                        bills.completed_at_ms(&item.steps[*step].response)?,
+                    )
+                })
+            })
+            .or_else(|| {
+                header.scope.iter().find_map(|index| {
+                    let message = cells
+                        .get(*index)?
+                        .as_any()
+                        .downcast_ref::<AgentMarkdownCell>()?;
+                    let step = bills.step_of_message(message.item_id.as_deref()?)?;
+                    HistoryTimestamp::from_millis(bills.completed_at_ms(step)?)
+                })
+            });
+        let scope: Vec<_> = header
+            .scope
+            .iter()
+            .map(|&index| Arc::clone(&cells[index]))
+            .collect();
+        let thoughts = scope
+            .iter()
+            .filter_map(|cell| {
+                let thought = cell.as_any().downcast_ref::<ThoughtCell>()?;
+                (thought.is_readable()
+                    && header
+                        .steps
+                        .iter()
+                        .any(|&slot| item.steps[slot].response == thought.response_id()))
+                .then(|| thought.id.clone())
+            })
+            .collect();
         HeaderPreparation {
-            feed: FeedIndex {
-                items: vec![Item {
-                    kind: item.kind.clone(),
-                    fold: item.fold.clone(),
-                    fold_mark: item.fold_mark.clone(),
-                    steps: item.steps.clone(),
-                    segments: Vec::new(),
-                }],
-                placed_users: item
-                    .steps
-                    .iter()
-                    .filter_map(|id| self.placed_users.get(id).map(|count| (id.clone(), *count)))
-                    .collect(),
-                ..Self::default()
+            kind: item.kind.clone(),
+            fold: self.fold_target(header),
+            multiple_steps: item.steps.len() > 1,
+            scope,
+            title: match header.title {
+                Title::Owned(index) => Title::Owned(Arc::clone(&cells[index])),
+                Title::Borrowed(index) => Title::Borrowed(Arc::clone(&cells[index])),
+                Title::Command => Title::Command,
+                Title::Response => Title::Response,
             },
-            cells: sources,
+            disclosure: header.disclosure,
+            clock,
+            thoughts,
+            figures: self.figures(cells, header, bills, output_tokens),
             badge,
-            header,
-            bills: bills.subset(&billed_steps),
         }
     }
 
@@ -650,6 +649,10 @@ impl FeedIndex {
             };
             cells.len()
         ];
+        // A node belongs to exactly one connected item, so its first
+        // occurrence fixes its position in that item's billing order.
+        let mut positions = vec![None; names.len()];
+        let mut calls_by_id = CallIndex::default();
         let mut items: Vec<Item> = Vec::new();
         let mut item_of_root: HashMap<usize, usize> = HashMap::new();
         let mut placed_users: HashMap<String, usize> = HashMap::new();
@@ -664,6 +667,7 @@ impl FeedIndex {
                 self.plan_predecessors.insert(index, previous);
             }
             let contribution = Contribution::of(cell.as_ref(), dialogue);
+            let (calls, has_source) = calls_by_id.classify(cell.as_ref());
             if let Some((kind, key)) =
                 entry_kind(cell, &cell_nodes[index], last_step, &mut placed_users)
             {
@@ -676,6 +680,8 @@ impl FeedIndex {
                     steps: Vec::new(),
                     opens: Vec::new(),
                     contribution,
+                    calls,
+                    has_source,
                 });
                 last_item = Some(item);
                 continue;
@@ -687,7 +693,7 @@ impl FeedIndex {
                     .next()
                     .unwrap_or_else(|| format!("{:x}", cell_key(cell)));
                 roles[index] = Role::Loose {
-                    group: WorkKind::of(std::iter::once(cell.as_ref())).fold_group(),
+                    group: calls.fold_group(),
                     scope: format!("activity:{identity}"),
                 };
                 continue;
@@ -697,7 +703,7 @@ impl FeedIndex {
                 items.push(Item::new(
                     Kind::Steps {
                         sealed_calls: false,
-                        work: WorkKind::Response,
+                        work: Calls::None,
                     },
                     names[*first],
                 ));
@@ -716,16 +722,17 @@ impl FeedIndex {
             let mut steps = Vec::new();
             let mut opens = Vec::new();
             for node in &cell_nodes[index] {
-                let name = names[*node];
-                let position = if let Some(position) =
-                    items[item].steps.iter().position(|step| step == name)
-                {
+                let position = *positions[*node].get_or_insert_with(|| {
+                    let position = items[item].steps.len();
+                    items[item].steps.push(Step {
+                        response: names[*node].to_owned(),
+                        calls: Calls::None,
+                    });
+                    opens.push(position);
                     position
-                } else {
-                    items[item].steps.push(name.to_string());
-                    opens.push(items[item].steps.len() - 1);
-                    items[item].steps.len() - 1
-                };
+                });
+                let step = &mut items[item].steps[position];
+                step.calls = step.calls.merge(calls);
                 steps.push(position);
             }
             if let Some(node) = cell_nodes[index].last() {
@@ -737,21 +744,22 @@ impl FeedIndex {
                 steps,
                 opens,
                 contribution,
+                calls,
+                has_source,
             });
             last_item = Some(item);
         }
 
         for item in &mut items {
             if let Kind::Steps { sealed_calls, work } = &mut item.kind {
-                *work = WorkKind::of(
-                    item.segments
-                        .iter()
-                        .flatten()
-                        .map(|index| cells[*index].as_ref()),
-                );
+                *work = item
+                    .steps
+                    .iter()
+                    .map(|step| step.calls)
+                    .fold(Calls::None, Calls::merge);
                 *sealed_calls = item.steps.iter().any(|step| {
                     bills
-                        .step(step)
+                        .step(&step.response)
                         .is_some_and(|step| !step.call_ids.is_empty())
                 });
             }
@@ -854,13 +862,7 @@ impl FeedIndex {
                 },
             };
         }
-        let plans = self.plans(
-            item,
-            cells,
-            &item.segments[member.segment],
-            unfolded,
-            elided,
-        );
+        let plans = self.plans(item, &item.segments[member.segment], unfolded, elided);
         let content = if member.contribution == Contribution::Thought {
             let ids = cells[index].activity_ids();
             if ids.iter().any(|id| expanded.contains(id)) {
@@ -904,27 +906,17 @@ impl FeedIndex {
         {
             return false;
         }
-        if !matches!(
-            item.kind,
-            Kind::Steps {
-                sealed_calls: true,
-                ..
-            }
-        ) || item.steps.len() > 1
-        {
+        let Kind::Steps {
+            sealed_calls: true,
+            work,
+        } = item.kind
+        else {
+            return true;
+        };
+        if item.steps.len() > 1 {
             return true;
         }
-        let calls: HashSet<_> = item
-            .segments
-            .iter()
-            .flatten()
-            .flat_map(|index| {
-                crate::history_cell::invocation::collect(cells[*index].as_ref())
-                    .into_iter()
-                    .map(|call| call.id)
-            })
-            .collect();
-        if calls.len() == 1 {
+        if matches!(work, Calls::One { .. }) {
             return item
                 .segments
                 .iter()
@@ -938,8 +930,8 @@ impl FeedIndex {
         // force materialization of their potentially large captures during seat lookup.
         let compact = FoldState::new();
         for segment in &item.segments {
-            let plans = self.plans(item, cells, segment, true, elided);
-            if plans.len() != self.plans(item, cells, segment, false, elided).len() {
+            let plans = self.plans(item, segment, true, elided);
+            if plans.len() != self.plans(item, segment, false, elided).len() {
                 return true;
             }
             for &index in segment {
@@ -980,7 +972,6 @@ impl FeedIndex {
     fn plans(
         &self,
         item: &Item,
-        cells: &[Arc<dyn HistoryCell>],
         segment: &[usize],
         unfolded: bool,
         elided: &dyn Fn(usize) -> bool,
@@ -989,11 +980,47 @@ impl FeedIndex {
             Some(Role::Member(member)) => Some(member),
             _ => None,
         };
-        let opened = self.segment_steps(segment);
+        let activity = |index: &usize| {
+            !elided(*index)
+                && member(*index)
+                    .is_some_and(|member| member.contribution == Contribution::Activity)
+        };
+        let mut fallback = None;
+        let mut plan = |site: usize, scope: Vec<usize>, steps: Vec<usize>| {
+            let calls = scope
+                .iter()
+                .filter_map(|&index| member(index).map(|m| m.calls))
+                .fold(Calls::None, Calls::merge);
+            let title = if calls == Calls::Many {
+                Title::Command
+            } else if let Some(index) = scope.iter().copied().find(activity) {
+                Title::Owned(index)
+            } else if scope.iter().any(|&index| {
+                member(index).is_some_and(|m| m.contribution == Contribution::FinalResponse)
+            }) {
+                Title::Response
+            } else {
+                *fallback.get_or_insert_with(|| {
+                    item.segments
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .find(activity)
+                        .map_or(Title::Response, Title::Borrowed)
+                })
+            };
+            Plan {
+                site,
+                scope,
+                steps,
+                title,
+            }
+        };
         let shown = segment.iter().any(|index| {
             !elided(*index) && member(*index).is_some_and(|member| item.shows(member, unfolded))
         });
-        if !(unfolded && item.steps.len() > 1) {
+        if !unfolded || item.steps.len() <= 1 {
+            let opened = self.segment_steps(segment);
             if opened.is_empty() && !shown {
                 return Vec::new();
             }
@@ -1001,96 +1028,57 @@ impl FeedIndex {
                 .iter()
                 .copied()
                 .find(|index| !elided(*index))
-                .map(|site| self.plan(item, cells, site, segment.to_vec(), opened, elided))
+                .map(|site| plan(site, segment.to_vec(), opened))
                 .into_iter()
                 .collect();
         }
-        // Each step heads its first member. Members of steps begun in an earlier segment are
-        // headed by the segment's first member, when any of them shows.
-        let mut plans = Vec::new();
-        let mut pending = Vec::new();
-        for &candidate in segment {
-            if let Some(member) = member(candidate) {
-                pending.extend(member.opens.iter().copied());
-            }
-            if elided(candidate) || (pending.is_empty() && !(plans.is_empty() && shown)) {
-                continue;
-            }
-            let steps = std::mem::take(&mut pending);
-            let scope = segment
-                .iter()
-                .copied()
-                .filter(|index| {
-                    member(*index).is_some_and(|member| {
-                        if steps.is_empty() {
-                            member.steps.iter().all(|step| !opened.contains(step))
-                        } else {
-                            member.steps.iter().any(|step| steps.contains(step))
-                        }
-                    })
-                })
-                .collect();
-            plans.push(self.plan(item, cells, candidate, scope, steps, elided));
-        }
-        plans
-    }
 
-    /// A header over `scope`, titled by its first activity, else by the item's.
-    fn plan(
-        &self,
-        item: &Item,
-        cells: &[Arc<dyn HistoryCell>],
-        site: usize,
-        scope: Vec<usize>,
-        steps: Vec<usize>,
-        elided: &dyn Fn(usize) -> bool,
-    ) -> Plan {
-        let activity = |index: &usize| {
-            !elided(*index)
-                && matches!(self.roles.get(*index), Some(Role::Member(member))
-                    if member.contribution == Contribution::Activity)
-        };
-        let response = scope.iter().any(|index| {
-            matches!(self.roles.get(*index),
-            Some(Role::Member(member)) if member.contribution == Contribution::FinalResponse)
-        });
-        let title = scope
-            .iter()
-            .copied()
-            .find(activity)
-            .map(Title::Owned)
-            .or_else(|| {
-                (!response)
-                    .then(|| {
-                        item.segments
-                            .iter()
-                            .flatten()
-                            .copied()
-                            .find(activity)
-                            .map(Title::Borrowed)
-                    })
-                    .flatten()
-            })
-            .unwrap_or(Title::Response);
-        let calls: HashSet<_> = scope
-            .iter()
-            .flat_map(|index| {
-                crate::history_cell::invocation::collect(cells[*index].as_ref())
-                    .into_iter()
-                    .map(|call| call.id)
-            })
-            .collect();
-        let title = if calls.len() > 1 {
-            Title::Command
-        } else {
-            title
-        };
-        Plan {
-            site,
-            scope,
-            steps,
-            title,
+        // A step opens at its first visible host. Several steps can open
+        // together if their first members are elided. An elided suffix
+        // still owns its members but has no header.
+        let mut sites = Vec::new();
+        let mut pending = Vec::new();
+        let mut owner = HashMap::new();
+        for &index in segment {
+            if let Some(member) = member(index) {
+                for &step in &member.opens {
+                    owner.insert(step, sites.len());
+                    pending.push(step);
+                }
+            }
+            if !elided(index) && (!pending.is_empty() || (sites.is_empty() && shown)) {
+                sites.push((index, std::mem::take(&mut pending)));
+            }
         }
+
+        // Project each membership once instead of rescanning the segment
+        // for each header. Only the first header can carry prior steps.
+        let carry = sites.first().is_some_and(|(_, steps)| steps.is_empty());
+        let mut scopes = vec![Vec::new(); sites.len()];
+        for &index in segment {
+            let Some(member) = member(index) else {
+                continue;
+            };
+            let mut inherited = true;
+            for step in &member.steps {
+                if let Some(&slot) = owner.get(step) {
+                    inherited = false;
+                    if let Some(scope) = scopes.get_mut(slot)
+                        && scope.last() != Some(&index)
+                    {
+                        scope.push(index);
+                    }
+                }
+            }
+            if carry && inherited {
+                scopes[0].push(index);
+            }
+        }
+        sites
+            .into_iter()
+            .zip(scopes)
+            .map(|((site, steps), scope)| plan(site, scope, steps))
+            .collect()
     }
 
     fn segment_steps(&self, segment: &[usize]) -> Vec<usize> {
@@ -1104,15 +1092,17 @@ impl FeedIndex {
             .collect()
     }
 
-    pub(super) fn input_open(&self, cells: &[Arc<dyn HistoryCell>], index: usize) -> bool {
+    pub(super) fn input_open(&self, index: usize) -> bool {
         let Some(Role::Member(member)) = self.roles.get(index) else {
             return true;
         };
         let item = &self.items[member.item];
-        let calls: HashSet<_> = item.segments.iter().flatten().filter(|index| {
-            matches!(self.roles.get(**index), Some(Role::Member(other)) if other.steps.iter().any(|step| member.steps.contains(step)))
-        }).flat_map(|index| crate::history_cell::invocation::collect(cells[*index].as_ref()).into_iter().map(|call| call.id)).collect();
-        calls.len() <= 1
+        member
+            .steps
+            .iter()
+            .map(|&step| item.steps[step].calls)
+            .fold(Calls::None, Calls::merge)
+            != Calls::Many
     }
 
     /// Whether the cell belongs to an item drawn as a compact list.
@@ -1181,11 +1171,9 @@ impl FeedIndex {
             return cells.get(index).cloned().into_iter().collect();
         };
         let item = &self.items[member.item];
-        let mut members = item.segments.iter().flatten().copied().filter(|index| {
-            crate::history_cell::invocation::collect(cells[*index].as_ref())
-                .iter()
-                .any(|call| !matches!(call.source, crate::history_cell::invocation::Source::Output))
-        });
+        let mut members = item.segments.iter().flatten().copied().filter(
+            |&index| matches!(&self.roles[index], Role::Member(member) if member.has_source),
+        );
         if members.next() != Some(index) {
             return Vec::new();
         }
@@ -1210,7 +1198,6 @@ impl FeedIndex {
     pub(super) fn header_site(
         &self,
         item: usize,
-        cells: &[Arc<dyn HistoryCell>],
         near: usize,
         expanded: &FoldState,
         elided: &dyn Fn(usize) -> bool,
@@ -1221,7 +1208,7 @@ impl FeedIndex {
         }
         let unfolded = entry.unfolded(expanded);
         let sites = |segment: &[usize]| -> Vec<usize> {
-            self.plans(entry, cells, segment, unfolded, elided)
+            self.plans(entry, segment, unfolded, elided)
                 .into_iter()
                 .map(|plan| plan.site)
                 .collect()
@@ -1244,18 +1231,15 @@ impl FeedIndex {
             .iter()
             .find_map(|segment| sites(segment).first().copied())
     }
+}
 
+impl HeaderPreparation {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "The invocation title lane is derived from the u16 terminal width before conversion."
     )]
-    pub(super) fn header_rows(
-        &self,
-        cells: &[Arc<dyn HistoryCell>],
-        header: &Header,
-        bills: &StepBills,
-        badge: Option<VariantBadge>,
-        output_tokens: &tool_output_tokens::ToolOutputTokens,
+    pub(super) fn render(
+        self,
         expanded: &FoldState,
         mode: OutputMode,
         plan_view: Option<PlanView>,
@@ -1265,51 +1249,34 @@ impl FeedIndex {
     ) -> HeaderRows {
         use crate::transcript_geometry::CLOCK_COLUMNS;
         use crate::transcript_geometry::TITLE_COLUMN;
-        let item = &self.items[header.item];
-        let clock = header
+        let motion = self
             .scope
             .iter()
-            .find_map(|index| cells.get(*index)?.transcript_timestamp())
-            .or_else(|| {
-                header.steps.iter().find_map(|step| {
-                    HistoryTimestamp::from_millis(bills.completed_at_ms(&item.steps[*step])?)
-                })
+            .filter(|cell| crate::history_cell::has_active_invocations(cell.as_ref()))
+            .map(|cell| {
+                crate::motion::MotionMode::from_animations_enabled(
+                    cell.transcript_animation_tick().is_some(),
+                )
             })
-            .or_else(|| {
-                header.scope.iter().find_map(|index| {
-                    let message = cells
-                        .get(*index)?
-                        .as_any()
-                        .downcast_ref::<AgentMarkdownCell>()?;
-                    let step = bills.step_of_message(message.item_id.as_deref()?)?;
-                    HistoryTimestamp::from_millis(bills.completed_at_ms(step)?)
-                })
+            .reduce(|left, right| {
+                if left == crate::motion::MotionMode::Animated {
+                    left
+                } else {
+                    right
+                }
             });
         let (header_width, reach) = header_columns(width);
-        let thoughts: Vec<String> = header
-            .scope
-            .iter()
-            .filter_map(|index| {
-                let thought = cells.get(*index)?.as_any().downcast_ref::<ThoughtCell>()?;
-                (thought.is_readable()
-                    && header
-                        .steps
-                        .iter()
-                        .any(|step| item.steps[*step] == thought.response_id()))
-                .then(|| thought.id.clone())
-            })
-            .collect();
-        let cot = !thoughts.is_empty() && header_width >= 6;
+        let cot = !self.thoughts.is_empty() && header_width >= 6;
         let title_width = header_width.saturating_sub(if cot { 6 } else { 0 }).max(1);
-        let invocation = match header.title {
-            Title::Owned(index) => cells.get(index).and_then(|cell| {
+        let invocation = match &self.title {
+            Title::Owned(cell) => {
                 let mut calls = crate::history_cell::invocation::collect(cell.as_ref());
                 (calls.len() == 1).then(|| (calls.remove(0), cell))
-            }),
+            }
             _ => None,
         };
         let (mut titles, mut controls) = if let Some((call, cell)) = invocation {
-            if header.disclosure.unfolded() {
+            if self.disclosure.unfolded() {
                 let prepared =
                     invocations.prepared(&call, invocation::PreparationSource::Retained(cell));
                 let input_width = width
@@ -1346,20 +1313,20 @@ impl FeedIndex {
                 )
             }
         } else if let Some(plan_view) = plan_view
-            && header.disclosure.unfolded()
+            && self.disclosure.unfolded()
         {
             plan_view.header(
-                self.title(cells, header, expanded, width, badge),
+                self.title(expanded, width, motion.is_some()),
                 title_width,
                 width,
             )
         } else {
-            let mut title = self.title(cells, header, expanded, width, badge);
+            let mut title = self.title(expanded, width, motion.is_some());
             let label_end = title.width().min(title_width);
             let mut controls = Vec::new();
-            if let Title::Owned(index) = header.title
-                && header.disclosure.unfolded()
-                && cells[index].has_formatted_output()
+            if let Title::Owned(cell) = &self.title
+                && self.disclosure.unfolded()
+                && cell.has_formatted_output()
             {
                 for (choice, label) in [(OutputMode::Raw, "[Raw]"), (OutputMode::Fmt, "[Fmt]")] {
                     title.push_span(" ");
@@ -1401,7 +1368,7 @@ impl FeedIndex {
             let row = titles.len().saturating_sub(1);
             let title = &mut titles[row].line;
             title.push_span(" ".repeat(column.saturating_sub(title.width())));
-            title.push_span(if thoughts.iter().any(|id| expanded.contains(id)) {
+            title.push_span(if self.thoughts.iter().any(|id| expanded.contains(id)) {
                 Span::styled("[cot]", crate::render::disclosure::tab_style())
             } else {
                 "[cot]".dim()
@@ -1409,7 +1376,7 @@ impl FeedIndex {
             controls.push(HeaderControl {
                 row,
                 columns: column as u16..(column + 5) as u16,
-                target: FoldTarget::Thought(thoughts),
+                target: FoldTarget::Thought(self.thoughts),
             });
         }
         for control in &mut controls {
@@ -1421,18 +1388,17 @@ impl FeedIndex {
             .next()
             .unwrap_or_else(|| HeaderRows::label(Line::default(), 0..0));
         let used = first.line.width();
-        let marker = matches!(item.kind, Kind::Entry { .. })
+        let marker = matches!(self.kind, Kind::Entry { .. })
             .then(|| {
-                header
-                    .scope
+                self.scope
                     .first()
-                    .and_then(|index| feed_entry(cells.get(*index)?.as_ref()))
+                    .and_then(|cell| feed_entry(cell.as_ref()))
                     .and_then(FeedEntry::feed_marker)
             })
             .flatten();
         let marker_width = marker.as_ref().map_or(0, Span::width);
         let mut spans = vec![
-            clock.map_or_else(
+            self.clock.map_or_else(
                 || " ".repeat(usize::from(CLOCK_COLUMNS)).into(),
                 HistoryTimestamp::span,
             ),
@@ -1444,7 +1410,7 @@ impl FeedIndex {
             source.prefix_bytes += spans.iter().map(|span| span.content.len()).sum::<usize>();
         }
         spans.extend(first.line.spans);
-        if let Some(figures) = self.figures(cells, header, bills, output_tokens) {
+        if let Some(figures) = self.figures {
             spans.push(" ".repeat(header_width - used.min(header_width) + 1).into());
             spans.push(total_span(figures.total));
             if reach >= Reach::Split
@@ -1470,43 +1436,17 @@ impl FeedIndex {
             title.line = Line::from(spans);
             title
         }));
-        let motion = header
-            .scope
-            .iter()
-            .filter_map(|index| cells.get(*index))
-            .filter(|cell| crate::history_cell::has_active_invocations(cell.as_ref()))
-            .map(|cell| {
-                crate::motion::MotionMode::from_animations_enabled(
-                    cell.transcript_animation_tick().is_some(),
-                )
-            })
-            .reduce(|left, right| {
-                if left == crate::motion::MotionMode::Animated {
-                    left
-                } else {
-                    right
-                }
-            });
         HeaderRows {
             lines,
-            fold: (header.disclosure != HeaderDisclosure::FixedOpen)
-                .then(|| (self.fold_target(header), header.disclosure.unfolded())),
+            fold: (self.disclosure != HeaderDisclosure::FixedOpen)
+                .then(|| (self.fold, self.disclosure.unfolded())),
             controls,
             bullet_site: None,
         }
         .with_gutter_bullet(motion)
     }
 
-    fn title(
-        &self,
-        cells: &[Arc<dyn HistoryCell>],
-        header: &Header,
-        expanded: &FoldState,
-        width: u16,
-        badge: Option<VariantBadge>,
-    ) -> Line<'static> {
-        let item = &self.items[header.item];
-        let cell = |index: usize| cells.get(index).map(AsRef::as_ref);
+    fn title(&self, expanded: &FoldState, width: u16, active: bool) -> Line<'static> {
         let response = || {
             (
                 Line::from("Response".bold()),
@@ -1514,44 +1454,41 @@ impl FeedIndex {
             )
         };
         // A heading that names its speaker wears the speaker's bracket.
-        let (title, speaker) = match (&item.kind, header.title) {
+        let (title, speaker) = match (&self.kind, &self.title) {
             (_, Title::Command) => (Line::from("Command".bold()), None),
             (Kind::User { .. }, _) => (
-                VariantBadge::user_heading(badge),
+                VariantBadge::user_heading(self.badge),
                 Some(crate::warpaint::Bracket::Prompt),
             ),
             (Kind::Entry { .. }, _) => (
-                header
-                    .scope
+                self.scope
                     .first()
-                    .and_then(|index| feed_entry(cell(*index)?))
+                    .and_then(|cell| feed_entry(cell.as_ref()))
                     .map_or_default(FeedEntry::feed_title),
                 None,
             ),
-            (Kind::Steps { .. } | Kind::CodeMode, Title::Owned(index) | Title::Borrowed(index)) => {
-                cell(index)
-                    .and_then(|cell| title_row(cell, expanded, width))
+            (Kind::Steps { .. } | Kind::CodeMode, Title::Owned(cell) | Title::Borrowed(cell)) => {
+                title_row(cell.as_ref(), expanded, width)
                     .map_or_else(response, |title| (title, None))
             }
             (Kind::Steps { .. } | Kind::CodeMode, Title::Response) | (Kind::Reply, _) => response(),
         };
-        let active = matches!(
-            item.kind,
-            Kind::Steps {
-                sealed_calls: true,
-                ..
-            } | Kind::CodeMode
-        ) && header
-            .scope
-            .iter()
-            .filter_map(|index| cell(*index))
-            .any(crate::history_cell::has_active_invocations);
+        let active = active
+            && matches!(
+                self.kind,
+                Kind::Steps {
+                    sealed_calls: true,
+                    ..
+                } | Kind::CodeMode
+            );
         match speaker {
             Some(speaker) => crate::render::header::paint_speaker(title, speaker, active),
             None => crate::render::header::paint_work(title, active),
         }
     }
+}
 
+impl FeedIndex {
     fn figures(
         &self,
         cells: &[Arc<dyn HistoryCell>],
@@ -1569,14 +1506,14 @@ impl FeedIndex {
                 let steps: Vec<&StepAdmissionItem> = header
                     .steps
                     .iter()
-                    .filter_map(|step| bills.step(&item.steps[*step]))
+                    .filter_map(|step| bills.step(&item.steps[*step].response))
                     .collect();
                 if steps.is_empty() {
                     return None;
                 }
                 steps_figures(&steps, &|response| {
                     self.placed_users.get(response).copied().unwrap_or(0)
-                })
+                })?
             }
             Kind::User { admitted } => {
                 let (step, ordinal) = admitted.as_ref()?;
@@ -1722,10 +1659,12 @@ fn steps_of<'b>(
     if calls.is_empty() {
         calls.extend(cell.outer_call_id());
     }
-    let mut steps: Vec<&str> = Vec::new();
+    let mut steps = Vec::new();
+    let mut seen = HashSet::new();
+    let multiple = calls.len() > 1;
     for call in calls {
         if let Some(step) = bills.step_of_call(call)
-            && !steps.contains(&step)
+            && (!multiple || seen.insert(step))
         {
             steps.push(step);
         }
@@ -2116,7 +2055,7 @@ impl TranscriptView {
         self.live_separated = None;
         let site = self
             .feed
-            .header_site(item, cells, index, &self.disclosure.expanded, &|index| {
+            .header_site(item, index, &self.disclosure.expanded, &|index| {
                 self.elides_cell(cells, index)
             })
             .unwrap_or(index);

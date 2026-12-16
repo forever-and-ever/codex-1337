@@ -152,6 +152,47 @@ fn step(
 }
 
 #[test]
+fn a_wait_with_unsplit_usage_does_not_erase_its_execs_reasoning() {
+    let mut view = TranscriptView::default();
+    let cells = vec![
+        script_block("start", None, Some("working")),
+        Arc::new(CodeModeFactCell(
+            CodeModeItem {
+                id: "waited".into(),
+                cell_id: None,
+                exec_call_id: "start".into(),
+                created_at: CLOCK_MS / 1_000,
+                event: CodeModeEvent::WaitCompleted {
+                    call_id: "wait".into(),
+                    target: None,
+                },
+            },
+            false,
+        )),
+    ];
+    view.record_step_admission(step("exec-step", &["start"], &[], Admission::Severed));
+    let mut wait = step("wait-step", &["wait"], &[], Admission::Pending);
+    let ThreadItemPayload::StepAdmission(bill) = &mut wait.payload else {
+        unreachable!()
+    };
+    bill.thinking_tokens = None;
+    view.record_step_admission(wait);
+    let paint = |view: &mut TranscriptView| {
+        crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+            view, &cells, 190, 16,
+        ))
+    };
+    let separate = paint(&mut view);
+    assert!(
+        separate.contains("154") && separate.contains("34"),
+        "{separate}"
+    );
+    assert!(view.toggle_feed(&cells, 0, "feed:exec-step"));
+    let folded = paint(&mut view);
+    assert!(folded.contains("188") && folded.contains("×2"), "{folded}");
+}
+
+#[test]
 fn steps_fold_under_one_header_with_their_figures() {
     let mut exec = new_active_exec_command(
         "call-1".into(),

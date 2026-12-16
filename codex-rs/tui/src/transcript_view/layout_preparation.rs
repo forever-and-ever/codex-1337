@@ -436,7 +436,7 @@ impl TranscriptView {
         let bills = &self.step_bills;
         let invocations = &self.invocations;
         let output_tokens = &self.tool_output_tokens;
-        let input_open = self.feed.input_open(cells, index);
+        let input_open = self.feed.input_open(index);
         let background = self.cache.frames.is_some();
         self.cache.get(cell, width, presentation, || {
             let terminal_layout = move |lines, width| {
@@ -448,7 +448,7 @@ impl TranscriptView {
             let header = seat
                 .header
                 .as_ref()
-                .map(|header| feed.prepare_header(cells, header, bills, variants));
+                .map(|header| feed.prepare_header(cells, header, bills, variants, output_tokens));
             let snapshot = background.then(|| {
                 invocations.snapshot(
                     std::iter::once(cell.as_ref())
@@ -725,7 +725,6 @@ impl TranscriptView {
 
                 if let Some(header) = header {
                     layout = layout.with_fold_header(header.render(
-                        &output_tokens,
                         &expanded_parts,
                         output_mode,
                         plan_view,

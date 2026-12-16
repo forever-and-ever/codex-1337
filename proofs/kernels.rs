@@ -105,5 +105,8 @@ mod audience;
 #[path = "../codex-rs/tui/src/bottom_pane/async_questions/cohort.rs"]
 mod cohort;
 
+#[path = "../codex-rs/tui/src/transcript_view/feed/calls.rs"]
+mod calls;
+
 #[path = "../codex-rs/tui/src/app/reply_book.rs"]
 mod reply_book;

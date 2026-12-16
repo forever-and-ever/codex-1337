@@ -55,6 +55,7 @@ REQUIRED = {
         "barrier::Work::apply",
         "barrier::Work::finish",
         "barrier::empty",
+        "calls::Calls::merge",
         "cohort::Member::next",
         "cohort::Member::step",
         "consent::route",

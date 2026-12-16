@@ -123,6 +123,24 @@ requires the active recipient capability.
 
 ### Dialogue and work
 
+Within one feed index, classify a scope by its distinct invocation IDs:
+none, one (remember whether any occurrence is Code Mode), or several.
+Only a shared ID makes a source and a result one call. Regrouping,
+reordering or repeating evidence cannot affect this classification.
+A member's input defaults open iff the union over its own steps contains
+at most one ID. Linking two steps into one item does not by itself give
+them each other's inputs.
+
+A bill names one response. The first pending bill stands until a seal
+or severance replaces it. A pending replay never reopens the bill. A
+replacement withdraws obsolete call and message claims only if they
+still point to that response.
+
+Folding preserves the sum of the component bills. Output is already net
+of separately reported reasoning. A step without that breakdown adds its
+full output and zero separate reasoning; it cannot erase reasoning another
+step reported. A sum outside the display counter's range is not a bill.
+
 Fix the attachment, branch and history boundary. An occurrence has a
 position, not just text. In chronological order, classify the ordinary
 transcript after review suppression and question pairing:

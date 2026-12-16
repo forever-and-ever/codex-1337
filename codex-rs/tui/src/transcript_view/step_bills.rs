@@ -17,9 +17,15 @@ use codex_protocol::step_admission::AdmissionPrecision;
 use codex_protocol::step_admission::ArrivalKind;
 use std::collections::HashMap;
 
+#[derive(Clone, PartialEq)]
+struct Bill {
+    item: StepAdmissionItem,
+    completed_at_ms: Option<i64>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct StepBills {
-    by_response: HashMap<String, ThreadItem>,
+    by_response: HashMap<String, Bill>,
     response_by_call: HashMap<String, String>,
     response_by_message: HashMap<String, String>,
     revision: u64,
@@ -70,26 +76,13 @@ pub(super) enum Total {
 }
 
 impl StepBills {
-    pub(super) fn subset(&self, ids: &[String]) -> Self {
-        let mut subset = Self::default();
-        for id in ids {
-            if let Some(step) = self.by_response.get(id) {
-                subset.record(step.clone());
-            }
-        }
-        subset
-    }
-
     /// Advances whenever a record changes, so derived presentation can tell it is stale.
     pub(super) fn revision(&self) -> u64 {
         self.revision
     }
 
     pub(super) fn step(&self, response_id: &str) -> Option<&StepAdmissionItem> {
-        match self.by_response.get(response_id)?.payload.native_item() {
-            ThreadItemPayload::StepAdmission(item) => Some(item),
-            _ => None,
-        }
+        Some(&self.by_response.get(response_id)?.item)
     }
 
     pub(super) fn completed_at_ms(&self, response_id: &str) -> Option<i64> {
@@ -105,26 +98,47 @@ impl StepBills {
     }
 
     pub(super) fn record(&mut self, timed: ThreadItem) -> bool {
-        let ThreadItemPayload::StepAdmission(item) = timed.payload.native_item() else {
+        let ThreadItemPayload::StepAdmission(item) = timed.payload.into_native_item() else {
             return false;
         };
-        // A live pending record must not overwrite the record that sealed it.
-        if item.admission == Admission::Pending && self.by_response.contains_key(&item.response_id)
+        let bill = Bill {
+            item,
+            completed_at_ms: timed.completed_at_ms,
+        };
+        let item = &bill.item;
+        let prior = self.by_response.get(&item.response_id);
+        if let Some(old) = prior
+            && (item.admission == Admission::Pending || old == &bill)
         {
             return false;
         }
-        if self.by_response.get(&item.response_id) == Some(&timed) {
-            return false;
-        }
-        for call_id in &item.call_ids {
-            self.response_by_call
-                .insert(call_id.clone(), item.response_id.clone());
-        }
-        for message_id in &item.message_ids {
-            self.response_by_message
-                .insert(message_id.clone(), item.response_id.clone());
-        }
-        self.by_response.insert(item.response_id.clone(), timed);
+
+        // Sealing normally changes only the counts, not the membership.
+        // A correction can withdraw a claim, but not another step's claim.
+        let replace = |index: &mut HashMap<String, String>, old: &[String], ids: &[String]| {
+            if old == ids {
+                return;
+            }
+            for id in old {
+                if index.get(id) == Some(&item.response_id) {
+                    index.remove(id);
+                }
+            }
+            for id in ids {
+                index.insert(id.clone(), item.response_id.clone());
+            }
+        };
+        replace(
+            &mut self.response_by_call,
+            prior.map_or(&[], |b| &b.item.call_ids),
+            &item.call_ids,
+        );
+        replace(
+            &mut self.response_by_message,
+            prior.map_or(&[], |b| &b.item.message_ids),
+            &item.message_ids,
+        );
+        self.by_response.insert(item.response_id.clone(), bill);
         self.revision += 1;
         true
     }
@@ -134,32 +148,31 @@ impl StepBills {
 pub(super) fn steps_figures(
     steps: &[&StepAdmissionItem],
     placed_users: &dyn Fn(&str) -> usize,
-) -> Figures {
-    let thinking = steps
-        .iter()
-        .map(|step| step.thinking_tokens)
-        .sum::<Option<u64>>();
-    let output = steps.iter().map(|step| step.output_tokens).sum::<u64>();
-    let mut own = 0;
-    let mut user = 0;
-    let mut released = 0;
+) -> Option<Figures> {
+    let mut thinking = 0u64;
+    let mut output = 0u64;
+    let mut own = 0u64;
+    let mut user = 0u64;
+    let mut released = 0u64;
     let mut approximate = false;
     let mut unsealed = 0;
     let mut severed = 0;
     for step in steps {
+        // The server subtracts only separately reported thinking from output.
+        thinking = thinking.checked_add(step.thinking_tokens.unwrap_or(0))?;
+        output = output.checked_add(step.output_tokens)?;
         match &step.admission {
             Admission::Pending => unsealed += 1,
             Admission::Severed => severed += 1,
             Admission::Sealed(sealed) => {
-                own += sealed.self_tokens;
-                user += sealed
+                own = own.checked_add(sealed.self_tokens)?;
+                user = sealed
                     .arrivals
                     .iter()
                     .filter(|arrival| arrival.kind == ArrivalKind::User)
                     .skip(placed_users(&step.response_id))
-                    .map(|arrival| arrival.tokens)
-                    .sum::<u64>();
-                released += sealed.released_tokens;
+                    .try_fold(user, |total, arrival| total.checked_add(arrival.tokens))?;
+                released = released.checked_add(sealed.released_tokens)?;
                 approximate |= sealed.precision != AdmissionPrecision::Exact;
             }
         }
@@ -193,15 +206,15 @@ pub(super) fn steps_figures(
     if severed > 0 {
         notes.push("severed".to_string());
     }
-    Figures {
-        total: Total::Exact(thinking.unwrap_or(0) + output + own),
+    Some(Figures {
+        total: Total::Exact(thinking.checked_add(output)?.checked_add(own)?),
         split: Some(Split {
-            thought: thinking.unwrap_or(0),
+            thought: thinking,
             output,
             own: own_figure,
         }),
         notes,
-    }
+    })
 }
 
 /// Prefer a sealed provider share, otherwise use the estimate prepared with the cell.
