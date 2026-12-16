@@ -74,12 +74,20 @@ async fn headless_message_steers_stale_active_destination_with_authentic_provena
         destination_view.thread.status,
         codex_app_server_protocol::ThreadStatus::Active { .. }
     ));
-    *gate.tools.lock().await = vec![responses::ev_function_call_with_namespace(
-        "steer-message",
-        "mcp__codex_tui",
-        "send_message_to_thread",
-        &json!({"threadId": destination, "prompt": "Steer this"}).to_string(),
-    )];
+    *gate.tools.lock().await = vec![
+        responses::ev_function_call_with_namespace(
+            "poll",
+            "mcp__codex_tui",
+            "wait_threads",
+            &json!({"targets":[{"threadId":destination}],"timeoutMs":0}).to_string(),
+        ),
+        responses::ev_function_call_with_namespace(
+            "steer-message",
+            "mcp__codex_tui",
+            "send_message_to_thread",
+            &json!({"threadId": destination, "prompt": "Steer this"}).to_string(),
+        ),
+    ];
     send_request(
         &mut frontend,
         "turn/start",
@@ -107,6 +115,15 @@ async fn headless_message_steers_stale_active_destination_with_authentic_provena
     gate.blocked_release.notify_one();
     timeout(TIMEOUT, gate.blocked_entered.notified()).await?;
     let calls = gate.calls.lock().await.clone();
+    let snapshot = calls
+        .iter()
+        .flat_map(|call| call["input"].as_array().into_iter().flatten())
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == "poll")
+        .and_then(|item| item["output"].as_str())
+        .context("headless poll")?;
+    let snapshot: Value = serde_json::from_str(snapshot)?;
+    assert_eq!(snapshot["polls"][0]["thread"]["id"], destination);
+    assert_eq!(snapshot["wake"], Value::Null);
     let delivery = calls.last().context("steered destination request")?;
     assert_eq!(delivery["model"], "busy-destination");
     let messages = delivery["input"]

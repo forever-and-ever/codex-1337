@@ -49,6 +49,7 @@ mod queries;
 mod render;
 mod response;
 mod spec;
+mod wait;
 
 // Preserve historical callable names for cached model/Code Mode contexts.
 const NAMESPACE: &str = "mcp__codex_tui";
@@ -190,7 +191,7 @@ impl CoordinationTool {
                 Ok(queries::list(service, &self.function.name, arguments).await?)
             }
             "read_thread" => Ok(queries::read(service, arguments).await?),
-            "wait_threads" => Ok(Box::pin(queries::wait(service, &caller, arguments)).await?),
+            "wait_threads" => Ok(Box::pin(wait::run(service, &caller, arguments)).await?),
             "send_message_to_thread" => {
                 let args: SendArguments = parse(arguments)?;
                 if args.model.as_deref().is_some_and(str::is_empty) {

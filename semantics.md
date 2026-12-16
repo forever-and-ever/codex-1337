@@ -77,6 +77,11 @@ requires the active recipient capability.
   origin, digest and any retained bytes. Recover only unowned rows before
   the first unfinished projection. Acknowledge the exact row generation
   only against a matching retained item or successful append.
+- Waiting observes other tasks in request order up to the first wake.
+  For each target the latest completed observation wins, including a
+  reported read error. Expiry is not an observation: it cannot erase one
+  or imply a task has stopped. Share one deadline across targets and
+  rounds. A zero wait requests one bounded snapshot, not an expired read.
 - An automatic reset of a named expiring credit is possible exactly before
   expiry and before its first claim on that account. Refusal changes
   nothing. Claim records it and preserves an arm for a different credit;
