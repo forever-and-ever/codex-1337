@@ -67,7 +67,14 @@ async fn compaction_status_survives_follow_up_and_preserves_turn_time() {
         /*had_modal_or_popup*/ false,
     );
     assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { .. });
+    // Enter already sent the steer. A hard interrupt here would cancel compaction.
+    let expedite = KeyEvent::new(KeyCode::Char('i'), KeyModifiers::ALT);
+    chat.handle_key_event(expedite);
+    assert!(op_rx.try_recv().is_err());
     assert!(chat.input_queue.pending_steer.is_some());
+    let preview = render_bottom_popup(&chat, /*width*/ 120);
+    assert!(preview.contains("keep going"));
+    assert!(!preview.contains("interrupt and send"));
     chat.on_work_status_updated(codex_protocol::protocol::WorkStatus {
         turn_id: "turn-1".into(),
         activity: "Resume the layout review".into(),
@@ -96,6 +103,10 @@ async fn compaction_status_survives_follow_up_and_preserves_turn_time() {
         "Resume the layout review"
     );
     assert!(chat.bottom_pane.status_elapsed().unwrap() >= Duration::from_secs(/*secs*/ 600));
+    assert!(op_rx.try_recv().is_err());
+    assert!(render_bottom_popup(&chat, /*width*/ 120).contains("interrupt and send"));
+    chat.handle_key_event(expedite);
+    next_interrupt_op(&mut op_rx);
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+use super::SteerPreview;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::HyperlinkRows;
 use crossterm::event::KeyCode;
@@ -21,7 +22,7 @@ use crate::wrapping::adaptive_wrap_lines;
 /// is configurable via [`set_edit_binding`](Self::set_edit_binding) for terminals
 /// that intercept modifier-key combinations.
 pub(crate) struct PendingInputPreview {
-    pub pending_steer: Option<String>,
+    pub pending_steer: Option<SteerPreview>,
     pub rejected_steers: Vec<String>,
     pub queued_messages: Vec<String>,
     /// Key combination rendered in the hint line. Defaults to Shift+Left.
@@ -112,13 +113,8 @@ impl PendingInputPreview {
         let mut lines = vec![];
 
         if let Some(steer) = &self.pending_steer {
-            let mut header = vec!["Message to be submitted after next tool call".into()];
-            if let Some(send_pending_steer_binding) = self.send_pending_steer_binding {
-                header.push(" (press ".dim());
-                header.extend(send_pending_steer_binding.spans());
-                header.push(" to interrupt and send immediately)".dim());
-            }
-            Self::push_section_header(&mut lines, width, Line::from(header));
+            let (header, steer) = steer.row(self.send_pending_steer_binding);
+            Self::push_section_header(&mut lines, width, header);
 
             let wrapped = wrap_preview_lines(
                 steer
@@ -301,7 +297,7 @@ mod tests {
             let mut queue = PendingInputPreview::new();
             let message = format!("Review {url}");
             match section {
-                0 => queue.pending_steer = Some(message),
+                0 => queue.pending_steer = Some(SteerPreview::Interruptible(message)),
                 1 => queue.rejected_steers.push(message),
                 2 => queue.queued_messages.push(message),
                 _ => unreachable!(),
@@ -457,7 +453,7 @@ mod tests {
     #[test]
     fn render_one_pending_steer() {
         let mut queue = PendingInputPreview::new();
-        queue.pending_steer = Some("Please continue.".to_string());
+        queue.pending_steer = Some(SteerPreview::Interruptible("Please continue.".to_string()));
         let width = 48;
         let height = queue.desired_height(width);
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
@@ -468,8 +464,9 @@ mod tests {
     #[test]
     fn render_multiline_pending_steer_uses_single_prefix_and_truncates() {
         let mut queue = PendingInputPreview::new();
-        queue.pending_steer =
-            Some("First line\nSecond line\nThird line\n\nFourth line".to_string());
+        queue.pending_steer = Some(SteerPreview::Interruptible(
+            "First line\nSecond line\nThird line\n\nFourth line".to_string(),
+        ));
         let width = 48;
         let height = queue.desired_height(width);
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));

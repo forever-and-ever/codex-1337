@@ -26,6 +26,7 @@ impl ChatWidget {
         let now = Instant::now();
         let started_at = now.checked_sub(elapsed).unwrap_or(now);
         self.status_state.compaction = Some(ActiveCompaction { id, started_at });
+        self.refresh_pending_input_preview();
         self.bottom_pane.set_status_timer_origin(Some(started_at));
         self.bottom_pane.ensure_status_indicator();
         self.set_status_header(COMPACTION_HEADER.to_string());
@@ -33,6 +34,7 @@ impl ChatWidget {
 
     pub(super) fn clear_context_compaction(&mut self) {
         if self.status_state.compaction.take().is_some() {
+            self.refresh_pending_input_preview();
             self.bottom_pane
                 .set_status_timer_origin(/*started_at*/ None);
             self.set_status_header("Working".to_string());

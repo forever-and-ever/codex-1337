@@ -9,6 +9,7 @@ use super::UserInput;
 use super::history_cell;
 use crate::app::QueueEvent;
 use crate::app_command::PendingSteerCancelAction;
+use crate::bottom_pane::SteerPreview;
 use codex_app_server_protocol::QueuedSubmission;
 use codex_protocol::models::FunctionCallOutputBody;
 
@@ -66,6 +67,18 @@ impl ChatWidget {
 
     pub(super) fn server_queue_previews(&self) -> impl Iterator<Item = String> + '_ {
         self.input_queue_frontend.server_previews.iter().cloned()
+    }
+
+    pub(super) fn can_interrupt_for_steer(&self) -> bool {
+        self.status_state.compaction.is_none()
+    }
+
+    pub(super) fn steer_preview(&self, text: String) -> SteerPreview {
+        if self.can_interrupt_for_steer() {
+            SteerPreview::Interruptible(text)
+        } else {
+            SteerPreview::Compacting(text)
+        }
     }
 
     pub(super) fn handle_queued_message_key(&mut self, key: KeyEvent) -> bool {
