@@ -42,6 +42,7 @@ use crate::chatwidget::ThreadInputState;
 use crate::chatwidget::ThreadInputStateRestoreMode;
 use crate::chatwidget::recalled_mentions;
 use crate::history_cell::ImagePathOrigin;
+use crate::pager_overlay::TranscriptHistoryState;
 
 pub(super) struct Checkout {
     id: Uuid,
@@ -525,6 +526,11 @@ impl App {
         self.transcript_view.cancel_search();
         self.deferred_history_lines.clear();
         self.scrollback_has_older_history = server.has_older_history(thread_id);
+        self.transcript_view.history = if self.scrollback_has_older_history {
+            TranscriptHistoryState::Partial
+        } else {
+            TranscriptHistoryState::Complete
+        };
         self.recap.reset_for_new_thread(std::time::Instant::now());
         self.recap
             .seed_from_turns(&turns, std::time::Instant::now());

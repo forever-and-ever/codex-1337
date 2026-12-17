@@ -584,8 +584,9 @@ pub(in crate::app_server_session) async fn prepare_history_with_progress(
         Ok(())
     }
     .await;
-    // Attachment and later paging retain every successful page, even if the next one fails.
-    let update = if config.is_some() {
+    // A checkout installs a subscribed snapshot without a render budget. Its
+    // continuation replaces the previous branch's even when the new tail is empty.
+    let update = if anchored || config.is_some() {
         HistoryPaginationUpdate::Paginated { thread_id, state }
     } else {
         HistoryPaginationUpdate::Untracked

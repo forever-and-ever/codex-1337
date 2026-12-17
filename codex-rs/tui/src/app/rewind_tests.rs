@@ -16,7 +16,9 @@ use crate::app::owned_transcript::tests::buffer_text;
 use crate::app::tests::make_test_app_with_channels;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
+use crate::app_server_session::HistoryCursor;
 use crate::custom_terminal::test_support::last_rendered_buffer;
+use crate::pager_overlay::TranscriptHistoryState;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 
@@ -314,7 +316,35 @@ async fn rewind_branch_scenario() -> Result<()> {
                             edited = true;
                         }
                     }
-                    ack.clone()
+                    if edited {
+                        serde_json::json!({
+                            "thread": thread_json,
+                            "turnsBackwardsCursor": "retained-turn",
+                            "itemsBackwardsCursor": "retained-item"
+                        })
+                    } else {
+                        ack.clone()
+                    }
+                }
+                ClientRequest::ThreadTurnsList { params, .. } => {
+                    assert_eq!(params.cursor.as_deref(), Some("retained-turn"));
+                    let mut turn = prompt_turn("ancestor", "Inherited");
+                    turn.items.clear();
+                    turn.items_view = codex_app_server_protocol::TurnItemsView::NotLoaded;
+                    serde_json::to_value(page(vec![turn], Some("older-turns")).page)?
+                }
+                ClientRequest::ThreadItemsList { params, .. } => {
+                    assert_eq!(serde_json::to_value(params.cursor)?, "retained-item");
+                    let limit = params
+                        .limit
+                        .ok_or_else(|| color_eyre::eyre::eyre!("unbounded history read"))?;
+                    let data = (0..limit)
+                        .map(|i| serde_json::json!({
+                            "turnId": "ancestor",
+                            "item": answered_turn(&i.to_string(), "", "Retained answer").items[1]
+                        }))
+                        .collect::<Vec<_>>();
+                    serde_json::json!({"data": data, "nextCursor": "older-items"})
                 }
                 request => {
                     color_eyre::eyre::bail!(
@@ -458,6 +488,15 @@ async fn rewind_branch_scenario() -> Result<()> {
             "{draft}"
         );
         assert!(!app.transcript_cells.iter().any(super::is_prompt));
+        // The replacement tail has a continuation even though its predecessor was exhausted.
+        assert!(app.scrollback_has_older_history);
+        assert_eq!(app.transcript_view.history, TranscriptHistoryState::Partial);
+        let cursor = HistoryCursor::Items("older-items".into());
+        assert_eq!(
+            server.begin_older_history_page(thread_id),
+            Some(cursor.clone())
+        );
+        server.cancel_older_history_page(thread_id, &cursor);
         // An unsubmitted replacement has no prompt of its own and is not the last actual chat.
         press(&mut app, &mut tui, &mut server, &mut events, REWIND).await?;
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
