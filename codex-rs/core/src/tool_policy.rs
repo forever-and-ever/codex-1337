@@ -36,6 +36,9 @@ impl CodexThread {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod workspace;
+
 // Embedded text can contain valid skill names. It never requests a local capability.
 pub(crate) fn untrusted_input(source: &SessionSource, ceiling: Option<ToolPolicyCeiling>) -> bool {
     crate::guardian::is_basic_session_source(source)
@@ -58,6 +61,10 @@ pub(crate) fn capture(
         }
     });
     let ceiling = init.get::<ToolPolicyCeiling>().as_deref().copied();
+    #[cfg(target_os = "linux")]
+    if *workspace::ENABLED {
+        policy = Arc::new(workspace::restrict(&policy));
+    }
     // A host can close the whole process to tools, including resumed threads.
     // Intersect first: an explicit web-only request must then fail, not downgrade.
     let process = std::env::var_os("CODEX_DISABLE_TOOLS").map(|_| ToolPolicyCeiling::NoTools);
@@ -98,6 +105,10 @@ pub(crate) fn hosted_router(
     live: impl FnOnce() -> bool,
     executors: impl Iterator<Item = Arc<dyn ToolExecutor>>,
 ) -> Result<Option<ToolRouter>, CodexErr> {
+    #[cfg(target_os = "linux")]
+    if *workspace::ENABLED && ceiling.is_none() {
+        return Ok(Some(workspace::router(policy)));
+    }
     if ceiling != Some(ToolPolicyCeiling::WebSearchOnly) {
         return Ok(None);
     }
@@ -196,7 +207,11 @@ pub(crate) fn empty_mcp_projection(
     init: &ExtensionDataInit,
 ) -> Option<McpRuntimeProjection> {
     let policy = init.get::<ToolPolicy>()?;
-    if !policy.excludes_all() && init.get::<ToolPolicyCeiling>().is_none() {
+    #[cfg(target_os = "linux")]
+    let offline = *workspace::ENABLED;
+    #[cfg(not(target_os = "linux"))]
+    let offline = false;
+    if !offline && !policy.excludes_all() && init.get::<ToolPolicyCeiling>().is_none() {
         return None;
     }
     // No capability can use MCP: do not start even required servers or contributors.

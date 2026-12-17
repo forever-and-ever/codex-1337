@@ -1,78 +1,87 @@
-# Disposable offline chat
+# Offline workspace
 
-On a provisioned X11 desktop, run `codex --enclave` with no other arguments.
-Sign in with the account named in the new Alacritty window. Type the prompt
-there. The regular Codex client, daemon and accounts stay out of the session.
+Run `codex --enclave` on a provisioned X11 desktop. Sign in with the
+offline account, then unlock the vault with its own passphrase. The normal
+Codex daemon, account and home stay outside. Use Ctrl+C to interrupt a
+reply and `/compact` to summarize with the same local model.
 
-The fullscreen TUI talks to one local text model. No tools, web, images or
-host files. Use Ctrl+C to interrupt a reply and `/compact` to summarize
-with the same model. The ordinary menus are present; actions requiring
-another provider, a shell or the desktop cannot work here.
+The model can read, change and delete anything in `/work` without further
+approval. Its `workspace` tool starts a fresh Bash process there with
+Python 3, ripgrep and core utilities. Each command gets 60 seconds and
+32 KiB of output. Cancellation stops execution; it doesn't undo writes.
+There's no web access, MCP or mounted desktop folder.
 
-**Closing the window, quitting or reaching the keyboard idle limit discards
-the entire session**, including drafts. The timeout runs during inference.
-The status line says `offline-disposable`. Each launch needs a fresh login.
-A second session cannot share the worker.
+Quit, close the window or let the keyboard idle timer expire to lock
+the vault. The timer runs even during inference. The work files, private
+prompt, client settings and chat history survive. Only one login or
+external mount can use the vault at a time.
 
-## System prompt
+## Working outside Codex
 
-Edit `/var/lib/codex-enclave/prompt.md` as the offline account. For example,
-with the login below, run this from a trusted terminal:
+Close the enclave window. From an ordinary local terminal:
 
 ```sh
-sudo -k -H -u offline-chat -- vim -Nu NONE -n -i NONE -Z -X -- /var/lib/codex-enclave/prompt.md
+sudo cryptsetup open /var/lib/codex-vault/volume.luks codex-vault
+sudo mount -t ext4 -o nodev,nosuid,noexec /dev/mapper/codex-vault /var/lib/codex-vault/mnt
 ```
 
-Use your own administrator authorization to run the editor, not the chat
-password. Avoid `sudoedit`: it copies the file to your ordinary account.
-Keep the directory mode 0700 and the file mode 0600, both owned by the
-offline account. Use a regular file with nonempty UTF-8 text, no NUL bytes,
-at most 64 KiB. The prompt counts toward the model's context limit.
+Under `/var/lib/codex-vault/mnt`:
 
-The file supplies the entire system prompt at the next login. It survives
-logout. Editing it cannot change a running chat. The model has no access
-to the directory, but it receives the text and can repeat it.
+- `work/` contains the model's files. Treat them as untrusted.
+- `home/.codex/` contains your settings and history.
+- `prompt/prompt.md` supplies the system prompt at login. Use nonempty
+  UTF-8 text without NULs, up to 64 KiB. Keep mode 0600.
+
+Edit as the desktop user who created the vault. Keep all three directories
+private (0700). Don't link files between them. **While mounted externally,
+ordinary desktop programs can access these files.** Copies, editor backups
+and index entries outside the mount aren't protected by the vault.
+
+Close files and leave the mount before locking it:
+
+```sh
+sudo umount /var/lib/codex-vault/mnt && sudo cryptsetup close codex-vault
+```
 
 ## Boundary
 
-Linux `su` handles the password. The account's login program takes no command.
-It runs Bubblewrap inside a user namespace with subordinate IDs. The login
-mounts the checked prompt file read-only outside both the UI and worker
-roots. The UI and worker have distinct IDs, roots and temporary filesystems.
-Neither receives a host home, procfs, shell, display socket or a route off
-the machine.
-The inner Codex may warn that it cannot find Bubblewrap on PATH: the outer
-login used it to build the enclosure, not as an in-chat tool.
+Linux `su` handles account authentication. The restricted login can run
+one administrator program with no arguments. It uses cryptsetup on a
+fixed root-owned LUKS2 image, mounts privately, schedules removal on last
+close and drops privileges before starting Bubblewrap. The kernel maps the
+owner to different IDs for the prompt reader, client and command runner.
+The worker sees only its own root, weights and inference socket. Only
+the read-only login snapshot supplies the system prompt.
 
-The embedded server starts with `CODEX_DISABLE_TOOLS` set. This narrows the
-tool policy on every thread. It is not a sandbox flag and setting it on an
-ordinary frontend cannot change the daemon. A separate loopback adapter
-rejects advertised tools, accepts only text turns and reconstructs assistant
-text events. It measures the same request it sends to the local inference
-socket. A partial stream is not a completed answer.
+The embedded server starts with `CODEX_OFFLINE_WORKSPACE`. Its tool policy
+admits only the private command socket. The local Responses adapter checks
+the complete stream before forwarding a call. The command runs under a
+separate user, filesystem root, network and PID namespace. The client has
+no shell; its ordinary file picker doesn't browse the runner's files.
 
-The terminal relay passes display formatting, not arbitrary string commands
-such as titles, hyperlinks or clipboard writes. **Trust the desktop.** X11
-clients can observe input and pixels. Mouse selection can publish text to
-X11 PRIMARY. This is not a secure display or a guarantee of physical erasure.
-See the [session contract](../semantics.md#disposable-offline-chat).
+**Trust the desktop.** The terminal relay filters title and clipboard
+commands, but X11 clients can observe input and pixels. Mouse selection
+can publish text to X11 PRIMARY. See the
+[session contract](../semantics.md#offline-workspace).
 
-## First installation
+## Installation
 
 The ordinary `scripts/install-local` installs the launcher switch, not an
 account, model or service. The distribution binary alone does not implement
 the switch. Provision separately on a trusted host. The reference package
 targets x86-64 Linux, Python 3.14, util-linux with `su --pty` and subordinate
-ID mapping, Bubblewrap with descriptor binds, libseccomp and Alacritty.
+ID mapping, Bubblewrap with descriptor binds, libseccomp, Alacritty, sudo,
+cryptsetup, ext4 and util-linux mount with ID mappings.
 Check the shared library lists in [login.py](../scripts/enclave/login.py)
-against the host. The worker must support the pinned text Responses dialect,
-including `/health`, `/v1/responses/input_tokens` and streaming over a Unix socket.
+against the host. The worker must support the pinned Responses dialect,
+including `/health`, `/v1/responses/input_tokens` and streamed function calls.
 
 Choose an unused account name. Confirm that the local PAM policy requires
 its own password for every ordinary `su --login`, that restricted shells
 cannot be overridden and that remote login to this account is denied.
 Do not add the login program to `/etc/shells`. Provisioning does not change
-PAM, SSH, sudo or the shell list.
+PAM, SSH or the shell list. Activation adds a single sudoers entry for the
+fixed unlock helper.
 
 Outside the checkout, create a private TOML file. Supply the reviewed paths
 and SHA-256 digests. List every weight shard in order, starting with the
@@ -110,17 +119,19 @@ before administrator installation.
 ```sh
 python3 scripts/enclave/prepare.py /path/to/host.toml /path/to/bin/codex /path/to/bundle
 sudo /usr/bin/python3 -ISB scripts/enclave/provision.py /path/to/bundle MANIFEST_SHA256
+sudo /usr/local/libexec/codex-enclave.pending/activate.py
 ```
 
-Provisioning refuses an existing login or installation. It verifies the
-copies in administrator custody, creates a locked system account with
-subordinate IDs, initializes its private prompt file and checks a blank
-login on a disposable PTY. It does not test a password or send a prompt.
-If it fails, leave the account locked.
-Only after success, set the password yourself with `sudo passwd offline-chat`
-(substitute the chosen login). Remove the staging copy when finished.
+For a migration from disposable chat, append the previous installed
+manifest's reviewed SHA-256 to the provisioning command. Provisioning
+stages the package without changing the existing login. Close the old
+chat before activation. The activator creates a fresh 16 GiB vault. It
+asks for the new passphrase and then asks you to unlock the image. **Keep
+the passphrase safe. There is no recovery key.** The existing prompt moves
+after copy verification. This does not erase older snapshots. Check the
+prompt if it describes the old tool restrictions.
 
-The administrator-owned installation under `/usr/local/libexec/codex-enclave`
-is independent of ordinary Codex upgrades. A changed binary, model or runtime
-requires separate review. Lock the account to prevent new logins; closing
-the active window is a separate action.
+On a first install, set the account password with `sudo passwd offline-chat`
+after activation. Substitute the configured account name. The installation
+is independent of ordinary Codex upgrades. Lock the account to prevent new
+logins; closing the active window is a separate action.

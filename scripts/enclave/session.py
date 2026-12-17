@@ -1,4 +1,4 @@
-"""PID 1 inside the disposable enclosure. Its exit destroys the process tree."""
+"""PID 1 inside the offline enclosure. Its exit destroys the process tree."""
 
 import contextlib
 import ctypes as c
@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, "/")
 import inference
 import screen
+import workspace
 from settings import Settings
 
 UI, MODEL, RELAY, SCREEN = 1000, 1001, 1002, 1003
@@ -51,6 +52,11 @@ def limit_sockets(highest: socket.AddressFamily) -> None:
             (b"socket", highest),
             (b"socketpair", socket.AF_UNIX),
             (b"io_uring_setup", None),
+            (b"keyctl", None),
+            (b"add_key", None),
+            (b"request_key", None),
+            (b"unshare", None),
+            (b"setns", None),
         ):
             nr = SECCOMP.seccomp_syscall_resolve_name(name)
             # SCMP_CMP_GT on argument zero, or unconditionally for io_uring.
@@ -90,20 +96,29 @@ def prepare(chat: inference.Chat) -> None:
         except OSError as error:
             if error.errno != errno.EAFNOSUPPORT:
                 raise
-    for path in (HOME, Path("/box/work"), Path("/box/tmp"), Path("/box/run/user/1000")):
+    for path, uid in ((HOME, UI), (Path("/lab/work"), workspace.UID)):
+        info = path.lstat()
+        if info.st_uid != uid or info.st_gid != uid or info.st_mode != 0o40700:
+            raise RuntimeError("Missing private vault directory")
+    for path in (Path("/box/work"), Path("/box/tmp")):
         private(path, UI)
+    private(Path("/lab/tmp"), workspace.UID)
+    private(Path("/box/run"), 0)
+    os.chmod("/box/run", 0o755)
+    os.mkdir("/box/run/user", 0o755)
+    os.chmod("/box/run/user", 0o755)
+    os.mkdir("/box/run/user/1000", 0o700)
+    os.chown("/box/run/user/1000", UI, UI)
     for path in (Path("/engine/tmp"), Path("/engine/ipc")):
         private(path, MODEL)
     # Only the engine and adapter share the inference socket.
     os.chown("/engine/ipc", MODEL, RELAY)
     os.chmod("/engine/ipc", 0o710)
-    folder = HOME / ".codex"
-    folder.mkdir()
     catalog = {
         "slug": settings.model,
         "base_instructions": chat.instructions,
         "display_name": settings.model,
-        "description": "Offline text chat. No tools or network.",
+        "description": "Offline workspace",
         "context_window": settings.context,
         "supported_reasoning_levels": [],
         "supports_reasoning_summary_parameter": False,
@@ -117,11 +132,24 @@ def prepare(chat: inference.Chat) -> None:
         "experimental_supported_tools": [],
         "input_modalities": ["text"],
     }
-    (folder / "models.json").write_text(json.dumps({"models": [catalog]}))
-    (folder / "config.toml").write_text(f"""
+    path = Path("/box/run/models.json")
+    path.write_text(json.dumps({"models": [catalog]}))
+    os.chown(path, UI, UI)
+    path.chmod(0o400)
+
+
+def configure(settings: Settings) -> None:
+    # Only the unprivileged client, already inside its root, touches persistent state.
+    folder = Path("/home/guest/.codex")
+    folder.mkdir(exist_ok=True)
+    path = folder / "config.toml"
+    if path.exists():
+        return
+    with path.open("x") as config:
+        config.write(f"""
 model = "{settings.model}"
 model_provider = "local"
-model_catalog_json = "/home/guest/.codex/models.json"
+model_catalog_json = "/run/models.json"
 model_context_window = {settings.context}
 model_auto_compact_token_limit = {settings.context - 2 * settings.reply}
 compact_prompt = "Summarize the conversation for continuation. Preserve the user's requests, decisions, names, key details and unfinished work."
@@ -145,7 +173,7 @@ skills.include_instructions = false
 [projects."/work"]
 trust_level = "trusted"
 [model_providers.local]
-name = "Offline · disposable · {settings.idle_minutes}m idle"
+name = "Offline"
 base_url = "http://127.0.0.1:8080/v1"
 wire_api = "responses"
 requires_openai_auth = false
@@ -153,8 +181,6 @@ supports_websockets = false
 request_max_retries = 0
 stream_max_retries = 0
 """)
-    for path in (*folder.iterdir(), folder):
-        os.chown(path, UI, UI)
 
 
 def assume(uid: int) -> None:
@@ -230,7 +256,7 @@ def ready() -> bool:
 
 
 def wait_for_model(pid: int) -> bool:
-    until = time.monotonic() + 180
+    until = time.monotonic() + 360
     while time.monotonic() < until:
         if ready():
             os.chown(inference.ENGINE, MODEL, RELAY)
@@ -271,7 +297,7 @@ def adapter(chat: inference.Chat) -> int:
             os._exit(125)
 
 
-def console() -> tuple[int, int]:
+def console(settings: Settings) -> tuple[int, int]:
     master, slave = os.openpty()
     termios.tcsetwinsize(slave, termios.tcgetwinsize(0))
     os.fchown(slave, UI, UI)
@@ -285,9 +311,19 @@ def console() -> tuple[int, int]:
         os.chroot("/box")
         os.chdir("/work")
         assume(UI)
+        configure(settings)
         os.execve(
             "/bin/codex",
-            ["codex", "--no-daemon"],
+            [
+                "codex",
+                "--no-daemon",
+                "-c",
+                f'model="{settings.model}"',
+                "-c",
+                'model_provider="local"',
+                "-c",
+                'model_catalog_json="/run/models.json"',
+            ],
             {
                 "HOME": "/home/guest",
                 "CODEX_HOME": "/home/guest/.codex",
@@ -296,7 +332,7 @@ def console() -> tuple[int, int]:
                 "TERM": "xterm-256color",
                 "COLORTERM": "truecolor",
                 "CODEX_ALLOW_EMBEDDED_SERVER": "1",
-                "CODEX_DISABLE_TOOLS": "1",
+                "CODEX_OFFLINE_WORKSPACE": "1",
                 "XDG_RUNTIME_DIR": "/run/user/1000",
             },
         )
@@ -336,9 +372,12 @@ def main() -> None:
             return
         relay = adapter(chat)
         termios.tcflush(0, termios.TCIFLUSH)
-        terminal, client = console()
+        runner = workspace.start(UI, assume)
+        terminal, client = console(settings)
         assume(SCREEN)
-        screen.relay(terminal, [model, relay, client], 60 * settings.idle_minutes)
+        screen.relay(
+            terminal, [model, relay, runner, client], 60 * settings.idle_minutes
+        )
     finally:
         termios.tcsetattr(0, termios.TCSANOW, original)
 

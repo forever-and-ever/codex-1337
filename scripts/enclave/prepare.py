@@ -21,6 +21,9 @@ from settings import Settings
 SOURCE = Path(__file__).resolve().parent
 SCRIPTS = (
     "login.py",
+    "unlock.py",
+    "activate.py",
+    "workspace.py",
     "window.py",
     "settings.py",
     "session.py",

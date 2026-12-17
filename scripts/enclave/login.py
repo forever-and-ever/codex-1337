@@ -14,10 +14,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PROMPT = Path("/var/lib/codex-enclave/prompt.md")
+UNLOCK = ROOT / "unlock.py"
 
 
-# Linux x86-64 runtime closure. No host /etc, /proc, home, sockets or shell.
+# No host /etc, /proc, home or sockets. The command runner alone has a shell.
 BASE = (
     "ld-linux-x86-64.so.2 libc.so.6 libgcc_s.so.1 libm.so.6 libz.so.1 "
     "libbrotlidec.so.1 libbrotlienc.so.1 libbrotlicommon.so.1 libzstd.so.1 "
@@ -27,6 +27,16 @@ WORKER = BASE + "libgomp.so.1 libssl.so.4 libcrypto.so.4 libstdc++.so.6"
 SUPERVISOR = (
     BASE + "libpython3.14.so.1.0 libssl.so.3 libcrypto.so.3 libexpat.so.1 "
     "libbz2.so.1.0 liblzma.so.5 libmpdec.so.4 libffi.so.8 libseccomp.so.2"
+)
+
+
+LAB = SUPERVISOR + (
+    " libacl.so.1 libattr.so.1 libcap.so.2 libncursesw.so.6 libpcre2-8.so.0 "
+    "libreadline.so.8 libsqlite3.so.0 libuuid.so.1"
+)
+COMMANDS = (
+    "bash ls cat mkdir cp mv head tail wc rm sort uniq find tr cut grep rg sed "
+    "env touch date echo pwd du stat rmdir xargs"
 )
 
 
@@ -66,7 +76,9 @@ def open_prompt(path: Path) -> int:
     return fd
 
 
-def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[str]:
+def enclosure(
+    root: Path, weights: list[tuple[str, int]], prompt: int, home: Path, work: Path
+) -> list[str]:
     args = [
         "/usr/bin/unshare",
         "--map-root-user",
@@ -79,7 +91,7 @@ def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[s
         "--as-pid-1",
         "--unshare-uts",
         "--hostname",
-        "offline-disposable",
+        "offline",
         "--new-session",
         "--die-with-parent",
         "--clearenv",
@@ -100,7 +112,14 @@ def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[s
         "/box/home",
         "/box/proc",
         "/box/run",
-        "/box/run/user",
+        "/lab",
+        "/lab/bin",
+        "/lab/usr",
+        "/lab/usr/lib",
+        "/lab/usr/bin",
+        "/lab/dev",
+        "/lab/tmp",
+        "/lab/work",
         "/box/usr",
         "/box/usr/lib",
         "/engine",
@@ -110,7 +129,12 @@ def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[s
         "/engine/usr/lib",
     ):
         args += ["--perms", "0755", "--dir", directory]
-    for prefix, libs in (("", SUPERVISOR), ("/box", CLIENT), ("/engine", WORKER)):
+    for prefix, libs in (
+        ("", SUPERVISOR),
+        ("/box", CLIENT),
+        ("/lab", LAB),
+        ("/engine", WORKER),
+    ):
         for link in ("/lib", "/lib64"):
             args.extend(("--symlink", "usr/lib", prefix + link))
         for lib in libs.split():
@@ -119,10 +143,23 @@ def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[s
             args.extend(("--dev-bind", "/dev/null", prefix + "/dev/null"))
             bind("/dev/urandom", prefix + "/dev/urandom")
     for path in ("/usr/bin/python3.14", "/usr/lib/python3.14"):
-        bind(path, path)
-    args += ["--perms", "0000", "--tmpfs", "/usr/lib/python3.14/site-packages"]
+        for prefix in ("", "/lab"):
+            bind(path, prefix + path)
+    for prefix in ("", "/lab"):
+        args += [
+            "--perms",
+            "0000",
+            "--tmpfs",
+            prefix + "/usr/lib/python3.14/site-packages",
+        ]
+    for name in COMMANDS.split():
+        bind("/usr/bin/" + name, "/lab/bin/" + name)
+    args += ["--symlink", "bash", "/lab/bin/sh"]
+    args += ["--symlink", "/usr/bin/python3.14", "/lab/bin/python3"]
+    args += ["--symlink", "python3", "/lab/bin/python"]
     for script in (
         "session.py",
+        "workspace.py",
         "screen.py",
         "inference.py",
         "settings.py",
@@ -133,13 +170,13 @@ def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[s
         "/box/work",
         "/box/tmp",
         "/box/home/guest",
-        "/box/run/user/1000",
         "/box/proc/self",
         "/engine/ipc",
         "/engine/tmp",
     ):
         args += ["--perms", "0755", "--dir", folder]
     args += ["--ro-bind-fd", str(prompt), "/prompt.md"]
+    args += ["--bind", str(home), "/box/home/guest", "--bind", str(work), "/lab/work"]
     bind(root / "codex", "/box/bin/codex")
     # current_exe needs this link, not a mounted procfs.
     args += ["--symlink", "/bin/codex", "/box/proc/self/exe"]
@@ -174,17 +211,11 @@ def main() -> None:
         or os.tcgetpgrp(0) != os.getpgrp()
     ):
         sys.exit("Offline chat requires its own local login terminal.")
-    print(
-        "Disposable offline chat. Closing this window discards the session.", flush=True
+    os.execve(
+        "/usr/bin/sudo",
+        ["sudo", "-n", "--", str(UNLOCK)],
+        {"PATH": "/usr/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color"},
     )
-    try:
-        prompt = open_prompt(PROMPT)
-    except (OSError, ValueError):
-        sys.exit(
-            f"Check {PROMPT}: expected a private file (0600) in a private directory (0700)."
-        )
-    args = enclosure(ROOT, volumes(ROOT), prompt)
-    os.execve(args[0], args, {"PATH": "/usr/bin", "LANG": "C.UTF-8"})
 
 
 if __name__ == "__main__":

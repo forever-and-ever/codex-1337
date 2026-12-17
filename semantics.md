@@ -251,32 +251,41 @@ not imply that a provider reports usage correctly, a scheduler eventually
 runs a task, or a process survives a crash. Storage, transport and adapter
 obligations still apply wherever policy promises them.
 
-## Disposable offline chat
+## Offline workspace
 
-One successful local login authorizes one terminal session, never a reusable
-grant. Before login the launcher accepts no prompt. Quit, terminal loss and
-input expiry terminate the session, including inference and its private
-storage. A response, timer or repaint cannot extend the input lease. A new
-session starts without conversation history and requires fresh authentication.
+One local login and one independent vault unlock authorize one terminal
+session. No reusable grant. No inference before both. Failure never selects
+ordinary Codex or an empty substitute home. Quit, terminal loss and keyboard
+expiry end the session and its descendants. A response, timer or repaint
+cannot extend the lease. The private mount dies with the session; no
+background service keeps it unlocked. External mounts are a separate
+administrator operation while the session is closed.
 
-The account's system prompt persists independently of chats. Each login
-takes one private, read-only snapshot. The model catalog and every local
-inference request use that same text, including during compaction. A later
-edit affects only a later login. Neither the client nor the worker receives
-the storage directory or authority to change the file. An unreadable,
-nonprivate or invalid prompt stops startup; never substitute other text.
+The vault contains the private prompt, client home (including settings and
+history) and working files. These survive logout. Inference state, tool
+processes and scratch space do not. Public software and weights need no
+unlock. The login takes one private read-only prompt snapshot. The catalog,
+each inference and compaction use that snapshot. An unreadable, nonprivate
+or invalid prompt stops startup. Neither worker, client nor tool can change
+the file.
 
-The only conversation endpoints are the operator's terminal and one local
-text model. The UI, embedded server and worker have no route to outside
-networks, ordinary homes, desktop sockets, credentials, other chats or a web
-broker. Startup failure cannot select ordinary Codex. Compaction uses the
-same local route or fails. The process admits no tools on any thread; a
-request advertising a tool cannot reach inference. Tool-shaped text remains
-text. Only a complete, coherent stream of assistant text with matching
-accounting may finish a response. Failure can leave a partial preview, not
-a successful completion.
+A session can use one local text model and at most one workspace tool.
+The tool runs commands with read/write access to the working files, not
+the client home, login terminal, model or prompt. Its authority ends at
+completion, cancellation or timeout; prior writes are not rolled back.
+Client, tool and model have no route to outside networks, ordinary homes,
+desktop sockets, host accounts, other providers, MCP or a web broker.
+Compaction uses the same local route or fails. The terminal and an
+explicit external mount are the only intended ways to transfer documents.
 
-Trust the administrator, OS, login stack, installed software and local
-desktop (including programs with display access). This contract covers
-logical storage lifetime, not physical erasure, privileged observation,
-screen capture or side channels.
+Only a complete structured call to the advertised tool, with validated
+arguments, can authorize a command. Text never does. The adapter must
+validate the whole response including accounting and transport completion
+before publishing a call. Failure can leave a partial text preview, never
+a successful completion or partial command. The startup and step policies
+still intersect. A narrower caller cannot acquire the workspace tool.
+
+Trust the administrator, OS, installed software, login stack and desktop
+(including programs with display access). Encryption covers the closed
+vault, not an external copy, memory, host swap or hibernation, screen
+capture, privileged observation, physical erasure or side channels.

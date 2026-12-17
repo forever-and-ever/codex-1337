@@ -1,4 +1,4 @@
-"""Project one Responses exchange onto the local worker's text protocol."""
+"""Project one Responses exchange onto the offline model and its one tool."""
 
 import contextlib
 import http.client
@@ -8,7 +8,7 @@ import re
 import select
 import socket
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Self
@@ -75,17 +75,91 @@ class Chat:
         return cls(settings, text)
 
 
-def project(data: bytes, chat: Chat) -> bytes:
+@dataclass(frozen=True, slots=True)
+class Request:
+    payload: bytes
+    workspace: bool
+
+
+def declaration(raw: object) -> Object:
+    tool = obj(raw)
+    require(tool["type"] == "function" and tool["name"] == "workspace")
+    description = tool["description"]
+    require(isinstance(description, str))
+    schema = obj(tool["parameters"])
+    require(
+        schema["type"] == "object"
+        and schema["required"] == ["command"]
+        and schema["additionalProperties"] is False
+        and obj(schema["properties"]) == {"command": {"type": "string"}}
+    )
+    return {
+        "type": "function",
+        "name": "workspace",
+        "description": description,
+        "parameters": schema,
+        "strict": True,
+    }
+
+
+def arguments(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("Missing arguments")
+    fields = decode(value.encode())
+    command = fields["command"]
+    require(
+        len(fields) == 1
+        and isinstance(command, str)
+        and bool(command.strip())
+        and "\0" not in command
+        and len(command.encode()) <= 65536
+    )
+    return value
+
+
+def project(data: bytes, chat: Chat) -> Request:
     profile = chat.settings
     request = decode(data)
     require(request["model"] == profile.model and request["stream"] is True)
-    require(request.get("store", False) is False and request.get("tools", []) == [])
-    messages = []
+    require(request.get("store", False) is False)
+    tools = request.get("tools", [])
+    if not isinstance(tools, list) or len(tools) > 1:
+        raise ValueError("Unexpected tool list")
+    declared = [declaration(tool) for tool in tools]
+    messages: list[Object] = []
     items = request["input"]
     if not isinstance(items, list):
         raise TypeError("Expected messages")
     for raw in items:
         message = obj(raw)
+        if message["type"] in ("function_call", "function_call_output"):
+            call = message.get("call_id")
+            require(isinstance(call, str) and bool(call))
+            if message["type"] == "function_call":
+                require(message["name"] == "workspace")
+                messages.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call,
+                        "name": "workspace",
+                        "arguments": arguments(message["arguments"]),
+                    }
+                )
+            else:
+                output = message["output"]
+                if isinstance(output, list):
+                    blocks = []
+                    for part in map(obj, output):
+                        text = part["text"]
+                        if part["type"] != "input_text" or not isinstance(text, str):
+                            raise ValueError("Expected text tool output")
+                        blocks.append(text)
+                    output = "\n".join(blocks)
+                require(isinstance(output, str))
+                messages.append(
+                    {"type": "function_call_output", "call_id": call, "output": output}
+                )
+            continue
         require(message["type"] == "message")
         role = message["role"]
         if role == "developer":
@@ -108,13 +182,14 @@ def project(data: bytes, chat: Chat) -> bytes:
             "model": profile.model,
             "instructions": chat.instructions,
             "input": messages,
+            "tools": declared,
             "stream": True,
             "store": False,
             "max_output_tokens": profile.reply,
         }
     )
     require(len(payload) <= MAX_REQUEST)
-    return payload
+    return Request(payload, bool(declared))
 
 
 def read_request(client: socket.socket) -> bytes:
@@ -194,10 +269,10 @@ def frame(packet: Object) -> bytes:
     return f"event: {packet['type']}\ndata: ".encode() + encode(packet) + b"\n\n"
 
 
-def text_stream(
-    blocks: Iterable[bytes], profile: Settings, count: int
+def response_stream(
+    blocks: Iterable[bytes], profile: Settings, count: int, *, workspace: bool
 ) -> Iterator[bytes]:
-    """Publish only constructed text events. Hold completion back until transport EOF."""
+    """Text may stream. No executable item leaves until the entire response checks."""
     stream = packets(blocks)
 
     def read() -> Object:
@@ -221,6 +296,97 @@ def text_stream(
     while added == progress:
         yield frame(progress)
         added = read()
+    output: list[Object] = []
+    held: list[Object] = []
+    if obj(added["item"])["type"] == "message":
+        final, closing = yield from preview(added, stream)
+        output.append(final)
+        held.extend(closing)
+        added = read()
+    while added["type"] == "response.output_item.added":
+        require(workspace and len(output) < 16)
+        index = len(output)
+        item_id = obj(added["item"])["id"]
+        if not isinstance(item_id, str) or not re.fullmatch(
+            "fc_[A-Za-z0-9]{32}", item_id
+        ):
+            raise ValueError("Invalid command ID")
+        call: Object = {
+            "id": item_id,
+            "type": "function_call",
+            "call_id": "call_" + item_id[3:],
+            "name": "workspace",
+        }
+        require(not any(item["id"] == item_id for item in output))
+        opening = event(
+            "output_item.added",
+            output_index=index,
+            item={**call, "arguments": "", "status": "in_progress"},
+        )
+        require(added == opening)
+        parts = []
+        packet = read()
+        while "delta" in packet:
+            delta = packet["delta"]
+            if not isinstance(delta, str):
+                raise TypeError("Invalid argument delta")
+            require(
+                packet
+                == event(
+                    "function_call_arguments.delta",
+                    output_index=index,
+                    item_id=item_id,
+                    delta=delta,
+                )
+            )
+            parts.append(delta)
+            packet = read()
+        final = {**call, "arguments": arguments("".join(parts)), "status": "completed"}
+        done = event("output_item.done", output_index=index, item=final)
+        require(packet == done)
+        output.append(final)
+        held.extend((opening, done))
+        added = read()
+    require(bool(output))
+    terminal = added
+    response = obj(terminal["response"])
+    usage = obj(response["usage"])
+    produced = integer(usage["output_tokens"])
+    cached = integer(obj(usage["input_tokens_details"])["cached_tokens"])
+    require(cached <= count and 0 < produced < profile.reply)
+    require(integer(usage["input_tokens"]) == count)
+    require(integer(usage["total_tokens"]) == count + produced < profile.context)
+    end = event(
+        "completed",
+        response={
+            "id": rid,
+            "object": "response",
+            "status": "completed",
+            "created_at": integer(response["created_at"]),
+            "model": profile.model,
+            "output": output,
+            "usage": {
+                "input_tokens": count,
+                "output_tokens": produced,
+                "total_tokens": count + produced,
+                "input_tokens_details": {"cached_tokens": cached},
+            },
+        },
+    )
+    require(terminal == end and next(stream, None) is None)
+    for outgoing in (*held, end):
+        yield frame(outgoing)
+
+
+def preview(
+    added: Object, stream: Iterator[Object]
+) -> Generator[bytes, None, tuple[Object, list[Object]]]:
+    def read() -> Object:
+        item = next(stream, None)
+        if item is None:
+            raise ValueError("Incomplete text")
+        return item
+
     mid = obj(added["item"])["id"]
     require(
         isinstance(mid, str) and re.fullmatch(r"msg_[A-Za-z0-9]{32}", mid) is not None
@@ -260,34 +426,7 @@ def text_stream(
     final = {**message, "status": "completed", "content": [part]}
     item = event("output_item.done", item=final, output_index=0)
     require(read() == item)
-    terminal = read()
-    response = obj(terminal["response"])
-    usage = obj(response["usage"])
-    produced = integer(usage["output_tokens"])
-    cached = integer(obj(usage["input_tokens_details"])["cached_tokens"])
-    require(cached <= count and 0 < produced < profile.reply)
-    require(integer(usage["input_tokens"]) == count)
-    require(integer(usage["total_tokens"]) == count + produced < profile.context)
-    end = event(
-        "completed",
-        response={
-            "id": rid,
-            "object": "response",
-            "status": "completed",
-            "created_at": integer(response["created_at"]),
-            "model": profile.model,
-            "output": [final],
-            "usage": {
-                "input_tokens": count,
-                "output_tokens": produced,
-                "total_tokens": count + produced,
-                "input_tokens_details": {"cached_tokens": cached},
-            },
-        },
-    )
-    require(terminal == end and next(stream, None) is None)
-    for outgoing in (done, content, item, end):
-        yield frame(outgoing)
+    return final, [done, content, item]
 
 
 @contextlib.contextmanager
@@ -337,7 +476,8 @@ def exchange(client: socket.socket, chat: Chat) -> None:
     client.settimeout(20)
     failure = b"400 Bad Request"
     try:
-        payload = project(read_request(client), chat)
+        route = project(read_request(client), chat)
+        payload = route.payload
         failure = b"502 Bad Gateway"
         with request(client, PATH + "/input_tokens", payload) as reply:
             require(reply.headers.get_content_type() == "application/json")
@@ -356,7 +496,9 @@ def exchange(client: socket.socket, chat: Chat) -> None:
             client.sendall(
                 b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
-            for packet in text_stream(chunks(reply.fp, MAX_STREAM), profile, count):
+            for packet in response_stream(
+                chunks(reply.fp, MAX_STREAM), profile, count, workspace=route.workspace
+            ):
                 client.sendall(packet)
     except (
         KeyError,

@@ -693,7 +693,7 @@ The grant flows **downward** to existing and future subagents, farms and ordinar
 
 ## Provider data
 
-`codex --enclave` opens a [disposable offline chat](enclave.md) on a
+`codex --enclave` opens an [encrypted offline workspace](enclave.md) on a
 separately provisioned Linux desktop. The installed launcher intercepts it
 before starting an ordinary client. No hosted provider participates.
 
