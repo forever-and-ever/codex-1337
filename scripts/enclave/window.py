@@ -27,10 +27,10 @@ def main() -> None:
         or any(k in os.environ for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
     ):
         sys.exit("Run codex --enclave from your local X11 desktop.")
-    config = Settings.load(ROOT)
     if sys.argv[1:]:
         if not os.isatty(0) or not os.isatty(1):
             sys.exit("A login terminal is required.")
+        config = Settings.load(ROOT)
         print(f"Offline Codex · sign in as {config.account}", flush=True)
         os.execve(
             "/usr/bin/su",
@@ -47,7 +47,6 @@ def main() -> None:
     for name in ("XAUTHORITY", "XDG_RUNTIME_DIR"):
         if name in os.environ:
             env[name] = os.environ[name]
-    title = f"Codex · offline · disposable · {config.idle_minutes}m idle"
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.chdir("/")
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
@@ -58,7 +57,7 @@ def main() -> None:
             "--config-file",
             str(ROOT / "terminal.toml"),
             "--title",
-            title,
+            "Codex · Enclave",
             "--class",
             "CodexEnclave",
             "-e",
