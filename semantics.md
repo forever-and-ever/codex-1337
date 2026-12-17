@@ -61,6 +61,9 @@ requires the active recipient capability.
 - A question call releases one ordered batch of its non-skipped answers
   when the last question is settled. Until then advance to the first
   unanswered sibling. A queued answer queues the batch. Send no empty batch.
+- While the client observes live compaction, expediting a pending steer
+  leaves it queued. It neither interrupts the turn nor sends a second copy.
+  An explicit stop still interrupts.
 - A bound draft cannot change destination. Recovery precedes the old queue
   in lane order and restores a parent before its appends without duplication.
   A recovery hold or any uncertain send blocks automatic dispatch. Only

@@ -324,6 +324,9 @@ impl ChatWidget {
             && self.bottom_pane.no_modal_or_popup_active()
             && !self.should_handle_vim_insert_escape(key_event)
         {
+            if !self.can_interrupt_for_steer() {
+                return KeyEventAction::None;
+            }
             self.input_queue
                 .pending_steer
                 .set_interrupt(input_queue::SteerInterrupt::SubmitAsTurn);

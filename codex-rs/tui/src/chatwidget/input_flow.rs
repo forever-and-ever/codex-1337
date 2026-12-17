@@ -521,7 +521,7 @@ impl ChatWidget {
         }
         self.bottom_pane.set_pending_input_preview(
             preview.queued_messages,
-            preview.pending_steer,
+            preview.pending_steer.map(|text| self.steer_preview(text)),
             preview.rejected_steers,
         );
     }

@@ -228,6 +228,8 @@ pub(crate) use title_setup::preview_line_for_title_items;
 pub(crate) use title_setup::terminal_title_setup;
 mod paste_burst;
 mod pending_input_preview;
+mod steer;
+pub(crate) use steer::SteerPreview;
 mod pending_thread_approvals;
 mod picker_option;
 pub(crate) use picker_option::picker_option_list;
@@ -1900,7 +1902,7 @@ impl BottomPane {
     pub(crate) fn set_pending_input_preview(
         &mut self,
         queued: Vec<String>,
-        pending_steer: Option<String>,
+        pending_steer: Option<SteerPreview>,
         rejected_steers: Vec<String>,
     ) {
         self.pending_input_preview.pending_steer = pending_steer;
