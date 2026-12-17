@@ -620,6 +620,7 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Jira
                 | SlashCommand::Usage
                 | SlashCommand::AutoReset
+                | SlashCommand::Reserve
                 | SlashCommand::DebugConfig
                 | SlashCommand::Theme
                 | SlashCommand::Shimmer

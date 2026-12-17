@@ -270,6 +270,19 @@ shortcuts. Inside a conversation, `/resume` enters history without replacing
 the chat or its draft until a selection succeeds. History is available without
 a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 
+## Weekly ChatGPT reserve
+
+`/reserve 10` keeps the last 10% of this ChatGPT login’s weekly allowance
+for use outside Codex. `/reserve` shows the setting. `/reserve off` removes
+it. The setting applies across chats on this server and survives restarts.
+
+At 11% left, Codex asks agents using that login to finish. A root on another
+provider can keep working; it gets a reminder to wind down ChatGPT subagents.
+At 10% or less, Codex refuses new model requests on that login. Usage reports
+can lag, and requests already admitted can still spend quota. If Codex cannot
+verify the balance, it refuses new requests until it can, or you disable the
+reserve. This does not change when reset credits are redeemed.
+
 ## Usage resets
 
 `/auto-reset` arms one reset on this chat’s saved ChatGPT account. It picks

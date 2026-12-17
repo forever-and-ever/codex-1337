@@ -249,6 +249,7 @@ impl App {
                 | AppEvent::Usage { .. }
                 | AppEvent::OpenAnalytics { .. }
                 | AppEvent::OpenRateLimitResetCredits
+                | AppEvent::WeeklyReserve { .. }
                 | AppEvent::SetWeeklyReset(_)
                 | AppEvent::OpenRateLimitResetConfirmation { .. }
                 | AppEvent::ConsumeRateLimitResetCredit { .. }
@@ -1887,6 +1888,7 @@ impl App {
                 self.overlay = Some(Overlay::Analytics(view));
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::WeeklyReserve { percent } => self.weekly_reserve(app_server, percent),
             AppEvent::SetWeeklyReset(params) => self.set_weekly_reset(app_server, params),
             AppEvent::OpenRateLimitResetCredits if self.chat_widget.weekly_reset_armed() => {
                 self.chat_widget.show_cancel_weekly_reset();

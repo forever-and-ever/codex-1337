@@ -1005,6 +1005,9 @@ pub(crate) enum AppEvent {
 
     /// Open the reset-credit flow selected from the `/usage` menu.
     OpenRateLimitResetCredits,
+    WeeklyReserve {
+        percent: Option<u8>,
+    },
     SetWeeklyReset(codex_app_server_protocol::SetWeeklyResetParams),
 
     /// Confirm the reset credit selected from the reset-credit picker.

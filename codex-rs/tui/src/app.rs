@@ -235,6 +235,7 @@ pub(crate) mod local_shell;
 mod plan_review;
 pub(crate) mod plan_review_selection;
 pub(crate) mod reply_review;
+mod weekly_reserve;
 mod weekly_reset;
 pub(crate) use farm::FarmFailure;
 mod file_change_approvals;

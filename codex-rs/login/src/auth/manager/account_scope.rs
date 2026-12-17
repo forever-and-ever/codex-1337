@@ -29,6 +29,15 @@ pub(super) struct AccountRoute {
     routes: crate::AuthRouteConfig,
 }
 
+impl CodexAuth {
+    pub fn personal_account_id(&self) -> Option<String> {
+        match self {
+            Self::Chatgpt(auth) => auth.current_auth_json().as_ref().and_then(identity),
+            _ => None,
+        }
+    }
+}
+
 impl AccountSelection {
     pub(super) fn id(&self) -> Option<&str> {
         match self {
@@ -49,9 +58,13 @@ impl AccountSelection {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct AccountRoutes(
-    Arc<std::sync::Mutex<std::collections::HashMap<String, codex_http_client::WeakNetworkPolicy>>>,
-);
+pub(super) struct AccountRoutes {
+    scopes: Arc<
+        std::sync::Mutex<std::collections::HashMap<String, codex_http_client::WeakNetworkPolicy>>,
+    >,
+    pub(super) reserve:
+        Arc<std::sync::OnceLock<std::sync::Weak<dyn super::weekly_reserve::WeeklyReserve>>>,
+}
 
 impl AccountRoutes {
     fn select(
@@ -60,7 +73,7 @@ impl AccountRoutes {
         routes: &crate::AuthRouteConfig,
     ) -> std::io::Result<Arc<AccountRoute>> {
         let mut scopes = self
-            .0
+            .scopes
             .lock()
             .map_err(|_| std::io::Error::other("account policy registry is unavailable"))?;
         // Factories retain the scope, not this route wrapper. A weak route

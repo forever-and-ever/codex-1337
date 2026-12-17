@@ -52,6 +52,8 @@ pub(crate) mod prompt_cache;
 mod anthropic;
 #[path = "client_provider_capture.rs"]
 mod provider_capture;
+#[path = "client_weekly_reserve.rs"]
+mod weekly_reserve;
 pub use provider_capture::CapturedAuthMetadata;
 pub use provider_capture::CapturedProvider;
 pub use provider_capture::ProviderCaptureError;

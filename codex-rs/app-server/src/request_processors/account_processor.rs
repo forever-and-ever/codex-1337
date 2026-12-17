@@ -28,6 +28,7 @@ mod rate_limit_resets;
 mod security_setup;
 mod usage;
 mod voice_settings;
+mod weekly_reserve;
 mod weekly_reset;
 mod workspace_routing;
 
@@ -120,6 +121,7 @@ pub(crate) struct AccountRequestProcessor {
     pub(super) enterprise_login: Arc<enterprise_login::EnterpriseLoginState>,
     reset_credit_confirmations: Arc<Mutex<rate_limit_resets::ResetCreditConfirmations>>,
     weekly_resets: Option<Arc<weekly_reset::WeeklyResets>>,
+    weekly_reserve: Arc<weekly_reserve::OpenAiStore>,
 }
 
 impl AccountRequestProcessor {
@@ -174,6 +176,11 @@ impl AccountRequestProcessor {
             config_manager.clone(),
         ));
         let processor = Arc::new(Self {
+            weekly_reserve: weekly_reserve::OpenAiStore::open(
+                owner
+                    .unwrap_or_else(codex_install_context::Channel::current)
+                    .daemon_home(&config.codex_home),
+            ),
             weekly_resets: owner.map(|channel| {
                 Arc::new(weekly_reset::WeeklyResets::new(
                     channel.daemon_home(&config.codex_home),
@@ -199,6 +206,10 @@ impl AccountRequestProcessor {
             workspace_routing_shutdown: CancellationToken::new(),
             enterprise_login,
         });
+        let reserve: Arc<dyn codex_login::auth::weekly_reserve::WeeklyReserve> = processor.clone();
+        processor
+            .auth_manager
+            .bind_weekly_reserve(Arc::downgrade(&reserve));
         let resolver: Arc<dyn codex_login::WorkspaceRoutingResolver> = processor.clone();
         processor
             .auth_manager

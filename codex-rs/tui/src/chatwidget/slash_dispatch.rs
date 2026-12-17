@@ -285,6 +285,7 @@ impl ChatWidget {
                 | SlashCommand::Model
                 | SlashCommand::Usage
                 | SlashCommand::AutoReset
+                | SlashCommand::Reserve
                 | SlashCommand::Logout
         ) && self.refuse_pending_account_operation()
         {
@@ -698,6 +699,7 @@ impl ChatWidget {
                 );
             }
             SlashCommand::Usage => self.show_usage(""),
+            SlashCommand::Reserve => self.request_weekly_reserve(""),
             SlashCommand::AutoReset => self.request_auto_reset(),
             SlashCommand::DebugConfig => {
                 self.add_debug_config_output();
@@ -931,6 +933,7 @@ impl ChatWidget {
                 | SlashCommand::Model
                 | SlashCommand::Usage
                 | SlashCommand::AutoReset
+                | SlashCommand::Reserve
                 | SlashCommand::Logout
         ) && self.refuse_pending_account_operation()
         {
@@ -1005,6 +1008,7 @@ impl ChatWidget {
                 self.add_error_message("Usage: /pwd".to_string());
             }
             SlashCommand::Usage => self.show_usage(trimmed),
+            SlashCommand::Reserve => self.request_weekly_reserve(trimmed),
             SlashCommand::Voice => match trimmed.to_ascii_lowercase().as_str() {
                 "settings" => self.app_event_tx.send(AppEvent::OpenRealtimeSettings),
                 "mute" => self.app_event_tx.send(AppEvent::VoiceControl {
@@ -1383,6 +1387,7 @@ impl ChatWidget {
             | SlashCommand::Pwd
             | SlashCommand::Usage
             | SlashCommand::AutoReset
+            | SlashCommand::Reserve
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop

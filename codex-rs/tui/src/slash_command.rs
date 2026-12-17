@@ -68,6 +68,7 @@ pub enum SlashCommand {
     Pwd,
     Usage,
     AutoReset,
+    Reserve,
     DebugConfig,
     Title,
     Statusline,
@@ -128,6 +129,9 @@ impl SlashCommand {
             SlashCommand::Cd => "change the current working directory",
             SlashCommand::Pwd => "show the current working directory",
             SlashCommand::Usage => "view account usage or use a usage limit reset",
+            SlashCommand::Reserve => {
+                "reserve weekly ChatGPT usage for this account: /reserve [N%|off]"
+            }
             SlashCommand::AutoReset => "arm the earliest-expiring reset for 100% weekly usage",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
@@ -206,6 +210,7 @@ impl SlashCommand {
                 | SlashCommand::Cd
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
+                | SlashCommand::Reserve
                 | SlashCommand::Btw
                 | SlashCommand::Resume
         )
@@ -228,6 +233,7 @@ impl SlashCommand {
                 | SlashCommand::Pwd
                 | SlashCommand::Usage
                 | SlashCommand::AutoReset
+                | SlashCommand::Reserve
                 | SlashCommand::Pins
                 | SlashCommand::PlanReview
                 | SlashCommand::Rename
@@ -268,6 +274,7 @@ impl SlashCommand {
                 | SlashCommand::Quit
                 | SlashCommand::Status
                 | SlashCommand::AutoReset
+                | SlashCommand::Reserve
                 | SlashCommand::Warnings
                 | SlashCommand::DebugConfig
                 | SlashCommand::Pwd
@@ -326,6 +333,7 @@ impl SlashCommand {
             | SlashCommand::Pwd
             | SlashCommand::Usage
             | SlashCommand::AutoReset
+            | SlashCommand::Reserve
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop

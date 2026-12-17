@@ -9,6 +9,11 @@ async fn weekly_reset_uses_the_chosen_credit_and_rejects_stale_account_events() 
 
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
     set_chatgpt_auth(&mut chat);
+    chat.dispatch_command_with_args(SlashCommand::Reserve, "12%".into(), Vec::new());
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::WeeklyReserve { percent: Some(12) })
+    );
     let mut state = WeeklyReset {
         account_id: "account".into(),
         revision: 0,

@@ -568,6 +568,7 @@ impl ModelClient {
         if let StartCredentials::Captured(captured) = &self.execution {
             captured.validate_responses_auth(setup.auth.as_ref())?;
         }
+        self.check_weekly_reserve(setup.auth.as_ref()).await?;
         Ok(setup)
     }
 }

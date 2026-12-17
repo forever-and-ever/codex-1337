@@ -462,6 +462,7 @@ pub(crate) async fn run_turn(
         )
         .await?;
     }
+    let mut weekly_warnings = super::weekly_reserve::Warnings::default();
     let mut can_drain_pending_input = input.is_empty();
     if run_hooks_and_record_input_entries(
         &sess,
@@ -681,6 +682,7 @@ pub(crate) async fn run_turn(
             }
         };
         let sampling_request_result: CodexResult<_> = async {
+            weekly_warnings.record(&sess, &turn_context).await;
             super::time_reminder::maybe_record_current_time_reminder(
                 sess.as_ref(),
                 turn_context.as_ref(),
