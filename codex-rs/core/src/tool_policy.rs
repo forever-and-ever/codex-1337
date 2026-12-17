@@ -58,7 +58,10 @@ pub(crate) fn capture(
         }
     });
     let ceiling = init.get::<ToolPolicyCeiling>().as_deref().copied();
-    if let Some(limit) = ceiling {
+    // A host can close the whole process to tools, including resumed threads.
+    // Intersect first: an explicit web-only request must then fail, not downgrade.
+    let process = std::env::var_os("CODEX_DISABLE_TOOLS").map(|_| ToolPolicyCeiling::NoTools);
+    for limit in process.into_iter().chain(ceiling) {
         if !Arc::make_mut(&mut policy).restrict_startup(limit) {
             return Err(CodexErr::InvalidRequest(
                 "The inherited policy does not permit web-only review.".into(),

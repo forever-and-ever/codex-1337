@@ -277,6 +277,14 @@ class LocalInstallTest(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.stdout, "two words\n*\n\n")
+            # Never send a private prompt or a model override to ordinary Codex.
+            for args in (["--enclave", "prompt"], ["--model", "model", "--enclave"]):
+                rejected = subprocess.run(
+                    [launcher, *args], capture_output=True, text=True
+                )
+                self.assertEqual(rejected.returncode, 64)
+                self.assertEqual(rejected.stdout, "")
+                self.assertIn("codex --enclave alone", rejected.stderr)
 
     def test_v8_reuses_verified_artifacts_at_stable_paths(self) -> None:
         downloads: list[str] = []

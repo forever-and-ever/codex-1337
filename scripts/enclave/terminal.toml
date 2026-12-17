@@ -1,0 +1,41 @@
+[general]
+ipc_socket = false
+live_config_reload = false
+
+[window]
+dynamic_title = false
+dimensions = { columns = 116, lines = 34 }
+padding = { x = 8, y = 6 }
+
+[colors.primary]
+background = "#151515"
+foreground = "#d0d0d0"
+
+[scrolling]
+history = 0
+
+[terminal]
+osc52 = "Disabled"
+
+[hints]
+enabled = []
+
+[selection]
+save_to_clipboard = false
+
+[mouse]
+bindings = [{ mouse = "Middle", action = "None" }]
+
+[keyboard]
+bindings = [
+    { key = "Copy", action = "None" },
+    { key = "Paste", action = "None" },
+    { key = "C", mods = "Control|Shift", action = "None" },
+    { key = "V", mods = "Control|Shift", action = "None" },
+    { key = "Insert", mods = "Shift", action = "None" },
+    { key = "Insert", mods = "Control", action = "None" },
+    { key = "Space", mods = "Control|Shift", action = "None" },
+]
+
+[debug]
+log_level = "Off"

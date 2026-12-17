@@ -205,3 +205,26 @@ receipts, and serialized updates where the decision is atomic. They do
 not imply that a provider reports usage correctly, a scheduler eventually
 runs a task, or a process survives a crash. Storage, transport and adapter
 obligations still apply wherever policy promises them.
+
+## Disposable offline chat
+
+One successful local login authorizes one terminal session, never a reusable
+grant. Before login the launcher accepts no prompt. Quit, terminal loss and
+input expiry terminate the session, including inference and its private
+storage. A response, timer or repaint cannot extend the input lease. A new
+session starts empty and requires fresh authentication.
+
+The only conversation endpoints are the operator's terminal and one local
+text model. The UI, embedded server and worker have no route to outside
+networks, ordinary homes, desktop sockets, credentials, other chats or a web
+broker. Startup failure cannot select ordinary Codex. Compaction uses the
+same local route or fails. The process admits no tools on any thread; a
+request advertising a tool cannot reach inference. Tool-shaped text remains
+text. Only a complete, coherent stream of assistant text with matching
+accounting may finish a response. Failure can leave a partial preview, not
+a successful completion.
+
+Trust the administrator, OS, login stack, installed software and local
+desktop (including programs with display access). This contract covers
+logical storage lifetime, not physical erasure, privileged observation,
+screen capture or side channels.

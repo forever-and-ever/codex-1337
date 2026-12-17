@@ -1,0 +1,347 @@
+"""PID 1 inside the disposable enclosure. Its exit destroys the process tree."""
+
+import contextlib
+import ctypes as c
+import errno
+import fcntl
+import http.client
+import json
+import os
+import select
+import signal
+import socket
+import sys
+import termios
+import time
+import tty
+from pathlib import Path
+
+sys.path.insert(0, "/")
+import inference
+import screen
+from settings import Settings
+
+UI, MODEL, RELAY, SCREEN = 1000, 1001, 1002, 1003
+HOME = Path("/box/home/guest")
+LIBC = c.CDLL(None, use_errno=True)
+SECCOMP = c.CDLL("libseccomp.so.2")
+
+
+class Comparison(c.Structure):
+    _fields_ = [
+        ("index", c.c_uint),
+        ("operator", c.c_int),
+        ("a", c.c_uint64),
+        ("b", c.c_uint64),
+    ]
+
+
+def limit_sockets(highest: socket.AddressFamily) -> None:
+    # No vsock or other host transports, including via asynchronous submission.
+    # The UI needs UNIX sockets and private IPv4; the worker needs only UNIX.
+    if LIBC.prctl(38, 1, 0, 0, 0) or LIBC.prctl(4, 0, 0, 0, 0):
+        raise OSError(c.get_errno(), "Cannot reduce privileges")
+    allow, deny = 0x7FFF0000, 0x00050000 | errno.EPERM
+    SECCOMP.seccomp_init.restype = c.c_void_p
+    ctx = c.c_void_p(SECCOMP.seccomp_init(allow))
+    if not ctx:
+        raise OSError("No syscall filter")
+    try:
+        for name, family in (
+            (b"socket", highest),
+            (b"socketpair", socket.AF_UNIX),
+            (b"io_uring_setup", None),
+        ):
+            nr = SECCOMP.seccomp_syscall_resolve_name(name)
+            # SCMP_CMP_GT on argument zero, or unconditionally for io_uring.
+            rule = c.byref(Comparison(0, 6, family, 0)) if family is not None else None
+            if nr < 0 or SECCOMP.seccomp_rule_add_array(
+                ctx, deny, nr, int(rule is not None), rule
+            ):
+                raise OSError("Cannot restrict socket families")
+        if SECCOMP.seccomp_load(ctx):
+            raise OSError("Cannot load syscall filter")
+    finally:
+        SECCOMP.seccomp_release(ctx)
+
+
+def private(path: Path, uid: int) -> None:
+    flags = os.ST_NOSUID | os.ST_NODEV | os.ST_NOEXEC
+    options = f"size=128M,mode=0700,uid={uid},gid={uid}".encode()
+    if LIBC.mount(b"tmpfs", bytes(path), b"tmpfs", flags, options):
+        raise OSError(c.get_errno(), "Cannot create disposable storage")
+
+
+def prepare(settings: Settings) -> None:
+    if os.getpid() != 1 or os.getuid() != 0 or Path("/proc/self").exists():
+        raise RuntimeError("Not a private root")
+    if socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("Unexpected network interface")
+    # Route lookups only; send no packets.
+    for family, address in (
+        (socket.AF_INET, "192.0.2.1"),
+        (socket.AF_INET6, "2001:db8::1"),
+    ):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                if probe.connect_ex((address, 443)) != errno.ENETUNREACH:
+                    raise RuntimeError("Unexpected route")
+        except OSError as error:
+            if error.errno != errno.EAFNOSUPPORT:
+                raise
+    for path in (HOME, Path("/box/work"), Path("/box/tmp"), Path("/box/run/user/1000")):
+        private(path, UI)
+    for path in (Path("/engine/tmp"), Path("/engine/ipc")):
+        private(path, MODEL)
+    # Only the engine and adapter share the inference socket.
+    os.chown("/engine/ipc", MODEL, RELAY)
+    os.chmod("/engine/ipc", 0o710)
+    folder = HOME / ".codex"
+    folder.mkdir()
+    catalog = {
+        "slug": settings.model,
+        "base_instructions": inference.INSTRUCTIONS,
+        "display_name": settings.model,
+        "description": "Offline text chat. No tools or network.",
+        "context_window": settings.context,
+        "supported_reasoning_levels": [],
+        "supports_reasoning_summary_parameter": False,
+        "shell_type": "disabled",
+        "visibility": "list",
+        "priority": 0,
+        "supported_in_api": True,
+        "support_verbosity": False,
+        "include_apps_usage_instructions": False,
+        "truncation_policy": {"mode": "tokens", "limit": settings.reply},
+        "experimental_supported_tools": [],
+        "input_modalities": ["text"],
+    }
+    (folder / "models.json").write_text(json.dumps({"models": [catalog]}))
+    (folder / "config.toml").write_text(f"""
+model = "{settings.model}"
+model_provider = "local"
+model_catalog_json = "/home/guest/.codex/models.json"
+model_context_window = {settings.context}
+model_auto_compact_token_limit = {settings.context - 2 * settings.reply}
+compact_prompt = "Summarize the conversation for continuation. Preserve the user's requests, decisions, names, key details and unfinished work."
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"
+check_for_update_on_startup = false
+suppress_unstable_features_warning = true
+analytics.enabled = false
+tui.terminal_title = []
+tui.status_line = ["hostname", "model", "thread-name"]
+tui.notifications = false
+features.daemon_auto_start = false
+features.unbounded_connection_retries = false
+features.shell_snapshot = false
+features.hooks = false
+features.memories = false
+features.plugins = false
+cloud.skills.enabled = false
+skills.include_instructions = false
+[projects."/work"]
+trust_level = "trusted"
+[model_providers.local]
+name = "Offline · disposable · {settings.idle_minutes}m idle"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+""")
+    for path in (*folder.iterdir(), folder):
+        os.chown(path, UI, UI)
+
+
+def assume(uid: int) -> None:
+    os.setgroups([])
+    os.setgid(uid)
+    os.setuid(uid)
+    limit_sockets(socket.AF_INET if uid == UI else socket.AF_UNIX)
+
+
+def detach() -> None:
+    devnull = os.open("/dev/null", os.O_RDWR)
+    for fd in range(3):
+        os.dup2(devnull, fd)
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+
+
+def worker(settings: Settings, filename: str) -> int:
+    child = os.fork()
+    if child:
+        return os.pidfd_open(child)
+    try:
+        detach()
+        os.unshare(os.CLONE_NEWNET)
+        os.chroot("/engine")
+        os.chdir("/tmp")
+        assume(MODEL)
+        threads = str(settings.threads)
+        os.execve(
+            "/server",
+            [
+                "server",
+                "--host",
+                "/ipc/model.sock",
+                "--alias",
+                settings.model,
+                "--no-ui",
+                "--no-agent",
+                "--jinja",
+                "--chat-template-file",
+                "/template",
+                "-m",
+                "/weights/" + filename,
+                "-c",
+                str(settings.context),
+                "-np",
+                "1",
+                "--no-context-shift",
+                "--no-warmup",
+                "--no-perf",
+                "--log-disable",
+                "--threads",
+                threads,
+                "--threads-batch",
+                threads,
+            ],
+            {"HOME": "/tmp", "TMPDIR": "/tmp", "LC_ALL": "C"},
+        )
+    finally:
+        os._exit(125)
+
+
+def ready() -> bool:
+    with socket.socket(socket.AF_UNIX) as engine:
+        engine.settimeout(1)
+        try:
+            engine.connect(inference.ENGINE)
+            engine.sendall(b"GET /health HTTP/1.0\r\nConnection: close\r\n\r\n")
+            with http.client.HTTPResponse(engine) as reply:
+                reply.begin()
+                return reply.status == 200
+        except (OSError, http.client.HTTPException):
+            return False
+
+
+def wait_for_model(pid: int) -> bool:
+    until = time.monotonic() + 180
+    while time.monotonic() < until:
+        if ready():
+            os.chown(inference.ENGINE, MODEL, RELAY)
+            os.chmod(inference.ENGINE, 0o660)
+            return True
+        readable, _, _ = select.select([pid, 0], [], [], 0.2)
+        if pid in readable:
+            raise RuntimeError("The inference worker stopped")
+        if 0 in readable:
+            chunk = os.read(0, 4096)
+            if not chunk or b"\x03" in chunk:
+                return False
+    raise TimeoutError("The inference worker did not start")
+
+
+def adapter(settings: Settings) -> int:
+    with socket.socket(socket.AF_INET) as listener:
+        listener.bind(("127.0.0.1", 8080))
+        listener.listen(1)
+        child = os.fork()
+        if child:
+            return os.pidfd_open(child)
+        try:
+            # Only the pre-bound listening socket crosses this boundary.
+            os.dup2(listener.fileno(), 3)
+            listener.detach()
+            os.closerange(4, os.sysconf("SC_OPEN_MAX"))
+            with open("/dev/null", "r+b") as null:
+                for fd in range(3):
+                    os.dup2(null.fileno(), fd)
+            assume(RELAY)
+            with socket.socket(fileno=3) as service:
+                while True:
+                    client, _ = service.accept()
+                    with client:
+                        inference.exchange(client, settings)
+        finally:
+            os._exit(125)
+
+
+def console() -> tuple[int, int]:
+    master, slave = os.openpty()
+    termios.tcsetwinsize(slave, termios.tcgetwinsize(0))
+    os.fchown(slave, UI, UI)
+    child = os.fork()
+    if child:
+        os.close(slave)
+        return master, os.pidfd_open(child)
+    try:
+        os.login_tty(slave)
+        os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+        os.chroot("/box")
+        os.chdir("/work")
+        assume(UI)
+        os.execve(
+            "/bin/codex",
+            ["codex", "--no-daemon"],
+            {
+                "HOME": "/home/guest",
+                "CODEX_HOME": "/home/guest/.codex",
+                "PATH": "/bin",
+                "LANG": "C.UTF-8",
+                "TERM": "xterm-256color",
+                "COLORTERM": "truecolor",
+                "CODEX_ALLOW_EMBEDDED_SERVER": "1",
+                "CODEX_DISABLE_TOOLS": "1",
+                "XDG_RUNTIME_DIR": "/run/user/1000",
+            },
+        )
+    finally:
+        os._exit(125)
+
+
+def stop(*_: object) -> None:
+    os._exit(0)
+
+
+def main() -> None:
+    # As PID 1 we must opt in to signals. Exiting kills even unresponsive children.
+    for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, stop)
+    os.umask(0o077)
+    lock = os.open("/session.py", os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("An offline chat is already open.", flush=True)
+        time.sleep(2)
+        return
+    settings = Settings.load(Path("/"))
+    prepare(settings)
+    print("Loading the local model…  Ctrl+C cancels.", flush=True)
+    original = tty.setraw(0)
+    try:
+        model = worker(settings, sys.argv[1])
+        if not wait_for_model(model):
+            return
+        relay = adapter(settings)
+        termios.tcflush(0, termios.TCIFLUSH)
+        terminal, client = console()
+        assume(SCREEN)
+        screen.relay(terminal, [model, relay, client], 60 * settings.idle_minutes)
+    finally:
+        termios.tcsetattr(0, termios.TCSANOW, original)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError):
+        # Never echo chat text, worker diagnostics or a traceback to a host log.
+        with contextlib.suppress(OSError):
+            os.write(2, b"\r\nOffline chat stopped. Check the local installation.\r\n")
+        time.sleep(2)
+        sys.exit(1)

@@ -55,17 +55,21 @@ pub(super) async fn check() -> anyhow::Result<()> {
         ],
     )
     .await;
-    test.cmd_with_server(&server)
-        .args([
+    let command = || {
+        let mut cmd = test.cmd_with_server(&server);
+        cmd.args([
             "run",
             "--web-search-only",
             "--skip-git-repo-check",
             "--output-schema",
         ])
-        .arg(schema)
-        .args(["-m", "gpt-5.1", "Review this text: $private"])
-        .assert()
-        .success();
+        .arg(&schema)
+        .args(["-m", "gpt-5.1", "Review this text: $private"]);
+        cmd
+    };
+    command().env("CODEX_DISABLE_TOOLS", "1").assert().failure();
+    assert!(requests.requests().is_empty());
+    command().assert().success();
 
     let turns = requests.requests();
     assert_eq!(turns.len(), 2);
