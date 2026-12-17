@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 DESTINATION = Path("/usr/local/libexec/codex-enclave")
+PROMPT = Path("/var/lib/codex-enclave/prompt.md")
 EXECUTABLE = {"window.py", "login.py", "codex", "llama-server"}
 PRIVATE = {"volumes.json", "login.py", "session.py", "inference.py", "screen.py"}
 FILES = (
@@ -62,6 +63,16 @@ def copy_verified(source: Path, destination: Path, expected: str) -> str:
     if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", account):
         raise ValueError("Invalid account name")
     return account
+
+
+def seed_prompt(path: Path, uid: int, gid: int) -> None:
+    # Give the login the directory only after creating the file as administrator.
+    path.parent.mkdir(mode=0o700)
+    with path.open("xb") as output:
+        output.write(b"You are an offline assistant. You have no tools or web access.")
+        os.fchmod(output.fileno(), 0o600)
+        os.fchown(output.fileno(), uid, gid)
+    os.chown(path.parent, uid, gid)
 
 
 def check_login(account: str) -> None:
@@ -125,6 +136,8 @@ def main() -> None:
         info = parent.stat()
         if info.st_uid or info.st_mode & 0o022:
             sys.exit("Expected administrator-controlled installation directory")
+    if PROMPT.parent.exists() or PROMPT.parent.is_symlink():
+        sys.exit("Refusing to reuse an existing prompt directory")
     if str(shell) in Path("/etc/shells").read_text().split():
         sys.exit("The restricted program must not be listed as a normal shell")
     with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
@@ -169,6 +182,7 @@ def main() -> None:
         path = root / name
         os.chown(path, 0, entry.pw_gid)
         path.chmod(0o550 if name in EXECUTABLE else 0o440)
+    seed_prompt(PROMPT, entry.pw_uid, entry.pw_gid)
     root.chmod(0o755)
     check_login(account)
     print(f"Installed {root}. Empty login passed. The {account} password is not set.")

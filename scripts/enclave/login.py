@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+PROMPT = Path("/var/lib/codex-enclave/prompt.md")
 
 
 # Linux x86-64 runtime closure. No host /etc, /proc, home, sockets or shell.
@@ -49,7 +50,23 @@ def volumes(root: Path) -> list[tuple[str, int]]:
     return handles
 
 
-def enclosure(root: Path, weights: list[tuple[str, int]]) -> list[str]:
+def open_prompt(path: Path) -> int:
+    # The directory's parent is administrator-owned. Never follow a replacement
+    # name after checking the file or bind the rest of the directory.
+    directory = path.parent.lstat()
+    uid = os.getuid()
+    if directory.st_uid != uid or directory.st_mode != stat.S_IFDIR | 0o700:
+        raise ValueError("Expected a private prompt directory")
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    info = os.fstat(fd)
+    if info.st_uid != uid or info.st_mode != stat.S_IFREG | 0o600 or info.st_nlink != 1:
+        os.close(fd)
+        raise ValueError("Expected a private prompt file")
+    os.set_inheritable(fd, True)
+    return fd
+
+
+def enclosure(root: Path, weights: list[tuple[str, int]], prompt: int) -> list[str]:
     args = [
         "/usr/bin/unshare",
         "--map-root-user",
@@ -122,6 +139,7 @@ def enclosure(root: Path, weights: list[tuple[str, int]]) -> list[str]:
         "/engine/tmp",
     ):
         args += ["--perms", "0755", "--dir", folder]
+    args += ["--ro-bind-fd", str(prompt), "/prompt.md"]
     bind(root / "codex", "/box/bin/codex")
     # current_exe needs this link, not a mounted procfs.
     args += ["--symlink", "/bin/codex", "/box/proc/self/exe"]
@@ -159,7 +177,13 @@ def main() -> None:
     print(
         "Disposable offline chat. Closing this window discards the session.", flush=True
     )
-    args = enclosure(ROOT, volumes(ROOT))
+    try:
+        prompt = open_prompt(PROMPT)
+    except (OSError, ValueError):
+        sys.exit(
+            f"Check {PROMPT}: expected a private file (0600) in a private directory (0700)."
+        )
+    args = enclosure(ROOT, volumes(ROOT), prompt)
     os.execve(args[0], args, {"PATH": "/usr/bin", "LANG": "C.UTF-8"})
 
 

@@ -1,8 +1,12 @@
 """The terminal and model transports may split a message at any byte."""
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
-from inference import encode, project
+from inference import Chat, decode, encode, project
+from login import open_prompt
 from screen import Paint
 from settings import Settings
 
@@ -29,13 +33,29 @@ class Boundary(unittest.TestCase):
             "stream": True,
             "model": profile.model,
             "input": [prompt],
+            "instructions": "client override",
             "metadata": {"title": "host-only"},
             "tools": [],
         }
-        payload = project(encode(request), profile)
+        # Treat neither the client's instructions nor an edit during the session
+        # as authority to replace the login snapshot.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "prompt.md"
+            path.touch(mode=0o600)
+            initial = "One.\nΔ two."
+            path.write_text(initial)
+            with os.fdopen(open_prompt(path), "rb", buffering=0) as handle:
+                chat = Chat.load(profile, Path(f"/proc/self/fd/{handle.fileno()}"))
+            path.write_text("Next login.")
+            payload = project(encode(request), chat)
+            self.assertEqual(decode(payload)["instructions"], initial)
+            self.assertEqual(Chat.load(profile, path).instructions, "Next login.")
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                open_prompt(path)
         self.assertIn(b"Describe <tool_call>.", payload)
         self.assertNotIn(b"host-only", payload)
         call = {"type": "function_call", "name": "sample"}
         for change in ({"tools": [call]}, {"input": [prompt, call]}):
             with self.assertRaises(ValueError):
-                project(encode(request | change), profile)
+                project(encode(request | change), chat)

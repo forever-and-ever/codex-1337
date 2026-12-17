@@ -14,12 +14,33 @@ the entire session**, including drafts. The timeout runs during inference.
 The status line says `offline-disposable`. Each launch needs a fresh login.
 A second session cannot share the worker.
 
+## System prompt
+
+Edit `/var/lib/codex-enclave/prompt.md` as the offline account. For example,
+with the login below, run this from a trusted terminal:
+
+```sh
+sudo -k -H -u offline-chat -- vim -Nu NONE -n -i NONE -Z -X -- /var/lib/codex-enclave/prompt.md
+```
+
+Use your own administrator authorization to run the editor, not the chat
+password. Avoid `sudoedit`: it copies the file to your ordinary account.
+Keep the directory mode 0700 and the file mode 0600, both owned by the
+offline account. Use a regular file with nonempty UTF-8 text, no NUL bytes,
+at most 64 KiB. The prompt counts toward the model's context limit.
+
+The file supplies the entire system prompt at the next login. It survives
+logout. Editing it cannot change a running chat. The model has no access
+to the directory, but it receives the text and can repeat it.
+
 ## Boundary
 
 Linux `su` handles the password. The account's login program takes no command.
-It runs Bubblewrap inside a user namespace with subordinate IDs. The UI and
-worker have distinct IDs, roots and temporary filesystems. Neither receives
-a host home, procfs, shell, display socket or a route off the machine.
+It runs Bubblewrap inside a user namespace with subordinate IDs. The login
+mounts the checked prompt file read-only outside both the UI and worker
+roots. The UI and worker have distinct IDs, roots and temporary filesystems.
+Neither receives a host home, procfs, shell, display socket or a route off
+the machine.
 The inner Codex may warn that it cannot find Bubblewrap on PATH: the outer
 login used it to build the enclosure, not as an in-chat tool.
 
@@ -93,8 +114,9 @@ sudo /usr/bin/python3 -ISB scripts/enclave/provision.py /path/to/bundle MANIFEST
 
 Provisioning refuses an existing login or installation. It verifies the
 copies in administrator custody, creates a locked system account with
-subordinate IDs and checks a blank login on a disposable PTY. It does not
-test a password or send a prompt. If it fails, leave the account locked.
+subordinate IDs, initializes its private prompt file and checks a blank
+login on a disposable PTY. It does not test a password or send a prompt.
+If it fails, leave the account locked.
 Only after success, set the password yourself with `sudo passwd offline-chat`
 (substitute the chosen login). Remove the staging copy when finished.
 

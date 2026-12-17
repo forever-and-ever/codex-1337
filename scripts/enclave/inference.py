@@ -3,18 +3,21 @@
 import contextlib
 import http.client
 import json
+import os
 import re
 import select
 import socket
 import threading
 from collections.abc import Iterable, Iterator
-from typing import BinaryIO
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import BinaryIO, Self
 
 from settings import Settings
 
 ENGINE = "/engine/ipc/model.sock"
 PATH = "/v1/responses"
-INSTRUCTIONS = "You are an offline assistant. You have no tools or web access."
+MAX_PROMPT = 64 << 10
 MAX_REQUEST = 1 << 20
 MAX_STREAM = 16 << 20
 MAX_FRAME = 2 << 20
@@ -34,7 +37,7 @@ def unique(pairs: list[tuple[str, object]]) -> Object:
 
 def obj(value: object) -> Object:
     if not isinstance(value, dict):
-        raise ValueError("Expected object")
+        raise TypeError("Expected object")
     return value
 
 
@@ -54,14 +57,33 @@ def encode(value: object) -> bytes:
     ).encode()
 
 
-def project(data: bytes, profile: Settings) -> bytes:
+@dataclass(frozen=True, slots=True)
+class Chat:
+    settings: Settings
+    instructions: str = field(repr=False)
+
+    @classmethod
+    def load(cls, settings: Settings, path: Path) -> Self:
+        with path.open("rb") as source:
+            before = os.fstat(source.fileno())
+            data = source.read(MAX_PROMPT + 1)
+            after = os.fstat(source.fileno())
+        require(before.st_ctime_ns == after.st_ctime_ns)
+        require(len(data) == before.st_size <= MAX_PROMPT)
+        text = data.decode("utf-8")
+        require(bool(text.strip()) and "\x00" not in text)
+        return cls(settings, text)
+
+
+def project(data: bytes, chat: Chat) -> bytes:
+    profile = chat.settings
     request = decode(data)
     require(request["model"] == profile.model and request["stream"] is True)
     require(request.get("store", False) is False and request.get("tools", []) == [])
     messages = []
     items = request["input"]
     if not isinstance(items, list):
-        raise ValueError("Expected messages")
+        raise TypeError("Expected messages")
     for raw in items:
         message = obj(raw)
         require(message["type"] == "message")
@@ -84,7 +106,7 @@ def project(data: bytes, profile: Settings) -> bytes:
     payload = encode(
         {
             "model": profile.model,
-            "instructions": INSTRUCTIONS,
+            "instructions": chat.instructions,
             "input": messages,
             "stream": True,
             "store": False,
@@ -95,7 +117,7 @@ def project(data: bytes, profile: Settings) -> bytes:
     return payload
 
 
-def read_request(client: socket.socket, profile: Settings) -> bytes:
+def read_request(client: socket.socket) -> bytes:
     with client.makefile("rb") as stream:
         require(stream.readline(128) == b"POST /v1/responses HTTP/1.1\r\n")
         headers = {}
@@ -122,7 +144,7 @@ def read_request(client: socket.socket, profile: Settings) -> bytes:
         require(size.isdigit() and len(size) <= 7 and 0 < int(size) <= MAX_REQUEST)
         data = stream.read(int(size))
         require(len(data) == int(size))
-        return project(data, profile)
+        return data
 
 
 def chunks(stream: BinaryIO, limit: int) -> Iterator[bytes]:
@@ -310,11 +332,12 @@ def request(
             watcher.join()
 
 
-def exchange(client: socket.socket, profile: Settings) -> None:
+def exchange(client: socket.socket, chat: Chat) -> None:
+    profile = chat.settings
     client.settimeout(20)
     failure = b"400 Bad Request"
     try:
-        payload = read_request(client, profile)
+        payload = project(read_request(client), chat)
         failure = b"502 Bad Gateway"
         with request(client, PATH + "/input_tokens", payload) as reply:
             require(reply.headers.get_content_type() == "application/json")

@@ -72,7 +72,8 @@ def private(path: Path, uid: int) -> None:
         raise OSError(c.get_errno(), "Cannot create disposable storage")
 
 
-def prepare(settings: Settings) -> None:
+def prepare(chat: inference.Chat) -> None:
+    settings = chat.settings
     if os.getpid() != 1 or os.getuid() != 0 or Path("/proc/self").exists():
         raise RuntimeError("Not a private root")
     if socket.if_nameindex() != [(1, "lo")]:
@@ -100,7 +101,7 @@ def prepare(settings: Settings) -> None:
     folder.mkdir()
     catalog = {
         "slug": settings.model,
-        "base_instructions": inference.INSTRUCTIONS,
+        "base_instructions": chat.instructions,
         "display_name": settings.model,
         "description": "Offline text chat. No tools or network.",
         "context_window": settings.context,
@@ -245,7 +246,7 @@ def wait_for_model(pid: int) -> bool:
     raise TimeoutError("The inference worker did not start")
 
 
-def adapter(settings: Settings) -> int:
+def adapter(chat: inference.Chat) -> int:
     with socket.socket(socket.AF_INET) as listener:
         listener.bind(("127.0.0.1", 8080))
         listener.listen(1)
@@ -265,7 +266,7 @@ def adapter(settings: Settings) -> int:
                 while True:
                     client, _ = service.accept()
                     with client:
-                        inference.exchange(client, settings)
+                        inference.exchange(client, chat)
         finally:
             os._exit(125)
 
@@ -320,14 +321,20 @@ def main() -> None:
         time.sleep(2)
         return
     settings = Settings.load(Path("/"))
-    prepare(settings)
+    try:
+        chat = inference.Chat.load(settings, Path("/prompt.md"))
+    except (OSError, ValueError):
+        print("Check prompt.md: expected nonempty UTF-8 text up to 64 KiB.", flush=True)
+        time.sleep(2)
+        sys.exit(1)
+    prepare(chat)
     print("Loading the local model…  Ctrl+C cancels.", flush=True)
     original = tty.setraw(0)
     try:
         model = worker(settings, sys.argv[1])
         if not wait_for_model(model):
             return
-        relay = adapter(settings)
+        relay = adapter(chat)
         termios.tcflush(0, termios.TCIFLUSH)
         terminal, client = console()
         assume(SCREEN)

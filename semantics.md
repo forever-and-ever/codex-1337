@@ -233,7 +233,14 @@ One successful local login authorizes one terminal session, never a reusable
 grant. Before login the launcher accepts no prompt. Quit, terminal loss and
 input expiry terminate the session, including inference and its private
 storage. A response, timer or repaint cannot extend the input lease. A new
-session starts empty and requires fresh authentication.
+session starts without conversation history and requires fresh authentication.
+
+The account's system prompt persists independently of chats. Each login
+takes one private, read-only snapshot. The model catalog and every local
+inference request use that same text, including during compaction. A later
+edit affects only a later login. Neither the client nor the worker receives
+the storage directory or authority to change the file. An unreadable,
+nonprivate or invalid prompt stops startup; never substitute other text.
 
 The only conversation endpoints are the operator's terminal and one local
 text model. The UI, embedded server and worker have no route to outside
