@@ -276,7 +276,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
             model: "claude-sonnet-5".into(),
             effort: None,
             service_tier: None,
-            transport: Default::default(),
+            transport: codex_protocol::openrouter::OpenRouterTransport::default(),
         }),
     };
     std::fs::write(

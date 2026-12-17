@@ -141,7 +141,11 @@ FIXTURE_BINARIES = (
             "core_test_support",
         ),
     ),
-    ("codex-message-board-mcp", "codex-message-board-mcp", ("codex-core",)),
+    (
+        "codex-message-board-mcp",
+        "codex-message-board-mcp",
+        ("codex-app-server", "codex-core"),
+    ),
     ("codex-plugin-host", "codex-plugin-test-helper", ("codex-plugin-host",)),
     (
         "codex-rmcp-client",
@@ -436,7 +440,8 @@ def main() -> int:
                     built = {
                         record["target"]["name"]: record["executable"]
                         for record in map(json.loads, artifacts.splitlines())
-                        if record["reason"] == "compiler-artifact" and record["executable"]
+                        if record["reason"] == "compiler-artifact"
+                        and record["executable"]
                     }
                     for _, binary in fixtures:
                         environment[f"CARGO_BIN_EXE_{binary}"] = built[binary]
