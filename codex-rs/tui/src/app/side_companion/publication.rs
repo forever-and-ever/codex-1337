@@ -6,8 +6,10 @@ use crate::app_event_sender::AppEventSender;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::FinalMessageSeparator;
 use crate::history_cell::HistoryCell;
+use crate::history_cell::HistoryTimestamp;
 use crate::streaming::completion::PreparationToken;
 use crate::streaming::completion::PreparedStream;
+use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_protocol::ThreadId;
 use std::collections::VecDeque;
@@ -46,11 +48,11 @@ impl PublicationQueue {
         &mut self,
         display: &mut CapturedSideDisplay,
         turn: &str,
-        item: &ThreadItemPayload,
+        item: &ThreadItem,
         thread_id: ThreadId,
         events: &AppEventSender,
     ) -> bool {
-        match item {
+        match &item.payload {
             ThreadItemPayload::AgentMessage {
                 id,
                 text,
@@ -68,6 +70,8 @@ impl PublicationQueue {
                 let prepared = PreparedStream::pending(thread_id, id.clone());
                 let token = prepared.event_token();
                 self.pending.push_back(PendingCell::Stream(prepared));
+                let timestamp =
+                    HistoryTimestamp::response(item.started_at_ms, item.completed_at_ms);
                 let source = text.clone();
                 let questions = questions.clone().unwrap_or_default();
                 let cwd = display.cwd.to_path_buf();
@@ -78,17 +82,18 @@ impl PublicationQueue {
                         &source,
                         cwd.as_path(),
                     );
-                    let cell = Arc::new(AgentMarkdownCell::from_parsed_message(
+                    let mut cell = AgentMarkdownCell::from_parsed_message(
                         markdown.visible_markdown,
                         source,
                         cwd.as_path(),
                         visualizations,
                         &questions,
-                    ));
+                    );
+                    cell.timestamp = timestamp;
                     events.send(AppEvent::SideCellPrepared {
                         thread_id,
                         token,
-                        cell,
+                        cell: Arc::new(cell),
                     });
                 });
                 display.last_completed_agent_message =

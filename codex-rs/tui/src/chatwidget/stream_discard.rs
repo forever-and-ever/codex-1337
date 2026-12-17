@@ -8,6 +8,7 @@ impl ChatWidget {
         if discarded(self.transcript.streaming_agent_item.as_ref()) {
             self.stream_controller = None;
             self.transcript.streaming_agent_item = None;
+            self.transcript.agent_timestamp = None;
         }
         if discarded(self.transcript.streaming_plan_item.as_ref()) {
             self.plan_stream_controller = None;

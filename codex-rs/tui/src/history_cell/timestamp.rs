@@ -18,6 +18,16 @@ impl HistoryTimestamp {
             .map(|time| Self(time.with_timezone(&Local).time()))
     }
 
+    /// A streamed reply keeps its opening time when loaded from history.
+    pub(crate) fn response(
+        started_at_ms: Option<i64>,
+        completed_at_ms: Option<i64>,
+    ) -> Option<Self> {
+        started_at_ms
+            .and_then(Self::from_millis)
+            .or_else(|| completed_at_ms.and_then(Self::from_millis))
+    }
+
     /// The clock, right-aligned in its column.
     pub(crate) fn span(self) -> Span<'static> {
         let width = usize::from(crate::transcript_geometry::CLOCK_COLUMNS) - 1;

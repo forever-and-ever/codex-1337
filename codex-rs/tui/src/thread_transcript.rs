@@ -9,6 +9,7 @@ use crate::app_server_session::HistoryHydrationScope;
 use crate::git_action_directives::parse_assistant_markdown;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::HistoryCell;
+use crate::history_cell::HistoryTimestamp;
 use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::ReasoningSummaryCell;
 use crate::history_cell::UserHistoryCell;
@@ -484,6 +485,8 @@ fn item_to_cells(
                 );
                 cell = cell.with_questions(questions.as_deref().unwrap_or_default());
                 cell.item_id = Some(id);
+                cell.timestamp =
+                    HistoryTimestamp::response(item_started_at_ms, item_completed_at_ms);
                 cells.push(Arc::new(cell));
             }
         }

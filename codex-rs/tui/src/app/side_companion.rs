@@ -13,6 +13,7 @@ use crate::streaming::completion::PreparedStream;
 use crate::transcript_view::TranscriptView;
 use chrono::Local;
 use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::ThreadId;
@@ -66,9 +67,9 @@ impl SideCompanion {
                 ));
             }
             ServerNotification::ItemCompleted(event) => {
-                let item = &event.item.payload;
+                let item = &event.item;
                 if store.is_realtime_delegated_turn(&event.turn_id)
-                    && crate::chatwidget::is_private_realtime_agent_item(item)
+                    && crate::chatwidget::is_private_realtime_agent_item(&item.payload)
                 {
                     return false;
                 }
@@ -80,8 +81,8 @@ impl SideCompanion {
                 if event.turn.status != TurnStatus::InProgress =>
             {
                 let turn = &event.turn;
-                for item in turn.item_payloads() {
-                    if matches!(item, ThreadItemPayload::CommandExecution { .. }) {
+                for item in &turn.items {
+                    if matches!(item.payload, ThreadItemPayload::CommandExecution { .. }) {
                         self.finish_item(&turn.id, item, thread_id, events);
                     }
                 }
@@ -89,11 +90,6 @@ impl SideCompanion {
                     && let Some((item, _)) = crate::chatwidget::final_agent_message(
                         turn,
                         store.is_realtime_delegated_turn(&turn.id),
-                    )
-                    && crate::chatwidget::needs_agent_message(
-                        self.display.last_completed_agent_message.as_ref(),
-                        &turn.id,
-                        item,
                     )
                 {
                     self.finish_item(&turn.id, item, thread_id, events);
@@ -121,11 +117,11 @@ impl SideCompanion {
     fn finish_item(
         &mut self,
         turn: &str,
-        item: &ThreadItemPayload,
+        item: &ThreadItem,
         thread_id: ThreadId,
         events: &AppEventSender,
     ) -> bool {
-        match item {
+        match &item.payload {
             ThreadItemPayload::AgentMessage { .. } => {
                 return self.publication.prepare_answer(
                     &mut self.display,

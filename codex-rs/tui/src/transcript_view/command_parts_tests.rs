@@ -22,6 +22,7 @@ use std::time::Duration;
 #[test]
 fn delivered_async_message_renders_only_the_response() {
     use codex_app_server_protocol::AgentMessageDelivery;
+    use codex_app_server_protocol::ThreadItem;
     use codex_app_server_protocol::ThreadItemPayload;
     use codex_protocol::models::FunctionCallOutputContentItem;
 
@@ -42,7 +43,9 @@ fn delivered_async_message_renders_only_the_response() {
             text: receipt.into(),
         }]),
     ] {
-        let cells = crate::thread_transcript::thread_items_to_transcript_cells(
+        // An async response has no message bill to supply a missing clock.
+        let sent = 1_700_000_000_000;
+        let cells = crate::thread_transcript::project_items(
             None,
             std::path::Path::new("/workspace"),
             [
@@ -62,7 +65,17 @@ fn delivered_async_message_renders_only_the_response() {
                     namespace: Some("functions".into()),
                     output,
                 },
-            ],
+            ]
+            .map(|payload| {
+                (
+                    Some("turn"),
+                    ThreadItem {
+                        payload,
+                        started_at_ms: None,
+                        completed_at_ms: Some(sent),
+                    },
+                )
+            }),
             crate::thread_transcript::RawReasoningVisibility::Hidden,
             None,
             &|_| crate::multi_agents::AgentMetadata::default(),
@@ -70,6 +83,15 @@ fn delivered_async_message_renders_only_the_response() {
         );
         let frame = tests::text(&tests::render(&mut view, &cells, 100, 16));
         assert_eq!(frame.matches(message).count(), 1, "{frame}");
+        let clock = crate::history_cell::HistoryTimestamp::from_millis(sent)
+            .unwrap()
+            .span();
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("Response") && line.contains(clock.content.trim())),
+            "{frame}"
+        );
         assert!(!frame.contains("Command"), "{frame}");
         assert_eq!(cells.len(), 1);
     }

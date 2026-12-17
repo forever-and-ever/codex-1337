@@ -211,6 +211,12 @@ async fn dialogue_pages_skip_work_and_rejoin_the_same_prompt() -> Result<()> {
         before
     );
     assert_eq!(crate::app_backtrack::user_count(&app.transcript_cells), 2);
+    assert!(app.transcript_cells.iter().any(|cell| {
+        cell.copy_source() == Some("Oldest answer")
+            && cell
+                .transcript_timestamp()
+                .is_some_and(|clock| clock.span().content.trim() == "14:32")
+    }));
     let oldest = crate::app_backtrack::nth_user_position(&app.transcript_cells, 0).unwrap();
     app.transcript_view
         .jump_to_entry(&app.transcript_cells, oldest);

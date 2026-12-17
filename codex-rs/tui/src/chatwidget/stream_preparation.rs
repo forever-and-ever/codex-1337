@@ -217,7 +217,11 @@ impl ChatWidget {
         completed: Option<&str>,
         questions: &[codex_protocol::items::AsyncUserInputQuestion],
     ) -> Option<StreamController> {
-        let controller = self.stream_controller.take()?;
+        let mut controller = self.stream_controller.take()?;
+        // A delta can open the stream before the first timed notification arrives.
+        if completed.is_some() && controller.item_id == self.transcript.streaming_agent_item {
+            controller.timestamp = controller.timestamp.or(self.transcript.agent_timestamp);
+        }
         self.prepare_answer_stream(controller, completed, questions)
     }
 

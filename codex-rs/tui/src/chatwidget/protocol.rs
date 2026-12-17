@@ -580,7 +580,7 @@ impl ChatWidget {
                     )
                 {
                     self.handle_thread_item(
-                        codex_app_server_protocol::ThreadItem::untimed(item.clone()),
+                        item.clone(),
                         notification.turn.id.clone(),
                         replay_kind
                             .map_or(ThreadItemRenderSource::Live, ThreadItemRenderSource::Replay),
@@ -589,7 +589,7 @@ impl ChatWidget {
                 if replay_kind.is_none()
                     && let Some((item, _)) = last_agent_message
                 {
-                    self.speak_completed_realtime_delegation(&notification.turn.id, item);
+                    self.speak_completed_realtime_delegation(&notification.turn.id, &item.payload);
                 }
                 self.last_non_retry_error = None;
                 self.record_final_response(&notification.turn);
@@ -850,23 +850,28 @@ impl ChatWidget {
 pub(crate) fn final_agent_message(
     turn: &Turn,
     realtime_delegated: bool,
-) -> Option<(&ThreadItemPayload, &str)> {
-    turn.item_payloads().rev().find_map(|item| match item {
-        ThreadItemPayload::AgentMessage {
-            text,
-            phase: Some(MessagePhase::FinalAnswer) | None,
-            ..
-        } if !realtime_delegated || !realtime::is_private_realtime_agent_item(item) => {
-            Some((item, text.as_str()))
-        }
-        _ => None,
-    })
+) -> Option<(&ThreadItem, &str)> {
+    turn.items
+        .iter()
+        .rev()
+        .find_map(|item| match &item.payload {
+            ThreadItemPayload::AgentMessage {
+                text,
+                phase: Some(MessagePhase::FinalAnswer) | None,
+                ..
+            } if !realtime_delegated
+                || !realtime::is_private_realtime_agent_item(&item.payload) =>
+            {
+                Some((item, text.as_str()))
+            }
+            _ => None,
+        })
 }
 
 pub(crate) fn needs_agent_message(
     last: Option<&super::transcript::CompletedAgentMessage>,
     turn: &str,
-    item: &ThreadItemPayload,
+    item: &ThreadItem,
 ) -> bool {
     last.is_none_or(|message| message.turn_id != turn || message.item_id != item.id())
 }

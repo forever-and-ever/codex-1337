@@ -297,7 +297,11 @@ impl ChatWidget {
             started_at_ms,
             completed_at_ms,
         } = item;
-        let timestamp = completed_at_ms.and_then(history_cell::HistoryTimestamp::from_millis);
+        let timestamp = if matches!(item, ThreadItemPayload::AgentMessage { .. }) {
+            history_cell::HistoryTimestamp::response(started_at_ms, completed_at_ms)
+        } else {
+            completed_at_ms.and_then(history_cell::HistoryTimestamp::from_millis)
+        };
         if let ThreadItemPayload::CodeModeOwned(owned) = item {
             self.admit_code_mode_snapshot(owned, turn_id);
             return;
@@ -371,7 +375,9 @@ impl ChatWidget {
                 ) {
                     return;
                 }
-                if self.transcript.agent_timestamp.is_none() {
+                if self.transcript.streaming_agent_item.as_ref() != Some(&id)
+                    || self.transcript.agent_timestamp.is_none()
+                {
                     self.transcript.agent_timestamp = timestamp;
                 }
                 self.on_agent_message_item_completed(
