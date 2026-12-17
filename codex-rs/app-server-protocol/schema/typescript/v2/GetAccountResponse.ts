@@ -4,6 +4,9 @@
 import type { Account } from "./Account";
 
 export type GetAccountResponse = {/**
+ * Positive weekly ChatGPT reserve on the selected login. Absent if not set.
+ */
+weeklyReservePercent?: number, /**
  * Saved conversation or fresh-root binding; null for an unscoped global-account read.
  */
 accountId: string | null, account: Account | null, /**

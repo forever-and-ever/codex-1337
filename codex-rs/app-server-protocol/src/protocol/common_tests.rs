@@ -59,6 +59,7 @@ fn client_response_jsonrpc_parts_preserve_payloads_and_request_ids() -> Result<(
         ),
         (
             ClientResponsePayload::GetAccount(v2::GetAccountResponse {
+                weekly_reserve_percent: None,
                 display_name: None,
                 user_id: None,
                 account: Some(v2::Account::ApiKey {}),

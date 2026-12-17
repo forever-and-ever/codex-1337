@@ -6818,6 +6818,26 @@
           "properties": {
             "method": {
               "enum": [
+                "account/weeklyReserve/changed"
+              ],
+              "title": "Account/weeklyReserve/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/WeeklyReserveChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Account/weeklyReserve/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "account/weeklyReset/updated"
               ],
               "title": "Account/weeklyReset/updatedNotificationMethod",
@@ -16139,6 +16159,15 @@
             "description": "ChatGPT user ID belonging to this account response, when available.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "weeklyReservePercent": {
+            "description": "Positive weekly ChatGPT reserve on the selected login. Absent if not set.",
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -36418,6 +36447,12 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "WeeklyReserveChangedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "Refresh the displayed account. The notification carries no other login's settings.",
+        "title": "WeeklyReserveChangedNotification",
         "type": "object"
       },
       "WeeklyReserveParams": {

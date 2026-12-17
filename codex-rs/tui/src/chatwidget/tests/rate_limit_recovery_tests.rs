@@ -65,6 +65,7 @@ async fn rate_limit_recovery_preserves_settings_hold_and_clears_on_account_chang
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert!(!chat.input_queue.rate_limit_recovery_pending);

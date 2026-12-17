@@ -275,6 +275,7 @@ a shared daemon; selecting by ID/name or `--last` bypasses the browser.
 `/reserve 10` keeps the last 10% of this ChatGPT login’s weekly allowance
 for use outside Codex. `/reserve` shows the setting. `/reserve off` removes
 it. The setting applies across chats on this server and survives restarts.
+The composer tray shows **10% reserved** in chats on that login.
 
 At 11% left, Codex asks agents using that login to finish. A root on another
 provider can keep working; it gets a reminder to wind down ChatGPT subagents.

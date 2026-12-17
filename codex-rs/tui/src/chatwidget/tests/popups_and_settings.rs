@@ -2819,6 +2819,7 @@ async fn apps_installed_mentions_revoke_access_and_reject_stale_account_results(
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 
@@ -3805,6 +3806,7 @@ async fn model_picker_refresh_rejects_obsolete_and_unusable_replies() {
             display: chat.status_account_display().cloned(),
             plan: chat.current_plan_type(),
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert!(!chat.on_models_loaded(
@@ -4830,6 +4832,7 @@ async fn account_change_dismisses_the_previous_app_directory_snapshot() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     let after = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));

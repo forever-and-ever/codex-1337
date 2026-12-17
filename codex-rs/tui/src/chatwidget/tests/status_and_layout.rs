@@ -2117,6 +2117,7 @@ async fn account_update_clears_derived_usage_limit_state_and_prompt() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 
@@ -3978,6 +3979,7 @@ async fn account_update_clears_workspace_headline_state() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 
@@ -4007,6 +4009,7 @@ async fn workspace_headline_fetch_allows_backend_auth_without_chatgpt_account() 
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 
@@ -4051,6 +4054,7 @@ async fn account_update_discards_stale_workspace_headline_results() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     let stale_request_id = take_workspace_headline_request_id(&mut rx);
@@ -4065,6 +4069,7 @@ async fn account_update_discards_stale_workspace_headline_results() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     let current_request_id = take_workspace_headline_request_id(&mut rx);

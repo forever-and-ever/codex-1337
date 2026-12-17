@@ -2343,6 +2343,7 @@ server_notification_definitions! {
     McpServerEventStream => "mcpServer/event/stream/notification" (v2::McpServerEventStreamNotification),
     AccountUpdated => "account/updated" (v2::AccountUpdatedNotification),
     GatewayOAuthChanged => "account/gatewayOAuth/changed" (v2::GatewayOAuthChangedNotification),
+    WeeklyReserveChanged => "account/weeklyReserve/changed" (v2::WeeklyReserveChangedNotification),
     WeeklyResetUpdated => "account/weeklyReset/updated" (v2::WeeklyResetUpdate),
     AccountRateLimitsUpdated => "account/rateLimits/updated" (v2::AccountRateLimitsUpdatedNotification),
     AppListUpdated => "app/list/updated" (v2::AppListUpdatedNotification),

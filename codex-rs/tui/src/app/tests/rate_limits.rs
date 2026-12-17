@@ -175,6 +175,7 @@ async fn accepted_rate_limit_read_updates_billing_after_its_status_card_is_gone(
             }),
             plan: Some(PlanType::Plus),
             requires_openai_auth: true,
+            ..Default::default()
         });
     let card_id = 1;
     app.chat_widget.show_status(Some(card_id));

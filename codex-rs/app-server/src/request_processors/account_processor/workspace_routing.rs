@@ -346,11 +346,16 @@ impl AccountRequestProcessor {
                 read.account_state.account.map(Account::from)
             }
         };
-        if let Some(Account::Chatgpt { workspace_name, .. }) = &mut account {
-            *workspace_name = read.workspace_name;
-        }
+        let weekly_reserve_percent =
+            if let Some(Account::Chatgpt { workspace_name, .. }) = &mut account {
+                *workspace_name = read.workspace_name;
+                self.weekly_reserve_percent(account_id.as_deref())
+            } else {
+                None
+            };
         Ok(Some(
             GetAccountResponse {
+                weekly_reserve_percent,
                 account_id,
                 display_name,
                 account,

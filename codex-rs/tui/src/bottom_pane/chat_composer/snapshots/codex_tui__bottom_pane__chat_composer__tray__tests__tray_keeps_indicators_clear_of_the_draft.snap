@@ -1,19 +1,18 @@
 ---
 source: tui/src/bottom_pane/chat_composer/tray_tests.rs
-assertion_line: 77
-expression: "format!(\"{}\\n---\\n{}\\n---\\n{}\", rows(&composer, 48, true, &[]),\nrows(&composer, 68, true, &alarms), rows(&composer, 48, false, &alarms[1..]))"
+expression: "format!(\"{}\\n---\\n{}\\n---\\n{}\", rows(&composer, 48, true, 0, &[]),\nrows(&composer, 68, true, 10, &alarms),\nrows(&composer, 48, false, 100, &alarms[1..]))"
 ---
-                                                
-› keep this draft                               
-                              󰜗  ↻ weekly reset 
-                             100% context left  
+
+› keep this draft
+                              󰜗  ↻ weekly reset
+                             100% context left
 ---
-                                                                    
-› keep this draft                                                   
-                                󰜗  ◷ 10-09 03:12 +1  ↻ weekly reset 
-                                                 100% context left  
+
+› keep this draft
+                  󰜗  10% reserved  ◷ 10-09 03:12 +1  ↻ weekly reset
+                                                 100% context left
 ---
-                                                
-› keep this draft                               
-                                       󰜗  ◷ #27 
+
+› keep this draft
+                        󰜗  100% reserved  ◷ #27
                              100% context left

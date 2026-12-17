@@ -433,6 +433,7 @@ async fn permission_discovery_discards_stale_results_and_preserves_covering_moda
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     chat.on_permission_profiles_loaded(second, Ok(Discovery::local(&chat.config)));

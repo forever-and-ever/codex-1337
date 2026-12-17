@@ -109,6 +109,7 @@ async fn resumed_initial_messages_render_history() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert!(chat.daybreak_enabled);

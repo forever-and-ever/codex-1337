@@ -425,6 +425,7 @@ default_claude_account = {}
         assert_eq!(
             account,
             GetAccountResponse {
+                weekly_reserve_percent: None,
                 account_id: Some(id.clone()),
                 user_id: None,
                 account: Some(Account::ClaudeSubscription {
@@ -725,6 +726,7 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         assert_eq!(
             response,
             GetAccountResponse {
+                weekly_reserve_percent: None,
                 account_id,
                 display_name: None,
                 user_id: Some(id.to_string()),
@@ -948,6 +950,12 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
             .chatgpt_user_id("alice"),
         AuthCredentialsStoreMode::File,
     )?;
+    let request = app.send_request("account/weeklyReserve", Some(json!({
+        "threadId": threads[0], "percent": 10,
+    }))).await?;
+    timeout(DEFAULT_READ_TIMEOUT, app.read_stream_until_notification_message("account/weeklyReserve/changed")).await??;
+    let _: codex_app_server_protocol::WeeklyReserveResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
     for (thread, expected) in threads.iter().zip(["bob:bob", "alice:alice", "bob:bob"]) {
         let request = app
             .send_request("thread/account/list", Some(json!({"threadId": thread})))
@@ -970,6 +978,7 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         assert_eq!(
             response,
             GetAccountResponse {
+                weekly_reserve_percent: (expected == "bob:bob").then_some(10),
                 display_name: None,
                 account_id: Some(expected.to_string()),
                 user_id: Some(id.to_string()),

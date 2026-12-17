@@ -95,6 +95,10 @@ seven-day Codex window. Zero disables the reserve. An account change
 selects another policy; a quota reset supplies another balance, not
 another policy. Setting a reserve never redeems a reset credit.
 
+The tray shows the configured percentage, not the remaining balance.
+It follows the displayed chat’s payer across login changes and edits from
+other clients. An unresolved payer or a disabled reserve has no indicator.
+
 For a positive floor, admit new model requests only with a recent, unexpired
 balance above that floor. Use the payer of the request, not the selected
 login in another chat. A request already admitted may finish. The floor

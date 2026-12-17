@@ -98,6 +98,7 @@ from .v2_all import TurnModerationMetadataNotification
 from .v2_all import TurnPlanUpdatedNotification
 from .v2_all import TurnStartedNotification
 from .v2_all import WarningNotification
+from .v2_all import WeeklyReserveChangedNotification
 from .v2_all import WeeklyResetUpdate
 from .v2_all import WindowsSandboxSetupCompletedNotification
 from .v2_all import WindowsWorldWritableWarningNotification
@@ -194,6 +195,7 @@ KnownNotificationPayload: TypeAlias = (
     | TurnPlanUpdatedNotification
     | TurnStartedNotification
     | WarningNotification
+    | WeeklyReserveChangedNotification
     | WeeklyResetUpdate
     | WindowsSandboxSetupCompletedNotification
     | WindowsWorldWritableWarningNotification
@@ -204,6 +206,7 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "account/login/completed": AccountLoginCompletedNotification,
     "account/rateLimits/updated": AccountRateLimitsUpdatedNotification,
     "account/updated": AccountUpdatedNotification,
+    "account/weeklyReserve/changed": WeeklyReserveChangedNotification,
     "account/weeklyReset/updated": WeeklyResetUpdate,
     "app/list/updated": AppListUpdatedNotification,
     "autoApprovalReview/strictReviewRequired": StrictReviewRequiredNotification,

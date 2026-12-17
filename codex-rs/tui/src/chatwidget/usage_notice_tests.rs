@@ -424,6 +424,7 @@ async fn notice_follows_threads_and_clears_on_account_change() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert_eq!(chat.usage_notice_state.current(), None);

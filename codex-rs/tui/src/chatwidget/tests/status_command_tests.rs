@@ -216,6 +216,7 @@ async fn account_update_rejects_stale_status_rate_limit_snapshots() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     chat.finish_status_rate_limit_refresh(request_id, vec![snapshot(/*percent*/ 92.0)]);
@@ -509,6 +510,7 @@ async fn status_command_requests_thread_usage_for_remote_connection_metadata() {
             }),
             plan: Some(PlanType::Business),
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     chat.remote_connection = Some(crate::status::remote_connection::RemoteConnectionStatus {
@@ -540,6 +542,7 @@ async fn status_command_requests_thread_usage_with_backend_only_authentication()
             }),
             plan: Some(PlanType::Business),
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert!(!chat.has_chatgpt_account());
@@ -577,6 +580,7 @@ async fn account_change_dismisses_status_during_usage_refresh() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 

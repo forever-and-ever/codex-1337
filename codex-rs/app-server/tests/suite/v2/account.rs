@@ -665,6 +665,7 @@ async fn set_auth_token_updates_account_and_notifies() -> Result<()> {
     assert_eq!(
         account,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             user_id: None,
@@ -751,6 +752,7 @@ async fn account_read_refresh_token_is_noop_in_external_mode() -> Result<()> {
     assert_eq!(
         account,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             user_id: None,
@@ -1718,6 +1720,7 @@ async fn login_survives_same_owner_token_refresh(
         };
         timeout(DEFAULT_READ_TIMEOUT, started.notified()).await?;
         let expected_account = GetAccountResponse {
+            weekly_reserve_percent: None,
             user_id: Some("device-user".to_string()),
             display_name: None,
             account_id: None,
@@ -2448,6 +2451,7 @@ async fn get_account_no_auth() -> Result<()> {
     assert_eq!(
         account,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             account_id: None,
             display_name: None,
             account: None,
@@ -2493,6 +2497,7 @@ async fn get_account_with_api_key() -> Result<()> {
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
 
     let expected = GetAccountResponse {
+        weekly_reserve_percent: None,
         display_name: None,
         account_id: None,
         user_id: None,
@@ -2532,6 +2537,7 @@ async fn get_account_when_auth_not_required() -> Result<()> {
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
 
     let expected = GetAccountResponse {
+        weekly_reserve_percent: None,
         display_name: None,
         account_id: None,
         account: None,
@@ -2565,6 +2571,7 @@ async fn account_reads_use_startup_config_when_config_reload_fails() -> Result<(
     assert_eq!(
         read_account(&mut mcp).await?,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             account: None,
@@ -2635,6 +2642,7 @@ async fn get_account_with_chatgpt() -> Result<()> {
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
 
     let expected = GetAccountResponse {
+        weekly_reserve_percent: None,
         display_name: None,
         account_id: None,
         user_id: Some("user-123".to_string()),
@@ -2769,6 +2777,7 @@ async fn get_account_with_chatgpt_plan_variants_returns_plan_type(
     assert_eq!(
         received,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             user_id: None,
@@ -2822,6 +2831,7 @@ async fn get_account_with_chatgpt_without_email() -> Result<()> {
     assert_eq!(
         received,
         GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             user_id: None,
@@ -2911,6 +2921,7 @@ async fn get_account_omits_chatgpt_after_permanent_refresh_failure() -> Result<(
         assert_eq!(
             received,
             GetAccountResponse {
+                weekly_reserve_percent: None,
                 user_id: None,
                 display_name: None,
                 account_id: None,
@@ -2961,6 +2972,7 @@ async fn get_account_with_chatgpt_missing_plan_claim_returns_unknown() -> Result
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
 
     let expected = GetAccountResponse {
+        weekly_reserve_percent: None,
         display_name: None,
         account_id: None,
         user_id: None,

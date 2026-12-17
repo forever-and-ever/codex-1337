@@ -1,0 +1,6 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Refresh the displayed account. The notification carries no other login's settings.",
+  "title": "WeeklyReserveChangedNotification",
+  "type": "object"
+}

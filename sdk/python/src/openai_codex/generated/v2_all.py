@@ -8632,6 +8632,12 @@ class WebSearchToolConfig(BaseModel):
     location: WebSearchLocation | None = None
 
 
+class WeeklyReserveChangedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
 class WeeklyReserveParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11000,6 +11006,14 @@ class GetAccountResponse(BaseModel):
             description="ChatGPT user ID belonging to this account response, when available.",
         ),
     ] = None
+    weekly_reserve_percent: Annotated[
+        int | None,
+        Field(
+            alias="weeklyReservePercent",
+            description="Positive weekly ChatGPT reserve on the selected login. Absent if not set.",
+            ge=0,
+        ),
+    ] = None
 
 
 class GetWorkspaceMessagesParams(BaseModel):
@@ -12672,6 +12686,24 @@ class AccountGatewayOAuthChangedServerNotification(BaseModel):
         Field(title="Account/gatewayOAuth/changedNotificationMethod"),
     ]
     params: GatewayOAuthChangedNotification
+
+
+class AccountWeeklyReserveChangedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["account/weeklyReserve/changed"],
+        Field(title="Account/weeklyReserve/changedNotificationMethod"),
+    ]
+    params: WeeklyReserveChangedNotification
 
 
 class TurnModerationMetadataServerNotification(BaseModel):
@@ -18302,6 +18334,7 @@ class ServerNotification(
         | McpServerEventStreamNotificationServerNotification
         | AccountUpdatedServerNotification
         | AccountGatewayOAuthChangedServerNotification
+        | AccountWeeklyReserveChangedServerNotification
         | AccountWeeklyResetUpdatedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
@@ -18402,6 +18435,7 @@ class ServerNotification(
         | McpServerEventStreamNotificationServerNotification
         | AccountUpdatedServerNotification
         | AccountGatewayOAuthChangedServerNotification
+        | AccountWeeklyReserveChangedServerNotification
         | AccountWeeklyResetUpdatedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification

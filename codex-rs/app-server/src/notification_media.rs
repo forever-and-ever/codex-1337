@@ -120,6 +120,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::McpServerStatusUpdated(_)
         | ServerNotification::McpServerEventStream(_)
         | ServerNotification::AccountUpdated(_)
+        | ServerNotification::WeeklyReserveChanged(_)
         | ServerNotification::WeeklyResetUpdated(_)
         | ServerNotification::AccountRateLimitsUpdated(_)
         | ServerNotification::AppListUpdated(_)

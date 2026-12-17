@@ -289,6 +289,7 @@ pub(super) async fn make_chatwidget_manual_with_auth(
                     workspace: None,
                 }),
                 plan: None,
+                ..Default::default()
             },
         ),
         backend_authority: crate::app_server_session::BackendAuthority::Reported(

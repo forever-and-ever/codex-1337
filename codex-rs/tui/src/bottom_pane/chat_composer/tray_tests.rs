@@ -7,11 +7,13 @@ fn rows(
     composer: &ChatComposer,
     width: u16,
     weekly_reset: bool,
+    reserve: u8,
     alarms: &[codex_app_server_protocol::AlarmSummary],
 ) -> String {
     let options = composer.resolve_render_options(ComposerRenderOptions {
         tray: ComposerTray {
             weekly_reset,
+            weekly_reserve_percent: std::num::NonZeroU8::new(reserve),
             alarms,
             ..Default::default()
         },
@@ -29,9 +31,11 @@ fn rows(
         .content
         .chunks(usize::from(width))
         .map(|row| {
-            row.iter()
+            let line = row
+                .iter()
                 .map(ratatui::buffer::Cell::symbol)
-                .collect::<String>()
+                .collect::<String>();
+            line.trim_end().to_owned()
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -76,8 +80,16 @@ fn tray_keeps_indicators_clear_of_the_draft() {
     ];
     insta::assert_snapshot!(format!(
         "{}\n---\n{}\n---\n{}",
-        rows(&composer, /*width*/ 48, true, &[]),
-        rows(&composer, /*width*/ 68, true, &alarms),
-        rows(&composer, /*width*/ 48, false, &alarms[1..])
+        rows(&composer, /*width*/ 48, true, /*reserve*/ 0, &[]),
+        rows(
+            &composer, /*width*/ 68, true, /*reserve*/ 10, &alarms
+        ),
+        rows(
+            &composer,
+            /*width*/ 48,
+            false,
+            /*reserve*/ 100,
+            &alarms[1..]
+        )
     ));
 }

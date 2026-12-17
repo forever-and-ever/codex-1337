@@ -1651,6 +1651,7 @@ async fn usage_command_runs_with_backend_auth_without_chatgpt_account_flag() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 

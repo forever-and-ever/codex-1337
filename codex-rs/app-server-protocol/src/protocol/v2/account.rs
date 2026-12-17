@@ -746,6 +746,10 @@ pub struct NewThreadAccountParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct GetAccountResponse {
+    /// Positive weekly ChatGPT reserve on the selected login. Absent if not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub weekly_reserve_percent: Option<u8>,
     /// Saved conversation or fresh-root binding; null for an unscoped global-account read.
     pub account_id: Option<String>,
     pub account: Option<Account>,

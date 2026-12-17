@@ -1319,6 +1319,7 @@ mod tests {
                     JSONRPCMessage::Response(JSONRPCResponse {
                         id: request.id,
                         result: serde_json::to_value(GetAccountResponse {
+                            weekly_reserve_percent: None,
                             user_id: None,
                             display_name: None,
                             account_id: None,
@@ -1381,6 +1382,7 @@ mod tests {
                 JSONRPCMessage::Response(JSONRPCResponse {
                     id: request.id,
                     result: serde_json::to_value(GetAccountResponse {
+                        weekly_reserve_percent: None,
                         user_id: None,
                         display_name: None,
                         account_id: None,
@@ -1466,6 +1468,7 @@ mod tests {
         assert_eq!(
             response,
             GetAccountResponse {
+                weekly_reserve_percent: None,
                 user_id: None,
                 display_name: None,
                 account_id: None,
@@ -1577,6 +1580,7 @@ mod tests {
                 JSONRPCMessage::Response(JSONRPCResponse {
                     id: request.id,
                     result: serde_json::to_value(GetAccountResponse {
+                        weekly_reserve_percent: None,
                         user_id: None,
                         display_name: None,
                         account_id: None,
@@ -1638,6 +1642,7 @@ mod tests {
         assert_eq!(
             first_response,
             GetAccountResponse {
+                weekly_reserve_percent: None,
                 user_id: None,
                 display_name: None,
                 account_id: None,

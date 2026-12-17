@@ -24,6 +24,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
             display: None,
             plan: Some(PlanType::Business),
             requires_openai_auth: false,
+            ..Default::default()
         });
     let selected = ThreadId::from_u128(/*value*/ 1);
     let other = ThreadId::new();
@@ -217,6 +218,7 @@ async fn selected_usage_is_cached_and_account_changes_discard_old_results() -> R
             display: None,
             plan: Some(PlanType::Ent26),
             requires_openai_auth: false,
+            ..Default::default()
         });
     let view = app.agents_overview_view(threads.to_vec(), Some(selected));
     app.agents_overview.visible_threads = view.thread_keys();

@@ -40,6 +40,13 @@ pub(super) struct AccountUi {
 }
 
 impl AccountUi {
+    pub(super) fn displayed_login(&self, thread: Option<ThreadId>) -> Option<&str> {
+        self.displayed
+            .as_ref()
+            .filter(|(shown, _)| *shown == thread)
+            .and_then(|(_, account)| account.account_id.as_deref())
+    }
+
     pub(super) fn changing_login(&self, thread: Option<ThreadId>) -> bool {
         self.selection_request.is_some() || thread.is_some_and(|id| self.pending.contains_key(&id))
     }
@@ -367,7 +374,7 @@ impl App {
         }
 
         let session_account = crate::app_server_session::SessionAccount::from(response.clone());
-        let display = session_account.display.clone();
+        let display = session_account.display.as_ref();
         let chatgpt = session_account.has_chatgpt_account();
         let account_label = response
             .display_name
@@ -406,7 +413,8 @@ impl App {
                 .displayed
                 .as_ref()
                 .is_some_and(|(shown, account)| *shown == thread_id && account == &response)
-            && self.chat_widget.status_account_display() == display.as_ref()
+            && self.chat_widget.status_account_display() == display
+            && self.chat_widget.weekly_reserve_percent() == session_account.weekly_reserve_percent
             && self.chat_widget.active_account_label == active_account_label
         {
             return;
@@ -442,7 +450,7 @@ impl App {
         {
             self.account_ui.displayed = Some((thread_id, response));
             self.chat_widget.active_account_label = active_account_label;
-            self.chat_widget.set_status_account_display(display);
+            self.chat_widget.set_account_metadata(session_account);
             self.chat_widget.refresh_status_line();
             return;
         }

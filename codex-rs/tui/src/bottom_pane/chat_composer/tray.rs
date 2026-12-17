@@ -14,6 +14,7 @@ use ratatui::text::Span;
 pub(crate) struct ComposerTray<'a> {
     pub(crate) cache: PromptCacheEstimate,
     pub(crate) weekly_reset: bool,
+    pub(crate) weekly_reserve_percent: Option<std::num::NonZeroU8>,
     pub(crate) alarms: &'a [AlarmSummary],
 }
 
@@ -22,6 +23,7 @@ impl Default for ComposerTray<'_> {
         Self {
             cache: PromptCacheEstimate::Cold,
             weekly_reset: false,
+            weekly_reserve_percent: None,
             alarms: &[],
         }
     }
@@ -46,6 +48,8 @@ impl ComposerTray<'_> {
                 Line::from(Span::styled(label, status_style(StatusTone::Attention)))
             }),
             super::alarm_indicator::line(self.alarms),
+            self.weekly_reserve_percent
+                .map(|percent| Line::from(format!("{percent}% reserved").cyan())),
             cold.then(|| Line::from("\u{F0717}".cyan())),
         ];
         let mut left = right;

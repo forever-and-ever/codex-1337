@@ -866,7 +866,7 @@ impl App {
             workspace_command_runner: self.workspace_command_runner.clone(),
             initial_user_message,
             enhanced_keys_supported: self.enhanced_keys_supported,
-            account: self.chat_widget.account_state(),
+            account: self.chat_widget.provisional_account(),
             backend_authority: self.chat_widget.backend_authority(),
             model_catalog: self.model_catalog.clone(),
             is_first_run: false,

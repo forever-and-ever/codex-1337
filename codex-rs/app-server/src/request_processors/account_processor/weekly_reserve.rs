@@ -7,6 +7,8 @@ use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::JSONRPCErrorError;
+use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::WeeklyReserveChangedNotification;
 use codex_app_server_protocol::WeeklyReserveParams;
 use codex_app_server_protocol::WeeklyReserveResponse;
 use codex_login::auth::weekly_reserve::Admission;
@@ -155,8 +157,17 @@ impl OpenAiStore {
             .map_or(Admission::Unavailable, |ledger| ledger.admission(id))
     }
 
+    fn percent(&self, id: &str) -> Result<Option<u8>, JSONRPCErrorError> {
+        self.ledger
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|ledger| ledger.floors.get(id).copied())
+            .map_err(|e| internal_error(format!("Cannot read weekly reserve: {e}")))
+    }
+
     // The file lock also covers requests still finishing after client disconnect.
-    fn set(&self, id: String, percent: u8) -> io::Result<()> {
+    fn set(&self, id: String, percent: u8) -> io::Result<bool> {
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -164,11 +175,11 @@ impl OpenAiStore {
             .open(self.home.join("weekly-reserve.openai.lock"))?;
         lock.lock()?;
         let mut floors = read(&self.home)?;
-        if percent == 0 {
-            floors.remove(&id);
+        let previous = if percent == 0 {
+            floors.remove(&id)
         } else {
-            floors.insert(id, percent);
-        }
+            floors.insert(id, percent)
+        };
         let file = NamedTempFile::new_in(&self.home)?;
         serde_json::to_writer(&file, &floors)?;
         file.as_file().sync_all()?;
@@ -185,7 +196,8 @@ impl OpenAiStore {
                 }
             }
         }
-        File::open(&self.home)?.sync_all()
+        File::open(&self.home)?.sync_all()?;
+        Ok(previous.unwrap_or_default() != percent)
     }
 }
 
@@ -228,6 +240,23 @@ impl WeeklyReserve for AccountRequestProcessor {
 }
 
 impl AccountRequestProcessor {
+    fn supports_weekly_reserve(&self) -> bool {
+        let config = self.scoped_config.as_ref().unwrap_or(&self.config);
+        config.model_provider.requires_openai_auth && self.scoped_provider_account.is_none()
+    }
+
+    pub(super) fn weekly_reserve_percent(&self, account_id: Option<&str>) -> Option<u8> {
+        if !self.supports_weekly_reserve() {
+            return None;
+        }
+        let id = account_id?;
+        // A damaged policy must not prevent the user from signing in or switching accounts.
+        self.weekly_reserve.percent(id).unwrap_or_else(|error| {
+            tracing::warn!(error = %error.message, "cannot display weekly reserve");
+            None
+        })
+    }
+
     pub(crate) async fn weekly_reserve(
         &self,
         params: WeeklyReserveParams,
@@ -236,8 +265,7 @@ impl AccountRequestProcessor {
             self.for_account_scope(params.thread_id.as_deref(), params.new_thread.as_ref()),
         )
         .await?;
-        let config = scoped.scoped_config.as_ref().unwrap_or(&scoped.config);
-        if !config.model_provider.requires_openai_auth || scoped.scoped_provider_account.is_some() {
+        if !scoped.supports_weekly_reserve() {
             return Err(invalid_request(
                 "/reserve is available only for saved ChatGPT logins.",
             ));
@@ -279,22 +307,20 @@ impl AccountRequestProcessor {
                 return Err(invalid_request("Reserve must be between 0 and 100%."));
             }
             Some(percent) => {
-                tokio::task::spawn_blocking(move || store.set(id, percent))
+                let changed = tokio::task::spawn_blocking(move || store.set(id, percent))
                     .await
                     .map_err(|e| internal_error(e.to_string()))?
                     .map_err(|e| internal_error(format!("Cannot save weekly reserve: {e}")))?;
+                if changed {
+                    self.outgoing
+                        .send_server_notification(ServerNotification::WeeklyReserveChanged(
+                            WeeklyReserveChangedNotification {},
+                        ))
+                        .await;
+                }
                 percent
             }
-            None => store
-                .ledger
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .map_err(|e| internal_error(format!("Cannot read weekly reserve: {e}")))?
-                .floors
-                .get(&id)
-                .copied()
-                .unwrap_or_default(),
+            None => store.percent(&id)?.unwrap_or_default(),
         };
         Ok(Some(WeeklyReserveResponse { percent }.into()))
     }

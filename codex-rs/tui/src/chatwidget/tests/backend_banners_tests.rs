@@ -248,6 +248,7 @@ async fn owner_notification_completion_cannot_cross_account_change() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     let current = chat

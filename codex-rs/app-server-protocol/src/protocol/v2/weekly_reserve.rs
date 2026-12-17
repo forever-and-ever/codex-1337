@@ -22,3 +22,8 @@ pub struct WeeklyReserveParams {
 pub struct WeeklyReserveResponse {
     pub percent: u8,
 }
+
+/// Refresh the displayed account. The notification carries no other login's settings.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[ts(export_to = "v2/")]
+pub struct WeeklyReserveChangedNotification {}

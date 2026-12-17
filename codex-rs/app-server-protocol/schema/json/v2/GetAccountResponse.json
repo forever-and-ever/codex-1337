@@ -169,6 +169,15 @@
         "string",
         "null"
       ]
+    },
+    "weeklyReservePercent": {
+      "description": "Positive weekly ChatGPT reserve on the selected login. Absent if not set.",
+      "format": "uint8",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
     }
   },
   "required": [

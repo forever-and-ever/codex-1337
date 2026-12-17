@@ -2286,6 +2286,7 @@ mod tests {
         let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
         let next_request_id = app_server.next_request_id;
         let account = GetAccountResponse {
+            weekly_reserve_percent: None,
             display_name: None,
             account_id: None,
             user_id: None,
@@ -2356,6 +2357,7 @@ mod tests {
                 .bootstrap_with_account(
                     &client_config,
                     GetAccountResponse {
+                        weekly_reserve_percent: None,
                         account_id: None,
                         display_name: None,
                         user_id: None,
@@ -4190,6 +4192,7 @@ mod tests {
             ),
         ] {
             let account = SessionAccount::from(GetAccountResponse {
+                weekly_reserve_percent: None,
                 account_id: None,
                 account: Some(codex_app_server_protocol::Account::Chatgpt {
                     email: None,

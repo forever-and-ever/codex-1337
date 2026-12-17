@@ -6,20 +6,35 @@ use super::CustomPromptView;
 use super::KeyCode;
 use super::SelectionItem;
 use super::SelectionViewParams;
-use super::StatusAccountDisplay;
 use super::ThreadId;
 use super::key_hint;
 use super::standard_popup_hint_line;
+use crate::app_server_session::BootstrapAccount;
+use crate::app_server_session::SessionAccount;
 use codex_app_server_protocol::AccountProvider;
 
 const ACCOUNT_PICKER_LOADING_VIEW: &str = "account-picker-loading";
 const CLAUDE_LOGIN_PENDING_VIEW: &str = "claude-login";
 
 impl ChatWidget {
-    pub(crate) fn set_status_account_display(&mut self, display: Option<StatusAccountDisplay>) {
+    pub(crate) fn weekly_reserve_percent(&self) -> Option<std::num::NonZeroU8> {
+        self.loaded_account()?.weekly_reserve_percent
+    }
+
+    pub(crate) fn set_account_metadata(&mut self, metadata: SessionAccount) {
         if let Some(account) = self.loaded_account_mut() {
-            account.display = display;
+            *account = metadata;
+            self.request_redraw();
         }
+    }
+
+    pub(crate) fn provisional_account(&self) -> BootstrapAccount {
+        let mut account = self.account_state();
+        if let BootstrapAccount::Loaded(login) = &mut account {
+            // Another conversation on the same provider can have a different payer.
+            login.weekly_reserve_percent = None;
+        }
+        account
     }
 
     pub(crate) fn show_account_picker(

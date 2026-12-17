@@ -7853,6 +7853,26 @@
           "properties": {
             "method": {
               "enum": [
+                "account/weeklyReserve/changed"
+              ],
+              "title": "Account/weeklyReserve/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WeeklyReserveChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Account/weeklyReserve/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "account/weeklyReset/updated"
               ],
               "title": "Account/weeklyReset/updatedNotificationMethod",
@@ -14128,6 +14148,10 @@
         }
       ]
     },
+    "WeeklyReserveChangedNotification": {
+      "description": "Refresh the displayed account. The notification carries no other login's settings.",
+      "type": "object"
+    },
     "WeeklyReset": {
       "properties": {
         "accountId": {
@@ -15466,6 +15490,26 @@
         "params"
       ],
       "title": "Account/gatewayOAuth/changedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "account/weeklyReserve/changed"
+          ],
+          "title": "Account/weeklyReserve/changedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/WeeklyReserveChangedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Account/weeklyReserve/changedNotification",
       "type": "object"
     },
     {

@@ -55,8 +55,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         plan: Some("Pro".into()),
         workspace: None,
     });
-    app.chat_widget
-        .set_status_account_display(selected_account.clone());
+    app.chat_widget.test_account_mut().display = selected_account.clone();
     app.handle_app_server_event(
         &server,
         AppServerEvent::ServerNotification(Box::new(ServerNotification::AccountUpdated(
@@ -191,6 +190,25 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         id: app.config.model_provider_id.clone(),
         name: app.config.model_provider.name.clone(),
     };
+    let reserve = async |app: &mut App,
+                         tui: &mut tui::Tui,
+                         server: &mut AppServerSession,
+                         percent| {
+        app.weekly_reserve(server, Some(percent));
+        app.settle_server_ui_requests(tui, server).await?;
+        let changed = time::timeout(Duration::from_secs(10), async {
+            loop {
+                let event = server.next_event().await.expect("connected app-server").event;
+                if matches!(&event, AppServerEvent::ServerNotification(n) if matches!(**n, ServerNotification::WeeklyReserveChanged(_))) {
+                    break event;
+                }
+            }
+        }).await?;
+        app.handle_app_server_event(server, changed).await;
+        app.settle_server_ui_requests(tui, server).await
+    };
+    reserve(&mut app, &mut tui, &mut server, 10).await?;
+    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("10% reserved"));
     app.chat_widget.insert_str("Keep this draft");
     app.chat_widget.attach_image(
         app.config.cwd.join("draft-image.png").to_path_buf(),
@@ -213,6 +231,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         ),
         (original_provider, original_model),
     ] {
+        let chatgpt = provider.id != "claude_subscription";
         app.handle_provider_model_event(
             &mut tui,
             &mut server,
@@ -232,6 +251,10 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         assert_eq!(
             recorded_params(&requests, "thread/start"),
             Vec::<serde_json::Value>::new()
+        );
+        assert_eq!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("10% reserved"),
+            chatgpt
         );
         // Reload must pin this draft's provider even if another TUI changes the global default.
         let retained = crate::reload::RetainedInput {
@@ -287,6 +310,9 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         "session_draft_provider_switch",
         render_bottom_popup(&app.chat_widget, /*width*/ 80)
     );
+
+    reserve(&mut app, &mut tui, &mut server, 0).await?;
+    assert!(!render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("% reserved"));
 
     // Visiting another conversation must not discard an unstarted composer's input.
     let replacement = app.chatwidget_init_for_forked_or_resumed_thread(

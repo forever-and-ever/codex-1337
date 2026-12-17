@@ -14,21 +14,15 @@ impl App {
                 .add_error_message("Wait for the account switch before using /reserve.".into());
             return;
         }
-        let expected_account_id = self
-            .account_ui
-            .displayed
-            .as_ref()
-            .filter(|(shown, _)| *shown == thread)
-            .and_then(|(_, account)| account.account_id.clone());
+        let expected = self.account_ui.displayed_login(thread).map(str::to_owned);
         let params = WeeklyReserveParams {
-            expected_account_id,
+            expected_account_id: expected.clone(),
             thread_id: thread.map(|id| id.to_string()),
             new_thread: thread
                 .is_none()
                 .then(|| server.draft_account_params(self.chat_widget.config_ref())),
             percent,
         };
-        let account_serial = self.account_ui.serial;
         let request_id = server.next_request_id();
         self.request_server(
             server,
@@ -39,7 +33,12 @@ impl App {
                 handle.request_typed::<WeeklyReserveResponse>(ClientRequest::WeeklyReserve { request_id, params }).await
             },
             move |app, _, result| {
-                if app.current_displayed_thread_id() != thread || app.account_ui.serial != account_serial {
+                // A successful write can invalidate the account read before this reply arrives.
+                if app.current_displayed_thread_id() != thread
+                    || app.account_ui.changing_login(thread)
+                    || expected.as_deref().is_some_and(|id| app.account_ui.displayed_login(thread) != Some(id))
+                    || !app.chat_widget.config_ref().model_provider.requires_openai_auth
+                {
                     return Ok(());
                 }
                 match result {

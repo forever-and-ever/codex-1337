@@ -340,6 +340,17 @@ impl App {
                 }
             }
 
+            ServerNotification::WeeklyReserveChanged(_) => {
+                if self
+                    .chat_widget
+                    .config_ref()
+                    .model_provider
+                    .requires_openai_auth
+                {
+                    self.read_displayed_account(app_server_client);
+                }
+                return;
+            }
             ServerNotification::WeeklyResetUpdated(update) => {
                 self.weekly_reset_updated(app_server_client, update.reset.clone());
                 return;

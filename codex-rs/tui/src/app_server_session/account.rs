@@ -67,6 +67,7 @@ impl AppServerSession {
 
 #[derive(Clone, Default)]
 pub(crate) struct SessionAccount {
+    pub(crate) weekly_reserve_percent: Option<std::num::NonZeroU8>,
     pub(crate) display: Option<StatusAccountDisplay>,
     pub(crate) plan: Option<codex_protocol::account::PlanType>,
     pub(crate) requires_openai_auth: bool,
@@ -85,6 +86,9 @@ impl From<GetAccountResponse> for SessionAccount {
                 workspace_name,
             }) => {
                 account.plan = Some(plan_type);
+                account.weekly_reserve_percent = response
+                    .weekly_reserve_percent
+                    .and_then(std::num::NonZeroU8::new);
                 Some(StatusAccountDisplay::ChatGpt {
                     email,
                     plan: Some(plan_type_display_name(plan_type)),

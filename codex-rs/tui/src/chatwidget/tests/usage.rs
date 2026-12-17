@@ -258,6 +258,7 @@ async fn account_update_invalidates_usage_menu_refresh_when_visible_state_is_unc
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     chat.finish_usage_menu_rate_limit_refresh(
@@ -880,6 +881,7 @@ async fn account_change_invalidates_pending_reset_requests() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
 
@@ -1007,6 +1009,7 @@ async fn account_change_dismisses_reset_popup_beneath_overlay() {
             }),
             plan: None,
             requires_openai_auth: chat.requires_openai_auth(),
+            ..Default::default()
         });
     };
     assert!(!chat.show_rate_limit_reset_confirmation(
