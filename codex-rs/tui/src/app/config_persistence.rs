@@ -250,6 +250,11 @@ impl App {
         app_server: &mut AppServerSession,
         selection: PermissionProfileSelection,
     ) {
+        if self.chat_widget.session_draft.is_some() {
+            self.chat_widget.draft_context.profile = Some(selection);
+            self.chat_widget.refresh_status_line();
+            return;
+        }
         if self.reject_pending_permission_change() {
             self.chat_widget
                 .retain_input_after_failed_permission_selection();

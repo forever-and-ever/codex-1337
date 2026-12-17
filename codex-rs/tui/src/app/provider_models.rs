@@ -1,4 +1,4 @@
-//! Switching provider starts a new conversation; the current history is never reinterpreted.
+//! A new provider can own a draft, never the current conversation's history.
 
 use super::App;
 use super::AppEvent;
@@ -22,9 +22,40 @@ pub(crate) struct ProviderModelChoice {
     pub(crate) effort: codex_protocol::openai_models::ReasoningEffort,
 }
 
+impl From<ProviderModelChoice> for codex_app_server_protocol::DraftModel {
+    fn from(choice: ProviderModelChoice) -> Self {
+        let mut model = choice.model.model;
+        let mut transport = codex_protocol::openrouter::OpenRouterTransport::Live;
+        if choice.provider.id == codex_model_provider_info::OPENROUTER_PROVIDER_ID
+            && let Some(base) = model.strip_suffix(":batch")
+        {
+            model.truncate(base.len());
+            transport = codex_protocol::openrouter::OpenRouterTransport::Batch;
+        }
+        Self {
+            provider: choice.provider.id,
+            model,
+            effort: Some(choice.effort),
+            service_tier: Some("default".into()),
+            transport,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum ProviderModelEvent {
     Open(ModelProviderOption),
+    BrowseDraft,
+    DraftAccounts,
+    DraftLogin {
+        provider: codex_app_server_protocol::AccountProvider,
+        id: String,
+    },
+    DraftName(String),
+    Resolve {
+        id: Uuid,
+        model: codex_app_server_protocol::DraftModel,
+    },
     Loaded {
         request_id: Uuid,
         provider: ModelProviderOption,
@@ -41,6 +72,20 @@ impl App {
         event: ProviderModelEvent,
     ) {
         match event {
+            ProviderModelEvent::BrowseDraft => self.browse_draft_models(server),
+            ProviderModelEvent::DraftAccounts => self.browse_draft_accounts(server),
+            ProviderModelEvent::DraftLogin { provider, id } => {
+                self.select_draft_account(server, provider, id);
+            }
+            ProviderModelEvent::DraftName(name) => {
+                if self.chat_widget.session_draft.is_some() {
+                    self.chat_widget.draft_context.name = Some(name);
+                    self.chat_widget.refresh_status_line();
+                }
+            }
+            ProviderModelEvent::Resolve { id, model } => {
+                self.resolve_draft(server, id, Some(model));
+            }
             ProviderModelEvent::Open(provider)
                 if provider.id == codex_model_provider_info::OPENROUTER_PROVIDER_ID =>
             {

@@ -37,6 +37,96 @@ impl ChatWidget {
         account
     }
 
+    pub(crate) fn draft_provider(&self) -> Option<AccountProvider> {
+        use codex_model_provider_info::ModelProviderAdapter;
+        self.session_draft?;
+        match self.config.model_provider.adapter {
+            ModelProviderAdapter::OpenaiCompatible => self
+                .config
+                .model_provider
+                .requires_openai_auth
+                .then_some(AccountProvider::Openai),
+            ModelProviderAdapter::ClaudeSubscription => Some(AccountProvider::ClaudeSubscription),
+            ModelProviderAdapter::OpenRouter => Some(AccountProvider::OpenRouter),
+        }
+    }
+
+    pub(crate) fn show_draft_accounts(
+        &mut self,
+        provider: AccountProvider,
+        response: codex_app_server_protocol::ThreadAccountListResponse,
+    ) {
+        let current = self.draft_account_id(&self.config.model_provider_id);
+        let row = |id: String, name: Option<String>, detail: Option<String>| {
+            let name = name.unwrap_or_else(|| id.clone());
+            SelectionItem {
+                description: detail.filter(|value| value != &name),
+                name,
+                is_current: current == Some(id.as_str()),
+                actions: vec![Box::new(move |tx| {
+                    tx.send(AppEvent::ProviderModel(
+                        crate::app::ProviderModelEvent::DraftLogin {
+                            provider,
+                            id: id.clone(),
+                        },
+                    ));
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            }
+        };
+        let mut items: Vec<_> = match provider {
+            AccountProvider::Openai => response
+                .accounts
+                .into_iter()
+                .map(|account| {
+                    row(
+                        account.id,
+                        account
+                            .nickname
+                            .or(account.alias)
+                            .or_else(|| account.email.clone()),
+                        account.email.or(account.plan),
+                    )
+                })
+                .collect(),
+            AccountProvider::ClaudeSubscription => response
+                .claude_accounts
+                .into_iter()
+                .map(|account| {
+                    row(
+                        account.id,
+                        account.nickname.or_else(|| account.email.clone()),
+                        account.status.or(account.email),
+                    )
+                })
+                .collect(),
+            AccountProvider::OpenRouter => response
+                .openrouter_keys
+                .into_iter()
+                .map(|status| row(status.key.name.to_string(), None, None))
+                .collect(),
+        };
+        if provider == AccountProvider::ClaudeSubscription {
+            items.push(SelectionItem {
+                name: "Add Claude account".into(),
+                actions: vec![Box::new(|tx| tx.send(AppEvent::AddClaudeAccount))],
+                dismiss_on_select: true,
+                ..Default::default()
+            });
+        }
+        if items.is_empty() {
+            self.add_error_message("No saved accounts for this provider.".into());
+            return;
+        }
+        self.bottom_pane.show_selection_view(SelectionViewParams {
+            title: Some(format!("{} account", self.config.model_provider.name)),
+            initial_selected_idx: items.iter().position(|item| item.is_current),
+            items,
+            ..SelectionViewParams::picker()
+        });
+    }
+
     pub(crate) fn show_account_picker(
         &mut self,
         thread_id: ThreadId,
@@ -248,7 +338,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn show_account_picker_loading(&mut self) {
-        if self.refuse_pending_account_operation() {
+        if self.session_draft.is_none() && self.refuse_pending_account_operation() {
             return;
         }
         self.bottom_pane.show_selection_view(SelectionViewParams {

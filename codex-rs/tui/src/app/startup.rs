@@ -344,8 +344,11 @@ impl App {
             &session_selection,
             SessionSelection::StartFresh | SessionSelection::Exit
         );
-        let server_owned_fresh_bootstrap =
-            uses_server_owned_fresh_bootstrap(&session_selection, &loader_overrides);
+        let draft_session = matches!(&session_selection, SessionSelection::StartFresh)
+            && initial_prompt.is_none()
+            && initial_images.is_empty();
+        let server_owned_fresh_bootstrap = draft_session
+            || uses_server_owned_fresh_bootstrap(&session_selection, &loader_overrides);
         let mut bootstrap = startup_bootstrap;
         if bootstrap.is_none() && !server_owned_fresh_bootstrap && history_browser.is_none() {
             bootstrap = Some(
@@ -403,11 +406,32 @@ impl App {
         } else {
             crate::projectless::AppliedDefaults::default()
         };
+        let initial_launch_config = if draft_session {
+            if let Some(preset) = initial_launch_config {
+                config = crate::resume_permissions::scope_permissions(&config, *preset);
+            }
+            None
+        } else {
+            initial_launch_config
+        };
         let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
             &cli_kv_overrides,
             &harness_overrides,
             &loader_overrides,
         );
+        if draft_session {
+            bootstrap = Some(startup_try!(startup_try!(
+                startup_draft
+                    .run_until(tui, app_server.bootstrap_draft(&config))
+                    .await
+            )));
+            apply_managed_new_thread_defaults(
+                &mut config,
+                app_server.managed_new_thread_defaults(),
+                &cli_kv_overrides,
+                &harness_overrides,
+            );
+        }
         let bootstrap = match bootstrap {
             Some(bootstrap) => bootstrap,
             None if history_browser.is_some() => AppServerBootstrap {
@@ -492,7 +516,7 @@ impl App {
         if let Err(err) = startup_draft.flush_pending_events(tui).await {
             return shutdown_on_startup_error(app_server, err).await;
         }
-        let exit_info = if fresh_start {
+        let exit_info = if fresh_start && !draft_session {
             let result = handle_model_migration_prompt_if_needed(
                 tui,
                 &mut config,
@@ -555,20 +579,7 @@ impl App {
             AppServerWorkspaceCommandRunner::new(app_server.request_handle()),
         );
         let enhanced_keys_supported = tui.enhanced_keys_supported();
-        let draft_session = matches!(&session_selection, SessionSelection::StartFresh)
-            && initial_launch_config.is_none()
-            && initial_prompt.is_none()
-            && initial_images.is_empty()
-            && harness_overrides.model.is_none()
-            && harness_overrides.model_provider.is_none()
-            && !super::new_session::has_launch_setting(&config, &cli_kv_overrides, "model")
-            && !super::new_session::has_launch_setting(
-                &config,
-                &cli_kv_overrides,
-                "model_provider",
-            );
-        #[cfg(target_os = "linux")]
-        let draft_session = draft_session || crate::reload::worker::has_session_draft();
+
         let wait_for_initial_session_configured =
             !draft_session && Self::should_wait_for_initial_session(&session_selection);
         let should_prompt_for_paused_goal_after_startup_resume =
@@ -1223,9 +1234,13 @@ See the Codex keymap documentation for supported actions and examples."
         app.update_visible_history_rows(tui.terminal.last_known_screen_size);
         let initial_session_started_at = Instant::now();
         #[cfg(target_os = "linux")]
-        if crate::reload::worker::has_unattached_input() {
-            app.restore_reload_input(/*thread*/ None).await?;
-        }
+        let restored = if crate::reload::worker::has_unattached_input() {
+            app.restore_reload_input(/*thread*/ None).await?
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let restored = None;
         if let Some(started) = initial_started_thread {
             let thread_id = started.session.thread_id;
             app.chat_widget
@@ -1312,6 +1327,12 @@ See the Codex keymap documentation for supported actions and examples."
             return shutdown_on_startup_error(app_server, err).await;
         }
         // Keep cancelled resume/fork text editable, but never carry confirmation to another session.
+        if draft_session {
+            app.load_new_chat(&app_server, restored);
+            if let Some(slot) = startup_draft.pending_model_slot.take() {
+                app.chat_widget.handle_model_slot(slot, false);
+            }
+        }
         let mut pending_startup_submission =
             startup_draft.take_submission_intent() && !startup_session_cancelled;
         let mut pending_startup_draft = Some(startup_draft.into_draft());

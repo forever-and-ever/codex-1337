@@ -732,7 +732,9 @@ impl PtyCodex {
         // The configured run-state status line is populated by the live widget.
         // The provisional composer can already paint its own animated Ready banner.
         self.wait_for_screen_matching("Ready status line", |screen| {
-            screen.lines().any(|line| line.trim() == "Ready")
+            screen.lines().any(|line| {
+                line.split('·').any(|item| item.trim() == "Ready") && line.contains("GPT-5.6-Terra")
+            })
         })
     }
 

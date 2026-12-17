@@ -182,6 +182,10 @@ impl App {
             self.chat_widget
                 .set_service_tier(Some(service_tier.clone()));
         }
+        if self.chat_widget.session_draft.is_some() {
+            self.chat_widget.refresh_status_line();
+            return;
+        }
         if let Some(model) = sparkle_model {
             self.chat_widget
                 .on_sparkle_model_selected_from_picker(&model);

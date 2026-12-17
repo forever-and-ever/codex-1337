@@ -6,12 +6,16 @@ import type { LegacyAppPathString } from "../LegacyAppPathString";
 import type { ReasoningEffort } from "../ReasoningEffort";
 import type { ApprovalsReviewer } from "./ApprovalsReviewer";
 import type { AskForApproval } from "./AskForApproval";
+import type { DraftBinding } from "./DraftBinding";
 import type { OpenRouterTransport } from "./OpenRouterTransport";
 import type { SandboxPolicy } from "./SandboxPolicy";
 import type { Thread } from "./Thread";
 import type { ToolPolicyCeiling } from "./ToolPolicyCeiling";
 
 export type ThreadStartResponse = {openrouterTransport?: OpenRouterTransport, thread: Thread, /**
+ * The verified payer for an interactive draft.
+ */
+draft?: DraftBinding, /**
  * Startup ceiling enforced by this server. Missing on older servers.
  */
 toolPolicy?: ToolPolicyCeiling, model: string, modelProvider: string, serviceTier: string | null, /**

@@ -129,9 +129,12 @@ impl App {
         self.chat_widget.start_usage_notice_read(request_id);
         let params = GetAccountRateLimitsParams {
             thread_id: thread_id.map(|id| id.to_string()),
-            new_thread: thread_id
-                .is_none()
-                .then(|| app_server.draft_account_params(self.chat_widget.config_ref())),
+            new_thread: thread_id.is_none().then(|| {
+                app_server.draft_account_params(
+                    self.chat_widget.config_ref(),
+                    &self.chat_widget.draft_context,
+                )
+            }),
             supports_luna_reserve: true,
             exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,
             // Only the explicit /status surface renders individual provider spend.
@@ -252,9 +255,12 @@ impl App {
         let thread_id = self.current_displayed_thread_id();
         let params = GetWorkspaceMessagesParams {
             thread_id: thread_id.map(|id| id.to_string()),
-            new_thread: thread_id
-                .is_none()
-                .then(|| app_server.new_thread_account_params(&self.config)),
+            new_thread: thread_id.is_none().then(|| {
+                app_server.draft_account_params(
+                    self.chat_widget.config_ref(),
+                    &self.chat_widget.draft_context,
+                )
+            }),
         };
         let request_handle = app_server.request_handle();
         let app_event_tx = self.backend_completion_sender(app_server.backend_id());

@@ -147,6 +147,51 @@ fn resolve_model_settings(
 }
 
 impl ChatWidget {
+    pub(super) fn validate_draft_model(
+        &self,
+        target: &codex_app_server_protocol::DraftModel,
+    ) -> Result<(), String> {
+        let preset = self
+            .model_catalog
+            .models()
+            .iter()
+            .find(|model| model.model == target.model)
+            .ok_or_else(|| {
+                format!(
+                    "Model '{}' is unavailable. Choose another with /model.",
+                    target.model
+                )
+            })?;
+        let args = ModelCommandArgs {
+            model: Some(target.model.clone()),
+            effort: target.effort.as_ref().map(ToString::to_string),
+            speed: target.service_tier.clone(),
+        };
+        resolve_reasoning_effort(self, &args, preset)?;
+        if args.speed.as_deref() != Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE) {
+            resolve_service_tier(self, args.speed.as_deref(), preset)?;
+        }
+        if target.transport == codex_protocol::openrouter::OpenRouterTransport::Batch
+            && (!self.on_openrouter()
+                || !self
+                    .model_catalog
+                    .models()
+                    .iter()
+                    .any(|preset| preset.model.strip_suffix(":batch") == Some(&target.model)))
+        {
+            return Err("Batch mode is unavailable for this model.".into());
+        }
+        if let Some(tier) = target.service_tier.as_deref()
+            && tier
+                != self
+                    .current_service_tier()
+                    .unwrap_or(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+        {
+            return Err(format!("Speed '{tier}' is unavailable for this model."));
+        }
+        Ok(())
+    }
+
     pub(super) fn handle_model_command_args(&mut self, args: &str) {
         let command = match resolve_model_command(self, args) {
             Ok(command) => command,

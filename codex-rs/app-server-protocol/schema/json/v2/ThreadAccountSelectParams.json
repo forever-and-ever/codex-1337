@@ -27,12 +27,15 @@
       "description": "Defaults to ChatGPT for pre-Claude clients; Claude selection must be explicit."
     },
     "threadId": {
-      "type": "string"
+      "description": "Omit to choose a provider's login without moving any conversation.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
-    "accountId",
-    "threadId"
+    "accountId"
   ],
   "title": "ThreadAccountSelectParams",
   "type": "object"

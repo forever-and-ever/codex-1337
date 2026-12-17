@@ -461,7 +461,34 @@ impl ChatWidget {
         if self.read_only_history {
             return Default::default();
         }
-        parse_items_with_invalids(self.configured_status_line_items())
+        let (mut items, invalid) = parse_items_with_invalids(self.configured_status_line_items());
+        if self.session_draft.is_some() {
+            items.retain(|item| {
+                !matches!(
+                    item,
+                    StatusLineItem::ModelName
+                        | StatusLineItem::ModelWithReasoning
+                        | StatusLineItem::Reasoning
+                        | StatusLineItem::ActiveAccount
+                        | StatusLineItem::Provider
+                )
+            });
+            if !matches!(
+                self.session_draft,
+                Some(SessionDraft::Resolving(_) | SessionDraft::SubmitWhenReady(_))
+            ) {
+                items.insert(0, StatusLineItem::ActiveAccount);
+                items.insert(0, StatusLineItem::ModelWithReasoning);
+            }
+            if self.draft_context.profile.is_some() && !items.contains(&StatusLineItem::Permissions)
+            {
+                items.push(StatusLineItem::Permissions);
+            }
+            if !items.contains(&StatusLineItem::CurrentDir) {
+                items.push(StatusLineItem::CurrentDir);
+            }
+        }
+        (items, invalid)
     }
 
     pub(super) fn configured_status_line_items(&self) -> Vec<String> {
@@ -781,9 +808,13 @@ impl ChatWidget {
                 Some(self.model_with_reasoning_display_name(service_tier.as_deref()))
             }
             StatusLineItem::Reasoning => Some(self.reasoning_display_name()),
-            StatusLineItem::ActiveAccount => {
-                self.loaded_account().and(self.active_account_label.clone())
-            }
+            StatusLineItem::ActiveAccount => self
+                .loaded_account()
+                .and(self.active_account_label.clone())
+                .or_else(|| {
+                    self.session_draft
+                        .map(|_| self.config.model_provider.name.clone())
+                }),
             StatusLineItem::Profile => self
                 .status_line_config_profile()
                 .map(|name| format!("profile: {name}")),
@@ -813,6 +844,12 @@ impl ChatWidget {
                     }
                 }),
             StatusLineItem::Status => Some(self.run_state_status_text()),
+            StatusLineItem::Permissions if self.session_draft.is_some() => self
+                .draft_context
+                .profile
+                .as_ref()
+                .map(|profile| profile.display_label.clone()),
+            StatusLineItem::ApprovalMode if self.session_draft.is_some() => None,
             StatusLineItem::Permissions => Some(
                 self.confirmed_permissions
                     .as_deref()

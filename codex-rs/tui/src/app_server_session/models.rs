@@ -53,6 +53,7 @@ impl AppServerSession {
         &self,
         request_id: Uuid,
         provider: String,
+        account_id: Option<String>,
         thread_id: Option<codex_protocol::ThreadId>,
         app_event_tx: AppEventSender,
     ) {
@@ -62,6 +63,7 @@ impl AppServerSession {
                 .request_typed::<ModelListResponse>(ClientRequest::ModelList {
                     request_id: RequestId::String(format!("model-list-{request_id}")),
                     params: ModelListParams {
+                        account_id,
                         model_provider: Some(provider.clone()),
                         cursor: None,
                         limit: None,
@@ -106,6 +108,7 @@ pub(super) async fn list(
         .request_typed(ClientRequest::ModelList {
             request_id,
             params: ModelListParams {
+                account_id: None,
                 cursor: None,
                 limit: None,
                 include_hidden: Some(true),

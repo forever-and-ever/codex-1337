@@ -1681,6 +1681,15 @@ impl ThreadManager {
             request
         } else {
             let agent_control = self.agent_control_for_config(&options.config);
+            if let Some(selection) = options
+                .thread_extension_init
+                .remove::<ProviderAccountSelection>()
+            {
+                agent_control
+                    .runtime
+                    .account_selection
+                    .select(&options.config.model_provider_id, (*selection).clone());
+            }
             let mut request = ThreadSpawnRequest::new(
                 options,
                 Arc::clone(&self.state.auth_manager),
@@ -2277,6 +2286,12 @@ impl ThreadManagerState {
         originator: &str,
         session_source: &SessionSource,
     ) -> SharedModelsManager {
+        if config.model_provider.adapter
+            == codex_model_provider_info::ModelProviderAdapter::OpenRouter
+            && let Some(key) = config.wrangler.openrouter.default_key()
+        {
+            return crate::openrouter::catalog(config, key);
+        }
         let runtime = crate::runtime_auth::runtime_for_config(
             runtime_auth,
             config,
@@ -3139,6 +3154,14 @@ impl ThreadManagerState {
                     ProviderAccountSelection::ClaudeSubscription { id } => Some(id.clone()),
                     _ => None,
                 });
+        }
+        if let Some(selection) = agent_control
+            .runtime()
+            .account_selection
+            .get(&config.model_provider_id)
+            && let ProviderAccountSelection::OpenRouter { key } = selection.as_ref()
+        {
+            config.wrangler.openrouter.default_key = Some(key.clone());
         }
         // A resumed actor and its descendants share an owner, not the harness default's credentials.
         let (runtime_auth, plugins_manager, analytics_events_client) = if Arc::ptr_eq(

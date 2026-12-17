@@ -3518,6 +3518,30 @@
             },
             "method": {
               "enum": [
+                "draft/read"
+              ],
+              "title": "Draft/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/DraftReadParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Draft/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/account/list"
               ],
               "title": "Thread/account/listRequestMethod",
@@ -9061,6 +9085,89 @@
         "life_sciences"
       ],
       "type": "string"
+    },
+    "DraftBinding": {
+      "properties": {
+        "accountId": {
+          "description": "None requires provider-managed authentication rather than a saved personal login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DraftModel": {
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OpenRouterTransport"
+            }
+          ],
+          "default": "live"
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "DraftReadParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "DraftReadParams",
+      "type": "object"
+    },
+    "DraftReadResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "accounts": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Opaque saved identities keyed by provider. Never contains credentials.",
+          "type": "object"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DraftModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "title": "DraftReadResponse",
+      "type": "object"
     },
     "DynamicToolCallOutputContentItem": {
       "oneOf": [
@@ -15150,6 +15257,13 @@
     "ModelListParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "accountId": {
+          "description": "Saved login or key for an explicit provider before thread creation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [
@@ -15811,6 +15925,13 @@
     },
     "NewThreadAccountParams": {
       "properties": {
+        "accountId": {
+          "description": "Saved login or key of this provider. Omit to resolve its default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "config": {
           "additionalProperties": true,
           "description": "Configuration overrides, as in `thread/start`.",
@@ -16250,6 +16371,16 @@
     "OpenRouterModelEndpointsParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KeyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "slug": {
           "$ref": "#/definitions/ModelSlug"
         }
@@ -16323,6 +16454,16 @@
     "OpenRouterModelSaveParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KeyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "slug": {
           "$ref": "#/definitions/ModelSlug"
         }
@@ -24654,13 +24795,25 @@
     "ThreadAccountListParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AccountProvider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Restrict discovery to the requested provider."
+        },
         "threadId": {
-          "type": "string"
+          "description": "Omit to list saved logins before starting a conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "threadId"
-      ],
       "title": "ThreadAccountListParams",
       "type": "object"
     },
@@ -24774,12 +24927,15 @@
           "description": "Defaults to ChatGPT for pre-Claude clients; Claude selection must be explicit."
         },
         "threadId": {
-          "type": "string"
+          "description": "Omit to choose a provider's login without moving any conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "accountId",
-        "threadId"
+        "accountId"
       ],
       "title": "ThreadAccountSelectParams",
       "type": "object"
@@ -31636,6 +31792,17 @@
             "null"
           ]
         },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DraftBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Pin this interactive draft and remember its first accepted turn."
+        },
         "ephemeral": {
           "type": [
             "boolean",
@@ -31747,6 +31914,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DraftBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verified payer for an interactive draft."
         },
         "instructionSources": {
           "default": [],

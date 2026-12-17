@@ -191,16 +191,31 @@ async fn model_slot_restores_standard_speed_in_a_new_draft_without_touching_its_
     fresh.set_service_tier(Some("ultrafast".into()));
     fresh.apply_external_edit("keep this draft".into());
     fresh.handle_model_slot(key('5', alt).expect("recall five"), false);
-    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
-        AppEvent::SelectSessionModel { model, effort: Some(ReasoningEffortConfig::High), service_tier: Some(tier), transport: None }
-        if model == "gpt-5.5" && tier == SERVICE_TIER_DEFAULT_REQUEST_VALUE)));
-    assert_eq!(fresh.composer_text_with_pending(), "keep this draft");
+    let mut lookup = || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::ProviderModel(crate::app::ProviderModelEvent::Resolve { id, model }) => {
+                    Some((id, model))
+                }
+                _ => None,
+            })
+            .expect("resolve slot before starting")
+    };
+    let (first, settings) = lookup();
+    assert_eq!(settings.model, "gpt-5.5");
+    assert_eq!(settings.effort, Some(ReasoningEffortConfig::High));
+    assert_eq!(
+        settings.service_tier.as_deref(),
+        Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+    );
     fresh.config.model_provider_id = "other".into();
     fresh.handle_model_slot(key('5', alt).unwrap(), false);
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .all(|event| !matches!(event, AppEvent::SelectSessionModel { .. }))
-    );
+    let (second, recalled) = lookup();
+    assert_eq!(recalled, settings);
+    assert_eq!(fresh.draft_lookup(first), None);
+    fresh.request_draft_session();
+    assert_eq!(fresh.draft_lookup(second), Some(true));
+    assert_eq!(fresh.composer_text_with_pending(), "keep this draft");
     assert!(key('6', alt | KeyModifiers::SHIFT).is_none());
 }
 

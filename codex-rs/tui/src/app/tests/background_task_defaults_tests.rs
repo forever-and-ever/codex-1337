@@ -97,6 +97,7 @@ async fn command_center_new_keeps_startup_draft_visible_through_handoff() -> Res
             assert_eq!(last_rendered_buffer(&tui.terminal), &frame);
         }
 
+        app.settle_server_ui_requests(&mut tui, &mut server).await?;
         let size = tui.terminal.last_known_screen_size;
         app.render_chat_widget_frame(&mut tui, size)?;
         let final_frame = last_rendered_buffer(&tui.terminal);
@@ -105,7 +106,7 @@ async fn command_center_new_keeps_startup_draft_visible_through_handoff() -> Res
                 .content
                 .chunks(usize::from(buffer.area.width))
                 .rev()
-                .take(5)
+                .take(8)
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
@@ -120,7 +121,7 @@ async fn command_center_new_keeps_startup_draft_visible_through_handoff() -> Res
                 .join("\n")
         };
         snapshots.push(format!(
-            "owned={owned}\nstartup:\n{}\nattached:\n{}",
+            "owned={owned}\nstartup:\n{}\nready:\n{}",
             footer(&frame),
             footer(final_frame)
         ));
@@ -159,6 +160,7 @@ async fn review_regression_agents_overview_creation_is_fresh_but_returning_is_no
         tui.pause_events();
         app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
             .await?;
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let original = app.chat_widget.thread_id().expect("new dashboard task");
         assert_eq!(app.chat_widget.current_model(), model);
         let created = render(&app.chat_widget);
@@ -421,6 +423,8 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             .filter(|params| params["includeLayers"] == true)
             .collect::<Vec<_>>();
         assert_eq!(reads.last().expect("defaults read")["cwd"], cwd);
+        assert!(recorded_params(&requests, "thread/start").is_empty());
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1, "{mode} {expected_cwd}");
         assert_eq!(
@@ -438,11 +442,7 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
                     serde_json::json!(cwd)
                 },
                 &serde_json::json!(expected_model),
-                &if mode == "local-cli-provider" || (mode == "local" && explicit_cwd) {
-                    serde_json::json!("openai")
-                } else {
-                    serde_json::Value::Null
-                },
+                &serde_json::json!(app.config.model_provider_id),
                 &serde_json::json!("high"),
                 &serde_json::json!(if explicit_cwd { "flex" } else { "priority" }),
             ),
@@ -547,6 +547,8 @@ async fn command_center_new_preserves_explicit_choices_and_managed_defaults() ->
         server.bootstrap(&app.config).await?;
         app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
             .await?;
+        assert!(recorded_params(&requests, "thread/start").is_empty());
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1, "{choice}");
         assert_eq!(
@@ -608,64 +610,37 @@ async fn command_center_new_read_failure_keeps_overview_and_does_not_start() -> 
         app.local_settings.tui.status_line_use_colors = source_colors;
         app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
             .await?;
-        let reads = recorded_params(&requests, "config/read")
-            .into_iter()
-            .filter(|params| params["includeLayers"] == true)
-            .collect::<Vec<_>>();
+        let reads = recorded_params(&requests, "config/read");
         assert!(!reads.is_empty());
-        assert!(reads.iter().all(|params| params["cwd"] == reads[0]["cwd"]));
-        assert_eq!(
-            recorded_params(&requests, "thread/start").len(),
-            usize::from(capability != HistoryCapabilities::ConfigReadFails)
-        );
-        assert_eq!(recorded_params(&requests, "turn/start").len(), 0);
-        assert_eq!(app.local_settings.tui.status_line_use_colors, source_colors);
-        assert!(app.agents_overview.dispatched_requests.is_empty());
-        assert!(
-            app.chat_widget
-                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-                .is_some()
-        );
-        let error = std::iter::from_fn(|| events.try_recv().ok())
-            .filter_map(|event| match event {
-                AppEvent::InsertHistoryCell(cell) => {
-                    Some(lines_to_single_string(&cell.display_lines(/*width*/ 80)))
-                }
-                _ => None,
-            })
-            .find(|message| {
-                message.contains("Failed to")
-                    || message.contains("Unable to check folder trust")
-                    || message.contains("Codex's background server is shutting down")
-            })
-            .expect("visible read error");
+        assert!(recorded_params(&requests, "thread/start").is_empty());
         if capability == HistoryCapabilities::ConfigReadFails {
+            assert_eq!(app.local_settings.tui.status_line_use_colors, source_colors);
+            assert!(
+                app.chat_widget
+                    .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                    .is_some()
+            );
+            let error = std::iter::from_fn(|| events.try_recv().ok())
+                .filter_map(|event| match event {
+                    AppEvent::InsertHistoryCell(cell) => {
+                        Some(lines_to_single_string(&cell.display_lines(80)))
+                    }
+                    _ => None,
+                })
+                .find(|message| message.contains("Unable to check folder trust"))
+                .expect("visible read error");
             insta::assert_snapshot!(error, @"■ Unable to check folder trust: config/read failed while checking remote project trust");
-        } else if matches!(
-            capability,
-            HistoryCapabilities::ThreadStartWhileShuttingDown
-                | HistoryCapabilities::ThreadStartDuringLegacyShutdown
-        ) {
-            insta::assert_snapshot!(
-                if matches!(app.app_server_target, AppServerTarget::Embedded) {
-                    "command_center_embedded_server_shutting_down"
-                } else {
-                    "command_center_daemon_shutting_down"
-                },
-                crate::chatwidget::tests::helpers::render_bottom_popup(
-                    &app.chat_widget,
-                    /*width*/ 80,
-                )
-            );
         } else {
-            insta::assert_snapshot!(
-                "command_center_session_start_error",
-                crate::chatwidget::tests::helpers::render_bottom_popup(
-                    &app.chat_widget,
-                    /*width*/ 80,
-                )
-            );
+            app.chat_widget.insert_str("Not yet sent");
+            Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
+            assert_eq!(recorded_params(&requests, "thread/start").len(), 1);
+            assert!(app.chat_widget.thread_id().is_none());
+            assert_eq!(app.chat_widget.composer_text_with_pending(), "Not yet sent");
+            assert!(app.reconnect.offline || std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+                matches!(event, AppEvent::InsertHistoryCell(cell) if lines_to_single_string(&cell.display_lines(120)).contains("Your input was not sent"))
+            }));
         }
+        assert!(recorded_params(&requests, "turn/start").is_empty());
         server.shutdown().await?;
         proxy.await??;
     }
@@ -699,6 +674,7 @@ async fn command_center_new_preserves_permissions_across_sessions() -> Result<()
     for _ in 0..2 {
         app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
             .await?;
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         assert_eq!(
             (
                 app.chat_widget
@@ -788,6 +764,7 @@ async fn command_center_new_preserves_only_selected_server_profiles() -> Result<
     tui.pause_events();
     app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
         .await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     app.settle_turn_submissions(&mut server).await?;
     assert_eq!(
         app.chat_widget
@@ -840,6 +817,7 @@ async fn command_center_new_preserves_only_selected_server_profiles() -> Result<
         .find(|event| matches!(event, AppEvent::NewAgentsOverviewSession { .. }))
         .expect("new session resumes behind the settings barrier");
     app.handle_event(&mut tui, &mut server, deferred).await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     app.settle_turn_submissions(&mut server).await?;
     assert_ne!(app.chat_widget.thread_id(), Some(thread_id));
     assert_eq!(
@@ -886,6 +864,7 @@ async fn command_center_new_preserves_only_selected_server_profiles() -> Result<
         let previous_thread_id = app.chat_widget.thread_id();
         app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
             .await?;
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         app.settle_turn_submissions(&mut server).await?;
         assert_ne!(app.chat_widget.thread_id(), previous_thread_id);
         let config = app.chat_widget.config_ref();
@@ -959,6 +938,7 @@ async fn command_center_new_restores_blank_drafts_and_builtin_permissions() -> R
         /*new_thread_name*/ None,
     )
     .await;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let first = app.chat_widget.thread_id().unwrap();
     server
         .thread_set_name(first, "Blank session".into())
@@ -966,6 +946,7 @@ async fn command_center_new_restores_blank_drafts_and_builtin_permissions() -> R
     app.chat_widget.insert_str("Keep this unsent draft");
     app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
         .await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let other = app.chat_widget.thread_id().unwrap();
     app.select_agents_overview_thread_and_settle(&mut tui, &mut server, startup)
         .await?;
@@ -1035,6 +1016,7 @@ async fn command_center_new_restores_blank_drafts_and_builtin_permissions() -> R
             }
             app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
                 .await?;
+            Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
             let starts = recorded_params(&requests, "thread/start");
             let params = starts.last().unwrap();
             assert_eq!(
@@ -1208,6 +1190,7 @@ async fn command_center_new_session_preserves_existing_checkout() -> Result<()> 
         "new-session wrapper future is {size} bytes"
     );
     new_session.await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let first = app.chat_widget.thread_id().expect("new checkout session");
     assert!(!crate::session_resume::cwds_differ(
         app.chat_widget.config_ref().cwd.as_path(),

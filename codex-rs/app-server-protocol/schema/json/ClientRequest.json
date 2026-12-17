@@ -925,6 +925,21 @@
       ],
       "type": "string"
     },
+    "DraftBinding": {
+      "properties": {
+        "accountId": {
+          "description": "None requires provider-managed authentication rather than a saved personal login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DraftReadParams": {
+      "type": "object"
+    },
     "DynamicToolNamespaceTool": {
       "oneOf": [
         {
@@ -2929,6 +2944,13 @@
     },
     "ModelListParams": {
       "properties": {
+        "accountId": {
+          "description": "Saved login or key for an explicit provider before thread creation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [
@@ -3036,6 +3058,13 @@
     },
     "NewThreadAccountParams": {
       "properties": {
+        "accountId": {
+          "description": "Saved login or key of this provider. Omit to resolve its default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "config": {
           "additionalProperties": true,
           "description": "Configuration overrides, as in `thread/start`.",
@@ -3109,6 +3138,16 @@
     },
     "OpenRouterModelEndpointsParams": {
       "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KeyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "slug": {
           "$ref": "#/definitions/ModelSlug"
         }
@@ -3146,6 +3185,16 @@
     },
     "OpenRouterModelSaveParams": {
       "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KeyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "slug": {
           "$ref": "#/definitions/ModelSlug"
         }
@@ -5538,13 +5587,25 @@
     },
     "ThreadAccountListParams": {
       "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AccountProvider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Restrict discovery to the requested provider."
+        },
         "threadId": {
-          "type": "string"
+          "description": "Omit to list saved logins before starting a conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "threadId"
-      ],
       "type": "object"
     },
     "ThreadAccountSelectParams": {
@@ -5565,12 +5626,15 @@
           "description": "Defaults to ChatGPT for pre-Claude clients; Claude selection must be explicit."
         },
         "threadId": {
-          "type": "string"
+          "description": "Omit to choose a provider's login without moving any conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "accountId",
-        "threadId"
+        "accountId"
       ],
       "type": "object"
     },
@@ -7330,6 +7394,17 @@
             "null"
           ]
         },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DraftBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Pin this interactive draft and remember its first accepted turn."
+        },
         "ephemeral": {
           "type": [
             "boolean",
@@ -8770,6 +8845,30 @@
         "params"
       ],
       "title": "Thread/section/moveRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "draft/read"
+          ],
+          "title": "Draft/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/DraftReadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Draft/readRequest",
       "type": "object"
     },
     {

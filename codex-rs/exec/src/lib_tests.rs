@@ -794,6 +794,7 @@ async fn session_configured_from_thread_response_preserves_parent_thread_id() {
 
 fn sample_thread_start_response() -> ThreadStartResponse {
     ThreadStartResponse {
+        draft: None,
         openrouter_transport: Default::default(),
         tool_policy: None,
         disabled_plugin_ids: Vec::new(),

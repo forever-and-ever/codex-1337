@@ -6,6 +6,13 @@
     },
     "NewThreadAccountParams": {
       "properties": {
+        "accountId": {
+          "description": "Saved login or key of this provider. Omit to resolve its default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "config": {
           "additionalProperties": true,
           "description": "Configuration overrides, as in `thread/start`.",

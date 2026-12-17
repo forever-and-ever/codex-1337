@@ -75,6 +75,10 @@ pub struct ThreadStartParams {
     pub use_search_mcp: Option<bool>,
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// Pin this interactive draft and remember its first accepted turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<super::DraftBinding>,
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
     /// Generate a name from the first committed user text on this new durable user thread.
@@ -220,6 +224,10 @@ pub struct ThreadStartResponse {
     )]
     pub openrouter_transport: codex_protocol::openrouter::OpenRouterTransport,
     pub thread: Thread,
+    /// The verified payer for an interactive draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<super::DraftBinding>,
     /// Startup ceiling enforced by this server. Missing on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

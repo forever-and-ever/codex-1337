@@ -396,7 +396,21 @@ default_claude_account = {}
         .await?;
     let fresh: ThreadStartResponse =
         timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    // Changing the Claude default does not move a draft open in another window.
+    let binding = codex_app_server_protocol::DraftBinding {
+        account_id: Some(ids[0].clone()),
+    };
+    let request = app
+        .send_thread_start_request_with_auto_env(ThreadStartParams {
+            draft: Some(binding.clone()),
+            ..Default::default()
+        })
+        .await?;
+    let pinned: ThreadStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    assert_eq!(pinned.draft, Some(binding));
     for (thread, id, email, name) in [
+        (&pinned.thread.id, &ids[0], "synthetic-a@example.test", None),
         (
             &threads[0],
             &ids[1],
@@ -666,6 +680,7 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         (None, "bob", None),
         (
             Some(codex_app_server_protocol::NewThreadAccountParams {
+                account_id: None,
                 model_provider: None,
                 cwd: None,
                 config: None,
@@ -758,6 +773,7 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         confirmation.scope,
         codex_app_server_protocol::ResetCreditScope::NewThread {
             params: codex_app_server_protocol::NewThreadAccountParams {
+                account_id: None,
                 model_provider: None,
                 cwd: None,
                 config: None
@@ -932,12 +948,38 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
             [expected]
         );
     }
+    // A second window changes the default while the first is still composing as Bob.
+    let request = app.send_request("thread/account/select", Some(json!({
+        "provider": "openai", "accountId": "alice:alice",
+    }))).await?;
+    let selected: ThreadAccountSelectResponse = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    assert!(!selected.conversation_changed && selected.default_saved);
+    // Removal after preview must fail before creating a thread under the active login.
+    let request = app.send_thread_start_request_with_auto_env(ThreadStartParams {
+        draft: Some(codex_app_server_protocol::DraftBinding {
+            account_id: Some("forgotten:forgotten".into()),
+        }),
+        ..Default::default()
+    }).await?;
+    let missing = timeout(DEFAULT_READ_TIMEOUT, app.read_stream_until_error_message(RequestId::Integer(request))).await??;
+    assert_eq!(missing.error.code, -32600);
+    let draft = codex_app_server_protocol::DraftBinding { account_id: Some("bob:bob".into()) };
     let request = app
-        .send_thread_start_request_with_auto_env(ThreadStartParams::default())
+        .send_thread_start_request_with_auto_env(ThreadStartParams {
+            draft: Some(draft.clone()),
+            ..Default::default()
+        })
         .await?;
     let response: ThreadStartResponse =
         timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    assert_eq!(response.draft, Some(draft));
+    let draft_provider = response.model_provider;
+    let draft_model = response.model;
     threads.push(response.thread.id);
+    let preferences: codex_app_server_protocol::DraftReadResponse = app
+        .request(|request_id| ClientRequest::DraftRead { request_id, params: codex_app_server_protocol::DraftReadParams::default() }).await?;
+    assert_eq!(preferences.accounts["openai"], "alice:alice");
+    assert_eq!(preferences.model, None);
 
     // A new active login moves no conversation's binding.
     write_chatgpt_auth(
@@ -1129,6 +1171,13 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         Some("Bearer access-bob".into())
     );
 
+    let preferences: codex_app_server_protocol::DraftReadResponse = app
+        .request(|request_id| ClientRequest::DraftRead { request_id, params: codex_app_server_protocol::DraftReadParams::default() }).await?;
+    assert_eq!(preferences.accounts[&draft_provider], "bob:bob");
+    let accepted = preferences.model.expect("first accepted submission");
+    assert_eq!(accepted.provider, draft_provider);
+    assert_eq!(accepted.model, draft_model);
+
     let request = app
         .send_thread_fork_request(ThreadForkParams {
             thread_id: threads[0].clone(),
@@ -1154,6 +1203,10 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
     let response: ThreadAccountListResponse =
         timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
     assert_eq!(response.selected_account_id.as_deref(), Some("bob:bob"));
+    let preferences: codex_app_server_protocol::DraftReadResponse = app
+        .request(|request_id| ClientRequest::DraftRead { request_id, params: codex_app_server_protocol::DraftReadParams::default() }).await?;
+    assert_eq!(preferences.accounts["openai"], "alice:alice");
+    assert_eq!(preferences.model, Some(accepted));
 
     app.shutdown_gracefully().await?;
     app = TestAppServer::builder()

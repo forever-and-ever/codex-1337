@@ -113,23 +113,24 @@ pub(in crate::app) async fn reconnect_with(
             let client = connect(&target).await?;
             let mut session = AppServerSession::new(backend_id, client, mode)
                 .with_remote_cwd_override(remote_cwd.clone());
-            if presentation == ReconnectPresentation::Draft {
-                session.model_provider_override = Some(config.model_provider_id.clone());
-            }
             stage = "loading session settings";
-            let bootstrap = match session.bootstrap_for_thread(&config, thread_id).await {
-                // A vanished previous conversation must not strand navigation. Preserve the
-                // ordinary resume path below, which marks unavailable conversations explicitly.
-                Err(error)
-                    if matches!(
-                        error.downcast_ref::<TypedRequestError>(),
-                        Some(TypedRequestError::Server { method, source })
-                            if method == "thread/read" && source.code == -32600
-                    ) =>
-                {
-                    session.bootstrap(&config).await?
+            let bootstrap = if presentation == ReconnectPresentation::Draft {
+                session.bootstrap_draft(&config).await?
+            } else {
+                match session.bootstrap_for_thread(&config, thread_id).await {
+                    // A vanished previous conversation must not strand navigation. Preserve the
+                    // ordinary resume path below, which marks unavailable conversations explicitly.
+                    Err(error)
+                        if matches!(
+                            error.downcast_ref::<TypedRequestError>(),
+                            Some(TypedRequestError::Server { method, source })
+                                if method == "thread/read" && source.code == -32600
+                        ) =>
+                    {
+                        session.bootstrap(&config).await?
+                    }
+                    result => result?,
                 }
-                result => result?,
             };
             let mut archived_thread = None;
             let thread = if let Some(thread_id) = thread_id {
@@ -500,7 +501,12 @@ impl App {
             .selected_index_for_present_view(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
             .and_then(|index| self.agents_overview.visible_threads.get(index).copied());
         let displayed = self.current_displayed_thread_id();
-        let restoring_draft = self.chat_widget.session_draft.is_some();
+        let restoring_draft = self.chat_widget.session_draft.map(|_| {
+            (
+                self.chat_widget.draft_context.clone(),
+                self.chat_widget.draft_model(),
+            )
+        });
         self.retire_connection_input(app_server, app_event_rx).await;
         let startup_submission = self.chat_widget.take_startup_submission();
         let mut input = self.chat_widget.capture_thread_input_state();
@@ -749,8 +755,16 @@ impl App {
                 &[],
                 crate::chatwidget::ThreadInputSettingsAuthority::Retained,
             );
-            if restoring_draft {
-                self.chat_widget.restore_session_draft();
+            if let Some((context, target)) = restoring_draft {
+                self.chat_widget.draft_context = context;
+                if self.pending_startup_thread_start {
+                    // The server positively refused admission. Retry the same binding once.
+                    self.chat_widget.session_draft =
+                        Some(crate::chatwidget::SessionDraft::Starting);
+                } else {
+                    self.chat_widget.restore_session_draft();
+                    self.load_new_chat(app_server, Some(target));
+                }
             }
         }
         self.chat_widget
@@ -792,7 +806,9 @@ impl App {
             );
         }
         self.reconnect.offline = false;
-        if let crate::app_server_session::BootstrapAccount::Loaded(account) = bootstrap.account {
+        if self.chat_widget.session_draft.is_none()
+            && let crate::app_server_session::BootstrapAccount::Loaded(account) = bootstrap.account
+        {
             self.chat_widget.update_account_state(account);
         }
         if self.chat_widget.has_chatgpt_account() && self.chat_widget.has_codex_backend_auth() {

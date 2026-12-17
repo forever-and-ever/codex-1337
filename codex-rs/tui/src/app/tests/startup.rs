@@ -2474,6 +2474,7 @@ async fn browser_resume_confirms_explicit_preset_on_the_selected_thread_only() -
     assert_eq!(unrelated.approval_policy, AskForApproval::Never);
     app.start_fresh_session_and_settle(&mut tui, &mut server, None, None, None)
         .await;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let fresh = app
         .primary_session_configured
         .as_ref()

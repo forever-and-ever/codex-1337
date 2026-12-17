@@ -96,6 +96,9 @@ mod retry;
 #[path = "../codex-rs/tui/src/chatwidget/delivery.rs"]
 mod delivery;
 
+#[path = "../codex-rs/tui/src/chatwidget/session_draft/admission.rs"]
+mod draft;
+
 #[path = "../codex-rs/tui/src/app/queued_messages/removal.rs"]
 mod removal;
 

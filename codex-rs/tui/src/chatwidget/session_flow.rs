@@ -147,7 +147,11 @@ impl ChatWidget {
         self.sync_context_window_visibility();
         self.daybreak_enabled = session.daybreak_enabled
             && !matches!(display, SessionConfiguredDisplay::SideConversation);
+        let draft_plan = (self.session_draft == Some(SessionDraft::Starting)
+            && self.active_mode_kind() == ModeKind::Plan)
+            .then(|| self.effective_collaboration_mode());
         self.session_draft = None;
+        self.draft_context = Default::default();
         self.input_queue_frontend.server_messages.clear();
         self.input_queue_frontend.server_previews.clear();
         self.app_event_tx
@@ -269,7 +273,10 @@ impl ChatWidget {
         if session.reasoning_effort == Some(ReasoningEffortConfig::Ultra) {
             self.set_plan_mode_reasoning_effort(Some(ReasoningEffortConfig::Ultra));
         }
-        match session.collaboration_mode.as_deref() {
+        match draft_plan
+            .as_ref()
+            .or(session.collaboration_mode.as_deref())
+        {
             Some(collaboration_mode) => {
                 self.set_effective_collaboration_mode(collaboration_mode.clone());
             }

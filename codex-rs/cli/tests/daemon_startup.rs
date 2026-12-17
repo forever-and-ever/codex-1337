@@ -179,7 +179,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
          notice.model_migrations.\"gpt-5.6-terra\" = \"gpt-6-sol\"\n\
          {}\n[projects.{}]\ntrust_level = \"{}\"\n",
             if command == "discovered" {
-                "tui.status_line=[\"model\",\"thread-id\",\"thread-name\"]\nfeatures.daemon_auto_start=false"
+                "tui.status_line=[\"model\",\"thread-id\",\"thread-name\"]\nfeatures.daemon_auto_start=false\nopenai_base_url='http://127.0.0.1:9/v1'"
             } else if mismatch && command != "mismatch-cancel" {
                 "tui.status_line=['model','thread-id','thread-name']"
             } else if command == "start" {
@@ -306,7 +306,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             if command == "oss-custom-cli" {
                 args.extend(["--local-provider".into(), "local".into()]);
             }
-            "provider:local"
+            "·Local·"
         } else if command == "agents" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
@@ -321,9 +321,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
             "entercontinue·escback"
         } else if command == "discovered" {
             args.extend(["--disable".into(), "daemon_auto_start".into()]);
-            // Empty drafts need not survive a daemon restart. Renaming materializes the
-            // thread; wait for the confirmed footer name, not the echoed command.
+            // Naming alone keeps a draft. Run a local command to materialize a real
+            // conversation without contacting a model.
             steps.push_back(("GPT-5.6-Terra", b"/rename daemon-restart-test\r"));
+            steps.push_back(("·daemon-restart-test", b"!echo daemon-ready\r"));
             // Readiness-only barrier: the harness, never the TUI, restarts its private daemon.
             steps.push_back(("·daemon-restart-test", b""));
             // Offline editing preserves text but suppresses Enter. Observe the command
@@ -360,7 +361,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             if command == "mismatch-cancel" {
                 "--no-daemon"
             } else {
-                // A blank draft has no thread ID. Name it before waiting for attachment.
+                // Even a named draft can inspect its backend before creating a thread.
                 steps.push_back(("GPT-5.6-Terra", b"/rename daemon-mode-test\r"));
                 steps.push_back(("·daemon-mode-test", b"/status\r"));
                 if restart { "Server:Localbackgroundserver" } else { "Model:" }
@@ -485,12 +486,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 {
                     if (command == "start" || mismatch)
                         && *input == b"/status\r"
-                        && !screen.screen().contents().split_whitespace().any(|part| {
+                        {
+                        ensure!(!screen.screen().contents().split_whitespace().any(|part| {
                             codex_protocol::ThreadId::from_string(part).is_ok()
-                        })
-                    {
-                        waiting_on = "attached_thread_id";
-                        continue;
+                        }), "status or rename materialized an empty chat");
                     }
                     if command == "discovered" {
                         if input.is_empty() {

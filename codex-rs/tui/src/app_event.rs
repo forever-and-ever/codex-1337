@@ -2062,7 +2062,7 @@ pub(crate) enum AppEvent {
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PermissionProfileSelection {
     pub profile_id: String,
     pub approval_policy: Option<AskForApproval>,

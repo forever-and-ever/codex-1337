@@ -52,8 +52,10 @@ pub(super) fn checkpoint_version(checkpoint: &serde_json::Value) -> std::io::Res
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct RetainedSessionDraft {
-    pub(crate) provider: String,
-    pub(crate) model: String,
+    #[serde(flatten)]
+    pub(crate) settings: codex_app_server_protocol::DraftModel,
+    #[serde(default)]
+    pub(crate) context: crate::chatwidget::DraftContext,
     pub(crate) cwd: AbsolutePathBuf,
     #[serde(deserialize_with = "decode_input")]
     pub(crate) input: ThreadInputState,
@@ -109,12 +111,9 @@ impl RetainedInput {
         if self.primary.is_none()
             && let Some(draft) = &self.unstarted
         {
-            cli.model = Some(draft.model.clone());
+            // The retained choice applies to this draft only, never to a subsequent /new.
+            cli.model = None;
             cli.cwd = Some(draft.cwd.to_path_buf());
-            cli.config_overrides.raw_overrides.push(format!(
-                "model_provider={}",
-                toml::Value::String(draft.provider.clone())
-            ));
         }
     }
 }

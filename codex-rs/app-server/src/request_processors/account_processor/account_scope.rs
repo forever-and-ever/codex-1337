@@ -72,7 +72,7 @@ impl AccountRequestProcessor {
             })
             .transpose()
             .map_err(|error| invalid_request(error.to_string()))?;
-        let config = self
+        let mut config = self
             .config_manager
             .load_with_overrides(
                 new_thread.config.clone(),
@@ -84,10 +84,13 @@ impl AccountRequestProcessor {
             )
             .await
             .map_err(|error| invalid_request(error.to_string()))?;
+        if let Some(id) = &new_thread.account_id {
+            super::super::drafts::scope_provider(&mut config, id)?;
+        }
         let mut scoped = self.clone();
         scoped.auth_manager = self
             .thread_manager
-            .auth_for_new_thread(&config)
+            .auth_for_new_thread(&config, new_thread.account_id.as_deref())
             .await
             .map_err(|error| invalid_request(error.to_string()))?;
         scoped.scoped_provider_account = match config.model_provider.adapter {

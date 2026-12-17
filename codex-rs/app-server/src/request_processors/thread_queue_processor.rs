@@ -120,6 +120,9 @@ impl ThreadQueueRequestProcessor {
             )
             .await
             .map_err(queue_error)?;
+        if let Some(thread) = loaded_thread {
+            super::drafts::accepted(&thread).await;
+        }
         Ok(ThreadQueueAddResponse {
             queued_submission: api_queued_submission(queued_item)?,
         })

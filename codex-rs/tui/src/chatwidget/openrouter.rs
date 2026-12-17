@@ -48,7 +48,22 @@ impl ChatWidget {
             return;
         }
         self.cancel_pending_speed_shortcut();
-        if let Some(thread_id) = self.thread_id.filter(|_| self.on_openrouter()) {
+        if self.session_draft == Some(super::SessionDraft::Editing) && self.on_openrouter() {
+            if transport == OpenRouterTransport::Batch
+                && !self
+                    .model_catalog
+                    .models()
+                    .iter()
+                    .any(|model| model.model.strip_suffix(":batch") == Some(self.current_model()))
+            {
+                self.add_error_message("Batch mode is unavailable for this model.".into());
+                return;
+            }
+            self.set_openrouter_transport(transport);
+            self.set_service_tier(Some(
+                codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_owned(),
+            ));
+        } else if let Some(thread_id) = self.thread_id.filter(|_| self.on_openrouter()) {
             self.app_event_tx
                 .send(AppEvent::OpenRouter(Event::SelectTransport {
                     thread_id,

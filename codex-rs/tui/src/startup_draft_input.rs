@@ -108,6 +108,19 @@ impl StartupDraftPump {
                 {
                     return Ok(());
                 }
+                if let Some(slot @ crate::chatwidget::ModelSlotKey::Recall(_)) =
+                    crate::chatwidget::ModelSlotKey::from_key(key)
+                    && matches!(
+                        self.session_action,
+                        super::StartupDraftSessionAction::New
+                            | super::StartupDraftSessionAction::NewFromCommandCenter
+                    )
+                {
+                    if key.kind == KeyEventKind::Press && !self.submission_pending {
+                        self.pending_model_slot = Some(slot);
+                    }
+                    return Ok(());
+                }
                 let key = match self.key_chord_matcher.advance(
                     key,
                     &self.key_chords,

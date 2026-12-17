@@ -818,9 +818,14 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadSettingsUpdateResponse,
     },
+    DraftRead => "draft/read" {
+        params: v2::DraftReadParams,
+        serialization: None,
+        response: v2::DraftReadResponse,
+    },
     ThreadAccountList => "thread/account/list" {
         params: v2::ThreadAccountListParams,
-        serialization: thread_id(params.thread_id),
+        serialization: optional_thread_id(params.thread_id),
         response: v2::ThreadAccountListResponse,
     },
     ThreadAccountSelect => "thread/account/select" {
@@ -3553,6 +3558,7 @@ mod tests {
         let response = ClientResponse::ThreadStart {
             request_id: RequestId::Integer(7),
             response: v2::ThreadStartResponse {
+                draft: None,
                 openrouter_transport: Default::default(),
                 tool_policy: None,
                 disabled_plugin_ids: Vec::new(),

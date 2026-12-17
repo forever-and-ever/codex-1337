@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "DraftModel": {
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OpenRouterTransport"
+            }
+          ],
+          "default": "live"
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "OpenRouterTransport": {
+      "description": "Dispatch selected for a thread's next `OpenRouter` model step.",
+      "enum": [
+        "live",
+        "batch"
+      ],
+      "type": "string"
+    },
+    "ReasoningEffort": {
+      "description": "A non-empty reasoning effort value advertised by the model.",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "properties": {
+    "accounts": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Opaque saved identities keyed by provider. Never contains credentials.",
+      "type": "object"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DraftModel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "accounts"
+  ],
+  "title": "DraftReadResponse",
+  "type": "object"
+}

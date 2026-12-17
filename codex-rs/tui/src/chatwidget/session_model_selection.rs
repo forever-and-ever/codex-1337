@@ -56,7 +56,9 @@ impl AstraModelPickerAction {
 
 impl ChatWidget {
     pub(super) fn model_selection_is_session_only(&self) -> bool {
-        !self.model_catalog.is_default_provider() || (self.model_catalog.provider().is_none())
+        self.session_draft.is_some()
+            || !self.model_catalog.is_default_provider()
+            || (self.model_catalog.provider().is_none())
     }
 
     pub(super) fn session_model_shortcut(

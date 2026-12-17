@@ -157,6 +157,9 @@ impl ChatWidget {
     pub(super) fn set_service_tier_selection(&mut self, service_tier: Option<String>) {
         self.cancel_pending_speed_shortcut();
         self.set_service_tier(service_tier.clone());
+        if self.session_draft.is_some() {
+            return;
+        }
         self.app_event_tx
             .send(AppEvent::CodexOp(AppCommand::override_turn_context(
                 /*cwd*/ None,

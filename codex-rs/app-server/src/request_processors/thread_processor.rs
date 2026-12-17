@@ -1458,6 +1458,7 @@ impl ThreadRequestProcessor {
     ) -> Result<(ThreadStartResponse, S::RuntimePin), JSONRPCErrorError> {
         let ThreadStartParams {
             use_search_mcp,
+            draft,
             model,
             model_provider,
             allow_provider_model_fallback,
@@ -1575,6 +1576,7 @@ impl ThreadRequestProcessor {
                 daybreak_program_propagation_enrolled,
                 environment_requests,
                 service_name,
+                draft,
                 allow_provider_model_fallback,
                 initial_config_warnings,
             )
@@ -1654,6 +1656,7 @@ impl ThreadRequestProcessor {
         daybreak_program_propagation_enrolled: Option<bool>,
         environment_requests: Option<Vec<TurnEnvironmentRequest>>,
         service_name: Option<String>,
+        draft: Option<codex_app_server_protocol::DraftBinding>,
         allow_provider_model_fallback: bool,
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
     ) -> Result<(ThreadStartResponse, S::RuntimePin), JSONRPCErrorError> {
@@ -1788,7 +1791,28 @@ impl ThreadRequestProcessor {
         if !selected_capability_roots.is_empty() {
             thread_extension_init.insert(selected_capability_roots);
         }
+        if let Some(id) = draft.as_ref().and_then(|draft| draft.account_id.as_deref()) {
+            super::drafts::scope_provider(&mut config, id)?;
+            if config.model_provider.requires_openai_auth {
+                listener_task_context
+                    .thread_manager
+                    .auth_for_new_thread(&config, Some(id))
+                    .await
+                    .map_err(|err| invalid_request(err.to_string()))?;
+            }
+        }
         let mut start_options = StartThreadOptions::new(config);
+        start_options.thread_extension_init = thread_extension_init;
+        if let Some(binding) = &draft {
+            if let Some(id) = binding.account_id.as_deref() {
+                start_options
+                    .pin_draft_account(id)
+                    .map_err(|err| invalid_request(err.to_string()))?;
+            }
+            start_options
+                .thread_extension_init
+                .insert(super::drafts::FirstSubmission);
+        }
         let reserved_thread_id = if start_options.config.ephemeral {
             None
         } else {
@@ -1808,7 +1832,7 @@ impl ThreadRequestProcessor {
             .unwrap_or_else(|| listener_task_context.thread_manager.reserve_thread_id());
         start_options.reserved_thread_id = Some(thread_id);
         if !start_options.config.ephemeral {
-            origin.enroll_title(thread_id, &mut thread_extension_init);
+            origin.enroll_title(thread_id, &mut start_options.thread_extension_init);
         }
         // Startup can prewarm the Responses socket before start_thread returns.
         // Register the creating client first so that handshake can request attestation.
@@ -1819,7 +1843,7 @@ impl ThreadRequestProcessor {
         let new_thread = listener_task_context
             .thread_manager
             .start_thread(StartThreadOptions {
-                allow_provider_model_fallback,
+                allow_provider_model_fallback: draft.is_none() && allow_provider_model_fallback,
                 initial_history: match session_start_source
                     .unwrap_or(codex_app_server_protocol::ThreadStartSource::Startup)
                 {
@@ -1832,7 +1856,6 @@ impl ThreadRequestProcessor {
                 metrics_service_name: service_name,
                 parent_trace: origin.request_trace(),
                 environments: Some(environment_requests),
-                thread_extension_init,
                 prevent_daybreak_program_propagation_enrollment:
                     daybreak_program_propagation_enrolled == Some(false),
                 client_mcp_extensions,
@@ -1889,6 +1912,7 @@ impl ThreadRequestProcessor {
                 otel.name = "app_server.thread_start.config_snapshot",
             ))
             .await;
+        let draft = draft.map(|_| super::drafts::binding(&thread, &config_snapshot));
         let mut thread = build_thread_from_loaded_snapshot(&thread, &config_snapshot)?;
         thread.project_id = project_id.clone();
         thread.daybreak_enabled = daybreak_enabled;
@@ -1925,6 +1949,7 @@ impl ThreadRequestProcessor {
         let thread_originator = config_snapshot.originator.clone();
 
         let response = ThreadStartResponse {
+            draft,
             openrouter_transport: config_snapshot.openrouter_transport,
             thread: thread.clone(),
             tool_policy,

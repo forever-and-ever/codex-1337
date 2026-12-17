@@ -42,7 +42,7 @@ use crate::app_server_session::session_preparation::PreparedSession;
 use crate::app_server_session::session_preparation::RequestPolicy;
 use crate::app_server_session::session_preparation::StartPreparation;
 use crate::app_server_session::session_preparation::SubscriptionCustody;
-use crate::app_server_session::session_preparation::ThreadStartChoice;
+
 use crate::app_server_session::session_preparation::{self as preparation};
 use crate::config_update::EffectiveConfig;
 use crate::config_update::read_effective_config_if_supported;
@@ -679,11 +679,7 @@ impl App {
         let effect = match ready.context.input.history {
             DirectoryHistory::Blank => Acquisition::Start(
                 server
-                    .prepare_start_thread(
-                        &ready.settings,
-                        &ready.context.config,
-                        ThreadStartChoice::Configured(None),
-                    )
+                    .prepare_start_thread(&ready.settings, &ready.context.config, None)
                     .with_selected_profile(ready.context.input.permissions.selection()),
             ),
             DirectoryHistory::Fork => Acquisition::Fork(server.prepare_fork_thread(

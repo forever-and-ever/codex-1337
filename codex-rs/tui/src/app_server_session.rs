@@ -3,10 +3,12 @@
 //! This module owns the typed JSON-RPC calls needed by the TUI and keeps
 //! request/response plumbing out of `App` and `ChatWidget`.
 
+use self::startup_launch::ensure_draft_start;
+
 mod account;
 pub(crate) use account::SessionAccount;
 mod background_terminals;
-mod daybreak_api_key_compat;
+pub(crate) mod daybreak_api_key_compat;
 mod events;
 pub(crate) mod fork_preparation;
 pub(crate) mod fs;
@@ -407,7 +409,7 @@ pub(crate) struct AppServerSession {
     available_models: Vec<ModelPreset>,
     prefetched_model_list: Option<RemoteHandle<Result<models::StartupModelList>>>,
     daybreak_api_key_compat: Arc<tokio::sync::Semaphore>,
-    managed_new_thread_defaults: Option<NewThreadModelDefaults>,
+    catalog_requirements: Option<Arc<ConfigRequirementsReadResponse>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -577,7 +579,7 @@ impl AppServerSession {
             available_models: Vec::new(),
             prefetched_model_list: None,
             daybreak_api_key_compat: Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-            managed_new_thread_defaults: None,
+            catalog_requirements: None,
         }
     }
 
@@ -868,10 +870,7 @@ impl AppServerSession {
             .as_ref()
             .and_then(|response| response.requirements.as_ref())
             .and_then(|requirements| requirements.allowed_approval_policies.clone());
-        self.managed_new_thread_defaults = requirements
-            .and_then(|response| response.requirements)
-            .and_then(|requirements| requirements.models)
-            .and_then(|models| models.new_thread);
+        self.catalog_requirements = requirements.map(Arc::new);
         let default_model = match &fallback {
             EmptyCatalogFallback::DeferredThread(model) => model.clone(),
             _ => config.model.clone(),
@@ -886,8 +885,7 @@ impl AppServerSession {
         .or_else(|| match fallback {
             EmptyCatalogFallback::Error | EmptyCatalogFallback::DeferredThread(_) => None,
             EmptyCatalogFallback::ManagedNewThread => self
-                .managed_new_thread_defaults
-                .as_ref()
+                .managed_new_thread_defaults()
                 .and_then(|defaults| defaults.model.clone()),
         });
         if discover && default_model.is_none() {
@@ -910,7 +908,14 @@ impl AppServerSession {
     }
 
     pub(crate) fn managed_new_thread_defaults(&self) -> Option<&NewThreadModelDefaults> {
-        self.managed_new_thread_defaults.as_ref()
+        self.catalog_requirements
+            .as_ref()?
+            .requirements
+            .as_ref()?
+            .models
+            .as_ref()?
+            .new_thread
+            .as_ref()
     }
 
     pub(crate) fn supports_paginated_history(&self) -> bool {
@@ -1254,6 +1259,11 @@ pub(crate) async fn start_thread_with_request_handle(
     launch_choices: StartupLaunchChoices,
 ) -> Result<AppServerStartedThread> {
     let request_id = RequestId::String(format!("startup-thread-start-{}", Uuid::new_v4()));
+    let draft = launch_choices.draft.clone();
+    let remote_cwd_override = draft
+        .as_ref()
+        .and_then(|draft| draft.remote_cwd.clone())
+        .or(remote_cwd_override);
     let mut params = thread_start_params_with_reviewer(
         &config,
         thread_params_mode,
@@ -1265,12 +1275,32 @@ pub(crate) async fn start_thread_with_request_handle(
     launch_choices.configure(&mut params);
     params.model_provider = model_provider_override.or(params.model_provider);
     params.daybreak_enabled = (config.daybreak_enabled && !config.ephemeral).then_some(true);
+    if let Some(context) = &draft {
+        params.draft = Some(codex_app_server_protocol::DraftBinding {
+            account_id: context
+                .account(&config.model_provider_id)
+                .map(str::to_owned),
+        });
+        params.session_start_source = context.source.clone();
+        params.auto_title &= context.name.is_none();
+        session_preparation::apply_selected_start_permissions(
+            &mut params,
+            context.profile.as_ref(),
+        );
+    }
+    let expected = params.draft.clone();
     let (response, _history_support, task_tools_available) =
         request_thread_start_with_history_fallback(&request_handle, request_id, params)
             .await
             .map_err(|err| {
                 bootstrap_request_error("thread/start failed during TUI bootstrap", err)
             })?;
+    if let Some(binding) = expected
+        && let Err(error) = ensure_draft_start(&response, &config, &binding)
+    {
+        startup_launch::release_unconfirmed(&request_handle, &response.thread.id).await;
+        return Err(error);
+    }
     let convention = Platform::from_platform_os(request_handle.platform_os()).path_convention();
     let cwd = decode_thread_cwd(&response.cwd, convention)?;
     let mut started = started_thread_from_start_response(
@@ -1282,6 +1312,28 @@ pub(crate) async fn start_thread_with_request_handle(
     )
     .await?;
     started.task_tools_available = task_tools_available;
+    if let Some(name) = draft.and_then(|draft| draft.name) {
+        use self::typed_requests::SessionRpc;
+        match request_handle
+            .thread_allocate_name(
+                RequestId::String(Uuid::new_v4().to_string()),
+                codex_app_server_protocol::ThreadSetNameParams {
+                    thread_id: started.session.thread_id.to_string(),
+                    name: name.clone(),
+                    naming_mode: Some(codex_app_server_protocol::ThreadNameMode::Explicit),
+                    conflict_thread_ids: None,
+                },
+            )
+            .await
+        {
+            Ok(response) => {
+                started.session.thread_name = Some(response.thread_name.unwrap_or(name))
+            }
+            Err(error) => {
+                started.history_notice = Some(format!("Could not name this chat: {error}"))
+            }
+        }
+    }
     Ok(started)
 }
 

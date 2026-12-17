@@ -82,6 +82,33 @@ impl ForkAccountScope {
     }
 }
 
+impl super::StartThreadOptions {
+    /// Only a new root can supply a payer. Resumes and forks have their own binding.
+    pub fn pin_draft_account(&mut self, id: &str) -> CodexResult<()> {
+        let config = &self.config;
+        let selection = match config.model_provider.adapter {
+            ModelProviderAdapter::ClaudeSubscription => {
+                ProviderAccountSelection::ClaudeSubscription { id: id.to_owned() }
+            }
+            ModelProviderAdapter::OpenRouter => ProviderAccountSelection::OpenRouter {
+                key: id.parse().map_err(CodexErr::InvalidRequest)?,
+            },
+            ModelProviderAdapter::OpenaiCompatible
+                if config.model_provider.requires_openai_auth =>
+            {
+                ProviderAccountSelection::Chatgpt { id: id.to_owned() }
+            }
+            ModelProviderAdapter::OpenaiCompatible => {
+                return Err(CodexErr::InvalidRequest(
+                    "This provider does not use a saved login.".into(),
+                ));
+            }
+        };
+        self.thread_extension_init.insert(selection);
+        Ok(())
+    }
+}
+
 pub(crate) enum AccountInheritance {
     None,
     SameProvider(Arc<AuthManager>),
@@ -90,16 +117,42 @@ pub(crate) enum AccountInheritance {
 
 impl ThreadManager {
     /// Resolves a fresh root conversation's account without creating a conversation.
-    pub async fn auth_for_new_thread(&self, config: &Config) -> CodexResult<Arc<AuthManager>> {
-        Ok(account_auth_for_provider(
+    pub async fn auth_for_new_thread(
+        &self,
+        config: &Config,
+        account_id: Option<&str>,
+    ) -> CodexResult<Arc<AuthManager>> {
+        if account_id.is_some()
+            && config.model_provider.requires_openai_auth
+            && (self.state.auth_manager.has_external_auth()
+                || self
+                    .state
+                    .auth_manager
+                    .auth_cached()
+                    .is_some_and(|auth| !auth.is_chatgpt_auth()))
+        {
+            return Err(CodexErr::InvalidRequest(
+                "This provider does not use a saved ChatGPT login.".into(),
+            ));
+        }
+        let auth = account_auth_for_provider(
             config,
             &ProviderAccountSelections::default(),
             &self.state.auth_manager,
-            /*persisted*/ None,
+            account_id.map(str::to_owned),
             &AccountInheritance::None,
         )
         .await?
-        .unwrap_or_else(|| self.state.auth_manager.clone()))
+        .unwrap_or_else(|| self.state.auth_manager.clone());
+        if account_id.is_some()
+            && config.model_provider.requires_openai_auth
+            && auth.auth_cached().is_none()
+        {
+            return Err(CodexErr::InvalidRequest(
+                "ChatGPT account is no longer saved.".into(),
+            ));
+        }
+        Ok(auth)
     }
 }
 

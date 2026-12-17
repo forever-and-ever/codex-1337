@@ -71,6 +71,38 @@ pub struct ModelProviderCapabilitiesReadResponse {
     pub web_search: bool,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct DraftBinding {
+    /// None requires provider-managed authentication rather than a saved personal login.
+    pub account_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct DraftModel {
+    pub provider: String,
+    pub model: String,
+    pub effort: Option<ReasoningEffort>,
+    pub service_tier: Option<String>,
+    #[serde(default)]
+    pub transport: codex_protocol::openrouter::OpenRouterTransport,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
+#[ts(export_to = "v2/")]
+pub struct DraftReadParams {}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
+#[ts(export_to = "v2/")]
+pub struct DraftReadResponse {
+    pub model: Option<DraftModel>,
+    /// Opaque saved identities keyed by provider. Never contains credentials.
+    pub accounts: std::collections::HashMap<String, String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -78,6 +110,10 @@ pub struct ModelListParams {
     /// List models for this configured provider instead of the app-server default.
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
+    /// Saved login or key for an explicit provider before thread creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_id: Option<String>,
     /// Opaque pagination cursor returned by a previous call.
     #[ts(optional = nullable)]
     pub cursor: Option<String>,

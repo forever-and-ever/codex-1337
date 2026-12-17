@@ -1030,7 +1030,10 @@ pub(super) async fn drive(
                         app.finish_reconnect(tui, backend.session_mut(), app_event_rx, connected, CODEX_CLI_VERSION).await?;
                         backend.resume_events(displayed_owner);
                         waiting_for_initial_session_configured = app.pending_startup_thread_start;
-                        if app.pending_startup_thread_start {
+                        if app.pending_startup_thread_start && app.chat_widget.session_draft.is_some() {
+                            app.pending_startup_thread_start = false;
+                            app.start_draft_session(backend.session());
+                        } else if app.pending_startup_thread_start {
                             super::spawn_startup_thread_start(
                                 backend.session(),
                                 app.local_settings.clone(),

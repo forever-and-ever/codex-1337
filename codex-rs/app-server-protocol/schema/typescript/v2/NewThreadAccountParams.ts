@@ -10,6 +10,10 @@ export type NewThreadAccountParams = {
  */
 modelProvider?: string | null,
 /**
+ * Saved login or key of this provider. Omit to resolve its default.
+ */
+accountId?: string,
+/**
  * Absolute working directory used to resolve the new conversation's configuration.
  */
 cwd?: LegacyAppPathString | null,

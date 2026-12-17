@@ -18,9 +18,12 @@ impl App {
         let params = WeeklyReserveParams {
             expected_account_id: expected.clone(),
             thread_id: thread.map(|id| id.to_string()),
-            new_thread: thread
-                .is_none()
-                .then(|| server.draft_account_params(self.chat_widget.config_ref())),
+            new_thread: thread.is_none().then(|| {
+                server.draft_account_params(
+                    self.chat_widget.config_ref(),
+                    &self.chat_widget.draft_context,
+                )
+            }),
             percent,
         };
         let request_id = server.next_request_id();

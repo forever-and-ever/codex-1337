@@ -29,15 +29,88 @@ impl AppServerSession {
         );
         NewThreadAccountParams {
             model_provider: self.explicit_model_provider(config),
+            account_id: None,
             cwd: params.cwd.map(LegacyAppPathString::from_string),
             config: params.config,
         }
     }
 
-    pub(crate) fn draft_account_params(&self, config: &Config) -> NewThreadAccountParams {
+    pub(crate) fn draft_account_params(
+        &self,
+        config: &Config,
+        draft: &crate::chatwidget::DraftContext,
+    ) -> NewThreadAccountParams {
         let mut params = self.new_thread_account_params(config);
         params.model_provider = Some(config.model_provider_id.clone());
+        params.account_id = draft.account(&config.model_provider_id).map(str::to_owned);
+        if let Some(cwd) = &draft.remote_cwd {
+            params.cwd = Some(LegacyAppPathString::from_path(cwd));
+        }
+        if params.cwd.as_ref() == Some(&LegacyAppPathString::from_string(".")) {
+            params.cwd = None;
+        }
         params
+    }
+
+    /// On a blank launch, ask the destination whether it needs a login. A
+    /// signed-out default provider need not be the one this chat will use.
+    pub(crate) async fn launch_account(
+        &mut self,
+        draft: Option<&Config>,
+    ) -> Result<GetAccountResponse> {
+        use codex_app_server_protocol as api;
+        let account = self.read_account().await?;
+        let Some(config) = draft else {
+            return Ok(account);
+        };
+        if !account.requires_openai_auth
+            || account.account.is_some()
+            || config.forced_login_method.is_some()
+            || config.forced_chatgpt_workspace_id.is_some()
+            || config
+                .config_layer_stack
+                .required_model_provider()
+                .is_some()
+        {
+            return Ok(account);
+        }
+        let request_id = self.next_request_id();
+        let Ok(defaults) = self
+            .request_handle
+            .request_typed::<api::DraftReadResponse>(ClientRequest::DraftRead {
+                request_id,
+                params: api::DraftReadParams::default(),
+            })
+            .await
+        else {
+            return Ok(account);
+        };
+        let Some(model) = defaults.model else {
+            return Ok(account);
+        };
+        if !config
+            .model_providers
+            .get(&model.provider)
+            .is_some_and(|provider| !provider.requires_openai_auth)
+        {
+            return Ok(account);
+        }
+        let request_id = self.next_request_id();
+        let mut params = self.new_thread_account_params(config);
+        params.account_id = defaults.accounts.get(&model.provider).cloned();
+        params.model_provider = Some(model.provider);
+        Ok(self
+            .request_handle
+            .request_typed::<GetAccountResponse>(ClientRequest::GetAccount {
+                request_id,
+                params: GetAccountParams {
+                    thread_id: None,
+                    new_thread: Some(params),
+                    refresh_token: false,
+                },
+            })
+            .await
+            .unwrap_or(account))
     }
 
     pub(super) async fn read_bootstrap_account(

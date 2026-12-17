@@ -534,6 +534,7 @@ pub(crate) mod config_processor;
 #[path = "request_processors/config_reload_tests.rs"]
 mod config_reload_tests;
 mod diagnostics;
+mod drafts;
 mod environment_processor;
 mod flight_recorder;
 mod fs_processor;

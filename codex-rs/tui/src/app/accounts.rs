@@ -40,6 +40,12 @@ pub(super) struct AccountUi {
 }
 
 impl AccountUi {
+    pub(super) fn change_destination(&mut self) {
+        self.serial = self.serial.wrapping_add(1);
+        self.displayed = None;
+        self.usage = None;
+    }
+
     pub(super) fn displayed_login(&self, thread: Option<ThreadId>) -> Option<&str> {
         self.displayed
             .as_ref()
@@ -278,12 +284,22 @@ impl App {
     pub(super) fn read_displayed_account(&mut self, server: &AppServerSession) {
         use super::turn_submissions::ui_requests::UiRequestKind;
         use super::turn_submissions::ui_requests::UiRequestScope;
+        if self
+            .chat_widget
+            .session_draft
+            .is_some_and(|draft| draft != crate::chatwidget::SessionDraft::Editing)
+        {
+            return;
+        }
         self.account_ui.serial = self.account_ui.serial.wrapping_add(1);
         let serial = self.account_ui.serial;
         let thread_id = self.current_displayed_thread_id();
-        let new_thread = thread_id
-            .is_none()
-            .then(|| server.draft_account_params(self.chat_widget.config_ref()));
+        let new_thread = thread_id.is_none().then(|| {
+            server.draft_account_params(
+                self.chat_widget.config_ref(),
+                &self.chat_widget.draft_context,
+            )
+        });
         self.request_server(
             server,
             thread_id.map_or(UiRequestScope::Connection, UiRequestScope::DisplayedThread),
@@ -324,7 +340,13 @@ impl App {
         serial: u64,
         result: Result<codex_app_server_protocol::GetAccountResponse, String>,
     ) {
-        if self.current_displayed_thread_id() != thread_id || self.account_ui.serial != serial {
+        if self.current_displayed_thread_id() != thread_id
+            || self.account_ui.serial != serial
+            || self
+                .chat_widget
+                .session_draft
+                .is_some_and(|phase| phase != crate::chatwidget::SessionDraft::Editing)
+        {
             return;
         }
         let usage = self
@@ -399,6 +421,14 @@ impl App {
         });
         let active_account_label = self.chat_widget.openrouter_account_label().or(
             match (&response.account, account_label) {
+                (_, Some(label))
+                    if self.chat_widget.draft_provider() == Some(AccountProvider::OpenRouter) =>
+                {
+                    Some(format!("OpenRouter · {label}"))
+                }
+                (Some(Account::ApiKey {}), _) if self.chat_widget.session_draft.is_some() => {
+                    Some(format!("{} · API key", self.config.model_provider.name))
+                }
                 (Some(Account::Chatgpt { .. }), Some(label)) => Some(format!("ChatGPT · {label}")),
                 (Some(Account::ClaudeSubscription { .. }), Some(label)) => {
                     Some(format!("Claude · {label}"))
@@ -471,6 +501,119 @@ impl App {
         }
     }
 
+    pub(super) fn browse_draft_accounts(&mut self, server: &AppServerSession) {
+        use super::turn_submissions::ui_requests::{UiRequestKind, UiRequestScope};
+        let Some(provider) = self.chat_widget.draft_provider() else {
+            self.chat_widget
+                .add_error_message("This provider has no saved logins.".into());
+            return;
+        };
+        let serial = Uuid::new_v4();
+        self.account_ui.picker_request = Some(serial);
+        self.chat_widget.show_account_picker_loading();
+        self.request_server(
+            server,
+            UiRequestScope::Connection,
+            UiRequestKind::ReadOnly,
+            "Loading accounts",
+            move |handle| async move {
+                handle
+                    .request_typed::<ThreadAccountListResponse>(ClientRequest::ThreadAccountList {
+                        request_id: codex_app_server_protocol::RequestId::String(
+                            serial.to_string(),
+                        ),
+                        params: ThreadAccountListParams {
+                            thread_id: None,
+                            provider: Some(provider),
+                        },
+                    })
+                    .await
+            },
+            move |app, _, result| {
+                if app.account_ui.picker_request != Some(serial) {
+                    return Ok(());
+                }
+                app.account_ui.picker_request = None;
+                if app.chat_widget.finish_account_picker_loading()
+                    && app.chat_widget.draft_provider() == Some(provider)
+                {
+                    match result {
+                        Ok(accounts) => app.chat_widget.show_draft_accounts(provider, accounts),
+                        Err(error) => app
+                            .chat_widget
+                            .add_error_message(format!("Cannot list accounts: {error}")),
+                    }
+                }
+                Ok(())
+            },
+        );
+    }
+
+    pub(super) fn select_draft_account(
+        &mut self,
+        server: &AppServerSession,
+        provider: AccountProvider,
+        account_id: String,
+    ) {
+        use super::turn_submissions::ui_requests::{UiRequestKind, UiRequestScope};
+        if self.chat_widget.draft_provider() != Some(provider) {
+            return;
+        }
+        let target = self.chat_widget.draft_model();
+        let Some(id) = self.chat_widget.begin_draft_lookup() else {
+            return;
+        };
+        self.account_ui.change_destination();
+        self.request_server(
+            server,
+            UiRequestScope::Connection,
+            UiRequestKind::Mutation,
+            "Selecting account",
+            move |handle| async move {
+                handle
+                    .request_typed::<ThreadAccountSelectResponse>(
+                        ClientRequest::ThreadAccountSelect {
+                            request_id: codex_app_server_protocol::RequestId::String(
+                                id.to_string(),
+                            ),
+                            params: ThreadAccountSelectParams {
+                                thread_id: None,
+                                provider: Some(provider),
+                                account_id,
+                            },
+                        },
+                    )
+                    .await
+            },
+            move |app, server, result| {
+                if app.chat_widget.draft_lookup(id).is_none() {
+                    return Ok(());
+                }
+                match result {
+                    Ok(response) if response.provider == provider => {
+                        app.chat_widget
+                            .draft_context
+                            .select(&target.provider, response.account_id);
+                        if !response.default_saved {
+                            app.chat_widget.add_error_message(
+                                "Could not save this login as the default.".into(),
+                            );
+                        }
+                        app.resolve_draft(server, id, Some(target));
+                    }
+                    other => {
+                        let error = other
+                            .err()
+                            .map_or_else(|| "Wrong provider.".into(), ToString::to_string);
+                        app.chat_widget
+                            .fail_draft_lookup(format!("Cannot select account: {error}"));
+                    }
+                }
+                Ok(())
+            },
+        );
+    }
+
     pub(super) fn open_account_picker(
         &mut self,
         server: &mut AppServerSession,
@@ -501,7 +644,8 @@ impl App {
                     ClientRequest::ThreadAccountList {
                         request_id,
                         params: ThreadAccountListParams {
-                            thread_id: thread_id.to_string(),
+                            provider: None,
+                            thread_id: Some(thread_id.to_string()),
                         },
                     },
                 ),
@@ -573,7 +717,7 @@ impl App {
                     ClientRequest::ThreadAccountSelect {
                         request_id,
                         params: ThreadAccountSelectParams {
-                            thread_id: thread_id.to_string(),
+                            thread_id: Some(thread_id.to_string()),
                             account_id,
                             provider: Some(provider),
                         },

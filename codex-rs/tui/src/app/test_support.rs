@@ -216,6 +216,29 @@ pub(super) fn app_enabled_in_effective_config(config: &Config, app_id: &str) -> 
 }
 /// Drive the same receipt, notification, and AppEvent boundaries as the foreground loop.
 impl App {
+    /// Drive the start requested by a first send, without submitting any provider work.
+    pub(in crate::app) async fn attach_test_draft(
+        &mut self,
+        tui: &mut tui::Tui,
+        server: &mut AppServerSession,
+    ) -> Result<()> {
+        use crate::chatwidget::SessionDraft;
+        self.settle_server_ui_requests(tui, server).await?;
+        assert_eq!(self.chat_widget.thread_id(), None);
+        assert_eq!(self.chat_widget.session_draft, Some(SessionDraft::Editing));
+        self.chat_widget.request_draft_session();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let original = std::mem::replace(&mut self.app_event_tx, AppEventSender::for_app(tx));
+        self.start_draft_session(server);
+        self.app_event_tx = original;
+        let Some(AppEvent::StartupThreadStarted { result, .. }) =
+            tokio::time::timeout(Duration::from_secs(10), rx.recv()).await?
+        else {
+            panic!("expected thread/start receipt");
+        };
+        self.handle_startup_thread_started(server, result).await
+    }
+
     pub(in crate::app) async fn settle_server_ui_requests(
         &mut self,
         tui: &mut tui::Tui,

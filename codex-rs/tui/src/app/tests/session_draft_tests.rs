@@ -27,10 +27,36 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         .await;
     app.config.chatgpt_base_url = format!("{}/backend-api", http.uri());
     app.config.cli_auth_credentials_store_mode = codex_login::AuthCredentialsStoreMode::File;
+    let claude_id = codex_login::anthropic::AccountStore::new(app.config.codex_home.to_path_buf())
+        .upsert(
+            codex_login::anthropic::AccountInfo {
+                identity: codex_login::anthropic::AccountIdentity::new("synthetic")?,
+                email: Some("claude@example.test".into()),
+                organization_uuid: None,
+                organization_name: None,
+            },
+            codex_login::anthropic::SubscriptionGrant::bearer_only("synthetic".into())?,
+        )
+        .await?
+        .to_string();
+    let mut catalog = codex_models_manager::bundled_models_response()?;
+    let mut claude_model = catalog.models[0].clone();
+    claude_model.slug = "claude-sonnet-5".into();
+    claude_model.display_name = "Sonnet 5".into();
+    claude_model.anthropic = Some(codex_protocol::openai_models::AnthropicModelCapabilities {
+        thinking: codex_protocol::openai_models::AnthropicThinkingMode::Disabled,
+        max_output_tokens: std::num::NonZeroU32::new(8192).unwrap(),
+        supported_efforts: Vec::new(),
+        supports_structured_outputs: false,
+    });
+    catalog.models.push(claude_model);
+    let path = app.config.codex_home.join("models.json").to_path_buf();
+    std::fs::write(&path, serde_json::to_vec(&catalog)?)?;
+    app.config.model_catalog = Some(catalog);
     std::fs::write(
         app.config.codex_home.join("config.toml"),
         format!(
-            "cli_auth_credentials_store = \"file\"\nchatgpt_base_url = {:?}\n",
+            "cli_auth_credentials_store = \"file\"\nchatgpt_base_url = {:?}\nmodel_catalog_json = {path:?}\n",
             app.config.chatgpt_base_url
         ),
     )?;
@@ -121,12 +147,15 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
                 .any(|event| matches!(event, AppEvent::StartDraftSession))
         );
         if command == "/usage daily" {
-            assert!(replies.iter().any(|event| matches!(
-                event,
-                AppEvent::OpenAnalytics {
-                    view: Some(crate::analytics::TokenActivityView::Daily)
-                }
-            )));
+            assert!(
+                replies.iter().any(|event| matches!(
+                    event,
+                    AppEvent::OpenAnalytics {
+                        view: Some(crate::analytics::TokenActivityView::Daily)
+                    }
+                )),
+                "{replies:?}"
+            );
         }
         app.chat_widget
             .handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -145,17 +174,33 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         recorded_params(&requests, "thread/start"),
         Vec::<serde_json::Value>::new()
     );
-    // A deferred command leaves exactly its own draft for startup to replay.
-    for draft in ["/account", "/rename Fix login"] {
-        app.chat_widget.insert_str(draft);
+    // Preferences and names do not start a thread, even when submitted with Enter.
+    for command in ["/account", "/rename Fix login"] {
+        app.chat_widget.insert_str(command);
         app.chat_widget
             .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Starting));
-        app.chat_widget.restore_session_draft();
-        assert_eq!(app.chat_widget.composer_text_with_pending(), draft);
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+        if command == "/account" {
+            let event = std::iter::from_fn(|| events.try_recv().ok())
+                .find(|event| {
+                    matches!(
+                        event,
+                        AppEvent::ProviderModel(ProviderModelEvent::DraftAccounts)
+                    )
+                })
+                .expect("draft account menu");
+            Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+            app.settle_server_ui_requests(&mut tui, &mut server).await?;
+            assert!(render_bottom_popup(&app.chat_widget, 80).contains("test-account"));
+            app.chat_widget
+                .handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
     }
+    assert_eq!(
+        app.chat_widget.draft_context.name.as_deref(),
+        Some("Fix login")
+    );
     // Sign-in belongs to the provider, not to a thread that could not be created.
     app.chat_widget.session_draft = Some(SessionDraft::AwaitingSignIn(
         codex_app_server_protocol::AccountProvider::ClaudeSubscription,
@@ -171,25 +216,30 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         ))
     );
     assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::AddClaudeAccount))
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::ProviderModel(ProviderModelEvent::DraftAccounts)
+        ))
     );
     assert_eq!(
         recorded_params(&requests, "thread/start"),
         Vec::<serde_json::Value>::new()
     );
     app.chat_widget.restore_session_draft();
-    let original_model = app
-        .model_catalog
-        .models()
-        .iter()
-        .find(|model| model.model == app.chat_widget.current_model())
-        .expect("current model")
-        .clone();
-    let original_provider = ModelProviderOption {
-        id: app.config.model_provider_id.clone(),
-        name: app.config.model_provider.name.clone(),
-    };
+    let current = app.chat_widget.draft_model();
+    app.load_new_chat(&server, Some(current));
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
+    app.chat_widget
+        .handle_model_slot(crate::chatwidget::ModelSlotKey::Save(2), false);
+    assert!(
+        app.local_settings
+            .codex_home
+            .join("model-slots/2")
+            .is_file(),
+        "{:?}",
+        std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>()
+    );
     let reserve = async |app: &mut App,
                          tui: &mut tui::Tui,
                          server: &mut AppServerSession,
@@ -218,31 +268,90 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         .get("composer")
         .expect("serialized composer")
         .clone();
-    let mut claude = original_model.clone();
-    claude.model = "claude-sonnet-5".into();
-    claude.display_name = "Sonnet 5".into();
-    for (provider, model) in [
-        (
-            ModelProviderOption {
-                id: "claude_subscription".into(),
-                name: "Claude subscription".into(),
-            },
-            claude,
-        ),
-        (original_provider, original_model),
-    ] {
-        let chatgpt = provider.id != "claude_subscription";
-        app.handle_provider_model_event(
-            &mut tui,
-            &mut server,
+    let claude = "claude_subscription";
+    let prior = codex_app_server_protocol::DraftReadResponse {
+        accounts: HashMap::from([(claude.to_owned(), claude_id.clone())]),
+        model: Some(codex_app_server_protocol::DraftModel {
+            provider: claude.into(),
+            model: "claude-sonnet-5".into(),
+            effort: None,
+            service_tier: None,
+            transport: Default::default(),
+        }),
+    };
+    std::fs::write(
+        app.config.codex_home.join("new-chat.json"),
+        serde_json::to_vec(&prior)?,
+    )?;
+    app.chat_widget.draft_context.accounts = None;
+    app.load_new_chat(&server, None);
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    assert_eq!(
+        app.chat_widget.session_draft,
+        Some(SessionDraft::Editing),
+        "{:?}",
+        std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>()
+    );
+    assert_eq!(app.chat_widget.current_model(), "claude-sonnet-5");
+    assert_eq!(
+        app.chat_widget.draft_account_id(claude),
+        Some(claude_id.as_str())
+    );
+    assert!(render_bottom_popup(&app.chat_widget, 100).contains("claude@example.test"));
+    app.select_draft_account(
+        &server,
+        codex_app_server_protocol::AccountProvider::ClaudeSubscription,
+        claude_id.clone(),
+    );
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
+    assert_eq!(recorded_params(&requests, "thread/account/select").len(), 1);
+    app.browse_draft_models(&server);
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    let menu = render_bottom_popup(&app.chat_widget, 120);
+    assert!(menu.contains("Sonnet 5"), "{menu}");
+    app.chat_widget.handle_key_event(KeyCode::Esc.into());
+    let sonnet = app
+        .model_catalog
+        .models()
+        .iter()
+        .find(|model| model.model == "claude-sonnet-5")
+        .unwrap()
+        .clone();
+    let mut missing = app.chat_widget.draft_model();
+    missing.model = "missing".into();
+    app.load_new_chat(&server, Some(missing));
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    assert_eq!(
+        app.chat_widget.session_draft,
+        Some(SessionDraft::Unavailable)
+    );
+    for chatgpt in [false, true] {
+        let selection = if chatgpt {
+            app.chat_widget
+                .handle_model_slot(crate::chatwidget::ModelSlotKey::Recall(2), false);
+            std::iter::from_fn(|| events.try_recv().ok())
+                .find_map(|event| match event {
+                    AppEvent::ProviderModel(resolve @ ProviderModelEvent::Resolve { .. }) => {
+                        Some(resolve)
+                    }
+                    _ => None,
+                })
+                .expect("Alt+2 selects the saved OpenAI model from Claude")
+        } else {
             ProviderModelEvent::Start(Box::new(ProviderModelChoice {
-                effort: model.default_reasoning_effort.clone(),
-                provider,
-                model,
-            })),
-        )
-        .await;
+                effort: sonnet.default_reasoning_effort.clone(),
+                provider: ModelProviderOption {
+                    id: claude.into(),
+                    name: "Claude subscription".into(),
+                },
+                model: sonnet.clone(),
+            }))
+        };
+        app.handle_provider_model_event(&mut tui, &mut server, selection)
+            .await;
         app.settle_server_ui_requests(&mut tui, &mut server).await?;
+        assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
         assert_eq!(
             serde_json::to_value(app.chat_widget.capture_thread_input_state())?["composer"],
             original_input
@@ -263,8 +372,8 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
             overview: false,
             draft: None,
             unstarted: Some(crate::reload::RetainedSessionDraft {
-                provider: app.chat_widget.config_ref().model_provider_id.clone(),
-                model: app.chat_widget.current_model().to_owned(),
+                settings: app.chat_widget.draft_model(),
+                context: app.chat_widget.draft_context.clone(),
                 cwd: app.config.cwd.clone(),
                 input: app.chat_widget.capture_thread_input_state().unwrap(),
             }),
@@ -278,23 +387,14 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
             serde_json::from_slice(&serde_json::to_vec(&retained)?)?;
         let mut cli = crate::cli::Cli::try_parse_from(["codex", "--prompt", "must not replay"])?;
         retained.prepare_cli(&mut cli);
+        assert!(cli.prompt.is_none() && cli.model.is_none() && cli.resume_session_id.is_none());
+        assert_eq!(cli.config_overrides.raw_overrides, Vec::<String>::new());
+        let restored = retained.unstarted.as_ref().unwrap();
+        assert_eq!(restored.settings, app.chat_widget.draft_model());
+        assert_eq!(restored.context.name, app.chat_widget.draft_context.name);
         assert_eq!(
-            (
-                cli.prompt.as_deref(),
-                cli.model.as_deref(),
-                cli.resume_session_id.as_deref(),
-                cli.config_overrides.raw_overrides.as_slice()
-            ),
-            (
-                None,
-                Some(app.chat_widget.current_model()),
-                None,
-                [format!(
-                    "model_provider={}",
-                    toml::Value::String(app.chat_widget.config_ref().model_provider_id.clone())
-                )]
-                .as_slice(),
-            )
+            restored.context.accounts,
+            app.chat_widget.draft_context.accounts
         );
         assert_eq!(
             serde_json::to_value(retained.unstarted.unwrap().input)?["composer"],
@@ -327,6 +427,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
             .await?
     );
     Box::pin(app.settle_navigation(&mut tui, &mut server)).await?;
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
     assert_eq!(
         serde_json::to_value(app.chat_widget.capture_thread_input_state())?["composer"],
         original_input
@@ -370,11 +471,15 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
         ),
     )
     .await?;
-    assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Starting));
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
     assert_eq!(
         serde_json::to_value(app.chat_widget.capture_thread_input_state())?["composer"],
         original_input
     );
+    let mut plan = app.chat_widget.effective_collaboration_mode();
+    plan.mode = ModeKind::Plan;
+    app.chat_widget.set_effective_collaboration_mode(plan);
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     app.start_draft_session(&server);
@@ -388,10 +493,19 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
     })
     .await??;
     assert_eq!(recorded_params(&requests, "thread/start").len(), 1);
+    assert_eq!(started.session.thread_name.as_deref(), Some("Fix login"));
     assert_eq!(
         started.session.model_provider_id,
         app.config.model_provider_id
     );
+    let thread_id = started.session.thread_id;
+    app.handle_startup_thread_started(&mut server, Ok(started))
+        .await?;
+    assert_eq!(
+        app.chat_widget.active_collaboration_mode_kind(),
+        ModeKind::Plan
+    );
+    assert_eq!(app.chat_widget.thread_id(), Some(thread_id));
     server
         .request_handle()
         .request_typed::<codex_app_server_protocol::ThreadUnsubscribeResponse>(
@@ -400,7 +514,7 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
                     Uuid::new_v4().to_string(),
                 ),
                 params: codex_app_server_protocol::ThreadUnsubscribeParams {
-                    thread_id: started.session.thread_id.to_string(),
+                    thread_id: thread_id.to_string(),
                 },
             },
         )
@@ -419,9 +533,16 @@ async fn session_draft_reconnects_without_creating_or_submitting_a_thread() -> R
     let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
     let backend = tokio::spawn(async move {
         let (stream, _) = listener.accept().await?;
-        disconnect::serve_reconnect_requests(tokio_tungstenite::accept_async(stream).await?, |_| {
-            std::future::ready(None)
-        })
+        disconnect::serve_reconnect_requests(
+            tokio_tungstenite::accept_async(stream).await?,
+            |request| {
+                std::future::ready((request.method == "draft/read").then(|| {
+                    serde_json::json!({
+                        "result": {"accounts": {}, "model": null}
+                    })
+                }))
+            },
+        )
         .await
     });
     app.chat_widget.session_draft = Some(SessionDraft::Editing);
@@ -448,10 +569,16 @@ async fn session_draft_reconnects_without_creating_or_submitting_a_thread() -> R
         CODEX_CLI_VERSION,
     )
     .await?;
-    assert_eq!(app.chat_widget.session_draft, Some(SessionDraft::Editing));
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    // The replacement server's catalogue is empty: retain the text, not permission to substitute.
+    assert_eq!(
+        app.chat_widget.session_draft,
+        Some(SessionDraft::Unavailable)
+    );
     assert_eq!(app.chat_widget.composer_text_with_pending(), "Still unsent");
     server.shutdown().await?;
     let methods = time::timeout(Duration::from_secs(5), backend).await???;
+    assert!(methods.iter().any(|method| method == "model/list"));
     assert!(
         !methods
             .iter()

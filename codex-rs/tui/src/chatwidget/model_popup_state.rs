@@ -52,6 +52,7 @@ impl ChatWidget {
         self.model_popup_request = None;
         let had_popup = !self.no_modal_or_popup_active();
         for id in [
+            super::provider_models::PROVIDER_MODELS_VIEW,
             EFFORT_LOADING_VIEW,
             MODEL_LOADING_VIEW_ID,
             MODEL_OPTIONS_VIEW_ID,

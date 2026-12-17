@@ -22,13 +22,11 @@ use super::agents_overview_view::AgentsOverviewRow;
 use super::agents_overview_view::AgentsOverviewView;
 use super::agents_overview_view::StopAvailability;
 use super::app_server_requests::BufferedServerRequest;
-use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
 use crate::app_event::AgentsOverviewThreadRefresh;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
-use crate::chatwidget::ThreadInputStateRestoreMode;
 use crate::startup_draft::StartupDraftPump;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
@@ -541,240 +539,6 @@ impl App {
         .await
     }
 
-    async fn attach_new_agents_overview_thread(
-        &mut self,
-        tui: &mut tui::Tui,
-        app_server: &mut AppServerSession,
-        root_thread_id: ThreadId,
-        started: (Config, crate::app_server_session::AppServerStartedThread),
-    ) -> color_eyre::Result<AppRunControl> {
-        let has_authoritative_mode = started.1.session.collaboration_mode.is_some();
-        if self.windows_sandbox_blocks_thread_switch() {
-            return Ok(AppRunControl::Continue);
-        }
-
-        if self.current_displayed_thread_id() == Some(root_thread_id)
-            && (!self.thread_unavailable(root_thread_id) || self.chat_widget.is_read_only_view())
-        {
-            // Keep the displayed read-only snapshot frozen; R explicitly retries attachment.
-            if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                state.completion = Some(crate::bottom_pane::ViewCompletion::Accepted);
-            }
-            self.chat_widget.pre_draw_tick();
-            return Ok(AppRunControl::Continue);
-        }
-        if self.reject_pending_permission_root_switch() {
-            return Ok(AppRunControl::Continue);
-        }
-        if self.primary_thread_id != Some(root_thread_id) || self.thread_unavailable(root_thread_id)
-        {
-            let previous_displayed_thread_id = self.current_displayed_thread_id();
-            if let Some(id) = previous_displayed_thread_id
-                && let Some(blank) = self.agents_overview.blank_sessions.get_mut(&id)
-                && let Some(channel) = self.thread_event_channels.get(&id)
-                && let Some(session) = channel.store.lock().await.session.as_ref()
-            {
-                blank.session = session.clone();
-            }
-            let mut previous_thread_ids =
-                Vec::from_iter(self.thread_event_channels.keys().copied());
-            previous_thread_ids.extend(
-                self.agent_navigation
-                    .tracked_thread_ids()
-                    .into_iter()
-                    .filter(|thread_id| !self.thread_event_channels.contains_key(thread_id)),
-            );
-            let mut previous_running_thread_ids = Vec::new();
-            let mut previous_pending_requests = Vec::new();
-            for thread_id in &previous_thread_ids {
-                if self.side_threads.contains_key(thread_id) {
-                    continue;
-                }
-                if let Some(channel) = self.thread_event_channels.get(thread_id) {
-                    let store = channel.store.lock().await;
-                    if store.active_turn_id().is_some() {
-                        previous_running_thread_ids.push(*thread_id);
-                    }
-                    if let Some(input_state) = store.input_state.clone() {
-                        self.agents_overview
-                            .input_states
-                            .insert(*thread_id, input_state);
-                    }
-                    let requests: Vec<_> = store
-                        .pending_replay_requests()
-                        .into_iter()
-                        .filter_map(|request| {
-                            self.pending_app_server_requests.buffered_request(request)
-                        })
-                        .collect();
-                    if !requests.is_empty() {
-                        previous_pending_requests.push((*thread_id, requests));
-                    }
-                } else if self
-                    .agent_navigation
-                    .get(thread_id)
-                    .is_some_and(|entry| entry.is_running)
-                {
-                    previous_running_thread_ids.push(*thread_id);
-                }
-            }
-            if let Some(active_thread_id) = self.current_displayed_thread_id()
-                && let Some(input_state) = self.chat_widget.capture_thread_input_state()
-            {
-                self.agents_overview
-                    .input_states
-                    .insert(active_thread_id, input_state);
-            }
-
-            let (resume_config, resumed) = started;
-            let local_settings = self.local_settings.reloaded(&resume_config);
-            let baseline_approval = resume_config.permissions.approval_policy.value();
-            let baseline_reviewer = resume_config.approvals_reviewer;
-            let baseline_permissions =
-                RuntimePermissionProfileOverride::from_config(&resume_config);
-            let presentation = ThreadAttachPresentation::FreshWithDraft;
-            for (thread_id, requests) in previous_pending_requests {
-                self.agents_overview
-                    .dispatched_requests
-                    .entry(thread_id)
-                    .or_default()
-                    .extend(requests);
-            }
-            if !previous_running_thread_ids.is_empty() {
-                for thread_id in &previous_thread_ids {
-                    if !self.side_threads.contains_key(thread_id) {
-                        self.agents_overview
-                            .dispatched_requests
-                            .entry(*thread_id)
-                            .or_default();
-                    }
-                }
-            }
-            if previous_running_thread_ids.is_empty() {
-                let mut detach = Vec::new();
-                if !previous_displayed_thread_id
-                    .is_some_and(|id| self.agents_overview.blank_sessions.contains_key(&id))
-                {
-                    detach.extend(self.thread_event_channels.keys().copied().filter(|id| {
-                        *id != root_thread_id
-                            && self.voice_owner_thread_id() != Some(*id)
-                            && !self.side_threads.contains_key(id)
-                            && !self.agents_overview.dispatched_requests.contains_key(id)
-                            && !self.agents_overview.blank_sessions.contains_key(id)
-                    }));
-                }
-                detach.extend(previous_thread_ids.iter().copied().filter(|id| {
-                    *id != root_thread_id
-                        && self.voice_owner_thread_id() != Some(*id)
-                        && Some(*id) != previous_displayed_thread_id
-                        && !self.side_threads.contains_key(id)
-                        && !self.agents_overview.blank_sessions.contains_key(id)
-                }));
-                self.unsubscribe_overview_threads(app_server, detach);
-            }
-            self.runtime_approval_policy_override = self
-                .runtime_approval_policy_override
-                .filter(|policy| matches!(policy, RuntimeApprovalPolicyOverride::Explicit(_)));
-            self.runtime_permission_profile_override = self
-                .runtime_permission_profile_override
-                .take()
-                .filter(|profile| {
-                    profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-                });
-            self.local_settings = local_settings;
-            self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
-            self.config = resume_config;
-            tui.set_notification_settings(&self.local_settings.tui.notification_settings);
-            self.file_search
-                .update_search_dir(self.config.cwd.to_path_buf());
-            if let Err(error) = self
-                .replace_chat_widget_with_app_server_thread(
-                    tui,
-                    resumed,
-                    presentation,
-                    /*initial_user_message*/ None,
-                )
-                .await
-            {
-                self.add_agents_overview_error(format!("Failed to attach to task: {error}"));
-                return Ok(AppRunControl::Continue);
-            }
-            let mut destination_config = self.chat_widget.config_ref().clone();
-            if self.app_server_target.uses_remote_workspace() {
-                destination_config.cwd.clone_from(&self.config.cwd);
-                destination_config
-                    .workspace_roots
-                    .clone_from(&self.config.workspace_roots);
-                destination_config
-                    .permissions
-                    .set_workspace_roots(self.config.permissions.workspace_roots().to_vec());
-            }
-
-            self.config = destination_config;
-
-            self.remember_launch_permissions();
-
-            let approval = self.config.permissions.approval_policy.value();
-            if self
-                .runtime_approval_policy_override
-                .is_none_or(|policy| policy.policy().to_core() != approval)
-            {
-                self.runtime_approval_policy_override = (approval != baseline_approval)
-                    .then_some(RuntimeApprovalPolicyOverride::Restored(approval.into()));
-            }
-            if self
-                .runtime_permission_profile_override
-                .as_ref()
-                .is_none_or(|profile| !profile.matches_config(&self.config))
-            {
-                self.runtime_permission_profile_override = (!baseline_permissions
-                    .matches_config(&self.config)
-                    || baseline_reviewer != self.config.approvals_reviewer)
-                    .then(|| RuntimePermissionProfileOverride::from_restored_config(&self.config));
-            }
-
-            // A new session has no descendants. Scanning every loaded thread here
-            // adds a serial round trip per agent before the composer can render.
-        }
-
-        if self.current_displayed_thread_id() != Some(root_thread_id)
-            || (self.thread_unavailable(root_thread_id) && !self.chat_widget.is_read_only_view())
-        {
-            self.select_agent_thread(tui, app_server, root_thread_id)
-                .await?;
-        }
-        if self.current_displayed_thread_id() == Some(root_thread_id) {}
-        let read_only = self.chat_widget.is_read_only_view();
-        if !read_only {
-            self.replay_agents_overview_requests(app_server, root_thread_id)
-                .await;
-        }
-        if self.current_displayed_thread_id() == Some(root_thread_id)
-            && let Some(input_state) = self.agents_overview.input_states.remove(&root_thread_id)
-        {
-            let preserve_in_flight_turn = self
-                .active_turn_id_for_thread(root_thread_id)
-                .await
-                .is_some();
-            let accepted_mode =
-                has_authoritative_mode.then(|| self.chat_widget.effective_collaboration_mode());
-            self.chat_widget.restore_bound_thread_input_state(
-                Some(input_state),
-                ThreadInputStateRestoreMode {
-                    preserve_in_flight_turn,
-                },
-                crate::chatwidget::ThreadInputSettingsAuthority::Session { accepted_mode },
-            );
-
-            if !preserve_in_flight_turn {
-                self.chat_widget.maybe_send_next_queued_input();
-            }
-        }
-
-        self.queue_farm_receipt_replay();
-        Ok(AppRunControl::Continue)
-    }
-
     pub(super) async fn replay_agents_overview_requests(
         &mut self,
         app_server: &AppServerSession,
@@ -891,7 +655,7 @@ impl App {
             &crate::local_settings::LocalSettings::from(&config),
             remote_cwd.as_deref().unwrap_or(config.cwd.as_path()),
         );
-        let mut server_model_cleared = false;
+
         match StartupDraftPump::run_with_optional_draft(
             Some(startup_draft),
             tui,
@@ -911,34 +675,12 @@ impl App {
                     &defaults,
                 );
                 let defaults = defaults.config;
-                server_model_cleared = defaults.model.is_none();
-                let use_server_provider = matches!(
-                    app_server.thread_params_mode(),
-                    crate::app_server_session::ThreadParamsMode::Embedded
-                ) && self.harness_overrides.model.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model",
-                    )
-                    && self.harness_overrides.model_provider.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model_provider",
-                    );
                 super::new_session::overlay_new_session_defaults(
                     &mut config,
                     &defaults,
                     &self.cli_kv_overrides,
                     &self.harness_overrides,
                 );
-                // Embedded thread/start sends a provider ID alongside the selected model.
-                if use_server_provider {
-                    config.model_provider_id = defaults
-                        .model_provider
-                        .unwrap_or_else(|| "openai".to_string());
-                }
             }
             Ok(None) => {}
             Err(error) => {
@@ -961,21 +703,6 @@ impl App {
             &self.cli_kv_overrides,
             &self.harness_overrides,
         );
-        if server_model_cleared
-            && config.model.is_none()
-            && (config.features.enabled(Feature::FastMode)
-                || config.features.enabled(Feature::UltrafastMode))
-        {
-            // Bootstrap's fallback model may be seeded from the client. Resolve tiers
-            // against the server catalog when config/read cleared the model.
-            config.model = self
-                .model_catalog
-                .models()
-                .iter()
-                .find(|model| model.is_default)
-                .or_else(|| self.model_catalog.models().first())
-                .map(|model| model.model.clone());
-        }
         Some((config, remote_cwd))
     }
 

@@ -324,9 +324,12 @@ impl ChatWidget {
     }
 
     pub(crate) fn account_ready_reason(&self) -> Option<&'static str> {
-        self.loaded_account().is_none().then_some(
-            "Account and model settings are unavailable until this conversation finishes resuming.",
-        )
+        self.loaded_account().is_none().then_some(match self.session_draft {
+            Some(SessionDraft::Unavailable | SessionDraft::AwaitingSignIn(_)) =>
+                "Choose a model or login with /model or /account.",
+            Some(_) => "Wait for the model and account to load.",
+            None => "Account and model settings are unavailable until this conversation finishes resuming.",
+        })
     }
 
     pub(super) fn refuse_pending_account_operation(&mut self) -> bool {
@@ -416,10 +419,19 @@ impl ChatWidget {
         &mut self,
         account: crate::app_server_session::SessionAccount,
     ) {
-        self.invalidate_account_state();
+        let installing = matches!(
+            self.session_draft,
+            Some(super::SessionDraft::Resolving(_) | super::SessionDraft::SubmitWhenReady(_))
+        );
+        if !installing {
+            self.invalidate_account_state();
+        }
         self.account = crate::app_server_session::BootstrapAccount::Loaded(account);
-        self.refresh_account_scoped_models();
+        if !installing {
+            self.refresh_account_scoped_models();
+        }
         self.set_daybreak_enabled(self.daybreak_enabled);
+        self.sync_service_tier_commands();
         self.bottom_pane
             .set_connectors_enabled(self.connectors_enabled());
         self.refresh_connector_mentions(/*force_refresh*/ false);

@@ -357,6 +357,7 @@ async fn embedded_session_switch_routes_background_approval_and_restores_draft()
         &mut crate::startup_draft::tests::quiet_startup_test_pump(),
     )
     .await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let first = app.chat_widget.thread_id().expect("first session");
     submit_prompt(&mut app, "Run the command");
     app.submit_thread_op(&mut server, first, next_user_turn_event(&mut events, first))
@@ -372,6 +373,7 @@ async fn embedded_session_switch_routes_background_approval_and_restores_draft()
         &mut crate::startup_draft::tests::quiet_startup_test_pump(),
     )
     .await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let second = app.chat_widget.thread_id().expect("second session");
     assert_ne!(first, second);
     app.chat_widget.insert_str("Draft for the second session");

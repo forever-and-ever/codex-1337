@@ -137,6 +137,9 @@ pub struct OpenRouterKeyStatusResponse {
 #[ts(export_to = "v2/")]
 pub struct OpenRouterModelSaveParams {
     pub slug: ModelSlug,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<KeyName>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +161,9 @@ pub struct OpenRouterModelForgetResponse {}
 #[ts(export_to = "v2/")]
 pub struct OpenRouterModelEndpointsParams {
     pub slug: ModelSlug,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<KeyName>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

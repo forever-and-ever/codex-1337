@@ -309,13 +309,22 @@ Only the user config at daemon startup controls this, not project settings.
 The server never retries an uncertain automatic spend. An offline server,
 missing expiry details or a provider refusal can still let a credit expire.
 
-## Model slots
+## New chats and model slots
 
-**Alt+Shift+1–5** saves the current model, reasoning effort, and speed to that
-slot. **Alt+1–5** recalls it for this chat, including before the first message.
-Saving uses the applied settings, not the highlighted row in a picker. Slots
-are shared by TUIs using the same local Codex home, including SSH clients.
-Recall does not change launch defaults or switch providers.
+`codex`, `/new [name]`, `/clear [name]` and **Ctrl+N** in Agents open a draft.
+Agents asks for a directory first. The chat and its name appear on the
+server only when you send. Use `/model` to choose across providers and
+`/account` to choose the login that pays. After you send, the provider is fixed.
+
+Each backend remembers the model setup from your last new chat and one
+login per provider. Choosing a login or sending the first message makes
+that login the default for future drafts on that backend, including over
+SSH. Opening an old chat doesn't change the defaults. Other windows can't
+change a draft you've already opened.
+
+**Alt+Shift+1–5** saves the applied provider, model, effort, speed and
+batch setting, never the login. **Alt+1–5** recalls a slot. Slots are shared
+by TUIs using the same local Codex home, including SSH clients.
 
 ## Pinned notes
 

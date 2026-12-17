@@ -8,6 +8,10 @@ export type ModelListParams = {
  */
 modelProvider?: string | null,
 /**
+ * Saved login or key for an explicit provider before thread creation.
+ */
+accountId?: string,
+/**
  * Opaque pagination cursor returned by a previous call.
  */
 cursor?: string | null,

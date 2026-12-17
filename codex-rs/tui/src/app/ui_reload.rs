@@ -137,8 +137,8 @@ impl App {
             draft
                 .take()
                 .map(|input| crate::reload::RetainedSessionDraft {
-                    provider: self.chat_widget.config_ref().model_provider_id.clone(),
-                    model: self.chat_widget.current_model().to_owned(),
+                    settings: self.chat_widget.draft_model(),
+                    context: self.chat_widget.draft_context.clone(),
                     cwd: self.chat_widget.config_ref().cwd.clone(),
                     input,
                 })
@@ -177,9 +177,12 @@ impl App {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) async fn restore_reload_input(&mut self, thread: Option<ThreadId>) -> Result<()> {
+    pub(super) async fn restore_reload_input(
+        &mut self,
+        thread: Option<ThreadId>,
+    ) -> Result<Option<codex_app_server_protocol::DraftModel>> {
         let Some(retained) = crate::reload::worker::take_input() else {
-            return Ok(());
+            return Ok(None);
         };
         if retained.active_ssh.as_ref() != crate::reload::ssh_alias(&self.app_server_target) {
             color_eyre::eyre::bail!("Cannot restore UI input to a different app-server backend");
@@ -187,14 +190,10 @@ impl App {
         self.chat_widget
             .restore_kill_buffer_snapshot(retained.kill_buffer);
         self.agents_overview.input_states = retained.detached;
+        let mut restored = None;
         if let Some(draft) = retained.unstarted {
-            if retained.primary.is_some()
-                || self.config.model_provider_id != draft.provider
-                || self.config.cwd != draft.cwd
-            {
-                color_eyre::eyre::bail!(
-                    "Cannot restore the unsent draft in a different provider or directory"
-                );
+            if retained.primary.is_some() || self.config.cwd != draft.cwd {
+                color_eyre::eyre::bail!("Cannot restore the unsent draft in a different directory");
             }
             self.chat_widget.restore_thread_input_state(
                 Some(draft.input),
@@ -202,7 +201,9 @@ impl App {
                     preserve_in_flight_turn: false,
                 },
             );
+            self.chat_widget.draft_context = draft.context;
             self.chat_widget.restore_session_draft();
+            restored = Some(draft.settings);
         }
         if let Some(input) = retained.draft {
             self.chat_widget.restore_thread_input_state(
@@ -237,6 +238,6 @@ impl App {
                     .input_state = Some(input);
             }
         }
-        Ok(())
+        Ok(restored)
     }
 }

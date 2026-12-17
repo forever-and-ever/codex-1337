@@ -14,7 +14,7 @@ impl ChatWidget {
             self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
             return;
         }
-        let Some(thread_id) = self.thread_id else {
+        if self.thread_id.is_none() && self.session_draft.is_none() {
             self.add_error_message("Wait for the session to connect before using /yolo.".into());
             return;
         };
@@ -40,16 +40,22 @@ impl ChatWidget {
                 .set_composer_text(String::new(), Vec::new(), Vec::new());
             self.bottom_pane.drain_pending_submission_state();
         }
-        self.permission_popup = PermissionPopupState::ApplyingShortcut;
-        self.app_event_tx.send(AppEvent::ApplyPermissionShortcut {
-            thread_id,
-            selection: PermissionProfileSelection {
-                profile_id: preset.active_permission_profile.id,
-                approval_policy: Some(preset.approval.into()),
-                approvals_reviewer: Some(ApprovalsReviewer::User),
-                display_label: preset.label.to_string(),
-            },
-        });
+        let selection = PermissionProfileSelection {
+            profile_id: preset.active_permission_profile.id,
+            approval_policy: Some(preset.approval.into()),
+            approvals_reviewer: Some(ApprovalsReviewer::User),
+            display_label: preset.label.to_string(),
+        };
+        if let Some(thread_id) = self.thread_id {
+            self.permission_popup = PermissionPopupState::ApplyingShortcut;
+            self.app_event_tx.send(AppEvent::ApplyPermissionShortcut {
+                thread_id,
+                selection,
+            });
+        } else {
+            self.draft_context.profile = Some(selection);
+            self.refresh_status_line();
+        }
     }
 
     pub(super) fn handle_permission_shortcut(&mut self, key_event: KeyEvent) -> bool {
@@ -77,7 +83,7 @@ impl ChatWidget {
             self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
             return true;
         }
-        let Some(thread_id) = self.thread_id else {
+        if self.thread_id.is_none() && self.session_draft.is_none() {
             return true;
         };
 
@@ -140,19 +146,26 @@ impl ChatWidget {
                 {
                     continue;
                 }
-                let is_current = current_approval == approval
-                    && self.config.approvals_reviewer == reviewer
-                    && active_profile.as_ref().map_or_else(
-                        || {
-                            Self::preset_matches_current(
-                                current_approval,
-                                self.config.permissions.permission_profile(),
-                                self.config.cwd.as_path(),
-                                &preset,
-                            )
-                        },
-                        |active| active.id == preset.active_permission_profile.id,
-                    );
+                let is_current = if let Some(profile) =
+                    self.session_draft.and(self.draft_context.profile.as_ref())
+                {
+                    profile.profile_id == preset.active_permission_profile.id
+                        && profile.approvals_reviewer == Some(reviewer)
+                } else {
+                    current_approval == approval
+                        && self.config.approvals_reviewer == reviewer
+                        && active_profile.as_ref().map_or_else(
+                            || {
+                                Self::preset_matches_current(
+                                    current_approval,
+                                    self.config.permissions.permission_profile(),
+                                    self.config.cwd.as_path(),
+                                    &preset,
+                                )
+                            },
+                            |active| active.id == preset.active_permission_profile.id,
+                        )
+                };
                 let label = match (preset.id, reviewer) {
                     ("auto", ApprovalsReviewer::User) => ASK_FOR_APPROVAL_LABEL,
                     ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
@@ -183,11 +196,16 @@ impl ChatWidget {
             .take(choices.len())
             .find(|(current, _)| !current)
         {
-            self.permission_popup = PermissionPopupState::ApplyingShortcut;
-            self.app_event_tx.send(AppEvent::ApplyPermissionShortcut {
-                thread_id,
-                selection: selection.clone(),
-            });
+            if let Some(thread_id) = self.thread_id {
+                self.permission_popup = PermissionPopupState::ApplyingShortcut;
+                self.app_event_tx.send(AppEvent::ApplyPermissionShortcut {
+                    thread_id,
+                    selection: selection.clone(),
+                });
+            } else {
+                self.draft_context.profile = Some(selection.clone());
+                self.refresh_status_line();
+            }
         } else {
             self.add_info_message(
                 "No other permission modes are available.".to_string(),

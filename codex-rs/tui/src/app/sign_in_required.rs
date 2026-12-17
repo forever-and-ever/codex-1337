@@ -63,7 +63,7 @@ impl App {
                     == Some(crate::chatwidget::SessionDraft::AwaitingSignIn(provider))
                 {
                     self.chat_widget.restore_session_draft();
-                    self.chat_widget.request_draft_session();
+                    self.load_new_chat(server, Some(self.chat_widget.draft_model()));
                 }
                 let ids = self.thread_event_channels.iter().filter_map(|(id, channel)| {
                     matches!(channel.attachment(), ThreadEventAttachment::SignInRequired(required)

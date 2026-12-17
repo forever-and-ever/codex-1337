@@ -189,6 +189,7 @@ pub(in crate::request_processors) fn catalog(
         &config.codex_home,
         base_url(config)?,
         config.http_client_factory(),
+        config.wrangler.openrouter.default_key(),
     ))
 }
 
@@ -572,8 +573,13 @@ impl TurnRequestProcessor {
         if let Some(base) = params.slug.as_str().strip_suffix(":batch") {
             params.slug = base.parse().map_err(invalid_request)?;
         }
-        let config = self.openrouter_config().await?;
-        let prefs = preferences(&config).await?;
+        let mut config = self.openrouter_config().await?;
+        let mut prefs = preferences(&config).await?;
+        if let Some(name) = params.key {
+            key(&prefs, &name)?;
+            prefs.default_key = Some(name.clone());
+            Arc::make_mut(&mut config).wrangler.openrouter.default_key = Some(name);
+        }
         let bearer = default_bearer(&prefs).await?;
         if matches!(params.slug, ModelSlug::Preset(_)) && bearer.is_none() {
             return Err(invalid_request("Add an OpenRouter key first"));
@@ -628,7 +634,11 @@ impl TurnRequestProcessor {
             ));
         }
         let config = self.openrouter_config().await?;
-        let preferences = preferences(&config).await?;
+        let mut preferences = preferences(&config).await?;
+        if let Some(name) = params.key {
+            key(&preferences, &name)?;
+            preferences.default_key = Some(name);
+        }
         let bearer = default_bearer(&preferences).await?;
         let endpoints = client(&config)?
             .endpoints(&params.slug, bearer.as_ref())
@@ -680,7 +690,7 @@ impl TurnRequestProcessor {
     pub(super) async fn openrouter_key_select(
         &self,
         config: &Config,
-        thread: &CodexThread,
+        thread: Option<&CodexThread>,
         account_id: String,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let name: KeyName = account_id.parse().map_err(invalid_request)?;
@@ -689,11 +699,16 @@ impl TurnRequestProcessor {
             .map_err(|_| internal_error("Cannot lock OpenRouter preferences"))?;
         let preferences = preferences(config).await?;
         key(&preferences, &name)?;
-        let is_openrouter = matches!(
-            thread.config_snapshot().await.model_provider_adapter,
-            ModelProviderAdapter::OpenRouter
-        );
-        if is_openrouter {
+        let router = match thread {
+            Some(thread)
+                if thread.config_snapshot().await.model_provider_adapter
+                    == ModelProviderAdapter::OpenRouter =>
+            {
+                Some(thread)
+            }
+            _ => None,
+        };
+        if let Some(thread) = router {
             Box::pin(thread.select_openrouter_key(&name))
                 .await
                 .map_err(|error| invalid_request(error.to_string()))?;
@@ -708,8 +723,8 @@ impl TurnRequestProcessor {
             ThreadAccountSelectResponse {
                 account_id,
                 provider: AccountProvider::OpenRouter,
-                conversation_changed: is_openrouter,
-                pending: is_openrouter && thread.pending_account_id().is_some(),
+                conversation_changed: router.is_some(),
+                pending: router.is_some_and(|thread| thread.pending_account_id().is_some()),
                 default_saved,
             }
             .into(),

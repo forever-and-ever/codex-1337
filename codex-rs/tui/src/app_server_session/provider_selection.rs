@@ -62,6 +62,19 @@ impl AppServerSession {
             .or_else(|| explicit_provider(config))
     }
 
+    pub(crate) async fn bootstrap_draft(&mut self, config: &Config) -> Result<AppServerBootstrap> {
+        self.bootstrap_with_account_inner(
+            config,
+            super::BootstrapAccount::AwaitingResume,
+            Some(config.model_provider_id.clone()),
+            super::EmptyCatalogFallback::DeferredThread(Some(
+                config.model.clone().unwrap_or_default(),
+            )),
+            None,
+        )
+        .await
+    }
+
     pub(crate) async fn bootstrap_for_selection(
         &mut self,
         config: &Config,

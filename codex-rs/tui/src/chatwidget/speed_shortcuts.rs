@@ -71,9 +71,9 @@ impl ChatWidget {
         if !self.bottom_pane.no_modal_or_popup_active() {
             return false;
         }
-        let Some(thread_id) = self.thread_id.filter(|_| self.can_change_speed()) else {
+        if !self.can_change_speed() {
             return true;
-        };
+        }
         if self.openrouter_speed_change_in_progress() {
             return true;
         }
@@ -100,6 +100,19 @@ impl ChatWidget {
             })
             .and_then(|index| choices.get(index))
             .unwrap_or(current);
+        if self.session_draft == Some(super::SessionDraft::Editing) {
+            let target = target.clone();
+            self.set_openrouter_transport(if target == Speed::Slow {
+                OpenRouterTransport::Batch
+            } else {
+                OpenRouterTransport::Live
+            });
+            self.set_service_tier(Some(target.tier()));
+            return true;
+        }
+        let Some(thread_id) = self.thread_id else {
+            return true;
+        };
         self.speed_shortcut.state = (target != &base).then(|| {
             SpeedChange::Stepping(SpeedSelection {
                 thread_id,

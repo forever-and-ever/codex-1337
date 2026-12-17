@@ -83,7 +83,8 @@ impl ChatWidget {
             self.add_error_message(
                 "Model slots require a connected, writable conversation.".into(),
             );
-        } else if !self.refuse_pending_account_operation()
+        } else if (self.session_draft.is_some() && matches!(shortcut, ModelSlotKey::Recall(_))
+            || !self.refuse_pending_account_operation())
             && let Err(error) = self.use_model_slot(shortcut)
         {
             self.add_error_message(error);
@@ -145,6 +146,20 @@ impl ChatWidget {
                 })?;
                 let saved: SavedModel = serde_json::from_reader(file.take(64 * 1024))
                     .map_err(|e| format!("Could not read model slot {slot}: {e}"))?;
+                if self.session_draft.is_some() {
+                    self.resolve_draft_model(codex_app_server_protocol::DraftModel {
+                        provider: saved.provider,
+                        model: saved.model,
+                        effort: Some(saved.effort),
+                        service_tier: Some(if saved.speed == "standard" {
+                            SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_owned()
+                        } else {
+                            saved.speed
+                        }),
+                        transport: saved.transport.unwrap_or_default(),
+                    });
+                    return Ok(());
+                }
                 if saved.provider != self.config.model_provider_id {
                     return Err(format!(
                         "Model slot {slot} uses {}; this conversation uses {}.",

@@ -88,6 +88,27 @@ requires the active recipient capability.
   otherwise the attempt is unconfirmed. No per-credit receipt without
   both ID and expiry.
 
+## New chats
+
+Before submission an interactive draft belongs to its window and backend,
+not to a thread. A selection consists of a provider, model, effort, speed,
+transport and payer. A model slot contains all but the payer. Changing
+the selection cannot move or consume input, create a thread or send work.
+Returning to a provider restores the payer selected for it in this draft.
+
+Each backend remembers the setup of the last new interactive chat whose
+first submission it accepted, and a payer per provider. That acceptance
+updates both; explicit account selection updates only that provider's payer.
+No other draft or conversation activity updates these preferences. New
+drafts use these choices in the absence of explicit launch settings, subject
+to policy. A later preference change cannot retarget an open draft.
+
+Only a current selection can settle a lookup or authorize the first send.
+The displayed account, model catalogue, quota and new thread must agree
+on the payer. Failure to honor the selection leaves the input recoverable;
+never send to the previous destination, substitute another or retry an
+uncertain submission. A successful start binds the draft to that thread.
+
 ## Weekly ChatGPT reserve
 
 A saved personal login can reserve an integer percentage of the main

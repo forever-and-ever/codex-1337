@@ -1739,6 +1739,7 @@ impl MessageProcessor {
                     .thread_settings_update(&request_id, params)
                     .await
             }
+            ClientRequest::DraftRead { .. } => self.turn_processor.draft_read().await,
             ClientRequest::ThreadAccountList { params, .. } => {
                 self.turn_processor.thread_account_list(params).await
             }

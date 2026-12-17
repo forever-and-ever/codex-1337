@@ -42,14 +42,27 @@ impl ChatWidget {
                 ("esc".into(), "cancel".into()),
             ]));
         }
-        if pending_draft.is_none()
+        if matches!(
+            self.session_draft,
+            Some(SessionDraft::Starting | SessionDraft::SubmitWhenReady(_))
+        ) {
+            return;
+        }
+        let draft_command = self.session_draft.is_some()
+            && self
+                .input_queue_frontend
+                .startup_submission
+                .as_ref()
+                .is_some_and(|input| input.text.starts_with('/'));
+        if !draft_command
+            && pending_draft.is_none()
             && self.input_queue_frontend.startup_submission.is_some()
             && !self.startup_submission_has_protected_input()
         {
             self.request_draft_session();
         }
         if pending_draft.is_some()
-            || !self.is_session_configured()
+            || (!self.is_session_configured() && !draft_command)
             || self
                 .effective_collaboration_mode()
                 .model()
@@ -99,6 +112,9 @@ impl ChatWidget {
             .take()
             .is_some()
         {
+            if let Some(SessionDraft::SubmitWhenReady(id)) = self.session_draft {
+                self.session_draft = Some(SessionDraft::Resolving(id));
+            }
             self.bottom_pane.set_footer_hint_override(/*items*/ None);
             self.refresh_startup_recovery();
         }

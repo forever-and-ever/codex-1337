@@ -20,8 +20,7 @@ use codex_model_provider_info::OPENAI_PROVIDER_ID;
 pub(super) enum ThreadAttachPresentation {
     /// A primary thread created by thread/start, without inherited history.
     Fresh,
-    /// A fresh thread whose startup composer is already visible.
-    FreshWithDraft,
+
     SessionLineage,
 }
 
@@ -282,15 +281,17 @@ impl App {
         if self.chat_widget.session_draft.is_some()
             && !self.reconnect.offline
             && let Some(input) = self.chat_widget.capture_thread_input_state()
-            && input.has_unsent_input()
+            && (input.has_unsent_input() || self.chat_widget.draft_context.name.is_some())
         {
             let mut config = self.chat_widget.config_ref().clone();
             config.model = Some(self.chat_widget.current_model().to_owned());
             config.model_reasoning_effort = self.chat_widget.current_reasoning_effort();
+            config.service_tier = self.chat_widget.draft_model().service_tier;
             self.agents_overview.parked_draft =
                 Some(Box::new(super::session_draft::ParkedSessionDraft {
                     config,
                     catalog: self.chat_widget.model_catalog(),
+                    context: self.chat_widget.draft_context.clone(),
                     input,
                 }));
         }
@@ -664,6 +665,14 @@ impl App {
         match result {
             Ok(started) => {
                 self.chat_widget.mark_fresh_task_for_sparkle(&started);
+                if let Some(notice) = &started.history_notice {
+                    self.chat_widget.add_error_message(notice.clone());
+                }
+                if let Some(profile) = &self.chat_widget.draft_context.profile {
+                    self.agents_overview
+                        .selected_permission_profiles
+                        .insert(started.session.thread_id, profile.profile_id.clone());
+                }
                 let thread_id = started.session.thread_id;
                 if started.task_tools_available {
                     self.chat_widget.set_task_mentions_enabled(/*enabled*/ true);
@@ -840,6 +849,11 @@ impl App {
             }
             return;
         }
+        if initial_user_message.is_none() && self.occupies_draft() {
+            self.chat_widget
+                .add_error_message("Finish this draft first.".into());
+            return;
+        }
         if provider.is_none() && initial_user_message.is_none() && new_thread_name.is_none() {
             match self.restore_parked_session_draft(tui, app_server).await {
                 Ok(true) => return,
@@ -850,6 +864,11 @@ impl App {
                     return;
                 }
             }
+        }
+        if initial_user_message.is_none() && self.agents_overview.parked_draft.is_some() {
+            self.chat_widget
+                .add_error_message("Use /new to finish your unsent draft first.".into());
+            return;
         }
         self.enqueue_fresh_navigation(
             app_server,
@@ -916,24 +935,10 @@ impl App {
         self.store_active_thread_receiver().await;
         self.reset_transcript_state_after_clear();
         tui.clear_pending_history_lines();
-        let presentation = match presentation {
-            ThreadAttachPresentation::FreshWithDraft => {
-                tui.defer_thread_switch_clear();
-                presentation
-            }
-            ThreadAttachPresentation::Fresh | ThreadAttachPresentation::SessionLineage => {
-                tui.clear_for_thread_switch()?;
-                presentation
-            }
-        };
+        tui.clear_for_thread_switch()?;
         self.pending_thread_switch_resets += 1;
-        self.app_event_tx.send(
-            if matches!(presentation, ThreadAttachPresentation::FreshWithDraft) {
-                AppEvent::ResetTranscriptForThreadSwitchPreservingScreen
-            } else {
-                AppEvent::ResetTranscriptForThreadSwitch
-            },
-        );
+        self.app_event_tx
+            .send(AppEvent::ResetTranscriptForThreadSwitch);
         self.reset_thread_event_state().await;
         let mut init = self.chatwidget_init_for_forked_or_resumed_thread(
             tui,
@@ -949,18 +954,12 @@ impl App {
             ChatWidget::new_with_app_event(init),
             destination_provider,
         );
-        if matches!(
-            presentation,
-            ThreadAttachPresentation::Fresh | ThreadAttachPresentation::FreshWithDraft
-        ) {
+        if matches!(presentation, ThreadAttachPresentation::Fresh) {
             self.chat_widget.mark_fresh_task_for_sparkle(&started);
-            // FreshWithDraft inherits its provisional header and replay at the handoff.
-            if matches!(presentation, ThreadAttachPresentation::Fresh) {
-                self.chat_widget
-                    .empty_state_animation
-                    .borrow_mut()
-                    .start_fresh();
-            }
+            self.chat_widget
+                .empty_state_animation
+                .borrow_mut()
+                .start_fresh();
         }
         self.chat_widget
             .set_task_mentions_enabled(started.task_tools_available);

@@ -94,6 +94,18 @@
         }
       ]
     },
+    "DraftBinding": {
+      "properties": {
+        "accountId": {
+          "description": "None requires provider-managed authentication rather than a saved personal login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DynamicToolNamespaceTool": {
       "oneOf": [
         {
@@ -375,6 +387,17 @@
         "string",
         "null"
       ]
+    },
+    "draft": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DraftBinding"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Pin this interactive draft and remember its first accepted turn."
     },
     "ephemeral": {
       "type": [

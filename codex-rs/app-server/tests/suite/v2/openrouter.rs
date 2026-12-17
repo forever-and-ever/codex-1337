@@ -557,11 +557,15 @@ stream_max_retries = 2
         ].into_iter().enumerate() {
             let request = app.send_thread_start_request_with_auto_env(ThreadStartParams {
                 model: Some(model.into()),
+                draft: Some(codex_app_server_protocol::DraftBinding { account_id: Some("main".into()) }),
                 ..Default::default()
             }).await?;
             let started: ThreadStartResponse = timeout(READ_TIMEOUT, app.read_response(request)).await??;
             complete_turn(&mut app, &started.thread.id).await?;
-            let body = wire.requests()[11 + index].body_json();
+            // The default is now spare; this draft still names main.
+            let sent = &wire.requests()[11 + index];
+            assert_eq!(sent.header("authorization"), Some("Bearer sk-or-test".into()));
+            let body = sent.body_json();
             assert_eq!(body["model"], model);
             assert_eq!(body["provider"], provider);
         }

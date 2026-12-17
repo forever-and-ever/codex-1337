@@ -265,7 +265,8 @@ impl App {
                 | AppEvent::ServiceTierSelected { .. }
                 | AppEvent::UpdatePlanModeReasoningEffort(_)
                 | AppEvent::PersistPlanModeReasoningEffort(_)
-        ) && let Some(reason) = self.chat_widget.account_ready_reason() {
+        ) && !(self.chat_widget.session_draft.is_some() && matches!(&event, AppEvent::ProviderModel(_) | AppEvent::AddClaudeAccount))
+            && let Some(reason) = self.chat_widget.account_ready_reason() {
             self.chat_widget.add_error_message(reason.into());
             return Ok(AppRunControl::Continue);
         }
@@ -2197,6 +2198,7 @@ impl App {
                     app_server.fetch_models(
                         request_id,
                         self.chat_widget.config_ref().model_provider_id.clone(),
+                        self.chat_widget.draft_account_id(&self.chat_widget.config_ref().model_provider_id).map(str::to_owned),
                         self.current_displayed_thread_id(),
                         self.app_event_tx.clone(),
                     );

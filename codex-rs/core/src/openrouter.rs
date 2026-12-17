@@ -3,6 +3,8 @@ use crate::config::Config;
 use codex_config::read_openrouter_config;
 use codex_model_provider_info::ModelProviderAdapter;
 use codex_models_manager::manager::RefreshStrategy;
+use codex_models_manager::manager::SharedModelsManager;
+use codex_protocol::KeyName;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use std::sync::Arc;
@@ -17,6 +19,19 @@ pub(crate) fn normalize_batch_selector(config: &mut Config) {
         config.model = Some(base.to_owned());
         config.openrouter_transport = codex_protocol::openrouter::OpenRouterTransport::Batch;
     }
+}
+
+pub(crate) fn catalog(config: &Config, key: &KeyName) -> SharedModelsManager {
+    codex_model_provider::openrouter::shared_catalog(
+        &config.codex_home,
+        config
+            .model_provider
+            .base_url
+            .as_deref()
+            .unwrap_or("https://openrouter.ai/api/v1"),
+        config.http_client_factory(),
+        Some(key),
+    )
 }
 
 pub(crate) fn initial_account(

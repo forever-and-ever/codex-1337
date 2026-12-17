@@ -7,13 +7,59 @@ use crate::legacy_core::config::ConfigOverrides;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::ThreadStartResponse;
 use codex_config::LoaderOverrides;
 use codex_protocol::protocol::AskForApproval as CoreAskForApproval;
 use std::collections::HashMap;
 
+pub(super) fn ensure_draft_start(
+    response: &ThreadStartResponse,
+    config: &Config,
+    expected: &codex_app_server_protocol::DraftBinding,
+) -> super::Result<()> {
+    let tier = |value: &Option<String>| {
+        value
+            .as_deref()
+            .filter(|id| *id != "default")
+            .map(str::to_owned)
+    };
+    color_eyre::eyre::ensure!(
+        response.draft.as_ref() == Some(expected)
+            && response.model_provider == config.model_provider_id
+            && Some(response.model.as_str()) == config.model.as_deref()
+            && response.openrouter_transport == config.openrouter_transport
+            && config
+                .model_reasoning_effort
+                .as_ref()
+                .is_none_or(|effort| response.reasoning_effort.as_ref() == Some(effort))
+            && tier(&response.service_tier) == tier(&config.service_tier),
+        "The server did not confirm the selected model, settings and login. Check /model and /account."
+    );
+    Ok(())
+}
+
+pub(super) async fn release_unconfirmed(handle: &super::AppServerRequestHandle, thread_id: &str) {
+    use codex_app_server_protocol as api;
+    if let Err(error) = super::session_preparation::request::<api::ThreadUnsubscribeResponse>(
+        super::session_preparation::RequestPolicy::Interactive,
+        handle,
+        api::ClientRequest::ThreadUnsubscribe {
+            request_id: api::RequestId::String(uuid::Uuid::new_v4().to_string()),
+            params: api::ThreadUnsubscribeParams {
+                thread_id: thread_id.to_owned(),
+            },
+        },
+    )
+    .await
+    {
+        tracing::warn!(%error, "Could not detach unconfirmed new chat");
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct StartupLaunchChoices {
     pub(crate) model: Option<String>,
+    pub(crate) draft: Option<crate::chatwidget::DraftContext>,
     pub(crate) effort: Option<serde_json::Value>,
     provider: Option<String>,
     selected_profile: bool,
@@ -100,6 +146,7 @@ impl StartupLaunchChoices {
             StartupApprovalPolicy::Invocation(None)
         };
         Self {
+            draft: None,
             model: harness_overrides.model.clone().or_else(|| {
                 value("model")
                     .and_then(toml::Value::as_str)

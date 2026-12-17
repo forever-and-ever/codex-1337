@@ -552,6 +552,7 @@ impl ChatWidget {
             return;
         }
         let tx = self.app_event_tx.clone();
+        let drafting = self.session_draft.is_some();
         let existing_name = self.thread_display_name().filter(|name| !name.is_empty());
         let title = if existing_name.is_some() {
             "Rename thread"
@@ -573,7 +574,13 @@ impl ChatWidget {
                     )));
                     return;
                 };
-                tx.set_thread_name(name);
+                if drafting {
+                    tx.send(AppEvent::ProviderModel(
+                        crate::app::ProviderModelEvent::DraftName(name),
+                    ));
+                } else {
+                    tx.set_thread_name(name);
+                }
             }),
         );
         if let Some((_, request_id)) = suggestion_request {

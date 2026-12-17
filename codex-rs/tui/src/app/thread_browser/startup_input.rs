@@ -5,7 +5,7 @@ use crate::app::AGENTS_OVERVIEW_VIEW_ID;
 use crate::app::App;
 use crate::app::AppRunControl;
 use crate::app::agents_overview_backends::AgentsOverviewThread;
-use crate::app::new_session::has_launch_setting;
+
 use crate::app::startup::prepare_fresh_startup_config;
 use crate::app::startup::startup_model;
 use crate::app::startup_bootstrap::bootstrap_server_owned_start;
@@ -239,11 +239,7 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
 
-        let draft = input.initial_user_message.is_none()
-            && self.harness_overrides.model.is_none()
-            && self.harness_overrides.model_provider.is_none()
-            && !has_launch_setting(&self.config, &self.cli_kv_overrides, "model")
-            && !has_launch_setting(&self.config, &self.cli_kv_overrides, "model_provider");
+        let draft = input.initial_user_message.is_none();
         let (review, defaults) = match Box::pin(self.prepare_history_fresh_start(tui, server)).await
         {
             Ok(Some(result)) => result,
@@ -263,7 +259,9 @@ impl App {
             &self.harness_overrides,
             &self.loader_overrides,
         );
-        let bootstrap = if uses_server_owned_fresh_bootstrap(
+        let bootstrap = if draft {
+            server.bootstrap_draft(&config).await
+        } else if uses_server_owned_fresh_bootstrap(
             &SessionSelection::StartFresh,
             &self.loader_overrides,
         ) {
@@ -292,16 +290,17 @@ impl App {
             defaults.approval_policy,
             bootstrap.allowed_approval_policies.as_deref(),
         );
-        if let Some(exit) = handle_model_migration_prompt_if_needed(
-            tui,
-            &mut config,
-            &self.local_settings,
-            &mut launch_choices,
-            Some(&model),
-            &self.app_event_tx,
-            &bootstrap.available_models,
-        )
-        .await?
+        if !draft
+            && let Some(exit) = handle_model_migration_prompt_if_needed(
+                tui,
+                &mut config,
+                &self.local_settings,
+                &mut launch_choices,
+                Some(&model),
+                &self.app_event_tx,
+                &bootstrap.available_models,
+            )
+            .await?
         {
             return Ok(AppRunControl::Exit(exit.exit_reason));
         }
@@ -320,6 +319,7 @@ impl App {
         widget.empty_state_animation.borrow_mut().start_fresh();
         self.replace_chat_widget(widget);
         if draft {
+            self.load_new_chat(server, None);
             self.deliver_startup_history_input(false);
         } else {
             if let Some(input) = self.startup_history_input.as_mut() {

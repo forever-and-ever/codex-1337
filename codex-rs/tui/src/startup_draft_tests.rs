@@ -50,6 +50,7 @@ where
         configured_cwd: None,
         pending_paste_newline: None,
         submission_pending: false,
+        pending_model_slot: None,
         key_chord_matcher: Default::default(),
         key_chords: crate::keymap::RuntimeKeymap::defaults().chords,
     }

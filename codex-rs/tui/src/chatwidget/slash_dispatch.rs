@@ -287,7 +287,9 @@ impl ChatWidget {
                 | SlashCommand::AutoReset
                 | SlashCommand::Reserve
                 | SlashCommand::Logout
-        ) && self.refuse_pending_account_operation()
+        ) && !(self.session_draft.is_some()
+            && matches!(cmd, SlashCommand::Model | SlashCommand::Account))
+            && self.refuse_pending_account_operation()
         {
             return;
         }
@@ -495,13 +497,10 @@ impl ChatWidget {
                 if let Some(thread_id) = self.thread_id {
                     self.app_event_tx
                         .send(AppEvent::OpenAccountPicker { thread_id });
-                } else if matches!(
-                    self.session_draft,
-                    Some(super::session_draft::SessionDraft::AwaitingSignIn(
-                        codex_protocol::sign_in_required::AccountProvider::ClaudeSubscription
-                    ))
-                ) {
-                    self.app_event_tx.send(AppEvent::AddClaudeAccount);
+                } else if self.session_draft.is_some() {
+                    self.app_event_tx.send(AppEvent::ProviderModel(
+                        crate::app::ProviderModelEvent::DraftAccounts,
+                    ));
                 } else {
                     self.add_error_message(
                         "Session is still starting; try /account again shortly.".to_string(),
@@ -935,7 +934,9 @@ impl ChatWidget {
                 | SlashCommand::AutoReset
                 | SlashCommand::Reserve
                 | SlashCommand::Logout
-        ) && self.refuse_pending_account_operation()
+        ) && !(self.session_draft.is_some()
+            && matches!(cmd, SlashCommand::Model | SlashCommand::Account))
+            && self.refuse_pending_account_operation()
         {
             return;
         }
@@ -960,7 +961,14 @@ impl ChatWidget {
             SlashCommand::Comms => self.dispatch_comms(trimmed),
             SlashCommand::ContextRole => self.dispatch_context_role(trimmed),
             SlashCommand::Account => {
-                if let Some(thread_id) = self.thread_id {
+                if let Some(provider) = self.draft_provider() {
+                    self.app_event_tx.send(AppEvent::ProviderModel(
+                        crate::app::ProviderModelEvent::DraftLogin {
+                            provider,
+                            id: trimmed.to_owned(),
+                        },
+                    ));
+                } else if let Some(thread_id) = self.thread_id {
                     self.app_event_tx.send(AppEvent::SelectAccount {
                         thread_id,
                         account_id: trimmed.to_owned(),
@@ -1110,7 +1118,12 @@ impl ChatWidget {
                     self.add_error_message("Thread name cannot be empty.".to_string());
                     return;
                 };
-                self.app_event_tx.set_thread_name(name);
+                if self.session_draft.is_some() {
+                    self.draft_context.name = Some(name);
+                    self.refresh_status_line();
+                } else {
+                    self.app_event_tx.set_thread_name(name);
+                }
             }
             SlashCommand::New if !trimmed.is_empty() => {
                 self.app_event_tx.send(AppEvent::NewSession {

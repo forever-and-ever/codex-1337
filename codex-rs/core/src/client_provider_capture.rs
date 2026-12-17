@@ -470,6 +470,10 @@ impl CapturedProvider {
         &self,
         config: &Config,
     ) -> Result<SharedModelsManager, ProviderCaptureError> {
+        if let ExecutionProvider::OpenRouter { key, .. } = self.0.as_ref() {
+            self.matches(&config.model_provider)?;
+            return Ok(crate::openrouter::catalog(config, key));
+        }
         Ok(self
             .catalog_provider(config)?
             .models_manager(config.models_cache_path(), config.model_catalog.clone()))

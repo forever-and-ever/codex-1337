@@ -10,7 +10,6 @@ use super::Arc;
 use super::CODEX_CLI_VERSION;
 use super::CleanupContinuation;
 use super::Config;
-use super::ConnectionMutation;
 use super::DetachScope;
 use super::FutureExt;
 use super::LaneState;
@@ -25,7 +24,6 @@ use super::PendingNavigation;
 use super::ProviderModelChoice;
 use super::Result;
 use super::ServerCompletion;
-use super::ServerOperation;
 use super::ThreadId;
 use super::ThreadStartSource;
 use super::UserMessage;
@@ -37,7 +35,7 @@ use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app_server_session::session_preparation::PreparedSession;
 use crate::app_server_session::session_preparation::StartPreparation;
 use crate::app_server_session::session_preparation::SubscriptionCustody;
-use crate::app_server_session::session_preparation::ThreadStartChoice;
+
 use crate::app_server_session::typed_requests::SessionRpc;
 use crate::local_settings::LocalSettings;
 use codex_app_server_client::AppServerRequestHandle;
@@ -90,7 +88,7 @@ pub(super) enum FreshStage {
         ready: Box<FreshReady>,
         plan: detach::DetachPlan,
     },
-    RestoreDraft(detach::DetachPlan),
+    RestoreDraft(detach::DetachPlan, Option<Box<FreshContext>>),
 }
 
 pub(super) struct FreshReceipt {
@@ -159,7 +157,7 @@ impl FreshStage {
                 ready.started.session.thread_id == id
                     || plan.targets.iter().any(|target| target.thread_id == id)
             }
-            Self::RestoreDraft(plan) => plan.targets.iter().any(|target| target.thread_id == id),
+            Self::RestoreDraft(plan, _) => plan.targets.iter().any(|target| target.thread_id == id),
             _ => false,
         }
     }
@@ -167,11 +165,11 @@ impl FreshStage {
     pub(super) fn take_draft(&mut self) -> Option<LocalDraftRecovery> {
         let input = match self {
             Self::Admitted(input) | Self::Defaults { input, .. } => input,
-            Self::Starting(context) => &mut context.input,
+            Self::Starting(context) | Self::RestoreDraft(_, Some(context)) => &mut context.input,
             Self::Naming(ready) | Self::Planning(ready) | Self::Detaching { ready, .. } => {
                 &mut ready.context.input
             }
-            Self::RestoreDraft(_) => return None,
+            Self::RestoreDraft(_, None) => return None,
         };
         input.message.take().map(|message| LocalDraftRecovery {
             origin: input.origin.clone(),
@@ -255,7 +253,7 @@ impl App {
             .await;
         self.enqueue_navigation(
             server,
-            NavigationIntent::Fresh(FreshStage::RestoreDraft(plan)),
+            NavigationIntent::Fresh(FreshStage::RestoreDraft(plan, None)),
         );
     }
 
@@ -264,7 +262,7 @@ impl App {
         server: &AppServerSession,
         operation: &mut PendingNavigation,
     ) {
-        if let NavigationIntent::Fresh(FreshStage::RestoreDraft(plan)) = &operation.intent {
+        if let NavigationIntent::Fresh(FreshStage::RestoreDraft(plan, _)) = &operation.intent {
             let plan = plan.clone();
             self.spawn_fresh_effect(
                 operation,
@@ -468,7 +466,7 @@ impl App {
         };
         let FreshReceipt { handle, outcome } = receipt;
         match (stage, outcome) {
-            (FreshStage::RestoreDraft(plan), FreshOutcome::Detached(receipt)) => {
+            (FreshStage::RestoreDraft(plan, next), FreshOutcome::Detached(receipt)) => {
                 let fences = match &receipt {
                     detach::DetachReceipt::Complete(results) => results
                         .iter()
@@ -495,7 +493,30 @@ impl App {
                     self.chat_widget.add_error_message("Draft restoration detachment was not confirmed. Close and reopen this TUI to resynchronize; no detach was retried.".into());
                     self.retain_navigation_uncertainty(operation, fences, false);
                 } else if matching {
-                    self.commit_parked_session_draft(tui, server).await?;
+                    if let Some(next) = next {
+                        let FreshContext {
+                            input,
+                            config,
+                            settings,
+                        } = *next;
+                        let context = crate::chatwidget::DraftContext {
+                            source: input.source,
+                            name: input.name,
+                            remote_cwd: server.remote_cwd_override().map(Path::to_path_buf),
+                            ..Default::default()
+                        };
+                        Box::pin(self.enter_new_chat(
+                            tui,
+                            server,
+                            config,
+                            settings,
+                            context,
+                            input.provider.map(Into::into),
+                        ))
+                        .await?;
+                    } else {
+                        self.commit_parked_session_draft(tui, server).await?;
+                    }
                 }
             }
             (FreshStage::Defaults { mut input }, FreshOutcome::Defaults(result)) => {
@@ -526,19 +547,24 @@ impl App {
                     &self.cli_kv_overrides,
                     &self.harness_overrides,
                 );
-                let choice = if let Some(choice) = &input.provider {
-                    config.model_provider_id.clone_from(&choice.provider.id);
-                    if let Some(info) = config.model_providers.get(&choice.provider.id) {
-                        config.model_provider = info.clone();
-                    }
-                    config.model = Some(choice.model.model.clone());
-                    config.model_reasoning_effort = Some(choice.effort.clone());
-                    config.service_tier = Some("default".into());
-                    ThreadStartChoice::Provider(choice.provider.id.clone())
-                } else {
-                    ThreadStartChoice::Configured(input.source)
-                };
-                let plan = server.prepare_start_thread(&self.local_settings, &config, choice);
+                if input.message.is_none() {
+                    self.retain_overview_origin().await;
+                    let plan = self
+                        .prepare_detach_plan(DetachScope::Navigation { destination: None })
+                        .await;
+                    operation.intent = NavigationIntent::Fresh(FreshStage::RestoreDraft(
+                        plan.clone(),
+                        Some(Box::new(FreshContext {
+                            input: *input,
+                            config,
+                            settings,
+                        })),
+                    ));
+                    self.spawn_fresh_effect(&mut operation, handle, FreshEffect::Detach(plan));
+                    self.server_operations.navigation.current = Some(operation);
+                    return Ok(());
+                }
+                let plan = server.prepare_start_thread(&self.local_settings, &config, input.source);
                 operation.intent =
                     NavigationIntent::Fresh(FreshStage::Starting(Box::new(FreshContext {
                         input: *input,
@@ -713,7 +739,7 @@ impl App {
                 }
                 self.chat_widget.add_error_message("New conversation preparation terminated unexpectedly. No request was retried; close and reopen this TUI to resynchronize.".into());
                 match stage {
-                    FreshStage::RestoreDraft(plan) if same_epoch => self
+                    FreshStage::RestoreDraft(plan, _) if same_epoch => self
                         .retain_navigation_uncertainty(
                             operation,
                             plan.targets.iter().map(|target| target.thread_id).collect(),
@@ -770,11 +796,6 @@ impl App {
                 self.agents_overview.input_states.insert(thread_id, input);
             }
         }
-        if let Some(choice) = &ready.context.input.provider {
-            let catalog = Arc::make_mut(&mut self.model_catalog);
-            catalog.set_models(vec![choice.model.clone()]);
-            server.set_available_models(catalog.models().to_vec());
-        }
         self.local_settings = ready.context.settings;
         self.config = ready.context.config;
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
@@ -823,19 +844,6 @@ impl App {
                 self.chat_widget.restore_user_message_to_composer(message);
             }
             None => {}
-        }
-        if let Some(choice) = ready.context.input.provider {
-            self.enqueue_connection_operation(
-                server,
-                ServerOperation::Connection(ConnectionMutation::ModelDefaults {
-                    edits: crate::config_update::build_model_selection_edits(
-                        &choice.provider.id,
-                        &choice.model.model,
-                        Some(choice.effort),
-                    ),
-                    setting: "default provider, model, and reasoning effort".into(),
-                }),
-            );
         }
         if let Some(error) = ready.name_error {
             self.chat_widget.add_error_message(error);

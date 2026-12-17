@@ -946,6 +946,7 @@ impl TurnRequestProcessor {
         };
 
         if turn_has_input && started {
+            super::drafts::accepted(&thread).await;
             let config_snapshot = thread.config_snapshot().await;
             if config_snapshot.are_environments_configured() {
                 codex_memories_write::start_memories_startup_task(

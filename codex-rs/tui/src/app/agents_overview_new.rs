@@ -4,7 +4,7 @@
 mod admission;
 
 use super::*;
-use crate::app_server_session::is_server_shutting_down_error;
+
 use crate::startup_draft::StartupDraftInitialScreen;
 use crate::startup_draft::StartupDraftPump;
 use crate::startup_draft::StartupDraftSessionAction;
@@ -19,7 +19,15 @@ impl App {
         if self.reconnect.offline || self.windows_sandbox_blocks_thread_switch() {
             return Ok(AppRunControl::Continue);
         }
+        if self.occupies_draft() {
+            self.add_agents_overview_error("Finish the open draft first.".into());
+            return Ok(AppRunControl::Continue);
+        }
         if cwd.is_none() && self.restore_parked_session_draft(tui, app_server).await? {
+            return Ok(AppRunControl::Continue);
+        }
+        if self.agents_overview.parked_draft.is_some() {
+            self.add_agents_overview_error("Use /new to finish your unsent draft first.".into());
             return Ok(AppRunControl::Continue);
         }
         let std::ops::ControlFlow::Continue(cwd) = self.admit_overview_session(app_server, cwd)
@@ -30,7 +38,7 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         self.supersede_pending_navigation();
-        let previous_thread = self.current_displayed_thread_id();
+        let previous_thread = self.chat_widget.view_id().clone();
         let mut draft = self
             .agents_overview
             .new_session_draft
@@ -62,10 +70,10 @@ impl App {
     pub(in crate::app) async fn finish_dashboard_draft(
         &mut self,
         tui: &mut tui::Tui,
-        previous_thread: Option<ThreadId>,
+        previous_thread: crate::backend_id::ThreadViewId,
         mut draft: Box<StartupDraftPump>,
     ) -> Result<()> {
-        let attached = self.current_displayed_thread_id() != previous_thread;
+        let attached = self.chat_widget.view_id() != &previous_thread;
         let flushed = if attached {
             draft.flush_pending_paste_newline(tui).await
         } else {
@@ -81,6 +89,11 @@ impl App {
                 .borrow_mut()
                 .continue_from(&mut draft.blossom.borrow_mut());
             self.chat_widget.restore_startup_draft(draft.take_draft());
+            if let Some(slot) = draft.pending_model_slot {
+                self.chat_widget.handle_model_slot(slot, false);
+            }
+            let size = tui.terminal.last_known_screen_size;
+            self.render_chat_widget_frame(tui, size)?;
         } else {
             self.agents_overview.new_session_draft = Some(draft);
         }
@@ -158,64 +171,35 @@ impl App {
             &local_settings,
             remote_cwd.as_deref().unwrap_or(config.cwd.as_path()),
         );
-        let result = StartupDraftPump::run_with_optional_draft(
-            Some(&mut *startup_draft),
-            tui,
-            Box::pin(app_server.start_thread_with_session_start_source(
-                &local_settings,
-                &config,
-                /*session_start_source*/ None,
-                remote_cwd.as_deref(),
-                selected_profile.as_ref(),
-            )),
-        )
-        .await;
-        let started = match result {
-            Ok(started) => started,
-            Err(error) => {
-                let (title, message) = if matches!(
-                    error.downcast_ref::<TypedRequestError>(),
-                    Some(TypedRequestError::Server { source, .. })
-                        if is_server_shutting_down_error(source)
-                ) {
-                    let mut message = String::from(
-                        "New sessions are paused while active turns finish or are canceled. The default shutdown wait is up to one minute.",
-                    );
-                    if !matches!(self.app_server_target, AppServerTarget::Embedded) {
-                        message.push_str(
-                            " If the server restarts, Codex will reconnect automatically.",
-                        );
-                    }
-                    (Some("Codex's background server is shutting down"), message)
-                } else {
-                    (None, format!("Failed to start session: {error}"))
-                };
-                self.show_agents_overview_error(title, message);
-                return Ok(AppRunControl::Continue);
-            }
-        };
-        let thread_id = started.session.thread_id;
-        if let Some(selected) = selected_profile {
-            self.agents_overview
-                .selected_permission_profiles
-                .insert(thread_id, selected.profile_id);
+        if self.reject_pending_permission_root_switch() {
+            return Ok(AppRunControl::Continue);
         }
-        self.agents_overview
-            .blank_sessions
-            .insert(thread_id, started.clone());
-        // Use the dashboard's existing attachment path, which preserves running agents
-        // and unsent input in the previous session. Do not send an initial turn.
-        let control = Box::pin(self.attach_new_agents_overview_thread(
+        self.retain_overview_origin().await;
+        let detach = self
+            .thread_event_channels
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.voice_owner_thread_id() != Some(*id)
+                    && !self.side_threads.contains_key(id)
+                    && !self.agents_overview.dispatched_requests.contains_key(id)
+                    && !self.agents_overview.blank_sessions.contains_key(id)
+            })
+            .collect();
+        self.unsubscribe_overview_threads(app_server, detach);
+        self.enter_new_chat(
             tui,
             app_server,
-            thread_id,
-            (config, started),
-        ))
-        .await;
-        if self.current_displayed_thread_id() != Some(thread_id) {
-            self.agents_overview.blank_sessions.remove(&thread_id);
-            self.adopt_navigation_cleanup(app_server, thread_id);
-        }
-        control
+            config,
+            local_settings,
+            crate::chatwidget::DraftContext {
+                remote_cwd,
+                profile: selected_profile,
+                ..Default::default()
+            },
+            None,
+        )
+        .await?;
+        Ok(AppRunControl::Continue)
     }
 }

@@ -229,6 +229,7 @@ impl ChatWidget {
             active_hook_cell: None,
             thread_id: None,
             session_draft: None,
+            draft_context: Default::default(),
             thread_display_name: None,
             thread_rename_block_message: None,
             active_side_conversation: false,

@@ -207,10 +207,6 @@ pub(crate) async fn request<T: serde::de::DeserializeOwned>(
     })
 }
 
-pub(crate) enum ThreadStartChoice {
-    Configured(Option<ThreadStartSource>),
-    Provider(String),
-}
 pub(super) fn apply_selected_start_permissions(
     params: &mut ThreadStartParams,
     selected: Option<&PermissionProfileSelection>,
@@ -239,33 +235,17 @@ impl AppServerSession {
         &self,
         local_settings: &LocalSettings,
         config: &Config,
-        choice: ThreadStartChoice,
+        source: Option<ThreadStartSource>,
     ) -> StartPreparation {
-        let params = match choice {
-            ThreadStartChoice::Configured(source) => {
-                let session_config = self.session_config_with_effective_service_tier(config);
-                let mut params = thread_start_params_from_config(
-                    &session_config,
-                    self.thread_params_mode(),
-                    self.remote_cwd_override.as_deref(),
-                    source,
-                );
-                params.model_provider = self.explicit_model_provider(config);
-                params.daybreak_enabled =
-                    (config.daybreak_enabled && !config.ephemeral).then_some(true);
-                params
-            }
-            ThreadStartChoice::Provider(provider) => {
-                let mut params = thread_start_params_from_config(
-                    config,
-                    self.thread_params_mode(),
-                    self.remote_cwd_override.as_deref(),
-                    None,
-                );
-                params.model_provider = Some(provider);
-                params
-            }
-        };
+        let session_config = self.session_config_with_effective_service_tier(config);
+        let mut params = thread_start_params_from_config(
+            &session_config,
+            self.thread_params_mode(),
+            self.remote_cwd_override.as_deref(),
+            source,
+        );
+        params.model_provider = self.explicit_model_provider(config);
+        params.daybreak_enabled = (config.daybreak_enabled && !config.ephemeral).then_some(true);
         self.prepare_start_with_params(local_settings, config, params)
     }
     pub(in crate::app_server_session) fn prepare_start_with_params(

@@ -305,6 +305,7 @@ mod reply_draft;
 mod session_draft;
 mod startup_handoff;
 mod startup_submission;
+pub(crate) use session_draft::DraftContext;
 pub(crate) use session_draft::SessionDraft;
 mod ui_reload;
 use self::interrupts::InterruptManager;
@@ -707,6 +708,7 @@ pub(crate) struct ChatWidget {
     active_hook_cell: Option<HookCell>,
     thread_id: Option<ThreadId>,
     pub(crate) session_draft: Option<SessionDraft>,
+    pub(crate) draft_context: DraftContext,
     thread_display_name: Option<ThreadDisplayName>,
     thread_rename_block_message: Option<String>,
     active_side_conversation: bool,
@@ -1900,6 +1902,9 @@ impl ChatWidget {
     }
 
     pub(crate) fn thread_display_name(&self) -> Option<&str> {
+        if self.session_draft.is_some() {
+            return self.draft_context.name.as_deref();
+        }
         match self.thread_display_name.as_ref()? {
             ThreadDisplayName::Saved(name) | ThreadDisplayName::Preview(name) => Some(name),
         }

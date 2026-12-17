@@ -327,7 +327,7 @@ impl App {
             );
             return Ok(AppRunControl::Continue);
         };
-        let previous = self.current_displayed_thread_id();
+        let previous = self.chat_widget.view_id().clone();
         let outcome = Box::pin(self.prepare_pumped_dashboard_trust(
             tui,
             server,

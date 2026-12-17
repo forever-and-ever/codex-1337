@@ -116,6 +116,7 @@ pub(crate) struct StartupDraftPump {
     configured_cwd: Option<PathBuf>,
     pending_paste_newline: Option<(Instant, String)>,
     submission_pending: bool,
+    pub(crate) pending_model_slot: Option<crate::chatwidget::ModelSlotKey>,
     key_chord_matcher: crate::keymap::KeyChordMatcher,
     key_chords: std::sync::Arc<crate::keymap::RuntimeChordKeymap>,
 }
@@ -229,9 +230,24 @@ impl StartupDraftPump {
             resolved_selection: None,
             configured_cwd: None,
             submission_pending: false,
+            pending_model_slot: None,
             key_chord_matcher: Default::default(),
             key_chords: RuntimeKeymap::defaults().chords,
         }
+    }
+
+    pub(crate) fn login_draft<'a>(
+        &self,
+        cli: &crate::cli::Cli,
+        config: &'a crate::legacy_core::config::Config,
+        overrides: &crate::legacy_core::config::ConfigOverrides,
+    ) -> Option<&'a crate::legacy_core::config::Config> {
+        (self.session_action == StartupDraftSessionAction::New
+            && cli.prompt.is_none()
+            && cli.images.is_empty()
+            && overrides.model.is_none()
+            && overrides.model_provider.is_none())
+        .then_some(config)
     }
 
     pub(crate) fn take_draft(&mut self) -> ComposerDraftSnapshot {

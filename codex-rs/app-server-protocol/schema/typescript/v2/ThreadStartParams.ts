@@ -5,12 +5,16 @@ import type { Personality } from "../Personality";
 import type { JsonValue } from "../serde_json/JsonValue";
 import type { ApprovalsReviewer } from "./ApprovalsReviewer";
 import type { AskForApproval } from "./AskForApproval";
+import type { DraftBinding } from "./DraftBinding";
 import type { SandboxMode } from "./SandboxMode";
 import type { ThreadSource } from "./ThreadSource";
 import type { ThreadStartSource } from "./ThreadStartSource";
 import type { ToolPolicyCeiling } from "./ToolPolicyCeiling";
 
-export type ThreadStartParams = {model?: string | null, modelProvider?: string | null, /**
+export type ThreadStartParams = {model?: string | null, /**
+ * Pin this interactive draft and remember its first accepted turn.
+ */
+draft?: DraftBinding, modelProvider?: string | null, /**
  * Generate a name from the first committed user text on this new durable user thread.
  * Omitted or false leaves naming to the client.
  */

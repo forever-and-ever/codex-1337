@@ -3417,6 +3417,7 @@ async fn changing_directory_preserves_project_trust_permissions_history_and_hook
     let (source, message, name) = (None, None, Some("Previous project".to_string()));
     app.start_fresh_session_and_settle(&mut tui, &mut server, source, message, name)
         .await;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     let original = app.chat_widget.thread_id().expect("original thread");
     let rollout = app.chat_widget.rollout_path().expect("original rollout");
     let json = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"saved history"}]}"#;

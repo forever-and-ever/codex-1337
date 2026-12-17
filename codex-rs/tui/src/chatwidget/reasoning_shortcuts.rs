@@ -77,7 +77,8 @@ impl ChatWidget {
             return true;
         }
 
-        if !self.is_session_configured() {
+        if !self.is_session_configured() && self.session_draft != Some(super::SessionDraft::Editing)
+        {
             self.add_info_message(
                 "Reasoning shortcuts are disabled until startup completes.".to_string(),
                 /*hint*/ None,
@@ -130,7 +131,13 @@ impl ChatWidget {
             return true;
         }
 
-        if self.collaboration_modes_enabled() && self.active_mode_kind() == ModeKind::Plan {
+        if self.session_draft.is_some() {
+            if self.active_mode_kind() == ModeKind::Plan {
+                self.set_plan_mode_reasoning_effort(Some(next_effort));
+            } else {
+                self.set_reasoning_effort(Some(next_effort));
+            }
+        } else if self.collaboration_modes_enabled() && self.active_mode_kind() == ModeKind::Plan {
             let warning = self.ultra_reasoning_concurrency_warning(&next_effort);
             self.app_event_tx
                 .send(AppEvent::UpdatePlanModeReasoningEffort(Some(next_effort)));
@@ -157,6 +164,14 @@ impl ChatWidget {
                 "Reasoning selection is disabled until startup completes.".to_string(),
                 None,
             );
+            return;
+        }
+        if self.session_draft.is_some() {
+            if let Some(model) = self.current_model_preset() {
+                self.open_reasoning_popup(model);
+            } else {
+                self.add_error_message("Use /model to select a model first.".into());
+            }
             return;
         }
         let request_id = uuid::Uuid::new_v4();

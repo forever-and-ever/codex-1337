@@ -734,6 +734,10 @@ pub struct NewThreadAccountParams {
     /// Provider override, as in `thread/start`; omission uses the server default.
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
+    /// Saved login or key of this provider. Omit to resolve its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_id: Option<String>,
     /// Absolute working directory used to resolve the new conversation's configuration.
     #[ts(optional = nullable)]
     pub cwd: Option<LegacyAppPathString>,
@@ -795,7 +799,12 @@ pub struct ReloadAccountResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadAccountListParams {
-    pub thread_id: String,
+    /// Omit to list saved logins before starting a conversation.
+    #[ts(optional)]
+    pub thread_id: Option<String>,
+    /// Restrict discovery to the requested provider.
+    #[ts(optional)]
+    pub provider: Option<AccountProvider>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS)]
@@ -875,7 +884,9 @@ pub struct ThreadAccountListResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadAccountSelectParams {
-    pub thread_id: String,
+    /// Omit to choose a provider's login without moving any conversation.
+    #[ts(optional)]
+    pub thread_id: Option<String>,
     /// Saved identity or an alias from `[wrangler.account_aliases]`.
     pub account_id: String,
     /// Defaults to ChatGPT for pre-Claude clients; Claude selection must be explicit.

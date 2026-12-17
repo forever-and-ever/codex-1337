@@ -18,7 +18,15 @@ impl ChatWidget {
     }
 
     pub(super) fn directory_display(&self, style: DirectoryDisplay) -> String {
-        let task = self.session_cwd().inferred_native_path_string();
+        let task = self
+            .draft_context
+            .remote_cwd
+            .as_deref()
+            .filter(|cwd| cwd.is_absolute())
+            .map_or_else(
+                || self.session_cwd().inferred_native_path_string(),
+                |cwd| cwd.display().to_string(),
+            );
         // Equal path text only identifies the same directory on the same filesystem.
         let execution = self
             .primary_environment_cwd

@@ -26,7 +26,6 @@ use super::TypedRequestError;
 use super::UiReply;
 use super::Uuid;
 use super::WrapErr;
-use super::WriteStatus;
 use super::control;
 use super::detach;
 use super::navigation;
@@ -79,10 +78,6 @@ pub(in crate::app) enum CatalogRequest {
 pub(in crate::app) enum ConnectionMutation {
     ReloadUserConfig,
     Voice(voice_preferences::VoicePreferenceOperation),
-    ModelDefaults {
-        edits: Vec<api::ConfigEdit>,
-        setting: String,
-    },
     Removal(removal::RemovalOperation),
     Trust(navigation::trust::TrustOperation),
     UiRequest(ui_requests::UiRequest),
@@ -146,7 +141,6 @@ pub(in crate::app) enum OperationReceipt {
     RealtimeDiscarded,
     RealtimeStopped,
     ServerRequestDelivered(Option<PromptReplyPublication>),
-    ModelDefaultsSaved(ConfigWriteResponse),
     Removal(removal::RemovalReceipt),
     TrustSaved,
     UiRequest(UiReply),
@@ -183,7 +177,6 @@ impl ServerOperation {
             Self::Connection(ConnectionMutation::Trust(operation)) => operation.label(),
             Self::Connection(ConnectionMutation::ReloadUserConfig) => "Reloading settings",
             Self::Connection(ConnectionMutation::Removal(operation)) => operation.label(),
-            Self::Connection(ConnectionMutation::ModelDefaults { .. }) => "Saving default model",
             Self::Connection(ConnectionMutation::Voice(operation)) => match operation {
                 voice_preferences::VoicePreferenceOperation::Open { .. } => {
                     "Loading voice preferences"
@@ -281,20 +274,6 @@ pub(super) async fn send(
                 })
                 .await?;
             return Ok(OperationReceipt::ConfigReloaded);
-        }
-        ServerOperation::Connection(ConnectionMutation::ModelDefaults { edits, .. }) => {
-            let response = handle
-                .request_typed(ClientRequest::ConfigBatchWrite {
-                    request_id,
-                    params: ConfigBatchWriteParams {
-                        edits,
-                        file_path: None,
-                        expected_version: None,
-                        reload_user_config: true,
-                    },
-                })
-                .await?;
-            return Ok(OperationReceipt::ModelDefaultsSaved(response));
         }
         ServerOperation::Connection(ConnectionMutation::Removal(operation)) => {
             return removal::send(handle, id, operation).await;
@@ -442,16 +421,6 @@ impl App {
         operation: &ServerOperation,
         receipt: OperationReceipt,
     ) -> Result<()> {
-        if let (
-            ServerOperation::Connection(ConnectionMutation::ModelDefaults { setting, .. }),
-            OperationReceipt::ModelDefaultsSaved(response),
-        ) = (operation, &receipt)
-        {
-            if response.status == WriteStatus::OkOverridden {
-                self.chat_widget.add_warning_message(format!("Saved {setting}, but a higher-priority configuration layer overrides the saved value."));
-            }
-            return Ok(());
-        }
         if matches!(origin, OperationOrigin::Connection) {
             if let ServerOperation::Connection(ConnectionMutation::Voice(operation)) = operation
                 && let OperationReceipt::VoicePreference(receipt) = receipt
@@ -542,9 +511,6 @@ impl App {
             }
 
             OperationReceipt::TrustSaved => unreachable!("trust writes have connection origin"),
-            OperationReceipt::ModelDefaultsSaved(_) => {
-                unreachable!("model defaults handled before origin projection")
-            }
             OperationReceipt::VoicePreference(_) => {
                 unreachable!("voice preferences have connection origin")
             }

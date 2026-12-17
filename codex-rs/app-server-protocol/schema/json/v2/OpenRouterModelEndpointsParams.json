@@ -1,11 +1,25 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "KeyName": {
+      "description": "The name of an `OpenRouter` key; config maps it to the file holding the secret.",
+      "type": "string"
+    },
     "ModelSlug": {
       "type": "string"
     }
   },
   "properties": {
+    "key": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/KeyName"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "slug": {
       "$ref": "#/definitions/ModelSlug"
     }

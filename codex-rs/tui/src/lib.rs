@@ -1236,8 +1236,9 @@ async fn run_ratatui_app(
         let Some(active_app_server) = app_server.as_mut() else {
             unreachable!("app server should exist when auth is required");
         };
+        let draft = startup_draft.login_draft(&cli, &initial_config, &overrides);
         let login_status = startup_draft
-            .run_until(&mut tui, get_login_status(active_app_server))
+            .run_until(&mut tui, get_login_status(active_app_server, draft))
             .await;
         match login_status {
             Ok(Ok((login_status, account))) => (login_status, Some(account)),
@@ -1919,13 +1920,20 @@ async fn run_ratatui_app(
     let bypass_hook_trust_for_startup_review = config.bypass_hook_trust && !is_persistent_resume;
     let hooks_request_handle = app_server.request_handle();
     let hooks_cwd = config.cwd.to_path_buf();
-    let server_owned_fresh_bootstrap = app::startup_bootstrap::uses_server_owned_fresh_bootstrap(
-        &session_selection,
-        &loader_overrides,
-    );
+    let blank = matches!(
+        session_selection,
+        resume_picker::SessionSelection::StartFresh
+    ) && prompt.is_none()
+        && images.is_empty();
+    let server_owned_fresh_bootstrap = blank
+        || app::startup_bootstrap::uses_server_owned_fresh_bootstrap(
+            &session_selection,
+            &loader_overrides,
+        );
     let startup_prefetch_started_at = Instant::now();
     // TELOS(pinned-accounts): saved sessions discover only after resume captures their account.
-    if history_browser.is_none()
+    if !blank
+        && history_browser.is_none()
         && matches!(
             &session_selection,
             resume_picker::SessionSelection::StartFresh
@@ -2086,11 +2094,12 @@ pub enum LoginStatus {
     NotAuthenticated,
 }
 
-/// Reads the global login for onboarding, not the account a conversation will select.
+/// Only decides whether startup needs interactive login.
 async fn get_login_status(
     app_server: &mut AppServerSession,
+    draft: Option<&Config>,
 ) -> color_eyre::Result<(LoginStatus, GetAccountResponse)> {
-    let account = app_server.read_account().await?;
+    let account = app_server.launch_account(draft).await?;
     let login_status = match &account.account {
         Some(AppServerAccount::ApiKey {}) => LoginStatus::AuthMode(AuthMode::ApiKey),
         Some(AppServerAccount::Chatgpt { .. }) => LoginStatus::AuthMode(AuthMode::Chatgpt),

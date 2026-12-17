@@ -307,6 +307,7 @@ impl CatalogRequestProcessor {
             cursor,
             include_hidden,
             model_provider: _,
+            account_id: _,
             thread_id: _,
         } = params;
         let presets = self

@@ -1237,6 +1237,18 @@
         }
       ]
     },
+    "DraftBinding": {
+      "properties": {
+        "accountId": {
+          "description": "None requires provider-managed authentication rather than a saved personal login.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DynamicToolCallOutputContentItem": {
       "oneOf": [
         {
@@ -6066,6 +6078,17 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "draft": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DraftBinding"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The verified payer for an interactive draft."
     },
     "instructionSources": {
       "default": [],

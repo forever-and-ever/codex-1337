@@ -59,7 +59,6 @@ use super::TurnStatus;
 use super::TypedRequestError;
 use super::UiReply;
 use super::WrapErr;
-use super::WriteStatus;
 use super::active_turn_interrupt_race;
 use super::agent_status_feed;
 use super::agents_overview;

@@ -199,6 +199,10 @@ impl App {
             Event::Request(request) => {
                 let id = Uuid::new_v4();
                 let thread_id = self.current_displayed_thread_id();
+                let catalog_key = self
+                    .chat_widget
+                    .draft_account_id(OPENROUTER_PROVIDER_ID)
+                    .and_then(|id| id.parse().ok());
                 if !self.chat_widget.start_openrouter_request(id, &request) {
                     return;
                 }
@@ -213,6 +217,9 @@ impl App {
                                     .request_typed::<ModelListResponse>(ClientRequest::ModelList {
                                         request_id,
                                         params: ModelListParams {
+                                            account_id: catalog_key
+                                                .as_ref()
+                                                .map(ToString::to_string),
                                             model_provider: Some(OPENROUTER_PROVIDER_ID.into()),
                                             include_hidden: Some(false),
                                             ..Default::default()
@@ -241,6 +248,7 @@ impl App {
                                         ClientRequest::OpenRouterModelSave {
                                             request_id,
                                             params: OpenRouterModelSaveParams {
+                                                key: catalog_key.clone(),
                                                 slug: slug.clone(),
                                             },
                                         },
@@ -269,6 +277,7 @@ impl App {
                                         ClientRequest::OpenRouterModelEndpoints {
                                             request_id,
                                             params: OpenRouterModelEndpointsParams {
+                                                key: catalog_key.clone(),
                                                 slug: slug.clone(),
                                             },
                                         },
@@ -411,7 +420,8 @@ impl App {
                                 ClientRequest::ThreadAccountList {
                                     request_id,
                                     params: ThreadAccountListParams {
-                                        thread_id: thread_id.to_string(),
+                                        provider: None,
+                                        thread_id: Some(thread_id.to_string()),
                                     },
                                 },
                             )

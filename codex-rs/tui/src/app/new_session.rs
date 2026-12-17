@@ -35,6 +35,18 @@ pub(super) fn overlay_new_session_defaults(
     cli_kv_overrides: &[(String, TomlValue)],
     harness_overrides: &ConfigOverrides,
 ) {
+    if harness_overrides.model_provider.is_none()
+        && !has_launch_setting(config, cli_kv_overrides, "model_provider")
+        && config
+            .config_layer_stack
+            .required_model_provider()
+            .is_none()
+        && let Some(provider) = defaults.model_provider.as_ref()
+        && let Some(info) = config.model_providers.get(provider)
+    {
+        config.model_provider_id.clone_from(provider);
+        config.model_provider = info.clone();
+    }
     if harness_overrides.model.is_none() && !has_launch_setting(config, cli_kv_overrides, "model") {
         config.model = defaults.model.clone();
     }

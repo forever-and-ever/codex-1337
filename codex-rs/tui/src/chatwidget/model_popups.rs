@@ -17,10 +17,16 @@ impl ChatWidget {
     /// Open a popup to choose a quick auto model. Selecting "All models"
     /// opens the full picker with every available preset.
     pub(crate) fn open_model_popup(&mut self) {
+        if self.session_draft.is_some() {
+            self.app_event_tx.send(AppEvent::ProviderModel(
+                crate::app::ProviderModelEvent::BrowseDraft,
+            ));
+            return;
+        }
         if self.refuse_pending_account_operation() {
             return;
         }
-        if !self.is_session_configured() && self.session_draft != Some(SessionDraft::Editing) {
+        if !self.is_session_configured() {
             self.add_info_message(
                 "Model selection is disabled until startup completes.".to_string(),
                 /*hint*/ None,

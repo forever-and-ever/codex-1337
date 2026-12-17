@@ -18,6 +18,7 @@ use codex_models_manager::manager::SharedModelsManager;
 use codex_models_manager::manager::StaticModelsManager;
 use codex_models_manager::model_info::with_config_overrides;
 use codex_protocol::EndpointFilter;
+use codex_protocol::KeyName;
 use codex_protocol::ModelSlug;
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::openai_models::ModelInfo;
@@ -45,6 +46,7 @@ struct Snapshot {
 #[derive(Debug)]
 struct Catalog {
     home: PathBuf,
+    account: Option<KeyName>,
     client: Result<Client, super::Error>,
     snapshot: RwLock<Option<Snapshot>>,
     refresh: tokio::sync::Semaphore,
@@ -68,6 +70,7 @@ pub(crate) fn catalog_for_provider(
             .as_deref()
             .unwrap_or("https://openrouter.ai/api/v1"),
         runtime.auth_route_config.http_client_factory().clone(),
+        None,
     )
 }
 
@@ -75,19 +78,25 @@ pub fn shared_catalog(
     home: &Path,
     base_url: &str,
     factory: HttpClientFactory,
+    account: Option<&KeyName>,
 ) -> SharedModelsManager {
-    type Entry = ((PathBuf, String), Arc<Catalog>);
+    type Entry = ((PathBuf, String, Option<KeyName>), Arc<Catalog>);
     static CATALOGS: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
     let mut catalogs = CATALOGS
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let key = (home.to_owned(), base_url.trim_end_matches('/').to_owned());
+    let key = (
+        home.to_owned(),
+        base_url.trim_end_matches('/').to_owned(),
+        account.cloned(),
+    );
     if let Some((_, catalog)) = catalogs.iter().find(|(candidate, _)| *candidate == key) {
         return Arc::clone(catalog) as SharedModelsManager;
     }
     let catalog = Arc::new(Catalog {
         home: home.to_owned(),
+        account: account.cloned(),
         client: Client::new(base_url, factory),
         snapshot: RwLock::new(None),
         refresh: tokio::sync::Semaphore::new(1),
@@ -103,10 +112,13 @@ impl Catalog {
             .acquire()
             .await
             .unwrap_or_else(|_| unreachable!("catalog refresh semaphore is never closed"));
-        let Ok(preferences) = read_openrouter_config(&self.home).await else {
+        let Ok(mut preferences) = read_openrouter_config(&self.home).await else {
             tracing::warn!("Cannot read OpenRouter model preferences");
             return Vec::new();
         };
+        if let Some(key) = &self.account {
+            preferences.default_key = Some(key.clone());
+        }
         if let Some(snapshot) = self.snapshot.read().await.as_ref()
             && snapshot.identity == preferences.models
             && snapshot.fetched_at.elapsed() < Duration::from_mins(5)

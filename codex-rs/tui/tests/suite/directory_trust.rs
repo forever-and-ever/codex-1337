@@ -39,7 +39,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         let config = std::fs::read_to_string(&config_path)?;
         std::fs::write(
             config_path,
-            format!("{config}\n[tui]\nresume_cwd = \"current\"\n"),
+            format!("{config}\n[tui]\nresume_cwd = \"current\"\ndisable_paste_burst = true\n"),
         )?;
         let initialize = serde_json::to_value(InitializeResponse {
             user_agent: format!("trust-pty/{}", env!("CARGO_PKG_VERSION")),
@@ -126,7 +126,8 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                                 }], "warnings": [], "errors": []})]
                             } else { vec![] }}),
                             "configRequirements/read" => json!({"requirements": null}),
-                            "model/list" => json!({"data": [], "nextCursor": null}),
+                            "draft/read" => json!({"accounts": {}, "model": null}),
+                            "model/list" => json!({"data": [], "nextCursor": null, "modelProvider": "openai"}),
                             "thread/list" => {
                                 let filter = request.params.as_ref().map(|params| &params["cwd"]);
                                 let data: Vec<_> = [&thread, &launch_thread]
@@ -288,7 +289,20 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             tokio::time::sleep(Duration::from_millis(/*millis*/ 200)).await;
             terminal.write_input(b"3")?;
         }
-        terminal.wait_for_screen("Consent accepted")?;
+        terminal.wait_for_screen("API key")?;
+        assert!(
+            !methods
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|method| method == "thread/start")
+        );
+        terminal.write_input(b"first message")?;
+        terminal.wait_for_screen("first message")?;
+        terminal.write_input(b"\r")?;
+        terminal
+            .wait_for_screen("Consent accepted")
+            .map_err(|err| anyhow::anyhow!("{err}; methods: {:?}", methods.lock().unwrap()))?;
         let output = String::from_utf8_lossy(&terminal.output);
         let records: Vec<_> = output
             .split("\x1b]7501;")
@@ -318,7 +332,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                 .iter()
                 .filter(|method| *method == "model/list")
                 .count(),
-            1
+            2
         );
         let mutations: Vec<_> = methods
             .iter()

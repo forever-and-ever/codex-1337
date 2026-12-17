@@ -1,13 +1,35 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "properties": {
-    "threadId": {
+  "definitions": {
+    "AccountProvider": {
+      "enum": [
+        "openai",
+        "claudeSubscription",
+        "openrouter"
+      ],
       "type": "string"
     }
   },
-  "required": [
-    "threadId"
-  ],
+  "properties": {
+    "provider": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/AccountProvider"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Restrict discovery to the requested provider."
+    },
+    "threadId": {
+      "description": "Omit to list saved logins before starting a conversation.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
   "title": "ThreadAccountListParams",
   "type": "object"
 }

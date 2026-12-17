@@ -38,7 +38,7 @@ impl CatalogRequestProcessor {
             }
             _ => None,
         };
-        let config = match (params.model_provider.as_ref(), thread.as_ref()) {
+        let mut config = match (params.model_provider.as_ref(), thread.as_ref()) {
             (None, Some(thread)) => thread.config().await,
             (None, None) => Box::pin(self.model_catalog.global_config())
                 .await
@@ -59,6 +59,20 @@ impl CatalogRequestProcessor {
                     .map_err(|error| config_load_error(&error))?,
             ),
         };
+        let auth = if let Some(id) = &params.account_id {
+            if thread.is_some() || params.model_provider.is_none() {
+                return Err(invalid_request(
+                    "accountId requires a provider and no thread",
+                ));
+            }
+            super::super::drafts::scope_provider(Arc::make_mut(&mut config), id)?;
+            self.thread_manager
+                .auth_for_new_thread(&config, Some(id))
+                .await
+                .map_err(|error| invalid_request(error.to_string()))?
+        } else {
+            self.thread_manager.auth_manager()
+        };
         let (models_manager, provider) = if let Some(thread) = thread {
             let capture = thread
                 .capture_provider()
@@ -72,9 +86,7 @@ impl CatalogRequestProcessor {
             && config.model_provider.adapter
                 != codex_model_provider_info::ModelProviderAdapter::OpenRouter
         {
-            let source = self
-                .thread_manager
-                .auth_manager()
+            let source = auth
                 .capture_auxiliary_source()
                 .map_err(|error| invalid_request(error.to_string()))?;
             self.model_catalog
@@ -82,9 +94,7 @@ impl CatalogRequestProcessor {
                 .await
                 .map_err(|error| invalid_request(error.to_string()))?
         } else {
-            let source = self
-                .thread_manager
-                .auth_manager()
+            let source = auth
                 .capture_auxiliary_source()
                 .map_err(|error| invalid_request(error.to_string()))?;
             source

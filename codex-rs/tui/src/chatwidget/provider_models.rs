@@ -1,4 +1,4 @@
-//! Provider selection is explicitly a new conversation, not an in-place model switch.
+//! Choose across providers before the first send. Attached chats open a fresh draft.
 
 use super::AppEvent;
 use super::ChatWidget;
@@ -8,8 +8,11 @@ use super::SelectionViewParams;
 use crate::app::ProviderModelChoice;
 use crate::app::ProviderModelEvent;
 use crate::model_catalog::ModelListing;
+
 use codex_app_server_protocol::ModelProviderOption;
 use codex_protocol::openai_models::ReasoningEffort;
+
+pub(crate) type DraftModels = Vec<(ModelProviderOption, Result<Vec<ModelPreset>, String>)>;
 
 pub(super) const PROVIDER_MODELS_VIEW: &str = "provider-models";
 
@@ -68,6 +71,97 @@ impl ChatWidget {
                     },
                 )
             })
+    }
+
+    pub(crate) fn show_draft_models_loading(&mut self, request_id: uuid::Uuid) {
+        self.set_model_refresh_request(request_id);
+        self.bottom_pane.show_selection_view(SelectionViewParams {
+            view_id: Some(PROVIDER_MODELS_VIEW),
+            title: Some("Loading models…".into()),
+            ..SelectionViewParams::picker()
+        });
+    }
+
+    pub(crate) fn show_draft_models(
+        &mut self,
+        request_id: uuid::Uuid,
+        result: Result<DraftModels, String>,
+    ) {
+        if !self.model_popup_request_is_current(request_id)
+            || self.bottom_pane.active_view_id() != Some(PROVIDER_MODELS_VIEW)
+        {
+            return;
+        }
+        self.model_popup_request = None;
+        let providers = match result {
+            Ok(providers) => providers,
+            Err(error) => {
+                self.bottom_pane.dismiss_view_by_id(PROVIDER_MODELS_VIEW);
+                self.add_error_message(error);
+                return;
+            }
+        };
+        let mut items = Vec::new();
+        for (provider, models) in providers {
+            match models {
+                Ok(models) => {
+                    for model in models.into_iter().filter(|model| model.show_in_picker) {
+                        let provider = provider.clone();
+                        let current = if self.openrouter_batch_selected() {
+                            model.model.strip_suffix(":batch") == Some(self.current_model())
+                        } else {
+                            model.model == self.current_model()
+                        };
+                        items.push(SelectionItem {
+                            name: format!("{} · {}", provider.name, model.display_name),
+                            description: Some(model.description.clone()),
+                            is_current: current && provider.id == self.config.model_provider_id,
+                            search_value: Some(format!(
+                                "{} {} {}",
+                                provider.name, model.display_name, model.model
+                            )),
+                            actions: vec![Box::new(move |tx| {
+                                tx.send(AppEvent::OpenProviderReasoning {
+                                    provider: provider.clone(),
+                                    model: model.clone(),
+                                });
+                            })],
+                            dismiss_on_select: true,
+                            ..Default::default()
+                        });
+                    }
+                }
+                Err(error) => items.push(SelectionItem {
+                    name: provider.name.clone(),
+                    disabled_reason: Some(error),
+                    is_disabled: true,
+                    ..Default::default()
+                }),
+            }
+            if provider.id == codex_model_provider_info::OPENROUTER_PROVIDER_ID {
+                items.push(SelectionItem {
+                    name: "Browse OpenRouter…".into(),
+                    actions: vec![Box::new(move |tx| {
+                        tx.send(AppEvent::ProviderModel(ProviderModelEvent::Open(
+                            provider.clone(),
+                        )));
+                    })],
+                    dismiss_on_select: true,
+                    ..Default::default()
+                });
+            }
+        }
+        self.bottom_pane.replace_selection_view_if_present(
+            PROVIDER_MODELS_VIEW,
+            SelectionViewParams {
+                view_id: Some(PROVIDER_MODELS_VIEW),
+                title: Some("Model".into()),
+                initial_selected_idx: items.iter().position(|item| item.is_current),
+                is_searchable: true,
+                items,
+                ..SelectionViewParams::picker()
+            },
+        );
     }
 
     pub(crate) fn show_provider_models_loading(
@@ -151,11 +245,20 @@ impl ChatWidget {
         model: &ModelPreset,
     ) {
         let efforts = reasoning_choices(model);
-        let initial_selected_idx = efforts
-            .iter()
-            .position(|effort| *effort == model.default_reasoning_effort);
+        let selected = (self.session_draft.is_some()
+            && self.config.model_provider_id == provider.id
+            && self.current_model() == model.model)
+            .then(|| self.current_reasoning_effort())
+            .flatten()
+            .unwrap_or_else(|| model.default_reasoning_effort.clone());
+        let initial_selected_idx = efforts.iter().position(|effort| *effort == selected);
         self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some(format!("New {} conversation", provider.name)),
+            view_id: self.session_draft.map(|_| PROVIDER_MODELS_VIEW),
+            title: Some(if self.session_draft.is_some() {
+                "Reasoning effort".into()
+            } else {
+                format!("New {} conversation", provider.name)
+            }),
             subtitle: Some(model.display_name.clone()),
             initial_selected_idx,
             items: efforts

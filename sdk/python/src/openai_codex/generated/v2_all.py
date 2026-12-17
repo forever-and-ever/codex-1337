@@ -1494,6 +1494,25 @@ class DesktopOnboardingEntrypoint(RootModel[Literal["life_sciences"]]):
     root: Literal["life_sciences"]
 
 
+class DraftBinding(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    account_id: Annotated[
+        str | None,
+        Field(
+            alias="accountId",
+            description="None requires provider-managed authentication rather than a saved personal login.",
+        ),
+    ] = None
+
+
+class DraftReadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
 class InputTextDynamicToolCallOutputContentItem(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -3277,6 +3296,13 @@ class ModelListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    account_id: Annotated[
+        str | None,
+        Field(
+            alias="accountId",
+            description="Saved login or key for an explicit provider before thread creation.",
+        ),
+    ] = None
     cursor: Annotated[
         str | None, Field(description="Opaque pagination cursor returned by a previous call.")
     ] = None
@@ -3583,6 +3609,13 @@ class NewThreadAccountParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    account_id: Annotated[
+        str | None,
+        Field(
+            alias="accountId",
+            description="Saved login or key of this provider. Omit to resolve its default.",
+        ),
+    ] = None
     config: Annotated[
         dict[str, Any] | None, Field(description="Configuration overrides, as in `thread/start`.")
     ] = None
@@ -3676,6 +3709,7 @@ class OpenRouterModelEndpointsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    key: KeyName | None = None
     slug: ModelSlug
 
 
@@ -3702,6 +3736,7 @@ class OpenRouterModelSaveParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    key: KeyName | None = None
     slug: ModelSlug
 
 
@@ -6105,7 +6140,16 @@ class ThreadAccountListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    thread_id: Annotated[str, Field(alias="threadId")]
+    provider: Annotated[
+        AccountProvider | None, Field(description="Restrict discovery to the requested provider.")
+    ] = None
+    thread_id: Annotated[
+        str | None,
+        Field(
+            alias="threadId",
+            description="Omit to list saved logins before starting a conversation.",
+        ),
+    ] = None
 
 
 class ThreadAccountSelectParams(BaseModel):
@@ -6125,7 +6169,13 @@ class ThreadAccountSelectParams(BaseModel):
             description="Defaults to ChatGPT for pre-Claude clients; Claude selection must be explicit."
         ),
     ] = None
-    thread_id: Annotated[str, Field(alias="threadId")]
+    thread_id: Annotated[
+        str | None,
+        Field(
+            alias="threadId",
+            description="Omit to choose a provider's login without moving any conversation.",
+        ),
+    ] = None
 
 
 class ThreadAccountSelectResponse(BaseModel):
@@ -9304,6 +9354,15 @@ class ThreadSectionMoveRequest(BaseModel):
     params: ThreadSectionMoveParams
 
 
+class DraftReadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[Literal["draft/read"], Field(title="Draft/readRequestMethod")]
+    params: DraftReadParams
+
+
 class ThreadAccountListRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10557,6 +10616,28 @@ class ContentItem(
         | FileIdContentItem1
         | OutputTextContentItem
     )
+
+
+class DraftModel(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    effort: ReasoningEffort | None = None
+    model: str
+    provider: str
+    service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
+    transport: OpenRouterTransport | None = "live"
+
+
+class DraftReadResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    accounts: Annotated[
+        dict[str, str],
+        Field(description="Opaque saved identities keyed by provider. Never contains credentials."),
+    ]
+    model: DraftModel | None = None
 
 
 class EndpointFilterIgnore(BaseModel):
@@ -14246,6 +14327,10 @@ class ThreadStartParams(BaseModel):
     config: dict[str, Any] | None = None
     cwd: str | None = None
     developer_instructions: Annotated[str | None, Field(alias="developerInstructions")] = None
+    draft: Annotated[
+        DraftBinding | None,
+        Field(description="Pin this interactive draft and remember its first accepted turn."),
+    ] = None
     ephemeral: bool | None = None
     model: str | None = None
     model_provider: Annotated[str | None, Field(alias="modelProvider")] = None
@@ -16994,6 +17079,7 @@ class ClientRequest(
         | ThreadAttachmentOwnerListRequest
         | ThreadAttachmentRemoveRequest
         | ThreadSectionMoveRequest
+        | DraftReadRequest
         | ThreadAccountListRequest
         | ThreadAccountSelectRequest
         | AccountNicknameSetRequest
@@ -17136,6 +17222,7 @@ class ClientRequest(
         | ThreadAttachmentOwnerListRequest
         | ThreadAttachmentRemoveRequest
         | ThreadSectionMoveRequest
+        | DraftReadRequest
         | ThreadAccountListRequest
         | ThreadAccountSelectRequest
         | AccountNicknameSetRequest
@@ -18056,6 +18143,9 @@ class ThreadStartResponse(BaseModel):
             description="Saved list of disabled plugin IDs. Does not yet filter plugin capabilities.",
         ),
     ] = []
+    draft: Annotated[
+        DraftBinding | None, Field(description="The verified payer for an interactive draft.")
+    ] = None
     instruction_sources: Annotated[
         list[LegacyAppPathString] | None,
         Field(

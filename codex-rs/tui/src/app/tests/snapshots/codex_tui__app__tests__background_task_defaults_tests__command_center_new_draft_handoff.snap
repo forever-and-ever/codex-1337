@@ -4,28 +4,40 @@ expression: "crate::chatwidget::tests::helpers::normalize_snapshot_paths(snapsho
 ---
 owned=false
 startup:
+    ⇧← edit last · ⌥x cancel
+
+› draft during startup
+                                                                              󰜗
+────────────────────────────────────────────────────────────────────────────────
+  Checking model and account…
+  /tmp/project
+
+ready:
+  • Ready
 
 ────────────────────────────────────────────────────────────────────────────────
 
 › draft during startup
                                                                               󰜗
-attached:
-
-› draft during startup
-                                                                              󰜗
-  GPT-6.3-Astra default · /tmp/project
+  GPT-6.3-Astra default · OpenAI · /tmp/project
 
 
 owned=true
 startup:
-› draft during startup
-                                                                              󰜗
-────────────────────────────────────────────────────────────────────────────────
-
-
-attached:
+    ⇧← edit last · ⌥x cancel
 
 › draft during startup
                                                                               󰜗
 ────────────────────────────────────────────────────────────────────────────────
-  GPT-6.3-Astra default · /tmp/project
+  Checking model and account…
+────────────────────────────────────────────────────────────────────────────────
+  /tmp/project
+ready:
+  • Ready
+
+────────────────────────────────────────────────────────────────────────────────
+
+› draft during startup
+                                                                              󰜗
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra default · OpenAI · /tmp/project

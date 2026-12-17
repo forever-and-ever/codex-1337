@@ -1,6 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "properties": {
+    "accountId": {
+      "description": "Saved login or key for an explicit provider before thread creation.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "cursor": {
       "description": "Opaque pagination cursor returned by a previous call.",
       "type": [

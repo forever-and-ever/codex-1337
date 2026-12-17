@@ -69,6 +69,7 @@ sandbox = "unelevated"
         codex_protocol::protocol::AskForApproval::Granular(_)
     ));
     // Saving history must not turn implicit writable defaults into read-only on /cd.
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     server
         .thread_inject_items(
             app.chat_widget.thread_id().expect("fresh task"),
@@ -250,6 +251,7 @@ sandbox = "unelevated"
     crate::config_update::write_trusted_project(server.request_handle(), untrusted.path()).await?;
     app.new_agents_overview_session(&mut tui, &mut server, Some(untrusted.path().abs()))
         .await?;
+    Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
     server
         .thread_inject_items(
             app.chat_widget.thread_id().expect("new project task"),

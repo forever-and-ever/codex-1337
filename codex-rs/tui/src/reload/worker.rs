@@ -183,18 +183,6 @@ pub(crate) fn has_unattached_input() -> bool {
     })
 }
 
-pub(crate) fn has_session_draft() -> bool {
-    WORKER.get().is_some_and(|worker| {
-        worker.primary.is_none()
-            && worker
-                .retained
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_ref()
-                .is_some_and(|state| state.unstarted.is_some())
-    })
-}
-
 pub(crate) fn terminal_hints() -> Option<super::retained::TerminalHints> {
     TERMINAL.get().copied()
 }

@@ -194,6 +194,7 @@ async fn new_sessions_preserve_yolo_launch_and_later_permission_choices() -> Res
             /*new_thread_name*/ None,
         )
         .await;
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let cached = app.primary_session_configured.as_ref().unwrap().clone();
         let mut resumed = cached.clone();
         resumed.approval_policy = AskForApproval::OnRequest;
@@ -471,6 +472,7 @@ async fn replacement_uses_server_defaults_and_preserves_explicit_launch_settings
             /*new_thread_name*/ None,
         )
         .await;
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1);
         assert_eq!(
@@ -856,6 +858,7 @@ async fn replacement_preserves_remote_launch_paths_and_older_servers() -> Result
             recorded_params(&requests, "config/read"),
             vec![serde_json::json!({"cwd": ".", "includeLayers": true}),]
         );
+        Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1);
         assert_eq!(
