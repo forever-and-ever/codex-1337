@@ -487,10 +487,6 @@ pub(crate) fn is_server_shutting_down_error(error: &JSONRPCErrorError) -> bool {
         }
 }
 
-pub(crate) fn thread_is_subagent(thread: &Thread) -> bool {
-    thread.parent_thread_id.is_some() || matches!(thread.source, SessionSource::SubAgent(_))
-}
-
 pub(crate) fn source_agent_path(source: &SessionSource) -> Option<String> {
     match source {
         SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_path, .. }) => {
@@ -1910,7 +1906,6 @@ async fn thread_session_state_from_thread_start_response(
     )?;
     let mut session = thread_session_state_from_thread_response(
         &response.thread.id,
-        thread_is_subagent(&response.thread),
         response.thread.environments.as_deref(),
         response.thread.forked_from_id.clone(),
         response.thread.name.clone(),
@@ -1952,7 +1947,6 @@ async fn thread_session_state_from_thread_resume_response(
         .map_err(|err| err.to_string())?;
     let mut session = thread_session_state_from_thread_response(
         &response.thread.id,
-        thread_is_subagent(&response.thread),
         response.thread.environments.as_deref(),
         response.thread.forked_from_id.clone(),
         response.thread.name.clone(),
@@ -1993,7 +1987,6 @@ async fn thread_session_state_from_thread_fork_response(
     )?;
     let mut session = thread_session_state_from_thread_response(
         &response.thread.id,
-        thread_is_subagent(&response.thread),
         response.thread.environments.as_deref(),
         response.thread.forked_from_id.clone(),
         response.thread.name.clone(),
@@ -2061,7 +2054,6 @@ pub(crate) fn decode_thread_cwd(
 )]
 async fn thread_session_state_from_thread_response(
     thread_id: &str,
-    is_subagent: bool,
     environments: Option<&[codex_app_server_protocol::ThreadEnvironment]>,
     forked_from_id: Option<String>,
     thread_name: Option<String>,
@@ -2117,7 +2109,6 @@ async fn thread_session_state_from_thread_response(
         openrouter_transport,
         read_only_history: false,
         thread_settings_confirmed: true,
-        is_subagent,
         daybreak_enabled: false,
         windows_sandbox_host: crate::windows_sandbox::host_from_environments(environments),
         primary_environment_cwd: crate::session_state::primary_environment_cwd(
@@ -4119,7 +4110,6 @@ mod tests {
 
         let session = thread_session_state_from_thread_response(
             &thread_id.to_string(),
-            /*is_subagent*/ false,
             /*environments*/ None,
             /*forked_from_id*/ None,
             Some("restore".to_string()),
@@ -4158,7 +4148,6 @@ mod tests {
 
         let session = thread_session_state_from_thread_response(
             &thread_id.to_string(),
-            /*is_subagent*/ false,
             /*environments*/ None,
             Some(forked_from_id.to_string()),
             Some("restore".to_string()),

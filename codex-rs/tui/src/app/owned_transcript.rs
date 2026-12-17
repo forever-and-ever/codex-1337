@@ -41,9 +41,6 @@ pub(super) struct ConversationFrame {
     pub(super) chat_strip: Option<Rect>,
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
     pub(super) close_buttons: [Rect; 2],
-    pub(super) visit_bar:
-        crate::custom_terminal::output::FrameRecords<Option<visit_history_bar::VisitHistoryBar>>,
-    pub(super) visit_press: Option<visit_history_bar::VisitPress>,
     /// A dialog can obscure neighboring content in the terminal's completed buffer.
     behind_dialog: Option<ratatui::buffer::Buffer>,
 }
@@ -330,7 +327,6 @@ impl App {
         {
             // Recompute our own inset on every frame, including the first narrow frame.
             self.conversation_frame = ConversationFrame {
-                visit_press: self.conversation_frame.visit_press.take(),
                 pins: std::mem::take(&mut self.conversation_frame.pins),
                 ..ConversationFrame::default()
             };
@@ -655,12 +651,6 @@ impl App {
 
         let composer_width = area.width.max(1);
         let displayed = self.current_displayed_thread_id();
-        let visit_bar = self.paint_visit_history_bar(area, frame.buffer);
-        let area = visit_bar.as_ref().map_or(area, |bar| Rect {
-            y: bar.area.bottom(),
-            height: area.height - bar.area.height,
-            ..area
-        });
         let (working_tip, completion_tip) = match prepared.turn_tip.as_ref() {
             Some((TipSurface::Working, tip)) => (Some(tip), None),
             Some((TipSurface::Completion, tip)) => (None, Some(tip)),
@@ -900,7 +890,6 @@ impl App {
             .rendered_selection
             .borrow_mut()
             .render(frame.buffer);
-        self.conversation_frame.visit_bar.record(visit_bar);
         corral.record_targets(displayed, question_area, bottom_area);
         view.capture_painted_frame();
         live_work.capture_painted_frame();

@@ -291,7 +291,6 @@ pub(super) async fn forget_archived(
     server: &mut AppServerSession,
     target: ThreadId,
 ) -> Result<()> {
-    app.forget_visits(server.backend_id(), target);
     let Some(parent) = app
         .side_threads
         .get(&target)

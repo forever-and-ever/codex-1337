@@ -4704,7 +4704,6 @@ async fn session_configured_clears_goal_status_footer() {
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
-        is_subagent: false,
         confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,

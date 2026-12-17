@@ -140,7 +140,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         model_selection_generation: Default::default(),
         thread_event_listener_tasks: HashMap::new(),
         agent_navigation: AgentNavigationState::default(),
-        visit_history: Default::default(),
         ssh_backends: Default::default(),
         agents_overview: make_test_agents_overview(),
         side_threads: HashMap::new(),

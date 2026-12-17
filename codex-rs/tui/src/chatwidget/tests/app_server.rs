@@ -54,7 +54,6 @@ pub(super) fn configured_thread_session(
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
-        is_subagent: false,
         confirmed_permissions: Some(std::sync::Arc::new(
             crate::session_state::ConfirmedPermissions {
                 profile: PermissionProfile::read_only(),

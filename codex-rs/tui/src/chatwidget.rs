@@ -714,7 +714,6 @@ pub(crate) struct ChatWidget {
     read_only_thread: Option<ReadOnlyThread>,
     pub(crate) read_only_history: bool,
     thread_settings_confirmed: bool,
-    is_subagent: bool,
     confirmed_permissions: Option<Arc<crate::session_state::ConfirmedPermissions>>,
     provider_error: Option<codex_app_server_protocol::ModelProviderError>,
     /// Covers both queued and executing forks so repeated shortcuts cannot queue another one.
@@ -1887,10 +1886,6 @@ impl ChatWidget {
 
     pub(crate) fn last_turn_id(&self) -> Option<&str> {
         self.turn_lifecycle.last_turn_id.as_deref()
-    }
-
-    pub(crate) fn is_subagent(&self) -> bool {
-        self.is_subagent
     }
 
     pub(crate) fn thread_id(&self) -> Option<ThreadId> {

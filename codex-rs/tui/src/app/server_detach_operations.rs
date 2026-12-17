@@ -291,11 +291,7 @@ impl App {
                         .get(&target.thread_id)
                         .filter(|side| side.storage == SideChatStorage::Temporary)
                         .map(|side| side.parent_thread_id);
-                    let backend = self
-                        .thread_backend_id(target.thread_id)
-                        .unwrap_or_else(|| self.agents_overview_owner());
-                    self.discard_closed_side_thread(backend, target.thread_id)
-                        .await;
+                    self.discard_closed_side_thread(target.thread_id).await;
                     if drafts.is_empty() {
                         continue;
                     }

@@ -176,10 +176,6 @@ handoff and advertised UTF-8 aliases. Provenance, local changes, validation and
 removal condition live in `codex-rs/vendor/arboard/DOWNSTREAM.md`. Do not replace
 this patch with build-time edits to Cargo's shared registry cache.
 
-The workspace vendors the pinned crossterm fork so Codex receives distinct Back and
-Forward mouse events over SGR. See `codex-rs/vendor/crossterm/DOWNSTREAM.md` for
-the upstream revision, wire codes and removal condition.
-
 The workspace vendors zip 9.9.0 for one dependency-feature forwarding fix,
 retaining its C bzip2 backend without compiling the unused Rust backend.
 Provenance, the exact metadata delta and removal condition live in
@@ -430,17 +426,6 @@ guessed destination.
 Back up the state database together with the rollouts: rollouts hold the
 dialogue, while the database remembers which prompts are siblings and which
 leaf is selected. Copying the rollout files alone doesn't restore the tree.
-
-## Back and Forward
-
-After you visit a second conversation, the top row shows this window’s visit history.
-Click a name or use the arrows or mouse Back/Forward buttons. Opening a different
-conversation after going Back replaces the forward branch. Viewing a subagent does
-not add a visit or discard that branch; mouse Back returns to the last conversation.
-Archiving or deleting a conversation removes all its visits on that backend.
-Closing a `/btw` tab also removes its visits. Hiding the pane, stopping a
-conversation or unloading it leaves its visits intact. History is not saved on exit;
-Alt+Left/Right still cycle through agents.
 
 ## Saved-thread links
 

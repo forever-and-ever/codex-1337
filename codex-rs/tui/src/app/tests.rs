@@ -6602,8 +6602,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     keys!(KeyCode::Esc.into());
     app.select_agent_thread(&mut tui, &mut app_server, sibling)
         .await?;
-    let backend = app_server.backend_id();
-    assert!(app.observe_displayed_visit(backend));
     keys!(prefix, KeyCode::Char('w').into());
     side_frame(&mut app, &mut tui, even)?;
     keys!(KeyCode::Right.into(), enter);
@@ -6614,7 +6612,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         boxed_future!(app.handle_event(&mut tui, &mut app_server, event)).await?;
     }
     assert_eq!(app.current_displayed_thread_id(), Some(side_thread_id));
-    assert_eq!(app.visit_history.len(), 0);
     app.select_agent_thread(&mut tui, &mut app_server, parent_thread_id)
         .await?;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
@@ -8500,7 +8497,6 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
-        is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: WindowsSandboxHost::Local,
@@ -9252,7 +9248,6 @@ async fn side_thread_snapshot_hides_forked_parent_transcript() {
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
-        is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -9329,7 +9324,6 @@ async fn side_thread_snapshot_skips_session_header_preamble() {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -9802,8 +9796,7 @@ async fn discard_closed_side_thread_removes_local_state_without_server_rpc() {
         /*is_closed*/ false,
     );
 
-    app.discard_closed_side_thread(app.agents_overview_owner(), side_thread_id)
-        .await;
+    app.discard_closed_side_thread(side_thread_id).await;
 
     assert_eq!(app.active_thread_id, None);
     assert!(!app.side_threads.contains_key(&side_thread_id));
@@ -9943,7 +9936,6 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -10259,7 +10251,6 @@ async fn make_test_app() -> Box<App> {
         model_selection_generation: Default::default(),
         thread_event_listener_tasks: HashMap::new(),
         agent_navigation: AgentNavigationState::default(),
-        visit_history: Default::default(),
         pending_server_profiles: HashMap::new(),
         ssh_backends: Default::default(),
         agents_overview: super::test_support::make_test_agents_overview(),
@@ -10402,7 +10393,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             model_selection_generation: Default::default(),
             thread_event_listener_tasks: HashMap::new(),
             agent_navigation: AgentNavigationState::default(),
-            visit_history: Default::default(),
             pending_server_profiles: HashMap::new(),
             ssh_backends: Default::default(),
             agents_overview: super::test_support::make_test_agents_overview(),
@@ -10717,7 +10707,6 @@ pub(super) fn test_thread_session(thread_id: ThreadId, cwd: PathBuf) -> ThreadSe
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
-        is_subagent: false,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -11752,7 +11741,6 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -11831,7 +11819,6 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -13205,7 +13192,6 @@ async fn new_session_requests_shutdown_for_previous_conversation() {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -14038,7 +14024,6 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,

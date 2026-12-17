@@ -181,7 +181,7 @@ async fn transport_events_retain_the_session_backend() -> Result<()> {
 #[tokio::test]
 async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_loss() -> Result<()>
 {
-    use crate::app::backend_handoff::OpenThread;
+    use crate::app::agents_overview_backends::AgentsOverviewThread;
     use crate::app::backend_handoff::Prepared;
     use crate::app::backend_sessions::BackendSession;
 
@@ -203,7 +203,6 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     app.harness_overrides.model_provider = Some("laptop-provider".into());
     app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
         .await?;
-    app.observe_displayed_visit(local_id);
     // Enter was pressed but its submission is still queued behind the host switch.
     app.chat_widget
         .restore_user_message_to_composer("laptop only".into());
@@ -218,10 +217,9 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
         &mut tui,
         &mut backend,
         &mut events,
-        OpenThread {
+        AgentsOverviewThread {
             backend: home_id,
             thread_id: id,
-            from: crate::app::backend_handoff::OpenFrom::Agents,
         },
         home_target,
         Some(Box::new(Prepared::new(home, home_config, home_bootstrap))),
@@ -235,56 +233,40 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
 
     // The IDs below really collide, but the parked request carries its laptop reply handle.
     let request = exec_approval_request(id, "laptop-turn", "command", /*approval_id*/ None);
-    app.retain_parked_event(
-        local_id,
-        Some(AppServerSessionEvent {
-            backend_id: local_id,
-            event: AppServerEvent::ServerRequest(Box::new(request.clone())),
-        }),
-    )
-    .await;
+    app.backend_handoffs
+        .retain_event(
+            local_id,
+            Some(AppServerSessionEvent {
+                backend_id: local_id,
+                event: AppServerEvent::ServerRequest(Box::new(request.clone())),
+            }),
+        )
+        .await;
     // A resolution on another thread of the parked host is not its answer.
-    app.retain_parked_event(
-        local_id,
-        Some(AppServerSessionEvent {
-            backend_id: local_id,
-            event: AppServerEvent::ServerNotification(Box::new(
-                ServerNotification::ServerRequestResolved(
-                    codex_app_server_protocol::ServerRequestResolvedNotification {
-                        thread_id: ThreadId::new().to_string(),
-                        request_id: request.id().clone(),
-                    },
-                ),
-            )),
-        }),
-    )
-    .await;
+    app.backend_handoffs
+        .retain_event(
+            local_id,
+            Some(AppServerSessionEvent {
+                backend_id: local_id,
+                event: AppServerEvent::ServerNotification(Box::new(
+                    ServerNotification::ServerRequestResolved(
+                        codex_app_server_protocol::ServerRequestResolvedNotification {
+                            thread_id: ThreadId::new().to_string(),
+                            request_id: request.id().clone(),
+                        },
+                    ),
+                )),
+            }),
+        )
+        .await;
     assert!(
         !app.pending_app_server_requests
             .contains_server_request(&request)
     );
     app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
         .await?;
-    app.observe_displayed_visit(home_id);
     assert!(!app.chat_widget.has_queued_follow_up_messages());
     assert!(app.chat_widget.composer_text_with_pending().is_empty());
-    // The same thread UUID on two servers is two visits. The local fixture has no
-    // saved rollout: its failed preflight must leave the home transcript mounted.
-    assert_eq!(app.visit_history.len(), 2);
-    Box::pin(app.request_visit(&mut tui, backend.session_mut(), 0)).await?;
-    let jump = app
-        .backend_handoffs
-        .requested
-        .take()
-        .expect("cross-host visit");
-    assert_eq!(jump.backend, local_id);
-    assert!(app.backend_open_is_current(jump));
-    assert!(
-        app.prepare_backend_open(jump, local_target.clone())
-            .await
-            .is_err()
-    );
-    assert_eq!(app.visit_history.cursor(), Some(1));
     assert_eq!(backend.owner(), home_id);
     app.chat_widget
         .restore_user_message_to_composer("home draft".into());
@@ -301,10 +283,9 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
         &mut tui,
         &mut backend,
         &mut events,
-        OpenThread {
+        AgentsOverviewThread {
             backend: local_id,
             thread_id: id,
-            from: crate::app::backend_handoff::OpenFrom::Agents,
         },
         local_target,
         None,
@@ -318,24 +299,7 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     let input = app.agents_overview.input_states.get(&id).cloned();
     let local_epoch = app.reconnect.connection_epoch;
     let local_sender = app.app_event_tx.clone();
-    app.retain_parked_event(
-        home_id,
-        Some(AppServerSessionEvent {
-            backend_id: home_id,
-            event: AppServerEvent::ServerNotification(Box::new(
-                ServerNotification::ThreadArchived(ThreadArchivedNotification {
-                    thread_id: id.to_string(),
-                }),
-            )),
-        }),
-    )
-    .await;
-    assert_eq!(app.visit_history.len(), 1);
-    assert_eq!(
-        app.visit_history.thread_at(0).map(|key| key.backend),
-        Some(local_id)
-    );
-    app.retain_parked_event(home_id, None).await;
+    app.backend_handoffs.retain_event(home_id, None).await;
     assert!(!app.is_offline());
     assert_eq!(app.reconnect.connection_epoch, local_epoch);
     assert!(

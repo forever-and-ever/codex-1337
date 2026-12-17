@@ -1015,7 +1015,6 @@ async fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
         openrouter_transport: Default::default(),
         read_only_history: false,
         thread_settings_confirmed: true,
-        is_subagent: false,
         confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,

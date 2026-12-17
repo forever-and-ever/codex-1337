@@ -1508,7 +1508,6 @@ impl App {
                 .unwrap_or_default(),
         );
         session.thread_id = thread_id;
-        session.is_subagent = crate::app_server_session::thread_is_subagent(&notification.thread);
         // The primary session supplies defaults. The new thread supplies its own fork parent.
         session.set_fork_parent(notification.thread.forked_from_id.as_deref());
         session.daybreak_enabled = notification.thread.daybreak_enabled.unwrap_or(false);
@@ -2281,8 +2280,7 @@ impl App {
         {
             self.mark_agent_picker_thread_closed(closed_thread_id);
             if self.side_threads.contains_key(&closed_thread_id) {
-                self.discard_closed_side_thread(app_server.backend_id(), closed_thread_id)
-                    .await;
+                self.discard_closed_side_thread(closed_thread_id).await;
             }
             self.select_agent_thread(tui, app_server, primary_thread_id)
                 .await?;

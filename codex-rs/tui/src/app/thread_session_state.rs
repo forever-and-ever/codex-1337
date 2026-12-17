@@ -78,9 +78,7 @@ impl App {
     ) -> ThreadSessionState {
         let permission_profile = self.current_permission_profile();
         let active_permission_profile = self.current_active_permission_profile();
-        let is_subagent = crate::app_server_session::thread_is_subagent(thread);
         let mut session = if let Some(mut session) = self.primary_session_configured.clone() {
-            session.is_subagent = is_subagent;
             session.read_only_history = true;
             if session.thread_id != thread_id {
                 // `thread/read` does not include all thread settings, so do not carry
@@ -98,7 +96,6 @@ impl App {
                 read_only_history: true,
                 thread_settings_confirmed: false,
                 confirmed_permissions: None,
-                is_subagent,
                 primary_environment_cwd: None,
                 daybreak_enabled: false,
                 windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -204,7 +201,6 @@ mod tests {
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,
-            is_subagent: false,
             primary_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,

@@ -205,7 +205,6 @@ mod agents_overview_view;
 pub(crate) mod agents_task_directory;
 mod code_mode;
 pub(crate) mod thread_browser;
-mod visit_history;
 pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod accounts;
 pub(crate) use accounts::ClaudeLoginStartId;
@@ -276,7 +275,6 @@ mod prompt_order;
 mod provider_models;
 mod transcript_reference;
 mod transcript_splice;
-mod visit_history_bar;
 pub(crate) use provider_models::ProviderModelChoice;
 pub(crate) use provider_models::ProviderModelEvent;
 pub(crate) mod pins;
@@ -698,7 +696,6 @@ pub(crate) struct App {
     pending_thread_name_suggestions: HashMap<(ThreadId, Uuid), CancellationToken>,
     thread_event_listener_tasks: HashMap<ThreadId, JoinHandle<()>>,
     agent_navigation: AgentNavigationState,
-    visit_history: visit_history::VisitHistory,
     ssh_backends: crate::ssh_backends::SshBackends,
     agents_overview: agents_overview::AgentsOverviewState,
     side_threads: HashMap<ThreadId, SideThreadState>,
@@ -932,7 +929,6 @@ impl App {
                 .await?;
             return Ok(AppRunControl::Continue);
         }
-        self.observe_visit_press(&event);
         if self.handle_jira_input(tui, app_server, &event)? {
             return Ok(AppRunControl::Continue);
         }
@@ -1026,12 +1022,6 @@ impl App {
                 return Ok(AppRunControl::Continue);
             }
             self.backtrack.select_exit_key = None;
-        }
-        if self
-            .handle_visit_history_mouse(tui, app_server, &event)
-            .await?
-        {
-            return Ok(AppRunControl::Continue);
         }
         if self.continue_passive_link_drag(tui, app_server, &event)?
             || self.handle_divider_event(tui, &event).await?

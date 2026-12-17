@@ -441,7 +441,6 @@ impl ViewPreparation {
             }
         let mut session = thread_session_state_from_thread_response(
             &thread.id,
-            super::thread_is_subagent(&thread),
             thread.environments.as_deref(),
             thread.forked_from_id.clone(),
             thread.name.clone(),

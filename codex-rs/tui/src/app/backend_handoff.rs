@@ -9,6 +9,7 @@ use super::THREAD_EVENT_CHANNEL_CAPACITY;
 use super::accounts::AccountUi;
 use super::agent_navigation::AgentNavigationState;
 use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
+use super::agents_overview_backends::AgentsOverviewThread;
 use super::app_server_event_targets::ServerNotificationThreadTarget;
 use super::app_server_event_targets::server_notification_thread_target;
 use super::app_server_event_targets::server_request_thread_id;
@@ -22,7 +23,6 @@ use super::thread_delivery::ThreadDelivery;
 use super::thread_events::ThreadEventChannel;
 use super::turn_submissions::SelectionAfter;
 use crate::AppServerTarget;
-use crate::app::visit_history::VisitId;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerBootstrap;
@@ -54,28 +54,6 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio_stream::StreamExt;
 use toml::Value as TomlValue;
-
-#[derive(Clone, Copy)]
-pub(super) struct OpenThread {
-    pub(super) backend: BackendId,
-    pub(super) thread_id: ThreadId,
-    pub(super) from: OpenFrom,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum OpenFrom {
-    Agents,
-    Trail { id: VisitId, generation: u64 },
-}
-
-impl OpenThread {
-    pub(super) fn after(self) -> SelectionAfter {
-        match self.from {
-            OpenFrom::Agents => SelectionAfter::SelectOnly,
-            OpenFrom::Trail { id, .. } => SelectionAfter::Visit(id),
-        }
-    }
-}
 
 pub(super) struct Prepared {
     connection: BackendSession,
@@ -114,7 +92,7 @@ pub(super) fn ssh_action_required(error: &color_eyre::Report) -> bool {
 }
 
 pub(super) async fn prepare(
-    selection: OpenThread,
+    selection: AgentsOverviewThread,
     target: AppServerTarget,
     mut config: Config,
 ) -> Result<Box<Prepared>> {
@@ -142,7 +120,7 @@ pub(super) async fn prepare(
 
 #[derive(Default)]
 pub(super) struct Handoffs {
-    pub(super) requested: Option<OpenThread>,
+    pub(super) requested: Option<AgentsOverviewThread>,
     parked: HashMap<BackendId, ParkedBackend>,
 }
 
@@ -202,15 +180,13 @@ impl Handoffs {
             None => std::future::pending().await,
         }
     }
-}
 
-impl App {
-    pub(super) async fn retain_parked_event(
+    pub(super) async fn retain_event(
         &mut self,
         owner: BackendId,
         event: Option<AppServerSessionEvent>,
     ) {
-        let Some(parked) = self.backend_handoffs.parked.get_mut(&owner) else {
+        let Some(parked) = self.parked.get_mut(&owner) else {
             return;
         };
         let Some(event) = event else {
@@ -251,21 +227,12 @@ impl App {
                 }
                 if let ServerNotificationThreadTarget::Thread(thread_id) =
                     server_notification_thread_target(&notification)
+                    && let Some(channel) = parked.state.threads.get_mut(&thread_id)
                 {
-                    let removed = matches!(
-                        notification.as_ref(),
-                        ServerNotification::ThreadArchived(_)
-                            | ServerNotification::ThreadDeleted(_)
-                    );
-                    if let Some(channel) = parked.state.threads.get_mut(&thread_id) {
-                        if matches!(notification.as_ref(), ServerNotification::ThreadClosed(_)) {
-                            channel.mark_replay_only();
-                        }
-                        channel.store.lock().await.push_notification(*notification);
+                    if matches!(notification.as_ref(), ServerNotification::ThreadClosed(_)) {
+                        channel.mark_replay_only();
                     }
-                    if removed {
-                        self.forget_visits(owner, thread_id);
-                    }
+                    channel.store.lock().await.push_notification(*notification);
                 }
             }
             AppServerEvent::Lagged { .. } => {
@@ -334,15 +301,6 @@ impl App {
     }
 
     pub(super) fn request_backend_thread(&mut self, backend: BackendId, thread_id: ThreadId) {
-        self.request_backend_open(backend, thread_id, None);
-    }
-
-    pub(super) fn request_backend_open(
-        &mut self,
-        backend: BackendId,
-        thread_id: ThreadId,
-        visit: Option<VisitId>,
-    ) {
         if self.pending_startup_thread_start {
             self.add_agents_overview_error(
                 "Wait for the new conversation to finish opening before switching hosts.".into(),
@@ -359,15 +317,7 @@ impl App {
         }
         if self.can_select_thread() {
             self.supersede_pending_navigation();
-            let from = visit.map_or(OpenFrom::Agents, |id| OpenFrom::Trail {
-                id,
-                generation: self.navigation_generation(),
-            });
-            self.backend_handoffs.requested = Some(OpenThread {
-                backend,
-                thread_id,
-                from,
-            });
+            self.backend_handoffs.requested = Some(AgentsOverviewThread { backend, thread_id });
             self.set_agents_overview_opening(Some((backend, thread_id)));
         }
     }
@@ -390,50 +340,6 @@ impl App {
         self.chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
             .is_some()
-    }
-
-    pub(super) fn backend_open_is_current(&mut self, request: OpenThread) -> bool {
-        match request.from {
-            OpenFrom::Agents => self.backend_open_is_visible(),
-            OpenFrom::Trail { generation, .. } => {
-                self.navigation_generation() == generation
-                    && self.overlay.is_none()
-                    && self.chat_widget.no_modal_or_popup_active()
-            }
-        }
-    }
-
-    pub(super) fn prepare_backend_open(
-        &self,
-        selection: OpenThread,
-        target: AppServerTarget,
-    ) -> futures::future::BoxFuture<'static, Result<Option<Box<Prepared>>>> {
-        if self.backend_handoffs.can_reuse(selection.backend)
-            && let Some(parked) = self.backend_handoffs.parked.get(&selection.backend)
-        {
-            let handle = parked.connection.session().request_handle();
-            return Box::pin(async move {
-                if matches!(selection.from, OpenFrom::Trail { .. }) {
-                    // Validate the parked host before taking down the currently visible chat.
-                    crate::app_server_session::session_preparation::read_thread(
-                        crate::app_server_session::session_preparation::RequestPolicy::Interactive,
-                        &handle,
-                        selection.thread_id,
-                    )
-                    .await?;
-                }
-                Ok(None)
-            });
-        }
-        let config = self
-            .backend_handoffs
-            .config_for(selection.backend)
-            .unwrap_or(&self.config)
-            .clone();
-        Box::pin(futures::TryFutureExt::map_ok(
-            prepare(selection, target, config),
-            Some,
-        ))
     }
 
     pub(super) fn offline_agents_overview_key(&self) -> Option<KeyBinding> {
@@ -514,7 +420,7 @@ impl App {
         tui: &mut tui::Tui,
         backend: &mut BackendSession,
         event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
-        selection: OpenThread,
+        selection: AgentsOverviewThread,
         target: AppServerTarget,
         prepared: Option<Box<Prepared>>,
     ) -> Result<()> {
@@ -555,7 +461,7 @@ impl App {
         tui: &mut tui::Tui,
         backend: &mut BackendSession,
         event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
-        selection: OpenThread,
+        selection: AgentsOverviewThread,
         target: AppServerTarget,
         prepared: Option<Prepared>,
     ) -> Result<Vec<BufferedServerRequest>> {
@@ -675,7 +581,11 @@ impl App {
         widget.windows_sandbox_local_server = self.chat_widget.windows_sandbox_local_server;
         self.chat_widget = widget;
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
-        self.enqueue_overview_attachment(backend.session(), selection.thread_id, selection.after());
+        self.enqueue_overview_attachment(
+            backend.session(),
+            selection.thread_id,
+            SelectionAfter::SelectOnly,
+        );
         Ok(pending)
     }
 }
