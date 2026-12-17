@@ -833,6 +833,8 @@ export type { TurnsPage } from "./TurnsPage";
 export type { UserInput } from "./UserInput";
 export type { WarningNotification } from "./WarningNotification";
 export type { WebSearchAction } from "./WebSearchAction";
+export type { WeeklyReserveParams } from "./WeeklyReserveParams";
+export type { WeeklyReserveResponse } from "./WeeklyReserveResponse";
 export type { WeeklyReset } from "./WeeklyReset";
 export type { WeeklyResetState } from "./WeeklyResetState";
 export type { WeeklyResetUpdate } from "./WeeklyResetUpdate";

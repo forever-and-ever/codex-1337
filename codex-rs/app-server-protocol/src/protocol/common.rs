@@ -1635,6 +1635,11 @@ client_request_definitions! {
         response: v2::GetAccountRateLimitsResponse,
     },
 
+    WeeklyReserve => "account/weeklyReserve" {
+        params: v2::WeeklyReserveParams,
+        serialization: global("account-auth"),
+        response: v2::WeeklyReserveResponse,
+    },
     SetWeeklyReset => "account/weeklyReset/set" {
         params: v2::SetWeeklyResetParams,
         serialization: global("account-auth"),

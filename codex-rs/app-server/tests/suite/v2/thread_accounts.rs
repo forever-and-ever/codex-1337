@@ -157,6 +157,12 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
         let read = "account/rateLimits/read";
         let set = "account/weeklyReset/set";
+        let reserve = "account/weeklyReserve";
+        let other_reserve = home.path().join("weekly-reserve.anthropic.json");
+        std::fs::write(&other_reserve, "unrelated")?;
+        let floor = request(&mut client, 21, reserve, json!({"percent":15})).await?;
+        assert_eq!(std::fs::read_to_string(other_reserve)?, "unrelated");
+        assert_eq!(floor["percent"], 15);
         let params = json!({"supportsLunaReserve":true});
         let quota = request(&mut client, 2, read, params.clone()).await?;
         let arm = json!({"action":"arm","confirmation":quota["resetCreditConfirmation"],
@@ -206,6 +212,10 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
         let after = request(&mut client, 2, read, params).await?;
         assert_eq!(after["weeklyReset"]["state"], "unconfirmed");
+        assert_eq!(
+            request(&mut client, 21, reserve, json!({})).await?["percent"],
+            15
+        );
         request_shutdown(&server, &socket).await?;
         wait_success(&mut server).await?;
 
@@ -214,6 +224,10 @@ async fn weekly_reset_survives_restart_but_never_retries_an_uncertain_spend() ->
         let mut client = connect_daemon_client(&socket, InitializeCapabilities::default()).await?;
         let after = request(&mut client, 2, read, json!({"supportsLunaReserve":true})).await?;
         assert_eq!(after["weeklyReset"]["state"], "redeemed");
+        assert_eq!(
+            request(&mut client, 21, reserve, json!({})).await?["percent"],
+            0
+        );
         assert_eq!(after["weeklyReset"]["revision"], 4);
         request_shutdown(&server, &socket).await?;
         wait_success(&mut server).await?;
@@ -314,6 +328,20 @@ default_claude_account = {}
             timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
         threads.push(started.thread.id);
     }
+    let request = app
+        .send_request(
+            "account/weeklyReserve",
+            Some(json!({
+                "threadId": threads[0], "percent": 5,
+            })),
+        )
+        .await?;
+    let error = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await??;
+    assert!(error.error.message.contains("ChatGPT"));
     let request = app
         .send_request("thread/account/list", Some(json!({"threadId": threads[0]})))
         .await?;
@@ -527,6 +555,8 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
                 "account_id": id, "user_id": id, "plan_type": "pro",
                 "rate_limit_reset_credits": {"available_count": 1},
                 "rate_limit": {"allowed": true, "limit_reached": false,
+                    "secondary_window": {"used_percent": 90, "limit_window_seconds": 604_800,
+                        "reset_after_seconds": 3600, "reset_at": 2_000_000_000},
                     "primary_window": {"used_percent": 10, "limit_window_seconds": 18000,
                         "reset_after_seconds": 1800, "reset_at": 2_000_000_000}}
             }))
@@ -977,6 +1007,27 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         ]),
     )
     .await;
+    // At equality no request may reach the transport; one point above it,
+    // the ChatGPT payer receives a wrap-up instruction on the real wire.
+    for percent in [10, 9] {
+        let request = app.send_request("account/weeklyReserve", Some(json!({
+            "threadId": threads[0], "percent": percent,
+        }))).await?;
+        let reply: codex_app_server_protocol::WeeklyReserveResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        assert_eq!(reply.percent, percent);
+        if percent == 10 {
+            let request = app.send_turn_start_request(TurnStartParams {
+                thread_id: threads[0].clone(),
+                input: vec![UserInput::Text { text: "At the reserve".into(), text_elements: Vec::new() }],
+                ..Default::default()
+            }).await?;
+            let _: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+            let stop = timeout(DEFAULT_READ_TIMEOUT, app.read_stream_until_notification_message("turn/completed")).await??;
+            assert!(serde_json::to_string(&stop)?.contains("Weekly ChatGPT reserve reached"), "{stop:?}");
+            assert!(mock.requests().is_empty());
+        }
+    }
     let request = app
         .send_turn_start_request(TurnStartParams {
             thread_id: threads[0].clone(),
@@ -987,12 +1038,28 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
             ..Default::default()
         })
         .await?;
-    let _: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    let started: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
     timeout(
         DEFAULT_READ_TIMEOUT,
         app.read_stream_until_notification_message("turn/completed"),
     )
     .await??;
+    assert!(mock.single_request().body_json().to_string().contains("<weekly_reserve>"));
+    let request = app.send_request("account/weeklyReserve", Some(json!({
+        "threadId": threads[0], "percent": 10, "expectedAccountId": "bob:bob",
+    }))).await?;
+    let _: codex_app_server_protocol::WeeklyReserveResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    let request = app.send_request("thread/sample", Some(json!({
+        "threadId": threads[0], "expectedTurnId": started.turn.id, "prompt": "Read only",
+    }))).await?;
+    let denied = timeout(DEFAULT_READ_TIMEOUT, app.read_stream_until_error_message(RequestId::Integer(request))).await??;
+    assert!(denied.error.message.contains("Weekly ChatGPT reserve reached"), "{denied:?}");
+    let request = app.send_request("account/weeklyReserve", Some(json!({
+        "threadId": threads[0], "percent": 0,
+    }))).await?;
+    let _: codex_app_server_protocol::WeeklyReserveResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
     assert_eq!(
         mock.single_request().header("authorization"),
         Some("Bearer access-bob".into())
@@ -1180,6 +1247,12 @@ async fn conversation_accounts_survive_selection_login_and_fork() -> Result<()> 
         ),
         (Some("alice:alice"), Some("bob:bob"))
     );
+    // A pending handoff must not turn a command for Alice into a write for Bob.
+    let request = app.send_request("account/weeklyReserve", Some(json!({
+        "threadId": threads[0], "percent": 11, "expectedAccountId": "alice:alice",
+    }))).await?;
+    let error = timeout(DEFAULT_READ_TIMEOUT, app.read_stream_until_error_message(RequestId::Integer(request))).await??;
+    assert!(error.error.message.contains("account switch"));
     app.send_response(tool_id, json!({"answers": {}})).await?;
     timeout(
         DEFAULT_READ_TIMEOUT,

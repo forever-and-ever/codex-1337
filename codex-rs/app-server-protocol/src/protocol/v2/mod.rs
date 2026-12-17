@@ -47,6 +47,7 @@ mod rollout;
 mod thought;
 mod thread;
 mod thread_fork_snapshot;
+mod weekly_reserve;
 mod weekly_reset;
 pub use thread_fork_snapshot::ThreadForkSnapshot;
 mod thread_attachment;
@@ -115,6 +116,7 @@ pub use thread_usage::*;
 pub use turn::*;
 pub use turn_metadata::*;
 pub use user_verification::*;
+pub use weekly_reserve::*;
 pub use weekly_reset::*;
 pub use windows_sandbox::*;
 

@@ -68,7 +68,10 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
         .filter(|(_, cmd)| flags.plugins_command_enabled || *cmd != SlashCommand::Plugins)
         .filter(|(_, cmd)| {
             flags.token_activity_command_enabled
-                || !matches!(cmd, SlashCommand::Usage | SlashCommand::AutoReset)
+                || !matches!(
+                    cmd,
+                    SlashCommand::Usage | SlashCommand::AutoReset | SlashCommand::Reserve
+                )
         })
         .filter(|(_, cmd)| flags.goal_command_enabled || *cmd != SlashCommand::Goal)
         .filter(|(_, cmd)| flags.voice_command_enabled || *cmd != SlashCommand::Voice)
@@ -330,6 +333,7 @@ mod tests {
                 SlashCommand::Pwd,
                 SlashCommand::Usage,
                 SlashCommand::AutoReset,
+                SlashCommand::Reserve,
             ]
         );
     }

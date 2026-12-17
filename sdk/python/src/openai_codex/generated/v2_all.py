@@ -8632,6 +8632,31 @@ class WebSearchToolConfig(BaseModel):
     location: WebSearchLocation | None = None
 
 
+class WeeklyReserveParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    expected_account_id: Annotated[
+        str | None,
+        Field(
+            alias="expectedAccountId",
+            description="Refuse a stale account selection instead of changing the new login.",
+        ),
+    ] = None
+    new_thread: Annotated[NewThreadAccountParams | None, Field(alias="newThread")] = None
+    percent: Annotated[
+        int | None, Field(description="Omit to inspect. Zero disables the reserve.", ge=0)
+    ] = None
+    thread_id: Annotated[str | None, Field(alias="threadId")] = None
+
+
+class WeeklyReserveResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    percent: Annotated[int, Field(ge=0)]
+
+
 class WeeklyResetStateValue(Enum):
     off = "off"
     armed = "armed"
@@ -10035,6 +10060,17 @@ class AccountSecuritySetupReadRequest(BaseModel):
         Field(title="Account/securitySetup/readRequestMethod"),
     ]
     params: Annotated[None, Field(None)] = None
+
+
+class AccountWeeklyReserveRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/weeklyReserve"], Field(title="Account/weeklyReserveRequestMethod")
+    ]
+    params: WeeklyReserveParams
 
 
 class AccountUsageReadRequest(BaseModel):
@@ -17017,6 +17053,7 @@ class ClientRequest(
         | AccountQuotaReadRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest
+        | AccountWeeklyReserveRequest
         | AccountWeeklyResetSetRequest
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
@@ -17158,6 +17195,7 @@ class ClientRequest(
         | AccountQuotaReadRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest
+        | AccountWeeklyReserveRequest
         | AccountWeeklyResetSetRequest
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest

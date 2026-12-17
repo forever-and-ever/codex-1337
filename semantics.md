@@ -88,6 +88,23 @@ requires the active recipient capability.
   otherwise the attempt is unconfirmed. No per-credit receipt without
   both ID and expiry.
 
+## Weekly ChatGPT reserve
+
+A saved personal login can reserve an integer percentage of the main
+seven-day Codex window. Zero disables the reserve. An account change
+selects another policy; a quota reset supplies another balance, not
+another policy. Setting a reserve never redeems a reset credit.
+
+For a positive floor, admit new model requests only with a recent, unexpired
+balance above that floor. Use the payer of the request, not the selected
+login in another chat. A request already admitted may finish. The floor
+therefore constrains dispatch against observed usage, not final billing.
+
+Within one percentage point above the floor, tell each affected agent
+to finish its turn. Tell a root on another provider to wind down affected
+descendants at any depth, not to stop its own work. Report each warning
+once per turn while it applies. A warning cannot authorize a request.
+
 ## Order, continuity and visibility
 
 - In registration order, a fence depends on the preceding fence and all

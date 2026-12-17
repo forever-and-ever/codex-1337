@@ -42,6 +42,7 @@ pub(crate) struct QuotaReader {
     auth_manager: Arc<AuthManager>,
     chatgpt_base_url: String,
     quota_cache: Arc<QuotaCache>,
+    weekly_reserve: Arc<super::weekly_reserve::OpenAiStore>,
     runtime_auth: Result<
         Option<(
             Arc<codex_runtime_agent_instance::RuntimeAuthManager>,
@@ -64,6 +65,7 @@ impl AccountRequestProcessor {
             auth_manager: Arc::clone(&self.auth_manager),
             chatgpt_base_url: config.chatgpt_base_url.clone(),
             quota_cache: Arc::clone(&self.quota_cache),
+            weekly_reserve: Arc::clone(&self.weekly_reserve),
             runtime_auth: self
                 .thread_manager
                 .runtime_auth_for_config(config)
@@ -199,6 +201,7 @@ impl QuotaReader {
         let base_url = self.chatgpt_base_url.clone();
         let manager = self.auth_manager.clone();
         let runtime = self.runtime_auth.clone().map_err(std::io::Error::other)?;
+        let weekly = Arc::clone(&self.weekly_reserve);
         let reserve = matches!(capability, QuotaCapability::LunaReserve);
         self.quota_cache
             .read(
@@ -211,6 +214,7 @@ impl QuotaReader {
                 move || async move {
                     // Resolving auth can rotate an OAuth grant. Its persistence must finish
                     // even if the quota deadline expires; only the usage GET is disposable.
+                    let payer = id.clone();
                     let (scoped, auth, factory) = tokio::spawn(async move {
                         let scoped = manager.for_account(&id).await.map_err(|_| QuotaFailure {
                             message: "OpenAI account unavailable".into(),
@@ -251,6 +255,7 @@ impl QuotaReader {
                         message: "OpenAI quota authentication failed".into(),
                         retry_after: None,
                     })?;
+                    let started = tokio::time::Instant::now();
                     let usage = if reserve
                         && auth.auth_mode() == codex_protocol::auth::AuthMode::Chatgpt
                         && !auth.is_fedramp_account()
@@ -291,6 +296,19 @@ impl QuotaReader {
                             message: "Invalid OpenAI quota response".into(),
                             retry_after: None,
                         });
+                    }
+                    if usage
+                        .account_id
+                        .as_ref()
+                        .is_none_or(|id| Some(id) == auth.get_account_id().as_ref())
+                        && usage
+                            .user_id
+                            .as_ref()
+                            .is_none_or(|id| Some(id) == auth.get_chatgpt_user_id().as_ref())
+                    {
+                        for snapshot in &usage.rate_limits {
+                            weekly.observe(&payer, snapshot, Some(started));
+                        }
                     }
                     Ok(QuotaUsage::Openai(usage))
                 },

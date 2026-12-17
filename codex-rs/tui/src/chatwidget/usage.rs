@@ -18,6 +18,30 @@ const RATE_LIMIT_RESET_VIEW_ID: &str = "rate-limit-reset";
 const RATE_LIMIT_RESET_CONFIRMATION_VIEW_ID: &str = "rate-limit-reset-confirmation";
 
 impl ChatWidget {
+    pub(super) fn request_weekly_reserve(&mut self, arg: &str) {
+        if !self.config.model_provider.requires_openai_auth {
+            self.add_error_message("/reserve is available only for saved ChatGPT logins.".into());
+            return;
+        }
+        let percent = match arg {
+            "" => None,
+            "off" => Some(0),
+            _ => {
+                let digits = arg.strip_suffix('%').unwrap_or(arg);
+                let Some(n) = digits
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| *n <= 100 && !digits.starts_with('+'))
+                else {
+                    self.add_error_message("Usage: /reserve [0–100%|off]".to_owned());
+                    return;
+                };
+                Some(n)
+            }
+        };
+        self.app_event_tx.send(AppEvent::WeeklyReserve { percent });
+    }
+
     pub(super) fn open_usage_menu(&mut self) {
         if self.refuse_pending_account_operation() {
             return;

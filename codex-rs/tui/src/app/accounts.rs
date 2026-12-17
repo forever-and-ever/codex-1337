@@ -39,6 +39,12 @@ pub(super) struct AccountUi {
     )>,
 }
 
+impl AccountUi {
+    pub(super) fn changing_login(&self, thread: Option<ThreadId>) -> bool {
+        self.selection_request.is_some() || thread.is_some_and(|id| self.pending.contains_key(&id))
+    }
+}
+
 impl App {
     pub(super) fn request_logout(&mut self, server: &AppServerSession) {
         use super::turn_submissions::ui_requests::UiRequestKind;

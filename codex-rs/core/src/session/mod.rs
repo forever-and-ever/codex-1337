@@ -259,6 +259,7 @@ pub(crate) mod async_compaction;
 mod audio_transcript_capture;
 mod code_mode_notifications;
 pub(crate) mod file_audio;
+mod weekly_reserve;
 pub(crate) use file_audio::FileAudioDurations;
 
 mod approved_plan;
@@ -6338,6 +6339,9 @@ impl Session {
     }
 
     pub(crate) async fn record_rate_limits_info(&self, new_rate_limits: RateLimitSnapshot) {
+        self.services
+            .model_client
+            .observe_weekly_usage(&new_rate_limits);
         {
             let mut state = self.state.lock().await;
             state.set_rate_limits(new_rate_limits);

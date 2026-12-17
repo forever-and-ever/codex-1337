@@ -672,6 +672,7 @@ impl AuthManager {
         );
         manager.credential_origin = std::sync::RwLock::new(self.credential_origin());
         manager.auth_change_state_tx.send_replace(revision);
+        manager.account_routes.reserve = Arc::clone(&self.account_routes.reserve);
         manager.auth_publication = AuthPublication::Captured {
             policy: self.http_client_factory().network_policy().clone(),
             requirement: if matches!(source.as_ref(), Source::Static(None)) {

@@ -2280,6 +2280,9 @@ impl MessageProcessor {
                     .get_account_rate_limits(params)
                     .await
             }
+            ClientRequest::WeeklyReserve { params, .. } => {
+                self.account_processor.weekly_reserve(params).await
+            }
             ClientRequest::SetWeeklyReset { params, .. } => {
                 self.account_processor.set_weekly_reset(params).await
             }

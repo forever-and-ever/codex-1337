@@ -104,6 +104,7 @@ pub use workspace_routing::WorkspaceRoutingResolver;
 pub use workspace_routing::WorkspaceRoutingSession;
 
 mod account_scope;
+pub mod weekly_reserve;
 pub use account_scope::CapturedAuthSource;
 pub use account_scope::PreparedAccount;
 
