@@ -50,6 +50,8 @@ pub const DEFAULT_AGENTS_MD_FILENAME: &str = "AGENTS.md";
 /// Preferred local override for AGENTS.md instructions.
 pub const LOCAL_AGENTS_MD_FILENAME: &str = "AGENTS.override.md";
 
+mod clone_instructions;
+
 /// When both user and project AGENTS.md docs are present, they will be
 /// concatenated with the following separator.
 const AGENTS_MD_SEPARATOR: &str = "\n\n--- project-doc ---\n\n";
@@ -160,11 +162,14 @@ async fn read_agents_md(
 ) -> io::Result<LoadedAgentsMd> {
     let environment_id = &selection.environment_id;
     let cwd = &selection.cwd;
-    let paths = agents_md_paths(config, cwd, fs, sandbox).await?;
+    let paths = discover(config, cwd, fs, sandbox)
+        .await?
+        .sources(config, selection, fs, sandbox)
+        .await;
     let mut remaining = max_total;
     let mut loaded = LoadedAgentsMd::default();
 
-    for p in paths {
+    for (p, options) in paths {
         if remaining == 0 {
             warnings.push(format!(
                 "Skipped project instructions in environment `{environment_id}` starting at `{}` because the {}-byte budget was exhausted. {PROJECT_DOC_BUDGET_GUIDANCE}",
@@ -175,7 +180,7 @@ async fn read_agents_md(
         }
 
         *current_file = Some(p.clone());
-        let mut data = match fs.read_file(&p, ReadFileOptions::default(), sandbox).await {
+        let mut data = match fs.read_file(&p, options, sandbox).await {
             Ok(data) => data,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err),
@@ -212,15 +217,25 @@ async fn read_agents_md(
     Ok(loaded)
 }
 
-/// Discovers AGENTS.md files from the project root to the current working
-/// directory, inclusive. Symlinks are allowed.
-#[tracing::instrument(name = "agents_md.discover", skip_all)]
+#[cfg(test)]
 async fn agents_md_paths(
     config: &Config,
     cwd: &PathUri,
     fs: &dyn ExecutorFileSystem,
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> io::Result<Vec<PathUri>> {
+    Ok(discover(config, cwd, fs, sandbox).await?.paths)
+}
+
+/// Discovers AGENTS.md files from the project root to the current working
+/// directory, inclusive. Symlinks are allowed.
+#[tracing::instrument(name = "agents_md.discover", skip_all)]
+async fn discover(
+    config: &Config,
+    cwd: &PathUri,
+    fs: &dyn ExecutorFileSystem,
+    sandbox: Option<&FileSystemSandboxContext>,
+) -> io::Result<clone_instructions::Discovered> {
     let dir = cwd.clone();
 
     let mut merged = TomlValue::Table(toml::map::Map::new());
@@ -248,11 +263,14 @@ async fn agents_md_paths(
     let project_root = find_nearest_ancestor_with_markers(
         fs,
         &dir,
-        project_root_markers,
+        project_root_markers.clone(),
         FindUpErrorPolicy::Ignore,
         sandbox,
     )
     .await?;
+    let checkout = project_root
+        .clone()
+        .filter(|_| project_root_markers.iter().any(|m| m == ".git"));
     let search_dirs = if let Some(root) = project_root {
         let mut dirs = Vec::new();
         let mut cursor = dir.clone();
@@ -295,7 +313,10 @@ async fn agents_md_paths(
             found.push(candidate);
         }
     }
-    Ok(found)
+    Ok(clone_instructions::Discovered {
+        root: checkout,
+        paths: found,
+    })
 }
 
 /// Start with the working directory, which is always in scope. The first batch
@@ -307,10 +328,11 @@ async fn batched_instruction_paths(
     markers: &[String],
     names: &[&str],
     sandbox: Option<&FileSystemSandboxContext>,
-) -> io::Result<Vec<PathUri>> {
+) -> io::Result<clone_instructions::Discovered> {
     let search_directory = |dir| (dir, names.iter(), None);
     let mut directories = vec![search_directory(cwd.clone())];
     let mut check_markers = !markers.is_empty();
+    let mut checkout = None;
 
     loop {
         let mut paths = Vec::new();
@@ -366,14 +388,21 @@ async fn batched_instruction_paths(
 
         if let Some(index) = nearest_marker {
             let depth = index / markers.len();
+            if markers.iter().any(|m| m == ".git") {
+                checkout = cwd.ancestors().nth(depth);
+            }
             directories.extend(cwd.ancestors().skip(1).take(depth).map(search_directory));
         }
     }
-    directories
+    let paths = directories
         .into_iter()
         .rev()
         .filter_map(|(_, _, found)| found)
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok(clone_instructions::Discovered {
+        root: checkout,
+        paths,
+    })
 }
 
 fn select_instruction(

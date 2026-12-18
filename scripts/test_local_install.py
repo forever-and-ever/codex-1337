@@ -223,7 +223,10 @@ class LocalInstallTest(unittest.TestCase):
                 systemctl.assert_not_called()
                 keeper_unit = (units / "codex-clipboard-keeper.service").read_text()
                 self.assertIn("Restart=no", keeper_unit)
-                self.assertIn("x11-apps.target", keeper_unit)
+                self.assertIn("WantedBy=graphical-session.target", keeper_unit)
+                self.assertIn("RuntimeDirectory=codex-clipboard-keeper", keeper_unit)
+                self.assertIn("TMPDIR=%t/codex-clipboard-keeper", keeper_unit)
+                self.assertIn("--types tmpfs", keeper_unit)
                 self.assertIn(
                     str(prefix / "libexec/codex-clipboard-keeper"), keeper_unit
                 )
@@ -280,7 +283,7 @@ class LocalInstallTest(unittest.TestCase):
             # Never send a private prompt or a model override to ordinary Codex.
             for args in (["--enclave", "prompt"], ["--model", "model", "--enclave"]):
                 rejected = subprocess.run(
-                    [launcher, *args], capture_output=True, text=True
+                    [launcher, *args], check=False, capture_output=True, text=True
                 )
                 self.assertEqual(rejected.returncode, 64)
                 self.assertEqual(rejected.stdout, "")

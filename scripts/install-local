@@ -10,17 +10,19 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 [ "$(uname -s)" = Linux ] || die 'this distribution is Linux-only'
 # Staging installs a trial build beside production: its own daemon and
 # `codex-staging` launcher, sharing configuration, credentials and sessions.
+check=no
 case "$#:${1:-}" in
     0:) channel=production ;;
     1:--staging) channel=staging ;;
-    *) die 'expected no arguments or --staging' ;;
+    1:--check) channel=production; check=yes ;;
+    *) die 'expected no arguments, --check or --staging' ;;
 esac
-[ -z "$(git -C "$root" status --porcelain)" ] || die 'source checkout is dirty'
+[ "$check" = yes ] || [ -z "$(git -C "$root" status --porcelain)" ] || die 'source checkout is dirty'
 
 # rustup selects the workspace toolchain by cwd, not Cargo's --manifest-path.
 cd "$root/codex-rs"
 
-for command in bash bwrap cargo cat clang cut flock git install ln mktemp mold mv python3 readlink rg rm rustc sccache sed sha256sum uname zsh; do
+for command in bash bwrap cargo cat clang cut flock git install ln mktemp mold mv python3 readlink rg rm rustc sed sha256sum uname zsh; do
     command -v "$command" >/dev/null 2>&1 || die "required command is absent: $command"
 done
 
@@ -30,26 +32,42 @@ case "$target" in
     *) die "unsupported host: $target" ;;
 esac
 
-install_root=${CODEX_INSTALL_ROOT:-$HOME/.local}
-data_home=${XDG_DATA_HOME:-$HOME/.local/share}
-state_home=${XDG_STATE_HOME:-$HOME/.local/state}
-case "$install_root:$data_home:$state_home" in
-    /*:/*:/*) ;;
-    *) die 'installation and XDG data roots must be absolute' ;;
-esac
-
 codex_version=$(sed -n \
     '/^\[workspace\.package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p' \
     "$root/codex-rs/Cargo.toml")
 [ -n "$codex_version" ] || die 'Codex workspace version is absent'
 
-if [ -z "${CARGO_TARGET_DIR:-}" ]; then
-    CARGO_TARGET_DIR=$(cargo metadata --format-version 1 --no-deps \
-        --manifest-path "$root/codex-rs/Cargo.toml" \
-        | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-    [ -n "$CARGO_TARGET_DIR" ] || die 'Cargo target directory is absent'
-    export CARGO_TARGET_DIR
+CARGO_TARGET_DIR=$("$root/.cargo/launch" cargo metadata --format-version 1 --no-deps \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+[ -n "$CARGO_TARGET_DIR" ] || die 'Cargo target directory is absent'
+export CARGO_TARGET_DIR
+
+stage=
+scratch=
+cleanup() {
+    [ -z "$stage" ] || rm -rf -- "$stage"
+    [ -z "$scratch" ] || rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if [ "$check" = yes ]; then
+    mkdir -p "$CARGO_TARGET_DIR"
+    scratch=$(mktemp -d "$CARGO_TARGET_DIR/.check.XXXXXX")
+    export CODEX_HOME="$scratch/home"
+    mkdir -p "$CODEX_HOME"
+    install_root="$scratch/prefix"
+    data_home="$scratch/data"
+    state_home="$scratch/state"
+else
+    install_root=${CODEX_INSTALL_ROOT:-$HOME/.local}
+    data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+    state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 fi
+case "$install_root:$data_home:$state_home" in
+    /*:/*:/*) ;;
+    *) die 'installation and XDG data roots must be absolute' ;;
+esac
 
 revision=$(git -C "$root" rev-parse HEAD)
 short_revision=$(printf '%s' "$revision" | cut -c1-12)
@@ -60,12 +78,6 @@ distribution_root="$data_home/codex-1337/distributions"
 [ "$channel" = production ] \
     || distribution_root="$data_home/codex-1337/$channel/distributions"
 payload="$distribution_root/$identity"
-stage=
-
-cleanup() {
-    [ -z "$stage" ] || rm -rf -- "$stage"
-}
-trap cleanup EXIT HUP INT TERM
 
 install -d -m755 "$distribution_root" "$install_root/bin" \
     "$install_root/share/zsh/site-functions"
@@ -75,23 +87,12 @@ if [ ! -d "$payload" ]; then
     package="$stage/package"
     install -d -m755 "$package/bin" "$package/licenses"
 
-    STABLE_GIT_COMMIT="$revision" CODEX_REPO_ROOT="$root" PYTHONPATH="$root/scripts" \
-    python3 - "$target" cargo build --locked --profile local \
-        --manifest-path "$root/codex-rs/Cargo.toml" \
-        --bin codex \
-        --bin codex-code-mode-host \
-        --bin codex-wrangler-bridge <<'PY'
-import os
-import sys
-
-from codex_package.targets import TARGET_SPECS
-from codex_package.v8 import resolve_codex_v8_cargo_env
-
-environment = os.environ | resolve_codex_v8_cargo_env(
-    TARGET_SPECS[sys.argv[1]]
-)
-os.execvpe(sys.argv[2], sys.argv[2:], environment)
-PY
+    # Published bundles always use the pinned, checked pair.
+    unset RUSTY_V8_ARCHIVE RUSTY_V8_SRC_BINDING_PATH V8_FROM_SOURCE
+    # Cargo trims Rust paths, not __FILE__ in bundled C sources.
+    export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local \
+        --bin codex --bin codex-code-mode-host --bin codex-wrangler-bridge
 
     "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local"
     for executable in codex codex-code-mode-host codex-wrangler-bridge; do
@@ -126,6 +127,17 @@ for executable in codex codex-code-mode-host codex-wrangler-bridge; do
     [ -x "$payload/bin/$executable" ] || die "payload lacks $executable"
 done
 [ -f "$payload/distribution" ] || die 'payload provenance is absent'
+
+if [ "$check" = yes ]; then
+    (cd "$payload"; sha256sum --quiet -c SHA256SUMS)
+    version=$("$payload/bin/codex" --version)
+    [ "$version" = "codex-cli $codex_version-1337" ] || die 'unexpected CLI version'
+    for executable in codex codex-code-mode-host codex-wrangler-bridge; do
+        "$payload/bin/$executable" --help >/dev/null
+    done
+    printf 'verified %s\n' "$version"
+    exit 0
+fi
 
 if [ "$channel" = production ]; then
     python3 "$root/scripts/local_integration.py" check-launcher-ownership \

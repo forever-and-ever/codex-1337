@@ -1,5 +1,10 @@
 # Workflow Strategy
 
+**codex-1337:** [Linux portability](linux-portability.yml) is the fork’s
+read-only build gate. Leave the inherited workflows below disabled.
+
+## Upstream strategy
+
 The workflows in this directory are split so that pull requests get fast, review-friendly signal while `main` still gets the full cross-platform verification pass.
 
 ## Pull Requests

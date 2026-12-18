@@ -256,7 +256,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Owners: `codex-rs/codex-api/src/anthropic/mod.rs` (`AnthropicRequest::from_body`), `codex-rs/codex-api/src/anthropic/history.rs`, `codex-rs/codex-api/src/anthropic/salvage.rs`, `codex-rs/core/src/compact_native.rs` (`Rung`), `codex-rs/core/src/compact_native_request.rs`.
 - Tripwire: `content_recorded_during_a_tool_call_follows_its_batch` and `salvage_respects_the_encoded_message_budget` (`codex-rs/codex-api/src/anthropic/history_tests.rs`), `unusable_completions_record_usage_and_name_their_rung_escalation` (`codex-rs/core/src/compact_native_request_tests.rs`).
 - Pressure: 0.162 #51156 moves base instructions into input messages; #51117 installs full context in compaction replacement history (`compact.rs`, `compact_remote_v2.rs`); #51188 records base instructions in incremental tool history.
-- Evidence: 65b19edd6c, d68f5c1e02; 6c09b92a17; LIBGRID_MASCOT wedged on 27 tool-result images (33.2 MB encoded) at 45% of its context window, 2026-10-30.
+- Evidence: 65b19edd6c, d68f5c1e02; 6c09b92a17. A turn stalled on 27 tool-result images (33.2 MB encoded) at 45% of its context window.
 
 ### subscription-boundary
 
@@ -274,7 +274,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Owners: `codex-rs/codex-api/src/anthropic/decoder.rs` (`AnthropicStopReason`), `codex-rs/codex-api/src/api_bridge.rs` (`AnthropicStream`), `codex-rs/protocol/src/models.rs` (`ToolCallRejection`), `codex-rs/core/src/stream_events_utils.rs`, `codex-rs/codex-api/src/anthropic/limits.rs` (`parse_usage_limit`), `codex-rs/core/src/session/turn.rs`, `codex-rs/core/src/compact_native_request.rs`.
 - Tripwire: `undeclared_tool_preserves_stream_and_replays_as_a_paired_rejection`, `malformed_declared_tool_preserves_later_blocks_and_usage` and `interleaved_tools_signed_blocks_and_cumulative_usage` (`codex-rs/codex-api/src/anthropic/decoder_tests.rs`), `rejected_native_call_is_not_dispatched_and_keeps_its_result_on_resume` (`codex-rs/core/src/stream_events_utils_tests.rs`), `map_api_error_distinguishes_anthropic_subscription_exhaustion` (`codex-rs/codex-api/src/api_bridge_tests.rs`), `fragmented_utf8_crlf_sse_and_uncommitted_failures_replay` and `stream_failures_stay_typed_for_retry` (`codex-rs/codex-api/src/anthropic/stream_tests.rs`), the `Committed` profile of `native_request_pins_recovery_then_switches_with_exact_custom_tool_replay_and_cache_warm` (`codex-rs/core/src/client_anthropic_tests.rs`). Usage before rejection in the sampling path: none.
 - Pressure: 0.162 #51241 and #51249 add a partial-answer message phase in `protocol/src/models.rs` and `stream_events_utils.rs`; `session/turn.rs` takes 16 upstream commits.
-- Evidence: df7be75a07, f21241bd52, 6fa07b94ea, e12016f164, d54b293a72, 148c4ae73a; 2a3c2137eb; LIBGRID_MASCOT (2026-10-30) and thread 01a18836 (2026-10-29) ended on SSE failures after a completed thinking block or call; owner kept refusals terminal rather than opt into Anthropic's server-side fallback, 2026-10-30.
+- Evidence: df7be75a07, f21241bd52, 6fa07b94ea, e12016f164, d54b293a72, 148c4ae73a; 2a3c2137eb. Two streams failed after a completed thinking block or call. Refusals remain terminal instead of opting into server-side fallback.
 
 ### adapter-not-transport
 
@@ -467,7 +467,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Owners: `codex-rs/core/src/unified_exec/terminal_watch.rs` (`TerminalWatches::armed`, `TerminalWatch::arm`), `codex-rs/core/src/unified_exec/process_manager.rs` (filter seam in `prune_processes_if_needed`, prune log in `store_process`).
 - Tripwire: `armed_terminal_watch_exempts_its_session_from_pruning` (`codex-rs/core/src/unified_exec/process_manager_tests.rs`).
 - Pressure: upstream's LRU pruning (`prune_processes_if_needed`, `process_id_to_prune_from_meta`) ranks candidates by `last_used`; a silent waiter is never touched, so restoring upstream's candidate list makes it the first live process terminated, as `alarm.set` recommends exactly that pattern for long waits.
-- Evidence: d160c7469e; libgrid sessions 25101 and 27493 terminated with exit 143, 2026-10-29.
+- Evidence: d160c7469e. Pruning terminated two watched processes with exit 143.
 
 ## Accounts
 
@@ -785,7 +785,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### minimal-upstream-delta
 
 - Telos: each upstream merge conflicts only where the fork has a reason to differ.
-- Holds: an upstream file differs from upstream only where the fork has an active requirement. Keep Rust CI and release workflows upstream except for the jobs, dependencies and artifacts of deliberately retired products: merging release chores must not restore the voice build or retired SDK packaging. Fork instructions live in fork-owned `AGENTS.md`; a stub keeps upstream call sites unchanged.
+- Holds: an upstream file differs from upstream only where the fork has an active requirement. Keep upstream CI and release workflows inert in this fork. Preserve our verified V8 inputs and omit stock installers and deliberately retired products: merging release chores must not restore the voice build or retired SDK packaging. Fork instructions live in fork-owned `AGENTS.md`; a stub keeps upstream call sites unchanged.
 - Owners: `AGENTS.md`.
 - Tripwire: review the tag-to-candidate diff of `.github/workflows/rust-ci-full-nextest-platform.yml` and `.github/workflows/rust-release.yml` against the retained release products. Byte equality was the original check, before products were retired.
 - Pressure: every upstream merge.

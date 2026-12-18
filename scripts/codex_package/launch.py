@@ -12,7 +12,7 @@ from .v8 import needs_codex_v8_artifacts, resolve_codex_v8_cargo_env
 
 def main() -> None:
     cargo, *args = sys.argv[1:]
-    if not needs_codex_v8_artifacts(os.environ):
+    if args[:1] == ["metadata"] or not needs_codex_v8_artifacts(os.environ):
         os.execvpe(cargo, [cargo, *args], os.environ)
     toolchain = args[:1] if args and args[0].startswith("+") else []
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)

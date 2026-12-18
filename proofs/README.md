@@ -45,7 +45,7 @@ These are deductive proofs over arbitrary inputs satisfying the contracts, not e
 
 ## Running locally
 
-Use upstream Verus `c2ee7483`, unmodified vstd, Rust 1.100.1 and Z3 4.16.0. Put the clean release launcher `verus` on PATH. The [companion](https://github.com/forever-and-ever/verus-1337/tree/e2c800057a8b9d15d32ee56e861b378819096f0c) supplies the build recipe and the untrusted string-key lemmas. Clone it to `~/programming/projects/verus-1337` or set `VERUS_COMPANION_ROOT` to a clone containing that commit. The [runner](../scripts/verify.py) reads its pinned Git blob offline and checks the verifier release and Rust version.
+Use [Verus 0.2026.12.13.c2ee748](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.13.c2ee748) with stock vstd, Rust 1.100.1 and Z3 4.16.0. Put `verus` on PATH. The [runner](../scripts/verify.py) checks the verifier release, Rust version and digest of [key_view.rs](key_view.rs), the untrusted string-key lemmas vendored from [verus-1337](https://github.com/forever-and-ever/verus-1337/blob/e2c800057a8b9d15d32ee56e861b378819096f0c/support/key_view.rs) under the [MIT license](key_view.LICENSE).
 
 Run `just verify` for the full gate or `scripts/verify.py --only kernels` for one complete driver. Each root prohibits trusted descendants. With `--no-cheating`, a successful run must include a labelled proof obligation on every required entry point. A label marks a clause for review; it cannot tell whether someone weakened the formula while keeping the label.
 

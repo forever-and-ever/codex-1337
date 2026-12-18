@@ -75,6 +75,9 @@ class TestScratchLifecycle(unittest.TestCase):
             environment = os.environ | {
                 "PATH": f"{root}:{os.environ['PATH']}",
                 "CODEX_TEST_TMP_ROOT": str(root),
+                # This fixture consumes no real build inputs.
+                "RUSTY_V8_ARCHIVE": str(root / "archive.a"),
+                "RUSTY_V8_SRC_BINDING_PATH": str(root / "binding.rs"),
                 "TMPDIR": "/tmp",  # Ambient tmpfs must not win over run ownership.
             }
             command = [sys.executable, str(LAUNCHER), "-E", "test(a b)"]

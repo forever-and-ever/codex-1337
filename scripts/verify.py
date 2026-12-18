@@ -6,7 +6,9 @@
 """Prove the production kernels. Require an actual labelled obligation on each target."""
 
 import argparse
+import hashlib
 import json
+import mmap
 import os
 import re
 import shlex
@@ -18,7 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "c2ee7483d80a0141c54b29955b53c1b4f8774bf6"
-COMPANION = "e2c800057a8b9d15d32ee56e861b378819096f0c"
+KEY_VIEW = ROOT / "proofs/key_view.rs"
+KEY_VIEW_SHA256 = "0b9c8c9132d13331d68e911e6ab19922fb53eec7fff6f823e4e7fa3dfa9f9fa2"
 REQUIRED = {
     "arithmetic": {
         "allocation::append_group",
@@ -164,30 +167,6 @@ def check_sources(sources: set[Path]) -> None:
             )
 
 
-def stage_kernels(work: Path) -> Path:
-    """Read the immutable proof module, never the companion's working files."""
-    repo = os.getenv(
-        "VERUS_COMPANION_ROOT", Path.home() / "programming/projects/verus-1337"
-    )
-    keys = work / "key_view.rs"
-    keys.write_bytes(
-        subprocess.check_output(
-            [
-                "git",
-                "--no-replace-objects",
-                "-C",
-                repo,
-                "cat-file",
-                "blob",
-                f"{COMPANION}:support/key_view.rs",
-            ]
-        )
-    )
-    (work / "kernels.rs").symlink_to(ROOT / "proofs/kernels.rs")
-    (work.parent / "codex-rs").symlink_to(ROOT / "codex-rs", target_is_directory=True)
-    return keys
-
-
 def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
     if not (ROOT / "semantics.md").read_text(encoding="utf-8").strip():
         sys.exit("Expected a nonempty semantics.md at the project root")
@@ -196,16 +175,17 @@ def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
     if binary_deps and only:
         sys.exit("A release requires every proof driver.")
     with tempfile.TemporaryDirectory() as work:
-        proofs = Path(work) / "proofs"
-        proofs.mkdir()
         modules: set[Path] = set()
         for driver in [only] if only else REQUIRED:
             depfile = Path(work) / f"{driver}.d"
             source = ROOT / f"proofs/{driver}.rs"
             inputs = {source}
             if driver == "kernels":
-                inputs.add(stage_kernels(proofs))
-                source = proofs / source.name
+                if hashlib.sha256(KEY_VIEW.read_bytes()).hexdigest() != KEY_VIEW_SHA256:
+                    sys.exit(
+                        "Proof companion differs from the pinned source. See proofs/README.md."
+                    )
+                inputs.add(KEY_VIEW)
             prove(source, depfile)
             sources = dependencies(depfile)
             if not inputs <= sources:
@@ -217,6 +197,21 @@ def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
             modules.update(sources)
         if binary_deps:
             check_build(modules, binary_deps)
+
+
+def check_paths(executable: Path, directory: Path) -> None:
+    roots = {"home": Path.home(), "checkout": ROOT, "target": directory.parent}
+    for key in ("CARGO_HOME", "RUSTUP_HOME", "CARGO_BUILD_BUILD_DIR"):
+        if os.environ.get(key):
+            roots[key] = Path(os.environ[key])
+    with (
+        executable.open("rb") as handle,
+        mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
+        for label, path in roots.items():
+            for root in {path.absolute(), path.resolve()}:
+                if root != root.parent and data.find(os.fsencode(root) + b"/") >= 0:
+                    sys.exit(f"{executable.name} embeds the build {label} path.")
 
 
 def check_build(modules: set[Path], directory: Path) -> None:
@@ -238,6 +233,7 @@ def check_build(modules: set[Path], directory: Path) -> None:
         ("codex-wrangler-bridge", bridge),
         ("codex-code-mode-host", host),
     ):
+        check_paths(directory / binary, directory)
         actual = dependencies(directory / f"{binary}.d") & modules
         if actual != required:
             sys.exit(f"{binary}: proof input mismatch: {sorted(actual ^ required)}")

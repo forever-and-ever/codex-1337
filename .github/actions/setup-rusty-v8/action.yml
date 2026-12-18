@@ -8,7 +8,24 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Resolve the fork’s Linux archive and binding
+      if: endsWith(inputs.target, '-unknown-linux-gnu')
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        cd "$GITHUB_WORKSPACE/scripts"
+        CODEX_REPO_ROOT="$GITHUB_WORKSPACE" python3 - <<'PY' >> "$GITHUB_ENV"
+        import os
+        from codex_package.targets import TARGET_SPECS
+        from codex_package.v8 import resolve_codex_v8_cargo_env
+
+        target = TARGET_SPECS[os.environ["TARGET"]]
+        for name, path in resolve_codex_v8_cargo_env(target, environ={}).items():
+            print(f"{name}={path}")
+        PY
     - name: Configure rusty_v8 artifact overrides and verify checksums
+      if: "!endsWith(inputs.target, '-unknown-linux-gnu')"
       shell: bash
       env:
         TARGET: ${{ inputs.target }}

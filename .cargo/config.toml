@@ -4,16 +4,18 @@
 # An explicit MALLOC_CONF (even empty) keeps precedence.
 MALLOC_CONF = { value = "thp:always", force = false }
 
-[build]
-rustc-wrapper = "sccache"
-
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))']
 linker = "clang"
 # A string overrides rather than concatenates when linked worktrees inherit
 # this same config through their parent directory. Never alternate linkers.
 rustflags = "-C linker-features=-lld -C link-arg=-fuse-ld=mold"
 
+[profile.local]
+# Panics and file!() survive symbol stripping.
+trim-paths = "all"
+
 [unstable]
+trim-paths = true
 feature-unification = true
 build-analysis = true
 
@@ -24,6 +26,6 @@ build-analysis = true
 enabled = true
 
 [resolver]
-# The maintained PATH cargo wrapper enables this on our pinned stable Cargo.
+# The project launcher enables this on our pinned stable Cargo.
 # Scoped checks should select work, not invent another dependency feature graph.
 feature-unification = "workspace"

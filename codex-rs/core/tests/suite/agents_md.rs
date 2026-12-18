@@ -718,6 +718,27 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
                 config.active_project.trust_level = Some(TrustLevel::Trusted);
             })
             .with_workspace_setup(|cwd, fs| async move {
+                fs.create_directory(
+                    &executor_path_uri(cwd.join(".git/info"))?,
+                    CreateDirectoryOptions {
+                        recursive: true,
+                        follow_symlinks: true,
+                    },
+                    /*sandbox*/ None,
+                )
+                .await?;
+                for (path, body) in [
+                    (".git/HEAD", "ref: refs/heads/main\n"),
+                    (".git/info/AGENTS.md", "clone instructions"),
+                ] {
+                    fs.write_file(
+                        &executor_path_uri(cwd.join(path))?,
+                        body.as_bytes().to_vec(),
+                        Default::default(),
+                        /*sandbox*/ None,
+                    )
+                    .await?;
+                }
                 fs.write_file(
                     &executor_path_uri(cwd.join(GLOBAL_AGENTS_FILENAME))?,
                     PROJECT_INSTRUCTIONS.as_bytes().to_vec(),
@@ -731,11 +752,13 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
         let project_agents = test.workspace_path_uri(GLOBAL_AGENTS_FILENAME)?;
         let global_agents = PathUri::from_abs_path(&global_agents);
 
+        let local = test.executor_environment().selection().environment_id == LOCAL_ENVIRONMENT_ID;
+        let mut trusted = vec![global_agents.clone(), project_agents];
+        if local {
+            trusted.push(test.workspace_path_uri(".git/info/AGENTS.md")?);
+        }
         test.submit_turn("trusted project").await?;
-        assert_eq!(
-            test.codex.instruction_sources().await,
-            vec![global_agents.clone(), project_agents.clone()]
-        );
+        assert_eq!(test.codex.instruction_sources().await, trusted);
 
         let current_config = test.codex.config().await;
         let mut untrusted_config = current_config.as_ref().clone();
@@ -758,10 +781,7 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
             .refresh_runtime_config(current_config, trusted_config)
             .await;
         test.submit_turn("trusted again").await?;
-        assert_eq!(
-            test.codex.instruction_sources().await,
-            vec![global_agents, project_agents]
-        );
+        assert_eq!(test.codex.instruction_sources().await, trusted);
 
         let requests = response_mock.requests();
         assert_eq!(requests.len(), 3);
@@ -773,6 +793,12 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
         assert!(latest_instruction_fragments[0].contains(PROJECT_INSTRUCTIONS));
         assert!(!latest_instruction_fragments[1].contains(PROJECT_INSTRUCTIONS));
         assert!(latest_instruction_fragments[2].contains(PROJECT_INSTRUCTIONS));
+        for (fragment, expected) in latest_instruction_fragments
+            .iter()
+            .zip([local, false, local])
+        {
+            assert_eq!(fragment.contains("clone instructions"), expected);
+        }
 
         Ok(())
     })

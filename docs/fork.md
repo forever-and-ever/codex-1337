@@ -105,21 +105,30 @@ qualified forms.
   unfinished goal a new objective in place (`/goal set`), keeping its usage and
   boxes; a goal's boxes end when it completes or is cleared.
 
+## Speaker-reactive shimmers
+
+A random `/shimmer` roll can choose a listening effect only when a media player
+reports playback. Selecting one manually works in silence. While its animated
+status text is visible, the client samples local speaker output through
+`pw-record` and `pactl`. It keeps at most a quarter second in memory and
+doesn’t send audio to the server. Set `tui.effects.shimmer = false` to disable it.
+
 ## Build inputs
 
-Use the maintained PATH `cargo` wrapper. It enables workspace feature unification
-on pinned Cargo without changing rustc's channel. Do not set `RUSTFLAGS`,
-`CARGO_ENCODED_RUSTFLAGS`, per-call linker/profile overrides, or `RUSTC_BOOTSTRAP`.
-Our root Cargo config owns clang+mold and sccache; fix that configuration instead
-of creating another dependency graph. Linked worktrees share these settings.
+Use [the Linux build instructions](install.md). From `codex-rs`, run
+`../.cargo/launch cargo build` with stock Cargo. The launcher opts pinned Cargo
+into workspace feature unification and path trimming without changing rustc's
+channel. A PATH wrapper that already dispatches through this launcher works too.
+Root Cargo config owns clang+mold. A local compiler cache is optional.
+Do not set `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, per-call linker/profile
+overrides or `RUSTC_BOOTSTRAP`.
 
 A dev-dependency must not change the features of any normal build unit, or
 `cargo test` compiles a second copy of everything above it.
 `scripts/check_feature_parity.py` fails on such a divergence; raise the feature in
 `codex-rs/feature-floor` unless that would change shipped behavior.
 
-The wrapper invokes `.cargo/launch` for builds.
-It uses the packaging resolver for the V8 version in `Cargo.lock`, paired bindings
+The launcher uses the packaging resolver for the V8 version in `Cargo.lock`, paired bindings
 and trusted checksums. Metadata/configuration probes do not fetch artifacts.
 Keep V8 artifact policy in `scripts/codex_package/v8.py`.
 
@@ -489,9 +498,8 @@ The optional desktop-wide keeper retains only the current CLIPBOARD offer in
 memory: no history, disk archive, PRIMARY monitoring or clipboard synchronization.
 It hosts the installed `Libxfce4ui.ClipboardManager` API, not a Codex protocol
 implementation. Requirements are system Python/PyGObject, GTK 3 and libxfce4ui
-4.20 with the `Libxfce4ui-2.0` typelib. The host's `/tmp` must be tmpfs: GTK image
-decoding uses temporary files there; the unit fixes `TMPDIR=/tmp`. Memory-only is
-not a guarantee against swap or privileged memory inspection.
+4.20 with the `Libxfce4ui-2.0` typelib. The unit requires `findmnt` and a tmpfs user runtime directory.
+GTK decodes images in private scratch there. Memory may still be swapped out.
 
 Setup is separate from `install-local` and does not activate itself:
 
@@ -502,11 +510,10 @@ systemctl --user import-environment DISPLAY XAUTHORITY
 systemctl --user enable --now codex-clipboard-keeper.service
 ```
 
-Run activation from the intended X11 session. The existing host `.xinitrc` imports
-DISPLAY/XAUTHORITY into the user manager and starts `x11-apps.target`, as for dunst
-and picom. The keeper follows that target, not the inactive generic
-`graphical-session.target`, app server or individual TUI. There is no restart
-loop and it refuses to replace another clipboard manager. Diagnose an unavailable
+Run activation from the intended X11 session. On desktops that don’t start
+`graphical-session.target`, import the display environment and run
+`systemctl --user start codex-clipboard-keeper.service` at session startup.
+The keeper refuses to replace another clipboard manager. Diagnose an unavailable
 display or competing owner before explicitly starting it again.
 
 Arboard's generic text/HTML handoff is cooperative on orderly application exit;
@@ -685,19 +692,19 @@ A fresh conversation normally receives every otherwise-enabled MCP method. To ke
 
 ```toml
 [[tool_gates]]
-server = "depot"
+server = "catalog"
 method_prefix = "shopping."
 any_explicit_skill = ["shopping", "find-best-seller"]
 
 [[tool_gates]]
-server = "depot"
+server = "catalog"
 method_prefix = "papers."
 any_explicit_skill = ["papers"]
 ```
 
 Use the MCP server's **raw method name**, before provider or JavaScript aliasing. Use `method` for one exact name or `method_prefix` ending in a dot for a family. Rules accumulate across trusted layers and must not overlap. A project or session layer that sets `tool_gates`, even to an empty array, is rejected. An empty policy leaves existing tool exposure unchanged.
 
-Pick the skill or mention it as unquoted prose in your prompt (for example, “please use $papers for this comparison”). A matching skill must be enabled, explicitly invoked, and installed at `$CODEX_HOME/skills/<name>/SKILL.md` with `policy.allow_implicit_invocation: false` in `agents/openai.yaml`. Code examples, marked pastes and messages from other agents cannot activate it. Plain text from a client without paste markers is indistinguishable from typing. The automatic manage-references skill still manages local reference corpora; it does not open the papers tools.
+Pick the skill or mention it as unquoted prose in your prompt (for example, “please use $papers for this comparison”). A matching skill must be enabled, explicitly invoked, and installed at `$CODEX_HOME/skills/<name>/SKILL.md` with `policy.allow_implicit_invocation: false` in `agents/openai.yaml`. Code examples, marked pastes and messages from other agents cannot activate it. Plain text from a client without paste markers is indistinguishable from typing. Implicit skill selection does not open gated tools.
 
 The grant flows **downward** to existing and future subagents, farms and ordinary forks, never upward or sideways. Rewinding before the invocation does not remove it. Starting an unrelated thread starts clean. The server does not reconstruct grants or parentage from copied transcript text. Ephemeral threads keep grants in memory; the owning backend preserves them when it deletes a durable parent, but an independent process deleting that parent cannot notify an in-memory child. The grant controls which MCP methods the harness exposes and executes; it does not override ordinary tool disables, approval rules or sandboxing.
 

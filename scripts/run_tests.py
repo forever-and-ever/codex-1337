@@ -228,20 +228,7 @@ def reap_orphans() -> bool:
 def main() -> int:
     if sys.platform == "linux" and shutil.which("bwrap") is None:
         sys.exit("bwrap is required to isolate the test runtime directory")
-    full_workspace = not sys.argv[1:] or "--workspace" in sys.argv[1:]
-    if full_workspace:
-        # The fork publishes its own checked V8 archive; rusty_v8's upstream
-        # archive for this version is absent. Keep scoped crate runs lean.
-        os.environ.setdefault(
-            "CODEX_REPO_ROOT", str(Path(__file__).resolve().parents[1])
-        )
-        from codex_package.targets import TARGET_SPECS
-        from codex_package.v8 import resolve_codex_v8_cargo_env
-
-        host = subprocess.check_output(
-            ["rustc", "--print", "host-tuple"], text=True
-        ).strip()
-        v8_environment = resolve_codex_v8_cargo_env(TARGET_SPECS[host])
+    cargo = [str(Path(__file__).resolve().parents[1] / ".cargo/launch"), "cargo"]
 
     # Build only the fixtures that the selected packages' tests spawn; a selection
     # this parser does not understand builds every fixture.
@@ -288,7 +275,7 @@ def main() -> int:
     ]
     commands = []
     if fixtures:
-        build = ["cargo", "build", "--message-format=json-render-diagnostics"]
+        build = [*cargo, "build", "--message-format=json-render-diagnostics"]
         for package, binary in fixtures:
             build.extend(("-p", package, "--bin", binary))
         commands.append(build)
@@ -315,12 +302,10 @@ def main() -> int:
     clean = True
     try:
         environment = os.environ | dict.fromkeys(("TMPDIR", "TMP", "TEMP"), scratch)
-        if full_workspace:
-            environment.update(v8_environment)
         # Nextest otherwise writes local JUnit reports to workspace/target,
         # even when Cargo has assigned this checkout a separate build arena.
         metadata = subprocess.check_output(
-            ["cargo", "metadata", "--format-version", "1", "--no-deps"], env=environment
+            [*cargo, "metadata", "--format-version", "1", "--no-deps"], env=environment
         )
         store = Path(json.loads(metadata)["target_directory"]) / "nextest"
         config = Path(scratch) / "nextest.toml"
@@ -332,7 +317,7 @@ def main() -> int:
         fail_fast = [] if "--no-run" in sys.argv[1:] else ["--no-fail-fast"]
         commands.append(
             [
-                "cargo",
+                *cargo,
                 "nextest",
                 "run",
                 "--tool-config-file",

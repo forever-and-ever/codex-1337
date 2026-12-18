@@ -99,6 +99,7 @@ def clippy(
     scope: list[str], owner: Ownership
 ) -> tuple[int, dict[Finding, str], list[str]]:
     command = [
+        str(ROOT / ".cargo/launch"),
         "cargo",
         "clippy",
         "--all-targets",

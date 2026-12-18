@@ -41,7 +41,7 @@ assertions check system text and order separately from the typed request-wide
 cache policy.
 
 ```sh
-~/.local/libexec/cpu-lanes uv run --script scripts/native_anthropic/check.py native-capture.jsonl
+uv run --script scripts/native_anthropic/check.py native-capture.jsonl
 ```
 
 The native adapter is the `codex-api` development example `native_anthropic_replay`.

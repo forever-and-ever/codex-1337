@@ -75,8 +75,7 @@ enum Act {
     /// Nothing is engaged; the classic sweep runs.
     #[default]
     Classic,
-    /// Drawing; `drawn` is when the shimmer last advanced, and `ears` hear for a shimmer that
-    /// listens, once `PipeWire` lets them.
+    /// Only an animated status caption renews the speaker monitor.
     Running {
         shimmer: Box<Shimmer>,
         drawn: Instant,
@@ -102,16 +101,27 @@ impl Live {
         clippy::expect_used,
         reason = "Codex-tui engages only the stock recipes it offers, which fit its wide captions and octants."
     )]
-    fn engage(&mut self, recipe: &'static Recipe, ears: Option<Ears>) {
+    fn engage(&mut self, recipe: &'static Recipe) {
         let shimmer = Shimmer::new(recipe, rand::random(), GLYPHS)
             .expect("the selected stock recipe fits codex-tui");
         self.act = Act::Running {
             shimmer: Box::new(shimmer),
             drawn: Instant::now(),
-            ears,
+            ears: None,
         };
         self.feed.forget();
         self.row = Row::default();
+    }
+
+    fn listen(&mut self, animated_caption: bool) {
+        let visible = animated_caption && self.glints();
+        if let Act::Running { shimmer, ears, .. } = &mut self.act {
+            if visible && shimmer.recipe().listens() {
+                Ears::renew(ears);
+            } else {
+                *ears = None;
+            }
+        }
     }
 
     fn engaged(&self) -> Option<&'static Recipe> {
@@ -196,11 +206,6 @@ pub(crate) fn engage_random() -> impl Future<Output = ()> {
         } else {
             None
         };
-        let ears = if recipe.is_some_and(Recipe::listens) {
-            tokio::task::spawn_blocking(Ears::open).await.ok().flatten()
-        } else {
-            None
-        };
         let mut live = live();
         if live
             .pending_roll
@@ -209,7 +214,7 @@ pub(crate) fn engage_random() -> impl Future<Output = ()> {
         {
             live.pending_roll = None;
             if let Some(recipe) = recipe {
-                live.engage(recipe, ears);
+                live.engage(recipe);
                 if let Some(frames) = &live.frames {
                     frames.schedule_frame();
                 }
@@ -234,10 +239,9 @@ async fn resolve_roll(
 }
 
 pub(super) fn engage(recipe: &'static Recipe) {
-    let ears = recipe.listens().then(Ears::open).flatten();
     let mut live = live();
     live.pending_roll = None;
-    live.engage(recipe, ears);
+    live.engage(recipe);
 }
 
 /// Whether codex-tui offers `recipe`: it fits the terminal, and it listens only where `PipeWire`
@@ -254,9 +258,7 @@ impl Drop for Earplug {
     fn drop(&mut self) {
         let mut live = live();
         live.pending_roll = None;
-        if let Act::Running { ears, .. } = &mut live.act {
-            *ears = None;
-        }
+        live.listen(false);
     }
 }
 
@@ -300,10 +302,9 @@ pub(crate) fn dress_status(
         mark == MotionMode::Animated,
         letters == MotionMode::Animated,
     );
-    if !(mark || letters) {
-        return false;
-    }
-    let Some(palette) = palette() else {
+    let colors = (mark || letters).then(palette).flatten();
+    live.listen(letters && colors.is_some() && !caption.is_empty());
+    let Some(palette) = colors else {
         return false;
     };
     let Some(shimmer) = live.current() else {
@@ -722,6 +723,15 @@ mod tests {
         let Some(silent) = ROSTER.iter().find(|recipe| !recipe.listens()) else {
             unreachable!("the stock roster contains a non-listener");
         };
+        let mut live = Live::default();
+        live.engage(hi_fi);
+        assert!(matches!(live.act, Act::Running { ears: None, .. }));
+        live.listen(true); // No visible window.
+        assert!(matches!(live.act, Act::Running { ears: None, .. }));
+        let (frames, _requests) = FrameRequester::test_channel();
+        live.frames = Some(frames);
+        live.listen(false); // Only the progress mark animates.
+        assert!(matches!(live.act, Act::Running { ears: None, .. }));
         let candidates = [hi_fi, silent];
         assert!(
             resolve_roll(hi_fi, candidates.into_iter(), playback(false))

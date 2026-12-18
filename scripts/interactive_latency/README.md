@@ -31,14 +31,14 @@ Build each source revision with the repository's symbolized profile:
 
 ```sh
 cd codex-rs
-cargo build --locked --profile profiling -p codex-cli --bin codex
+../.cargo/launch cargo build --locked --profile profiling -p codex-cli --bin codex
 ```
 
-From the repository root, with absolute paths to the two binaries:
+Set `partition` to the measurement queue. From the repository root, with absolute paths to the two binaries:
 
 ```sh
 results=$(mktemp -d)
-srun -p benchmark -n2 -c2 --threads-per-core=1 --ntasks-per-core=1 \
+srun -p "$partition" -n2 -c2 --threads-per-core=1 --ntasks-per-core=1 \
   --cpu-bind=threads --mem=6000M -t 00:07:00 \
   scripts/interactive_latency/compare.sh "$baseline" "$candidate" "$results"
 ```
@@ -50,7 +50,7 @@ sample separately from scoring; filter to key delivery through the verified fram
 so fixture creation and migration do not pollute the stacks:
 
 ```sh
-PROBE_TURNS=640 srun -p benchmark -n1 -c2 --threads-per-core=1 \
+PROBE_TURNS=640 srun -p "$partition" -n1 -c2 --threads-per-core=1 \
   --ntasks-per-core=1 --cpu-bind=threads --mem=3000M -t 00:03:00 \
   perf record -m 64 -k mono -e cycles:u -F 127 --call-graph dwarf,16384 --no-buildid-cache \
   -o "$results/trace.perf" -- scripts/interactive_latency/run.sh "$candidate" >"$results/phases.json"

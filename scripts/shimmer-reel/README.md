@@ -7,7 +7,7 @@ generated here: the terminal that paints those cells, the camera, the cuts, the 
 score.
 
 ```sh
-just shimmer-reel render                 # ~/media/video/codex-1337-shimmers.mp4 (XDG videos)
+just shimmer-reel render                 # codex-1337-shimmers.mp4 in XDG Videos
 just shimmer-reel render --span 40 52    # a stretch of it, for checking a change
 just shimmer-reel still 13 46.7          # PNGs of chosen instants
 just shimmer-reel score --out score.wav  # the music alone

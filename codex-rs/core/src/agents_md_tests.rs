@@ -756,6 +756,29 @@ async fn total_byte_limit_truncates_later_project_docs() {
 
     assert_eq!(loaded, expected);
     assert_eq!(loaded.text(), "root\n\nabc");
+
+    // Linked checkouts share the clone file, not the other checkout's root instructions.
+    let primary = tempfile::tempdir().unwrap();
+    let common = primary.path().join(".git");
+    let admin = common.join("worktrees/branch");
+    fs::create_dir_all(&admin).unwrap();
+    fs::create_dir(common.join("info")).unwrap();
+    fs::write(primary.path().join("AGENTS.md"), "other branch").unwrap();
+    fs::write(common.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(common.join("info/AGENTS.md"), "x").unwrap();
+    let marker = repo.path().join(".git");
+    fs::write(&marker, format!("gitdir: {}\n", admin.display())).unwrap();
+    fs::write(admin.join("commondir"), "../..\n").unwrap();
+    config.active_project.trust_level = Some(codex_protocol::config_types::TrustLevel::Trusted);
+    // A pointer alone cannot select another clone's instructions.
+    assert_eq!(load_agents_md(&config).await.unwrap(), expected);
+    fs::write(admin.join("gitdir"), format!("{}\n", marker.display())).unwrap();
+    let loaded = load_agents_md(&config).await.unwrap();
+    assert_eq!(loaded.text(), "root\n\nx\n\nab");
+    assert_eq!(
+        loaded.sources().nth(1),
+        Some(PathUri::from_abs_path(&common.join("info/AGENTS.md").abs()))
+    );
 }
 
 /// Unreadable ancestor markers must not hide readable instructions in the selected cwd.

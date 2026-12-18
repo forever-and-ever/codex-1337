@@ -1,53 +1,46 @@
-## Installing & building
+# Build and install on Linux
 
-### System requirements
+For a client without a compiler, [copy a build over SSH](fork.md#install-the-client).
+For a source build, start with Git, [rustup](https://rustup.rs),
+[uv](https://docs.astral.sh/uv/) and Python 3.12 or newer. On Ubuntu 24.04:
 
-| Requirement                 | Details                                                         |
-| --------------------------- | --------------------------------------------------------------- |
-| Operating systems           | macOS 12+, Ubuntu 20.04+/Debian 10+, or Windows 11 **via WSL2** |
-| Git (optional, recommended) | 2.23+ for built-in PR helpers                                   |
-| RAM                         | 4-GB minimum (8-GB recommended)                                 |
-
-### DotSlash
-
-The GitHub Release also contains a [DotSlash](https://dotslash-cli.com/) file for the Codex CLI named `codex`. Using a DotSlash file makes it possible to make a lightweight commit to source control to ensure all contributors use the same version of an executable, regardless of what platform they use for development.
-
-### Build from source
-
-```bash
-# Clone the repository and navigate to the root of the Cargo workspace.
-git clone https://github.com/openai/codex.git
-cd codex/codex-rs
-
-# Install the Rust toolchain, if necessary.
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-source "$HOME/.cargo/env"
-rustup component add rustfmt
-rustup component add clippy
-# Install helper tools used by the workspace justfile:
-cargo install --locked just
-# DotSlash fetches pinned development tools such as buildifier on first use.
-cargo install --locked dotslash
-# Install nextest for the `just test` helper.
-cargo install --locked cargo-nextest
-
-# Build Codex.
-cargo build
-
-# Launch the TUI with a sample prompt.
-cargo run --bin codex -- "explain this codebase to me"
-
-# After making changes, use the root justfile helpers (they default to codex-rs):
-just fmt
-just fix -p <crate-you-touched>
-
-# Run the relevant tests (project-specific is fastest), for example:
-just test -p codex-tui
-# `just test` runs the test suite via nextest:
-just test
-# Avoid `--all-features` for routine local runs because it increases build
-# time and `target/` disk usage by compiling additional feature combinations.
+```sh
+sudo apt-get install bubblewrap build-essential clang cmake libcap-dev libdbus-1-dev libssl-dev mold pkg-config ripgrep rsync zsh
+git clone https://github.com/forever-and-ever/codex-1337.git
+cd codex-1337
+(cd codex-rs && rustup show active-toolchain)
 ```
+
+Put the [pinned Verus release](../proofs/README.md#running-locally) on
+`PATH`. The [Linux gate](../.github/workflows/linux-portability.yml) shows
+the archive and checksum for x86-64.
+
+```sh
+scripts/install-local --check
+```
+
+This builds all three programs, runs the proofs, checks the binary inputs
+and build paths, and smoke-tests a disposable package. It needs no account,
+display or systemd session. The first build downloads [verified V8
+artifacts](fork.md#build-inputs).
+
+To install from a clean checkout, run `scripts/install-local` in a Linux
+user session with systemd and a private `/run/user/<uid>`. Put
+`~/.local/bin` first on `PATH`. This installs the client and managed server;
+[server updates wait for idle](fork.md#local-tui-releases).
+
+## Development
+
+From `codex-rs`, use `../.cargo/launch cargo build --bin codex`.
+To run tests, install `just` and `cargo-nextest` with Cargo. Run
+`just test -p codex-tui --lib` for the TUI or `just test` for the workspace.
+The Linux test harness requires working unprivileged Bubblewrap and
+disk-backed scratch space.
+
+For the fork checks, fetch the merged release tag from
+`https://github.com/openai/codex.git` if it’s missing. Then run
+`python3 scripts/check_portability.py` and `scripts/check_fork_lints.py`
+from the repository root.
 
 ## Tracing / verbose logging
 

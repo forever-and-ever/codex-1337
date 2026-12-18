@@ -23,6 +23,20 @@ can leave identical screens. Only the first is safe to resend on that basis.
 
 ## Authority
 
+- For a trusted Git checkout, the branch owns its ordinary project files.
+  The local clone owns one optional `info/AGENTS.md` in its common Git
+  directory. Read it once after the root instructions and before deeper
+  ones, through the same executor, read policy and byte budget. Linked
+  worktrees share this file, never a sibling checkout's versioned text.
+  An unrelated clone, untrusted project or unverified worktree pointer
+  cannot select it. It conveys no additional tool permissions.
+- Selecting a shimmer never starts an audio monitor. Only a listening
+  recipe painting an enabled, animated status caption can request samples.
+  Stop on deselection or exit, and expire the request when painting stops.
+  Random selection still requires observed playback for a listening recipe.
+- A distributable Linux build must pass the proof and binary-input checks.
+  Build locations are not part of its interface. Reject a package that
+  embeds the builder's home, checkout or target root before publishing it.
 - A client update uses one trusted SSH alias for both the release manifest
   and the files. An explicit argument overrides the environment. A missing
   or invalid choice stops before connecting. Chat backends confer no right

@@ -149,19 +149,19 @@ fn normalization_contract() {
     .expect("deepseek endpoints")
     .data
     .endpoints;
-    let preset = serde_json::from_str::<Envelope<Preset>>(include_str!("fixtures/preset.json"))
-        .expect("recorded preset")
-        .data;
+    let preset = serde_json::from_value::<Envelope<Preset>>(serde_json::json!({
+        "data": {"designated_version": {"config": {"model": "deepseek/deepseek-v4.1-flash"}}}
+    }))
+    .expect("synthetic preset")
+    .data;
     assert_eq!(preset.designated_version.config.model, model.id);
     let mut resolved = ResolvedModel {
-        slug: "@preset/codex-deepseek-v4-1-flash"
-            .parse()
-            .expect("preset slug"),
+        slug: "@preset/example-preset".parse().expect("preset slug"),
         model,
         endpoints,
     };
     let info = normalize(&resolved, &EndpointFilter::All, 0);
-    assert_eq!(info.display_name, "codex-deepseek-v4-1-flash");
+    assert_eq!(info.display_name, "example-preset");
     assert!(
         info.description
             .expect("preset description")

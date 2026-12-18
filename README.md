@@ -14,8 +14,10 @@ oh and supports Claude lmao
 - [Plan diffs](docs/fork.md#review-a-proposed-plan) and passage annotations on plans and [responses](docs/fork.md#copy-or-annotate-a-response)
 - [Pinned Markdown notes](docs/fork.md#pinned-notes) and [questionnaires](docs/fork.md#collaboration-prompts) that leave the composer free
 - Python and Bash tools, reusable JavaScript functions and ordered tool batches
-- [Skill-gated tools](docs/fork.md#skill-gated-mcp-tools), compact tool output and incremental instruction updates
+- [Skill-gated tools](docs/fork.md#skill-gated-mcp-tools), compact tool output, [clone-local instructions](docs/agents_md.md#clone-local-instructions) and incremental instruction updates
 - [Encrypted offline workspace](docs/enclave.md) for local models
 - [Live UI reloads and idle server updates](docs/fork.md#local-tui-releases)
+
+[Build and install on Linux](docs/install.md)
 
 **Removed:** cloud tasks, managed worktrees, IDE capture, external-agent imports and feedback uploads.
