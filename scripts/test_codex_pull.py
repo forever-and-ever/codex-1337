@@ -13,10 +13,11 @@ SCRIPTS = Path(__file__).resolve().parent
 
 
 class PullTest(unittest.TestCase):
-    def test_only_complete_published_releases_become_current(self):
+    def test_only_complete_published_releases_become_current(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            source = base / "main disk/codex-1337/distributions"
+            publisher = base / "build disk"
+            source = publisher / "codex-1337/distributions"
             client = base / "laptop"
             fake_bin = base / "commands"
             fake_bin.mkdir()
@@ -24,7 +25,7 @@ class PullTest(unittest.TestCase):
             fake.write_text(
                 "#!/usr/bin/env python3\n"
                 "import os, pathlib, sys\n"
-                "args = sys.argv[sys.argv.index('main') + 1:]\n"
+                "args = sys.argv[sys.argv.index(os.environ['EXPECTED_ALIAS']) + 1:]\n"
                 "if args[0] == 'rsync': os.execvp('rsync', args)\n"
                 "assert len(args) == 1 and args[0].startswith('set -eu; cd -P')\n"
                 "os.execle('/bin/sh','sh','-c',args[0],os.environ | {'XDG_DATA_HOME':os.environ['PUBLISHER']})\n"
@@ -35,11 +36,13 @@ class PullTest(unittest.TestCase):
                 "HOME": str(client),
                 "XDG_DATA_HOME": str(client / "data"),
                 "CODEX_INSTALL_ROOT": str(client),
-                "PUBLISHER": str(base / "main disk"),
+                "PUBLISHER": str(publisher),
+                "EXPECTED_ALIAS": "build.example",
             }
+            env.pop("CODEX_PULL_HOST", None)
             self.assertEqual(platform.system(), "Linux")
 
-            def publish(digit):
+            def publish(digit: str) -> Path:
                 name = f"codex-1.2.3-1337-{digit * 12}"
                 bundle = source / name
                 (bundle / "bin").mkdir(parents=True)
@@ -66,13 +69,26 @@ class PullTest(unittest.TestCase):
                 current.symlink_to(name)
                 return bundle
 
-            def run(launcher, *, check=True):
+            def run(
+                launcher: Path, *args: str, check: bool = True
+            ) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
-                    [launcher], env=env, capture_output=True, text=True, check=check
+                    [launcher, *args],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=check,
                 )
 
             first = publish("1")
-            run(SCRIPTS / "codex-pull")
+            bootstrap = SCRIPTS / "codex-pull"
+            self.assertIn("CODEX_PULL_HOST", run(bootstrap, check=False).stderr)
+            env["CODEX_PULL_HOST"] = "other"
+            for alias in ["", "-bad", "host:path", "user@host", "with space"]:
+                self.assertEqual(run(bootstrap, "--", alias, check=False).returncode, 2)
+            self.assertFalse(client.exists())
+            run(bootstrap, "build.example")
+            env["CODEX_PULL_HOST"] = env["EXPECTED_ALIAS"] = "other"
             current = client / "data/codex-1337/distributions/current"
             updater = client / "bin/codex-pull"
             self.assertEqual(current.readlink().name, first.name)

@@ -64,7 +64,7 @@ fn resolve_remote_addr_accepts_absolute_socket_path() -> color_eyre::Result<()> 
 
 #[test]
 fn ssh_remote_address_accepts_only_an_alias_and_rejects_bearer_auth() -> color_eyre::Result<()> {
-    for name in ["home", "7950x.home", "vivobook_r"] {
+    for name in ["home", "2build.example", "test_client"] {
         assert_eq!(
             resolve_remote_addr(&format!("ssh://{name}"))?,
             RemoteAppServerEndpoint::Ssh {

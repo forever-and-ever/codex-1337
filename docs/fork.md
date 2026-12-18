@@ -183,53 +183,62 @@ Provenance, the exact metadata delta and removal condition live in
 
 ## Laptop access over SSH
 
-On a Linux laptop with the same CPU architecture and compatible system libraries
-as MAIN, run `codex-pull` to install its currently published production build.
-No Git checkout or Rust toolchain is needed. The updater uses the laptop's
-OpenSSH alias `main`, Python 3.11+ and rsync. It verifies the release before
-switching, retains partial transfers for another attempt and preserves MAIN's
-TUI revision. It neither copies accounts or config nor starts system services.
+### Install the client
 
-For a first install, copy the updater from the trusted MAIN account and run it:
+Choose an OpenSSH alias for a host you trust to supply executables. The
+examples use `builder`. The host must have a production build installed
+by `scripts/install-local`. Both machines need Linux, the same CPU
+architecture, compatible system libraries and rsync. The laptop needs
+Python 3.11 or later, but no Git checkout or Rust toolchain.
+
+To install or replace the updater, copy it from the publisher and run it:
 
 ```sh
+export CODEX_PULL_HOST=builder
 mkdir -p ~/.cache/codex-1337 &&
-  scp main:.local/share/codex-1337/distributions/current/bin/codex-pull ~/.cache/codex-1337/bootstrap &&
+  scp "$CODEX_PULL_HOST:.local/share/codex-1337/distributions/current/bin/codex-pull" ~/.cache/codex-1337/bootstrap &&
   python3 ~/.cache/codex-1337/bootstrap
 ```
 
-Subsequent client updates need only `codex-pull`. A pull updates the client,
-not a laptop-local managed daemon. The SSH bundle is not a standalone daemon
-package: `codex app-server daemon update --from-cli` requires a complete
-fork package with `codex-package.json` and an idle daemon.
-The launcher and updater live in
-`~/.local/bin`; put it ahead of any distro Codex, or link just `codex` from a
-directory earlier on PATH. The bootstrap path above assumes MAIN's default
-`XDG_DATA_HOME`; pulls themselves resolve it on MAIN.
+Adjust the `scp` path if the publisher uses a custom `XDG_DATA_HOME`.
+Keep `~/.local/bin` ahead of any other Codex installation on `PATH`.
+Save the export in your shell profile for one-command updates with
+`codex-pull`, or pass an alias directly: `codex-pull builder`. The argument
+takes precedence. Without either, the updater stops before connecting.
 
-On the laptop, add SSH aliases to the base user configuration
-(`$CODEX_HOME/config.toml`, normally `~/.codex/config.toml`):
+The updater verifies the release before switching, preserves its TUI
+revision and keeps partial transfers for retry. It updates only the client,
+not accounts, configuration or services. `codex app-server daemon update
+--from-cli` requires a complete package with `codex-package.json` and an
+idle daemon.
+
+### Connect to a backend
+
+Configure chat hosts separately. Listing a backend does not authorize it
+to supply updates. In the laptop’s base user config (`$CODEX_HOME/config.toml`,
+normally `~/.codex/config.toml`):
 
 ```toml
 [tui]
-ssh_backends = ["main"]
+ssh_backends = ["worker"]
 ```
 
-`main` is an OpenSSH config alias. The laptop must already trust the server's
-host key and be able to authenticate without an interactive prompt. The remote
+Replace `worker` with your OpenSSH alias. The laptop must trust the server's
+host key and authenticate without an interactive prompt. The remote
 user needs a running Codex daemon and a matching `codex` on the noninteractive
 SSH command path. No public daemon port, agent forwarding, or second login
 system is required. Only the laptop's base user file authorizes connections;
 project and profile settings cannot add a destination.
 
-`codex agents` lists local and remote conversations together. Remote rows show
-`@main`; in an open chat it leads the status line. Selecting one attaches to the existing
-home daemon; closing the laptop does not stop its work. Stop acts on the selected
-running task's backend. Open the task before using actions that need its active
-connection, such as changing its name or pin. While disconnected,
-the last view is stale and the draft remains editable. Codex reattaches to the
-same backend and thread; it does not send an unacknowledged turn again or open
-a local replacement. For just one backend, use `codex agents --remote ssh://main`.
+`codex agents` lists local and remote conversations together. The host badge
+(`@worker` here) appears in the list and at the left of the chat’s status line.
+Selecting a remote row attaches to its daemon. Closing the laptop does not stop
+its work. Stop acts on the selected task's backend. Open the task before
+renaming or pinning it. For just one backend, use `codex agents --remote ssh://worker`.
+
+While disconnected, you can still edit your draft. The transcript stays at
+the last received message. Codex reattaches to the same backend and thread;
+it does not resend an unacknowledged turn or open a local replacement.
 
 SSH resumes use the conversation's saved directory on the server unless you
 explicitly pass a remote `--cd`. You can keep `tui.resume_cwd = "current"` on
@@ -239,7 +248,7 @@ as an implicit override.
 In Agents, a row's directory is the task's working directory on its host.
 The status line shows this same directory. When the primary executor uses a
 different path or filesystem, it adds `exec: <environment>:<path>`; `/pwd`
-prints both full paths. Connecting to MAIN over SSH does not by itself select
+prints both full paths. An SSH connection does not by itself select
 a separate executor. A command's own `workdir` changes neither display.
 
 `Ctrl+N` opens a directory picker for the active connection (named in the

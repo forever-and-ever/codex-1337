@@ -23,6 +23,10 @@ can leave identical screens. Only the first is safe to resend on that basis.
 
 ## Authority
 
+- A client update uses one trusted SSH alias for both the release manifest
+  and the files. An explicit argument overrides the environment. A missing
+  or invalid choice stops before connecting. Chat backends confer no right
+  to supply executable code.
 - A tool key is a pair (namespace, local name). Missing, empty and
   `functions` denote the same namespace. Never split punctuation out of a
   local name. Admission is intersection: absent allowlist = universe, empty

@@ -483,7 +483,7 @@ async fn startup_current_cwd_requires_override_for_remote_executor_but_not_ssh()
     );
     let ssh = AppServerTarget::Remote {
         endpoint: RemoteAppServerEndpoint::Ssh {
-            alias: "main".parse()?,
+            alias: "worker".parse()?,
         },
     };
     for cwd_override in [None, Some(Path::new("/remote-only/project"))] {

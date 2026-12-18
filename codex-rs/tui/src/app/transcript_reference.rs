@@ -235,14 +235,14 @@ mod tests {
         );
         let ssh = AppServerTarget::Remote {
             endpoint: RemoteAppServerEndpoint::Ssh {
-                alias: "main".parse()?,
+                alias: "worker".parse()?,
             },
         };
         assert_eq!(
             location
                 .citation(&ssh, thread)
                 .ok_or_eyre("missing SSH citation")?,
-            local.replace("(local)", "(SSH main)")
+            local.replace("(local)", "(SSH worker)")
         );
 
         history.push_notification(ServerNotification::StreamItemsDiscarded(
