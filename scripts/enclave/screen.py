@@ -12,7 +12,7 @@ import time
 # Never forward a string command (OSC, DCS, APC, etc.) or a window operation.
 PAINT = re.compile(
     r"(?:\x1b\[(?:[0-9;:]*[@ABCDEFGHJKLMPSTX\x60adefmrsu]|\d* q|[<>=][0-9;]*u"
-    r"|\?(?:1|7|12|25|100[0-7]|1015|1049|2004|2026)[hl])|\x1b[78DEM=>])"
+    r"|\?(?:1|7|12|25|100[0234]|1049|2004|2026)[hl])|\x1b[78DEM=>])"
 )
 QUERIES = {
     "\x1b[c": b"\x1b[?1;2c",
@@ -25,7 +25,49 @@ QUERIES = {
 UNPRINTABLE = re.compile(r"[\x00-\x07\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 CSI_END = re.compile(r"[@-~]")
 STRING_END = re.compile(r"\x07|\x1b\\")
-POINTER_OR_FOCUS = re.compile(rb"\x1b\[(?:[IO]|<[0-9;]+[Mm])")
+# Force SGR before enabling tracking, including during terminal reconfiguration.
+TRACK = re.compile(r"\x1b\[\?100[023]h")
+REPORT = re.compile(rb"\x1b\[(?:[IO]|<[0-9;]+[Mm]|[0-9]+;[0-9]+;[0-9]+M)")
+
+
+class Keyboard:
+    """Pass input immediately. Classify it independently of read boundaries."""
+
+    def __init__(self) -> None:
+        self.pending = bytearray()
+
+    def activity(self, data: bytes) -> bool:
+        key = False
+        for byte in data:
+            if not self.pending:
+                if byte == 27:
+                    self.pending.append(byte)
+                else:
+                    key = True
+                continue
+            if byte == 27:
+                self.pending[:] = b"\x1b"
+                continue
+            self.pending.append(byte)
+            if self.pending == b"\x1b[":
+                continue
+            if self.pending.startswith(b"\x1b[M"):
+                # Defensive handling of X10, including UTF-8 coordinates.
+                fields = self.pending[3:]
+                if len(fields) < 12:
+                    # A trailing incomplete character must not finish the packet.
+                    decoded, _ = codecs.utf_8_decode(bytes(fields), "replace", False)
+                    if len(decoded) < 3:
+                        continue
+            elif self.pending.startswith(b"\x1b[") and len(self.pending) < 96:
+                if byte < 64:
+                    continue
+                if not REPORT.fullmatch(self.pending):
+                    key = True
+            elif len(self.pending) < 96:
+                key = True
+            self.pending.clear()
+        return key
 
 
 class Paint:
@@ -60,6 +102,8 @@ class Paint:
                 start = at + 2
             escape = text[at:start]
             if PAINT.fullmatch(escape):
+                if TRACK.fullmatch(escape):
+                    output.extend(b"\x1b[?1006h")
                 output.extend(escape.encode())
             else:
                 answers.extend(QUERIES.get(escape, b""))
@@ -72,14 +116,14 @@ def now() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
-def relay(master: int, children: list[int], idle_seconds: int) -> None:
+def relay(master: int, children: list[int], idle_seconds: int, deadline: float) -> None:
     """A stalled display or long prefill must not stall expiry or hangup."""
     for fd in (0, 1, master):
         os.set_blocking(fd, False)
     output, keys = bytearray(), bytearray()
     paint = Paint()
     size = termios.tcgetwinsize(0)
-    deadline = now() + idle_seconds
+    keyboard = Keyboard()
     capacity = 1 << 18
     while (left := deadline - now()) > 0:
         read = children.copy()
@@ -103,7 +147,7 @@ def relay(master: int, children: list[int], idle_seconds: int) -> None:
                 if not data:
                     return
                 # Device queries are answered internally, never by the outer PTY.
-                if POINTER_OR_FOCUS.sub(b"", data):
+                if keyboard.activity(data):
                     deadline = now() + idle_seconds
                 keys.extend(data)
             if master in ready:

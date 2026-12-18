@@ -17,11 +17,13 @@ from pathlib import Path
 
 from login import fingerprint
 from settings import Settings
+from unlock import LAYOUT
 
 SOURCE = Path(__file__).resolve().parent
 SCRIPTS = (
     "login.py",
     "unlock.py",
+    "admin.py",
     "activate.py",
     "workspace.py",
     "window.py",
@@ -78,6 +80,7 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
     (destination / "settings.json").write_text(json.dumps(asdict(settings)))
     (destination / "volumes.json").write_text(json.dumps(identity))
 
+    (destination / "layout").write_bytes(LAYOUT)
     files = {}
     for path in sorted(destination.iterdir()):
         files[path.name] = digest(path)

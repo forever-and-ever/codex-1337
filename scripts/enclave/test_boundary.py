@@ -5,9 +5,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inference import Chat, decode, encode, event, frame, project, response_stream
+from inference import (
+    Allowance,
+    Chat,
+    decode,
+    encode,
+    event,
+    frame,
+    project,
+    response_stream,
+)
 from login import open_prompt
-from screen import Paint
+from screen import Keyboard, Paint
 from settings import Settings
 
 
@@ -25,6 +34,21 @@ class Boundary(unittest.TestCase):
                 paint.render(data, output, answers)
             self.assertEqual(output, "α\x1b[1;34mtext\x1b[mπ".encode())
             self.assertFalse(answers)
+
+        for report in (
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[<32;48;5M",
+            b"\x1b[M !!",
+            b"\x1b[M \xc3\x80!",
+            b"\x1b[M \xc3\x80\xc4\x80",
+            b"\x1b[32;48;5M",
+        ):
+            for cut in range(len(report) + 1):
+                keyboard = Keyboard()
+                self.assertFalse(keyboard.activity(report[:cut]))
+                self.assertFalse(keyboard.activity(report[cut:]))
+                self.assertTrue(keyboard.activity(b"\x1b[A"))
 
     def test_worker_receives_only_the_login_prompt_and_declared_workspace(self) -> None:
         profile = Settings("offline", "local", 30, 2, 32768, 4096)
@@ -55,6 +79,39 @@ class Boundary(unittest.TestCase):
                 open_prompt(path)
         self.assertIn(b"Describe <tool_call>.", payload)
         self.assertNotIn(b"host-only", payload)
+        tool = {
+            "name": "workspace",
+            "type": "function",
+            "description": "Run",
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"],
+                "additionalProperties": False,
+            },
+        }
+        for choice in ("auto", "none"):
+            for parallel in (True, False):
+                projected = project(
+                    encode(
+                        dict(
+                            request,
+                            tools=[tool],
+                            tool_choice=choice,
+                            parallel_tool_calls=parallel,
+                        )
+                    ),
+                    chat,
+                )
+                body = decode(projected.payload)
+                self.assertEqual(bool(body["tools"]), choice != "none")
+                self.assertEqual(
+                    body["parallel_tool_calls"], parallel and choice != "none"
+                )
+                self.assertEqual(
+                    int(projected.allowance),
+                    0 if choice == "none" else 16 if parallel else 1,
+                )
         call = {"type": "function_call", "name": "sample"}
         for change in ({"tools": [call]}, {"input": [prompt, call]}):
             with self.assertRaises(ValueError):
@@ -117,8 +174,39 @@ class Boundary(unittest.TestCase):
             observed = []
             with self.assertRaises(ValueError):
                 observed.extend(
-                    response_stream([*head, *tail], profile, 30, workspace=permitted)
+                    response_stream(
+                        [*head, *tail],
+                        profile,
+                        30,
+                        allowance=Allowance.SINGLE if permitted else Allowance.NONE,
+                    )
                 )
             self.assertNotIn(b"function_call", b"".join(observed))
-        packets = response_stream([*head, end], profile, 30, workspace=True)
+        other = "y" * 32
+        second = [
+            part.replace(suffix.encode(), other.encode()).replace(
+                b'"output_index":0', b'"output_index":1'
+            )
+            for part in head[2:]
+        ]
+        finish2 = dict(finish, id="fc_" + other, call_id="call_" + other)
+        pair = [
+            *head,
+            *second,
+            frame(
+                event("completed", response=dict(complete, output=[finish, finish2]))
+            ),
+        ]
+        observed = []
+        with self.assertRaises(ValueError):
+            observed.extend(
+                response_stream(pair, profile, 30, allowance=Allowance.SINGLE)
+            )
+        self.assertNotIn(b"function_call", b"".join(observed))
+        batch = response_stream(pair, profile, 30, allowance=Allowance.BATCH)
+        self.assertEqual(b"".join(batch).count(b"output_item.done\n"), 2)
+        for unsupported in ("required", {"type": "function"}, None):
+            with self.assertRaises(ValueError):
+                Allowance.resolve({"tool_choice": unsupported}, True)
+        packets = response_stream([*head, end], profile, 30, allowance=Allowance.SINGLE)
         self.assertEqual(b"".join(packets).count(b"output_item.done\n"), 1)

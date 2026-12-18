@@ -37,7 +37,7 @@ class Comparison(c.Structure):
     ]
 
 
-def limit_sockets(highest: socket.AddressFamily) -> None:
+def limit_sockets(highest: socket.AddressFamily, *, factory: bool = False) -> None:
     # No vsock or other host transports, including via asynchronous submission.
     # The UI needs UNIX sockets and private IPv4; the worker needs only UNIX.
     if LIBC.prctl(38, 1, 0, 0, 0) or LIBC.prctl(4, 0, 0, 0, 0):
@@ -55,12 +55,28 @@ def limit_sockets(highest: socket.AddressFamily) -> None:
             (b"keyctl", None),
             (b"add_key", None),
             (b"request_key", None),
-            (b"unshare", None),
+            (b"unshare", workspace.NAMESPACES if factory else None),
+            (b"mount", None),
+            (b"umount2", None),
+            (b"move_mount", None),
+            (b"open_tree", None),
+            (b"mount_setattr", None),
+            (b"pivot_root", None),
+            (b"fsopen", None),
+            (b"fsmount", None),
+            (b"fspick", None),
+            (b"chroot", None),
+            (b"ptrace", None),
             (b"setns", None),
         ):
             nr = SECCOMP.seccomp_syscall_resolve_name(name)
-            # SCMP_CMP_GT on argument zero, or unconditionally for io_uring.
-            rule = c.byref(Comparison(0, 6, family, 0)) if family is not None else None
+            # Permit the factory's one exact namespace operation (NE); bound socket families (GT).
+            comparison = 1 if name == b"unshare" else 6
+            rule = (
+                c.byref(Comparison(0, comparison, family, 0))
+                if family is not None
+                else None
+            )
             if nr < 0 or SECCOMP.seccomp_rule_add_array(
                 ctx, deny, nr, int(rule is not None), rule
             ):
@@ -78,8 +94,7 @@ def private(path: Path, uid: int) -> None:
         raise OSError(c.get_errno(), "Cannot create disposable storage")
 
 
-def prepare(chat: inference.Chat) -> None:
-    settings = chat.settings
+def prepare() -> None:
     if os.getpid() != 1 or os.getuid() != 0 or Path("/proc/self").exists():
         raise RuntimeError("Not a private root")
     if socket.if_nameindex() != [(1, "lo")]:
@@ -113,7 +128,11 @@ def prepare(chat: inference.Chat) -> None:
         private(path, MODEL)
     # Only the engine and adapter share the inference socket.
     os.chown("/engine/ipc", MODEL, RELAY)
-    os.chmod("/engine/ipc", 0o710)
+    os.chmod("/engine/ipc", 0o2710)
+
+
+def catalog_for(chat: inference.Chat) -> None:
+    settings = chat.settings
     catalog = {
         "slug": settings.model,
         "base_instructions": chat.instructions,
@@ -207,6 +226,7 @@ def worker(settings: Settings, filename: str) -> int:
         os.chroot("/engine")
         os.chdir("/tmp")
         assume(MODEL)
+        os.umask(0o007)
         threads = str(settings.threads)
         os.execve(
             "/server",
@@ -255,39 +275,50 @@ def ready() -> bool:
             return False
 
 
-def wait_for_model(pid: int) -> bool:
-    until = time.monotonic() + 360
-    while time.monotonic() < until:
-        if ready():
-            os.chown(inference.ENGINE, MODEL, RELAY)
-            os.chmod(inference.ENGINE, 0o660)
-            return True
-        readable, _, _ = select.select([pid, 0], [], [], 0.2)
-        if pid in readable:
-            raise RuntimeError("The inference worker stopped")
-        if 0 in readable:
-            chunk = os.read(0, 4096)
-            if not chunk or b"\x03" in chunk:
-                return False
+def wait_for_model(children: list[int], fd: int, deadline: float) -> bool:
+    # The unprivileged adapter owns HTTP. PID 1 can always cancel startup.
+    until = min(deadline, screen.now() + 360)
+    with os.fdopen(fd, "rb", buffering=0) as gate:
+        while (left := until - screen.now()) > 0:
+            readable, _, _ = select.select([*children, fd, 0], [], [], min(left, 0.5))
+            if screen.now() >= until:
+                break
+            if any(child in readable for child in children):
+                raise RuntimeError("Model startup failed")
+            if 0 in readable:
+                chunk = os.read(0, 4096)
+                if not chunk or b"\x03" in chunk:
+                    return False
+            if fd in readable:
+                if gate.read(1) != b"1":
+                    raise RuntimeError("Model startup failed")
+                return True
     raise TimeoutError("The inference worker did not start")
 
 
-def adapter(chat: inference.Chat) -> int:
+def adapter(chat: inference.Chat) -> tuple[int, int]:
     with socket.socket(socket.AF_INET) as listener:
         listener.bind(("127.0.0.1", 8080))
         listener.listen(1)
+        read, write = os.pipe()
         child = os.fork()
         if child:
-            return os.pidfd_open(child)
+            os.close(write)
+            return os.pidfd_open(child), read
         try:
             # Only the pre-bound listening socket crosses this boundary.
             os.dup2(listener.fileno(), 3)
             listener.detach()
-            os.closerange(4, os.sysconf("SC_OPEN_MAX"))
+            os.dup2(write, 4)
+            os.closerange(5, os.sysconf("SC_OPEN_MAX"))
             with open("/dev/null", "r+b") as null:
                 for fd in range(3):
                     os.dup2(null.fileno(), fd)
             assume(RELAY)
+            while not ready():
+                time.sleep(0.2)
+            os.write(4, b"1")
+            os.close(4)
             with socket.socket(fileno=3) as service:
                 while True:
                     client, _ = service.accept()
@@ -357,26 +388,31 @@ def main() -> None:
         time.sleep(2)
         return
     settings = Settings.load(Path("/"))
+    deadline = float(sys.argv[2]) + 60 * settings.idle_minutes
+    prepare()
+    runner = workspace.start(UI, limit_sockets)
     try:
         chat = inference.Chat.load(settings, Path("/prompt.md"))
     except (OSError, ValueError):
         print("Check prompt.md: expected nonempty UTF-8 text up to 64 KiB.", flush=True)
         time.sleep(2)
         sys.exit(1)
-    prepare(chat)
+    catalog_for(chat)
     print("Loading the local model…  Ctrl+C cancels.", flush=True)
     original = tty.setraw(0)
     try:
         model = worker(settings, sys.argv[1])
-        if not wait_for_model(model):
+        relay, gate = adapter(chat)
+        if not wait_for_model([model, relay, runner], gate, deadline):
             return
-        relay = adapter(chat)
         termios.tcflush(0, termios.TCIFLUSH)
-        runner = workspace.start(UI, assume)
         terminal, client = console(settings)
         assume(SCREEN)
         screen.relay(
-            terminal, [model, relay, runner, client], 60 * settings.idle_minutes
+            terminal,
+            [model, relay, runner, client],
+            60 * settings.idle_minutes,
+            deadline,
         )
     finally:
         termios.tcsetattr(0, termios.TCSANOW, original)

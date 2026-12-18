@@ -1,5 +1,6 @@
 """One command per PID namespace, with only /work shared across calls."""
 
+import ctypes as c
 import json
 import os
 import resource
@@ -7,11 +8,42 @@ import select
 import socket
 import subprocess
 import time
-from collections.abc import Callable
+from typing import Protocol
 
 LIMIT = 32 << 10
 UID = 1004
 SOCKET = "/box/run/workspace.sock"
+
+
+NAMESPACES = os.CLONE_NEWPID | os.CLONE_NEWNET | os.CLONE_NEWIPC
+LIBC = c.CDLL(None, use_errno=True)
+
+
+class Filter(Protocol):
+    def __call__(
+        self, highest: socket.AddressFamily, *, factory: bool = False
+    ) -> None: ...
+
+
+def capabilities(*, construct: bool, active: bool) -> None:
+    # Linux capability ABI v3. Never retain userns root, DAC or chroot rights.
+    header = (c.c_uint32 * 2)(0x20080522, 0)
+    admin = 1 << 21  # CAP_SYS_ADMIN in the enclosure's user namespace only
+    data = (c.c_uint32 * 6)(admin if active else 0, admin if construct else 0)
+    if LIBC.capset(header, data):
+        raise OSError(c.get_errno(), "Cannot restrict command factory")
+
+
+def factory(restrict: Filter) -> None:
+    if LIBC.prctl(8, 1, 0, 0, 0):  # PR_SET_KEEPCAPS
+        raise OSError(c.get_errno(), "Cannot construct command factory")
+    os.setgroups([])
+    os.setgid(UID)
+    os.setuid(UID)
+    capabilities(construct=True, active=False)
+    if LIBC.prctl(8, 0, 0, 0, 0):
+        raise OSError(c.get_errno(), "Cannot clear keepcaps")
+    restrict(socket.AF_UNIX, factory=True)
 
 
 def limits() -> None:
@@ -25,12 +57,8 @@ def limits() -> None:
         resource.setrlimit(kind, (value, value))
 
 
-def run(
-    peer: socket.socket, command: bytes, drop: Callable[[int], None]
-) -> tuple[int, str]:
+def run(peer: socket.socket, command: bytes) -> tuple[int, str]:
     # The shell is PID 1. Even a daemonized descendant dies with it.
-    os.unshare(os.CLONE_NEWPID | os.CLONE_NEWNET | os.CLONE_NEWIPC)
-    drop(UID)
     with subprocess.Popen(
         ["/bin/bash", "--noprofile", "--norc", "-s"],
         stdin=subprocess.PIPE,
@@ -82,7 +110,7 @@ def run(
             job.kill()
 
 
-def exchange(peer: socket.socket, drop: Callable[[int], None]) -> None:
+def exchange(peer: socket.socket) -> None:
     peer.settimeout(5)
     with peer.makefile("rb") as stream:
         size = stream.read(4)
@@ -95,13 +123,13 @@ def exchange(peer: socket.socket, drop: Callable[[int], None]) -> None:
     if b"\0" in command or not command.decode().strip():
         return
     limits()
-    status, text = run(peer, command, drop)
+    status, text = run(peer, command)
     peer.sendall(
         json.dumps({"exit": status, "output": text}, ensure_ascii=False).encode()
     )
 
 
-def start(client: int, drop: Callable[[int], None]) -> int:
+def start(client: int, restrict: Filter) -> int:
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(SOCKET)
         os.chown(SOCKET, client, client)
@@ -120,6 +148,7 @@ def start(client: int, drop: Callable[[int], None]) -> int:
                     os.dup2(null.fileno(), fd)
             os.chroot("/lab")
             os.chdir("/work")
+            factory(restrict)
             with socket.socket(fileno=3) as service:
                 while True:
                     peer, _ = service.accept()
@@ -128,7 +157,11 @@ def start(client: int, drop: Callable[[int], None]) -> int:
                         if not pid:
                             try:
                                 service.close()
-                                exchange(peer, drop)
+                                capabilities(construct=True, active=True)
+                                os.unshare(NAMESPACES)
+                                capabilities(construct=False, active=False)
+                                restrict(socket.AF_UNIX)
+                                exchange(peer)
                             finally:
                                 os._exit(0)
                         os.waitpid(pid, 0)

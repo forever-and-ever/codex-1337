@@ -12,7 +12,8 @@ Python 3, ripgrep and core utilities. Each command gets 60 seconds and
 There's no web access, MCP or mounted desktop folder.
 
 Quit, close the window or let the keyboard idle timer expire to lock
-the vault. The timer runs even during inference. The work files, private
+the vault. The timer starts at unlock and runs through model loading and
+inference. Ctrl+C also cancels startup. The work files, private
 prompt, client settings and chat history survive. Only one login or
 external mount can use the vault at a time.
 
@@ -21,26 +22,25 @@ external mount can use the vault at a time.
 Close the enclave window. From an ordinary local terminal:
 
 ```sh
-sudo cryptsetup open /var/lib/codex-vault/volume.luks codex-vault
-sudo mount -t ext4 -o nodev,nosuid,noexec /dev/mapper/codex-vault /var/lib/codex-vault/mnt
+sudo /usr/local/libexec/codex-enclave/admin.py mount
 ```
 
 Under `/var/lib/codex-vault/mnt`:
 
-- `work/` contains the model's files. Treat them as untrusted.
+- `work/` is the model’s separate 12 GiB filesystem. Treat its files as untrusted.
 - `home/.codex/` contains your settings and history.
 - `prompt/prompt.md` supplies the system prompt at login. Use nonempty
   UTF-8 text without NULs, up to 64 KiB. Keep mode 0600.
 
 Edit as the desktop user who created the vault. Keep all three directories
-private (0700). Don't link files between them. **While mounted externally,
+private (0700). Leave the hidden workspace image alone. **While mounted externally,
 ordinary desktop programs can access these files.** Copies, editor backups
 and index entries outside the mount aren't protected by the vault.
 
 Close files and leave the mount before locking it:
 
 ```sh
-sudo umount /var/lib/codex-vault/mnt && sudo cryptsetup close codex-vault
+sudo /usr/local/libexec/codex-enclave/admin.py unmount
 ```
 
 ## Boundary
@@ -59,6 +59,13 @@ the complete stream before forwarding a call. The command runs under a
 separate user, filesystem root, network and PID namespace. The client has
 no shell; its ordinary file picker doesn't browse the runner's files.
 
+The 16 GiB LUKS2 vault reserves 12 GiB for work. The remaining space
+(roughly 4 GiB before overhead) holds the home and prompt. Filling the
+workspace cannot consume the home's free blocks or inodes. Encryption
+protects the closed vault's confidentiality, not its integrity against
+offline modification. Use the helper for both mounts; opening the same
+image separately under another name can corrupt it.
+
 **Trust the desktop.** The terminal relay filters title and clipboard
 commands, but X11 clients can observe input and pixels. Mouse selection
 can publish text to X11 PRIMARY. See the
@@ -71,7 +78,9 @@ account, model or service. The distribution binary alone does not implement
 the switch. Provision separately on a trusted host. The reference package
 targets x86-64 Linux, Python 3.14, util-linux with `su --pty` and subordinate
 ID mapping, Bubblewrap with descriptor binds, libseccomp, Alacritty, sudo,
-cryptsetup, ext4 and util-linux mount with ID mappings.
+cryptsetup, ext4, loop devices, util-linux mount with ID mappings,
+GNU mv with atomic exchange, and systemd with cgroup v2 memory and task
+limits. The session runs in one scope with swap disabled.
 Check the shared library lists in [login.py](../scripts/enclave/login.py)
 against the host. The worker must support the pinned Responses dialect,
 including `/health`, `/v1/responses/input_tokens` and streamed function calls.
@@ -81,7 +90,11 @@ its own password for every ordinary `su --login`, that restricted shells
 cannot be overridden and that remote login to this account is denied.
 Do not add the login program to `/etc/shells`. Provisioning does not change
 PAM, SSH or the shell list. Activation adds a single sudoers entry for the
-fixed unlock helper.
+fixed unlock helper. The installer checks the supported local policy:
+`su-l` authenticates with pam_rootok then pam_unix; where sshd is present,
+its global rules must explicitly exclude the login. Review any conditional
+SSH rules separately. The account needs one disjoint high range of at least
+1,004 subordinate UIDs and GIDs each.
 
 Outside the checkout, create a private TOML file. Supply the reviewed paths
 and SHA-256 digests. List every weight shard in order, starting with the
@@ -97,6 +110,8 @@ idle_minutes = 30
 threads = 8
 context = 32768
 reply = 4096
+memory_gib = 72
+tasks = 256
 
 [server]
 path = "/srv/model/llama-server"
@@ -112,7 +127,8 @@ sha256 = "..."
 ```
 
 Run `python3 -m unittest discover -s scripts/enclave` to check the text and
-terminal boundaries. Build a fresh private directory as the ordinary user. Pass the reviewed
+terminal boundaries. Build a fresh private directory as the ordinary user.
+Pass the reviewed
 Codex executable, not the shell launcher. Inspect the package and manifest
 before administrator installation.
 
@@ -135,3 +151,38 @@ On a first install, set the account password with `sudo passwd offline-chat`
 after activation. Substitute the configured account name. The installation
 is independent of ordinary Codex upgrades. Lock the account to prevent new
 logins; closing the active window is a separate action.
+
+## Updating an existing vault installation
+
+Build a fresh bundle as above. Keep the reviewed old and new manifest
+SHA-256 values. Stage it with the new digest first. Close the enclave and
+any external mount before switching. Neither step unlocks the vault.
+
+```sh
+sudo /usr/bin/python3 -ISB scripts/enclave/provision.py /path/to/bundle NEW_SHA256 OLD_SHA256
+sudo /usr/local/libexec/codex-enclave.pending/admin.py update OLD_SHA256 NEW_SHA256
+```
+
+If interrupted after the exchange, finish with the same `update` arguments
+using the live `/usr/local/libexec/codex-enclave/admin.py`. To switch back
+to the retained package, provided it supports the current layout:
+
+```sh
+sudo /usr/local/libexec/codex-enclave/admin.py rollback NEW_SHA256 OLD_SHA256
+```
+
+### One-time migration from a shared filesystem
+
+Before updating, make sure the vault has 12 GiB plus 64 MiB free.
+Back up anything irreplaceable. After the package switch, run:
+
+```sh
+sudo /usr/local/libexec/codex-enclave/admin.py migrate
+```
+
+Enter your existing vault passphrase. Migration checks the prompt byte for
+byte, leaves the home in place and moves the old work directory to
+`previous-work/` inside the vault. The model starts with an empty `work/`.
+Mount externally to retrieve or discard the old files; they count against
+the private allocation. If interrupted, rerun `migrate`. Once the split
+starts you cannot roll back to a package that expects a shared filesystem.

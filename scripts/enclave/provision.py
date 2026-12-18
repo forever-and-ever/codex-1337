@@ -19,7 +19,7 @@ from pathlib import Path
 
 DESTINATION = Path("/usr/local/libexec/codex-enclave")
 PENDING = DESTINATION.with_suffix(".pending")
-ADMIN = {"activate.py", "unlock.py"}
+ADMIN = {"activate.py", "unlock.py", "admin.py"}
 EXECUTABLE = {"window.py", "login.py", "codex", "llama-server"}
 PRIVATE = {
     "workspace.py",
@@ -34,6 +34,7 @@ FILES = (
     | PRIVATE
     | ADMIN
     | {
+        "layout",
         "settings.py",
         "settings.json",
         "chat.jinja",
@@ -87,8 +88,9 @@ def main() -> None:
         info = parent.stat()
         if info.st_uid or info.st_mode & 0o022:
             sys.exit("Expected administrator-controlled installation directory")
-    if os.path.lexists("/var/lib/codex-vault"):
-        sys.exit("Already provisioned; do not replace an existing vault")
+    vault = os.path.lexists("/var/lib/codex-vault")
+    if vault and (not root.is_dir() or len(sys.argv) != 4):
+        sys.exit("Expected an existing login and previous manifest digest")
     if str(shell) in Path("/etc/shells").read_text().split():
         sys.exit("The restricted program must not be listed as a normal shell")
     with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
@@ -149,7 +151,12 @@ def main() -> None:
             (stage / name).chmod(0o500)
         stage.chmod(0o755)
         stage.rename(PENDING)
-    print(f"Set up the vault locally: sudo {PENDING}/activate.py")
+    if vault:
+        print(
+            f"Verified package ready: sudo {PENDING}/admin.py update {sys.argv[3]} {sys.argv[2]}"
+        )
+    else:
+        print(f"Set up the vault locally: sudo {PENDING}/activate.py")
 
 
 if __name__ == "__main__":

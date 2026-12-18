@@ -15,6 +15,8 @@ class Settings:
     threads: int
     context: int
     reply: int
+    memory_gib: int = 72
+    tasks: int = 256
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", self.account):
@@ -23,12 +25,23 @@ class Settings:
             raise ValueError("Expected a local model name")
         if not all(
             type(x) is int
-            for x in (self.idle_minutes, self.threads, self.context, self.reply)
+            for x in (
+                self.idle_minutes,
+                self.threads,
+                self.context,
+                self.reply,
+                self.memory_gib,
+                self.tasks,
+            )
         ):
             raise ValueError("Expected integer limits")
+        if not (
+            1 <= self.memory_gib <= 1024 and self.threads + 64 <= self.tasks <= 4096
+        ):
+            raise ValueError("Invalid session budget")
         if not (1 <= self.idle_minutes <= 120 and 1 <= self.threads <= 256):
             raise ValueError("Invalid idle or worker limits")
-        if not (1 <= self.reply <= self.context // 4 <= 262144):
+        if not (1 <= self.reply <= self.context // 4 and self.context <= 262144):
             raise ValueError("Invalid inference limits")
 
     @classmethod

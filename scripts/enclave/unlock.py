@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -ISB
 """The only privileged login operation. No caller-selected operands."""
 
+import contextlib
 import fcntl
+import grp
 import os
 import pwd
 import resource
@@ -27,7 +29,7 @@ def namespace() -> None:
     run("/usr/bin/mount", "-n", "--make-rprivate", "/")
 
 
-def mount(store: Path, name: str, *, initialize: bool = False) -> None:
+def mount(store: Path, name: str, *, initialize: bool = False) -> float:
     """Leave only kernel-owned lifetimes once the mount exists."""
     image = store / "volume.luks"
     info = image.lstat()
@@ -57,6 +59,7 @@ def mount(store: Path, name: str, *, initialize: bool = False) -> None:
             name,
         )
         try:
+            unlocked = time.clock_gettime(time.CLOCK_BOOTTIME)
             if initialize:
                 run("/usr/bin/mkfs.ext4", "-q", "-m", "0", "-E", "nodiscard", device)
             run(
@@ -73,22 +76,81 @@ def mount(store: Path, name: str, *, initialize: bool = False) -> None:
             run("/usr/bin/cryptsetup", "close", "--deferred", name)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+    return unlocked
 
 
 def subordinate(kind: str, entry: pwd.struct_passwd) -> int:
-    rows = [
-        row.split(":")
-        for row in Path("/etc/sub" + kind).read_text().splitlines()
-        if row.startswith((entry.pw_name + ":", str(entry.pw_uid) + ":"))
-    ]
-    if len(rows) != 1 or int(rows[0][2]) < 1004 or int(rows[0][1]) < 1:
+    ranges = []
+    for line in Path("/etc/sub" + kind).read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        user, begin, count = line.split(":")
+        ranges.append((user, int(begin), int(begin) + int(count)))
+    owned = [row for row in ranges if row[0] in (entry.pw_name, str(entry.pw_uid))]
+    if len(owned) != 1:
         raise ValueError("Expected one subordinate ID range")
-    # unshare --map-root-user --map-auto reserves inner 0 for the login.
-    return int(rows[0][1]) - 1
+    name, start, end = owned[0]
+    ids = (
+        [p.pw_uid for p in pwd.getpwall()]
+        if kind == "uid"
+        else [g.gr_gid for g in grp.getgrall()] + [p.pw_gid for p in pwd.getpwall()]
+    )
+    if (
+        start < 65536
+        or end > 0xFFFFFFFF
+        or end - start < 1004
+        or any(start <= i < end for i in ids)
+        or any(other != name and a < end and b > start for other, a, b in ranges)
+    ):
+        raise ValueError("Invalid or overlapping subordinate ID range")
+    return start - 1
+
+
+WORK_SIZE = 12 << 30
+IMAGE = ".workspace.ext4"
+LAYOUT = b"split-ext4-v1\n"
+
+
+def require_private(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if info.st_mode != stat.S_IFDIR | 0o700 or not info.st_uid or not info.st_gid:
+        raise ValueError("Invalid vault ownership")
+    return info
+
+
+def attach_work(root: Path) -> None:
+    image = root / IMAGE
+    info = image.lstat()
+    target = root / "work"
+    if (
+        info.st_uid
+        or info.st_mode != stat.S_IFREG | 0o600
+        or info.st_nlink != 1
+        or info.st_size != WORK_SIZE
+        or info.st_blocks * 512 < WORK_SIZE
+        or target.lstat().st_mode != stat.S_IFDIR
+        or target.lstat().st_uid
+    ):
+        raise ValueError("Expected a reserved workspace image and closed mountpoint")
+    run(
+        "/usr/bin/mount",
+        "-ni",
+        "-t",
+        "ext4",
+        "-o",
+        "loop,nodev,nosuid,noexec,nodiscard",
+        image,
+        target,
+    )
+    if target.stat().st_dev == root.stat().st_dev:
+        raise ValueError("Workspace not mounted")
 
 
 def views(store: Path, entry: pwd.struct_passwd) -> None:
     """On disk the desktop owner has ordinary files. Map just one UID per view."""
+    root = store / "mnt"
+    if (root / "work").stat().st_dev == root.stat().st_dev:
+        raise ValueError("No separate work filesystem")
     user = subordinate("uid", entry)
     group = subordinate("gid", entry)
     for folder, uid, gid in (
@@ -98,9 +160,7 @@ def views(store: Path, entry: pwd.struct_passwd) -> None:
     ):
         source = store / "mnt" / folder
         target = store / folder
-        info = source.lstat()
-        if not info.st_uid or not info.st_gid or info.st_mode != stat.S_IFDIR | 0o700:
-            raise ValueError("Invalid vault ownership")
+        info = require_private(source)
         run(
             "/usr/bin/mount",
             "-n",
@@ -117,7 +177,7 @@ def views(store: Path, entry: pwd.struct_passwd) -> None:
             raise ValueError("Incorrect vault ID mapping")
 
 
-def launch(entry: pwd.struct_passwd) -> None:
+def launch(entry: pwd.struct_passwd, unlocked: float) -> None:
     import login
 
     os.setgroups([])
@@ -125,13 +185,53 @@ def launch(entry: pwd.struct_passwd) -> None:
     os.setresuid(entry.pw_uid, entry.pw_uid, entry.pw_uid)
     prompt = login.open_prompt(STORE / "prompt/prompt.md")
     args = login.enclosure(
-        ROOT, login.volumes(ROOT), prompt, STORE / "home", STORE / "work"
+        ROOT, login.volumes(ROOT), prompt, STORE / "home", STORE / "work", unlocked
     )
     os.execve(args[0], args, ENV)
 
 
+def exclusive(store: Path, name: str, *, closing: bool = False) -> int:
+    lock = os.open(store, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not closing and (
+            os.path.lexists(Path("/dev/mapper") / name) or (store / "mnt").is_mount()
+        ):
+            raise BlockingIOError
+    except BaseException:
+        os.close(lock)
+        raise
+    return lock
+
+
+def scope(uid: int, memory: int, tasks: int) -> None:
+    # A transient scope preserves the controlling TTY and the host CPU fence.
+    os.execve(
+        "/usr/bin/systemd-run",
+        [
+            "systemd-run",
+            "--scope",
+            "--collect",
+            "--quiet",
+            "--slice=system.slice",
+            f"--property=MemoryMax={memory}",
+            "--property=MemorySwapMax=0",
+            f"--property=TasksMax={tasks}",
+            "--",
+            str(ROOT / "unlock.py"),
+            "--bounded",
+        ],
+        {**ENV, "SUDO_UID": str(uid)},
+    )
+
+
 def main() -> None:
-    if len(sys.argv) != 1 or os.getuid() or os.geteuid() or not sys.flags.isolated:
+    if (
+        sys.argv[1:] not in ([], ["--bounded"])
+        or os.getuid()
+        or os.geteuid()
+        or not sys.flags.isolated
+    ):
         sys.exit("Use codex --enclave.")
     os.umask(0o077)
     os.chdir("/")
@@ -140,7 +240,8 @@ def main() -> None:
     sys.path.insert(0, str(ROOT))
     from settings import Settings
 
-    entry = pwd.getpwnam(Settings.load(ROOT).account)
+    settings = Settings.load(ROOT)
+    entry = pwd.getpwnam(settings.account)
     if (
         not entry.pw_uid
         or not entry.pw_gid
@@ -152,12 +253,34 @@ def main() -> None:
     ):
         sys.exit("Expected a private login terminal.")
     os.environ.clear()
-    lock = os.open(STORE, os.O_DIRECTORY | os.O_NOFOLLOW)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    namespace()
-    mount(STORE, NAME)
-    views(STORE, entry)
-    launch(entry)
+    memory = settings.memory_gib << 30
+    if not sys.argv[1:]:
+        scope(entry.pw_uid, memory, settings.tasks)
+    cg = Path("/sys/fs/cgroup") / Path(
+        "/proc/self/cgroup"
+    ).read_text().strip().removeprefix("0::/").lstrip("/")
+    for file, ceiling in (
+        ("memory.max", memory),
+        ("memory.swap.max", 0),
+        ("pids.max", settings.tasks),
+    ):
+        if int((cg / file).read_text()) > ceiling:
+            raise ValueError("Missing session limits")
+    # The directory lock transfers exclusion to the fixed, deferred mapper
+    # at exec. No descriptor into host storage may pass to the client.
+    lock = exclusive(STORE, NAME)
+    with contextlib.ExitStack() as stack:
+        stack.callback(os.close, lock)
+        if (
+            not (STORE / "layout").is_file()
+            or (STORE / "layout").read_bytes() != LAYOUT
+        ):
+            sys.exit("Run the offline workspace migration first.")
+        namespace()
+        unlocked = mount(STORE, NAME)
+        attach_work(STORE / "mnt")
+        views(STORE, entry)
+        launch(entry, unlocked)
 
 
 if __name__ == "__main__":

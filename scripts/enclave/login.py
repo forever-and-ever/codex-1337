@@ -77,7 +77,12 @@ def open_prompt(path: Path) -> int:
 
 
 def enclosure(
-    root: Path, weights: list[tuple[str, int]], prompt: int, home: Path, work: Path
+    root: Path,
+    weights: list[tuple[str, int]],
+    prompt: int,
+    home: Path,
+    work: Path,
+    unlocked: float,
 ) -> list[str]:
     args = [
         "/usr/bin/unshare",
@@ -186,7 +191,13 @@ def enclosure(
     for name, fd in weights:
         args += ["--ro-bind-fd", str(fd), "/engine/weights/" + name]
     args += ["--chdir", "/", "--remount-ro", "/"]
-    args += ["/usr/bin/python3.14", "-ISBu", "/session.py", weights[0][0]]
+    args += [
+        "/usr/bin/python3.14",
+        "-ISBu",
+        "/session.py",
+        weights[0][0],
+        str(unlocked),
+    ]
     return args
 
 

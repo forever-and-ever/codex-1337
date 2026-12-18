@@ -91,6 +91,7 @@ def main() -> None:
     owner = pwd.getpwuid(int(os.environ["SUDO_UID"]))
     os.environ.clear()
     sys.path.insert(0, str(PENDING))
+    import admin
     import unlock
     from settings import Settings
 
@@ -102,6 +103,7 @@ def main() -> None:
         or entry.pw_shell != str(LIVE / "login.py")
     ):
         sys.exit("Expected a separate desktop user and offline login")
+    admin.check_host(entry)
     lock = os.open(PENDING, os.O_DIRECTORY)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if os.path.lexists(unlock.STORE) or os.path.lexists(SUDOERS):
@@ -124,9 +126,8 @@ def main() -> None:
         stage = Path(tmp) / "vault"
         stage.mkdir(mode=0o700)
         initialize(stage, owner, text)
-        unlock.views(stage, entry)
-        for name in ("work", "home", "prompt", "mnt"):
-            unlock.run("/usr/bin/umount", "-n", stage / name)
+        admin.split(stage, entry)
+        unlock.run("/usr/bin/umount", "-n", stage / "mnt")
         stage.chmod(0o711)
         # The vault is durable before the new login becomes reachable.
         stage.rename(unlock.STORE)

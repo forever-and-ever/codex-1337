@@ -285,6 +285,27 @@ before publishing a call. Failure can leave a partial text preview, never
 a successful completion or partial command. The startup and step policies
 still intersect. A narrower caller cannot acquire the workspace tool.
 
+The package, vault layout and session have independent lifetimes. Login
+and maintenance exclude each other from unlock to last mount release.
+A package exchange admits one verified generation, never a mixture. It
+cannot change the vault, login or authentication policy. Rollback requires
+layout compatibility. Splitting storage preserves the prompt byte for byte.
+Working files have a separate block and inode budget. Missing work storage
+is a startup failure, never permission to use the underlying directory.
+
+The command factory starts without the prompt. Only a fixed namespace
+construction step precedes the command handler's privilege drop; no command
+bytes are interpreted before it. No privileged operation resolves a worker
+socket or parses a worker response. The keyboard lease starts at unlock;
+pointer and focus reports are inert regardless of read boundaries. Startup
+has an independent absolute deadline. Neither deadline depends on progress
+at the worker.
+
+Without a workspace declaration, or with tool choice `none`, no command
+is permitted. Automatic choice permits one command, or up to sixteen with
+explicit parallelism. Unsupported choices fail. A batch outside the
+allowance authorizes no part of itself.
+
 Trust the administrator, OS, installed software, login stack and desktop
 (including programs with display access). Encryption covers the closed
 vault, not an external copy, memory, host swap or hibernation, screen

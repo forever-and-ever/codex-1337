@@ -10,6 +10,7 @@ import socket
 import threading
 from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass, field
+from enum import IntEnum
 from pathlib import Path
 from typing import BinaryIO, Self
 
@@ -75,10 +76,25 @@ class Chat:
         return cls(settings, text)
 
 
+class Allowance(IntEnum):
+    NONE = 0
+    SINGLE = 1
+    BATCH = 16
+
+    @classmethod
+    def resolve(cls, request: Object, declared: bool) -> "Allowance":
+        choice = request.get("tool_choice", "auto")
+        parallel = request.get("parallel_tool_calls", False)
+        require(choice in ("auto", "none") and type(parallel) is bool)
+        if not declared or choice == "none":
+            return cls.NONE
+        return cls.BATCH if parallel else cls.SINGLE
+
+
 @dataclass(frozen=True, slots=True)
 class Request:
     payload: bytes
-    workspace: bool
+    allowance: Allowance
 
 
 def declaration(raw: object) -> Object:
@@ -126,6 +142,7 @@ def project(data: bytes, chat: Chat) -> Request:
     if not isinstance(tools, list) or len(tools) > 1:
         raise ValueError("Unexpected tool list")
     declared = [declaration(tool) for tool in tools]
+    allowance = Allowance.resolve(request, bool(declared))
     messages: list[Object] = []
     items = request["input"]
     if not isinstance(items, list):
@@ -182,14 +199,15 @@ def project(data: bytes, chat: Chat) -> Request:
             "model": profile.model,
             "instructions": chat.instructions,
             "input": messages,
-            "tools": declared,
+            "tools": declared if allowance else [],
+            "parallel_tool_calls": allowance is Allowance.BATCH,
             "stream": True,
             "store": False,
             "max_output_tokens": profile.reply,
         }
     )
     require(len(payload) <= MAX_REQUEST)
-    return Request(payload, bool(declared))
+    return Request(payload, allowance)
 
 
 def read_request(client: socket.socket) -> bytes:
@@ -270,7 +288,7 @@ def frame(packet: Object) -> bytes:
 
 
 def response_stream(
-    blocks: Iterable[bytes], profile: Settings, count: int, *, workspace: bool
+    blocks: Iterable[bytes], profile: Settings, count: int, *, allowance: Allowance
 ) -> Iterator[bytes]:
     """Text may stream. No executable item leaves until the entire response checks."""
     stream = packets(blocks)
@@ -303,8 +321,10 @@ def response_stream(
         output.append(final)
         held.extend(closing)
         added = read()
+    calls = 0
     while added["type"] == "response.output_item.added":
-        require(workspace and len(output) < 16)
+        calls += 1
+        require(calls <= allowance and len(output) < 16)
         index = len(output)
         item_id = obj(added["item"])["id"]
         if not isinstance(item_id, str) or not re.fullmatch(
@@ -497,7 +517,7 @@ def exchange(client: socket.socket, chat: Chat) -> None:
                 b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
             for packet in response_stream(
-                chunks(reply.fp, MAX_STREAM), profile, count, workspace=route.workspace
+                chunks(reply.fp, MAX_STREAM), profile, count, allowance=route.allowance
             ):
                 client.sendall(packet)
     except (
