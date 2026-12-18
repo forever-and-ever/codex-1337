@@ -166,6 +166,14 @@ once per turn while it applies. A warning cannot authorize a request.
 - Resolve transcript format and visibility independently by latest
   revision, breaking ties to the right. A visibility toggle preserves format.
 
+### Agents list
+
+In each live inventory, group an otherwise unloaded task with Stopped
+if its last update is less than 24 hours old. At 24 hours it belongs to
+Old unloaded, the only group hidden by default. Use one cutoff for all
+hosts, counts, filters and headings. This changes neither runtime status
+nor Resume or Fork history.
+
 ### Live work
 
 The projection belongs to one attached thread. An operation has one

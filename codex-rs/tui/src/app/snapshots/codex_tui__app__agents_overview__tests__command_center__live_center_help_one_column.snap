@@ -21,7 +21,7 @@ expression: "screen(&view, width, height)"
   View
   ⌃f    Search
   ⌃s    Change grouping
-  u     Hide unloaded tasks
+  u     Hide old unloaded
   tab   Next status filter
   ⇧tab  Previous status filter
 

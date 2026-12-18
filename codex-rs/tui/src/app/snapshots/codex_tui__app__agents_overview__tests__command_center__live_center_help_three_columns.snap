@@ -3,14 +3,14 @@ source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, width, height)"
 ---
   Agent command center  Recent
-   All 3   Needs intervention 1   Active 0   Stopped 1   Unloaded 1
+   All 3   Needs intervention 1   Active 0   Stopped 1   Old unloaded 1
   ────────────────────────────────────────────────────────────────────────────────────────────────
   Task shortcuts
 
   Navigate                    View                            Tasks
   ⌃c          Quit            ⌃f    Search                    ⌃n     New task
   esc         Back to chat    ⌃s    Change grouping           ⌃o     Resume
-  enter/→/⌃l  Open            u     Hide unloaded tasks       f      Fork
+  enter/→/⌃l  Open            u     Hide old unloaded         f      Fork
   ↑/⌃p/⌃k/k   Up              tab   Next status filter        ⌃r     Rename
   ↓/⌃j/j      Down            ⇧tab  Previous status filter    ⌃x     Stop
   pgup/⌃b     Page up                                         ⌃a/⌃e  Archive

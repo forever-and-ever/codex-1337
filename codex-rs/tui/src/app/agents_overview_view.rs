@@ -99,7 +99,7 @@ impl AgentsOverviewGroup {
             Self::NeedsIntervention => "Needs intervention",
             Self::Active => "Active",
             Self::Stopped => "Stopped",
-            Self::Unloaded => "Unloaded",
+            Self::Unloaded => "Old unloaded",
         }
     }
 }
@@ -432,6 +432,7 @@ impl AgentsOverviewView {
             AgentsOverviewGroup::Stopped if row.thread.status == ThreadStatus::SystemError => {
                 "Error"
             }
+            AgentsOverviewGroup::Unloaded => "Unloaded",
             group => group.label(),
         };
         (label, crate::agent_status::marker(Some(&row.thread.status)))

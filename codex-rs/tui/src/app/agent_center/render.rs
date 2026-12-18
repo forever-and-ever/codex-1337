@@ -252,7 +252,11 @@ impl Renderable for AgentsOverviewView {
                 .iter()
                 .map(|group| {
                     let label = group.map_or(
-                        if state.show_unloaded { "All" } else { "Loaded" },
+                        if state.show_unloaded {
+                            "All"
+                        } else {
+                            "Loaded + recent"
+                        },
                         AgentsOverviewGroup::label,
                     );
                     let count = self

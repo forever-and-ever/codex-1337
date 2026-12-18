@@ -4,6 +4,7 @@
 use super::super::App;
 use super::super::agents_overview::AgentsOverviewState;
 use super::super::agents_overview_discovery::matches_query;
+use super::AgentsOverviewGroup;
 use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
@@ -11,6 +12,7 @@ use super::AgentsOverviewViewState;
 use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
+use chrono::Utc;
 use codex_app_server_protocol::Thread;
 use std::path::Path;
 
@@ -23,6 +25,23 @@ pub(super) fn model_name(thread: &Thread) -> &str {
 }
 
 impl AgentsOverviewRow {
+    pub(in crate::app) fn order_live(rows: &mut [Self]) {
+        // Classify the merged inventory once, after family status and host deduplication.
+        let cutoff = Utc::now().timestamp() - 24 * 60 * 60;
+        for row in rows.iter_mut() {
+            if row.group == AgentsOverviewGroup::Unloaded && row.thread.updated_at > cutoff {
+                row.group = AgentsOverviewGroup::Stopped;
+            }
+        }
+        rows.sort_unstable_by(|left, right| {
+            left.group
+                .cmp(&right.group)
+                .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
+                .then_with(|| left.thread.id.cmp(&right.thread.id))
+                .then_with(|| left.key.backend.cmp(&right.key.backend))
+        });
+    }
+
     pub(super) fn project_key(&self) -> (&Path, BackendId) {
         (self.thread.cwd.as_path(), self.key.backend)
     }

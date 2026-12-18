@@ -4,7 +4,7 @@ expression: "format!(\"Initial display:\\n{before}\\n\\nAfter subagents fail und
 ---
 Initial display:
   Agent command center  Group: Status  ⌃s
-   All 5   Needs intervention 1   Active 3   Stopped 1   Unloaded 0                tab/⇧tab filter
+   All 5   Needs intervention 1   Active 3   Stopped 1   Old unloaded 0            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                               │ Task details
   Needs intervention  1                                   │
@@ -24,7 +24,7 @@ Initial display:
 
 After subagents fail under Alpha and Ready task:
   Agent command center  Group: Status  ⌃s
-   All 5   Needs intervention 1   Active 3   Stopped 1   Unloaded 0                tab/⇧tab filter
+   All 5   Needs intervention 1   Active 3   Stopped 1   Old unloaded 0            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                               │ Task details
   Needs intervention  1                                   │

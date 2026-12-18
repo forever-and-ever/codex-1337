@@ -474,13 +474,7 @@ impl App {
             .as_ref()
             .is_some_and(|projection| projection.chronological)
         {
-            rows.sort_unstable_by(|left, right| {
-                left.group
-                    .cmp(&right.group)
-                    .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
-                    .then_with(|| left.thread.id.cmp(&right.thread.id))
-                    .then_with(|| left.key.backend.cmp(&right.key.backend))
-            });
+            AgentsOverviewRow::order_live(&mut rows);
         }
 
         let mut view = AgentsOverviewView::new(

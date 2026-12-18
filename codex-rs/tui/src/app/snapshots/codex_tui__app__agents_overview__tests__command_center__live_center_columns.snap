@@ -3,7 +3,7 @@ source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 160, 22)"
 ---
   Agent command center  Recent  ⌃s
-   All 6   Needs intervention 1   Active 1   Stopped 3   Unloaded 1                                                                            tab/⇧tab filter
+   All 6   Needs intervention 1   Active 1   Stopped 3   Old unloaded 1                                                                        tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                                                                   Status         Updated  │ Task details
   › ■ 📌  Current task  /tmp/project                                                           Stopped            now  │

@@ -569,7 +569,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     .map(|(id, title, cwd, status, age)| {
         let mut thread = overview_thread(id, /*parent_thread_id*/ None, title, status);
         thread.cwd = test_path_buf(cwd).abs().into();
-        thread.updated_at += age;
+        thread.updated_at += age - 2 * 86_400;
         thread
     })
     .collect();
@@ -641,7 +641,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
                     | "This directory"
                     | "Active  4"
                     | "Stopped  1"
-                    | "Unloaded  1"
+                    | "Old unloaded  1"
                     | "Elsewhere"
             )
         })
@@ -653,7 +653,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
             "This directory",
             "Active  4",
             "Stopped  1",
-            "Unloaded  1",
+            "Old unloaded  1",
             "Elsewhere"
         ]
     );
@@ -758,6 +758,7 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             crossterm::cursor::SetCursorStyle::SteadyBar
         );
         threads[0].status = ThreadStatus::NotLoaded;
+        threads[0].updated_at = 0;
         view = app.agents_overview_view(threads.clone(), Some(id));
         if key == KeyCode::Enter {
             for edit in [
@@ -836,16 +837,23 @@ async fn live_center_navigation_and_complete_hints() {
     let mut app = make_test_app_with_chat().await;
     app.agents_overview =
         crate::app::agents_overview::AgentsOverviewState::new(AgentsOverviewGrouping::Recent);
-    let ready = ThreadId::from_u128(/*value*/ 42);
+    let recent = ThreadId::from_u128(/*value*/ 42);
     let needs_you = ThreadId::from_u128(/*value*/ 43);
     let unloaded = ThreadId::from_u128(/*value*/ 44);
+    let mut old = overview_thread(
+        unloaded,
+        /*parent_thread_id*/ None,
+        "Unloaded task",
+        ThreadStatus::NotLoaded,
+    );
+    old.updated_at = 0;
     let mut view = app.agents_overview_view(
         vec![
             overview_thread(
-                ready,
+                recent,
                 /*parent_thread_id*/ None,
-                "Ready task",
-                ThreadStatus::Idle,
+                "Recent task",
+                ThreadStatus::NotLoaded,
             ),
             overview_thread(
                 needs_you,
@@ -855,19 +863,16 @@ async fn live_center_navigation_and_complete_hints() {
                     active_flags: vec![ThreadActiveFlag::WaitingOnUserInput],
                 },
             ),
-            overview_thread(
-                unloaded,
-                /*parent_thread_id*/ None,
-                "Unloaded task",
-                ThreadStatus::NotLoaded,
-            ),
+            old,
         ],
-        Some(ready),
+        Some(recent),
     );
     let selected =
         |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].key.thread_id;
     let initially_visible = screen(&view, 100, 24);
-    assert!(initially_visible.contains("Loaded 2") && !initially_visible.contains("Unloaded task"));
+    assert!(initially_visible.contains("Loaded + recent 2"));
+    assert!(initially_visible.contains("Stopped 1") && initially_visible.contains("△ Recent task"));
+    assert!(!initially_visible.contains("Unloaded task"));
     view.handle_key_event(KeyCode::Char('u').into());
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
@@ -908,7 +913,7 @@ async fn live_center_navigation_and_complete_hints() {
     view.handle_key_event(toggle);
     let filtered = screen(&view, 100, 24);
     assert!(
-        filtered.contains("Loaded 2") && !filtered.contains("Unloaded task"),
+        filtered.contains("Loaded + recent 2") && !filtered.contains("Unloaded task"),
         "{filtered}"
     );
     assert_ne!(selected(&view), unloaded);

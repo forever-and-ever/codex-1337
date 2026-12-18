@@ -10,7 +10,7 @@ expression: "screen(&view, width, height)"
   Navigate                    View
   ⌃c          Quit            ⌃f    Search
   esc         Back to chat    ⌃s    Change grouping
-  enter/→/⌃l  Open            u     Hide unloaded tasks
+  enter/→/⌃l  Open            u     Hide old unloaded
   ↑/⌃p/⌃k/k   Up              tab   Next status filter
   ↓/⌃j/j      Down            ⇧tab  Previous status filter
   pgup/⌃b     Page up

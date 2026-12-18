@@ -3,7 +3,7 @@ source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 40, 12)"
 ---
   Agent command center  Recent  ⌃s
-  ‹  Stopped 1   Unloaded 1
+  ‹  Stopped 1   Old unloaded 1
   ────────────────────────────────────
       Tasks
   › △ Unloaded task  /tmp/project

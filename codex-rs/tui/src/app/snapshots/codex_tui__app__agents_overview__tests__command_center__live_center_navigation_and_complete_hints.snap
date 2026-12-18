@@ -7,7 +7,7 @@ expression: "screen(&view, 40, 24)"
   ────────────────────────────────────
       Tasks
     ■ Needs input  /tmp/project
-    ■ Ready task  /tmp/project
+    △ Recent task  /tmp/project
   › △ Unloaded task  /tmp/project
 
 
