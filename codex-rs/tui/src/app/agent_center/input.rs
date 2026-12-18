@@ -161,7 +161,7 @@ impl AgentsOverviewView {
                 if key.kind == KeyEventKind::Press {
                     let mut state = self.state();
                     state.show_unloaded = !state.show_unloaded;
-                    if state.status_filter >= state.status_groups().len() {
+                    if state.status_filter >= status_groups(state.show_unloaded).len() {
                         state.status_filter = 0;
                     }
                     state.scroll = 0;
@@ -171,7 +171,7 @@ impl AgentsOverviewView {
             }
             Filter(direction) => {
                 let mut state = self.state();
-                let count = state.status_groups().len();
+                let count = status_groups(state.show_unloaded).len();
                 let step = match direction {
                     SectionDirection::Next => 1,
                     SectionDirection::Previous => count - 1,

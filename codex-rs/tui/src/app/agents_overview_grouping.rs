@@ -9,6 +9,7 @@ use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
 use super::AgentsOverviewViewState;
+use super::TaskList;
 use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
@@ -64,28 +65,41 @@ impl AgentsOverviewView {
     }
 
     pub(in crate::app) fn visible_indices(&self) -> Vec<usize> {
+        self.visible_tasks().indices
+    }
+
+    pub(super) fn visible_tasks(&self) -> TaskList {
         let state = self.state();
         let search = state.search.to_lowercase();
         let history = state.browsing_history();
-        let status_group = (!history)
-            .then_some(super::command_center::TASK_FILTERS[state.status_filter])
-            .flatten();
-        let visible = self.rows.iter().enumerate().filter_map(|(index, row)| {
-            (state.rename_target == Some(row.key)
-                || (state.includes_row(row)
-                    && (search.is_empty()
-                        || row
-                            .badge
-                            .as_ref()
-                            .is_some_and(|badge| badge.to_lowercase().contains(&search))
-                        || matches_query(&row.thread, &search))
-                    && status_group.is_none_or(|group| group == row.group)))
-            .then_some(index)
-        });
-        if history {
-            return visible.collect();
+        let matches = |row: &AgentsOverviewRow| {
+            state.in_selected_tab(row)
+                && (search.is_empty()
+                    || row
+                        .badge
+                        .as_ref()
+                        .is_some_and(|badge| badge.to_lowercase().contains(&search))
+                    || matches_query(&row.thread, &search))
+        };
+        // A page or host can change which tier wins without changing the user's toggle.
+        let tier = |hidden: bool| {
+            let state = &*state;
+            self.rows
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, row)| {
+                    (state.hidden_unloaded(row) == hidden && matches(row)).then_some(index)
+                })
+                .peekable()
+        };
+        let mut visible = tier(false);
+        let mut show_unloaded = history || state.show_unloaded;
+        if !show_unloaded && !search.is_empty() && visible.peek().is_none() {
+            visible = tier(true);
+            show_unloaded = visible.peek().is_some();
         }
-        match state.grouping {
+        let indices = match state.grouping {
+            _ if history => visible.collect(),
             AgentsOverviewGrouping::Project if state.browser.directory.is_some() => {
                 self.order_live_directory(&state, visible)
             }
@@ -135,6 +149,10 @@ impl AgentsOverviewView {
                 }
                 pinned
             }
+        };
+        TaskList {
+            indices,
+            show_unloaded,
         }
     }
 

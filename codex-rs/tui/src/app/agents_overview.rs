@@ -306,15 +306,9 @@ impl App {
         let owner = self.agents_overview_owner();
         let matches = &mut self.agents_overview.search_matches;
         if !matches.is_empty() {
-            let visible: HashSet<_> = view
-                .visible_indices()
-                .into_iter()
-                .map(|i| view.rows[i].key)
-                .filter(|key| key.backend == owner)
-                .map(|key| key.thread_id)
-                .collect();
+            let retained = view.retained_search_ids(owner);
             matches.retain(|id, _| {
-                visible.contains(id) || self.agents_overview.hidden_threads.contains(id)
+                retained.contains(id) || self.agents_overview.hidden_threads.contains(id)
             });
         }
         view.load_search_matches(/*additional*/ 0);

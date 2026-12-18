@@ -280,7 +280,8 @@ identity includes the host. A saved grouping still wins. The directory's older
 conversations have their own page; they need not appear among global recents.
 Unloaded tasks updated in the last 24 hours appear under Stopped with
 their △ marker. Press **u** to toggle **Old unloaded**, hidden by default.
-Resume and Fork history are not filtered.
+If a search matches only old unloaded tasks, they appear without changing
+that setting. Resume and Fork history are not filtered.
 
 Bare resume starts in history, scoped to the current directory when known.
 `--all` widens that scope. Bare fork selects a source without continuing it.

@@ -192,6 +192,11 @@ Old unloaded, the only group hidden by default. Use one cutoff for all
 hosts, counts, filters and headings. This changes neither runtime status
 nor Resume or Fork history.
 
+For a nonempty live search, apply the query and explicit status tab
+across all hosts. If hiding Old unloaded would leave no matching tasks,
+show those matches. Recompute on each edit or inventory change. Neither
+the fallback nor leaving search changes the user's visibility setting.
+
 ### Live work
 
 The projection belongs to one attached thread. An operation has one

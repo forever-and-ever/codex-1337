@@ -3,6 +3,7 @@
 //! The caller supplies rows in status, descending update time, and thread ID order.
 
 use command_center::GuideViewport;
+use std::collections::HashSet;
 
 #[path = "thread_browser/focus.rs"]
 pub(super) mod browser_focus;
@@ -199,13 +200,25 @@ impl AgentsOverviewViewState {
         self.server_version_notice = None;
     }
 
-    fn includes_row(&self, row: &AgentsOverviewRow) -> bool {
-        (self.browsing_history()
-            || self.show_unloaded
-            || row.group != AgentsOverviewGroup::Unloaded)
-            && (row.search_id.is_none()
-                || row.search_id == self.history.as_ref().map(|search| search.id)
-                || self.rename_target == Some(row.key))
+    fn current_row(&self, row: &AgentsOverviewRow) -> bool {
+        row.search_id.is_none()
+            || row.search_id == self.history.as_ref().map(|search| search.id)
+            || self.rename_target == Some(row.key)
+    }
+
+    fn in_selected_tab(&self, row: &AgentsOverviewRow) -> bool {
+        self.current_row(row)
+            && (self.rename_target == Some(row.key)
+                || self.browsing_history()
+                || command_center::TASK_FILTERS[self.status_filter]
+                    .is_none_or(|group| group == row.group))
+    }
+
+    fn hidden_unloaded(&self, row: &AgentsOverviewRow) -> bool {
+        !self.show_unloaded
+            && row.group == AgentsOverviewGroup::Unloaded
+            && self.rename_target != Some(row.key)
+            && !self.browsing_history()
     }
 
     fn browsing_history(&self) -> bool {
@@ -224,6 +237,17 @@ impl AgentsOverviewViewState {
 
     pub(super) fn editing_metadata(&self) -> bool {
         self.searching || self.rename_target.is_some()
+    }
+}
+
+struct TaskList {
+    indices: Vec<usize>,
+    show_unloaded: bool,
+}
+
+impl TaskList {
+    fn includes_row(&self, state: &AgentsOverviewViewState, row: &AgentsOverviewRow) -> bool {
+        (self.show_unloaded || !state.hidden_unloaded(row)) && state.current_row(row)
     }
 }
 
@@ -338,12 +362,6 @@ impl AgentsOverviewView {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn selected_row(&self) -> Option<&AgentsOverviewRow> {
-        self.rows
-            .get(self.selected)
-            .filter(|_| self.visible_indices().contains(&self.selected))
-    }
-
     fn owns_row(&self, row: &AgentsOverviewRow) -> bool {
         self.active_backend
             .is_none_or(|backend| backend == row.key.backend)
@@ -372,6 +390,27 @@ impl AgentsOverviewView {
             visible[current.checked_sub(1).unwrap_or(visible.len() - 1)]
         };
         self.state().show_more_selected = self.selected == usize::MAX;
+    }
+
+    /// Search pages have already been matched before merging. Keep a bounded
+    /// fallback page: a live hit can disappear after the cursor has passed it.
+    pub(super) fn retained_search_ids(&self, owner: BackendId) -> HashSet<ThreadId> {
+        let state = self.state();
+        let mut reserve = state.history.as_ref().map_or(0, |search| search.target);
+        let mut retained = HashSet::new();
+        for row in &self.rows {
+            if row.key.backend != owner || row.search_id.is_none() || !state.in_selected_tab(row) {
+                continue;
+            }
+            if state.hidden_unloaded(row) {
+                if reserve == 0 {
+                    continue;
+                }
+                reserve -= 1;
+            }
+            retained.insert(row.key.thread_id);
+        }
+        retained
     }
 
     pub(super) fn load_search_matches(&self, additional: usize) {
@@ -438,8 +477,12 @@ impl AgentsOverviewView {
         (label, crate::agent_status::marker(Some(&row.thread.status)))
     }
 
-    fn render_details(&self, area: Rect, buf: &mut Buffer) {
-        let Some(row) = self.selected_row() else {
+    fn render_details(&self, area: Rect, buf: &mut Buffer, indices: &[usize]) {
+        let Some(row) = self
+            .rows
+            .get(self.selected)
+            .filter(|_| indices.contains(&self.selected))
+        else {
             return;
         };
         let (status, dot) = Self::status(row);

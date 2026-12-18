@@ -40,7 +40,7 @@ fn columns(area: Rect) -> (Rect, Rect, Rect) {
 }
 
 impl AgentsOverviewView {
-    pub(super) fn render_center_rows(&self, area: Rect, buf: &mut Buffer) {
+    pub(super) fn render_center_rows(&self, area: Rect, buf: &mut Buffer, tasks: &TaskList) {
         let row_width = area.width;
         let area = Rect {
             width: row_width.saturating_sub(/*rhs*/ 1),
@@ -49,7 +49,7 @@ impl AgentsOverviewView {
         if area.is_empty() {
             return;
         }
-        let indices = self.selectable_indices();
+        let indices = &tasks.indices;
         let mut state = self.state();
         let history = self.history_display(&state);
         if indices.is_empty() {
@@ -75,7 +75,7 @@ impl AgentsOverviewView {
             );
             return;
         }
-        let entries = self.center_rows(&indices, &state);
+        let entries = self.center_rows(indices, &state);
         let selected = entries
             .iter()
             .position(|row| match row {
@@ -202,7 +202,7 @@ impl AgentsOverviewView {
                     })
                     .count();
                 let total = (0..self.rows.len())
-                    .filter(|&i| state.includes_row(&self.rows[i]))
+                    .filter(|&i| tasks.includes_row(&state, &self.rows[i]))
                     .filter(|&candidate| self.same_group(&state, candidate, index))
                     .count();
                 let count = if count == total {

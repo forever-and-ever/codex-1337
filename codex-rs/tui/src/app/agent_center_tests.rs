@@ -873,7 +873,31 @@ async fn live_center_navigation_and_complete_hints() {
     assert!(initially_visible.contains("Loaded + recent 2"));
     assert!(initially_visible.contains("Stopped 1") && initially_visible.contains("△ Recent task"));
     assert!(!initially_visible.contains("Unloaded task"));
+
+    // A narrower query can reveal older matches without changing the browse preference.
+    let search = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
+    view.handle_key_event(search);
+    view.handle_paste("u".into());
+    assert_eq!(selected(&view), needs_you);
+    view.handle_key_event(KeyCode::Char('n').into());
+    assert_eq!(selected(&view), unloaded);
+    assert!(screen(&view, 100, 24).contains("Unloaded task"));
+    view.handle_key_event(KeyCode::Backspace.into());
+    assert_eq!(selected(&view), needs_you);
+    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
+    view.handle_key_event(KeyCode::Esc.into());
+    assert_eq!(selected(&view), recent);
+    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
+    view.handle_key_event(search);
+    view.handle_paste("task".into());
+    assert_eq!(selected(&view), recent);
+    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
+    view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(KeyCode::Char('u').into());
+    view.handle_key_event(search);
+    view.handle_paste("task".into());
+    assert!(screen(&view, 100, 24).contains("Unloaded task"));
+    view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
     view.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));

@@ -49,6 +49,7 @@ fn visible_suffix(input: &str, available: usize) -> &str {
 }
 
 struct CenterLayout {
+    tasks: TaskList,
     header: Rect,
     list: Rect,
     gap: Rect,
@@ -64,15 +65,16 @@ struct CenterLayout {
 
 impl AgentsOverviewView {
     fn center_layout(&self, area: Rect) -> CenterLayout {
-        let indices = self.selectable_indices();
+        let tasks = self.selectable_tasks();
+        let indices = &tasks.indices;
         let state = self.state();
         let mode = state.command_mode();
         let inset = center_inset(area);
         let width = inset.width;
-        let commands = self.resolved_commands(mode, &state, &indices);
+        let commands = self.resolved_commands(mode, &state, indices);
         let guide_lines = if mode == Mode::Guide {
             guide_lines(
-                &self.resolved_commands(state.browse_mode(), &state, &indices),
+                &self.resolved_commands(state.browse_mode(), &state, indices),
                 width,
             )
         } else {
@@ -146,6 +148,7 @@ impl AgentsOverviewView {
             list.height.saturating_sub(search.height),
         );
         CenterLayout {
+            tasks,
             header,
             list,
             gap,
@@ -247,12 +250,11 @@ impl Renderable for AgentsOverviewView {
                 title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
             }
             line(title, inset(layout.header), buf);
-            let labels = state
-                .status_groups()
+            let labels = status_groups(layout.tasks.show_unloaded)
                 .iter()
                 .map(|group| {
                     let label = group.map_or(
-                        if state.show_unloaded {
+                        if layout.tasks.show_unloaded {
                             "All"
                         } else {
                             "Loaded + recent"
@@ -262,7 +264,7 @@ impl Renderable for AgentsOverviewView {
                     let count = self
                         .rows
                         .iter()
-                        .filter(|row| state.includes_row(row))
+                        .filter(|row| layout.tasks.includes_row(&state, row))
                         .filter(|row| group.is_none_or(|group| group == row.group))
                         .count();
                     format!("{label} {count}")
@@ -368,9 +370,9 @@ impl Renderable for AgentsOverviewView {
                     .set_style(Style::default().dim());
             }
         }
-        self.render_center_rows(layout.list, buf);
+        self.render_center_rows(layout.list, buf, &layout.tasks);
         if !layout.details.is_empty() {
-            self.render_details(layout.details, buf);
+            self.render_details(layout.details, buf, &layout.tasks.indices);
         }
     }
 }

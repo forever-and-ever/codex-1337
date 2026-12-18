@@ -23,12 +23,10 @@ pub(super) const TASK_FILTERS: &[Option<AgentsOverviewGroup>] = &[
     Some(AgentsOverviewGroup::Unloaded),
 ];
 
-impl AgentsOverviewViewState {
-    fn status_groups(&self) -> &'static [Option<AgentsOverviewGroup>] {
-        match TASK_FILTERS.split_last() {
-            Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if !self.show_unloaded => loaded,
-            _ => TASK_FILTERS,
-        }
+fn status_groups(show_unloaded: bool) -> &'static [Option<AgentsOverviewGroup>] {
+    match TASK_FILTERS.split_last() {
+        Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if !show_unloaded => loaded,
+        _ => TASK_FILTERS,
     }
 }
 
@@ -51,11 +49,15 @@ impl super::super::App {
 
 impl AgentsOverviewView {
     pub(in crate::app::agents_overview_view) fn selectable_indices(&self) -> Vec<usize> {
-        let mut indices = self.visible_indices();
+        self.selectable_tasks().indices
+    }
+
+    fn selectable_tasks(&self) -> TaskList {
+        let mut tasks = self.visible_tasks();
         if self.show_more_available(&self.state()) {
-            indices.push(usize::MAX);
+            tasks.indices.push(usize::MAX);
         }
-        indices
+        tasks
     }
 
     pub(in crate::app) fn reconcile_command_center_selection(&mut self) {
