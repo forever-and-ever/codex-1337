@@ -667,8 +667,6 @@ export type { ThreadGoalQuotaboxSetResponse } from "./ThreadGoalQuotaboxSetRespo
 export type { ThreadGoalSetParams } from "./ThreadGoalSetParams";
 export type { ThreadGoalSetResponse } from "./ThreadGoalSetResponse";
 export type { ThreadGoalStatus } from "./ThreadGoalStatus";
-export type { ThreadGoalTimeboxSetParams } from "./ThreadGoalTimeboxSetParams";
-export type { ThreadGoalTimeboxSetResponse } from "./ThreadGoalTimeboxSetResponse";
 export type { ThreadGoalUpdatedNotification } from "./ThreadGoalUpdatedNotification";
 export type { ThreadHistoryMode } from "./ThreadHistoryMode";
 export type { ThreadInjectItemsParams } from "./ThreadInjectItemsParams";

@@ -1,4 +1,4 @@
-//! Goal box enforcement for one thread (codex-1337): a watch that reminds and halts.
+//! Watch an active root goal's provider quota until the goal pauses or loses its limit.
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -6,8 +6,8 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 use std::time::Duration;
 
-use codex_protocol::goal_boxes::GoalBoxes;
 use codex_protocol::goal_boxes::QuotaReading;
+use codex_protocol::goal_boxes::Quotabox;
 use tokio::task::AbortHandle;
 
 use super::GoalRuntimeHandle;
@@ -18,18 +18,11 @@ use crate::boxes::GoalBoxHostSlot;
 use crate::boxes::Halt;
 use crate::boxes::QuotaError;
 use crate::boxes::halt_item;
-use crate::boxes::reminder_instants;
-use crate::boxes::timebox_reminder_item;
-use crate::boxes::unix_now;
 use crate::tool::protocol_goal_from_state;
 
-/// How often a quotabox reads its quota, in seconds; the server's cache refreshes once a minute.
-const QUOTA_POLL: i64 = 120;
-/// Longest sleep between looks at the wall clock, which jumps across suspends, in seconds.
-const CLOCK_GLANCE: i64 = 60;
+/// The server's quota cache refreshes once a minute.
+const QUOTA_POLL: Duration = Duration::from_secs(120);
 
-/// One thread's goal box watch: whether its goal may hold boxes, the host, the latest quota
-/// reading, and the task that reminds and halts.
 pub(crate) struct BoxWatch {
     host: GoalBoxHostSlot,
     root: bool,
@@ -144,7 +137,7 @@ impl GoalRuntimeHandle {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The halt this thread's goal boxes call for now, judged by the latest quota reading.
+    /// Judge the latest quota reading against the current floor.
     pub(crate) async fn due_halt(&self) -> Result<Option<Halt>, String> {
         let boxes = self
             .inner
@@ -153,11 +146,13 @@ impl GoalRuntimeHandle {
             .goal_boxes(self.thread_id())
             .await
             .map_err(|err| err.to_string())?;
-        Ok(boxes.and_then(|boxes| Halt::due(boxes, unix_now(), self.latest_reading())))
+        Ok(boxes
+            .and_then(|boxes| boxes.quotabox)
+            .zip(self.latest_reading())
+            .and_then(|(quotabox, reading)| Halt::due(quotabox, reading)))
     }
 
-    /// Pauses the active goal when one of its boxes calls for a halt, and asks the agent to stop
-    /// work. The caller holds the goal permit. Returns whether the goal halted.
+    /// Pause the active goal at its quota floor. The caller holds the goal permit.
     pub(crate) async fn halt_if_due_locked(&self) -> Result<bool, String> {
         let Some(halt) = self.due_halt().await? else {
             return Ok(false);
@@ -204,8 +199,7 @@ impl GoalRuntimeHandle {
         self.halt_if_due_locked().await
     }
 
-    /// The boxes of this thread's goal while it is active and has any.
-    async fn active_goal_boxes(&self) -> Option<GoalBoxes> {
+    async fn active_quotabox(&self) -> Option<Quotabox> {
         let goals = self.inner.state_dbs.thread_goals();
         let goal = goals
             .get_thread_goal(self.thread_id())
@@ -218,43 +212,39 @@ impl GoalRuntimeHandle {
         goals
             .goal_boxes(self.thread_id())
             .await
-            .inspect_err(|err| tracing::warn!("goal box watch cannot read its boxes: {err}"))
-            .ok()?
-            .filter(|boxes| !boxes.is_empty())
+            .inspect_err(|err| tracing::warn!("cannot read the goal's quotabox: {err}"))
+            .ok()??
+            .quotabox
     }
 }
 
-/// Reminds as a timebox's time left halves, reads a quotabox's quota, and halts the goal when a
-/// box is reached. Reminders that fall due while the watch sleeps or before it starts are skipped.
 async fn watch(inner: Weak<GoalRuntimeInner>) {
-    let mut reminded_through = unix_now();
-    let mut next_read = reminded_through;
     let mut blind = false;
     loop {
         let Some(inner) = inner.upgrade() else {
             return;
         };
         let runtime = GoalRuntimeHandle { inner };
-        let Some(boxes) = runtime.active_goal_boxes().await else {
+        let Some(quotabox) = runtime.active_quotabox().await else {
             return;
         };
-        let now = unix_now();
-        if boxes.quotabox.is_some() && now >= next_read {
-            next_read = now + QUOTA_POLL;
-            match runtime.read_quota().await {
-                Some(Ok(_)) => blind = false,
-                Some(Err(error)) if !blind => {
-                    blind = true;
-                    if let Some(host) = runtime.box_host() {
-                        let message =
-                            format!("Quotabox cannot read quota: {error}. The goal continues.");
-                        host.announce(runtime.thread_id(), message).await;
-                    }
-                }
-                Some(Err(_)) | None => {}
+        let reached = match runtime.read_quota().await {
+            Some(Ok(reading)) => {
+                blind = false;
+                Halt::due(quotabox, reading).is_some()
             }
-        }
-        if Halt::due(boxes, now, runtime.latest_reading()).is_some() {
+            Some(Err(error)) if !blind => {
+                blind = true;
+                if let Some(host) = runtime.box_host() {
+                    let message =
+                        format!("Quotabox cannot read quota: {error}. The goal continues.");
+                    host.announce(runtime.thread_id(), message).await;
+                }
+                false
+            }
+            Some(Err(_)) | None => false,
+        };
+        if reached {
             match runtime.halt_if_due().await {
                 Ok(true) => return,
                 Ok(false) => {}
@@ -264,26 +254,7 @@ async fn watch(inner: Weak<GoalRuntimeInner>) {
                 }
             }
         }
-        let mut wake = now + CLOCK_GLANCE;
-        if let Some(timebox) = boxes.timebox {
-            if reminder_instants(timebox)
-                .take_while(|instant| *instant <= now)
-                .any(|instant| instant > reminded_through)
-                && let Some(item) = timebox_reminder_item(timebox, now)
-            {
-                runtime.inject_active_turn_steering(item).await;
-            }
-            reminded_through = now;
-            let next = reminder_instants(timebox)
-                .find(|instant| *instant > now)
-                .unwrap_or(timebox.deadline);
-            wake = wake.min(next).min(timebox.deadline);
-        }
-        if boxes.quotabox.is_some() {
-            wake = wake.min(next_read);
-        }
         drop(runtime);
-        let sleep = (wake - now).clamp(1, CLOCK_GLANCE);
-        tokio::time::sleep(Duration::from_secs(sleep.unsigned_abs())).await;
+        tokio::time::sleep(QUOTA_POLL).await;
     }
 }

@@ -1,5 +1,4 @@
-//! Goal boxes (codex-1337): limits a user sets on a root agent's goal. Reaching one halts the
-//! goal: it pauses, and its agent is asked to stop work gracefully, on its honor.
+//! Quota limits on a root agent's goal.
 
 use std::fmt;
 
@@ -10,28 +9,11 @@ use ts_rs::TS;
 
 use crate::Usd;
 
-/// A goal's boxes; an absent box is not set.
+/// Limits set on an unfinished goal.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalBoxes {
-    pub timebox: Option<GoalTimebox>,
     pub quotabox: Option<Quotabox>,
-}
-
-impl GoalBoxes {
-    pub fn is_empty(self) -> bool {
-        self.timebox.is_none() && self.quotabox.is_none()
-    }
-}
-
-/// The wall-clock span a goal may run, in Unix seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct GoalTimebox {
-    /// When the timebox was set; its reminders halve the time left from here.
-    pub set_at: i64,
-    /// When the goal halts.
-    pub deadline: i64,
 }
 
 /// The level of the root agent's provider quota at which a goal halts.

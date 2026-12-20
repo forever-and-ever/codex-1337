@@ -175,16 +175,13 @@ async fn persistent_async_message_guidance_follows_tool_availability(
             .any(|item| namespace_child_tool(item, "functions", send).is_some()),
         root,
     );
-    let deadline = messages
-        .iter()
-        .find(|text| text.contains("The task deadline is "));
-    assert_eq!(deadline.is_some(), root);
-    if let Some(deadline) = deadline {
-        assert!(deadline.starts_with("The task deadline is "));
-        assert!(
-            deadline.ends_with(" UTC.\nYou can check the current time with `clock.curr_time`.")
-        );
-    }
+    assert!(!messages.iter().any(|text| {
+        text.contains("The task deadline is ") || text.contains("24-hour time budget")
+    }));
+    assert!(!request.input().iter().any(|item| {
+        item["internal_chat_message_metadata_passthrough"]["content_item_kinds"][0]
+            == "persistent_mode.turn_budget"
+    }));
 
     Ok(())
 }

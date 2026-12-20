@@ -47,7 +47,6 @@ export type { GitDiffToRemoteParams } from "./GitDiffToRemoteParams";
 export type { GitDiffToRemoteResponse } from "./GitDiffToRemoteResponse";
 export type { GitSha } from "./GitSha";
 export type { GoalBoxes } from "./GoalBoxes";
-export type { GoalTimebox } from "./GoalTimebox";
 export type { HookSelector } from "./HookSelector";
 export type { ImageDetail } from "./ImageDetail";
 export type { ImageGenerationFailure } from "./ImageGenerationFailure";

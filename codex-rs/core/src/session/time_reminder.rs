@@ -2,7 +2,6 @@ use chrono::DateTime;
 use chrono::Utc;
 use codex_features::CurrentTimeReminderDeliveryMode;
 use codex_features::Feature;
-use codex_prompts::ResolvedModelMessages;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ResponseItem;
@@ -113,13 +112,7 @@ fn uses_external_clock(turn: &TurnContext) -> bool {
 impl Session {
     pub(crate) fn capture_persistent_clock_start(&self, turn: &TurnContext) {
         // Capture before hooks, even if Persistent is selected later by a steer.
-        if !turn.root_capabilities_restricted
-            && !turn.session_source.is_non_root_agent()
-            && uses_external_clock(turn)
-            && ResolvedModelMessages::from_model(turn.model_info())
-                .persistent_turn_budget()
-                .is_some()
-        {
+        if uses_external_clock(turn) && turn.custom_persistent_budget(turn.model_info()).is_some() {
             turn.extension_data.insert(ExternalClockStart(
                 self.services.time_provider.current_time(self.thread_id),
             ));

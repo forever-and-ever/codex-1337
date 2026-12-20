@@ -12,11 +12,10 @@ use codex_app_server_protocol::ThreadGoalStatus;
 use codex_features::Feature;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
-use jiff::Zoned;
 use strum_macros::EnumString;
 
 pub(crate) const GOAL_USAGE: &str =
-    "Usage: /goal [set <objective>|clear|edit|pause|resume|timebox|quotabox]";
+    "Usage: /goal [set <objective>|clear|edit|pause|resume|quotabox]";
 pub(super) const GOAL_USAGE_HINT: &str = "Example: /goal set improve benchmark coverage";
 pub(crate) const GOAL_DESCRIPTION: &str = "view the goal; /goal set <objective> sets or rewords it";
 
@@ -28,7 +27,6 @@ enum GoalVerb {
     Edit,
     Pause,
     Resume,
-    Timebox,
     Quotabox,
     Stopat,
 }
@@ -57,8 +55,6 @@ impl<'a> GoalCommand<'a> {
         match command {
             GoalVerb::Set if payload.is_empty() => Err("Usage: /goal set <objective>".to_string()),
             GoalVerb::Set => Ok(Self::Set(payload)),
-            GoalVerb::Timebox => GoalBoxCommand::timebox(payload, &Zoned::now())
-                .map(|command| Self::Control(GoalControl::Boxes(command))),
             GoalVerb::Quotabox | GoalVerb::Stopat => GoalBoxCommand::quotabox(payload)
                 .map(|command| Self::Control(GoalControl::Boxes(command))),
             _ if !payload.is_empty() => Err(GOAL_USAGE.to_string()),

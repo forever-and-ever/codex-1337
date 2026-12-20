@@ -662,8 +662,8 @@ impl Session {
             if let Some(budget) = step_context.persistent_turn_budget()
                 && let Some(deadline) = self.persistent_deadline(turn_context, budget).await?
             {
-                world_state.add_section(PersistentTurnBudgetState::for_step(
-                    step_context,
+                world_state.add_section(PersistentTurnBudgetState::new(
+                    &turn_context.sub_id,
                     budget,
                     &deadline,
                 ));

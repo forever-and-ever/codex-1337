@@ -94,16 +94,12 @@ qualified forms.
   It says how the last turn in view ended (Finished, Interrupted or Failed, and Ready before
   one, as on a resumed thread) and carries the engaged shimmer's idle paint, glinting as the
   status row does.
-- goal box, timebox, quotabox, halt, reword: a goal box is a limit the user sets
-  on a root agent's unfinished goal. A timebox ends at a wall-clock deadline and
-  reminds the agent each time its time left halves while at least ten minutes
-  remain; a quotabox is a floor on the quota the root agent's provider account
-  has left: a percent of a subscription's weekly window, or the dollars an
-  OpenRouter key can still spend. A halt is a box being reached: the server
-  pauses the goal and asks the agent to stop work gracefully, on its honor, and
-  no activation succeeds while the box stays reached. To reword is to give an
-  unfinished goal a new objective in place (`/goal set`), keeping its usage and
-  boxes; a goal's boxes end when it completes or is cleared.
+- quotabox, halt, reword: `/goal quotabox` sets a floor on the provider
+  quota left for a root agent's goal: a percentage of a subscription's weekly
+  window or the dollars an OpenRouter key can still spend. At the floor the
+  server pauses the goal, asks the agent to stop gracefully and refuses to
+  resume it. Rewording an unfinished goal (`/goal set`) keeps its usage and
+  quotabox. Completing or clearing the goal removes the quotabox.
 
 ## Speaker-reactive shimmers
 
@@ -371,10 +367,9 @@ switching back from Plan does.
 
 Persistent reasoning is separate from Plan mode. The
 [Persistent prompt](../codex-rs/prompts/templates/persistent_mode.md) ties
-completion to the user's objective. Stock catalogs supply the duration and
-renewal interval for a root turn, not the wording. The UTC deadline guides
-the model; it does not stop the turn. Custom catalogs can supply their own
-instructions and deadline template.
+completion to the user's objective. Stock catalogs cannot impose a deadline.
+Custom catalogs can supply their own instructions and a renewable deadline
+for root turns.
 
 By default, Persistent includes the current time at the start of a context
 window and on the next model request after 15 minutes have elapsed since

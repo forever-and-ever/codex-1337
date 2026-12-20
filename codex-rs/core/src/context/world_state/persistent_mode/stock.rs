@@ -1,19 +1,35 @@
-//! Stock catalogs set the time budget, not the objective or the stopping rule.
+//! Stock Persistent mode follows the objective without a catalog-imposed deadline.
 
 use super::PersistentModeState;
-use super::PersistentTurnBudgetState;
 use crate::session::step_context::StepContext;
+use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME;
 use codex_prompts::ResolvedModelMessages;
+use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::openai_models::PersistentTurnBudget;
 use codex_tools::ToolName;
 
-fn stock(step: &StepContext) -> bool {
-    match step.settings.model_info.origin {
-        ModelOrigin::Bundled | ModelOrigin::Synthetic => true,
-        ModelOrigin::Provider => step.turn.provider.info().uses_stock_openai_catalog(),
-        ModelOrigin::ExplicitConfig => false,
+impl TurnContext {
+    fn stock_persistent_mode(&self, model: &CatalogModel) -> bool {
+        match model.origin {
+            ModelOrigin::Bundled | ModelOrigin::Synthetic => true,
+            ModelOrigin::Provider => self.provider.info().uses_stock_openai_catalog(),
+            ModelOrigin::ExplicitConfig => false,
+        }
+    }
+
+    pub(crate) fn custom_persistent_budget<'a>(
+        &self,
+        model: &'a CatalogModel,
+    ) -> Option<&'a PersistentTurnBudget> {
+        if self.root_capabilities_restricted
+            || self.session_source.is_non_root_agent()
+            || self.stock_persistent_mode(model)
+        {
+            return None;
+        }
+        ResolvedModelMessages::from_model(model).persistent_turn_budget()
     }
 }
 
@@ -28,7 +44,7 @@ impl PersistentModeState {
                 instructions: String::new(),
             };
         }
-        if !stock(step)
+        if !step.turn.stock_persistent_mode(&step.settings.model_info)
             && let Some(template) = step
                 .settings
                 .model_info
@@ -56,29 +72,5 @@ impl PersistentModeState {
             );
         }
         Self { instructions }
-    }
-}
-
-impl PersistentTurnBudgetState {
-    pub(crate) fn for_step(
-        step: &StepContext,
-        budget: &PersistentTurnBudget,
-        deadline: &str,
-    ) -> Self {
-        if !stock(step) {
-            return Self::new(&step.turn.sub_id, budget, deadline);
-        }
-        let mut deadline_message = format!("The task deadline is {deadline}.");
-        if step
-            .tool_router
-            .exposes_tool(&ToolName::namespaced("clock", "curr_time"))
-        {
-            deadline_message.push_str("\nYou can check the current time with `clock.curr_time`.");
-        }
-        Self::Active {
-            turn_id: step.turn.sub_id.clone(),
-            instructions: String::new(),
-            deadline_message,
-        }
     }
 }

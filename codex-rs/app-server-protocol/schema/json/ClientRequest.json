@@ -6295,25 +6295,6 @@
       ],
       "type": "string"
     },
-    "ThreadGoalTimeboxSetParams": {
-      "description": "Sets the goal's timebox to end at `deadline`, in Unix seconds, or clears it without one.",
-      "properties": {
-        "deadline": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "threadId"
-      ],
-      "type": "object"
-    },
     "ThreadHistoryMode": {
       "enum": [
         "legacy",
@@ -8653,30 +8634,6 @@
         "params"
       ],
       "title": "Thread/goal/boxes/readRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/goal/timebox/set"
-          ],
-          "title": "Thread/goal/timebox/setRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadGoalTimeboxSetParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/goal/timebox/setRequest",
       "type": "object"
     },
     {

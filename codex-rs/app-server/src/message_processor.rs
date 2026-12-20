@@ -1636,11 +1636,6 @@ impl MessageProcessor {
                     .thread_goal_boxes_read(params)
                     .await
             }
-            ClientRequest::ThreadGoalTimeboxSet { params, .. } => {
-                self.thread_goal_processor
-                    .thread_goal_timebox_set(params)
-                    .await
-            }
             ClientRequest::ThreadGoalQuotaboxSet { params, .. } => {
                 self.thread_goal_processor
                     .thread_goal_quotabox_set(params)

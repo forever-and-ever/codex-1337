@@ -1,4 +1,4 @@
-//! Goal box requests (codex-1337): `/goal timebox` and `/goal quotabox`.
+//! `/goal quotabox` requests.
 
 use super::super::turn_submissions::ui_requests::UiRequestKind;
 use super::super::turn_submissions::ui_requests::UiRequestScope;
@@ -11,7 +11,6 @@ use crate::goal_boxes::GoalBoxCommand;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadGoalBoxesReadParams;
 use codex_app_server_protocol::ThreadGoalQuotaboxSetParams;
-use codex_app_server_protocol::ThreadGoalTimeboxSetParams;
 use uuid::Uuid;
 
 impl App {
@@ -23,15 +22,13 @@ impl App {
     ) {
         let (kind, action) = match command {
             GoalBoxCommand::Show => (UiRequestKind::ReadOnly, "read"),
-            GoalBoxCommand::Timebox(_) | GoalBoxCommand::Quotabox(_) => {
-                (UiRequestKind::Mutation, "box")
-            }
+            GoalBoxCommand::Quotabox(_) => (UiRequestKind::Mutation, "update"),
         };
         self.request_server(
             app_server,
             UiRequestScope::DisplayedThread(thread_id),
             kind,
-            "Goal boxes",
+            "Quotabox",
             move |handle| async move {
                 let request_id = RequestId::String(format!("tui-goal-boxes-{}", Uuid::new_v4()));
                 let thread_id = thread_id.to_string();
@@ -44,18 +41,6 @@ impl App {
                             )
                             .await?;
                         (response.boxes, response.gauge)
-                    }
-                    GoalBoxCommand::Timebox(deadline) => {
-                        let response = handle
-                            .thread_goal_timebox_set(
-                                request_id,
-                                ThreadGoalTimeboxSetParams {
-                                    thread_id,
-                                    deadline,
-                                },
-                            )
-                            .await?;
-                        (response.boxes, None)
                     }
                     GoalBoxCommand::Quotabox(quotabox) => {
                         let response = handle

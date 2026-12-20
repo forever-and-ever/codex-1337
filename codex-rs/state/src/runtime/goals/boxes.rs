@@ -1,11 +1,9 @@
-//! Goal boxes (codex-1337) on the upstream goal row: `goals_migrations/0003_thread_goal_boxes.sql`
-//! adds their columns and ends them when their goal completes; deleting the goal deletes them.
+//! A quotabox lives on the goal row. Completion clears it; rewording preserves it.
 
 use anyhow::Context as _;
 use codex_protocol::ThreadId;
 use codex_protocol::Usd;
 use codex_protocol::goal_boxes::GoalBoxes;
-use codex_protocol::goal_boxes::GoalTimebox;
 use codex_protocol::goal_boxes::Quotabox;
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -16,28 +14,9 @@ impl GoalStore {
     /// The boxes on the thread's unfinished goal, or `None` when it has no such goal.
     pub async fn goal_boxes(&self, thread_id: ThreadId) -> anyhow::Result<Option<GoalBoxes>> {
         let row = sqlx::query(
-            "SELECT timebox_set_at_ms, timebox_deadline_ms, quotabox_percent, quotabox_usd_nanos \
+            "SELECT quotabox_percent, quotabox_usd_nanos \
              FROM thread_goals WHERE thread_id = ? AND status != 'complete'",
         )
-        .bind(thread_id.to_string())
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        row.as_ref().map(boxes_from_row).transpose()
-    }
-
-    /// Sets or clears the timebox on the thread's unfinished goal; `None` when it has none.
-    pub async fn set_goal_timebox(
-        &self,
-        thread_id: ThreadId,
-        timebox: Option<GoalTimebox>,
-    ) -> anyhow::Result<Option<GoalBoxes>> {
-        let row = sqlx::query(
-            "UPDATE thread_goals SET timebox_set_at_ms = ?, timebox_deadline_ms = ? \
-             WHERE thread_id = ? AND status != 'complete' \
-             RETURNING timebox_set_at_ms, timebox_deadline_ms, quotabox_percent, quotabox_usd_nanos",
-        )
-        .bind(timebox.map(|timebox| timebox.set_at.saturating_mul(1000)))
-        .bind(timebox.map(|timebox| timebox.deadline.saturating_mul(1000)))
         .bind(thread_id.to_string())
         .fetch_optional(self.pool.as_ref())
         .await?;
@@ -58,7 +37,7 @@ impl GoalStore {
         let row = sqlx::query(
             "UPDATE thread_goals SET quotabox_percent = ?, quotabox_usd_nanos = ? \
              WHERE thread_id = ? AND status != 'complete' \
-             RETURNING timebox_set_at_ms, timebox_deadline_ms, quotabox_percent, quotabox_usd_nanos",
+             RETURNING quotabox_percent, quotabox_usd_nanos",
         )
         .bind(percent)
         .bind(usd)
@@ -70,8 +49,6 @@ impl GoalStore {
 }
 
 fn boxes_from_row(row: &SqliteRow) -> anyhow::Result<GoalBoxes> {
-    let set_at: Option<i64> = row.try_get("timebox_set_at_ms")?;
-    let deadline: Option<i64> = row.try_get("timebox_deadline_ms")?;
     let percent: Option<i64> = row.try_get("quotabox_percent")?;
     let usd: Option<i64> = row.try_get("quotabox_usd_nanos")?;
     let quotabox = match (percent, usd) {
@@ -84,13 +61,7 @@ fn boxes_from_row(row: &SqliteRow) -> anyhow::Result<GoalBoxes> {
         (None, None) => None,
         (Some(_), Some(_)) => anyhow::bail!("goal row holds two quotaboxes"),
     };
-    Ok(GoalBoxes {
-        timebox: set_at.zip(deadline).map(|(set_at, deadline)| GoalTimebox {
-            set_at: set_at / 1000,
-            deadline: deadline / 1000,
-        }),
-        quotabox,
-    })
+    Ok(GoalBoxes { quotabox })
 }
 
 #[cfg(test)]
@@ -129,21 +100,16 @@ mod tests {
             token_budget: None,
             expected_goal_id: None,
         };
-        let timebox = GoalTimebox {
-            set_at: 1_000,
-            deadline: 4_600,
-        };
         let quotabox = Quotabox::UsdAvailable {
             usd: Usd::from_nanodollars(20_000_000_000),
         };
         let boxed = GoalBoxes {
-            timebox: Some(timebox),
             quotabox: Some(quotabox),
         };
 
         assert_eq!(
             goals
-                .set_goal_timebox(thread_id, Some(timebox))
+                .set_goal_quotabox(thread_id, Some(quotabox))
                 .await
                 .expect("no goal"),
             None
@@ -152,10 +118,6 @@ mod tests {
             .replace_thread_goal(thread_id, "ship it", ThreadGoalStatus::Active, None)
             .await
             .expect("goal");
-        goals
-            .set_goal_timebox(thread_id, Some(timebox))
-            .await
-            .expect("timebox");
         assert_eq!(
             goals
                 .set_goal_quotabox(thread_id, Some(quotabox))
@@ -189,7 +151,7 @@ mod tests {
             .await
             .expect("complete");
         let row = sqlx::query(
-            "SELECT timebox_set_at_ms, timebox_deadline_ms, quotabox_percent, quotabox_usd_nanos \
+            "SELECT quotabox_percent, quotabox_usd_nanos \
              FROM thread_goals WHERE thread_id = ?",
         )
         .bind(thread_id.to_string())

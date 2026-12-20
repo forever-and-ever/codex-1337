@@ -40,9 +40,7 @@ pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
         SlashCommand::Usage => &["daily", "weekly", "cumulative"],
         SlashCommand::Voice => &["settings", "mute", "stop"],
         SlashCommand::Keymap => &["debug"],
-        SlashCommand::Goal => &[
-            "set", "clear", "edit", "pause", "resume", "timebox", "quotabox",
-        ],
+        SlashCommand::Goal => &["set", "clear", "edit", "pause", "resume", "quotabox"],
         SlashCommand::Mcp => &["verbose", "login"],
         _ => &[],
     }

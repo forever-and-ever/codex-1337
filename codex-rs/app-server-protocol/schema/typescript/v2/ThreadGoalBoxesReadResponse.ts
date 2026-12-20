@@ -5,6 +5,6 @@ import type { GoalBoxes } from "../GoalBoxes";
 import type { QuotaGauge } from "../QuotaGauge";
 
 /**
- * The goal's boxes, with the quota its quotabox would watch when the request read it.
+ * The goal's quota limit and the latest reading.
  */
 export type ThreadGoalBoxesReadResponse = { boxes: GoalBoxes, gauge?: QuotaGauge | null, };

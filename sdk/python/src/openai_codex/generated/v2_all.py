@@ -2339,20 +2339,6 @@ class GitInfo(BaseModel):
     sha: str | None = None
 
 
-class GoalTimebox(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    deadline: Annotated[int, Field(description="When the goal halts.")]
-    set_at: Annotated[
-        int,
-        Field(
-            alias="setAt",
-            description="When the timebox was set; its reminders halve the time left from here.",
-        ),
-    ]
-
-
 class ApplyPatchGuardianApprovalReviewAction(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6626,14 +6612,6 @@ class ThreadGoalStatus(Enum):
     complete = "complete"
 
 
-class ThreadGoalTimeboxSetParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    deadline: int | None = None
-    thread_id: Annotated[str, Field(alias="threadId")]
-
-
 class ThreadHistoryMode(Enum):
     legacy = "legacy"
     paginated = "paginated"
@@ -9274,17 +9252,6 @@ class ThreadGoalBoxesReadRequest(BaseModel):
         Literal["thread/goal/boxes/read"], Field(title="Thread/goal/boxes/readRequestMethod")
     ]
     params: ThreadGoalBoxesReadParams
-
-
-class ThreadGoalTimeboxSetRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[
-        Literal["thread/goal/timebox/set"], Field(title="Thread/goal/timebox/setRequestMethod")
-    ]
-    params: ThreadGoalTimeboxSetParams
 
 
 class ThreadMetadataUpdateRequest(BaseModel):
@@ -15340,7 +15307,6 @@ class GoalBoxes(BaseModel):
         populate_by_name=True,
     )
     quotabox: Quotabox | None = None
-    timebox: GoalTimebox | None = None
 
 
 class HookCompletedNotification(BaseModel):
@@ -16079,13 +16045,6 @@ class ThreadGoalQuotaboxSetResponse(BaseModel):
     )
     boxes: GoalBoxes
     gauge: QuotaGauge | None = None
-
-
-class ThreadGoalTimeboxSetResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    boxes: GoalBoxes
 
 
 class CodeModeThreadItem(BaseModel):
@@ -17071,7 +17030,6 @@ class ClientRequest(
         | ThreadGoalGetRequest
         | ThreadGoalClearRequest
         | ThreadGoalBoxesReadRequest
-        | ThreadGoalTimeboxSetRequest
         | ThreadGoalQuotaboxSetRequest
         | ThreadMetadataUpdateRequest
         | ThreadAttachmentAddRequest
@@ -17214,7 +17172,6 @@ class ClientRequest(
         | ThreadGoalGetRequest
         | ThreadGoalClearRequest
         | ThreadGoalBoxesReadRequest
-        | ThreadGoalTimeboxSetRequest
         | ThreadGoalQuotaboxSetRequest
         | ThreadMetadataUpdateRequest
         | ThreadAttachmentAddRequest

@@ -1,4 +1,4 @@
-//! Goal box requests (codex-1337): reading and setting a root goal's timebox and quotabox.
+//! Read or change a root goal's quotabox.
 
 use super::ClientResponsePayload;
 use super::Feature;
@@ -14,8 +14,6 @@ use codex_app_server_protocol::ThreadGoalBoxesReadParams;
 use codex_app_server_protocol::ThreadGoalBoxesReadResponse;
 use codex_app_server_protocol::ThreadGoalQuotaboxSetParams;
 use codex_app_server_protocol::ThreadGoalQuotaboxSetResponse;
-use codex_app_server_protocol::ThreadGoalTimeboxSetParams;
-use codex_app_server_protocol::ThreadGoalTimeboxSetResponse;
 
 impl ThreadGoalRequestProcessor {
     pub(crate) async fn thread_goal_boxes_read(
@@ -35,26 +33,6 @@ impl ThreadGoalRequestProcessor {
             ThreadGoalBoxesReadResponse {
                 boxes: report.boxes,
                 gauge: report.gauge,
-            }
-            .into(),
-        ))
-    }
-
-    pub(crate) async fn thread_goal_timebox_set(
-        &self,
-        params: ThreadGoalTimeboxSetParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let thread_id = self.boxed_thread_id(&params.thread_id)?;
-        let _goal_resume_guard = self.thread_state_manager.lock_goal_resume(thread_id).await;
-        let state_db = self.boxed_goal_state_db(thread_id).await?;
-        let report = self
-            .goal_service
-            .set_goal_timebox(&state_db, thread_id, params.deadline)
-            .await
-            .map_err(goal_service_error)?;
-        Ok(Some(
-            ThreadGoalTimeboxSetResponse {
-                boxes: report.boxes,
             }
             .into(),
         ))

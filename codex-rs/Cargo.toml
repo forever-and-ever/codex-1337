@@ -426,7 +426,6 @@ indexmap = "2.12.0"
 insta = "1.46.3"
 inventory = "0.3.19"
 itertools = "0.14.0"
-jiff = "0.2.23"
 jira-at-home-store = { git = "https://github.com/forever-and-ever/jira-at-home.git", rev = "f77c91589eed6c5e83c5f9ac26b2723c3011de60" }
 jsonptr = { version = "0.7.1", default-features = false }
 jsonwebtoken = "9.3.1"

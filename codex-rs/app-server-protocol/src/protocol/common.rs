@@ -715,11 +715,6 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadGoalBoxesReadResponse,
     },
-    ThreadGoalTimeboxSet => "thread/goal/timebox/set" {
-        params: v2::ThreadGoalTimeboxSetParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalTimeboxSetResponse,
-    },
     ThreadGoalQuotaboxSet => "thread/goal/quotabox/set" {
         params: v2::ThreadGoalQuotaboxSetParams,
         serialization: thread_id(params.thread_id),
