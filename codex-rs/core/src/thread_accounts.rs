@@ -331,3 +331,67 @@ pub(crate) async fn account_auth_for_provider(
         None => Ok(None),
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn promoted_claude_thread_keeps_its_payer_despite_a_scoped_chatgpt_manager()
+-> anyhow::Result<()> {
+    use super::StartThreadOptions;
+    use super::ThreadSpawnRequest;
+    use codex_login::CodexAuth;
+    use codex_protocol::openai_models::AnthropicModelCapabilities;
+    use codex_protocol::openai_models::AnthropicThinkingMode;
+    use core_test_support::PathExt;
+
+    let home = tempfile::tempdir()?;
+    let mut config = Box::pin(crate::config::test_config()).await;
+    config.codex_home = home.path().abs();
+    config.cwd = home.path().abs();
+    config.ephemeral = true;
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("unused"),
+        config.model_provider.clone(),
+        home.path().to_owned(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    // A live farm child can carry its parent's OpenAI manager into an independent root.
+    let incidental = manager.auth_manager().for_account("parent:parent").await?;
+    let account = codex_login::anthropic::AccountIdentity::new("child")?
+        .id()
+        .to_string();
+    config.model_provider_id = codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID.into();
+    config.model_provider = config.model_providers[&config.model_provider_id].clone();
+    config.wrangler.default_claude_account = Some(account.clone());
+    let mut catalog = codex_models_manager::bundled_models_response()?;
+    catalog.models.truncate(1);
+    let model = &mut catalog.models[0];
+    "claude-haiku-4-5-20251001".clone_into(&mut model.slug);
+    model.anthropic = Some(AnthropicModelCapabilities {
+        thinking: AnthropicThinkingMode::Disabled,
+        max_output_tokens: std::num::NonZeroU32::MIN,
+        supported_efforts: Vec::new(),
+        supports_structured_outputs: false,
+    });
+    config.model = Some(model.slug.clone());
+    config.model_catalog = Some(catalog);
+    let root = manager
+        .state
+        .spawn_thread(ThreadSpawnRequest::new(
+            StartThreadOptions {
+                environments: Some(Vec::new()),
+                ..StartThreadOptions::new(config)
+            },
+            incidental,
+            manager.agent_control(),
+        ))
+        .await?
+        .thread;
+    assert_eq!(
+        root.thread_settings_snapshot().await.account_id,
+        Some(account.clone())
+    );
+    assert_eq!(root.committed_provider_account_id(), Some(account));
+    root.capture_provider().await?;
+    root.shutdown_and_wait().await?;
+    Ok(())
+}
