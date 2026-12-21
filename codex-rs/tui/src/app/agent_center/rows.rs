@@ -286,6 +286,9 @@ impl AgentsOverviewView {
                 task_title.to_owned()
             };
             let mut title_parts = Vec::new();
+            if let Some(letter) = self.chat_marks.get(&task.key) {
+                title_parts.push(Span::styled(format!("[{letter}] "), title_style.bold()));
+            }
             if let Some(badge) = &task.badge {
                 title_parts.extend([Span::styled(badge.clone(), style.dim()), " ".into()]);
             }

@@ -41,6 +41,8 @@ pub(crate) struct ShortcutGuideKeys {
     view: Option<KeyCode>,
     layer: Option<KeyCode>,
     paste_image: Option<ShortcutHint>,
+    jump: Option<ShortcutHint>,
+    mark: Option<ShortcutHint>,
 }
 
 impl ShortcutGuideKeys {
@@ -69,6 +71,10 @@ impl ShortcutGuideKeys {
         Self {
             view: free.next(),
             layer: free.next(),
+            jump: is_free(crate::app::chat_marks::JUMP)
+                .then_some(crate::app::chat_marks::JUMP.into()),
+            mark: is_free(crate::app::chat_marks::MARK)
+                .then_some(crate::app::chat_marks::MARK.into()),
             paste_image: keymap
                 .allows_image_paste(KeyEvent::new(code, modifiers), composer)
                 .then_some(paste_image.into()),
@@ -222,6 +228,8 @@ fn bindings(props: &FooterProps) -> [(&'static str, Vec<Entry>); 3] {
         Entry::hint(hints.reasoning_up, "More reasoning"),
         Entry::hint(hints.toggle_voice, "Voice"),
         Entry::hint(hints.agents, "Agents (empty prompt)"),
+        Entry::hint(hints.shortcut_guide.jump, "Jump to marked chat (a–z)"),
+        Entry::hint(hints.shortcut_guide.mark, "Set or clear mark (a–z)"),
         Entry::pair(
             "Subagents (empty prompt)",
             [

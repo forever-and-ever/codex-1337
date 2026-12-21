@@ -97,6 +97,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         scrollback_has_older_history: false,
         enhanced_keys_supported: false,
         keymap: crate::keymap::RuntimeKeymap::defaults(),
+        chat_marks: Default::default(),
         key_chord_matcher: crate::keymap::KeyChordMatcher::default(),
         routed_key_activation: None,
         commit_animation: None,

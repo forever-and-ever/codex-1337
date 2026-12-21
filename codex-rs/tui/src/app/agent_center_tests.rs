@@ -846,9 +846,9 @@ async fn live_center_navigation_and_complete_hints() {
         insta::assert_snapshot!(name, screen(&view, width, height));
     }
     let tiny_guide = screen(&view, /*width*/ 40, /*height*/ 5);
-    assert!(!tiny_guide.contains("Read selected transcript"));
+    assert!(!tiny_guide.contains("Set or clear mark"));
     view.handle_key_event(KeyCode::End.into());
-    assert!(screen(&view, /*width*/ 40, /*height*/ 5).contains("Read selected transcript"));
+    assert!(screen(&view, /*width*/ 40, /*height*/ 5).contains("Set or clear mark"));
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(repeat_help);
     assert!(screen(&view, /*width*/ 40, /*height*/ 24).contains("Recent task"));

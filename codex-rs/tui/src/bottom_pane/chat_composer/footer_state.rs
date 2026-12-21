@@ -96,7 +96,7 @@ pub(crate) struct ComposerRenderOptions<'a> {
     pub(crate) hint_placement: ComposerHintPlacement,
     /// Fullscreen scales the footer cap with the composer budget. Inline scrollback allows two rows.
     pub(crate) separate_status_line: bool,
-    pub(crate) ssh_host: Option<&'a codex_app_server_client::SshAlias>,
+    pub(crate) status_badge: Option<&'a str>,
     /// A centered dialog owns input while the composer is painted behind it.
     pub(crate) is_dialog_backdrop: bool,
     /// Topmost frame row available for suggestions overlaying the transcript.

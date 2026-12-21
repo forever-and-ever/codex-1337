@@ -75,6 +75,8 @@ impl AgentsOverviewView {
         let guide_lines = if mode == Mode::Guide {
             guide_lines(
                 &self.resolved_commands(state.browse_mode(), &state, indices),
+                &state,
+                &self.keymap,
                 width,
             )
         } else {

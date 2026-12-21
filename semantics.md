@@ -207,6 +207,16 @@ newest first, breaking ties by identity. Project grouping orders directories
 by their newest conversation. The activity clock advances on turn start,
 completion or interruption, not commentary, tool output or housekeeping.
 
+### Chat marks
+
+Marks are a partial bijection between letters a–z and conversations
+in one TUI home. A conversation is a local or configured SSH destination
+and a thread ID, never a title, row number or connection handle. Setting
+a pair removes both previous associations; repeating the pair clears it.
+A jump selects the marked conversation through ordinary navigation,
+independent of the visible page. It cannot create a host, fork a chat,
+or change the order of the browser.
+
 ### Live work
 
 The projection belongs to one attached thread. An operation has one

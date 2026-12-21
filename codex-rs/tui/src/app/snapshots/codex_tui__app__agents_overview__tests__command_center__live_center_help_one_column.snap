@@ -19,6 +19,7 @@ expression: "screen(&view, width, height)"
   pgdn        Page down
   home        First
   end         Last
+  ⌥j a–z      Jump to marked chat
 
   View
   ⌃f    Search
@@ -28,8 +29,7 @@ expression: "screen(&view, width, height)"
   ⇧tab  Previous status filter
 
   Tasks
-  ⌃n     New task
-  f      Fork
+  ⌃n      New task
   ?/⌃c/esc back
   ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll
   pgup/⌃b/pgdn/⌃f page

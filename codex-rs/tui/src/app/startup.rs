@@ -1089,6 +1089,7 @@ See the Codex keymap documentation for supported actions and examples."
             file_search,
             enhanced_keys_supported,
             keymap: runtime_keymap,
+            chat_marks: Default::default(),
             key_chord_matcher: KeyChordMatcher::default(),
             routed_key_activation: None,
             transcript_cells: Vec::new(),
@@ -1196,6 +1197,7 @@ See the Codex keymap documentation for supported actions and examples."
             _test_codex_home: None,
         };
         let (overview_observer_tx, mut overview_observer_rx) = mpsc::unbounded_channel();
+        app.refresh_chat_marks();
         app.set_agents_overview_observer_events(AppEventSender::new(overview_observer_tx));
         if tui.is_owned_screen()
             && app.mouse_paste_environment.wsl

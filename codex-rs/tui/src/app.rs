@@ -217,6 +217,7 @@ mod backend_events;
 mod backend_handoff;
 pub(crate) mod backend_sessions;
 mod background_requests;
+pub(crate) mod chat_marks;
 mod claude_quota;
 mod composer_hints;
 mod config_panel;
@@ -642,6 +643,7 @@ pub(crate) struct App {
 
     pub(crate) enhanced_keys_supported: bool,
     pub(crate) keymap: RuntimeKeymap,
+    chat_marks: chat_marks::ChatMarks,
     pub(crate) key_chord_matcher: KeyChordMatcher,
     routed_key_activation: Option<KeyBinding>,
 
@@ -969,7 +971,9 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         if let TuiEvent::Mouse(mouse) = &event
-            && (self.key_chord_matcher.is_pending() || self.chat_widget.quick_dial_menu_open())
+            && (self.key_chord_matcher.is_pending()
+                || self.chat_widget.quick_dial_menu_open()
+                || self.chat_marks.pending())
             && !matches!(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -1128,6 +1132,9 @@ impl App {
         }
 
         let mut event = if let TuiEvent::Key(mut key_event) = event {
+            if let Some(control) = self.route_chat_mark(tui, app_server, key_event).await? {
+                return Ok(control);
+            }
             if let Some(slot) = crate::chatwidget::ModelSlotKey::from_key(key_event)
                 && self.chat_widget.keymap_contexts()
                     != crate::keymap::KeymapContextSet::raw_key_capture()
@@ -1381,6 +1388,7 @@ impl App {
                 tui.note_terminal_input(tui::Witness::Keyboard);
                 tui.reconcile_presentation();
                 self.apply_presentation_transition(tui, previous)?;
+                self.refresh_chat_marks();
                 self.recap.note_focus_gained();
             }
             _ => {}

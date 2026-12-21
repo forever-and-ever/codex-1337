@@ -179,7 +179,12 @@ pub(super) fn footer_lines(
         .collect()
 }
 
-pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'static>> {
+pub(super) fn guide_lines(
+    entries: &[ResolvedCommand],
+    state: &AgentsOverviewViewState,
+    keymap: &crate::keymap::RuntimeKeymap,
+    width: u16,
+) -> Vec<Line<'static>> {
     let mut groups = [Vec::<(&str, Vec<String>)>::new(), Vec::new(), Vec::new()];
     for entry in entries {
         let Some(captions) = entry.captions else {
@@ -214,6 +219,19 @@ pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'
                 if !keys.contains(&key) {
                     keys.push(key);
                 }
+            }
+        }
+    }
+    if !state.browser.archived
+        && state.browser.intent == crate::app::thread_browser::HistoryAction::Resume
+    {
+        use crate::app::chat_marks;
+        for (group, key, label) in [
+            (0, chat_marks::JUMP, "Jump to marked chat"),
+            (2, chat_marks::MARK, "Set or clear mark"),
+        ] {
+            if chat_marks::available(keymap, state.center_keymap_contexts(), key) {
+                groups[group].push((label, vec![format!("{} a–z", key.display_label())]));
             }
         }
     }

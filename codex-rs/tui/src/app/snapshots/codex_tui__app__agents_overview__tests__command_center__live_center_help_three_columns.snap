@@ -7,22 +7,22 @@ expression: "screen(&view, width, height)"
   ────────────────────────────────────────────────────────────────────────────────────────────────
   Task shortcuts
 
-  Navigate                      View                            Tasks
-  ⌃c          Quit              ⌃f    Search                    ⌃n     New task
-  ⇧↓/⇧j       Next group        ⌃s    Change grouping           f      Fork
-  ⇧↑/⇧k       Previous group    ⌃u    Browse archived tasks     ⌃r     Rename
-  esc         Back to chat      tab   Next status filter        ⌃a/⌃e  Archive
-  enter/→/⌃l  Open              ⇧tab  Previous status filter    ⌃w     Hide
-  ↑/⌃p/⌃k/k   Up                                                del    Delete
-  ↓/⌃j/j      Down                                              ⌃t     Read selected transcript
-  pgup/⌃b     Page up
-  pgdn        Page down
-  home        First
-  end         Last
-
-
-
-
+  Navigate                           View
+  ⌃c          Quit                   ⌃f    Search
+  ⇧↓/⇧j       Next group             ⌃s    Change grouping
+  ⇧↑/⇧k       Previous group         ⌃u    Browse archived tasks
+  esc         Back to chat           tab   Next status filter
+  enter/→/⌃l  Open                   ⇧tab  Previous status filter
+  ↑/⌃p/⌃k/k   Up
+  ↓/⌃j/j      Down                   Tasks
+  pgup/⌃b     Page up                ⌃n      New task
+  pgdn        Page down              f       Fork
+  home        First                  ⌃r      Rename
+  end         Last                   ⌃a/⌃e   Archive
+  ⌥j a–z      Jump to marked chat    ⌃w      Hide
+                                     del     Delete
+                                     ⌃t      Read selected transcript
+                                     ⌥m a–z  Set or clear mark
 
 
   ?/⌃c/esc back  ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll  pgup/⌃b/pgdn/⌃f page  home/end first/last

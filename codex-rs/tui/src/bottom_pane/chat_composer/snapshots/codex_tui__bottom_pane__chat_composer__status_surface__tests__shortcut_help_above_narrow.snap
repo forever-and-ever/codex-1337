@@ -26,6 +26,8 @@ expression: text
   tab      Send message
   ⌥,       Less reasoning
   ⌥.       More reasoning
+  ⌥j       Jump to marked chat (a–z)
+  ⌥m       Set or clear mark (a–z)
   ⌥← / ⌥→  Subagents (empty prompt)
   f4       Inspect activity
   ⌃c       Quit

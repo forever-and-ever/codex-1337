@@ -649,6 +649,7 @@ impl App {
             ..
         } = *prepared;
 
+        let status_badge = self.chat_status_badge();
         let composer_width = area.width.max(1);
         let displayed = self.current_displayed_thread_id();
         let (working_tip, completion_tip) = match prepared.turn_tip.as_ref() {
@@ -701,7 +702,7 @@ impl App {
             CommandPopupPlacement::Overlay
         };
         let options = |interacting| ComposerRenderOptions {
-            ssh_host: crate::ssh_backends::ssh_alias(&self.app_server_target),
+            status_badge: status_badge.as_deref(),
             unfocused,
             max_height: Some(max_composer_height),
             overlay_top: area.top(),

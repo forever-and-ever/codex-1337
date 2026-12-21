@@ -19,10 +19,10 @@ expression: "screen(&view, width, height)"
   pgdn        Page down
   home        First
   end         Last
+  ⌥j a–z      Jump to marked chat
 
   View
   ⌃f    Search
   ⌃s    Change grouping
-  ⌃u    Browse archived tasks
   ?/⌃c/esc back  ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll
   pgup/⌃b/pgdn/⌃f page  home/end first/last

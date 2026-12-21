@@ -284,6 +284,9 @@ impl App {
     }
 
     pub(super) fn cancel_pending_key_chord(&mut self) {
+        if self.chat_marks.cancel() {
+            self.chat_widget.request_redraw();
+        }
         self.chat_widget.cancel_quick_dial_menu();
         if self.key_chord_matcher.cancel() {
             self.cancel_focused_vim_count();

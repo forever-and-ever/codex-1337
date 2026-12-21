@@ -118,6 +118,10 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                 );
                 // The default selection is the newer thread. Explicitly choose the other one
                 // so the receipt detects falling back to the default selection or to --last.
+                if action == "agents" {
+                    terminal.write_input(b"\x1bmb")?;
+                    terminal.wait_for_screen("[b] Server provider history")?;
+                }
                 terminal.write_input(b"\x1b[B\r")?;
                 &saved[0]
             };
@@ -148,6 +152,16 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                     let draft = "keep this unsent browser draft";
                     terminal.write_input(draft.as_bytes())?;
                     terminal.wait_for_screen(draft)?;
+                    if action == "agents" {
+                        terminal.write_input(b"\x1bma")?;
+                        terminal.wait_for_screen("[a]")?;
+                        terminal.write_input(b"\x1bjb")?;
+                        terminal.wait_for_screen(&saved[1])?;
+                        terminal.wait_for_screen("[b]")?;
+                        terminal.write_input(b"\x1bja")?;
+                        terminal.wait_for_screen(source)?;
+                        terminal.wait_for_screen(draft)?;
+                    }
                     terminal.write_input(b"\x1b[24~")?;
                     terminal.wait_for_screen("Agent command center")?;
                     terminal.write_input(b"\x0f")?;
@@ -166,6 +180,26 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                         "{args:?}: restoring {source} lost its draft; screen:\n{}",
                         terminal.screen_contents()
                     );
+                    if action == "agents" {
+                        terminal.write_input(b"\x1b[24~")?;
+                        terminal.wait_for_screen("[b] Server provider history")?;
+                        terminal.write_input(b"\x1bjb")?;
+                        terminal.wait_for_screen_matching("jump from Agents", |screen| {
+                            !screen.contains("Agent command center")
+                                && screen.contains(&saved[1])
+                                && screen.contains("[b]")
+                        })?;
+                        terminal.write_input(b"\x1bma")?;
+                        terminal.wait_for_screen_matching("reassigned mark", |screen| {
+                            screen.contains("[a]") && !screen.contains("[b]")
+                        })?;
+                        terminal.write_input(b"\x1bma")?;
+                        terminal.wait_for_screen_matching("cleared mark", |screen| {
+                            screen.contains(&saved[1])
+                                && !screen.contains("[a]")
+                                && !screen.contains("[b]")
+                        })?;
+                    }
                 }
             }
             drop(terminal);

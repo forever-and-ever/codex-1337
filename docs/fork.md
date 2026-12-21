@@ -282,6 +282,12 @@ directories. **Ctrl+S** changes grouping. Project groups the remaining conversat
 by directory, newest directory first. **Ctrl+T** previews the transcript.
 **Ctrl+U** opens the archive. Press **?** for all shortcuts.
 
+**Alt+M**, then a letter **a–z**, marks the open chat or the selected row.
+**Alt+J**, then that letter, jumps to it. Repeat the mark to clear it.
+Reusing a letter or giving a chat a different one replaces the old mark.
+Marks are shared by windows using the same local Codex home. A mark
+on an SSH chat follows its configured host alias.
+
 Opening the browser leaves the current chat and its draft in place until a
 selection succeeds. Selecting by ID, name or `--last` bypasses the browser.
 
