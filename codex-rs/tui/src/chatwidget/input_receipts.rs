@@ -28,7 +28,8 @@ impl ChatWidget {
                 | input_queue::UserTurnInput::Started(input) => input,
                 _ => unreachable!("submitted input was checked before taking its owner"),
             };
-            Some((input.message, input.history, input.source))
+            self.reclaim_prompt(client_id)
+                .then_some((input.message, input.history, input.source))
         } else {
             self.input_queue
                 .pending_steer

@@ -342,7 +342,14 @@ impl InputQueueState {
             queued_messages: self
                 .queued_user_messages
                 .iter()
-                .map(|message| user_message_preview_text(message, Some(&message.history_record)))
+                .map(|message| {
+                    let text = user_message_preview_text(message, Some(&message.history_record));
+                    match message.delivery {
+                        MessageDelivery::Unconfirmed(_) => format!("Delivery unknown: {text}"),
+                        MessageDelivery::Unsent if self.recovered_queue => format!("Held: {text}"),
+                        MessageDelivery::Unsent => text,
+                    }
+                })
                 .collect(),
             pending_steer: self.pending_steer.as_ref().map(|steer| {
                 user_message_preview_text(&steer.user_message, Some(&steer.history_record))

@@ -276,11 +276,14 @@ impl ChatWidget {
 
     pub(crate) fn recover_submission_drafts(
         &mut self,
-        drafts: Vec<SubmissionDraft>,
+        mut drafts: Vec<SubmissionDraft>,
         action: DraftDisposition,
     ) {
-        let messages = self.input_queue.recover_submission_drafts(drafts, action);
-        self.restore_submission_messages(messages);
+        drafts.retain(|draft| self.reclaim_prompt(&draft.client_id));
+        if !drafts.is_empty() {
+            let messages = self.input_queue.recover_submission_drafts(drafts, action);
+            self.restore_submission_messages(messages);
+        }
         self.update_task_running_state();
         self.refresh_pending_input_preview();
     }

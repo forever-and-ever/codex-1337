@@ -869,7 +869,7 @@ async fn assert_prompt_arrival_ordering() {
     // Peer batches need no global clock: keep their persisted source order even if
     // a history replacement between batches changed all sampled prompt indices.
     let items = vec![
-        user("one", Some(client_id)),
+        user("one", Some(client_id.clone())),
         arrival("legacy-between", None, ArrivalSide::After, "old"),
         user("two", None),
         arrival("before-one-a", Some("one"), ArrivalSide::Before, "parent"),
@@ -902,6 +902,26 @@ async fn assert_prompt_arrival_ordering() {
             None,
         );
         drain(&mut app, &mut rx, &mut tui);
+        if index == 0 {
+            // The server item can arrive before a lost start reply is classified as uncertain.
+            let draft = crate::chatwidget::ChatWidget::submission_draft_from_inputs(
+                client_id.clone(),
+                &[UserInput::Text {
+                    text: "same prompt".into(),
+                    text_elements: Vec::new(),
+                }],
+                crate::chatwidget::UserMessageSource::Prompt,
+            );
+            app.chat_widget.recover_submission_drafts(
+                vec![draft],
+                super::turn_submissions::DraftDisposition::Recover {
+                    uncertain_id: Some(client_id.clone()),
+                },
+            );
+            assert!(!app.chat_widget.has_pending_submission());
+            assert!(!app.chat_widget.has_queued_follow_up_messages());
+            app.withdraw_prompt_echo(&mut tui, &client_id);
+        }
         if index == 2 {
             paint(&mut app);
             app.transcript_view.jump_to_entry(&app.transcript_cells, 0);

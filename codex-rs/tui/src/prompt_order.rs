@@ -25,6 +25,14 @@ pub(crate) struct PromptAnchor {
 }
 
 impl UserPromptIdentity {
+    pub(crate) fn recovery(&self, client_id: &str) -> crate::chatwidget::delivery::Recovery {
+        crate::chatwidget::delivery::reconcile(
+            client_id,
+            self.client_id.as_deref(),
+            self.anchor.is_some() || self.source_response_item_id.is_some(),
+        )
+    }
+
     pub(crate) fn optimistic(client_id: Option<&str>) -> Self {
         Self {
             client_id: client_id.map(str::to_owned),

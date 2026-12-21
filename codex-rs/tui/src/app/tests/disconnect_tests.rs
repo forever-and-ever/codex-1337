@@ -148,18 +148,7 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
     );
     assert_snapshot!(
         "offline_draft",
-        format!(
-            "{}\n{}",
-            lines_to_single_string(
-                &app.transcript_cells
-                    .iter()
-                    .rev()
-                    .find(|cell| cell.as_any().is::<crate::history_cell::UserHistoryCell>())
-                    .expect("the optimistic user message remains in the transcript")
-                    .display_lines(/*width*/ 80)
-            ),
-            normalize_reconnect_status(&render_bottom_popup(&app.chat_widget, /*width*/ 80))
-        )
+        normalize_reconnect_status(&render_bottom_popup(&app.chat_widget, /*width*/ 80))
     );
     let displayed_history = app
         .transcript_cells
@@ -167,7 +156,7 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
         .map(|cell| lines_to_single_string(&cell.display_lines(80)))
         .collect::<Vec<_>>()
         .join("\n");
-    assert_eq!(displayed_history.matches("› only once").count(), 1);
+    assert!(!displayed_history.contains("› only once"));
     assert!(displayed_history.contains("The original may still be delivered"));
     assert!(displayed_history.contains("have not been resent"));
     // Reconnect recovery must not recover the ledger's uncertain entry a second time.

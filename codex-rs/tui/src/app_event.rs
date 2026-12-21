@@ -1403,6 +1403,10 @@ pub(crate) enum AppEvent {
             codex_app_server_client::TypedRequestError,
         >,
     },
+    WithdrawPromptEcho {
+        thread_id: ThreadId,
+        client_id: String,
+    },
     BindUserPrompt {
         thread_id: ThreadId,
         identity: crate::prompt_order::UserPromptIdentity,
