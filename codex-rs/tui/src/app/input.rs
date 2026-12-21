@@ -608,7 +608,7 @@ impl App {
             {
                 self.chat_widget.fork_in_progress = true;
                 self.app_event_tx
-                    .send(AppEvent::ForkCurrentSession { name: None });
+                    .send(AppEvent::ForkCurrentSession { argument: None });
                 return;
             }
             let recovery_key = if self.chat_widget.is_archived_view() {

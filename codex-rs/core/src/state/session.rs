@@ -126,6 +126,8 @@ pub(crate) struct SessionState {
     pub(crate) preamble_window: Option<codex_protocol::ContextWindowId>,
     /// The latest completed request, whose step the next one seals.
     pub(crate) step_mark: Option<crate::session::step_admission::StepMark>,
+    /// The child has no previous step to announce this inherited-prefix boundary.
+    pub(crate) pending_fork_notice: Option<codex_protocol::ResponseItemId>,
     pub(crate) current_time_reminder: CurrentTimeReminderState,
     pub(crate) active_connector_selection: HashSet<String>,
     pub(crate) pending_session_start_sources: VecDeque<codex_hooks::SessionStartSource>,
@@ -179,6 +181,7 @@ impl SessionState {
             shell_snapshot_prewarm: None,
             preamble_window: None,
             step_mark: None,
+            pending_fork_notice: None,
             current_time_reminder: CurrentTimeReminderState::default(),
             active_connector_selection: HashSet::new(),
             pending_session_start_sources: VecDeque::new(),

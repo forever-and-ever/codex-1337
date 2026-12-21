@@ -1,9 +1,9 @@
 use super::AppServerSession;
 use super::ClientRequest;
 use super::Config;
+use super::ForkArgument;
 use super::ForkConfigSource;
 use super::ForkGoalContinuation;
-use super::ForkName;
 use super::ForkPermissionMode;
 use super::ForkPresentation;
 use super::HistoryHydrationScope;
@@ -129,7 +129,7 @@ impl AppServerSession {
         before_turn_id: Option<String>,
         goal_continuation: ForkGoalContinuation,
         selected_profile: Option<&PermissionProfileSelection>,
-        name: Option<ForkName>,
+        argument: Option<ForkArgument>,
     ) -> ForkPreparation {
         self.prepare_fork_with_presentation(
             policy,
@@ -143,7 +143,7 @@ impl AppServerSession {
             selected_profile,
             ForkPermissionMode::InheritSaved,
             ForkConfigSource::Session { workspace_roots },
-            name,
+            argument,
         )
     }
 
@@ -164,12 +164,20 @@ impl AppServerSession {
         selected_profile: Option<&PermissionProfileSelection>,
         permission_mode: ForkPermissionMode,
         source: ForkConfigSource<'_>,
-        name: Option<ForkName>,
+        argument: Option<ForkArgument>,
     ) -> ForkPreparation {
         let session_config = if config.model.is_none() {
             config.clone()
         } else {
             self.session_config_with_effective_service_tier(&config)
+        };
+        let (name, conflict_thread_ids, reason) = match argument {
+            Some(ForkArgument::Name {
+                name,
+                conflict_thread_ids,
+            }) => (Some(name), Some(conflict_thread_ids), None),
+            Some(ForkArgument::Reason(reason)) => (None, None, Some(reason)),
+            None => (None, None, None),
         };
         let mut params = ThreadForkParams {
             snapshot: match presentation {
@@ -180,8 +188,10 @@ impl AppServerSession {
                     codex_app_server_protocol::ThreadForkSnapshot::Side
                 }
             },
-            name: name.as_ref().map(|name| name.name.clone()),
-            conflict_thread_ids: name.map(|name| name.conflict_thread_ids),
+            notice: (presentation == ForkPresentation::Regular && before_turn_id.is_none())
+                .then_some(codex_app_server_protocol::ThreadForkNotice { reason }),
+            name,
+            conflict_thread_ids,
             last_turn_id,
             before_turn_id,
             defer_goal_continuation: goal_continuation == ForkGoalContinuation::DeferUntilNextTurn,

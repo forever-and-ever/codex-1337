@@ -39,9 +39,9 @@ const RAW_USAGE: &str = "Usage: /raw [on|off]";
 const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
 
 impl ChatWidget {
-    fn request_session_fork(&mut self, name: Option<String>) {
+    fn request_session_fork(&mut self, argument: Option<crate::app_server_session::ForkArgument>) {
         self.app_event_tx
-            .send(AppEvent::ForkCurrentSession { name });
+            .send(AppEvent::ForkCurrentSession { argument });
     }
 
     pub(crate) fn show_archive_confirmation(&mut self, warning: String) {
@@ -429,7 +429,7 @@ impl ChatWidget {
                 self.app_event_tx.send(AppEvent::OpenResumePicker);
             }
             SlashCommand::Fork => {
-                self.request_session_fork(/*name*/ None);
+                self.request_session_fork(None);
             }
             SlashCommand::App => {
                 let Some(thread_id) = self.thread_id else {
@@ -1136,7 +1136,18 @@ impl ChatWidget {
                 });
             }
             SlashCommand::Fork if !trimmed.is_empty() => {
-                self.request_session_fork(Some(trimmed.to_string()));
+                let argument = if trimmed == "--name" {
+                    self.add_error_message("Usage: /fork --name NAME".to_string());
+                    return;
+                } else if let Some(name) = trimmed
+                    .strip_prefix("--name")
+                    .and_then(|rest| rest.strip_prefix(char::is_whitespace))
+                {
+                    crate::app_server_session::ForkArgument::named(name.trim().to_string())
+                } else {
+                    crate::app_server_session::ForkArgument::Reason(trimmed.to_string())
+                };
+                self.request_session_fork(Some(argument));
             }
             SlashCommand::Plan if !trimmed.is_empty() => {
                 let plan_available = self.apply_plan_slash_command();

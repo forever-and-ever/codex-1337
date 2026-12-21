@@ -38,8 +38,8 @@ use super::tui;
 use super::ui_requests;
 use crate::app::safety_buffering::safety_retry_fork_point;
 use crate::app::thread_name::ThreadNameRequest;
+use crate::app_server_session::ForkArgument;
 use crate::app_server_session::ForkGoalContinuation;
-use crate::app_server_session::ForkName;
 use crate::app_server_session::fork_preparation::ForkPreparation;
 use crate::app_server_session::session_preparation::PreparedSafetyHistory;
 use crate::app_server_session::session_preparation::PreparedSession;
@@ -87,7 +87,7 @@ enum SideForkScope {
 
 enum ForkPurpose {
     Ordinary {
-        name: Option<ForkName>,
+        argument: Option<ForkArgument>,
         from_locked_thread: bool,
         from_agents_overview: bool,
         source_turn_running: bool,
@@ -266,8 +266,7 @@ impl App {
     pub(in crate::app) fn enqueue_ordinary_fork(
         &mut self,
         server: &AppServerSession,
-        name: Option<String>,
-        conflict_thread_ids: Vec<String>,
+        argument: Option<ForkArgument>,
         from_agents_overview: bool,
     ) {
         let Some(thread_id) = self.chat_widget.thread_id() else {
@@ -277,10 +276,7 @@ impl App {
         let generation = self.server_operations.navigation.generation();
         let store = Arc::clone(&self.ensure_thread_channel(thread_id).store);
         let purpose = ForkPurpose::Ordinary {
-            name: name.map(|name| ForkName {
-                name,
-                conflict_thread_ids,
-            }),
+            argument,
             from_locked_thread: self.chat_widget.is_external_writer_view(),
             from_agents_overview,
             source_turn_running: self.chat_widget.is_agent_turn_running(),
@@ -668,9 +664,9 @@ impl App {
             ));
             return;
         }
-        let (before_turn_id, goal_continuation, name) = match &context.input.purpose {
+        let (before_turn_id, goal_continuation, argument) = match &context.input.purpose {
             ForkPurpose::Ordinary {
-                name,
+                argument,
                 source_turn_running,
                 ..
             } => (
@@ -680,7 +676,7 @@ impl App {
                 } else {
                     ForkGoalContinuation::StartIfIdle
                 },
-                name.clone(),
+                argument.clone(),
             ),
             ForkPurpose::Side { .. } => unreachable!("side fork prepared separately"),
             ForkPurpose::Recourse { turn_id, .. } => (
@@ -704,7 +700,7 @@ impl App {
             before_turn_id,
             goal_continuation,
             context.input.permissions.selection(),
-            name,
+            argument,
         );
         let effect = match &context.input.purpose {
             ForkPurpose::Recourse {
@@ -1311,7 +1307,8 @@ impl App {
                         if matching
                             && let Err(error) = &result
                             && let ForkPurpose::Ordinary {
-                                name: Some(name), ..
+                                argument: Some(ForkArgument::Name { name, .. }),
+                                ..
                             } = &context.input.purpose
                             && let Some(error) = error.downcast_ref::<TypedRequestError>()
                         {
@@ -1319,7 +1316,7 @@ impl App {
                                 error,
                                 ThreadNameRequest::Fork {
                                     thread_id: context.input.thread_id(),
-                                    name: name.name.clone(),
+                                    name: name.clone(),
                                 },
                             );
                         }

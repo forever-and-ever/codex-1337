@@ -68,6 +68,21 @@ pub(crate) fn validate_injected_response_item(item: &ResponseItem) -> CodexResul
     Ok(())
 }
 
+impl crate::CodexThread {
+    /// Append context before the server publishes a fork or continues its goal.
+    pub async fn record_fork_notice(&self, reason: Option<String>) -> CodexResult<()> {
+        let mut item =
+            crate::context::ContextualUserFragment::into(crate::context::ForkNotice(reason));
+        super::assign_missing_item_id(&mut item, self.context_ids());
+        let id = item.id().cloned();
+        self.session
+            .record_inherited_items(vec![item.into()])
+            .await?;
+        self.session.state.lock().await.pending_fork_notice = id;
+        Ok(())
+    }
+}
+
 impl Session {
     /// Seal idle input before exposing its wake to the ordinary mailbox scheduler.
     pub(crate) async fn checkpoint_client_injection(

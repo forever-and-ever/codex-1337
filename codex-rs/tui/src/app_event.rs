@@ -833,9 +833,9 @@ pub(crate) enum AppEvent {
     /// Permanently delete the current active main thread and return to the command center.
     DeleteCurrentThread,
 
-    /// Fork the current session into a new thread, optionally assigning it a name.
+    /// Fork the current session, optionally giving a reason or an explicit name.
     ForkCurrentSession {
-        name: Option<String>,
+        argument: Option<crate::app_server_session::ForkArgument>,
     },
 
     /// Revert before a selected prompt, retaining its identity across queued history pages.

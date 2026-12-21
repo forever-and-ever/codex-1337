@@ -214,9 +214,21 @@ pub(crate) enum ThreadHistorySupport {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ForkName {
-    pub name: String,
-    pub conflict_thread_ids: Vec<String>,
+pub(crate) enum ForkArgument {
+    Reason(String),
+    Name {
+        name: String,
+        conflict_thread_ids: Vec<String>,
+    },
+}
+
+impl ForkArgument {
+    pub(crate) fn named(name: String) -> Self {
+        Self::Name {
+            name,
+            conflict_thread_ids: Vec::new(),
+        }
+    }
 }
 
 fn bootstrap_request_error(context: &'static str, err: TypedRequestError) -> color_eyre::Report {

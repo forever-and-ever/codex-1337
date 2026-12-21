@@ -444,7 +444,7 @@ async fn pending_mcp_startup_does_not_unblock_external_review() {
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert!(
         std::iter::from_fn(|| rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::ForkCurrentSession { name: None }))
+            .any(|event| matches!(event, AppEvent::ForkCurrentSession { argument: None }))
     );
     assert_eq!(chat.bottom_pane.composer_text(), "");
 

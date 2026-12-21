@@ -57,17 +57,36 @@ impl StepMark {
     pub(super) fn orphaned(
         rollout: &[RolloutItem],
         thread_id: codex_protocol::ThreadId,
-    ) -> Option<Self> {
+    ) -> (Option<Self>, Option<codex_protocol::ResponseItemId>) {
+        let mut notice = None;
         let mut orphan: Option<Self> = None;
         let mut tip = None;
         for entry in rollout {
             match entry {
                 RolloutItem::ResponseItem(item) => {
+                    if crate::context::ForkNotice::is_notice(&item.item) {
+                        notice = item.id().cloned();
+                    }
                     if let Some(id) = item.id() {
                         tip = Some(id.clone());
                     }
                 }
-                RolloutItem::Compacted(_) => tip = None,
+                RolloutItem::Compacted(_) => {
+                    tip = None;
+                    notice = None;
+                }
+                RolloutItem::EventMsg {
+                    event:
+                        EventMsg::ItemCompleted(ItemCompletedEvent {
+                            item: TurnItem::Arrival(item),
+                            ..
+                        }),
+                    ..
+                } if notice.is_some()
+                    && item.response_id.strip_prefix("fork:") == notice.as_deref() =>
+                {
+                    notice = None;
+                }
                 RolloutItem::EventMsg {
                     event:
                         EventMsg::ItemCompleted(ItemCompletedEvent {
@@ -109,7 +128,7 @@ impl StepMark {
                 _ => {}
             }
         }
-        orphan
+        (orphan, notice)
     }
 }
 
@@ -300,8 +319,20 @@ impl Session {
 
     /// Announces what arrived after the previous step's results as this request reads it.
     pub(super) async fn announce_step_arrivals(&self, step_context: &StepContext, prompt: &Prompt) {
-        let (response_id, arrivals) = {
+        let (response_id, arrivals) = 'sources: {
             let mut state = self.state.lock().await;
+            // No response in this child owns the fork boundary. Give it a standalone
+            // estimate without inventing a provider delta against a parent step.
+            if let Some(id) = state.pending_fork_notice.take()
+                && let Some(index) = prompt.input.iter().rposition(|item| item.id() == Some(&id))
+                && let Some(mut incoming) = admit(&prompt.input[index..=index]).arrivals.pop()
+            {
+                incoming.label = "Fork".to_string();
+                break 'sources (
+                    format!("fork:{id}"),
+                    vec![(0, arrival_placement(&prompt.input, index), incoming)],
+                );
+            }
             let history_version = state.history.history_version();
             let model = step_context.settings.model_info.slug.as_str();
             let Some(mark) = state.step_mark.as_mut() else {

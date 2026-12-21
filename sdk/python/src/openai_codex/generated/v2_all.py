@@ -6565,6 +6565,16 @@ class ThreadFarmResponse(BaseModel):
     child_thread_id: Annotated[str, Field(alias="childThreadId")]
 
 
+class ThreadForkNotice(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    reason: Annotated[
+        str | None,
+        Field(description="Free-form user context, separate from the conversation name."),
+    ] = None
+
+
 class ThreadForkSnapshot(Enum):
     interrupted = "interrupted"
     side = "side"
@@ -13179,6 +13189,10 @@ class ThreadForkParams(BaseModel):
         Field(
             description="Explicit name for the new conversation; omission allocates a fork name."
         ),
+    ] = None
+    notice: Annotated[
+        ThreadForkNotice | None,
+        Field(description="Append an ordinary interactive fork boundary to the child's context."),
     ] = None
     sandbox: SandboxMode | None = None
     service_tier: Annotated[str | None, Field(alias="serviceTier")] = None

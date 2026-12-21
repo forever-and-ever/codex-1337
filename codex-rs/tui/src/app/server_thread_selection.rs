@@ -719,7 +719,7 @@ impl App {
             SelectionAfter::Fork => {
                 // The continuation lease ends here; admission installs the fork's lease.
                 self.chat_widget.fork_in_progress = false;
-                self.fork_current_thread(tui, server, None, Vec::new(), true);
+                self.fork_current_thread(tui, server, None, true);
             }
             SelectionAfter::DiscardSide(thread_id) => {
                 self.discard_side_thread_in_background(server, thread_id)

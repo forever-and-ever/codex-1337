@@ -3841,7 +3841,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                     &mut tui,
                     &mut app_server,
                     AppEvent::ForkCurrentSession {
-                        name: Some("Add User Fork".to_string()),
+                        argument: Some(crate::app_server_session::ForkArgument::named("Add User Fork".to_string())),
                     },
                 ))
                 .await?;
@@ -3872,7 +3872,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                     &mut tui,
                     &mut app_server,
                     AppEvent::ForkCurrentSession {
-                        name: Some("Failed Fork".to_string()),
+                        argument: Some(crate::app_server_session::ForkArgument::named("Failed Fork".to_string())),
                     },
                 ))
                 .await?;

@@ -665,7 +665,7 @@ async fn custom_permission_selection_scenario() -> Result<()> {
         Box::pin(app.handle_event_and_settle_navigation(
             &mut tui,
             &mut server,
-            AppEvent::ForkCurrentSession { name: None },
+            AppEvent::ForkCurrentSession { argument: None },
         ))
         .await?;
         assert_ne!(
@@ -731,7 +731,7 @@ async fn accepted_permissions_survive_directory_change_before_notification() -> 
             // Fork admission must wait for permission acknowledgement before it
             // captures source authority, even without a settings notification.
             let mut tui = crate::tui::test_support::make_test_tui()?;
-            app.fork_current_thread(&mut tui, &mut server, None, Vec::new(), false);
+            app.fork_current_thread(&mut tui, &mut server, None, false);
             assert_eq!(app.chat_widget.thread_id(), Some(source));
             app.settle_navigation(&mut tui, &mut server).await?;
             assert_ne!(app.chat_widget.thread_id(), Some(source));

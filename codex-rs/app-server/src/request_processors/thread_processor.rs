@@ -5656,6 +5656,7 @@ impl ThreadRequestProcessor {
             use_search_mcp,
             thread_id,
             snapshot,
+            notice,
             name,
             conflict_thread_ids,
             experimental_prediction_mode,
@@ -5695,6 +5696,16 @@ impl ThreadRequestProcessor {
         if sandbox.is_some() && permissions.is_some() {
             return Err(invalid_request(
                 "`permissions` cannot be combined with `sandbox`",
+            ));
+        }
+        if notice.is_some()
+            && (experimental_prediction_mode
+                || attach_to_source
+                || snapshot != codex_app_server_protocol::ThreadForkSnapshot::Interrupted
+                || before_turn_id.is_some())
+        {
+            return Err(invalid_request(
+                "notice requires an ordinary interactive fork",
             ));
         }
         if experimental_prediction_mode
@@ -6178,6 +6189,18 @@ impl ThreadRequestProcessor {
             app_server_client_version,
         )
         .await?;
+        if let Some(notice) = notice {
+            Box::pin(forked_thread.record_fork_notice(notice.reason))
+                .await
+                .map_err(|err| {
+                    let mut error = internal_error(format!(
+                        "Fork {thread_id} was created, but its notice could not be saved: {err}"
+                    ));
+                    error.data =
+                        Some(serde_json::json!({"createdThreadId": thread_id.to_string()}));
+                    error
+                })?;
+        }
         let fork_name = if let Some(name) = fork_name {
             let archived_name_owners =
                 if naming_mode == codex_app_server_protocol::ThreadNameMode::Explicit {

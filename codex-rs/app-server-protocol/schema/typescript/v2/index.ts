@@ -650,6 +650,7 @@ export type { ThreadExtra } from "./ThreadExtra";
 export type { ThreadFarmMode } from "./ThreadFarmMode";
 export type { ThreadFarmParams } from "./ThreadFarmParams";
 export type { ThreadFarmResponse } from "./ThreadFarmResponse";
+export type { ThreadForkNotice } from "./ThreadForkNotice";
 export type { ThreadForkParams } from "./ThreadForkParams";
 export type { ThreadForkResponse } from "./ThreadForkResponse";
 export type { ThreadForkSnapshot } from "./ThreadForkSnapshot";

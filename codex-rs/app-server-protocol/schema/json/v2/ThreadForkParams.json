@@ -71,6 +71,18 @@
       ],
       "type": "string"
     },
+    "ThreadForkNotice": {
+      "properties": {
+        "reason": {
+          "description": "Free-form user context, separate from the conversation name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ThreadForkSnapshot": {
       "oneOf": [
         {
@@ -183,6 +195,17 @@
         "string",
         "null"
       ]
+    },
+    "notice": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ThreadForkNotice"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Append an ordinary interactive fork boundary to the child's context."
     },
     "sandbox": {
       "anyOf": [

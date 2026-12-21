@@ -1590,6 +1590,9 @@ async fn thread_fork_creates_reference_backed_paginated_thread() -> Result<()> {
     let fork_id = mcp
         .send_thread_fork_request(ThreadForkParams {
             thread_id: conversation_id.clone(),
+            notice: Some(codex_app_server_protocol::ThreadForkNotice {
+                reason: Some("Compare two approaches".into()),
+            }),
             config: Some([("thread_unload_delay_secs".into(), json!(0))].into()),
             ..Default::default()
         })
@@ -1671,7 +1674,11 @@ async fn thread_fork_creates_reference_backed_paginated_thread() -> Result<()> {
     let model_input = serde_json::to_string(model_input)?;
     assert!(model_input.contains("Saved user message"));
     assert!(model_input.contains("Continue from the fork"));
-
+    let reason = "Compare two approaches";
+    assert_eq!(model_input.matches(reason).count(), 1);
+    assert!(model_input.find("Saved user message") < model_input.find(reason));
+    assert!(model_input.find(reason) < model_input.find("Continue from the fork"));
+    assert!(!codex_rollout::read_rollout_text(source_path.as_path())?.contains(reason));
     // excludeTurns only controls response hydration; it must not change the inherited prefix.
     let exclude_id = mcp
         .send_thread_fork_request(ThreadForkParams {
@@ -1744,7 +1751,7 @@ async fn thread_fork_creates_reference_backed_paginated_thread() -> Result<()> {
     mcp.assert_no_notification("thread/closed", std::time::Duration::from_millis(250))
         .await?;
 
-    let _: ThreadResumeResponse = mcp
+    let resumed: ThreadResumeResponse = mcp
         .request(|request_id| ClientRequest::ThreadResume {
             request_id,
             params: ThreadResumeParams {
@@ -1753,6 +1760,25 @@ async fn thread_fork_creates_reference_backed_paginated_thread() -> Result<()> {
             },
         })
         .await?;
+    let arrivals = resumed
+        .thread
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.items)
+        .filter_map(|item| match &item.payload {
+            ThreadItemPayload::Arrival(arrival) if arrival.label == "Fork" => Some(arrival),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(arrivals.len(), 1);
+    assert_eq!(
+        arrivals[0].kind,
+        codex_protocol::step_admission::ArrivalKind::Injection
+    );
+    assert!(matches!(&arrivals[0].source,
+        codex_protocol::step_admission::ArrivalSource::Captured { blocks }
+        if matches!(blocks.as_slice(), [text] if text.contains(reason))
+    ));
     // A named takeover of the source must consume prepare_fork's lifecycle reservation before
     // archival. Archiving while that guard is held deadlocks on the source we are forking.
     let source_name = "Paginated source (1)";
