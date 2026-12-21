@@ -14,40 +14,24 @@ pub(crate) fn compute_source_filters(
         return (INTERACTIVE_SESSION_SOURCES.to_vec(), None);
     }
 
-    let requires_post_filter = source_kinds.iter().any(|kind| {
-        matches!(
-            kind,
-            ThreadSourceKind::Exec
-                | ThreadSourceKind::AppServer
-                | ThreadSourceKind::SubAgent
-                | ThreadSourceKind::SubAgentReview
-                | ThreadSourceKind::SubAgentCompact
-                | ThreadSourceKind::SubAgentThreadSpawn
-                | ThreadSourceKind::SubAgentOther
-                | ThreadSourceKind::Unknown
-        )
-    });
-
-    if requires_post_filter {
-        (Vec::new(), Some(source_kinds))
-    } else {
-        let interactive_sources = source_kinds
-            .iter()
-            .filter_map(|kind| match kind {
-                ThreadSourceKind::Cli => Some(CoreSessionSource::Cli),
-                ThreadSourceKind::VsCode => Some(CoreSessionSource::VSCode),
-                ThreadSourceKind::Exec
-                | ThreadSourceKind::AppServer
-                | ThreadSourceKind::SubAgent
-                | ThreadSourceKind::SubAgentReview
-                | ThreadSourceKind::SubAgentCompact
-                | ThreadSourceKind::SubAgentThreadSpawn
-                | ThreadSourceKind::SubAgentOther
-                | ThreadSourceKind::Unknown => None,
-            })
-            .collect::<Vec<_>>();
-        (interactive_sources, Some(source_kinds))
-    }
+    // A partial allow-list would drop unrepresentable members of the union.
+    // Push exact sets down before path and account checks open rollout files.
+    let exact_sources = source_kinds
+        .iter()
+        .map(|kind| match kind {
+            ThreadSourceKind::Cli => Some(CoreSessionSource::Cli),
+            ThreadSourceKind::VsCode => Some(CoreSessionSource::VSCode),
+            ThreadSourceKind::Exec => Some(CoreSessionSource::Exec),
+            ThreadSourceKind::AppServer => Some(CoreSessionSource::Mcp),
+            ThreadSourceKind::SubAgent
+            | ThreadSourceKind::SubAgentReview
+            | ThreadSourceKind::SubAgentCompact
+            | ThreadSourceKind::SubAgentThreadSpawn
+            | ThreadSourceKind::SubAgentOther
+            | ThreadSourceKind::Unknown => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    (exact_sources.unwrap_or_default(), Some(source_kinds))
 }
 
 pub(crate) fn source_kind_matches(source: &CoreSessionSource, filter: &[ThreadSourceKind]) -> bool {
@@ -105,20 +89,30 @@ mod tests {
     }
 
     #[test]
-    fn compute_source_filters_interactive_only_skips_post_filtering() {
-        let source_kinds = vec![ThreadSourceKind::Cli, ThreadSourceKind::VsCode];
+    fn compute_source_filters_pushes_exact_kinds_to_storage() {
+        let source_kinds = vec![
+            ThreadSourceKind::Cli,
+            ThreadSourceKind::VsCode,
+            ThreadSourceKind::Exec,
+            ThreadSourceKind::AppServer,
+        ];
         let (allowed_sources, filter) = compute_source_filters(Some(source_kinds.clone()));
 
         assert_eq!(
             allowed_sources,
-            vec![CoreSessionSource::Cli, CoreSessionSource::VSCode]
+            vec![
+                CoreSessionSource::Cli,
+                CoreSessionSource::VSCode,
+                CoreSessionSource::Exec,
+                CoreSessionSource::Mcp
+            ]
         );
         assert_eq!(filter, Some(source_kinds));
     }
 
     #[test]
     fn compute_source_filters_subagent_variant_requires_post_filtering() {
-        let source_kinds = vec![ThreadSourceKind::SubAgentReview];
+        let source_kinds = vec![ThreadSourceKind::Exec, ThreadSourceKind::SubAgentReview];
         let (allowed_sources, filter) = compute_source_filters(Some(source_kinds.clone()));
 
         assert_eq!(allowed_sources, Vec::new());

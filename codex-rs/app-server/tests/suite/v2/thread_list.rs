@@ -1854,6 +1854,16 @@ async fn thread_list_empty_source_kinds_defaults_to_interactive_only() -> Result
         CoreSessionSource::Exec,
     )?;
 
+    let server_id = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-01T12-00-00",
+        "2025-02-01T12:00:00Z",
+        "App server",
+        Some("mock_provider"),
+        /*git_info*/ None,
+        CoreSessionSource::Mcp,
+    )?;
+
     let mut mcp = init_mcp(codex_home.path()).await?;
 
     let ThreadListResponse {
@@ -1871,8 +1881,17 @@ async fn thread_list_empty_source_kinds_defaults_to_interactive_only() -> Result
     assert_eq!(next_cursor, None);
     let ids: Vec<_> = data.iter().map(|thread| thread.id.as_str()).collect();
     assert_eq!(ids, vec![desktop_id.as_str(), cli_id.as_str()]);
-    assert_ne!(cli_id, exec_id);
     assert_eq!(data[1].source, SessionSource::Cli);
+
+    let secondary = list_ids_and_cursor(
+        &mut mcp,
+        json!({
+            "sourceKinds": [ThreadSourceKind::Exec, ThreadSourceKind::AppServer],
+            "modelProviders": [], "useStateDbOnly": true, "currentAccountOnly": true,
+        }),
+    )
+    .await?;
+    assert_eq!(secondary, (vec![server_id, exec_id], None));
 
     Ok(())
 }
