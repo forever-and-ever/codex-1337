@@ -125,6 +125,8 @@ pub(crate) enum SelectionRowDisplay {
     SingleLine,
 }
 
+pub(crate) type QueryItems = Box<dyn Fn(&str) -> Vec<SelectionItem> + Send + Sync>;
+
 /// One selectable item in the generic selection list.
 pub(crate) type SelectionAction = Box<dyn Fn(&AppEventSender) + Send + Sync>;
 pub(crate) type SelectionKeyAction = Box<dyn Fn(&AppEventSender, KeyBinding) + Send + Sync>;
@@ -245,6 +247,8 @@ pub(crate) struct SelectionViewParams {
     pub gutter: PickerGutter,
     /// Opt into an editable filter with the caller's editor bindings and Vim mode.
     pub search_editor: Option<Box<super::TextArea>>,
+    /// Supply the complete flat result list instead of filtering static items.
+    pub query_items: Option<QueryItems>,
     pub search_placeholder: Option<String>,
     pub col_width_mode: ColumnWidthMode,
     pub row_display: SelectionRowDisplay,
@@ -313,6 +317,7 @@ impl Default for SelectionViewParams {
             search_mode: SearchMode::default(),
             gutter: PickerGutter::default(),
             search_editor: None,
+            query_items: None,
             search_placeholder: None,
             col_width_mode: ColumnWidthMode::AutoVisible,
             row_display: SelectionRowDisplay::Wrapped,
@@ -370,6 +375,7 @@ pub(crate) struct ListSelectionView {
     search_toggle_key: Option<KeyBinding>,
     search_mode: SearchMode,
     search_editor: Option<Box<super::TextArea>>,
+    query_items: Option<QueryItems>,
     search_active: bool,
     gutter: PickerGutter,
     search_query: String,
@@ -528,6 +534,7 @@ impl ListSelectionView {
             search_toggle_key: params.search_toggle_key,
             search_mode: params.search_mode,
             search_editor: params.search_editor,
+            query_items: params.query_items,
             search_active,
             search_query,
             gutter: params.gutter,
@@ -685,6 +692,10 @@ impl ListSelectionView {
             editor.set_text_clearing_elements(&self.search_query);
             editor.set_cursor(self.search_query.len());
         }
+        if let Some(items) = &self.query_items {
+            self.items = items(&self.search_query);
+            self.state.reset();
+        }
         let previously_selected = self
             .selected_actual_idx()
             .filter(|actual_idx| self.enabled_actual_idx(*actual_idx).is_some())
@@ -703,7 +714,7 @@ impl ListSelectionView {
                     .flatten()
             });
 
-        if self.is_searchable && !self.search_query.is_empty() {
+        if self.query_items.is_none() && self.is_searchable && !self.search_query.is_empty() {
             let query_lower = self.search_query.to_lowercase();
             self.filtered_indices = self
                 .active_items()
@@ -1522,7 +1533,12 @@ impl BottomPaneView for ListSelectionView {
         if !self.search_field_visible() {
             return false;
         }
-        let Some(pasted) = normalize_pasted_search_query(&pasted) else {
+        // A generated result can submit the literal input, including repeated spaces.
+        let pasted = if self.query_items.is_some() {
+            pasted.trim_end_matches(['\r', '\n']).to_owned()
+        } else if let Some(query) = normalize_pasted_search_query(&pasted) {
+            query
+        } else {
             return false;
         };
         if let Some(editor) = &mut self.search_editor {

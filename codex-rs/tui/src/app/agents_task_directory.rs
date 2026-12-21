@@ -9,20 +9,18 @@ use crate::app_event::AppEvent;
 use crate::backend_id::BackendId;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
-use crate::bottom_pane::custom_prompt_view::CustomPromptView;
+use crate::bottom_pane::TextArea;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::FsGetMetadataParams;
 use codex_app_server_protocol::FsGetMetadataResponse;
 use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::Path;
 use uuid::Uuid;
 
 const CHOOSE_DIRECTORY_VIEW: &str = "agents-choose-directory";
-const ENTER_DIRECTORY_VIEW: &str = "agents-enter-directory";
-
 const CHECKING_DIRECTORY_VIEW: &str = "agents-checking-directory";
 
 #[derive(Clone, Copy, Debug)]
@@ -49,26 +47,78 @@ impl TaskCreationOrigin {
     }
 }
 
-#[derive(Debug)]
-pub(crate) enum TaskDirectoryRequest {
-    Open(BackendId),
-    EnterPath(TaskCreationOrigin),
-    Choose(TaskCreationOrigin, DirectoryChoice),
+fn directory_choices(
+    origin: TaskCreationOrigin,
+    current: Option<AbsolutePathBuf>,
+    mut paths: BTreeSet<AbsolutePathBuf>,
+) -> impl Fn(&str) -> Vec<SelectionItem> {
+    if let Some(cwd) = &current {
+        paths.remove(cwd);
+    }
+    let choices = current
+        .iter()
+        .cloned()
+        .chain(paths)
+        .map(|path| (path.display().to_string().to_lowercase(), path))
+        .collect::<Vec<_>>();
+    move |query| {
+        let row = |path: &AbsolutePathBuf| {
+            let cwd = path.clone();
+            SelectionItem {
+                name: cwd.display().to_string(),
+                is_current: Some(path) == current.as_ref(),
+                actions: vec![Box::new(move |tx| {
+                    tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Choose(
+                        origin,
+                        cwd.clone(),
+                    )));
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            }
+        };
+        // Never expand '~' against the frontend's home for a remote task.
+        let typed = if Path::new(query).is_absolute() {
+            AbsolutePathBuf::from_absolute_path_checked(query).ok()
+        } else {
+            None
+        };
+        let filter = query.to_lowercase();
+        let mut items = typed
+            .iter()
+            .map(row)
+            .chain(
+                choices
+                    .iter()
+                    .filter(|(key, path)| Some(path) != typed.as_ref() && key.contains(&filter))
+                    .map(|(_, path)| row(path)),
+            )
+            .collect::<Vec<_>>();
+        if items.is_empty() {
+            items.push(SelectionItem {
+                name: if query.is_empty() {
+                    "Enter an absolute path"
+                } else {
+                    "No matches · enter an absolute path"
+                }
+                .into(),
+                is_disabled: true,
+                ..Default::default()
+            });
+        }
+        items
+    }
 }
 
 #[derive(Debug)]
-pub(crate) enum DirectoryChoice {
-    Recent(AbsolutePathBuf),
-    Entered(String),
+pub(crate) enum TaskDirectoryRequest {
+    Open(BackendId),
+    Choose(TaskCreationOrigin, AbsolutePathBuf),
 }
 
 impl App {
     pub(super) fn dismiss_agents_task_directory(&mut self) {
-        for id in [
-            CHOOSE_DIRECTORY_VIEW,
-            ENTER_DIRECTORY_VIEW,
-            CHECKING_DIRECTORY_VIEW,
-        ] {
+        for id in [CHOOSE_DIRECTORY_VIEW, CHECKING_DIRECTORY_VIEW] {
             self.chat_widget.dismiss_bottom_pane_view(id);
         }
     }
@@ -87,28 +137,7 @@ impl App {
             TaskDirectoryRequest::Open(backend) if backend == server.backend_id() => {
                 self.open_agents_task_directory(TaskCreationOrigin::capture(self, server), server);
             }
-            TaskDirectoryRequest::EnterPath(origin) if origin.matches(self, server) => {
-                self.enter_agents_task_directory(origin);
-            }
-            TaskDirectoryRequest::Choose(origin, choice) if origin.matches(self, server) => {
-                let cwd = match choice {
-                    DirectoryChoice::Recent(path) => path,
-                    DirectoryChoice::Entered(text) => {
-                        let path = Path::new(&text);
-                        // Do not let AbsolutePathBuf expand '~' using the frontend's home.
-                        if !path.is_absolute() {
-                            self.add_agents_overview_error("Enter an absolute folder path.".into());
-                            return;
-                        }
-                        match AbsolutePathBuf::from_absolute_path_checked(path) {
-                            Ok(path) => path,
-                            Err(error) => {
-                                self.add_agents_overview_error(error.to_string());
-                                return;
-                            }
-                        }
-                    }
-                };
+            TaskDirectoryRequest::Choose(origin, cwd) if origin.matches(self, server) => {
                 self.check_agents_task_directory(server, origin, cwd);
             }
             _ => {}
@@ -129,22 +158,7 @@ impl App {
         origin: TaskCreationOrigin,
         server: &AppServerSession,
     ) {
-        let mut threads = self
-            .agents_overview
-            .threads
-            .iter()
-            .filter(|(id, _)| !self.agents_overview.hidden_threads.contains(id))
-            .filter_map(|(_, thread)| thread.as_ref())
-            .filter(|thread| thread.parent_thread_id.is_none() && !thread.ephemeral)
-            .collect::<Vec<_>>();
-        threads.sort_unstable_by(|left, right| {
-            right
-                .updated_at
-                .cmp(&left.updated_at)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-
-        let launch_directory = if server.uses_remote_workspace() {
+        let current = if server.uses_remote_workspace() {
             server
                 .remote_cwd_override()
                 .filter(|path| path.is_absolute())
@@ -152,78 +166,31 @@ impl App {
         } else {
             Some(self.config.cwd.clone())
         };
-        let mut seen = HashSet::new();
-        let mut items = threads
-            .into_iter()
+        let known = self
+            .agents_overview
+            .threads
+            .iter()
+            .filter(|(id, _)| !self.agents_overview.hidden_threads.contains(id))
+            .filter_map(|(_, thread)| thread.as_ref())
+            .filter(|thread| thread.parent_thread_id.is_none() && !thread.ephemeral)
             .filter_map(|thread| thread.cwd.to_inferred_abs_path())
-            .chain(launch_directory)
-            .filter(|cwd| seen.insert(cwd.clone()))
-            .map(|cwd| {
-                let name = cwd.display().to_string();
-                SelectionItem {
-                    search_value: Some(name.clone()),
-                    name,
-                    actions: vec![Box::new(move |tx| {
-                        tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Choose(
-                            origin,
-                            DirectoryChoice::Recent(cwd.clone()),
-                        )));
-                    })],
-                    dismiss_on_select: true,
-                    ..Default::default()
-                }
-            })
-            .collect::<Vec<_>>();
-        if items.is_empty() {
-            self.enter_agents_task_directory(origin);
-            return;
+            .collect();
+        let mut editor = TextArea::new_single_line();
+        editor.set_keymap_bindings(&self.keymap);
+        if self.chat_widget.composer_is_vim_enabled() {
+            editor.set_vim_enabled(/*enabled*/ true);
+            editor.enter_vim_insert_mode();
         }
-        items.insert(
-            0,
-            SelectionItem {
-                name: "Enter an absolute path…".into(),
-                actions: vec![Box::new(move |tx| {
-                    tx.send(AppEvent::AgentsTaskDirectory(
-                        TaskDirectoryRequest::EnterPath(origin),
-                    ));
-                })],
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        );
         self.chat_widget.show_selection_view(SelectionViewParams {
             view_id: Some(CHOOSE_DIRECTORY_VIEW),
             title: Some(self.task_directory_title(origin)),
-            subtitle: Some("Choose a working directory".into()),
+            search_placeholder: Some("Filter folders or enter an absolute path".into()),
+            search_editor: Some(Box::new(editor)),
+            query_items: Some(Box::new(directory_choices(origin, current, known))),
             is_searchable: true,
-            search_placeholder: Some("Filter folders".into()),
-            initial_selected_idx: Some(1),
-            items,
+            reserve_result_rows: true,
             ..SelectionViewParams::picker()
         });
-    }
-
-    fn enter_agents_task_directory(&mut self, origin: TaskCreationOrigin) {
-        let tx = self.app_event_tx.clone();
-        let mut view = CustomPromptView::new(
-            self.task_directory_title(origin),
-            "Enter an absolute folder path".into(),
-            String::new(),
-            None,
-            Box::new(move |text| {
-                tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Choose(
-                    origin,
-                    DirectoryChoice::Entered(text),
-                )));
-            }),
-        )
-        .with_view_id(ENTER_DIRECTORY_VIEW)
-        .preserve_whitespace();
-        view.set_keymap_bindings(&self.keymap);
-        if self.chat_widget.composer_is_vim_enabled() {
-            view.enable_vim_in_insert_mode();
-        }
-        self.chat_widget.show_bottom_pane_view(Box::new(view));
     }
 
     fn check_agents_task_directory(
