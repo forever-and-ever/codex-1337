@@ -137,6 +137,18 @@ on the payer. Failure to honor the selection leaves the input recoverable;
 never send to the previous destination, substitute another or retry an
 uncertain submission. A successful start binds the draft to that thread.
 
+## Live model discovery
+
+Opening a Claude model list rechecks the selected account. Only the same
+open picker can renew that request. Renewal preserves the filter and the
+highlighted provider/model if still visible. Discovery never selects a
+model, changes a payer, or rewrites an earlier turn.
+
+A farm roster can adopt a newer publication for the same provider and
+account without waiting on a network refresh. Before rejecting a missing
+Claude ID, recheck the eligible subscription catalogue, then apply the
+ordinary visibility, qualification and child eligibility rules.
+
 ## Weekly ChatGPT reserve
 
 A saved personal login can reserve an integer percentage of the main

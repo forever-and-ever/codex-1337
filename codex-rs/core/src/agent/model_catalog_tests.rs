@@ -162,6 +162,16 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
         },
     ))
     .await;
+    let discovery = codex_model_provider::create_model_provider(
+        ModelProviderInfo {
+            name: "Cold Claude catalog fixture".into(),
+            model_catalog_url: Some(format!("{}/claude_models", server.uri()).into()),
+            experimental_bearer_token: Some("test-bearer".into()),
+            ..Default::default()
+        },
+        None,
+    );
+    let cache = home.path().join("farm-models.json");
     if parent_id == "claude" {
         session.services.model_client.commit_provider_account(
             ProviderAccountSelection::ClaudeSubscription { id: account_id },
@@ -194,16 +204,7 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
             .expect(/*r*/ 1)
             .mount(&server)
             .await;
-        let manager = codex_model_provider::create_model_provider(
-            ModelProviderInfo {
-                name: "Cold Claude catalog fixture".into(),
-                model_catalog_url: Some(format!("{}/claude_models", server.uri()).into()),
-                experimental_bearer_token: Some("test-bearer".into()),
-                ..Default::default()
-            },
-            None,
-        )
-        .models_manager_without_cache(None);
+        let manager = discovery.models_manager(cache.clone(), None);
         manager.set_api_key_model_discovery_enabled(true);
         assert_eq!(manager.try_list_models().unwrap(), []);
         session
@@ -225,7 +226,7 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
     // first fetch instead of keeping a cross-provider manager empty for the session.
     let first = tokio::time::timeout(
         Duration::from_secs(/*secs*/ 2),
-        session.agent_model_catalogs(&turn.config, RefreshStrategy::Offline),
+        session.agent_model_catalogs(&turn.config, CatalogUse::Roster),
     )
     .await
     .expect("ordinary turns must not await the stalled catalog");
@@ -238,7 +239,7 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
     // start a duplicate refresh while the first request is still stalled.
     tokio::time::timeout(
         Duration::from_secs(/*secs*/ 2),
-        session.agent_model_catalogs(&turn.config, RefreshStrategy::Offline),
+        session.agent_model_catalogs(&turn.config, CatalogUse::Roster),
     )
     .await
     .expect("ordinary turns must not join an ongoing network refresh");
@@ -263,7 +264,7 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
         );
     }
     session
-        .agent_model_catalogs(&turn.config, RefreshStrategy::Offline)
+        .agent_model_catalogs(&turn.config, CatalogUse::Roster)
         .await;
     let pending = std::mem::take(&mut *session.services.agent_models_managers.warming.lock().await);
     for (id, mut warm) in pending {
@@ -279,10 +280,10 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
             .insert(id, warm);
     }
     let mut catalog = session
-        .agent_model_catalogs(&turn.config, RefreshStrategy::Offline)
+        .agent_model_catalogs(&turn.config, CatalogUse::Roster)
         .await;
     let warm = session
-        .agent_model_catalogs(&turn.config, RefreshStrategy::Offline)
+        .agent_model_catalogs(&turn.config, CatalogUse::Roster)
         .await;
     assert_eq!(
         advertised_agent_models(&catalog, MultiAgentVersion::V2),
@@ -376,6 +377,70 @@ async fn fresh_child_routes_model_and_provider_but_history_forks_stay_locked(
             .expect("cross-provider history replay must fail");
             assert!(error.contains("retain the parent model provider"));
         }
+    }
+
+    if parent_id == "openai" {
+        // A picker publishes to disk through a different manager. A nonempty
+        // cross-provider roster must notice it without another network round trip.
+        let mut launch = model.clone();
+        launch.slug = "claude-launch".into();
+        let mut sequel = model.clone();
+        sequel.slug = "claude-sequel".into();
+        for (priority, models) in [
+            (2, vec![model.clone(), launch.clone()]),
+            (3, vec![model.clone(), launch, sequel]),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/claude_models"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(ModelsResponse { models }))
+                .with_priority(priority)
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let picker = discovery.models_manager(cache, None);
+        picker.set_api_key_model_discovery_enabled(true);
+        picker
+            .list_models(RefreshStrategy::Online, turn.config.http_client_factory())
+            .await;
+        let roster = session
+            .agent_model_catalogs(&turn.config, CatalogUse::Roster)
+            .await;
+        let advertised = advertised_agent_models(&roster, MultiAgentVersion::V2);
+        assert!(advertised.iter().any(|item| item.model == "claude-launch"));
+        assert!(!advertised.iter().any(|item| item.model == "claude-sequel"));
+
+        // A second release drops while the cache is fresh. Resolve the explicit
+        // name now, and advertise it to the next turn without another fetch.
+        let selected = Box::pin(crate::agent::child_config::resolve_spawn_agent_model(
+            &session,
+            &turn,
+            &turn.config,
+            Some("claude/claude-sequel"),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(selected.provider_id, "claude");
+        let next = session
+            .agent_model_catalogs(&turn.config, CatalogUse::Roster)
+            .await;
+        assert!(
+            advertised_agent_models(&next, MultiAgentVersion::V2)
+                .iter()
+                .any(|item| item.model == "claude-sequel")
+        );
+        assert_eq!(
+            server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|request| request.url.path() == "/claude_models")
+                .count(),
+            4
+        );
     }
 
     // Even a provider's hidden alternative must keep a colliding slug qualified.

@@ -11,6 +11,12 @@ use codex_protocol::openai_models::ModelsResponse;
 
 /// TELOS(recoverable-sign-in): authoritative consumers retain recoverable auth failures.
 pub trait AuthoritativeCatalog: Send + Sync {
+    /// Adopt a matching cache publication without queuing behind discovery. Return the
+    /// age of the resulting provider snapshot, if available.
+    fn try_sync_cached_catalog(&self) -> ModelsManagerFuture<'_, Option<std::time::Duration>> {
+        Box::pin(async { None })
+    }
+
     fn live_catalog(&self) -> ModelsManagerFuture<'_, Option<LiveModelCatalog>> {
         Box::pin(async { None })
     }
@@ -27,6 +33,28 @@ pub trait AuthoritativeCatalog: Send + Sync {
 }
 
 impl AuthoritativeCatalog for OpenAiModelsManager {
+    fn try_sync_cached_catalog(&self) -> ModelsManagerFuture<'_, Option<std::time::Duration>> {
+        Box::pin(async move {
+            let _permit = self.catalog_refresh.try_acquire().ok()?;
+            if self.api_key_discovery_disabled() {
+                return None;
+            }
+            self.try_load_cache(super::CatalogLoadMode::Refresh(RefreshStrategy::Offline))
+                .await;
+            let state = self.remote_models.read().await;
+            if !self.catalog_is_initialized(&state)
+                || state.entry.fetched_at == chrono::DateTime::<chrono::Utc>::MIN_UTC
+            {
+                return None;
+            }
+            Some(
+                (chrono::Utc::now() - state.entry.fetched_at)
+                    .to_std()
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
     fn live_catalog(&self) -> ModelsManagerFuture<'_, Option<LiveModelCatalog>> {
         self.snapshot_live_catalog()
     }

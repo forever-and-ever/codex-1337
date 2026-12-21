@@ -310,6 +310,27 @@ async fn session_draft_switches_provider_without_creating_threads_or_losing_inpu
     app.settle_server_ui_requests(&mut tui, &mut server).await?;
     let menu = render_bottom_popup(&app.chat_widget, 120);
     assert!(menu.contains("Sonnet 5"), "{menu}");
+    // Cached rows paint first. Revalidation must target only the draft's selected
+    // subscription, even when the backend defaults to another provider.
+    let live = std::iter::from_fn(|| events.try_recv().ok())
+        .find(|event| matches!(event, AppEvent::ProviderModel(ProviderModelEvent::Poll(_))))
+        .expect("refresh cached Claude rows immediately");
+    for ch in "sonn".chars() {
+        app.chat_widget.handle_key_event(KeyCode::Char(ch).into());
+    }
+    let before = recorded_params(&requests, "model/list").len();
+    Box::pin(app.handle_event(&mut tui, &mut server, live)).await?;
+    app.settle_server_ui_requests(&mut tui, &mut server).await?;
+    let reads = recorded_params(&requests, "model/list");
+    assert_eq!(reads.len(), before + 1);
+    assert_eq!(reads[before]["refresh"], true);
+    assert_eq!(reads[before]["modelProvider"], claude);
+    assert_eq!(reads[before]["accountId"], claude_id);
+    let refreshed = render_bottom_popup(&app.chat_widget, 120);
+    assert!(
+        refreshed.contains("sonn") && refreshed.contains("Sonnet 5"),
+        "{refreshed}"
+    );
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     let sonnet = app
         .model_catalog

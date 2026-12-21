@@ -2,6 +2,7 @@
 
 use super::AppEvent;
 use super::ChatWidget;
+use super::LivePicker;
 use super::ModelPreset;
 use super::SelectionItem;
 use super::SelectionViewParams;
@@ -12,7 +13,8 @@ use crate::model_catalog::ModelListing;
 use codex_app_server_protocol::ModelProviderOption;
 use codex_protocol::openai_models::ReasoningEffort;
 
-pub(crate) type DraftModels = Vec<(ModelProviderOption, Result<Vec<ModelPreset>, String>)>;
+pub(crate) type ProviderRows = Result<Vec<ModelPreset>, String>;
+pub(crate) type DraftModels<T = ProviderRows> = Vec<(ModelProviderOption, T)>;
 
 pub(super) const PROVIDER_MODELS_VIEW: &str = "provider-models";
 
@@ -75,6 +77,7 @@ impl ChatWidget {
 
     pub(crate) fn show_draft_models_loading(&mut self, request_id: uuid::Uuid) {
         self.set_model_refresh_request(request_id);
+        self.model_popup_model_ids.clear();
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(PROVIDER_MODELS_VIEW),
             title: Some("Loading models…".into()),
@@ -86,6 +89,7 @@ impl ChatWidget {
         &mut self,
         request_id: uuid::Uuid,
         result: Result<DraftModels, String>,
+        cached_live: bool,
     ) {
         if !self.model_popup_request_is_current(request_id)
             || self.bottom_pane.active_view_id() != Some(PROVIDER_MODELS_VIEW)
@@ -102,11 +106,14 @@ impl ChatWidget {
             }
         };
         let mut items = Vec::new();
-        for (provider, models) in providers {
+        let mut ids = Vec::new();
+        for (provider, models) in &providers {
             match models {
                 Ok(models) => {
-                    for model in models.into_iter().filter(|model| model.show_in_picker) {
+                    for model in models.iter().filter(|model| model.show_in_picker) {
+                        ids.push(format!("{}/{}", provider.id, model.model));
                         let provider = provider.clone();
+                        let model = model.clone();
                         let current = if self.openrouter_batch_selected() {
                             model.model.strip_suffix(":batch") == Some(self.current_model())
                         } else {
@@ -131,14 +138,19 @@ impl ChatWidget {
                         });
                     }
                 }
-                Err(error) => items.push(SelectionItem {
-                    name: provider.name.clone(),
-                    disabled_reason: Some(error),
-                    is_disabled: true,
-                    ..Default::default()
-                }),
+                Err(error) => {
+                    ids.push(format!("error:{}", provider.id));
+                    items.push(SelectionItem {
+                        name: provider.name.clone(),
+                        disabled_reason: Some(error.clone()),
+                        is_disabled: true,
+                        ..Default::default()
+                    });
+                }
             }
             if provider.id == codex_model_provider_info::OPENROUTER_PROVIDER_ID {
+                let provider = provider.clone();
+                ids.push(format!("provider:{}", provider.id));
                 items.push(SelectionItem {
                     name: "Browse OpenRouter…".into(),
                     actions: vec![Box::new(move |tx| {
@@ -151,8 +163,8 @@ impl ChatWidget {
                 });
             }
         }
-        self.bottom_pane.replace_selection_view_if_present(
-            PROVIDER_MODELS_VIEW,
+        self.show_model_selection_view(
+            ids,
             SelectionViewParams {
                 view_id: Some(PROVIDER_MODELS_VIEW),
                 title: Some("Model".into()),
@@ -162,6 +174,12 @@ impl ChatWidget {
                 ..SelectionViewParams::picker()
             },
         );
+        if providers
+            .iter()
+            .any(|(provider, _)| self.live_provider(&provider.id))
+        {
+            self.watch_picker(LivePicker::Draft(providers), cached_live);
+        }
     }
 
     pub(crate) fn show_provider_models_loading(
@@ -173,6 +191,7 @@ impl ChatWidget {
             return;
         }
         self.set_model_refresh_request(request_id);
+        self.model_popup_model_ids.clear();
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(PROVIDER_MODELS_VIEW),
             title: Some(format!("New {} conversation", provider.name)),
@@ -191,10 +210,18 @@ impl ChatWidget {
         provider: &ModelProviderOption,
         result: Result<ModelListing, String>,
     ) {
-        if !self.model_popup_request_is_current(request_id) {
+        if !self.model_popup_request_is_current(request_id)
+            || self.bottom_pane.active_view_id() != Some(PROVIDER_MODELS_VIEW)
+        {
             return;
         }
         self.model_popup_request = None;
+        if self.live_provider(&provider.id) {
+            self.watch_picker(
+                LivePicker::Provider(provider.clone()),
+                /*immediate*/ false,
+            );
+        }
         // Escape or navigation during discovery must not reopen a dismissed picker.
         let (models, error) = match result {
             Ok(listing) if !listing.models.is_empty() => (listing.models, None),
@@ -205,6 +232,7 @@ impl ChatWidget {
             Err(error) => (Vec::new(), Some(error)),
         };
         let mut items = Vec::new();
+        let ids = models.iter().map(|model| model.model.clone()).collect();
         for model in models {
             let provider = provider.clone();
             items.push(SelectionItem {
@@ -228,8 +256,8 @@ impl ChatWidget {
                 ..Default::default()
             });
         }
-        self.bottom_pane.replace_selection_view_if_present(
-            PROVIDER_MODELS_VIEW,
+        self.show_model_selection_view(
+            ids,
             SelectionViewParams {
                 view_id: Some(PROVIDER_MODELS_VIEW),
                 title: Some(format!("New {} conversation", provider.name)),
@@ -244,6 +272,8 @@ impl ChatWidget {
         provider: &ModelProviderOption,
         model: &ModelPreset,
     ) {
+        // A late poll must not replace this provider's effort menu.
+        self.model_popup_request = None;
         let efforts = reasoning_choices(model);
         let selected = (self.session_draft.is_some()
             && self.config.model_provider_id == provider.id

@@ -7,6 +7,16 @@ use super::PickerSurface;
 use super::SelectionDescriptionLayout;
 use super::SelectionViewParams;
 
+impl super::BottomPane {
+    pub(crate) fn picker_query(&self, view_id: &'static str) -> Option<String> {
+        self.view_stack
+            .iter()
+            .rfind(|view| view.view_id() == Some(view_id))
+            .and_then(|view| view.search_query())
+            .map(str::to_owned)
+    }
+}
+
 impl SelectionViewParams {
     /// A confirmation floats over its retained parent using the shared dialog geometry.
     /// Actions, initial selection, and cancellation remain the caller's responsibility.

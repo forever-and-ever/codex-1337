@@ -1525,7 +1525,10 @@ impl Session {
         if multi_agent_version != MultiAgentVersion::Disabled {
             turn_context.available_models = crate::agent::model_catalog::advertised_agent_models(
                 &self
-                    .agent_model_catalogs(&turn_context.config, RefreshStrategy::Offline)
+                    .agent_model_catalogs(
+                        &turn_context.config,
+                        crate::agent::model_catalog::CatalogUse::Roster,
+                    )
                     .await,
                 multi_agent_version,
             );

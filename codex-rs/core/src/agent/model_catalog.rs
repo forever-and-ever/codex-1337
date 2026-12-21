@@ -25,6 +25,14 @@ use tokio_util::task::AbortOnDropHandle;
 
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 5);
 
+const ROSTER_MAX_AGE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+pub(crate) enum CatalogUse<'a> {
+    Roster,
+    Spawn(&'a str),
+}
+
 #[derive(Default)]
 pub(crate) struct AgentModelsManagers {
     cached: Mutex<HashMap<String, CachedAgentModelsManager>>,
@@ -32,21 +40,87 @@ pub(crate) struct AgentModelsManagers {
 }
 
 struct AgentCatalogWarm {
+    started: tokio::time::Instant,
     manager: SharedModelsManager,
     task: AbortOnDropHandle<()>,
 }
 
 impl AgentModelsManagers {
+    async fn models_for(
+        &self,
+        config: &Config,
+        manager: &SharedModelsManager,
+        purpose: CatalogUse<'_>,
+    ) -> Vec<ModelPreset> {
+        let provider = config.model_provider_id.as_str();
+        let claude = config.model_provider.adapter.speaks_anthropic_messages();
+        let factory = config.http_client_factory();
+        let CatalogUse::Spawn(selector) = purpose else {
+            // A picker or another thread can publish a new catalog even while this
+            // manager has rows. Never wait behind an in-flight network refresh.
+            let stale = claude
+                && manager
+                    .try_sync_cached_catalog()
+                    .await
+                    .is_some_and(|age| age >= ROSTER_MAX_AGE);
+            let models = manager.try_list_models().unwrap_or_default();
+            if models.is_empty() {
+                self.warm(
+                    provider,
+                    manager,
+                    factory,
+                    RefreshStrategy::OnlineIfUncached,
+                )
+                .await;
+            } else if stale {
+                self.warm(provider, manager, factory, RefreshStrategy::Online)
+                    .await;
+            }
+            return models;
+        };
+
+        // A new release may be named before any picker or roster has seen it.
+        // Only its own subscription can justify bypassing a fresh cache.
+        let slug = selector
+            .strip_prefix(provider)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(selector);
+        let lookup = async {
+            if claude && slug.starts_with("claude-") && !slug.contains('/') {
+                let age = manager.try_sync_cached_catalog().await;
+                let models = manager.try_list_models().unwrap_or_default();
+                if models.iter().any(|model| model.model == slug) {
+                    if age.is_some_and(|age| age < ROSTER_MAX_AGE) {
+                        return models;
+                    }
+                    return manager
+                        .list_models(RefreshStrategy::OnlineIfUncached, factory)
+                        .await;
+                }
+                return manager.list_models(RefreshStrategy::Online, factory).await;
+            }
+            manager
+                .list_models(RefreshStrategy::OnlineIfUncached, factory)
+                .await
+        };
+        tokio::time::timeout(CATALOG_TIMEOUT, lookup)
+            .await
+            .unwrap_or_else(|_| manager.try_list_models().unwrap_or_default())
+    }
+
     async fn warm(
         &self,
         provider_id: &str,
         manager: &SharedModelsManager,
         factory: HttpClientFactory,
+        refresh: RefreshStrategy,
     ) {
         let mut warming = self.warming.lock().await;
         if let Some(current) = warming.get(provider_id)
             && Arc::ptr_eq(&current.manager, manager)
-            && !current.task.is_finished()
+            && (!current.task.is_finished()
+                || (refresh == RefreshStrategy::Online
+                    && current.started.elapsed() < ROSTER_MAX_AGE))
         {
             return;
         }
@@ -54,12 +128,9 @@ impl AgentModelsManagers {
         let task_manager = Arc::clone(manager);
         let task_provider = provider_id.clone();
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            if tokio::time::timeout(
-                CATALOG_TIMEOUT,
-                task_manager.list_models(RefreshStrategy::OnlineIfUncached, factory),
-            )
-            .await
-            .is_err()
+            if tokio::time::timeout(CATALOG_TIMEOUT, task_manager.list_models(refresh, factory))
+                .await
+                .is_err()
             {
                 tracing::warn!(
                     provider_id = task_provider,
@@ -70,6 +141,7 @@ impl AgentModelsManagers {
         warming.insert(
             provider_id,
             AgentCatalogWarm {
+                started: tokio::time::Instant::now(),
                 manager: Arc::clone(manager),
                 task,
             },
@@ -190,7 +262,7 @@ impl Session {
     pub(crate) async fn agent_model_catalogs(
         &self,
         config: &Config,
-        refresh: RefreshStrategy,
+        purpose: CatalogUse<'_>,
     ) -> Vec<ProviderModels> {
         let openrouter_available =
             match codex_config::read_openrouter_config(&config.codex_home).await {
@@ -236,23 +308,9 @@ impl Session {
                     return None;
                 }
             };
-            // Even an Offline list_models can wait behind a network refresh's semaphore.
-            // Turns read only the resident snapshot; background warming loads disk or network.
-            let models = if refresh == RefreshStrategy::Offline {
-                manager.try_list_models().unwrap_or_default()
-            } else {
-                match tokio::time::timeout(CATALOG_TIMEOUT, manager.list_models(
-                    refresh, provider_config.http_client_factory(),
-                )).await {
-                    Ok(models) => models,
-                    Err(_) => manager.try_list_models().unwrap_or_default(),
-                }
-            };
-            if models.is_empty() && refresh == RefreshStrategy::Offline {
-                self.services.agent_models_managers.warm(
-                    id, &manager, provider_config.http_client_factory(),
-                ).await;
-            }
+            let models = self.services.agent_models_managers.models_for(
+                &provider_config, &manager, purpose,
+            ).await;
             Some(ProviderModels {
                 provider_id: id.clone(),
                 manager,

@@ -5,6 +5,7 @@
 
 use crate::agent::control::normalize_agent_service_tier;
 use crate::agent::host::AgentRuntimeServices;
+use crate::agent::model_catalog::CatalogUse;
 use crate::agent::model_catalog::ProviderModels;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::role::apply_role_to_config;
@@ -15,7 +16,6 @@ use crate::session::step_context::StepContext;
 use crate::session::step_settings::ResolvedStepSettings;
 use crate::session::turn_context::TurnContext;
 use codex_features::Feature;
-use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::openai_models::CatalogModel;
@@ -83,7 +83,7 @@ pub(crate) async fn resolve_spawn_agent_model(
         return Ok(None);
     };
     let catalogs = session
-        .agent_model_catalogs(config, RefreshStrategy::OnlineIfUncached)
+        .agent_model_catalogs(config, CatalogUse::Spawn(requested_model))
         .await;
     let (catalog, selected_model) =
         find_spawn_agent_model(&catalogs, requested_model, turn.multi_agent_version, |id| {

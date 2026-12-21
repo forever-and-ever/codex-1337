@@ -142,6 +142,13 @@ impl ModelCatalog {
         self.config_manager
             .check_thread_model_provider(&config)
             .await?;
+        if refresh_strategy == RefreshStrategy::Online
+            && config.model_provider.adapter.speaks_anthropic_messages()
+        {
+            // A picker may hold a newly scoped manager. Seed its transient-error fallback
+            // from the same identity before revalidating; a denial still invalidates it.
+            models_manager.try_sync_cached_catalog().await;
+        }
         let catalog = models_manager
             .model_catalog_with_origins(refresh_strategy, config.http_client_factory())
             .await;

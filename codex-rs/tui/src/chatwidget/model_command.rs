@@ -13,7 +13,7 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
 
 #[derive(Default)]
-struct ModelCommandArgs {
+pub(super) struct ModelCommandArgs {
     model: Option<String>,
     effort: Option<String>,
     speed: Option<String>,
@@ -105,11 +105,6 @@ fn resolve_service_tier(
     })
 }
 
-fn resolve_model_command(chat: &ChatWidget, args: &str) -> Result<ModelCommand, String> {
-    let args = parse_model_command_args(args)?;
-    resolve_model_settings(chat, &args)
-}
-
 fn resolve_model_settings(
     chat: &ChatWidget,
     args: &ModelCommandArgs,
@@ -193,7 +188,35 @@ impl ChatWidget {
     }
 
     pub(super) fn handle_model_command_args(&mut self, args: &str) {
-        let command = match resolve_model_command(self, args) {
+        let args = match parse_model_command_args(args) {
+            Ok(args) => args,
+            Err(error) => {
+                self.add_error_message(error);
+                return;
+            }
+        };
+        if self.live_provider(&self.config.model_provider_id)
+            && (self.thread_id.is_some()
+                || self.session_draft == Some(super::SessionDraft::Editing))
+            && self.model_picker_unavailable().is_none()
+            && let Some(name) = args.model.as_deref()
+            && name.starts_with("claude-")
+            && !self
+                .model_catalog
+                .models()
+                .iter()
+                .any(|model| model.model == name)
+        {
+            if !self.refuse_pending_account_operation() {
+                self.request_model_lookup(super::model_popup_state::ModelLookup::Select(args));
+            }
+            return;
+        }
+        self.apply_model_command(&args);
+    }
+
+    pub(super) fn apply_model_command(&mut self, args: &ModelCommandArgs) {
+        let command = match resolve_model_settings(self, args) {
             Ok(command) => command,
             Err(error) => {
                 self.add_error_message(error);

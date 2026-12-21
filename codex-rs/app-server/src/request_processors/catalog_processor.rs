@@ -303,6 +303,7 @@ impl CatalogRequestProcessor {
         models_manager: codex_models_manager::manager::SharedModelsManager,
     ) -> Result<ModelListResponse, JSONRPCErrorError> {
         let ModelListParams {
+            refresh,
             limit,
             cursor,
             include_hidden,
@@ -310,13 +311,18 @@ impl CatalogRequestProcessor {
             account_id: _,
             thread_id: _,
         } = params;
+        use codex_models_manager::manager::RefreshStrategy;
+        let strategy = if refresh == Some(true)
+            && cursor.is_none()
+            && config.model_provider.adapter.speaks_anthropic_messages()
+        {
+            RefreshStrategy::Online
+        } else {
+            RefreshStrategy::OnlineIfUncached
+        };
         let presets = self
             .model_catalog
-            .list_models_from_snapshot(
-                Arc::clone(&config),
-                models_manager,
-                codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,
-            )
+            .list_models_from_snapshot(Arc::clone(&config), models_manager, strategy)
             .await
             .map_err(|err| config_load_error(&err))?;
         let models = supported_models(presets, include_hidden.unwrap_or(false));

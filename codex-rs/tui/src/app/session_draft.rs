@@ -12,6 +12,7 @@ use super::Result;
 use super::ThreadInputState;
 use super::startup;
 use super::tui;
+use crate::chatwidget::DraftModels;
 use crate::chatwidget::SessionDraft;
 use crate::model_catalog::ModelListing;
 use codex_app_server_protocol::ClientRequest;
@@ -23,6 +24,7 @@ async fn read_destination(
     handle: &codex_app_server_client::AppServerRequestHandle,
     params: codex_app_server_protocol::NewThreadAccountParams,
     policy: crate::app_server_session::daybreak_api_key_compat::DraftPolicy,
+    refresh: bool,
 ) -> Result<(codex_app_server_protocol::GetAccountResponse, ModelListing), String> {
     use codex_app_server_protocol as api;
     let provider = params.model_provider.clone();
@@ -45,6 +47,7 @@ async fn read_destination(
         .request_typed::<api::ModelListResponse>(ClientRequest::ModelList {
             request_id: RequestId::String(Uuid::new_v4().to_string()),
             params: api::ModelListParams {
+                refresh: refresh.then_some(true),
                 model_provider: provider.clone(),
                 account_id: account.account_id.clone(),
                 include_hidden: Some(true),
@@ -205,15 +208,12 @@ impl App {
     }
 
     pub(super) fn browse_draft_models(&mut self, server: &AppServerSession) {
-        use super::turn_submissions::ui_requests::{UiRequestKind, UiRequestScope};
         if self.chat_widget.session_draft.is_none() {
             return;
         }
         let id = Uuid::new_v4();
         self.chat_widget.show_draft_models_loading(id);
         let config = self.chat_widget.config_ref();
-        let context = &self.chat_widget.draft_context;
-        let policy = server.draft_policy(config, context.remote_cwd.as_deref());
         let mut providers = self.model_catalog.providers.clone();
         // A forgotten login can prevent the initial model/list from supplying the menu.
         if providers.is_empty() {
@@ -248,20 +248,60 @@ impl App {
         let mut current = (self.chat_widget.session_draft == Some(SessionDraft::Editing)
             && self.model_catalog.provider() == Some(&config.model_provider_id))
         .then(|| self.model_catalog.models().to_vec());
-        let requests = providers
+        let rows = providers
             .into_iter()
             .map(|provider| {
-                let mut params = server.draft_account_params(config, context);
-                params.account_id = context.account(&provider.id).map(str::to_owned);
-                params.model_provider = Some(provider.id.clone());
                 let cached = if provider.id == config.model_provider_id {
-                    current.take()
+                    current.take().map(Ok)
                 } else {
                     None
                 };
-                (provider, params, cached)
+                (provider, cached)
+            })
+            .collect();
+        self.request_draft_models(server, id, rows);
+    }
+
+    pub(super) fn refresh_draft_models(
+        &mut self,
+        server: &AppServerSession,
+        id: Uuid,
+        rows: DraftModels,
+    ) {
+        let rows = rows
+            .into_iter()
+            .map(|(provider, models)| {
+                let cached = (!self.chat_widget.live_provider(&provider.id)).then_some(models);
+                (provider, cached)
+            })
+            .collect();
+        self.request_draft_models(server, id, rows);
+    }
+
+    fn request_draft_models(
+        &mut self,
+        server: &AppServerSession,
+        id: Uuid,
+        rows: DraftModels<Option<crate::chatwidget::ProviderRows>>,
+    ) {
+        use super::turn_submissions::ui_requests::UiRequestKind;
+        use super::turn_submissions::ui_requests::UiRequestScope;
+        let config = self.chat_widget.config_ref();
+        let context = &self.chat_widget.draft_context;
+        let policy = server.draft_policy(config, context.remote_cwd.as_deref());
+        let requests = rows
+            .into_iter()
+            .map(|(provider, cached)| {
+                let mut params = server.draft_account_params(config, context);
+                params.account_id = context.account(&provider.id).map(str::to_owned);
+                params.model_provider = Some(provider.id.clone());
+                let live = self.chat_widget.live_provider(&provider.id);
+                (provider, params, cached, live)
             })
             .collect::<Vec<_>>();
+        let cached_live = requests
+            .iter()
+            .any(|(_, _, cached, live)| *live && cached.is_some());
         self.request_server(
             server,
             UiRequestScope::Connection,
@@ -269,16 +309,16 @@ impl App {
             "Loading models",
             move |handle| async move {
                 let responses = futures::future::join_all(requests.into_iter().map(
-                    |(provider, params, cached)| {
+                    |(provider, params, cached, live)| {
                         let handle = &handle;
                         let policy = policy.clone();
                         async move {
                             if let Some(models) = cached {
-                                return (provider, Ok(models));
+                                return (provider, models);
                             }
                             let result = tokio::time::timeout(
                                 std::time::Duration::from_secs(10),
-                                read_destination(handle, params, policy),
+                                read_destination(handle, params, policy, live),
                             )
                             .await
                             .unwrap_or_else(|_| Err("Timed out.".into()))
@@ -291,8 +331,11 @@ impl App {
                 Ok(responses)
             },
             move |app, _, result| {
-                app.chat_widget
-                    .show_draft_models(id, result.map_err(ToString::to_string));
+                app.chat_widget.show_draft_models(
+                    id,
+                    result.map_err(ToString::to_string),
+                    cached_live,
+                );
                 Ok(())
             },
         );
@@ -404,7 +447,7 @@ impl App {
                 });
                 params.model_provider = Some(target.provider.clone());
                 params.account_id = defaults.accounts.get(&target.provider).cloned();
-                let result = read_destination(&handle, params, policy).await;
+                let result = read_destination(&handle, params, policy, /*refresh*/ false).await;
                 if let Ok((_, listing)) = &result
                     && target.model.is_empty()
                     && let Some(model) = listing

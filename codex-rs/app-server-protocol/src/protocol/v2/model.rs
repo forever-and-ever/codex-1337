@@ -107,6 +107,10 @@ pub struct DraftReadResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ModelListParams {
+    /// Recheck the subscription catalog for an interactive Claude picker (first page only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
     /// List models for this configured provider instead of the app-server default.
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,

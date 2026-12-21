@@ -337,6 +337,11 @@ Agents asks for a directory first. The chat and its name appear on the
 server only when you send. Use `/model` to choose across providers and
 `/account` to choose the login that pays. After you send, the provider is fixed.
 
+Opening `/model` checks the Claude subscription catalogue and rechecks it
+every 30 seconds while the list is open. You can also name a new Claude
+model directly in a Claude chat or when spawning an agent. A missing ID
+triggers a fresh lookup before Codex rejects it.
+
 Each backend remembers the model setup from your last new chat and one
 login per provider. Choosing a login or sending the first message makes
 that login the default for future drafts on that backend, including over

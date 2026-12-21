@@ -2197,6 +2197,7 @@ impl App {
                 {
                     app_server.fetch_models(
                         request_id,
+                        self.chat_widget.wants_live_catalog(),
                         self.chat_widget.config_ref().model_provider_id.clone(),
                         self.chat_widget.draft_account_id(&self.chat_widget.config_ref().model_provider_id).map(str::to_owned),
                         self.current_displayed_thread_id(),

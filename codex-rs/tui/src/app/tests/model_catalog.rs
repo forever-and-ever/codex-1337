@@ -45,13 +45,47 @@ async fn provider_picker_starts_a_new_conversation_and_does_not_reopen_after_esc
         "provider_new_conversation_picker",
         render_bottom_popup(&app.chat_widget, /*width*/ 80)
     );
+    // A model arrives above the highlighted choice while the list stays open.
+    // The next timer must expire harmlessly once we have moved into the effort picker.
+    tokio::time::pause();
+    let poll = async |events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>| {
+        tokio::time::timeout(Duration::from_secs(31), async {
+            loop {
+                if let Some(AppEvent::ProviderModel(ProviderModelEvent::Poll(id))) =
+                    events.recv().await
+                {
+                    break id;
+                }
+            }
+        })
+        .await
+    };
+    let id = poll(&mut events).await?;
+    assert!(matches!(app.chat_widget.take_picker_poll(id),
+        Some(crate::chatwidget::LivePicker::Provider(ref target)) if target == &provider));
+    assert!(app.chat_widget.take_picker_poll(id).is_none());
+    let mut new_model = model.clone();
+    new_model.model = "claude-test-release".into();
+    new_model.display_name = "New release".into();
+    app.chat_widget.show_provider_models(
+        id,
+        &provider,
+        Ok(ModelListing {
+            models: vec![new_model, model.clone()],
+            providers: vec![provider.clone()],
+        }),
+    );
+    assert!(render_bottom_popup(&app.chat_widget, 80).contains("New release"));
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(
         std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::OpenProviderReasoning { .. }))
+            .any(|event| matches!(event, AppEvent::OpenProviderReasoning { model: selected, .. } if selected.model == model.model))
     );
     app.chat_widget.show_provider_reasoning(&provider, &model);
+    let late = poll(&mut events).await?;
+    assert!(app.chat_widget.take_picker_poll(late).is_none());
+    tokio::time::resume();
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let choice = std::iter::from_fn(|| events.try_recv().ok())

@@ -52,6 +52,7 @@ impl AppServerSession {
     pub(crate) fn fetch_models(
         &self,
         request_id: Uuid,
+        refresh: bool,
         provider: String,
         account_id: Option<String>,
         thread_id: Option<codex_protocol::ThreadId>,
@@ -63,6 +64,7 @@ impl AppServerSession {
                 .request_typed::<ModelListResponse>(ClientRequest::ModelList {
                     request_id: RequestId::String(format!("model-list-{request_id}")),
                     params: ModelListParams {
+                        refresh: refresh.then_some(true),
                         account_id,
                         model_provider: Some(provider.clone()),
                         cursor: None,
@@ -108,6 +110,7 @@ pub(super) async fn list(
         .request_typed(ClientRequest::ModelList {
             request_id,
             params: ModelListParams {
+                refresh: None,
                 account_id: None,
                 cursor: None,
                 limit: None,

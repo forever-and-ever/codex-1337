@@ -135,6 +135,38 @@ async fn model_picker_restores_provider_models_and_ignores_late_replies() {
 }
 
 #[tokio::test]
+async fn model_picker_rechecks_a_named_claude_release_once_unless_cancelled() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.config.model_provider_id =
+        codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID.into();
+    let mut release = get_available_model(&chat, "gpt-5.5");
+    release.model = "claude-test-release".into();
+    release.id = release.model.clone();
+    let response = || {
+        Ok(crate::model_catalog::ModelListing {
+            models: vec![release.clone()],
+            providers: Vec::new(),
+        })
+    };
+    chat.handle_model_command_args(&release.model);
+    assert!(chat.wants_live_catalog());
+    let first = chat.model_popup_request.as_ref().unwrap().id();
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert!(!chat.on_models_loaded(first, response()));
+    assert!(!chat.model_catalog.models().contains(&release));
+
+    chat.handle_model_command_args(&release.model);
+    let second = chat.model_popup_request.as_ref().unwrap().id();
+    while events.try_recv().is_ok() {}
+    assert!(chat.on_models_loaded(second, response()));
+    assert!(chat.model_popup_request.is_none());
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event|
+        matches!(event, AppEvent::SelectSessionModel { model, .. } if model == release.model)
+    ));
+}
+
+#[tokio::test]
 async fn legacy_remote_picker_keeps_the_server_catalog_unscoped() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let preset = get_available_model(&chat, "gpt-5.5");

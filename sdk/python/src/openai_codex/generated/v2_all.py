@@ -3310,6 +3310,12 @@ class ModelListParams(BaseModel):
             description="List models for this configured provider instead of the app-server default.",
         ),
     ] = None
+    refresh: Annotated[
+        bool | None,
+        Field(
+            description="Recheck the subscription catalog for an interactive Claude picker (first page only)."
+        ),
+    ] = None
     thread_id: Annotated[
         str | None,
         Field(

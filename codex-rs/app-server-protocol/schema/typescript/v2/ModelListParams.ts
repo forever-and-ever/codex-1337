@@ -4,6 +4,10 @@
 
 export type ModelListParams = {
 /**
+ * Recheck the subscription catalog for an interactive Claude picker (first page only).
+ */
+refresh?: boolean,
+/**
  * List models for this configured provider instead of the app-server default.
  */
 modelProvider?: string | null,

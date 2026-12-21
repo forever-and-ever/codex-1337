@@ -7,11 +7,24 @@ use super::model_popups::MODEL_OPTIONS_VIEW_ID;
 use super::model_popups::MODEL_SELECTION_VIEW_ID;
 use super::*;
 
-pub(super) const EFFORT_LOADING_VIEW: &str = "effort-loading";
+const LOOKUP_VIEW: &str = "model-lookup";
+
+pub(super) enum ModelLookup {
+    Effort,
+    Select(super::model_command::ModelCommandArgs),
+}
+
+pub(crate) enum LivePicker {
+    Session,
+    Provider(codex_app_server_protocol::ModelProviderOption),
+    Draft(super::provider_models::DraftModels),
+}
 
 pub(super) enum ModelPopupRequest {
     Refresh(uuid::Uuid),
-    Effort {
+    Poll(uuid::Uuid, LivePicker),
+    Lookup {
+        action: ModelLookup,
         id: uuid::Uuid,
         provider: String,
         thread: Option<ThreadId>,
@@ -22,12 +35,104 @@ pub(super) enum ModelPopupRequest {
 impl ModelPopupRequest {
     pub(super) fn id(&self) -> uuid::Uuid {
         match self {
-            Self::Refresh(id) | Self::Effort { id, .. } => *id,
+            Self::Refresh(id) | Self::Poll(id, _) | Self::Lookup { id, .. } => *id,
         }
     }
 }
 
 impl ChatWidget {
+    pub(super) fn request_model_lookup(&mut self, action: ModelLookup) {
+        let (title, progress) = match &action {
+            ModelLookup::Effort => ("Reasoning effort", "Loading reasoning choices…"),
+            ModelLookup::Select(_) => ("Model", "Checking available models…"),
+        };
+        let request_id = uuid::Uuid::new_v4();
+        self.model_popup_request = Some(ModelPopupRequest::Lookup {
+            action,
+            id: request_id,
+            provider: self.config.model_provider_id.clone(),
+            thread: self.thread_id,
+            model: self.current_model().to_string(),
+        });
+        self.bottom_pane.show_selection_view(SelectionViewParams {
+            view_id: Some(LOOKUP_VIEW),
+            title: Some(title.into()),
+            items: vec![SelectionItem {
+                name: progress.into(),
+                is_disabled: true,
+                ..Default::default()
+            }],
+            on_cancel: Some(Box::new(move |tx| {
+                tx.send(AppEvent::CancelModelRequest { request_id });
+            })),
+            ..SelectionViewParams::picker()
+        });
+        self.app_event_tx.send(AppEvent::FetchModels { request_id });
+    }
+
+    pub(crate) fn live_provider(&self, id: &str) -> bool {
+        id == codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID
+            || self
+                .config
+                .model_providers
+                .get(id)
+                .is_some_and(|provider| provider.adapter.speaks_anthropic_messages())
+    }
+
+    pub(crate) fn wants_live_catalog(&self) -> bool {
+        self.live_provider(&self.config.model_provider_id)
+            && (matches!(
+                self.bottom_pane.active_view_id(),
+                Some(
+                    MODEL_SELECTION_VIEW_ID | ALL_MODELS_SELECTION_VIEW_ID | MODEL_LOADING_VIEW_ID
+                )
+            ) || matches!(
+                &self.model_popup_request,
+                Some(ModelPopupRequest::Lookup {
+                    action: ModelLookup::Select(_),
+                    ..
+                })
+            ))
+    }
+
+    /// One timer per reply, never an interval. Neither a slow request nor a dismissed
+    /// picker can accumulate background work. Only the receipt crosses the timer.
+    pub(super) fn watch_picker(&mut self, picker: LivePicker, immediate: bool) {
+        let id = uuid::Uuid::new_v4();
+        self.model_popup_request = Some(ModelPopupRequest::Poll(id, picker));
+        let tx = self.app_event_tx.clone();
+        let event = AppEvent::ProviderModel(crate::app::ProviderModelEvent::Poll(id));
+        if immediate {
+            tx.send(event);
+        } else {
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                tx.send(event);
+            });
+        }
+    }
+
+    pub(crate) fn take_picker_poll(&mut self, id: uuid::Uuid) -> Option<LivePicker> {
+        let Some(ModelPopupRequest::Poll(_, picker)) = self
+            .model_popup_request
+            .take_if(|request| matches!(request, ModelPopupRequest::Poll(key, _) if *key == id))
+        else {
+            return None;
+        };
+        let visible = match &picker {
+            LivePicker::Session => self.wants_live_catalog(),
+            LivePicker::Draft(_) | LivePicker::Provider(_) => {
+                self.bottom_pane.active_view_id()
+                    == Some(super::provider_models::PROVIDER_MODELS_VIEW)
+            }
+        };
+        if !visible || self.model_picker_unavailable().is_some() {
+            return None;
+        }
+        self.set_model_refresh_request(id);
+        Some(picker)
+    }
+
     pub(crate) fn model_picker_unavailable(&self) -> Option<String> {
         match self.model_catalog.provider_write.try_lock() {
             Ok(changed) => changed.then(|| "The model list may be out of date. Restart the app server and TUI to refresh /model.".into()),
@@ -53,7 +158,7 @@ impl ChatWidget {
         let had_popup = !self.no_modal_or_popup_active();
         for id in [
             super::provider_models::PROVIDER_MODELS_VIEW,
-            EFFORT_LOADING_VIEW,
+            LOOKUP_VIEW,
             MODEL_LOADING_VIEW_ID,
             MODEL_OPTIONS_VIEW_ID,
             ALL_MODELS_SELECTION_VIEW_ID,
@@ -67,7 +172,7 @@ impl ChatWidget {
     }
 
     pub(super) fn set_model_refresh_request(&mut self, request_id: uuid::Uuid) {
-        self.bottom_pane.dismiss_view_by_id(EFFORT_LOADING_VIEW);
+        self.bottom_pane.dismiss_view_by_id(LOOKUP_VIEW);
         self.model_popup_request = Some(ModelPopupRequest::Refresh(request_id));
     }
 
@@ -78,7 +183,7 @@ impl ChatWidget {
             .is_some_and(|request| request.id() == request_id)
         {
             self.model_popup_request = None;
-            self.bottom_pane.dismiss_view_by_id(EFFORT_LOADING_VIEW);
+            self.bottom_pane.dismiss_view_by_id(LOOKUP_VIEW);
         }
     }
 
@@ -146,19 +251,20 @@ impl ChatWidget {
     pub(crate) fn model_popup_request_is_current(&self, request_id: uuid::Uuid) -> bool {
         match self.model_popup_request.as_ref() {
             Some(ModelPopupRequest::Refresh(id)) => *id == request_id,
-            Some(ModelPopupRequest::Effort {
+            Some(ModelPopupRequest::Lookup {
                 id,
                 provider,
                 thread,
                 model,
+                ..
             }) => {
                 *id == request_id
                     && *provider == self.config.model_provider_id
                     && *thread == self.thread_id
                     && model == self.current_model()
-                    && self.bottom_pane.active_view_id() == Some(EFFORT_LOADING_VIEW)
+                    && self.bottom_pane.active_view_id() == Some(LOOKUP_VIEW)
             }
-            None => false,
+            Some(ModelPopupRequest::Poll(..)) | None => false,
         }
     }
 
@@ -173,13 +279,15 @@ impl ChatWidget {
             self.cancel_model_request(request_id);
             return false;
         }
-        let effort_model = match self.model_popup_request.take() {
-            Some(ModelPopupRequest::Effort { model, .. }) => {
-                self.bottom_pane.dismiss_view_by_id(EFFORT_LOADING_VIEW);
-                Some(model)
+        let lookup = match self.model_popup_request.take() {
+            Some(ModelPopupRequest::Lookup { action, .. }) => {
+                self.bottom_pane.dismiss_view_by_id(LOOKUP_VIEW);
+                Some(action)
             }
             Some(ModelPopupRequest::Refresh(_)) => None,
-            None => unreachable!("a current model request must be pending"),
+            Some(ModelPopupRequest::Poll(..)) | None => {
+                unreachable!("a current model request must be pending")
+            }
         };
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
         self.bottom_pane.dismiss_view_by_id(MODEL_LOADING_VIEW_ID);
@@ -189,19 +297,24 @@ impl ChatWidget {
                 if loading {
                     self.add_error_message("Could not load models. Try /model again.".into());
                 }
-                if effort_model.is_some() {
-                    self.add_error_message(format!("Cannot load reasoning choices: {error}"));
+                if self.wants_live_catalog() {
+                    self.watch_picker(LivePicker::Session, /*immediate*/ false);
+                }
+                if lookup.is_some() {
+                    self.add_error_message(format!("Cannot load model choices: {error}"));
                 }
                 return false;
             }
         };
-        let effort_preset = effort_model.as_ref().and_then(|model| {
+        let effort_preset = if matches!(lookup, Some(ModelLookup::Effort)) {
             listing
                 .models
                 .iter()
-                .find(|preset| &preset.model == model)
+                .find(|preset| preset.model == self.current_model())
                 .cloned()
-        });
+        } else {
+            None
+        };
         let changed = !((listing.models.is_empty()
             || self.model_catalog.models() == listing.models)
             && self.model_catalog.providers == listing.providers);
@@ -215,18 +328,28 @@ impl ChatWidget {
             self.refresh_effective_service_tier();
             self.refresh_model_dependent_surfaces();
         }
-        if let Some(model) = effort_model {
-            if let Some(preset) = effort_preset {
-                self.open_reasoning_popup(preset);
-            } else {
-                self.add_error_message(format!("No reasoning choices were returned for {model}."));
+        match lookup {
+            Some(ModelLookup::Effort) => {
+                if let Some(preset) = effort_preset {
+                    self.open_reasoning_popup(preset);
+                } else {
+                    self.add_error_message(format!(
+                        "No reasoning choices were returned for {}.",
+                        self.current_model()
+                    ));
+                }
             }
+            Some(ModelLookup::Select(args)) => self.apply_model_command(&args),
+            None => {}
         }
         if loading {
             self.open_model_popup_with_presets(self.model_catalog.models().to_vec());
             if self.no_modal_or_popup_active() {
                 self.on_modal_or_popup_closed();
             }
+        }
+        if self.wants_live_catalog() {
+            self.watch_picker(LivePicker::Session, /*immediate*/ false);
         }
         changed
     }
@@ -254,9 +377,16 @@ impl ChatWidget {
         let selected_model = selected_index.and_then(|index| self.model_popup_model_ids.get(index));
         params.initial_selected_idx = model_ids
             .iter()
-            .position(|model| Some(model) == selected_model);
+            .position(|model| Some(model) == selected_model)
+            .or(params.initial_selected_idx);
         self.model_popup_model_ids = model_ids;
-        if let Some(view_id) = params.view_id.filter(|_| selected_index.is_some()) {
+        if let Some(view_id) = params
+            .view_id
+            .filter(|id| selected_index.is_some() || self.bottom_pane.active_view_id() == Some(*id))
+        {
+            if params.is_searchable {
+                params.initial_search_query = self.bottom_pane.picker_query(view_id);
+            }
             self.bottom_pane
                 .replace_selection_view_if_present(view_id, params);
         } else {
