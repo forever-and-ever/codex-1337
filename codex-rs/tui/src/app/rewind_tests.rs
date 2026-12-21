@@ -254,7 +254,14 @@ async fn rewind_branch_scenario() -> Result<()> {
                             tail.status = codex_app_server_protocol::TurnStatus::Interrupted;
                             tail.items
                                 .extend(prompt_turn("steer", "Midturn steer").items);
-                            page(vec![tail, prompt_turn("a", "Alpha")], None)
+                            page(
+                                vec![
+                                    tail,
+                                    prompt_turn("a", "Alpha"),
+                                    prompt_turn("earlier", &"Earlier\n".repeat(20)),
+                                ],
+                                None,
+                            )
                         }
                         _ => {
                             color_eyre::eyre::bail!("unexpected branch page: {params:?}");
@@ -370,7 +377,14 @@ async fn rewind_branch_scenario() -> Result<()> {
         );
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
         assert_eq!(highlighted(&tui).last(), block("Alpha tail").last());
-        assert!(!buffer_text(last_rendered_buffer(&tui.terminal)).contains("Midturn steer"));
+        let frame = buffer_text(last_rendered_buffer(&tui.terminal));
+        assert!(
+            app.rewind_preview()
+                .is_some_and(|preview| preview.view.remaining_area().is_empty())
+                && frame.contains("User (1/2)")
+                && !frame.contains("Midturn steer"),
+            "{frame}"
+        );
         press(
             &mut app,
             &mut tui,
