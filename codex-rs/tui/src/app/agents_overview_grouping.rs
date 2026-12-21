@@ -10,11 +10,12 @@ use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
 use super::AgentsOverviewViewState;
 use super::TaskList;
+use crate::app::thread_browser::inventory::RECENT_HERE;
 use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
-use chrono::Utc;
 use codex_app_server_protocol::Thread;
+use std::collections::HashMap;
 use std::path::Path;
 
 pub(super) fn model_name(thread: &Thread) -> &str {
@@ -27,20 +28,17 @@ pub(super) fn model_name(thread: &Thread) -> &str {
 
 impl AgentsOverviewRow {
     pub(in crate::app) fn order_live(rows: &mut [Self]) {
-        // Classify the merged inventory once, after family status and host deduplication.
-        let cutoff = Utc::now().timestamp() - 24 * 60 * 60;
-        for row in rows.iter_mut() {
-            if row.group == AgentsOverviewGroup::Unloaded && row.thread.updated_at > cutoff {
-                row.group = AgentsOverviewGroup::Stopped;
-            }
-        }
         rows.sort_unstable_by(|left, right| {
             left.group
                 .cmp(&right.group)
-                .then_with(|| right.thread.updated_at.cmp(&left.thread.updated_at))
+                .then_with(|| right.activity().cmp(&left.activity()))
                 .then_with(|| left.thread.id.cmp(&right.thread.id))
                 .then_with(|| left.key.backend.cmp(&right.key.backend))
         });
+    }
+
+    pub(super) fn activity(&self) -> i64 {
+        self.thread.recency_at.unwrap_or(self.thread.updated_at)
     }
 
     pub(super) fn project_key(&self) -> (&Path, BackendId) {
@@ -71,7 +69,6 @@ impl AgentsOverviewView {
     pub(super) fn visible_tasks(&self) -> TaskList {
         let state = self.state();
         let search = state.search.to_lowercase();
-        let history = state.browsing_history();
         let matches = |row: &AgentsOverviewRow| {
             state.in_selected_tab(row)
                 && (search.is_empty()
@@ -81,78 +78,59 @@ impl AgentsOverviewView {
                         .is_some_and(|badge| badge.to_lowercase().contains(&search))
                     || matches_query(&row.thread, &search))
         };
-        // A page or host can change which tier wins without changing the user's toggle.
-        let tier = |hidden: bool| {
-            let state = &*state;
-            self.rows
-                .iter()
-                .enumerate()
-                .filter_map(move |(index, row)| {
-                    (state.hidden_unloaded(row) == hidden && matches(row)).then_some(index)
-                })
-                .peekable()
-        };
-        let mut visible = tier(false);
-        let mut show_unloaded = history || state.show_unloaded;
-        if !show_unloaded && !search.is_empty() && visible.peek().is_none() {
-            visible = tier(true);
-            show_unloaded = visible.peek().is_some();
-        }
-        let indices = match state.grouping {
-            _ if history => visible.collect(),
-            AgentsOverviewGrouping::Project if state.browser.directory.is_some() => {
-                self.order_live_directory(&state, visible)
-            }
-            AgentsOverviewGrouping::Recent => {
-                let mut visible = visible.collect::<Vec<_>>();
-                visible.sort_by_cached_key(|&index| {
-                    let rank = self.pin_rank(index);
-                    (
-                        rank.is_none(),
-                        rank,
-                        std::cmp::Reverse(self.rows[index].thread.updated_at),
-                    )
-                });
-                visible
-            }
-            AgentsOverviewGrouping::Project => {
-                let mut visible = visible.collect::<Vec<_>>();
-                visible.sort_by_cached_key(|&index| {
-                    let row = &self.rows[index];
-                    let rank = self.pin_rank(index);
-                    (
-                        row.group,
-                        row.project_key(),
-                        rank.is_none(),
-                        rank,
-                        std::cmp::Reverse(row.thread.updated_at),
-                    )
-                });
-                visible
-            }
-            grouping @ (AgentsOverviewGrouping::Status | AgentsOverviewGrouping::Model) => {
-                let (mut pinned, mut unpinned): (Vec<_>, Vec<_>) =
-                    visible.partition(|&index| self.is_pinned(index));
-                pinned.sort_by_key(|&index| self.pin_rank(index));
-                if grouping == AgentsOverviewGrouping::Status {
-                    pinned.extend(unpinned);
-                    // Stable sorting keeps pin order, then the supplied newest-first order.
-                    pinned.sort_by_key(|&index| self.rows[index].group);
-                } else {
-                    unpinned.sort_by_key(|&index| {
+        let mut indices = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| matches(row).then_some(index))
+            .collect::<Vec<_>>();
+        let mut recent_here = Vec::new();
+        if !state.browser.archived {
+            match state.grouping {
+                AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Project => {
+                    // Rows arrive in status and activity order. Promote a prefix of the
+                    // directory's stopped stream, preserving both remaining orders.
+                    let start = indices
+                        .partition_point(|&i| self.rows[i].group != AgentsOverviewGroup::Stopped);
+                    let mut tail = start;
+                    for pos in start..indices.len() {
+                        let index = indices[pos];
+                        if recent_here.len() == usize::from(RECENT_HERE) {
+                            break;
+                        }
+                        if state.browser.in_directory(&self.rows[index]) {
+                            indices[tail..=pos].rotate_right(1);
+                            recent_here.push(index);
+                            tail += 1;
+                        }
+                    }
+                    if state.grouping == AgentsOverviewGrouping::Project {
+                        let mut newest = HashMap::new();
+                        for (rank, &index) in indices[tail..].iter().enumerate() {
+                            newest.entry(self.rows[index].project_key()).or_insert(rank);
+                        }
+                        indices[tail..].sort_by_key(|&i| newest[&self.rows[i].project_key()]);
+                    }
+                }
+                AgentsOverviewGrouping::Status => {
+                    indices.sort_by_key(|&i| {
+                        (self.rows[i].group, self.pin_rank(i).unwrap_or(usize::MAX))
+                    });
+                }
+                AgentsOverviewGrouping::Model => {
+                    indices.sort_by_key(|&i| {
                         (
-                            model_name(&self.rows[index].thread),
-                            std::cmp::Reverse(self.rows[index].thread.updated_at),
+                            self.pin_rank(i).unwrap_or(usize::MAX),
+                            model_name(&self.rows[i].thread),
+                            std::cmp::Reverse(self.rows[i].activity()),
                         )
                     });
-                    pinned.extend(unpinned);
                 }
-                pinned
             }
-        };
+        }
         TaskList {
             indices,
-            show_unloaded,
+            recent_here,
         }
     }
 
@@ -163,14 +141,10 @@ impl AgentsOverviewView {
         right: usize,
     ) -> bool {
         match state.grouping {
-            AgentsOverviewGrouping::Project if state.browser.directory.is_some() => {
-                self.same_live_directory_group(state, left, right)
-            }
             AgentsOverviewGrouping::Recent => true,
             AgentsOverviewGrouping::Status => self.rows[left].group == self.rows[right].group,
             AgentsOverviewGrouping::Project => {
-                self.rows[left].group == self.rows[right].group
-                    && self.rows[left].project_key() == self.rows[right].project_key()
+                self.rows[left].project_key() == self.rows[right].project_key()
             }
             AgentsOverviewGrouping::Model if self.is_pinned(left) || self.is_pinned(right) => {
                 self.is_pinned(left) && self.is_pinned(right)

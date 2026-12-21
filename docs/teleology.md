@@ -738,7 +738,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### one-thread-browser
 
 - Telos: finding a saved conversation and supervising live agents need one keyboard and one thread list, not a second modal event loop.
-- Holds: interactive Agents, Resume and Fork open a threadless browser. The saved-thread action is resolved on the selected backend, with no eager model lookup or new conversation just to browse. A live directory page is separate from global recents; history may repair an unusable index without making ordinary dashboard refreshes scan the store.
+- Holds: interactive Agents, Resume and Fork open a threadless browser. The saved-thread action is resolved on the selected backend, with no eager model lookup or new conversation just to browse. Agents and Resume share the ranking in `semantics.md`. The directory page supplements global recents; loaded families on each host remain discoverable outside both pages. Scoped browsing may repair an unusable index without making ordinary refreshes scan the store.
 - Owners: `tui/src/app/thread_browser/`, the existing Agents view, and the interactive launch branches in `tui/src/lib.rs`. Direct ID/name/latest lookup and the upstream `resume_picker` data types retain their owners.
 - Tripwire: `archived_directory_browser_retries_without_mixing_live_rows`, `history_lookup_spans_providers_with_local_and_embedded_servers`, and `connected_trust_cancellation_and_acceptance_control_task_creation`.
 - Pressure: upstream can add capabilities to either browser. Port a required user behavior into the live browser rather than reconnecting the standalone picker or bypassing trust on selection.

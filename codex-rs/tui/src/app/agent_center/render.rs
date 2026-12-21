@@ -244,27 +244,29 @@ impl Renderable for AgentsOverviewView {
                 AgentsOverviewGrouping::Status => "Group: Status",
                 AgentsOverviewGrouping::Model => "Group: Model",
             };
-            let mut title = vec!["Agent command center".bold(), format!("  {grouping}").dim()];
+            let heading = if state.browser.intent == crate::app::thread_browser::HistoryAction::Fork
+            {
+                "Fork a conversation"
+            } else {
+                "Agent command center"
+            };
+            let mut title = vec![heading.bold(), format!("  {grouping}").dim()];
+            if state.browser.directory_only {
+                title.push("  ·  This directory".dim());
+            }
             if !layout.grouping_key.is_empty() {
                 title.push("  ".into());
                 title.extend(crate::key_hint::key_label_spans(&layout.grouping_key));
             }
             line(title, inset(layout.header), buf);
-            let labels = status_groups(layout.tasks.show_unloaded)
+            let labels = TASK_FILTERS
                 .iter()
                 .map(|group| {
-                    let label = group.map_or(
-                        if layout.tasks.show_unloaded {
-                            "All"
-                        } else {
-                            "Loaded + recent"
-                        },
-                        AgentsOverviewGroup::label,
-                    );
+                    let label = group.map_or("All", AgentsOverviewGroup::label);
                     let count = self
                         .rows
                         .iter()
-                        .filter(|row| layout.tasks.includes_row(&state, row))
+                        .filter(|row| state.in_scope(row))
                         .filter(|row| group.is_none_or(|group| group == row.group))
                         .count();
                     format!("{label} {count}")

@@ -9,9 +9,13 @@ mod transport;
 use transport::ObserverConnection;
 
 use super::App;
+use super::agents_overview::agents_overview_group;
+use super::agents_overview::normalize_parents;
+use super::agents_overview::overview_children;
 use super::agents_overview_details::AgentsOverviewDetails;
 use super::agents_overview_discovery::AgentsOverviewDiscovery;
-use super::agents_overview_view::AgentsOverviewGroup;
+use super::agents_overview_discovery::listed_threads;
+use super::agents_overview_discovery::loaded_ids;
 use super::agents_overview_view::AgentsOverviewRow;
 use super::agents_overview_view::StopAvailability;
 use crate::AppServerTarget;
@@ -26,7 +30,12 @@ use codex_app_server_client::RemoteAppServerConnectArgs;
 use codex_app_server_client::RemoteAppServerEndpoint;
 use codex_app_server_client::SshConnectionFailure;
 use codex_app_server_client::ssh_connection_failure;
+use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Thread;
+use codex_app_server_protocol::ThreadListParams;
+use codex_app_server_protocol::ThreadListResponse;
+use codex_app_server_protocol::ThreadSourceKind;
 use codex_app_server_protocol::ThreadStatus;
 use codex_protocol::ThreadId;
 use std::collections::BTreeMap;
@@ -91,6 +100,7 @@ impl AgentsOverviewCommand {
 
 #[derive(Debug)]
 pub(crate) struct InventoryBatch {
+    depth: usize,
     rows: HashMap<ThreadId, (Thread, bool)>,
     cursor: AgentsOverviewDiscovery,
 }
@@ -136,6 +146,7 @@ enum Fetch {
 
 #[derive(Default)]
 struct Inventory {
+    depth: usize,
     rows: HashMap<ThreadId, (Thread, bool)>,
     cursor: AgentsOverviewDiscovery,
     fetch: Fetch,
@@ -317,6 +328,7 @@ impl App {
         let old_observer = backends.observers.entry(old).or_default();
         old_observer.hidden = std::mem::take(&mut overview.hidden_threads);
         old_observer.recent.rows = cached;
+        old_observer.recent.depth = old_observer.recent.rows.len();
         old_observer.recent.cursor = std::mem::take(&mut overview.discovery);
         old_observer.recent.fetch = Fetch::Idle;
         let arrived = backends.observers.remove(&new).unwrap_or_default();
@@ -441,7 +453,7 @@ impl App {
                     if only.is_none_or(|owner| owner == backend) && !observer.recent.pending() =>
                 {
                     observer.refresh = None;
-                    let limit = observer.recent.rows.len().max(PAGE_SIZE);
+                    let limit = observer.recent.depth.max(PAGE_SIZE);
                     (
                         InventoryPage::Recent,
                         &mut observer.recent,
@@ -500,7 +512,7 @@ impl App {
                     tokio::time::sleep(Duration::from_millis(180)).await;
                 }
                 let result =
-                    fetch_inventory(client, endpoint, cursor, query.as_deref(), limit).await;
+                    fetch_inventory(client, endpoint, cursor, query.as_deref(), limit, reset).await;
                 tx.send(AppEvent::AgentsOverviewInventoryLoaded {
                     backend,
                     page,
@@ -554,8 +566,10 @@ impl App {
         match result {
             Ok(batch) => {
                 if reset {
+                    inventory.depth = batch.depth;
                     inventory.rows = batch.rows;
                 } else {
+                    inventory.depth += batch.depth;
                     inventory.rows.extend(batch.rows);
                 }
                 inventory.cursor = batch.cursor;
@@ -605,9 +619,11 @@ impl App {
                 .name(backend)
                 .map(|alias| format!("@{alias}"));
             let stale = observer.stale();
+            let children =
+                overview_children(observer.recent.rows.values().map(|(thread, _)| thread));
             let mut push = |(&thread_id, (thread, unread)): (&ThreadId, &(Thread, bool)),
                             search_id| {
-                if observer.hidden.contains(&thread_id) {
+                if observer.hidden.contains(&thread_id) || thread.parent_thread_id.is_some() {
                     return;
                 }
                 let key = AgentsOverviewThread { backend, thread_id };
@@ -627,7 +643,7 @@ impl App {
                     stop,
                     search_id,
                     details: AgentsOverviewDetails::default(),
-                    group: AgentsOverviewGroup::for_thread(thread),
+                    group: agents_overview_group(thread, &children),
                     thread: thread.clone(),
                     badge: badge.clone(),
                     stale,
@@ -724,9 +740,16 @@ async fn fetch_inventory(
     cursor: AgentsOverviewDiscovery,
     query: Option<&str>,
     limit: usize,
+    reset: bool,
 ) -> Result<InventoryBatch, InventoryError> {
     InventoryObserver { client, endpoint }
-        .read(async |handle| collect_batch(cursor, handle, query, limit).await)
+        .read(async |handle| {
+            let mut batch = collect_batch(cursor, handle, query, limit).await?;
+            if reset && query.is_none() {
+                supplement_loaded(handle, &mut batch.rows).await?;
+            }
+            Ok(batch)
+        })
         .await
 }
 
@@ -751,7 +774,87 @@ async fn collect_batch(
             Some((id, (thread, unread)))
         }));
     }
-    Ok(InventoryBatch { rows, cursor })
+    Ok(InventoryBatch {
+        depth: rows.len(),
+        rows,
+        cursor,
+    })
+}
+
+// Loaded families are not part of the recency cursor. Counting them towards the
+// refresh depth would grow the dashboard by another page on every timer tick.
+async fn supplement_loaded(
+    handle: &AppServerRequestHandle,
+    rows: &mut HashMap<ThreadId, (Thread, bool)>,
+) -> Result<(), InventoryError> {
+    let mut seen = rows.keys().map(ToString::to_string).collect::<HashSet<_>>();
+    let mut pending = loaded_ids(handle).await.map_err(InventoryError::offline)?;
+    let mut kinds = crate::resume_source_kinds(true);
+    kinds.push(ThreadSourceKind::SubAgentThreadSpawn);
+    loop {
+        pending.retain(|id| seen.insert(id.clone()));
+        if pending.is_empty() {
+            break;
+        }
+        let mut parents = Vec::new();
+        for ids in pending.chunks(100) {
+            let mut cursor = None;
+            let mut cursors = HashSet::new();
+            loop {
+                let page = handle
+                    .request_typed::<ThreadListResponse>(ClientRequest::ThreadList {
+                        request_id: RequestId::String(Uuid::new_v4().to_string()),
+                        params: ThreadListParams {
+                            current_account_only: true,
+                            included_thread_ids: Some(ids.to_vec()),
+                            model_providers: Some(Vec::new()),
+                            source_kinds: Some(kinds.clone()),
+                            archived: Some(false),
+                            use_state_db_only: true,
+                            cursor,
+                            limit: Some(100),
+                            include_attached_threads: false,
+                            excluded_thread_ids: None,
+                            sort_key: None,
+                            sort_direction: None,
+                            originators: None,
+                            section_id: None,
+                            project_id: None,
+                            cwd: None,
+                            search_term: None,
+                            parent_thread_id: None,
+                            ancestor_thread_id: None,
+                            attached_to_thread_id: None,
+                        },
+                    })
+                    .await
+                    .map_err(|err| InventoryError::offline(err.to_string()))?;
+                let next = page.next_cursor.clone();
+                for (mut thread, unread) in listed_threads(page) {
+                    if thread.ephemeral
+                        || thread.attached_to_thread_id.is_some()
+                        || !ids.contains(&thread.id)
+                    {
+                        continue;
+                    }
+                    normalize_parents(std::iter::once(&mut thread));
+                    if let Some(parent) = &thread.parent_thread_id {
+                        parents.push(parent.clone());
+                    }
+                    if let Ok(id) = ThreadId::from_string(&thread.id) {
+                        rows.insert(id, (thread, unread));
+                    }
+                }
+                let Some(next) = next else { break };
+                if !cursors.insert(next.clone()) {
+                    return Err(InventoryError::offline("repeated loaded metadata cursor"));
+                }
+                cursor = Some(next);
+            }
+        }
+        pending = parents;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -814,8 +917,29 @@ mod tests {
         let mut thread = overview_thread(id, None, "Remote task", running);
         thread.history_mode = ThreadHistoryMode::Paginated;
         let served = thread.clone();
+        let child = ThreadId::new();
+        let intervention = overview_thread(
+            child,
+            Some(id),
+            "Approval",
+            ThreadStatus::Active {
+                active_flags: vec![codex_app_server_protocol::ThreadActiveFlag::WaitingOnApproval],
+            },
+        );
         let (remote_client, remote_server) = fixture(move |request| {
             let params = request.params?;
+            if request.method == "thread/loaded/list" {
+                return Some(json!({"result": {"data": [child], "nextCursor": null}}));
+            }
+            if request.method == "thread/list" {
+                assert_eq!(params["currentAccountOnly"], true);
+                assert_eq!(params["archived"], false);
+                if params["includedThreadIds"] == json!([child]) {
+                    return Some(json!({"result": {"data": [intervention], "nextCursor":null}}));
+                }
+                assert_eq!(params["includedThreadIds"], json!([id]));
+                return Some(json!({"result": {"data": [served], "nextCursor":null}}));
+            }
             assert_eq!(params["threadId"], id.to_string());
             match request.method.as_str() {
                 "thread/read" => Some(json!({"result": {"thread": served}})),
@@ -837,11 +961,19 @@ mod tests {
             ThreadParamsMode::Embedded,
         );
         let mut tui = crate::tui::test_support::make_test_tui()?;
+        // Neither the loaded child nor its parent is in the recent page.
+        let mut supplement = HashMap::new();
+        supplement_loaded(
+            &AppServerRequestHandle::Remote(remote_client.request_handle()),
+            &mut supplement,
+        )
+        .await
+        .map_err(|error| eyre!("{}", error.diagnostic()))?;
         let mut observer = Observer {
             client: Some(ObserverConnection::new(Some(remote_client))),
             ..Observer::default()
         };
-        observer.recent.rows.insert(id, (thread, false));
+        observer.recent.rows = supplement;
         observer.recent.fetch = Fetch::Ready;
         app.agents_overview
             .backends
@@ -857,6 +989,11 @@ mod tests {
         };
         let mut view = app.agents_overview_with_selection(vec![local.clone()], Some(remote_key));
         assert_eq!(view.thread_keys().len(), 2);
+        assert_eq!(view.thread_keys()[0], remote_key);
+        assert_eq!(
+            view.rows[0].group,
+            crate::app::agents_overview_view::AgentsOverviewGroup::NeedsIntervention
+        );
         assert_eq!(
             view.thread_keys()[view
                 .selected_index()
@@ -904,6 +1041,9 @@ mod tests {
             remote_server.await??,
             [
                 "initialize",
+                "thread/loaded/list",
+                "thread/list",
+                "thread/list",
                 "thread/read",
                 "thread/turns/list",
                 "turn/interrupt"

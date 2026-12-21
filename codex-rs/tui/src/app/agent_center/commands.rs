@@ -1,6 +1,5 @@
 //! Effective Agents shortcuts in dispatch priority, independent of presentation.
 
-use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
 use super::AgentsOverviewViewState;
@@ -21,13 +20,14 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 
+use super::super::Launch;
 use crate::app::thread_browser::BrowserCommand;
 use crate::app::thread_browser::HistoryAction;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Mode {
     Browse,
-    History,
+    Archive,
     Search,
     Rename,
     Guide,
@@ -46,12 +46,9 @@ pub(super) enum Command {
     Search,
     Group,
     New,
-    Resume,
     Scope,
     ArchiveList,
     Transcript,
-    MoreInDirectory,
-    ToggleUnloaded,
     Fork,
     Rename,
     Pin,
@@ -72,18 +69,15 @@ use Command::Fork;
 use Command::Group;
 use Command::Guide;
 use Command::Hide;
-use Command::MoreInDirectory;
 use Command::Move;
 use Command::New;
 use Command::Pin;
 use Command::Quit;
 use Command::Rename;
-use Command::Resume;
 use Command::Scope;
 use Command::Search;
 use Command::Section;
 use Command::Stop;
-use Command::ToggleUnloaded;
 use Command::Transcript;
 use KeymapContext::Agents;
 use KeymapContext::List;
@@ -105,7 +99,7 @@ macro_rules! configured {
 const CONFIGURED: &[(KeymapActionId, Command)] = &configured! {
     Agents: search => Search, toggle_grouping => Group,
     next_group => Section(Next), previous_group => Section(Previous),
-    new_task => New, resume => Resume, fork => Fork, rename => Rename,
+    new_task => New, resume => Scope, fork => Fork, rename => Rename,
     toggle_pin => Pin, stop => Stop, archive => Archive, hide => Hide, delete => Delete;
     List: cancel => Cancel, accept => Activate, move_right => Activate,
     move_up => Move(MoveUp), move_down => Move(MoveDown),
@@ -163,15 +157,15 @@ impl ResolvedCommand {
 
 impl Mode {
     pub(super) fn is_browse(self) -> bool {
-        matches!(self, Self::Browse | Self::History)
+        matches!(self, Self::Browse | Self::Archive)
     }
 
     fn admits(self, id: KeymapActionId, command: Command) -> bool {
         match self {
             Self::Browse => true,
-            Self::History => matches!(
+            Self::Archive => matches!(
                 command,
-                Move(_) | Activate | Cancel | Search | Group | Resume | Fork | Archive
+                Move(_) | Activate | Cancel | Search | Group | Scope | Archive
             ),
             Self::Search => {
                 matches!(command, Move(_) | Section(_) | Search | Cancel)
@@ -201,8 +195,8 @@ impl Mode {
 
 impl AgentsOverviewViewState {
     pub(super) fn browse_mode(&self) -> Mode {
-        if self.browsing_history() {
-            Mode::History
+        if self.browser.archived {
+            Mode::Archive
         } else {
             Mode::Browse
         }
@@ -247,26 +241,30 @@ impl AgentsOverviewView {
         kind: KeyEventKind,
     ) -> bool {
         let state = self.state();
-        let history = state.browsing_history();
         if kind != KeyEventKind::Press
-            && (command == MoreInDirectory || (history && !matches!(command, Move(_) | Erase)))
+            && (state.browser.archived || matches!(command, Scope | Transcript | ArchiveList))
+            && !matches!(command, Move(_) | Erase)
         {
             return true;
         }
         let key = || self.rows[self.selected].key;
         let request = match command {
-            Cancel if mode == Mode::History => BrowserCommand::StartFresh,
-            Activate if history && self.selected == usize::MAX => BrowserCommand::More,
-            Activate if history && state.browser.archived => BrowserCommand::Restore(key()),
-            Activate if history => BrowserCommand::Activate(key()),
-            Archive if history => BrowserCommand::Restore(key()),
-            Fork if history => BrowserCommand::Fork(key()),
-            Group if history => BrowserCommand::ToggleSort,
-            Resume if history => BrowserCommand::ShowLive,
+            Cancel if mode == Mode::Archive => BrowserCommand::ToggleArchive,
+            Cancel if mode == Mode::Browse && self.launch != Launch::Dashboard => {
+                BrowserCommand::StartFresh
+            }
+            Activate if mode == Mode::Rename => return false,
+            Activate if self.selected == usize::MAX && state.browser.scoped() => {
+                BrowserCommand::More
+            }
+            Activate if self.selected == usize::MAX => return false,
+            Activate | Archive if state.browser.archived => BrowserCommand::Restore(key()),
+            Activate if self.launch != Launch::Dashboard => BrowserCommand::Activate(key()),
+            Fork if self.launch != Launch::Dashboard => BrowserCommand::Fork(key()),
+            Group if state.browser.archived => BrowserCommand::ToggleSort,
             Scope => BrowserCommand::ToggleScope,
             ArchiveList => BrowserCommand::ToggleArchive,
             Transcript => BrowserCommand::Preview(key()),
-            MoreInDirectory => BrowserCommand::More,
             _ => return false,
         };
         self.send_browser(request);
@@ -274,7 +272,7 @@ impl AgentsOverviewView {
     }
 
     pub(super) fn show_more_available(&self, state: &AgentsOverviewViewState) -> bool {
-        if state.browsing_history() {
+        if state.browser.scoped() {
             self.browser_page.more
                 || self.browser_page.failed
                 || (self.browser_page.loading && state.show_more_selected)
@@ -296,7 +294,7 @@ impl AgentsOverviewView {
             || state.opening.is_some();
         if self.selected == usize::MAX && indices.last() == Some(&usize::MAX) {
             let ready = !busy
-                && if state.browsing_history() {
+                && if state.browser.scoped() {
                     !self.browser_page.loading
                 } else if let Some(search) = &state.history {
                     !search.loading
@@ -348,12 +346,8 @@ impl AgentsOverviewView {
                 .removal
                 .is_some_and(OverviewRemoval::blocks_navigation)
             && state.opening.is_none();
-        let global_task_action = match selection {
-            Selection::Empty | Selection::More { .. } => available,
-            Selection::Task { access, .. } => matches!(access, TaskAccess::Manage),
-        };
         let manageable = selection.manageable();
-        let history = state.browser.entry.history_action();
+        let fork = state.browser.intent == HistoryAction::Fork;
         let accessible = matches!(
             selection,
             Selection::Task {
@@ -365,7 +359,11 @@ impl AgentsOverviewView {
             Guide | Cancel if mode == Mode::Guide => ("back", "Close guide"),
             Guide => ("all shortcuts", "All shortcuts"),
             Cancel if matches!(mode, Mode::Search | Mode::Rename) => ("cancel", "Cancel"),
-            Cancel if mode == Mode::History => ("back", "Leave history"),
+            Cancel if mode == Mode::Archive => ("back", "Leave archive"),
+            Cancel if self.launch == Launch::WithPrompt => {
+                ("new", "Send launch prompt in a new chat")
+            }
+            Cancel if self.launch != Launch::Dashboard => ("new", "Start a new chat"),
             Cancel if self.can_return_to_chat => ("back", "Back to chat"),
             Quit => ("quit", "Quit"),
             Move(action) if has_entries || mode == Mode::Guide => match action {
@@ -391,19 +389,13 @@ impl AgentsOverviewView {
                 JumpBottom => ("first/last", "Last"),
                 _ => unreachable!("non-navigation list action in Agents inventory"),
             },
-            Section(direction)
-                if has_entries
-                    && history.is_none()
-                    && state.grouping != AgentsOverviewGrouping::Recent =>
-            {
-                (
-                    "jump group",
-                    match direction {
-                        Next => "Next group",
-                        Previous => "Previous group",
-                    },
-                )
-            }
+            Section(direction) if has_entries => (
+                "jump group",
+                match direction {
+                    Next => "Next group",
+                    Previous => "Previous group",
+                },
+            ),
             Activate if mode == Mode::Rename => {
                 if manageable.is_none() || state.input.text().trim().is_empty() {
                     return None;
@@ -412,16 +404,9 @@ impl AgentsOverviewView {
             }
             Activate => match selection {
                 Selection::More { ready: true } => ("show more", "Show more"),
-                _ if history.is_some() => match history {
-                    Some(HistoryAction::Resume) if accessible && state.browser.archived => {
-                        ("restore", "Restore archived task")
-                    }
-                    Some(HistoryAction::Resume) if accessible => ("resume", "Resume selected task"),
-                    Some(HistoryAction::Fork) if manageable.is_some() => {
-                        ("fork", "Fork selected task")
-                    }
-                    _ => return None,
-                },
+                _ if state.browser.archived && accessible => ("restore", "Restore archived task"),
+                _ if fork && manageable.is_some() => ("fork", "Fork selected task"),
+                _ if fork => return None,
                 Selection::Task {
                     access: TaskAccess::OpenForeign,
                     ..
@@ -439,27 +424,21 @@ impl AgentsOverviewView {
                     Previous => "Previous status filter",
                 },
             ),
-            ToggleUnloaded if state.show_unloaded => ("hide old unloaded", "Hide old unloaded"),
-            ToggleUnloaded => ("show old unloaded", "Show old unloaded"),
             Erase => ("erase", "Erase character"),
             Search if mode == Mode::Search => ("exit search", "Exit search"),
             Search => ("search", "Search"),
-            Group if history.is_some() => ("sort", "Change chronological order"),
+            Group if state.browser.archived => ("sort", "Change chronological order"),
             Group => ("group", "Change grouping"),
 
-            New if available => ("new", "New task"),
-            Resume if available && history.is_some() && state.browser.shared => {
-                ("agents", "Show live tasks")
-            }
-            Resume if global_task_action && history.is_none() => ("resume", "Resume"),
+            New if available && !fork && self.launch != Launch::WithPrompt => ("new", "New task"),
             Scope if state.browser.directory.is_some() => {
-                if state.browser.entry.show_all() {
-                    ("this directory", "Show only this directory")
-                } else {
+                if state.browser.directory_only {
                     ("all dirs", "Show all directories")
+                } else {
+                    ("this directory", "Show only this directory")
                 }
             }
-            ArchiveList if history == Some(HistoryAction::Resume) => {
+            ArchiveList if !fork => {
                 if state.browser.archived {
                     ("unarchived", "Browse unarchived tasks")
                 } else {
@@ -467,22 +446,7 @@ impl AgentsOverviewView {
                 }
             }
             Transcript if accessible => ("transcript", "Read selected transcript"),
-            MoreInDirectory
-                if !self.browser_page.loading
-                    && (self.browser_page.more || self.browser_page.failed) =>
-            {
-                if self.browser_page.failed {
-                    ("retry here", "Retry loading tasks in this directory")
-                } else {
-                    ("more here", "Show more tasks in this directory")
-                }
-            }
-            Fork if manageable.is_some()
-                && !state.browser.archived
-                && history != Some(HistoryAction::Fork) =>
-            {
-                ("fork", "Fork")
-            }
+            Fork if manageable.is_some() && !state.browser.archived && !fork => ("fork", "Fork"),
             Rename if manageable.is_some() => ("rename", "Rename"),
             Pin if !self.pin_action_pending
                 && self.pinned_thread_ranks.is_some()
@@ -497,10 +461,10 @@ impl AgentsOverviewView {
             {
                 ("stop", "Stop")
             }
-            Archive if accessible && history.is_some() && state.browser.archived => {
-                ("restore", "Restore archived task")
-            }
-            Archive if history.is_none() && manageable.is_some() && state.removal.is_none() => {
+            Archive if accessible && state.browser.archived => ("restore", "Restore archived task"),
+            Archive
+                if !state.browser.archived && manageable.is_some() && state.removal.is_none() =>
+            {
                 ("archive", "Archive")
             }
             Hide if manageable.is_some() => ("hide", "Hide"),
@@ -623,10 +587,7 @@ impl AgentsOverviewView {
             push(command, Some(id), bindings.to_vec(), hints);
         }
         let browse = state.browse_mode();
-        if mode.is_browse()
-            || mode == Mode::Guide
-            || (mode == Mode::Search && browse == Mode::History)
-        {
+        if mode.is_browse() || mode == Mode::Guide || mode == Mode::Search {
             let question = [
                 key_hint::plain(KeyCode::Char('?')),
                 key_hint::shift(KeyCode::Char('?')),
@@ -675,18 +636,11 @@ impl AgentsOverviewView {
                 }
             };
             match mode {
-                Mode::Browse => {
-                    fixed(ToggleUnloaded, key_hint::plain(KeyCode::Char('u')));
-                    if state.browser.directory.is_some() {
-                        fixed(MoreInDirectory, key_hint::ctrl(KeyCode::Char('g')));
-                    }
-                }
-                Mode::History => {
-                    fixed(Scope, key_hint::plain(KeyCode::Tab));
+                Mode::Browse | Mode::Archive => {
                     fixed(ArchiveList, key_hint::ctrl(KeyCode::Char('u')));
                     fixed(Transcript, key_hint::ctrl(KeyCode::Char('t')));
                 }
-                Mode::Search if browse == Mode::History => {
+                Mode::Search => {
                     fixed(Transcript, key_hint::ctrl(KeyCode::Char('t')));
                 }
                 _ => {}

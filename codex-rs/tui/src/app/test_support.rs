@@ -35,16 +35,7 @@ pub(super) fn side_frame(app: &mut App, tui: &mut tui::Tui, size: Size) -> Resul
 }
 
 pub(super) fn make_test_agents_overview() -> agents_overview::AgentsOverviewState {
-    // Fixtures exercise all four status groups, including operations on saved tasks.
-    let overview = agents_overview::AgentsOverviewState::new(
-        codex_config::types::AgentsOverviewGrouping::Recent,
-    );
-    overview
-        .view_state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .show_unloaded = true;
-    overview
+    agents_overview::AgentsOverviewState::default()
 }
 
 pub(crate) async fn make_test_app() -> Box<App> {

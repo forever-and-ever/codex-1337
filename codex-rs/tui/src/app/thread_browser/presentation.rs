@@ -8,7 +8,6 @@ use super::history_timestamp;
 use super::render::center_inset;
 use super::render::line;
 use super::render::row;
-use crate::app::thread_browser::HistoryAction;
 use crate::app::thread_browser::actions::BrowserBusy;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadSortKey;
@@ -22,31 +21,18 @@ pub(super) fn render_history_heading(
     header: Rect,
     buf: &mut Buffer,
 ) -> bool {
-    let Some(action) = state.browser.entry.history_action() else {
+    if !state.browser.archived {
         return false;
-    };
-    let title = if state.browser.preparing_live.is_some() {
-        "Opening live dashboard…"
-    } else {
-        match action {
-            HistoryAction::Resume => "Resume a previous session",
-            HistoryAction::Fork => "Fork a previous session",
-        }
-    };
-    let scope = if state.browser.directory.is_none() || state.browser.entry.show_all() {
-        "All directories"
-    } else {
+    }
+    let scope = if state.browser.directory_only {
         "This directory"
+    } else {
+        "All directories"
     };
     let sort = history_sort_label(state.browser.sort);
-    let archive = if state.browser.archived {
-        "  ·  Archived"
-    } else {
-        ""
-    };
-    line(title.bold(), center_inset(header), buf);
+    line("Archived conversations".bold(), center_inset(header), buf);
     line(
-        format!("{scope}  ·  Sort: {sort}{archive}").dim(),
+        format!("{scope}  ·  Sort: {sort}").dim(),
         center_inset(row(header, /*offset*/ 1, /*height*/ 1)),
         buf,
     );
@@ -94,7 +80,7 @@ impl AgentsOverviewView {
         &self,
         state: &AgentsOverviewViewState,
     ) -> Option<HistoryDisplay> {
-        state.browsing_history().then_some(HistoryDisplay {
+        state.browser.archived.then_some(HistoryDisplay {
             sort: state.browser.sort,
             archived: state.browser.archived,
             density: self.history_density,
@@ -110,7 +96,7 @@ impl AgentsOverviewView {
         &self,
         state: &AgentsOverviewViewState,
     ) -> Option<String> {
-        (!state.browsing_history() && self.browser_page.loading)
+        (!state.browser.archived && self.browser_page.loading)
             .then(|| "Loading tasks in this directory…".to_owned())
     }
 

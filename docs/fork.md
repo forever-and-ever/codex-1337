@@ -269,22 +269,21 @@ over SSH, exit and launch the new laptop client rather than reloading that host.
 
 ## Agents and saved conversations
 
-`codex agents`, interactive `codex resume`, and interactive `codex fork` use one
-browser. Agents opens live work. With Project grouping, work that needs input
-comes first, followed by this directory and then other directories. Directory
-identity includes the host. A saved grouping still wins. The directory's older
-conversations have their own page; they need not appear among global recents.
-Unloaded tasks updated in the last 24 hours appear under Stopped with
-their △ marker. Press **u** to toggle **Old unloaded**, hidden by default.
-If a search matches only old unloaded tasks, they appear without changing
-that setting. Resume and Fork history are not filtered.
+`codex agents`, interactive `codex resume`, and `/resume` open the same list.
+Interactive `codex fork` uses it to pick a source.
 
-Bare resume starts in history, scoped to the current directory when known.
-`--all` widens that scope. Bare fork selects a source without continuing it.
-Use the browser's `?` for scope, archive, sort, transcript and navigation
-shortcuts. Inside a conversation, `/resume` enters history without replacing
-the chat or its draft until a selection succeeds. History is available without
-a shared daemon; selecting by ID/name or `--last` bypasses the browser.
+Conversations waiting for your decision come first, then running conversations,
+then the five most recent stopped conversations in this directory on this host.
+The rest follow in order of last activity. Starting, finishing or interrupting
+a turn counts as activity. Search and filters apply before the five are chosen.
+
+**Tab** filters by status. **Ctrl+O** switches between this directory and all
+directories. **Ctrl+S** changes grouping. Project groups the remaining conversations
+by directory, newest directory first. **Ctrl+T** previews the transcript.
+**Ctrl+U** opens the archive. Press **?** for all shortcuts.
+
+Opening the browser leaves the current chat and its draft in place until a
+selection succeeds. Selecting by ID, name or `--last` bypasses the browser.
 
 ## Weekly ChatGPT reserve
 

@@ -4,13 +4,13 @@ expression: "format!(\"Initial display:\\n{before}\\n\\nAfter subagents fail und
 ---
 Initial display:
   Agent command center  Group: Status  ⌃s
-   All 5   Needs intervention 1   Active 3   Stopped 1   Old unloaded 0            tab/⇧tab filter
+   All 5   Needs intervention 1   Running 3   Stopped 1                            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                               │ Task details
   Needs intervention  1                                   │
     ■ Needs input                                         │ Alpha
-                                                          │ ● Active
-  Active  3                                               │
+                                                          │ ● Running
+  Running  3                                              │
     ● Bravo                                               │ Model: Unknown
     ● Charlie                                             │ Reasoning: Unknown
   › ● Alpha                                               │
@@ -19,18 +19,18 @@ Initial display:
     ■ Ready task                                          │
                                                           │ Prompt
                                                           │ Alpha
-  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  ⌃r rename  ⌃x stop
-  ⌃a/⌃e archive  ⌃w hide  del delete
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  ⌃x stop
+  ⌃a/⌃e archive  ⌃w hide  del delete  ⌃t transcript
 
 After subagents fail under Alpha and Ready task:
   Agent command center  Group: Status  ⌃s
-   All 5   Needs intervention 1   Active 3   Stopped 1   Old unloaded 0            tab/⇧tab filter
+   All 5   Needs intervention 1   Running 3   Stopped 1                            tab/⇧tab filter
   ────────────────────────────────────────────────────────────────────────────────────────────────
       Tasks                                               │ Task details
   Needs intervention  1                                   │
     ■ Needs input                                         │ Alpha
-                                                          │ ● Active
-  Active  3                                               │
+                                                          │ ● Running
+  Running  3                                              │
     ● 📌  Charlie                                          │ Model: Unknown
   › ● Alpha                                               │ Reasoning: Unknown
     ● Bravo                                               │
@@ -39,5 +39,5 @@ After subagents fail under Alpha and Ready task:
     ■ 📌  Ready task                                       │
                                                           │ Prompt
                                                           │ Progress update 3
-  ? all shortcuts  ⌃f search  ⌃s group  ⌃o resume  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃x stop
-  ⌃a/⌃e archive  ⌃w hide  del delete
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  p pin/unpin
+  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete  ⌃t transcript

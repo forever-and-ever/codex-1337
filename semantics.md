@@ -186,16 +186,19 @@ once per turn while it applies. A warning cannot authorize a request.
 
 ### Agents list
 
-In each live inventory, group an otherwise unloaded task with Stopped
-if its last update is less than 24 hours old. At 24 hours it belongs to
-Old unloaded, the only group hidden by default. Use one cutoff for all
-hosts, counts, filters and headings. This changes neither runtime status
-nor Resume or Fork history.
+Agents, Resume and the Fork picker rank the same eligible conversations.
+Identify each by backend and thread; a family appears once under its most
+urgent status. A blocking decision precedes running work, which precedes
+stopped work. Pending asynchronous questions do not block. Loading and
+eviction never change a stopped conversation's status.
 
-For a nonempty live search, apply the query and explicit status tab
-across all hosts. If hiding Old unloaded would leave no matching tasks,
-show those matches. Recompute on each edit or inventory change. Neither
-the fallback nor leaving search changes the user's visibility setting.
+Apply scope, search and status filters before ranking. In the default view
+promote the five most recent matching stopped conversations in the current
+backend and directory above the other stopped conversations. Neither age
+nor page boundaries exclude older conversations. Within each section show
+newest first, breaking ties by identity. Project grouping orders directories
+by their newest conversation. The activity clock advances on turn start,
+completion or interruption, not commentary, tool output or housekeeping.
 
 ### Live work
 

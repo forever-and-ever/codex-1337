@@ -47,8 +47,7 @@ impl AgentsOverviewView {
             return CancellationEvent::NotHandled;
         }
         let restore = state.searching.then_some(state.browse_selection);
-        let reload_history =
-            state.searching && state.browsing_history() && !state.search.is_empty();
+        let reload_history = state.searching && state.browser.scoped() && !state.search.is_empty();
         state.history = None;
         state.searching = false;
         state.rename_target = None;
@@ -68,6 +67,15 @@ impl AgentsOverviewView {
         CancellationEvent::Handled
     }
 
+    fn activate_more(&self) {
+        if self.state().history.is_some() {
+            self.load_search_matches(/*additional*/ 10);
+        } else {
+            self.state().loading = true;
+            self.app_event_tx.send(AppEvent::ShowMoreAgentsOverview);
+        }
+    }
+
     fn activate_center(&mut self, mode: Mode) {
         if mode == Mode::Rename {
             let mut state = self.state();
@@ -80,12 +88,7 @@ impl AgentsOverviewView {
             self.send_command(AgentsOverviewCommand::Rename(target.thread_id, name));
             self.reconcile_command_center_selection();
         } else if self.selected == usize::MAX {
-            if self.state().history.is_some() {
-                self.load_search_matches(/*additional*/ 10);
-            } else {
-                self.state().loading = true;
-                self.app_event_tx.send(AppEvent::ShowMoreAgentsOverview);
-            }
+            self.activate_more();
         } else {
             let row = &self.rows[self.selected];
             self.app_event_tx.send(if self.combined {
@@ -116,6 +119,30 @@ impl AgentsOverviewView {
     ) {
         use Command::*;
         let task = || &self.rows[self.selected];
+        if mode != Mode::Guide
+            && matches!(command, Move(ListAction::MoveDown | ListAction::PageDown))
+            && self.selected != usize::MAX
+            && indices.last() == Some(&usize::MAX)
+            && indices.iter().rev().nth(1) == Some(&self.selected)
+        {
+            let state = self.state();
+            if state.browser.scoped() {
+                if !self.browser_page.failed {
+                    if !self.browser_page.loading {
+                        self.send_browser(BrowserCommand::More);
+                    }
+                    return;
+                }
+            } else if !state.refresh_failed
+                && !state.history.as_ref().is_some_and(|search| search.failed)
+            {
+                if !state.loading {
+                    drop(state);
+                    self.activate_more();
+                }
+                return;
+            }
+        }
         if self.route_browser_command(command, mode, key.kind) {
             return;
         }
@@ -157,21 +184,9 @@ impl AgentsOverviewView {
             Move(_) => unreachable!("non-navigation list action in Agents inventory"),
             Section(direction) => self.select_section(direction),
             Activate => self.activate_center(mode),
-            ToggleUnloaded => {
-                if key.kind == KeyEventKind::Press {
-                    let mut state = self.state();
-                    state.show_unloaded = !state.show_unloaded;
-                    if state.status_filter >= status_groups(state.show_unloaded).len() {
-                        state.status_filter = 0;
-                    }
-                    state.scroll = 0;
-                    drop(state);
-                    self.reconcile_command_center_selection();
-                }
-            }
             Filter(direction) => {
                 let mut state = self.state();
-                let count = status_groups(state.show_unloaded).len();
+                let count = TASK_FILTERS.len();
                 let step = match direction {
                     SectionDirection::Next => 1,
                     SectionDirection::Previous => count - 1,
@@ -213,7 +228,6 @@ impl AgentsOverviewView {
                     ));
                 }
             }
-            Resume => self.app_event_tx.send(AppEvent::OpenResumePicker),
             Fork => self.send_command(AgentsOverviewCommand::Fork(task().key.thread_id)),
             Rename => {
                 let mut state = self.state();
@@ -249,7 +263,7 @@ impl AgentsOverviewView {
                 self.send_command(AgentsOverviewCommand::Confirm(task().key.thread_id, action));
             }
             Hide => self.send_command(AgentsOverviewCommand::Hide(task().key.thread_id)),
-            Scope | ArchiveList | Transcript | MoreInDirectory => {
+            Scope | ArchiveList | Transcript => {
                 unreachable!("browser controls are routed before live commands")
             }
         }

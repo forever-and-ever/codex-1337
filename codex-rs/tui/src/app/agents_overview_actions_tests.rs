@@ -232,7 +232,9 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                         /*parent_thread_id*/ None,
                         &title,
                         if filtered && index == 2 {
-                            ThreadStatus::NotLoaded
+                            ThreadStatus::Active {
+                                active_flags: vec![],
+                            }
                         } else {
                             ThreadStatus::Idle
                         },
@@ -270,16 +272,26 @@ async fn archiving_selects_the_next_displayed_task() -> Result<()> {
                     }
                 }
                 let expected = match (grouping, filtered) {
-                    (AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status, false) => {
+                    (
+                        AgentsOverviewGrouping::Recent
+                        | AgentsOverviewGrouping::Project
+                        | AgentsOverviewGrouping::Status,
+                        false,
+                    ) => {
                         vec![3, 2, 1, 4]
                     }
-                    (AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status, true) => {
+                    (
+                        AgentsOverviewGrouping::Recent
+                        | AgentsOverviewGrouping::Project
+                        | AgentsOverviewGrouping::Status,
+                        true,
+                    ) => {
                         vec![3, 1, 4]
                     }
-                    (AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model, false) => {
+                    (AgentsOverviewGrouping::Model, false) => {
                         vec![3, 4, 2, 1]
                     }
-                    (AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model, true) => {
+                    (AgentsOverviewGrouping::Model, true) => {
                         vec![3, 4, 1]
                     }
                 };
@@ -402,8 +414,10 @@ async fn external_removals_preserve_adjacent_selection() {
                 Some(&ids[2])
             );
             let expected = match grouping {
-                AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status => [ids[0], ids[3]],
-                AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model => [ids[3], ids[0]],
+                AgentsOverviewGrouping::Recent
+                | AgentsOverviewGrouping::Project
+                | AgentsOverviewGrouping::Status => [ids[0], ids[3]],
+                AgentsOverviewGrouping::Model => [ids[3], ids[0]],
             };
             let archive = ServerNotification::ThreadArchived(ThreadArchivedNotification {
                 thread_id: ids[2].to_string(),
@@ -492,7 +506,9 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
             app.keymap = RuntimeKeymap::from_config(&keymap).unwrap();
             let mut threads = threads.clone();
             if filtered {
-                threads[1].status = ThreadStatus::NotLoaded;
+                threads[1].status = ThreadStatus::Active {
+                    active_flags: vec![],
+                };
             }
             app.agents_overview.threads = threads
                 .iter()
@@ -521,8 +537,10 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                 ThreadId::from_u128(/*value*/ 3)
             );
             let order = match grouping {
-                AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Status => [3, 2, 1, 4],
-                AgentsOverviewGrouping::Project | AgentsOverviewGrouping::Model => [3, 4, 2, 1],
+                AgentsOverviewGrouping::Recent
+                | AgentsOverviewGrouping::Project
+                | AgentsOverviewGrouping::Status => [3, 2, 1, 4],
+                AgentsOverviewGrouping::Model => [3, 4, 2, 1],
             };
             let expected = order
                 .into_iter()
@@ -586,9 +604,7 @@ async fn hiding_tasks_keeps_selection_adjacent_in_display_order() -> Result<()> 
                     .any(|event| matches!(event, AppEvent::HideAgentsOverviewThread { .. }))
             );
             if filtered {
-                for _ in 0..2 {
-                    app.chat_widget.handle_key_event(KeyCode::Tab.into());
-                }
+                app.chat_widget.handle_key_event(KeyCode::Tab.into());
             }
         }
     }

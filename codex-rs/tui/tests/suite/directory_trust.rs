@@ -202,7 +202,6 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         let mut consent_count = 0;
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
-            // Cancel opens the live dashboard, which hides unloaded rows.
             ("Agent command center", b"\x0e"),
             ("Choose a working directory", b"\x1b[B\r"),
             (prompt, b"\x1b"),
@@ -210,14 +209,12 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             ("Choose a working directory", b"other-folder\r"),
             ("Folder access", b"\x1b"),
             ("Agent command center", b"\x0f"),
-            ("Resume a previous session", b""),
             ("This directory", b""),
-            ("Launch-folder task", b"\t"),
-            ("All directories", b""),
-            ("Untrusted saved task", b"\x1b[H\x1b[C"),
+            ("Launch-folder task", b"\x0f"),
+            ("Untrusted saved task", b"\x06Untrusted saved task\r"),
             ("Open existing task", b"\r"),
             ("moved-folder", b"\x1b"),
-            ("Resume a previous session", b"\x0f"),
+            ("Agent command center", b""),
             // Choose the launch folder again; dashboard selection does not set a new task's cwd.
             ("Agent command center", b"\x0e"),
             ("Choose a working directory", b"\x1b[B\r"),
@@ -234,7 +231,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             terminal
                 .wait_for_screen(expected)
                 .map_err(|error| anyhow::anyhow!("consent step {step}: {error}"))?;
-            if input == b"\t" {
+            if expected == "Launch-folder task" {
                 ensure!(
                     !terminal.screen_contains("Untrusted saved task"),
                     "history showed an unrelated directory without widening scope:\n{}",

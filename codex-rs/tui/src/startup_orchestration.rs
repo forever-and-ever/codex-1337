@@ -1024,19 +1024,16 @@ fn retained_ssh_target(
     Ok(None)
 }
 
-pub(crate) fn history_browser_entry(cli: &Cli) -> Option<crate::app::thread_browser::BrowserEntry> {
-    use crate::app::thread_browser::BrowserEntry;
+pub(crate) fn history_browser_entry(
+    cli: &Cli,
+) -> Option<crate::app::thread_browser::HistoryAction> {
     use crate::app::thread_browser::HistoryAction;
 
     if cli.agents_overview {
         return None;
     }
     if cli.fork_picker && !cli.fork_last && cli.fork_session_id.is_none() {
-        return Some(BrowserEntry::History {
-            action: HistoryAction::Fork,
-            all: cli.fork_show_all,
-            include_non_interactive: false,
-        });
+        return Some(HistoryAction::Fork);
     }
     if !cli.fork_picker
         && !cli.fork_last
@@ -1045,11 +1042,7 @@ pub(crate) fn history_browser_entry(cli: &Cli) -> Option<crate::app::thread_brow
         && !cli.resume_last
         && cli.resume_session_id.is_none()
     {
-        return Some(BrowserEntry::History {
-            action: HistoryAction::Resume,
-            all: cli.resume_show_all,
-            include_non_interactive: cli.resume_include_non_interactive,
-        });
+        return Some(HistoryAction::Resume);
     }
     None
 }

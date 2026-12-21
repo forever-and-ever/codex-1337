@@ -88,8 +88,8 @@ impl ImageGenerationSettings {
 #[derive(Serialize, Deserialize, Debug, Default, Copy, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentsOverviewGrouping {
-    Recent,
     #[default]
+    Recent,
     Project,
     Status,
     Model,

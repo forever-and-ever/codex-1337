@@ -3,11 +3,10 @@
 
 use super::*;
 
-use super::super::browser_grouping::LiveSection;
+use super::super::browser_grouping::Section;
 
 pub(super) enum CenterRow {
-    Status(AgentsOverviewGroup),
-    Section(LiveSection, usize),
+    Section(Section, usize),
     Group(usize),
     Task(usize),
     Gap,
@@ -23,43 +22,38 @@ pub(in crate::app::agents_overview_view) enum SectionDirection {
 impl AgentsOverviewView {
     pub(super) fn center_rows(
         &self,
-        indices: &[usize],
+        tasks: &TaskList,
         state: &AgentsOverviewViewState,
     ) -> Vec<CenterRow> {
         let grouping = state.grouping;
-        let history = state.browsing_history();
-        let scoped =
-            state.browser.directory.is_some() && grouping == AgentsOverviewGrouping::Project;
-        let group = |index: usize| self.rows[index].group;
+        let ranked = matches!(
+            grouping,
+            AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Project
+        );
+        let section = |i: usize| tasks.section(i, self.rows[i].group);
         let mut entries = Vec::new();
         let mut previous = None;
-        for index in indices.iter().copied() {
+        for index in tasks.indices.iter().copied() {
             if index == usize::MAX {
                 entries.push(CenterRow::Gap);
                 entries.push(CenterRow::ShowMore);
                 continue;
             }
-            if !history
-                && grouping != AgentsOverviewGrouping::Recent
-                && previous.is_none_or(|previous| !self.same_group(state, previous, index))
-            {
-                if previous.is_some() {
+            if !state.browser.archived {
+                let boundary =
+                    ranked && previous.is_none_or(|left| section(left) != section(index));
+                let subgroup = (!ranked
+                    || (grouping == AgentsOverviewGrouping::Project
+                        && section(index) == Section::Other))
+                    && (boundary
+                        || previous.is_none_or(|left| !self.same_group(state, left, index)));
+                if (boundary || subgroup) && previous.is_some() {
                     entries.push(CenterRow::Gap);
                 }
-                if scoped {
-                    let section = self.live_section(state, index);
-                    if previous.is_none_or(|left| self.live_section(state, left) != section) {
-                        entries.push(CenterRow::Section(section, index));
-                    }
-                    if section != LiveSection::Intervention {
-                        entries.push(CenterRow::Group(index));
-                    }
-                } else {
-                    if grouping == AgentsOverviewGrouping::Project
-                        && previous.is_none_or(|previous| group(previous) != group(index))
-                    {
-                        entries.push(CenterRow::Status(group(index)));
-                    }
+                if boundary {
+                    entries.push(CenterRow::Section(section(index), index));
+                }
+                if subgroup {
                     entries.push(CenterRow::Group(index));
                 }
             }
@@ -76,7 +70,7 @@ impl AgentsOverviewView {
         if self.state().rename_target.is_some() {
             return;
         }
-        let indices = self.selectable_indices();
+        let indices = self.selectable_tasks();
         let entries = self.center_rows(&indices, &self.state());
         let mut sections = Vec::new();
         let mut current = None;
@@ -93,8 +87,7 @@ impl AgentsOverviewView {
                 CenterRow::ShowMore if self.selected == usize::MAX => {
                     current = Some(sections.len())
                 }
-                CenterRow::Status(_)
-                | CenterRow::Section(_, _)
+                CenterRow::Section(_, _)
                 | CenterRow::Group(_)
                 | CenterRow::Task(_)
                 | CenterRow::Gap
@@ -112,9 +105,9 @@ impl AgentsOverviewView {
     }
 
     pub(in crate::app::agents_overview_view) fn page_selection(&mut self, action: ListAction) {
-        let indices = self.selectable_indices();
+        let indices = self.selectable_tasks();
         let mut state = self.state();
-        if state.rename_target.is_some() || indices.is_empty() {
+        if state.rename_target.is_some() || indices.indices.is_empty() {
             return;
         }
         let forward = action == ListAction::PageDown;

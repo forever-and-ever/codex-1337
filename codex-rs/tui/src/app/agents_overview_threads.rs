@@ -6,6 +6,7 @@ use super::App;
 use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::agents_overview_details::preview_agent_message;
 use super::agents_overview_discovery::list_pinned_threads;
+use super::agents_overview_discovery::loaded_ids;
 use super::app_server_event_targets::ServerNotificationThreadTarget;
 use super::app_server_event_targets::server_notification_thread_target;
 use crate::app_event::AgentsOverviewThreadRefresh;
@@ -19,8 +20,6 @@ use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemPayload;
-use codex_app_server_protocol::ThreadLoadedListParams;
-use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadStatus;
@@ -358,30 +357,16 @@ impl App {
                 if let Some(discovery) = &mut discovery {
                     let loaded = async {
                         if initialized {
-                            return Ok(ThreadLoadedListResponse {
-                                data: Vec::new(),
-                                next_cursor: None,
-                            });
+                            Ok(Vec::new())
+                        } else {
+                            loaded_ids(&request_handle).await
                         }
-                        request_handle
-                            .request_typed::<ThreadLoadedListResponse>(
-                                ClientRequest::ThreadLoadedList {
-                                    request_id: RequestId::String(Uuid::new_v4().to_string()),
-                                    params: ThreadLoadedListParams {
-                                        cursor: None,
-                                        limit: None,
-                                    },
-                                },
-                            )
-                            .await
                     };
                     let (loaded, (recent, complete)) =
                         tokio::join!(loaded, discovery.next_batch(&request_handle, limit));
-                    let loaded = loaded.map_err(|error| error.to_string())?;
                     recent_seed_complete = complete;
                     thread_ids.extend(
-                        loaded
-                            .data
+                        loaded?
                             .into_iter()
                             .filter_map(|id| ThreadId::from_string(&id).ok()),
                     );

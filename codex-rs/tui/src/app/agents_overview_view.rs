@@ -1,6 +1,6 @@
 //! Dashboard for inspecting and managing the TUI's retained daemon tasks.
 //! Search, rename, status filters and selection survive metadata refreshes.
-//! The caller supplies rows in status, descending update time, and thread ID order.
+//! The caller supplies rows in status, descending activity time, and thread ID order.
 
 use command_center::GuideViewport;
 use std::collections::HashSet;
@@ -77,7 +77,6 @@ pub(super) enum AgentsOverviewGroup {
     NeedsIntervention,
     Active,
     Stopped,
-    Unloaded,
 }
 
 impl AgentsOverviewGroup {
@@ -90,17 +89,17 @@ impl AgentsOverviewGroup {
                 Self::NeedsIntervention
             }
             ThreadStatus::Active { .. } => Self::Active,
-            ThreadStatus::Idle | ThreadStatus::SystemError => Self::Stopped,
-            ThreadStatus::NotLoaded => Self::Unloaded,
+            ThreadStatus::Idle | ThreadStatus::SystemError | ThreadStatus::NotLoaded => {
+                Self::Stopped
+            }
         }
     }
 
     fn label(self) -> &'static str {
         match self {
             Self::NeedsIntervention => "Needs intervention",
-            Self::Active => "Active",
+            Self::Active => "Running",
             Self::Stopped => "Stopped",
-            Self::Unloaded => "Old unloaded",
         }
     }
 }
@@ -139,7 +138,6 @@ pub(super) struct AgentsOverviewViewState {
     scroll: usize,
     page_height: usize,
     status_filter: usize,
-    pub(super) show_unloaded: bool,
     help: Option<GuideViewport>,
     pub(super) input: TextArea,
     pub(super) vim_enabled: bool,
@@ -174,7 +172,7 @@ impl AgentsOverviewViewState {
     }
 
     pub(super) fn restart_history_search(&mut self) {
-        self.history = (self.browser.entry.history_action().is_none()
+        self.history = (!self.browser.scoped()
             && !self.search.is_empty()
             && (self.connection_notice.is_none() || self.combined))
             .then(|| HistorySearch {
@@ -207,22 +205,15 @@ impl AgentsOverviewViewState {
     }
 
     fn in_selected_tab(&self, row: &AgentsOverviewRow) -> bool {
-        self.current_row(row)
+        self.in_scope(row)
             && (self.rename_target == Some(row.key)
-                || self.browsing_history()
+                || self.browser.archived
                 || command_center::TASK_FILTERS[self.status_filter]
                     .is_none_or(|group| group == row.group))
     }
 
-    fn hidden_unloaded(&self, row: &AgentsOverviewRow) -> bool {
-        !self.show_unloaded
-            && row.group == AgentsOverviewGroup::Unloaded
-            && self.rename_target != Some(row.key)
-            && !self.browsing_history()
-    }
-
-    fn browsing_history(&self) -> bool {
-        self.browser.entry.history_action().is_some()
+    fn in_scope(&self, row: &AgentsOverviewRow) -> bool {
+        self.current_row(row) && (!self.browser.directory_only || self.browser.in_directory(row))
     }
 
     fn more_available(&self) -> bool {
@@ -242,13 +233,14 @@ impl AgentsOverviewViewState {
 
 struct TaskList {
     indices: Vec<usize>,
-    show_unloaded: bool,
+    recent_here: Vec<usize>,
 }
 
-impl TaskList {
-    fn includes_row(&self, state: &AgentsOverviewViewState, row: &AgentsOverviewRow) -> bool {
-        (self.show_unloaded || !state.hidden_unloaded(row)) && state.current_row(row)
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Launch {
+    Dashboard,
+    Picker,
+    WithPrompt,
 }
 
 pub(super) struct AgentsOverviewView {
@@ -259,6 +251,7 @@ pub(super) struct AgentsOverviewView {
     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
+    pub(super) launch: Launch,
     pub(super) active_backend: Option<BackendId>,
     pub(super) combined: bool,
     pub(super) observer_status: Vec<String>,
@@ -308,6 +301,7 @@ impl AgentsOverviewView {
             pinned_thread_ranks: None,
             pin_action_pending: false,
             can_return_to_chat: false,
+            launch: Launch::Dashboard,
             active_backend: None,
             combined: false,
             observer_status: Vec::new(),
@@ -321,7 +315,7 @@ impl AgentsOverviewView {
             view.selected = usize::MAX;
         }
         view.state().completion = None;
-        if !retain_more || !view.state().browsing_history() {
+        if !retain_more || !view.state().browser.scoped() {
             view.reconcile_command_center_selection();
         }
         view
@@ -392,21 +386,12 @@ impl AgentsOverviewView {
         self.state().show_more_selected = self.selected == usize::MAX;
     }
 
-    /// Search pages have already been matched before merging. Keep a bounded
-    /// fallback page: a live hit can disappear after the cursor has passed it.
     pub(super) fn retained_search_ids(&self, owner: BackendId) -> HashSet<ThreadId> {
         let state = self.state();
-        let mut reserve = state.history.as_ref().map_or(0, |search| search.target);
         let mut retained = HashSet::new();
         for row in &self.rows {
             if row.key.backend != owner || row.search_id.is_none() || !state.in_selected_tab(row) {
                 continue;
-            }
-            if state.hidden_unloaded(row) {
-                if reserve == 0 {
-                    continue;
-                }
-                reserve -= 1;
             }
             retained.insert(row.key.thread_id);
         }
@@ -443,8 +428,7 @@ impl AgentsOverviewView {
         let searching = state.searching;
         if searching {
             edit(&mut state.search);
-            let browsing_history = state.browser.entry.history_action().is_some();
-            if browsing_history {
+            if state.browser.scoped() {
                 self.app_event_tx.send(AppEvent::ThreadBrowser(
                     super::thread_browser::BrowserCommand::SearchChanged,
                 ));
@@ -471,10 +455,19 @@ impl AgentsOverviewView {
             AgentsOverviewGroup::Stopped if row.thread.status == ThreadStatus::SystemError => {
                 "Error"
             }
-            AgentsOverviewGroup::Unloaded => "Unloaded",
             group => group.label(),
         };
-        (label, crate::agent_status::marker(Some(&row.thread.status)))
+        let marker = match row.group {
+            AgentsOverviewGroup::NeedsIntervention => {
+                "■".fg(crate::warpaint::Figure::Caution.color())
+            }
+            AgentsOverviewGroup::Active => "●".green(),
+            AgentsOverviewGroup::Stopped if row.thread.status == ThreadStatus::SystemError => {
+                "■".red()
+            }
+            AgentsOverviewGroup::Stopped => "■".into(),
+        };
+        (label, marker)
     }
 
     fn render_details(&self, area: Rect, buf: &mut Buffer, indices: &[usize]) {

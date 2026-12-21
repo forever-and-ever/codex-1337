@@ -9,6 +9,8 @@ expression: "screen(&view, width, height)"
 
   Navigate
   ⌃c          Quit
+  ⇧↓/⇧j       Next group
+  ⇧↑/⇧k       Previous group
   esc         Back to chat
   enter/→/⌃l  Open
   ↑/⌃p/⌃k/k   Up
@@ -21,15 +23,13 @@ expression: "screen(&view, width, height)"
   View
   ⌃f    Search
   ⌃s    Change grouping
-  u     Hide old unloaded
+  ⌃u    Browse archived tasks
   tab   Next status filter
   ⇧tab  Previous status filter
 
   Tasks
   ⌃n     New task
-  ⌃o     Resume
   f      Fork
-  ⌃r     Rename
   ?/⌃c/esc back
   ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll
   pgup/⌃b/pgdn/⌃f page

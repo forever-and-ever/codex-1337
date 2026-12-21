@@ -1,9 +1,7 @@
 //! Demand-driven discovery, cursor retry, and visible Show more behavior.
 
 use super::*;
-use crate::app::thread_browser::BrowserEntry;
 use crate::app::thread_browser::BrowserState;
-use crate::app::thread_browser::HistoryAction;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_server_session::ThreadParamsMode;
 use codex_app_server_protocol::JSONRPCMessage;
@@ -32,11 +30,7 @@ async fn archived_directory_browser_retries_without_mixing_live_rows() -> Result
     });
     archived[0].created_at = archived[1].created_at + 1;
     app.agents_overview.view_state.lock().unwrap().browser = BrowserState {
-        entry: BrowserEntry::History {
-            action: HistoryAction::Resume,
-            all: false,
-            include_non_interactive: true,
-        },
+        directory_only: true,
         directory: Some((backend, cwd.clone())),
         archived: true,
         sort: codex_app_server_protocol::ThreadSortKey::CreatedAt,
@@ -324,7 +318,6 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     let browse = app.agents_overview.threads.clone();
     let browse_rows = || browse.values().flatten().cloned().collect();
     let mut view = app.agents_overview_view(browse_rows(), Some(ids[4]));
-    view.handle_key_event(KeyCode::Char('u').into());
     view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
     view.handle_paste("TASK 23".into());
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -335,7 +328,7 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     assert_eq!(view.thread_ids()[view.selected_index().unwrap()], ids[23]);
     let saved = super::command_center::screen(&view, 100, 16);
     assert!(
-        saved.contains("Old unloaded 1") && saved.contains("△ Task 23"),
+        saved.contains("Stopped") && saved.contains("■ Task 23"),
         "{saved}"
     );
     // A live match can come and go after the search cursor has passed the saved hit.
@@ -352,7 +345,7 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     app.repaint_agents_overview();
     let mixed = render_bottom_popup(&app.chat_widget, 100);
     assert!(
-        mixed.contains("Live task 23") && !mixed.contains("△ Task 23"),
+        mixed.contains("Live task 23") && mixed.contains("■ Task 23"),
         "{mixed}"
     );
     app.agents_overview.threads.remove(&live);
@@ -372,8 +365,6 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     view.handle_key_event(KeyCode::Esc.into());
     assert_eq!(view.thread_ids()[view.selected_index().unwrap()], ids[4]);
     assert_eq!(app.agents_overview.threads, browse);
-    assert!(!app.agents_overview.view_state.lock().unwrap().show_unloaded);
-    view.handle_key_event(KeyCode::Char('u').into());
     view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
     view.handle_paste("TASK 22".into());
     assert!(super::command_center::screen(&view, /*width*/ 100, /*height*/ 16).contains("All 10 "));
@@ -381,8 +372,6 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     view = app.agents_overview_view(browse_rows(), /*selected_thread_id*/ None);
     let rendered = super::command_center::screen(&view, /*width*/ 100, /*height*/ 16);
     assert!(rendered.contains("All 11 "));
-    // Pinned tasks count toward their directory section alongside other tasks.
-    assert!(rendered.contains("1 of 11"), "{rendered}");
     view.handle_key_event(KeyCode::Esc.into());
 
     app.track_agents_overview_notification(&ServerNotification::ThreadArchived(

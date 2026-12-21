@@ -3,10 +3,10 @@ source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, area.width, area.height)"
 ---
   Agent command center  Recent
-   All 1   Needs intervention 0   Active 0   Stopped 1   Old unloaded 0
+   All 1   Needs intervention 0   Running 0   Stopped 1
   ────────────────────────────────────────────────────────────────────────────────────
   Search › find
-      Tasks                                                    Status         Updated
+  Other conversations
   › ■ Task to find  /tmp/project                               Stopped         2m ago
 
       Searching history…
@@ -15,6 +15,6 @@ expression: "screen(&view, area.width, area.height)"
 
 
 
-
   ⌃c/esc cancel  enter open  ↑/⌃p/⌃k/↓/⌃n/⌃j move  pgup/⌃b/pgdn page
-  home/end first/last  backspace erase  ⌃f exit search
+  home/end first/last  ⇧↓/⇧↑ jump group  backspace erase  ⌃f exit search
+  ⌃t transcript

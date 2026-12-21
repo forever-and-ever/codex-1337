@@ -12,6 +12,8 @@ use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadListResponse;
+use codex_app_server_protocol::ThreadLoadedListParams;
+use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadSortKey;
 use codex_app_server_protocol::ThreadSourceKind;
 use codex_protocol::ThreadId;
@@ -35,6 +37,32 @@ pub(super) fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (
             .is_some_and(|state| state.first_unread.is_some());
         (thread, unread)
     })
+}
+
+pub(super) async fn loaded_ids(handle: &AppServerRequestHandle) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    let mut seen = HashSet::new();
+    loop {
+        let page = handle
+            .request_typed::<ThreadLoadedListResponse>(ClientRequest::ThreadLoadedList {
+                request_id: RequestId::String(Uuid::new_v4().to_string()),
+                params: ThreadLoadedListParams {
+                    cursor,
+                    limit: None,
+                },
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        ids.extend(page.data);
+        let Some(next) = page.next_cursor else {
+            return Ok(ids);
+        };
+        if !seen.insert(next.clone()) {
+            return Err("Repeated loaded thread cursor".into());
+        }
+        cursor = Some(next);
+    }
 }
 
 pub(crate) async fn list_pinned_threads(

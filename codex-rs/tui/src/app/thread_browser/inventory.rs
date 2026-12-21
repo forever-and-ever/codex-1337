@@ -1,4 +1,3 @@
-use super::BrowserEntry;
 use crate::app::App;
 use crate::app::agents_overview_backends::AgentsOverviewThread;
 use crate::app::agents_overview_backends::InventoryError;
@@ -23,7 +22,6 @@ use codex_app_server_protocol::ThreadListCwdFilter;
 use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadListResponse;
 use codex_app_server_protocol::ThreadSortKey;
-use codex_app_server_protocol::ThreadSourceKind;
 use codex_app_server_protocol::ThreadStatus;
 use codex_protocol::ThreadId;
 use std::collections::BTreeMap;
@@ -40,56 +38,15 @@ const PAGE_SIZE: u32 = 20;
 const SEARCH_SCAN_PAGES: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Sources {
-    Interactive,
-    Background,
-    Resumable { include_non_interactive: bool },
-}
-
-impl Sources {
-    fn filter(self) -> Vec<ThreadSourceKind> {
-        match self {
-            Self::Interactive => Vec::new(),
-            Self::Background => vec![ThreadSourceKind::Exec, ThreadSourceKind::AppServer],
-            Self::Resumable {
-                include_non_interactive,
-            } => crate::resume_source_kinds(include_non_interactive),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct BrowseSource {
-    backend: BackendId,
-    sources: Sources,
-}
+pub(crate) const RECENT_HERE: u8 = 5;
 
 struct Query {
+    promote: bool,
     generation: Uuid,
     directory: Option<(BackendId, PathBuf)>,
-    entry: BrowserEntry,
     archived: bool,
     sort: ThreadSortKey,
     search: String,
-}
-
-impl Query {
-    fn live(&self) -> bool {
-        matches!(self.entry, BrowserEntry::Live)
-    }
-
-    fn sources(&self) -> &[Sources] {
-        match (self.live(), self.entry.include_non_interactive()) {
-            (true, _) => &[Sources::Interactive, Sources::Background],
-            (false, false) => &[Sources::Resumable {
-                include_non_interactive: false,
-            }],
-            (false, true) => &[Sources::Resumable {
-                include_non_interactive: true,
-            }],
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -190,7 +147,7 @@ impl Source {
 #[derive(Default)]
 pub(in crate::app) struct BrowserInventory {
     generation: Option<Uuid>,
-    sources: BTreeMap<BrowseSource, Source>,
+    sources: BTreeMap<BackendId, Source>,
 }
 
 impl BrowserInventory {
@@ -211,27 +168,27 @@ impl App {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let browser = &state.browser;
-        let live = matches!(browser.entry, BrowserEntry::Live);
-        let directory = (!browser.entry.show_all())
+        let live = !browser.archived;
+        let directory = (live || browser.directory_only)
             .then(|| browser.directory.clone())
             .flatten();
         if live && directory.is_none() {
             return None;
         }
         Some(Query {
+            promote: !browser.scoped(),
             generation: browser.generation,
             directory,
-            entry: browser.entry,
-            archived: !live && browser.archived,
+            archived: browser.archived,
             sort: if live {
                 ThreadSortKey::RecencyAt
             } else {
                 browser.sort
             },
-            search: if live {
-                String::new()
-            } else {
+            search: if browser.scoped() {
                 state.search.to_lowercase()
+            } else {
+                String::new()
             },
         })
     }
@@ -296,62 +253,53 @@ impl App {
             } else {
                 self.agents_overview_observer(backend)
             };
-            for &sources in query.sources() {
-                let id = BrowseSource { backend, sources };
-                let source = self
-                    .agents_overview
-                    .browser_inventory
-                    .sources
-                    .entry(id)
-                    .or_default();
-                if !source.can_read(read, search) {
-                    continue;
+            let source = self
+                .agents_overview
+                .browser_inventory
+                .sources
+                .entry(backend)
+                .or_default();
+            if !source.can_read(read, search) {
+                continue;
+            }
+            if backend == active && self.reconnect.offline {
+                source.fetch = Fetch::Failed(InventoryError::offline("connection unavailable"));
+                continue;
+            }
+            if backend != active && observer.is_none() {
+                source.fetch = Fetch::Failed(InventoryError::offline("host unavailable"));
+                continue;
+            }
+            let continuation = source.continuation.clone();
+            let request = Uuid::new_v4();
+            let tx = self.app_event_tx.clone();
+            let handle = server.request_handle();
+            let query = Arc::clone(&query);
+            let task = tokio::spawn(async move {
+                if matches!(read, BrowseRead::Match) {
+                    tokio::time::sleep(Duration::from_millis(180)).await;
                 }
-                if backend == active && self.reconnect.offline {
-                    source.fetch = Fetch::Failed(InventoryError::offline("connection unavailable"));
-                    continue;
-                }
-                if backend != active && observer.is_none() {
-                    source.fetch = Fetch::Failed(InventoryError::offline("host unavailable"));
-                    continue;
-                }
-                let observer = observer.clone();
-                let continuation = source.continuation.clone();
-                let request = Uuid::new_v4();
-                let tx = self.app_event_tx.clone();
-                let handle = server.request_handle();
-                let query = Arc::clone(&query);
-                let task = tokio::spawn(async move {
-                    if matches!(read, BrowseRead::Match) {
-                        tokio::time::sleep(Duration::from_millis(180)).await;
-                    }
-                    let search = if matches_host { "" } else { &query.search };
-                    let result = if let Some(observer) = observer {
-                        observer
-                            .read(async |handle| {
-                                read_page(handle, id, &query, search, continuation).await
-                            })
-                            .await
-                    } else {
-                        tokio::time::timeout(
-                            TIMEOUT,
-                            read_page(&handle, id, &query, search, continuation),
-                        )
+                let search = if matches_host { "" } else { &query.search };
+                let result = if let Some(observer) = observer {
+                    observer
+                        .read(async |handle| read_page(handle, &query, search, continuation).await)
+                        .await
+                } else {
+                    tokio::time::timeout(TIMEOUT, read_page(&handle, &query, search, continuation))
                         .await
                         .unwrap_or_else(|_| Err(InventoryError::offline("listing timed out")))
-                    };
-                    tx.send(AppEvent::ThreadBrowserPageLoaded {
-                        generation: query.generation,
-                        source: id,
-                        request,
-                        result,
-                    });
-                });
-                source.fetch = Fetch::Pending {
-                    request,
-                    _task: AbortOnDropHandle::new(task),
                 };
-            }
+                tx.send(AppEvent::ThreadBrowserPageLoaded {
+                    generation: query.generation,
+                    source: backend,
+                    request,
+                    result,
+                });
+            });
+            source.fetch = Fetch::Pending {
+                request,
+                _task: AbortOnDropHandle::new(task),
+            };
         }
         self.repaint_agents_overview();
     }
@@ -359,7 +307,7 @@ impl App {
     pub(in crate::app) fn apply_thread_browser_page(
         &mut self,
         generation: Uuid,
-        id: BrowseSource,
+        id: BackendId,
         request: Uuid,
         result: Result<BrowserBatch, InventoryError>,
     ) {
@@ -391,7 +339,7 @@ impl App {
                 source.fetch = Fetch::Idle;
             }
             Err(error) => {
-                tracing::warn!(backend = ?id.backend, error = %error.diagnostic(), "could not browse thread history");
+                tracing::warn!(backend = ?id, error = %error.diagnostic(), "could not browse thread history");
                 source.fetch = Fetch::Failed(error);
             }
         }
@@ -409,9 +357,10 @@ impl App {
         }
         inventory
             .sources
-            .iter()
-            .filter(|(id, _)| id.backend == key.backend)
-            .find_map(|(_, source)| source.rows.get(&key.thread_id).map(|(thread, _)| thread))
+            .get(&key.backend)?
+            .rows
+            .get(&key.thread_id)
+            .map(|(thread, _)| thread)
     }
 
     pub(in crate::app) fn update_browser_inventory_unread(
@@ -430,12 +379,10 @@ impl App {
         if inventory.generation != Some(generation) {
             return;
         }
-        for (id, source) in &mut inventory.sources {
-            if id.backend == key.backend
-                && let Some((_, stored_unread)) = source.rows.get_mut(&key.thread_id)
-            {
-                *stored_unread = unread;
-            }
+        if let Some(source) = inventory.sources.get_mut(&key.backend)
+            && let Some((_, stored_unread)) = source.rows.get_mut(&key.thread_id)
+        {
+            *stored_unread = unread;
         }
         self.repaint_agents_overview();
     }
@@ -445,7 +392,7 @@ impl App {
         rows: &mut Vec<AgentsOverviewRow>,
     ) -> Option<BrowserProjection> {
         let query = self.browser_query()?;
-        let live = query.live();
+        let live = !query.archived;
         if !live {
             rows.clear();
         }
@@ -460,8 +407,7 @@ impl App {
                 .enumerate()
                 .map(|(index, row)| (row.key, index))
                 .collect();
-            for (&id, source) in &inventory.sources {
-                let backend = id.backend;
+            for (&backend, source) in &inventory.sources {
                 let badge = self
                     .ssh_backends
                     .name(backend)
@@ -543,7 +489,6 @@ impl App {
 
 async fn read_page(
     handle: &AppServerRequestHandle,
-    source: BrowseSource,
     query: &Query,
     search: &str,
     continuation: Continuation,
@@ -559,9 +504,12 @@ async fn read_page(
     };
     let mut rows = Vec::new();
     let mut seen_cursors = cursor.iter().cloned().collect::<HashSet<_>>();
+    let mut remaining = usize::from(RECENT_HERE);
     for _ in 0..SEARCH_SCAN_PAGES {
         let mut page = loop {
-            let limit = if search.is_empty() || store == Store::Default {
+            let limit = if query.promote {
+                u32::try_from(remaining).expect("remaining slots fit in u8")
+            } else if search.is_empty() || store == Store::Default {
                 PAGE_SIZE
             } else {
                 100
@@ -579,7 +527,7 @@ async fn read_page(
                         sort_key: Some(sort),
                         sort_direction: None,
                         model_providers: Some(Vec::new()),
-                        source_kinds: Some(source.sources.filter()),
+                        source_kinds: Some(crate::resume_source_kinds(true)),
                         originators: None,
                         archived: Some(query.archived),
                         section_id: None,
@@ -605,7 +553,10 @@ async fn read_page(
             }
             // Only the first page can choose a store. An opaque cursor belongs to
             // the listing that issued it, and a short final DB page is not an error.
-            if !query.live() && cursor.is_none() && store == Store::Indexed && unusable_index(&page)
+            if !query.promote
+                && cursor.is_none()
+                && store == Store::Indexed
+                && unusable_index(&page)
             {
                 store = Store::Default;
                 continue;
@@ -622,11 +573,24 @@ async fn read_page(
         }
         let raw = listed_threads(page).filter_map(|(thread, unread)| {
             let thread_id = ThreadId::from_string(&thread.id).ok()?;
-            ((!query.live() || is_overview_thread(&thread)) && !thread.ephemeral)
-                .then_some((thread_id, thread, unread))
+            is_overview_thread(&thread).then_some((thread_id, thread, unread))
         });
         let start = rows.len();
         rows.extend(raw);
+        if query.promote {
+            remaining = remaining.saturating_sub(
+                rows[start..]
+                    .iter()
+                    .filter(|(_, thread, _)| {
+                        AgentsOverviewGroup::for_thread(thread) == AgentsOverviewGroup::Stopped
+                    })
+                    .count(),
+            );
+            if remaining == 0 || cursor.is_none() {
+                break;
+            }
+            continue;
+        }
         // Search controls how far to scan, not what a scope receipt owns. Keeping
         // the scanned rows and cursor lets edits reuse the same listing.
         if rows[start..]

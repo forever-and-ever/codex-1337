@@ -20,15 +20,7 @@ pub(super) const TASK_FILTERS: &[Option<AgentsOverviewGroup>] = &[
     Some(AgentsOverviewGroup::NeedsIntervention),
     Some(AgentsOverviewGroup::Active),
     Some(AgentsOverviewGroup::Stopped),
-    Some(AgentsOverviewGroup::Unloaded),
 ];
-
-fn status_groups(show_unloaded: bool) -> &'static [Option<AgentsOverviewGroup>] {
-    match TASK_FILTERS.split_last() {
-        Some((Some(AgentsOverviewGroup::Unloaded), loaded)) if !show_unloaded => loaded,
-        _ => TASK_FILTERS,
-    }
-}
 
 impl super::super::App {
     pub(in crate::app) fn agents_shortcut_mode(&self) -> Option<Mode> {

@@ -347,7 +347,7 @@ pub(crate) enum AppEvent {
     ThreadBrowser(crate::app::thread_browser::BrowserCommand),
     ThreadBrowserPageLoaded {
         generation: Uuid,
-        source: crate::app::thread_browser::inventory::BrowseSource,
+        source: crate::backend_id::BackendId,
         request: Uuid,
         result: Result<
             crate::app::thread_browser::inventory::BrowserBatch,

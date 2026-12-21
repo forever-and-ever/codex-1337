@@ -426,7 +426,7 @@ async fn live_center_pages_visible_rows_without_wrapping() {
         view.handle_key_event(KeyCode::PageDown.into());
         assert_eq!(
             view.rows[view.selected_index().unwrap()].key.thread_id,
-            ThreadId::from_u128(100 + (count - 1).min(visible_tasks)),
+            ThreadId::from_u128(100 + (count - 1).min(visible_tasks + 1)),
         );
         let page_down = view.selected_index().unwrap();
         view.handle_key_event(KeyCode::PageUp.into());
@@ -514,135 +514,52 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
         .unwrap()
         .browser
         .directory = Some((app.agents_overview_owner(), test_path_buf("/tmp/alpha")));
-    let [
-        blocked,
-        newer,
-        older,
-        first,
-        second,
-        other,
-        stopped,
-        unloaded,
-        local_unloaded,
-    ] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(ThreadId::from_u128);
-    let active = ThreadStatus::Active {
-        active_flags: Vec::new(),
-    };
-    let threads = [
-        (first, "First", "/tmp/alpha", active.clone(), 0),
-        (second, "Second", "/tmp/alpha", active.clone(), 20),
-        (older, "Older", "/tmp/alpha", active.clone(), 30),
-        (newer, "Newer", "/tmp/alpha", active.clone(), 40),
-        (other, "Other", "/tmp/zulu", active, 100),
-        (
-            stopped,
-            "Stopped task",
-            "/tmp/alpha",
-            ThreadStatus::Idle,
-            200,
-        ),
-        (
-            unloaded,
-            "Unloaded task",
-            "/tmp/zulu",
-            ThreadStatus::NotLoaded,
-            300,
-        ),
-        (
-            local_unloaded,
-            "Unloaded in this directory",
-            "/tmp/alpha",
-            ThreadStatus::NotLoaded,
-            -50,
-        ),
-        (
-            blocked,
-            "Blocked",
-            "/tmp/zulu",
-            ThreadStatus::Active {
-                active_flags: vec![ThreadActiveFlag::WaitingOnApproval],
-            },
-            -100,
-        ),
-    ]
-    .into_iter()
-    .map(|(id, title, cwd, status, age)| {
-        let mut thread = overview_thread(id, /*parent_thread_id*/ None, title, status);
-        thread.cwd = test_path_buf(cwd).abs().into();
-        thread.updated_at += age - 2 * 86_400;
-        thread
-    })
-    .collect();
-    let mut view = app.agents_overview_view(threads, Some(second));
-    view.pinned_thread_ranks = Some([(stopped, 0), (other, 1), (first, 2), (second, 3)].into());
+    // Five here, not the five newest overall. Output on the oldest chat and
+    // pinned rows do not buy a slot. Eviction leaves the ranking unchanged.
+    let id = ThreadId::from_u128;
+    let threads = (1..=11)
+        .map(|n| {
+            let status = match n {
+                1 => ThreadStatus::Active {
+                    active_flags: vec![ThreadActiveFlag::WaitingOnApproval],
+                },
+                2 => ThreadStatus::Active {
+                    active_flags: Vec::new(),
+                },
+                3..=6 => ThreadStatus::NotLoaded,
+                _ => ThreadStatus::Idle,
+            };
+            let mut thread =
+                overview_thread(id(n), None, if n == 8 { "Other" } else { "Match" }, status);
+            thread.cwd = test_path_buf(match n {
+                3..=8 => "/tmp/alpha",
+                10 => "/tmp/beta",
+                _ => "/tmp/zulu",
+            })
+            .abs()
+            .into();
+            thread.recency_at = Some(n as i64);
+            thread.updated_at = 100 - n as i64;
+            thread
+        })
+        .collect();
+    let mut view = app.agents_overview_view(threads, Some(id(2)));
+    view.pinned_thread_ranks = Some([(id(3), 0), (id(10), 1)].into());
     let visible = |view: &AgentsOverviewView| {
         view.visible_indices()
             .into_iter()
             .map(|index| view.rows[index].key.thread_id)
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        visible(&view),
-        vec![
-            stopped,
-            other,
-            first,
-            second,
-            unloaded,
-            newer,
-            older,
-            local_unloaded,
-            blocked
-        ],
-    );
-    let recent = screen(&view, /*width*/ 120, /*height*/ 40);
-    assert!(
-        recent
-            .lines()
-            .any(|line| line.contains("Unloaded task  /tmp/zulu"))
-    );
-    assert!(
-        recent
-            .lines()
-            .any(|line| line.contains("Older  /tmp/alpha"))
-    );
-
-    view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-    assert_eq!(
-        visible(&view),
-        vec![
-            blocked,
-            first,
-            second,
-            newer,
-            older,
-            stopped,
-            local_unloaded,
-            other,
-            unloaded
-        ],
-    );
-
-    let output = screen(&view, /*width*/ 120, /*height*/ 40);
-    assert!(
-        output
-            .lines()
-            .skip_while(|line| !line.trim_start().starts_with("──"))
-            .nth(1)
-            .is_some_and(|line| line.trim_start().starts_with("Needs intervention"))
-    );
+    assert_eq!(visible(&view), [1, 2, 8, 7, 6, 5, 4, 11, 10, 9, 3].map(id));
+    let output = screen(&view, 120, 40);
     let headings = output
         .lines()
-        .map(|line| line.split('│').next().unwrap_or_default().trim())
+        .map(|line| line.split('│').next().unwrap().trim())
         .filter(|line| {
             matches!(
                 *line,
-                "Needs intervention"
-                    | "This directory"
-                    | "Active  4"
-                    | "Stopped  1"
-                    | "Old unloaded  1"
-                    | "Elsewhere"
+                "Needs intervention" | "Running" | "Recent here" | "Other conversations"
             )
         })
         .collect::<Vec<_>>();
@@ -650,33 +567,28 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
         headings,
         [
             "Needs intervention",
-            "This directory",
-            "Active  4",
-            "Stopped  1",
-            "Old unloaded  1",
-            "Elsewhere"
+            "Running",
+            "Recent here",
+            "Other conversations"
         ]
     );
-    assert!(
-        !output
-            .lines()
-            .any(|line| line.trim_start().starts_with("Pinned"))
-    );
-    assert_eq!(output.matches("📌").count(), 4);
-
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+    view.handle_paste("Match".into());
+    assert_eq!(visible(&view), [1, 2, 7, 6, 5, 4, 3, 11, 10, 9].map(id));
+    view.handle_key_event(KeyCode::Esc.into());
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert_eq!(visible(&view), [1, 2, 8, 7, 6, 5, 4, 11, 9, 10, 3].map(id));
     for (key, expected) in [
-        (KeyCode::Down, stopped),
-        (KeyCode::Down, local_unloaded),
-        (KeyCode::Down, other),
-        (KeyCode::Up, local_unloaded),
-        (KeyCode::Up, stopped),
-        (KeyCode::Up, first),
-        (KeyCode::Up, blocked),
+        (KeyCode::Down, 8),
+        (KeyCode::Down, 11),
+        (KeyCode::Down, 10),
+        (KeyCode::Down, 3),
+        (KeyCode::Up, 10),
     ] {
         view.handle_key_event(KeyEvent::new(key, KeyModifiers::SHIFT));
         assert_eq!(
             view.rows[view.selected_index().unwrap()].key.thread_id,
-            expected
+            id(expected)
         );
     }
 }
@@ -757,7 +669,9 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             view.cursor_style(Rect::default()),
             crossterm::cursor::SetCursorStyle::SteadyBar
         );
-        threads[0].status = ThreadStatus::NotLoaded;
+        threads[0].status = ThreadStatus::Active {
+            active_flags: vec![],
+        };
         threads[0].updated_at = 0;
         view = app.agents_overview_view(threads.clone(), Some(id));
         if key == KeyCode::Enter {
@@ -870,11 +784,9 @@ async fn live_center_navigation_and_complete_hints() {
     let selected =
         |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].key.thread_id;
     let initially_visible = screen(&view, 100, 24);
-    assert!(initially_visible.contains("Loaded + recent 2"));
-    assert!(initially_visible.contains("Stopped 1") && initially_visible.contains("△ Recent task"));
-    assert!(!initially_visible.contains("Unloaded task"));
-
-    // A narrower query can reveal older matches without changing the browse preference.
+    assert!(initially_visible.contains("All 3"));
+    assert!(initially_visible.contains("Stopped 2") && initially_visible.contains("■ Recent task"));
+    assert!(initially_visible.contains("■ Unloaded task"));
     let search = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
     view.handle_key_event(search);
     view.handle_paste("u".into());
@@ -884,25 +796,14 @@ async fn live_center_navigation_and_complete_hints() {
     assert!(screen(&view, 100, 24).contains("Unloaded task"));
     view.handle_key_event(KeyCode::Backspace.into());
     assert_eq!(selected(&view), needs_you);
-    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
-    view.handle_key_event(KeyCode::Esc.into());
-    assert_eq!(selected(&view), recent);
-    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
-    view.handle_key_event(search);
-    view.handle_paste("task".into());
-    assert_eq!(selected(&view), recent);
-    assert!(!screen(&view, 100, 24).contains("Unloaded task"));
-    view.handle_key_event(KeyCode::Esc.into());
-    view.handle_key_event(KeyCode::Char('u').into());
-    view.handle_key_event(search);
-    view.handle_paste("task".into());
     assert!(screen(&view, 100, 24).contains("Unloaded task"));
     view.handle_key_event(KeyCode::Esc.into());
+    assert_eq!(selected(&view), recent);
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
     view.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     view.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT));
-    assert_eq!(selected(&view), unloaded);
+    assert_eq!(selected(&view), recent);
     insta::assert_snapshot!(
         "live_center_status_filter",
         screen(&view, /*width*/ 40, /*height*/ 12)
@@ -930,19 +831,8 @@ async fn live_center_navigation_and_complete_hints() {
     key_cell.set_style(crate::key_hint::key_label_spans("⌃s")[0].style);
     assert_eq!(grouping_styles, vec![key_cell.style(); 2]);
     let tiny = screen(&view, /*width*/ 40, /*height*/ 5);
-    assert!(tiny.contains("Unloaded task"));
+    assert!(tiny.contains("Recent task"));
     assert!(tiny.contains("? all shortcuts"));
-
-    let toggle = KeyEvent::from(KeyCode::Char('u'));
-    view.handle_key_event(toggle);
-    let filtered = screen(&view, 100, 24);
-    assert!(
-        filtered.contains("Loaded + recent 2") && !filtered.contains("Unloaded task"),
-        "{filtered}"
-    );
-    assert_ne!(selected(&view), unloaded);
-    view.handle_key_event(toggle);
-    assert!(screen(&view, 100, 24).contains("Unloaded task"));
 
     let repeat_help =
         KeyEvent::new_with_kind(KeyCode::Char('?'), KeyModifiers::NONE, KeyEventKind::Repeat);
@@ -956,12 +846,12 @@ async fn live_center_navigation_and_complete_hints() {
         insta::assert_snapshot!(name, screen(&view, width, height));
     }
     let tiny_guide = screen(&view, /*width*/ 40, /*height*/ 5);
-    assert!(!tiny_guide.contains("Delete"));
+    assert!(!tiny_guide.contains("Read selected transcript"));
     view.handle_key_event(KeyCode::End.into());
-    assert!(screen(&view, /*width*/ 40, /*height*/ 5).contains("Delete"));
+    assert!(screen(&view, /*width*/ 40, /*height*/ 5).contains("Read selected transcript"));
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(repeat_help);
-    assert!(screen(&view, /*width*/ 40, /*height*/ 24).contains("Tasks"));
+    assert!(screen(&view, /*width*/ 40, /*height*/ 24).contains("Recent task"));
     assert!(!view.is_complete());
     view.handle_key_event(KeyCode::Esc.into());
     assert!(view.is_complete());
@@ -1014,6 +904,12 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
         ("enter", KeyEvent::from(KeyCode::Enter)),
     ] {
         let mut app = make_test_app().await;
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .browser
+            .directory = Some((app.agents_overview_owner(), test_path_buf("/tmp/project")));
         let config: TuiKeymap = toml::from_str(&format!(
             "[list]\ncancel = 'f9'\n[agents]\nresume = '{binding}'"
         ))
@@ -1064,7 +960,12 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
         view.handle_key_event(key);
         assert!(!view.is_complete());
         assert!(
-            matches!(rx.try_recv(), Ok(AppEvent::OpenResumePicker)),
+            matches!(
+                rx.try_recv(),
+                Ok(AppEvent::ThreadBrowser(
+                    crate::app::thread_browser::BrowserCommand::ToggleScope
+                ))
+            ),
             "{binding}"
         );
         assert!(rx.try_recv().is_err());
@@ -1132,16 +1033,6 @@ async fn live_center_search_row_appears_only_while_editing() {
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 88, /*height*/ 16,
     );
-    let mut buf = ratatui::buffer::Buffer::empty(area);
-    view.render(area, &mut buf);
-    let header = &buf.content[3 * 88..4 * 88];
-    let text = header
-        .iter()
-        .map(ratatui::buffer::Cell::symbol)
-        .collect::<String>();
-    let styles =
-        ["Tasks", "Status", "Updated"].map(|label| header[text.find(label).unwrap()].style());
-    assert_eq!(styles, [styles[0]; 3]);
     let idle = screen(&view, area.width, area.height);
     view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
     view.handle_paste("find".into());
@@ -1252,8 +1143,7 @@ async fn live_center_show_more_navigation_search_and_loading() {
         "live_center_show_more",
         screen(&view, /*width*/ 80, /*height*/ 12)
     );
-    view.handle_key_event(KeyCode::Enter.into());
-    view.handle_key_event(KeyCode::Enter.into());
+    view.handle_key_event(KeyCode::Down.into());
     assert_matches!(rx.try_recv(), Ok(AppEvent::ShowMoreAgentsOverview));
     assert!(rx.try_recv().is_err());
     assert!(screen(&view, /*width*/ 80, /*height*/ 12).contains("Loading more"));

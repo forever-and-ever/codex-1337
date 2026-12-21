@@ -1389,7 +1389,7 @@ async fn in_app_remote_resume_picker_lists_all_providers_after_provider_switch()
 
     app.open_thread_browser(
         &app_server,
-        crate::app::thread_browser::BrowserEntry::resume(),
+        crate::app::thread_browser::HistoryAction::Resume,
     );
     let params = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), async {
         loop {

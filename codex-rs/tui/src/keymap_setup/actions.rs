@@ -304,7 +304,7 @@ define_keymap_actions! {
     agents "Agents" {
         next_group => "Select the first task in the next group.",
         previous_group => "Select the first task in the previous group.",
-        resume => "Open the session resume picker.",
+        resume => "Toggle between this directory and all directories.",
         search => "Search the available agent tasks.",
         new_task => "Open a new session in the selected checkout.",
         fork => "Fork the selected conversation and open the new session.",
@@ -333,6 +333,9 @@ define_keymap_actions! {
 /// parsed back into an action name, because underscores and casing are part of
 /// the stable config contract.
 pub(crate) fn action_label(action: &str) -> String {
+    if action == "resume" {
+        return "Directory scope".into();
+    }
     action
         .split('_')
         .map(|word| {

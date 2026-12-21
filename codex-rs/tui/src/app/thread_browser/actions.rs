@@ -270,8 +270,7 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            state.browser.archived
-                && state.browser.entry.history_action() == Some(HistoryAction::Resume)
+            state.browser.archived && state.browser.intent == HistoryAction::Resume
         };
         if !showing_archive
             || self.agents_overview.browser_actions.restore.is_some()

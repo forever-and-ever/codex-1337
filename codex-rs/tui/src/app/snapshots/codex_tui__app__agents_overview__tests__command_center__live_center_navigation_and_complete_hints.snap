@@ -5,13 +5,12 @@ expression: "screen(&view, 40, 24)"
   Agent command center  Recent  ⌃s
    All 3   Needs intervention 1      ›
   ────────────────────────────────────
-      Tasks
+  Needs intervention
     ■ Needs input  /tmp/project
-    △ Recent task  /tmp/project
-  › △ Unloaded task  /tmp/project
 
-
-
+  Other conversations
+  › ■ Recent task  /tmp/project
+    ■ Unloaded task  /tmp/project
 
 
 
@@ -24,5 +23,6 @@ expression: "screen(&view, 40, 24)"
 
 
   ? all shortcuts  ⌃f search  ⌃s group
-  ⌃o resume  ⌃n new  f fork  ⌃r rename
-  ⌃a/⌃e archive  ⌃w hide  del delete
+  ⌃u archived  ⌃n new  f fork
+  ⌃r rename  ⌃a/⌃e archive  ⌃w hide
+  del delete  ⌃t transcript

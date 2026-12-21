@@ -255,7 +255,7 @@ impl App {
         initial_images: Vec<PathBuf>,
         session_selection: SessionSelection,
         initial_resume_preset: Option<crate::resume_permissions::InitialResumePreset>,
-        history_browser: Option<super::thread_browser::BrowserEntry>,
+        history_browser: Option<super::thread_browser::HistoryAction>,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
@@ -1224,7 +1224,7 @@ See the Codex keymap documentation for supported actions and examples."
         if let Some(entry) = history_browser {
             app.open_thread_browser(&app_server, entry);
         } else if start_in_agents_overview {
-            app.open_agents_overview(&app_server);
+            app.open_thread_browser(&app_server, super::thread_browser::HistoryAction::Resume);
         } else {
             app.refresh_agents_overview_threads(&app_server);
         }

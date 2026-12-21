@@ -20,6 +20,7 @@ use super::agents_overview_backends::InventoryPage;
 use super::agents_overview_view::AgentsOverviewGroup;
 use super::agents_overview_view::AgentsOverviewRow;
 use super::agents_overview_view::AgentsOverviewView;
+use super::agents_overview_view::Launch;
 use super::agents_overview_view::StopAvailability;
 use super::app_server_requests::BufferedServerRequest;
 use super::*;
@@ -113,10 +114,7 @@ impl App {
     }
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
-        let live = self.browsing_live_threads();
-        if live {
-            self.refresh_agents_overview_observers(app_server);
-        }
+        self.refresh_agents_overview_observers(app_server);
         self.agents_overview
             .view_state
             .lock()
@@ -144,7 +142,7 @@ impl App {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.loading = false;
             state.connection_notice = Some(self.offline_overview_notice());
-        } else if live {
+        } else {
             self.refresh_agents_overview_threads(app_server);
         }
     }
@@ -393,24 +391,8 @@ impl App {
             state.history.as_ref().map(|search| search.id)
         };
         threads.retain(|thread| !thread.ephemeral);
-        for thread in &mut threads {
-            if thread.parent_thread_id.is_none()
-                && let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                    parent_thread_id, ..
-                }) = &thread.source
-            {
-                thread.parent_thread_id = Some(parent_thread_id.to_string());
-            }
-        }
-        let mut children: HashMap<String, Vec<&Thread>> = HashMap::new();
-        for thread in &threads {
-            if let Some(parent_thread_id) = &thread.parent_thread_id {
-                children
-                    .entry(parent_thread_id.clone())
-                    .or_default()
-                    .push(thread);
-            }
-        }
+        normalize_parents(threads.iter_mut());
+        let children = overview_children(threads.iter());
 
         let voice_owner = self.voice_owner_thread_id().map(|id| id.to_string());
         let voice_session = threads
@@ -489,6 +471,13 @@ impl App {
                 .map(|(rank, id)| (id, rank))
                 .collect()
         });
+        view.launch = if self.startup_history_has_prompt() {
+            Launch::WithPrompt
+        } else if self.startup_history_input.is_some() {
+            Launch::Picker
+        } else {
+            Launch::Dashboard
+        };
         view.history_density = self
             .local_settings
             .tui
@@ -715,7 +704,31 @@ impl App {
 #[path = "agents_overview_tests.rs"]
 pub(super) mod tests;
 
-fn agents_overview_group(
+pub(super) fn normalize_parents<'a>(threads: impl Iterator<Item = &'a mut Thread>) {
+    for thread in threads {
+        if thread.parent_thread_id.is_none()
+            && let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+                parent_thread_id, ..
+            }) = &thread.source
+        {
+            thread.parent_thread_id = Some(parent_thread_id.to_string());
+        }
+    }
+}
+
+pub(super) fn overview_children<'a>(
+    threads: impl Iterator<Item = &'a Thread>,
+) -> HashMap<String, Vec<&'a Thread>> {
+    let mut children: HashMap<String, Vec<&Thread>> = HashMap::new();
+    for thread in threads {
+        if let Some(parent) = &thread.parent_thread_id {
+            children.entry(parent.clone()).or_default().push(thread);
+        }
+    }
+    children
+}
+
+pub(super) fn agents_overview_group(
     thread: &Thread,
     children: &HashMap<String, Vec<&Thread>>,
 ) -> AgentsOverviewGroup {

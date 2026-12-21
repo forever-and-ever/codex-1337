@@ -1447,7 +1447,16 @@ mod tests {
                         rate_limits: None,
                     },
                 )),
-                RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            ])
+            .await
+            .expect("append output");
+        live_thread.flush().await.expect("flush thread");
+        let output = runtime.get_thread(thread_id).await.unwrap().unwrap();
+        assert_eq!(output.recency_at, after_turn_start.recency_at);
+
+        live_thread
+            .append_items(&[RolloutItem::EventMsg(EventMsg::TurnComplete(
+                TurnCompleteEvent {
                     root_turn_id: None,
                     turn_id: "turn-1".to_string(),
                     client_turn_id: None,
@@ -1457,8 +1466,8 @@ mod tests {
                     completed_at: None,
                     duration_ms: None,
                     time_to_first_token_ms: None,
-                })),
-            ])
+                },
+            ))])
             .await
             .expect("append post-start items");
         live_thread.flush().await.expect("flush thread");
@@ -1469,7 +1478,7 @@ mod tests {
             .expect("sqlite metadata");
 
         assert!(completed.updated_at > after_turn_start.updated_at);
-        assert_eq!(completed.recency_at, after_turn_start.recency_at);
+        assert!(completed.recency_at > output.recency_at);
     }
 
     #[tokio::test]

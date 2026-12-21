@@ -556,7 +556,7 @@ pub struct TuiAgentsKeymap {
     pub next_group: Option<KeybindingsSpec>,
     /// Select the first task in the previous group.
     pub previous_group: Option<KeybindingsSpec>,
-    /// Open the session resume picker.
+    /// Toggle between this directory and all directories.
     pub resume: Option<KeybindingsSpec>,
     /// Search the available agent tasks.
     pub search: Option<KeybindingsSpec>,

@@ -1841,7 +1841,7 @@ async fn run_ratatui_app(
 
     let initial_resume_preset = if let Some(preset) = &cli.initial_approval_preset
         && matches!(
-            history_browser.and_then(app::thread_browser::BrowserEntry::history_action),
+            history_browser,
             Some(app::thread_browser::HistoryAction::Resume)
         ) {
         Some(resume_permissions::InitialResumePreset::Browser(

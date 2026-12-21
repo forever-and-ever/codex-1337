@@ -5791,7 +5791,7 @@
               "$ref": "#/definitions/AgentsOverviewGrouping"
             }
           ],
-          "default": "project",
+          "default": "recent",
           "description": "Last selected grouping in Agent Command Center."
         },
         "alternate_screen": {
@@ -6359,7 +6359,7 @@
               "$ref": "#/definitions/KeybindingsSpec"
             }
           ],
-          "description": "Open the session resume picker."
+          "description": "Toggle between this directory and all directories."
         },
         "search": {
           "allOf": [

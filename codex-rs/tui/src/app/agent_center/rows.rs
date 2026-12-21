@@ -13,8 +13,6 @@ use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
 
-use super::super::browser_grouping::LiveSection;
-
 fn columns(area: Rect) -> (Rect, Rect, Rect) {
     let metadata = if area.width >= 56 { 24 } else { 0 };
     let gutter = area.width.min(/*other*/ 4);
@@ -75,7 +73,7 @@ impl AgentsOverviewView {
             );
             return;
         }
-        let entries = self.center_rows(indices, &state);
+        let entries = self.center_rows(tasks, &state);
         let selected = entries
             .iter()
             .position(|row| match row {
@@ -90,7 +88,7 @@ impl AgentsOverviewView {
         let viewport = row(area, header, area.height - header - padding);
         if header > 0 {
             let (title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1));
-            let (label, time) = history.map_or(("Tasks", "Updated"), HistoryDisplay::labels);
+            let (label, time) = history.map_or(("Tasks", "Activity"), HistoryDisplay::labels);
             line(label.dim(), title, buf);
             line("Status".dim(), status, buf);
             Line::from(time.dim()).right_aligned().render(updated, buf);
@@ -118,14 +116,6 @@ impl AgentsOverviewView {
         for (offset, entry) in entries.iter().skip(start).take(height).enumerate() {
             let index = match entry {
                 CenterRow::Group(index) | CenterRow::Task(index) => *index,
-                CenterRow::Status(group) => {
-                    line(
-                        group.label().bold(),
-                        row(viewport, offset as u16, /*height*/ 1),
-                        buf,
-                    );
-                    continue;
-                }
                 CenterRow::Section(section, _) => {
                     line(
                         section.label().bold(),
@@ -150,7 +140,7 @@ impl AgentsOverviewView {
                         },
                         style,
                     );
-                    let label = if history.is_some() {
+                    let label = if state.browser.scoped() {
                         self.history_more_message()
                     } else if let Some(search) = &state.history {
                         if search.loading {
@@ -179,16 +169,10 @@ impl AgentsOverviewView {
             let task = &self.rows[index];
             let rect = row(viewport, offset as u16, /*height*/ 1);
             if matches!(entry, CenterRow::Group(_)) {
-                let in_directory = state.browser.directory.is_some()
-                    && self.live_section(&state, index) == LiveSection::Directory;
-                let project_label =
-                    state.grouping == AgentsOverviewGrouping::Project && !in_directory;
+                let project_label = state.grouping == AgentsOverviewGrouping::Project;
                 let group = match state.grouping {
                     AgentsOverviewGrouping::Recent => continue,
                     AgentsOverviewGrouping::Status => task.group.label().to_owned(),
-                    AgentsOverviewGrouping::Project if in_directory => {
-                        task.group.label().to_owned()
-                    }
                     AgentsOverviewGrouping::Project => {
                         format_directory_display(task.thread.cwd.as_path(), /*max_width*/ None)
                     }
@@ -198,14 +182,18 @@ impl AgentsOverviewView {
                 let count = indices
                     .iter()
                     .filter(|&&candidate| {
-                        candidate != usize::MAX && self.same_group(&state, candidate, index)
+                        candidate != usize::MAX
+                            && (!project_label
+                                || tasks.section(candidate, self.rows[candidate].group)
+                                    == super::super::browser_grouping::Section::Other)
+                            && self.same_group(&state, candidate, index)
                     })
                     .count();
                 let total = (0..self.rows.len())
-                    .filter(|&i| tasks.includes_row(&state, &self.rows[i]))
+                    .filter(|&i| state.in_scope(&self.rows[i]))
                     .filter(|&candidate| self.same_group(&state, candidate, index))
                     .count();
-                let count = if count == total {
+                let count = if project_label || count == total {
                     count.to_string()
                 } else {
                     format!("{count} of {total}")
@@ -344,9 +332,8 @@ impl AgentsOverviewView {
             line(task_line, title, buf);
             line(Line::from(status).style(style), status_area, buf);
             if !updated.is_empty() {
-                let timestamp = history.map_or(task.thread.updated_at, |display| {
-                    display.timestamp(&task.thread)
-                });
+                let timestamp =
+                    history.map_or(task.activity(), |display| display.timestamp(&task.thread));
                 let age = format_relative_time(
                     reference,
                     chrono::DateTime::from_timestamp(timestamp, /*nsecs*/ 0),

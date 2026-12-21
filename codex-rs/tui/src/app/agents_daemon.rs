@@ -14,7 +14,7 @@ use ratatui::style::Stylize;
 impl App {
     pub(super) fn request_agents_overview(&mut self, server: &AppServerSession) {
         if !matches!(self.app_server_target, AppServerTarget::Embedded) {
-            self.request_live_browser(server);
+            self.open_thread_browser(server, super::thread_browser::HistoryAction::Resume);
             return;
         }
         let workload_identity_selected = codex_login::is_workload_identity_selected();

@@ -200,6 +200,7 @@ impl App {
             None,
         )
         .await?;
+        self.deliver_startup_history_input(true);
         Ok(AppRunControl::Continue)
     }
 }

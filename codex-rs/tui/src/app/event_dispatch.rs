@@ -500,7 +500,7 @@ impl App {
             AppEvent::ImplementPlanInFreshSession { plan } => {
                 crate::boxed_future!(self.implement_plan_in_fresh_session(tui, app_server, plan)).await?;
             }
-            AppEvent::OpenResumePicker => self.open_thread_browser(app_server, thread_browser::BrowserEntry::resume()),
+            AppEvent::OpenResumePicker => self.open_thread_browser(app_server, thread_browser::HistoryAction::Resume),
             AppEvent::ThreadBrowser(command) => return self.handle_browser_command(tui, app_server, command).await,
             AppEvent::BrowserThreadActionFinished(completion) => {
                 self.finish_browser_thread_action(tui, app_server, completion);

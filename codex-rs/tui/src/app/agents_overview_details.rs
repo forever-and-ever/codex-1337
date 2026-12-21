@@ -156,7 +156,7 @@ impl App {
                             .and_then(|activity| activity.reasoning.as_ref())
                             .is_some_and(|reasoning| reasoning.header.is_some())
                 }
-                AgentsOverviewGroup::Stopped | AgentsOverviewGroup::Unloaded => false,
+                AgentsOverviewGroup::Stopped => false,
             });
             (group, !has_detail)
         };

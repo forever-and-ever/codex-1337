@@ -3,14 +3,14 @@ source: tui/src/app/agent_center_tests.rs
 expression: "screen(&view, 40, 12)"
 ---
   Agent command center  Recent  ⌃s
-  ‹  Stopped 1   Old unloaded 1
+  ‹  Running 0   Stopped 2
   ────────────────────────────────────
-      Tasks
-  › △ Unloaded task  /tmp/project
-
-
+  Other conversations
+  › ■ Recent task  /tmp/project
+    ■ Unloaded task  /tmp/project
 
 
   ? all shortcuts  ⌃f search  ⌃s group
-  ⌃o resume  ⌃n new  f fork  ⌃r rename
-  ⌃a/⌃e archive  ⌃w hide  del delete
+  ⌃u archived  ⌃n new  f fork
+  ⌃r rename  ⌃a/⌃e archive  ⌃w hide
+  del delete  ⌃t transcript

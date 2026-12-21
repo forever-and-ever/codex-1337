@@ -193,7 +193,9 @@ impl ThreadMetadataSync {
             matches!(
                 item,
                 RolloutItem::EventMsg {
-                    event: EventMsg::TurnStarted(_),
+                    event: EventMsg::TurnStarted(_)
+                        | EventMsg::TurnComplete(_)
+                        | EventMsg::TurnAborted(_),
                     ..
                 }
             )

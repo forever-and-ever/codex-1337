@@ -25,12 +25,15 @@ use tokio_tungstenite::tungstenite::Message;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Result<()> {
     let cwd = codex_utils_cargo_bin::repo_root()?;
-    for action in ["resume", "fork"] {
+    for action in ["agents", "resume", "fork"] {
         for (embedded, last, explicit_remote) in [
             (false, false, false),
             (true, action == "resume", false),
             (false, true, true),
         ] {
+            if action == "agents" && (embedded || last) {
+                continue;
+            }
             let model = responses::start_sse_server().await;
             let model_url = model.uri();
             let home = socket_home()?;
@@ -72,7 +75,10 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                 &["-c", "model_provider=\"server-provider\""],
             )
             .await?;
-            let mut args = vec![action, "--all"];
+            let mut args = vec![action];
+            if last || embedded {
+                args.push("--all");
+            }
             if embedded {
                 args.push("--no-daemon");
             }
@@ -95,11 +101,10 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                 &saved[1]
             } else {
                 terminal.wait_for_screen(if action == "fork" {
-                    "Fork a previous session"
+                    "Fork a conversation"
                 } else {
-                    "Resume a previous session"
+                    "Agent command center"
                 })?;
-                terminal.wait_for_screen("All directories")?;
                 terminal.wait_for_screen("Client provider history")?;
                 let pre_choice = model
                     .received_requests()
@@ -146,14 +151,11 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                     terminal.write_input(b"\x1b[24~")?;
                     terminal.wait_for_screen("Agent command center")?;
                     terminal.write_input(b"\x0f")?;
-                    terminal.wait_for_screen("Resume a previous session")?;
                     terminal.wait_for_screen("This directory")?;
                     ensure!(
                         !terminal.screen_contains(draft),
                         "browser showed the chat draft"
                     );
-                    terminal.write_input(b"\x1b")?;
-                    terminal.wait_for_screen("Agent command center")?;
                     terminal.write_input(b"\x1b")?;
                     terminal.wait_for_screen(draft)?;
                     terminal.wait_for_screen(source).with_context(|| {
@@ -278,7 +280,7 @@ async fn startup_history_routes_prompt_and_defers_selected_account() -> Result<(
             home,
             &["resume", "--all", "--remote", &endpoint, "--prompt", PROMPT],
         )?;
-        terminal.wait_for_screen("All directories")?;
+        terminal.wait_for_screen("Agent command center")?;
         terminal.wait_for_screen("Startup history witness")?;
         {
             let requests = requests.lock().unwrap();

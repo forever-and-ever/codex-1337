@@ -75,7 +75,7 @@ pub(super) fn footer_lines(
             | Command::Erase
             | Command::Scope
             | Command::ArchiveList => 5,
-            Command::Quit | Command::Resume => 6,
+            Command::Quit => 6,
             _ => 7,
         }
     }
@@ -93,14 +93,13 @@ pub(super) fn footer_lines(
         .iter()
         .filter(|entry| {
             !mode.is_browse()
-                || (mode == Mode::History
+                || (mode == Mode::Archive
                     && matches!(entry.command, Command::Activate | Command::Cancel))
                 || !matches!(
                     entry.command,
                     Command::Move(_)
                         | Command::Section(_)
                         | Command::Filter(_)
-                        | Command::ToggleUnloaded
                         | Command::Activate
                         | Command::Cancel
                         | Command::Quit
@@ -193,7 +192,6 @@ pub(super) fn guide_lines(entries: &[ResolvedCommand], width: u16) -> Vec<Line<'
             | Command::Cancel
             | Command::Quit => 0,
             Command::Filter(_)
-            | Command::ToggleUnloaded
             | Command::Search
             | Command::Group
             | Command::Scope
