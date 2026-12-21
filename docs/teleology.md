@@ -629,17 +629,18 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Telos: `cargo test` reuses the units `cargo build` compiled instead of compiling a second copy.
 - Holds: no dev-dependency changes the features of a normal build unit; `codex-feature-floor` raises any feature a dev-dependency would otherwise add.
 - Owners: `codex-rs/feature-floor/Cargo.toml`, `scripts/check_feature_parity.py`, `codex-rs/Cargo.toml`.
-- Tripwire: `scripts/check_feature_parity.py`, run by hand; `just test` does not run it.
+- Tripwire: `scripts/check_crate_graph.py` runs the parity check in the full fork lint gate and before packaging, including Linux CI.
 - Pressure: every upstream dependency change; 0.162 edits `codex-rs/Cargo.toml` 9 times, including #50113 (native gRPC client) and #50166 (`age` 0.12.1).
 - Evidence: dec3c727fc.
 
 ### pipelined-crate-graph
 
 - Telos: an edit recompiles as few crates as possible and they compile in parallel.
-- Holds: `codex_cli` is a library and the `codex` binary a shim; the TUI and `codex-app-server-client` reach the app server only through `codex-app-server-embedding`, so no standalone `codex-tui` binary exists; core suites spawn `codex-exec`, not `codex`; the `local` profile builds workspace crates at O1 and dependencies at O2.
+- Holds: `codex_cli` is a library and the `codex` binary a shim. The TUI and client use the embedding contract without compiling the server implementation. Only the client facade can bring core into the TUI. Transport and daemon management compile independently of core. Core suites spawn `codex-exec`, not `codex`. The `local` profile builds workspace crates at O1 and dependencies at O2.
+- Holds: wire types and the Wrangler bridge do not pull in storage or login. History owns the rollout records, install context owns daemon paths, and plugin discovery owns manifest names. Redaction needs no credential store; resolving the Git trust root needs no Git implementation.
 - Owners: `codex-rs/cli/src/main.rs`, `codex-rs/cli/src/bin/codex.rs`, `codex-rs/app-server-embedding/src/lib.rs`, `codex-rs/app-server/src/embedding.rs`, `codex-rs/app-server-client/Cargo.toml`, `scripts/run_tests.py`, `codex-rs/Cargo.toml` (`[profile.local]`).
-- Tripwire: none.
-- Pressure: 0.162 #50803, #50437 and #49939 edit `cli/src/main.rs`; any upstream dependency from the TUI or `codex-app-server-client` on `codex-app-server` restores the serial edge.
+- Tripwire: `scripts/check_crate_graph.py` rejects forbidden transitive paths in the normal workspace build. Test fixtures may use the real server.
+- Pressure: upstream imports through re-exports can bring back an entire runtime for a single type. Check the defining crate before restoring a dependency.
 - Evidence: e092722ce7, 1064ccccc6, fad9f8bc86, 639630bf4e.
 
 ### removed-stacks
@@ -1237,6 +1238,7 @@ Fork-owned files, absent upstream:
 - `docs/fork.md`: provider-parity
 - `scripts/check_removed_capabilities.py`: no-terminal-pets, no-ide-context-capture, no-external-agent-import, no-cloud-connection, fullscreen-only
 - `scripts/check_feature_parity.py`: one-dependency-graph
+- `scripts/check_crate_graph.py`: one-dependency-graph, pipelined-crate-graph
 - `scripts/run_tests.py`: pipelined-crate-graph, hermetic-test-runs
 - `scripts/systemd/codex-app-server-refresh.path`: shared-daemon
 - `scripts/systemd/codex-app-server-refresh.service`: shared-daemon

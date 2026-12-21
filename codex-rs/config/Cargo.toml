@@ -17,7 +17,7 @@ base64 = { workspace = true }
 codex-execpolicy-rules = { workspace = true }
 codex-features = { workspace = true }
 codex-file-system = { workspace = true }
-codex-git-utils = { workspace = true }
+codex-git-trust = { workspace = true }
 codex-http-client = { workspace = true }
 codex-model-provider-info = { workspace = true }
 codex-network-proxy = { workspace = true }

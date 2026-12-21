@@ -1,11 +1,11 @@
 use super::*;
 use crate::protocol::thread_history::build_turns_from_rollout_items;
 use crate::protocol::v2::ThreadItem;
+use codex_history::RolloutItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::GuardianAssessmentStatus;
 use codex_protocol::protocol::TurnStartedEvent;
-use codex_rollout::RolloutItem;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 

@@ -1,4 +1,7 @@
+use codex_history::CompactedItem;
 use codex_history::RolloutEventMetadata;
+use codex_history::RolloutItem;
+use codex_history::RolloutLine;
 use codex_protocol::ThreadId;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
@@ -13,9 +16,6 @@ use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::security_risk::SecurityRiskScore;
 use codex_protocol::user_input::UserInput;
-use codex_rollout::CompactedItem;
-use codex_rollout::RolloutItem;
-use codex_rollout::RolloutLine;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 

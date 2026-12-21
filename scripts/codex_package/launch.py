@@ -12,16 +12,19 @@ from .v8 import needs_codex_v8_artifacts, resolve_codex_v8_cargo_env
 
 def main() -> None:
     cargo, *args = sys.argv[1:]
-    if args[:1] == ["metadata"] or not needs_codex_v8_artifacts(os.environ):
+    cargo_args = args[: args.index("--")] if "--" in args else args
+    if (
+        args[:1] == ["metadata"]
+        or "--unit-graph" in cargo_args
+        or not needs_codex_v8_artifacts(os.environ)
+    ):
         os.execvpe(cargo, [cargo, *args], os.environ)
     toolchain = args[:1] if args and args[0].startswith("+") else []
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     options.add_argument("--target", action="append")
     options.add_argument("--config", action="append", default=[])
     options.add_argument("-C")
-    parsed, _ = options.parse_known_args(
-        args[: args.index("--")] if "--" in args else args
-    )
+    parsed, _ = options.parse_known_args(cargo_args)
 
     query = [cargo, *toolchain]
     config_files: set[str] = set()

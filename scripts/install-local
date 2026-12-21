@@ -89,6 +89,7 @@ if [ ! -d "$payload" ]; then
 
     # Published bundles always use the pinned, checked pair.
     unset RUSTY_V8_ARCHIVE RUSTY_V8_SRC_BINDING_PATH V8_FROM_SOURCE
+    python3 "$root/scripts/check_crate_graph.py"
     # Cargo trims Rust paths, not __FILE__ in bundled C sources.
     export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
     STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local \

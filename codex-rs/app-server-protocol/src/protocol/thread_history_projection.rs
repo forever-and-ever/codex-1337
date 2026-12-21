@@ -3,9 +3,9 @@
 //! This module is only for the new paginated rollout format that persists canonical
 //! `ItemCompleted(TurnItem)` records, not legacy event-only rollouts.
 
+use codex_history::RolloutItem;
+use codex_history::RolloutLine;
 use codex_protocol::protocol::EventMsg;
-use codex_rollout::RolloutItem;
-use codex_rollout::RolloutLine;
 
 use crate::protocol::thread_history::ThreadHistoryChangeSet;
 use crate::protocol::thread_history::ThreadHistoryItemChange;

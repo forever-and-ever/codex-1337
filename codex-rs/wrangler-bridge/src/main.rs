@@ -17,7 +17,7 @@ use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStatus;
-use codex_app_server_transport::app_server_control_socket_path;
+use codex_install_context::daemon_paths::app_server_control_socket_path;
 use codex_uds::UnixStream;
 use codex_uds::xdg_state_directory;
 use futures::SinkExt;

@@ -25,7 +25,6 @@ axum = { workspace = true, default-features = false, features = [
 base64 = { workspace = true }
 codex-api = { workspace = true }
 codex-app-server-protocol = { workspace = true }
-codex-core = { workspace = true }
 codex-install-context = { workspace = true }
 codex-features = { workspace = true }
 codex-login = { workspace = true }

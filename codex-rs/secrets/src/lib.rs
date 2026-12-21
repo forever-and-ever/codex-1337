@@ -14,12 +14,11 @@ use sha2::Digest;
 use sha2::Sha256;
 
 mod local;
-mod sanitizer;
 
+pub use codex_utils_redaction::redact_secrets;
 pub use local::LocalSecretsBackend;
 pub use local::LocalSecretsNamespace;
 pub use local::LocalSecretsSnapshot;
-pub use sanitizer::redact_secrets;
 
 const KEYRING_SERVICE: &str = "codex";
 

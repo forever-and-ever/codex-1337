@@ -8,7 +8,6 @@ mod info;
 mod operations;
 mod platform;
 mod status;
-mod trust;
 mod worktree;
 
 /// Git configuration that rejects implicitly discovered bare repositories while
@@ -28,6 +27,8 @@ pub use baseline::diff_since_latest_init;
 pub use baseline::ensure_git_baseline_repository;
 pub use baseline::reset_git_repository;
 pub use branch::merge_base_with_head;
+pub use codex_git_trust::resolve_root_git_project_for_trust;
+pub use codex_git_trust::resolve_root_git_project_uri_for_trust;
 pub use codex_protocol::SanitizedGitUrl;
 pub use codex_protocol::protocol::GitSha;
 pub use errors::GitToolingError;
@@ -59,8 +60,6 @@ pub use status::GitWorktreeStatus;
 pub use status::get_has_changes_in_repo;
 pub use status::get_worktree_status_in_repo;
 pub use status::probe_worktree_changes;
-pub use trust::resolve_root_git_project_for_trust;
-pub use trust::resolve_root_git_project_uri_for_trust;
 pub use worktree::RepositoryIdentity;
 pub use worktree::linked_worktree_cwds;
 pub use worktree::repository_identity;

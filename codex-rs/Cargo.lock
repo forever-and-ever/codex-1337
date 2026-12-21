@@ -1768,13 +1768,12 @@ dependencies = [
  "codex-extension-items",
  "codex-history",
  "codex-protocol",
- "codex-rollout",
- "codex-secrets",
  "codex-shell-command",
  "codex-utils-absolute-path",
  "codex-utils-cargo-bin",
  "codex-utils-path-uri",
  "codex-utils-redacted-string",
+ "codex-utils-redaction",
  "inventory",
  "pretty_assertions",
  "rmcp",
@@ -2275,7 +2274,7 @@ dependencies = [
  "codex-execpolicy-rules",
  "codex-features",
  "codex-file-system",
- "codex-git-utils",
+ "codex-git-trust",
  "codex-http-client",
  "codex-model-provider-info",
  "codex-network-proxy",
@@ -2789,6 +2788,7 @@ dependencies = [
  "codex-shell-command",
  "codex-skills",
  "codex-utils-path-uri",
+ "codex-utils-plugins",
  "pretty_assertions",
  "serde",
  "serde_json",
@@ -2993,16 +2993,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-git-trust"
+version = "0.177.4"
+dependencies = [
+ "codex-file-system",
+ "codex-utils-absolute-path",
+ "codex-utils-path-uri",
+ "tokio",
+]
+
+[[package]]
 name = "codex-git-utils"
 version = "0.177.4"
 dependencies = [
  "anyhow",
  "chrono",
- "codex-file-system",
+ "codex-git-trust",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-cargo-bin",
- "codex-utils-path-uri",
  "codex-utils-process",
  "codex-utils-pty",
  "futures",
@@ -4305,10 +4314,10 @@ dependencies = [
  "base64 0.22.1",
  "codex-git-utils",
  "codex-keyring-store",
+ "codex-utils-redaction",
  "keyring",
  "pretty_assertions",
  "rand 0.9.3",
- "regex",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -4948,7 +4957,6 @@ dependencies = [
 name = "codex-utils-plugins"
 version = "0.177.4"
 dependencies = [
- "codex-exec-server-protocol",
  "codex-utils-absolute-path",
  "serde_json",
  "tempfile",
@@ -4988,6 +4996,14 @@ version = "0.177.4"
 dependencies = [
  "schemars 0.8.22",
  "serde",
+]
+
+[[package]]
+name = "codex-utils-redaction"
+version = "0.177.4"
+dependencies = [
+ "pretty_assertions",
+ "regex",
 ]
 
 [[package]]
@@ -5194,7 +5210,7 @@ dependencies = [
  "chrono",
  "clap",
  "codex-app-server-protocol",
- "codex-app-server-transport",
+ "codex-install-context",
  "codex-uds",
  "codex-utils-home-dir",
  "futures",

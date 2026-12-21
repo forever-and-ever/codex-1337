@@ -7,6 +7,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use semver::Version;
 use serde::Deserialize;
 
+pub mod daemon_paths;
 mod distribution;
 
 pub use distribution::Channel;

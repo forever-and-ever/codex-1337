@@ -8,8 +8,6 @@ use codex_app_server_protocol::RequestId;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_home_dir::find_codex_home;
 use std::net::SocketAddr;
-use std::path::Path;
-use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -53,35 +51,9 @@ pub use websocket::start_websocket_acceptor;
 const INTERNAL_ERROR_CODE: i64 = -32603;
 const OVERLOADED_ERROR_CODE: i64 = -32001;
 
-const APP_SERVER_CONTROL_SOCKET_DIR_NAME: &str = "app-server-control";
-const APP_SERVER_CONTROL_SOCKET_FILE_NAME: &str = "app-server-control.sock";
-const APP_SERVER_STARTUP_LOCK_FILE_NAME: &str = "app-server-startup.lock";
-const DAEMON_RECOVERY_FILE_NAME: &str = "loaded-threads.json";
-
-pub fn daemon_recovery_file_path(codex_home: &Path) -> PathBuf {
-    codex_install_context::Channel::current()
-        .daemon_home(codex_home)
-        .join("app-server-daemon")
-        .join(DAEMON_RECOVERY_FILE_NAME)
-}
-
-pub fn app_server_control_socket_path(codex_home: &Path) -> std::io::Result<AbsolutePathBuf> {
-    AbsolutePathBuf::from_absolute_path(
-        codex_install_context::Channel::current()
-            .daemon_home(codex_home)
-            .join(APP_SERVER_CONTROL_SOCKET_DIR_NAME)
-            .join(APP_SERVER_CONTROL_SOCKET_FILE_NAME),
-    )
-}
-
-pub fn app_server_startup_lock_path(codex_home: &Path) -> std::io::Result<AbsolutePathBuf> {
-    AbsolutePathBuf::from_absolute_path(
-        codex_install_context::Channel::current()
-            .daemon_home(codex_home)
-            .join(APP_SERVER_CONTROL_SOCKET_DIR_NAME)
-            .join(APP_SERVER_STARTUP_LOCK_FILE_NAME),
-    )
-}
+pub use codex_install_context::daemon_paths::app_server_control_socket_path;
+pub use codex_install_context::daemon_paths::app_server_startup_lock_path;
+pub use codex_install_context::daemon_paths::daemon_recovery_file_path;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AppServerTransport {

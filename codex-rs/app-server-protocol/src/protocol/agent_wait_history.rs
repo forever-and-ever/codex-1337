@@ -36,6 +36,7 @@ pub(super) fn retain_wait(existing: &ThreadItemPayload, incoming: &ThreadItemPay
 pub(crate) fn assert_wait_history_retains_completion(wait: &codex_protocol::items::TurnItem) {
     use super::thread_history::ThreadHistoryBuilder;
     use super::thread_history::build_turns_from_rollout_items;
+    use codex_history::RolloutItem;
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::AgentStatus;
     use codex_protocol::protocol::CollabWaitingBeginEvent;
@@ -43,7 +44,6 @@ pub(crate) fn assert_wait_history_retains_completion(wait: &codex_protocol::item
     use codex_protocol::protocol::EventMsg;
     use codex_protocol::protocol::ItemCompletedEvent;
     use codex_protocol::protocol::TurnStartedEvent;
-    use codex_rollout::RolloutItem;
     let thread_id = ThreadId::new();
     let receiver = ThreadId::new();
     let turn_id = "wait-history";

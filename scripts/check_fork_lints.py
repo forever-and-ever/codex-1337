@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from check_crate_graph import check_crate_graph
 from verify import verify
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +161,8 @@ def main() -> int:
         help="report only fork files under this repo path prefix",
     )
     args = parser.parse_args()
+    if not args.package and check_crate_graph():
+        return 1
     verify()
     owner = ownership(args.only)
     scope = [arg for package in args.package for arg in ("-p", package)] or [

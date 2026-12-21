@@ -16,11 +16,28 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "codex-rs"
 
-type Unit = dict
-type Key = tuple[str, str, str, str | None]
+Key = tuple[str, str, str, str | None]
+
+
+class Edge(TypedDict):
+    index: int
+
+
+class Target(TypedDict):
+    name: str
+
+
+class Unit(TypedDict):
+    pkg_id: str
+    target: Target
+    mode: str
+    platform: str | None
+    features: list[str]
+    dependencies: list[Edge]
 
 
 def unit_graph(command: str, *arguments: str) -> list[Unit]:
@@ -34,9 +51,12 @@ def unit_graph(command: str, *arguments: str) -> list[Unit]:
     ).stdout.strip()
     completed = subprocess.run(
         [
+            str(WORKSPACE.parent / ".cargo/launch"),
             "cargo",
             command,
             *arguments,
+            "--locked",
+            "--quiet",
             "--workspace",
             "--target",
             host,
@@ -48,7 +68,10 @@ def unit_graph(command: str, *arguments: str) -> list[Unit]:
         stdout=subprocess.PIPE,
         text=True,
     )
-    return json.loads(completed.stdout)["units"]
+    graph = json.loads(completed.stdout)
+    if graph["version"] != 1:
+        raise ValueError(f"unsupported Cargo unit graph version: {graph['version']}")
+    return graph["units"]
 
 
 def key(unit: Unit) -> Key:
@@ -77,8 +100,7 @@ def identities(units: list[Unit]) -> list[str]:
     return [identity(index) for index in range(len(units))]
 
 
-def main() -> int:
-    normal = unit_graph("build")
+def check_feature_parity(normal: list[Unit]) -> int:
     test = unit_graph("test", "--no-run")
     test_identities = set(identities(test))
     by_key: dict[Key, list[Unit]] = {}
@@ -122,4 +144,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(check_feature_parity(unit_graph("build")))

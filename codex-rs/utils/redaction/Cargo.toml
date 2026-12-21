@@ -1,0 +1,17 @@
+[package]
+name = "codex-utils-redaction"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }

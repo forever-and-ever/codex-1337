@@ -119,10 +119,16 @@ Root Cargo config owns clang+mold. A local compiler cache is optional.
 Do not set `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, per-call linker/profile
 overrides or `RUSTC_BOOTSTRAP`.
 
-A dev-dependency must not change the features of any normal build unit, or
-`cargo test` compiles a second copy of everything above it.
-`scripts/check_feature_parity.py` fails on such a divergence; raise the feature in
-`codex-rs/feature-floor` unless that would change shipped behavior.
+Run `scripts/check_crate_graph.py` after changing dependencies or merging upstream.
+The full fork lint and Linux package checks run it automatically. It checks
+Cargo's resolved paths, including build dependencies, and reports a shortest
+path across each broken boundary. Move a shared definition to the lighter
+side. Change a boundary only if the responsibility moves with it.
+
+The same check rejects dev-dependencies that change the features of a normal
+build unit. Otherwise `cargo test` compiles a second copy of everything above
+it. Raise the feature in `codex-rs/feature-floor` unless that would change
+shipped behavior.
 
 The launcher uses the packaging resolver for the V8 version in `Cargo.lock`, paired bindings
 and trusted checksums. Metadata/configuration probes do not fetch artifacts.
@@ -173,7 +179,9 @@ binding.
 Use the default dev/test profiles for focused checks and `scripts/install-local`
 for installs (`local` profile). Do not alternate ad hoc profiles. Keep `-p`/test
 filters narrow: workspace feature unification stabilizes dependencies without
-building or running the whole workspace. Shared compiler cache and Cargo targets
+building or running the whole workspace. Run one Cargo build, lint or test at
+a time per target directory. Cargo already parallelizes the units; competing
+commands wait for the same lock. Shared compiler cache and Cargo targets
 are disposable; durable release bundles and evidence belong outside them.
 
 The workspace vendors arboard 3.7.0 for standard X11 `MULTIPLE` clipboard-manager

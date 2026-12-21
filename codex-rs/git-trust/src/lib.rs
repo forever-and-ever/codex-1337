@@ -2,6 +2,8 @@
 
 use codex_file_system::ExecutorFileSystem;
 use codex_file_system::FindUpErrorPolicy;
+use codex_file_system::GetMetadataOptions;
+use codex_file_system::ReadFileOptions;
 use codex_file_system::find_nearest_ancestor_with_markers;
 use codex_file_system::find_nearest_native_ancestor_with_markers;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -9,10 +11,7 @@ use codex_utils_path_uri::PathUri;
 
 const MAX_GIT_METADATA_FILE_BYTES: u64 = 64 * 1024;
 
-/// Resolve the path that should be used for trust checks. Similar to
-/// [`crate::get_git_repo_root`], but resolves to the root of the main
-/// repository. Handles worktrees via filesystem inspection without invoking
-/// the `git` executable.
+/// Resolve the main checkout's trust root without invoking Git.
 pub async fn resolve_root_git_project_for_trust(
     fs: &dyn ExecutorFileSystem,
     cwd: &AbsolutePathBuf,
@@ -71,7 +70,11 @@ impl TrustPath {
 async fn resolve_root(fs: &dyn ExecutorFileSystem, cwd: TrustPath) -> Option<TrustPath> {
     let cwd_uri = cwd.uri();
     let base = match fs
-        .get_metadata(&cwd_uri, Default::default(), /*sandbox*/ None)
+        .get_metadata(
+            &cwd_uri,
+            GetMetadataOptions::default(),
+            /*sandbox*/ None,
+        )
         .await
     {
         Ok(metadata) if metadata.is_directory => cwd.clone(),
@@ -104,14 +107,18 @@ async fn resolve_root(fs: &dyn ExecutorFileSystem, cwd: TrustPath) -> Option<Tru
         };
         let dot_git = candidate.join(".git")?;
         let metadata = fs
-            .get_metadata(&dot_git.uri(), Default::default(), /*sandbox*/ None)
+            .get_metadata(
+                &dot_git.uri(),
+                GetMetadataOptions::default(),
+                /*sandbox*/ None,
+            )
             .await
             .ok()?;
         if !metadata.is_directory
             || fs
                 .get_metadata(
                     &dot_git.join("HEAD")?.uri(),
-                    Default::default(),
+                    GetMetadataOptions::default(),
                     /*sandbox*/ None,
                 )
                 .await
@@ -123,7 +130,11 @@ async fn resolve_root(fs: &dyn ExecutorFileSystem, cwd: TrustPath) -> Option<Tru
     };
     let dot_git_uri = repo_root.join(".git")?.uri();
     let dot_git_metadata = fs
-        .get_metadata(&dot_git_uri, Default::default(), /*sandbox*/ None)
+        .get_metadata(
+            &dot_git_uri,
+            GetMetadataOptions::default(),
+            /*sandbox*/ None,
+        )
         .await
         .ok()?;
     if dot_git_metadata.is_directory {
@@ -142,7 +153,11 @@ async fn resolve_root(fs: &dyn ExecutorFileSystem, cwd: TrustPath) -> Option<Tru
         TrustPath::Uri(_) => TrustPath::Uri(git_dir_uri.clone()),
     };
     let git_dir_metadata = fs
-        .get_metadata(&git_dir_uri, Default::default(), /*sandbox*/ None)
+        .get_metadata(
+            &git_dir_uri,
+            GetMetadataOptions::default(),
+            /*sandbox*/ None,
+        )
         .await
         .ok()?;
     if !git_dir_metadata.is_directory || git_dir_metadata.is_symlink {
@@ -203,7 +218,11 @@ async fn resolve_root(fs: &dyn ExecutorFileSystem, cwd: TrustPath) -> Option<Tru
     let main_root = common_dir.parent()?;
     let main_dot_git_uri = main_root.join(".git")?.uri();
     let main_metadata = fs
-        .get_metadata(&main_dot_git_uri, Default::default(), /*sandbox*/ None)
+        .get_metadata(
+            &main_dot_git_uri,
+            GetMetadataOptions::default(),
+            /*sandbox*/ None,
+        )
         .await
         .ok()?;
     let main_git_dir_uri = if main_metadata.is_directory {
@@ -234,7 +253,7 @@ async fn read_gitdir_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Option
 
 async fn read_metadata_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Option<Vec<u8>> {
     let metadata = fs
-        .get_metadata(path, Default::default(), /*sandbox*/ None)
+        .get_metadata(path, GetMetadataOptions::default(), /*sandbox*/ None)
         .await
         .ok()?;
     if !metadata.is_file || metadata.is_symlink || metadata.size > MAX_GIT_METADATA_FILE_BYTES {
@@ -243,7 +262,7 @@ async fn read_metadata_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Opti
     // Keep using fs/readFile for independently deployed older exec-servers.
     // Their streaming fs/open API is not universally available yet.
     let bytes = fs
-        .read_file(path, Default::default(), /*sandbox*/ None)
+        .read_file(path, ReadFileOptions::default(), /*sandbox*/ None)
         .await
         .ok()?;
     (bytes.len() as u64 <= MAX_GIT_METADATA_FILE_BYTES).then_some(bytes)

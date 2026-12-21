@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 static OPENAI_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| compile_regex(r"sk-[A-Za-z0-9]{20,}"));
@@ -10,17 +11,25 @@ static SECRET_ASSIGNMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     compile_regex(r#"(?i)\b(api[_-]?key|token|secret|password)\b(\s*[:=]\s*)(["']?)[^\s"']{8,}"#)
 });
 
-/// Remove secret and keys from a String. This is done on best effort basis following some
-/// well-known REGEX.
-pub fn redact_secrets(input: String) -> String {
-    let redacted = BEARER_TOKEN_REGEX.replace_all(&input, "Bearer [REDACTED_SECRET]");
-    let redacted = OPENAI_KEY_REGEX.replace_all(&redacted, "[REDACTED_SECRET]");
-    let redacted = AWS_ACCESS_KEY_ID_REGEX.replace_all(&redacted, "[REDACTED_SECRET]");
-    let redacted = SECRET_ASSIGNMENT_REGEX.replace_all(&redacted, "$1$2$3[REDACTED_SECRET]");
-
-    redacted.to_string()
+/// Mask common credential formats in user-visible text.
+pub fn redact_secrets(mut input: String) -> String {
+    for (pattern, replacement) in [
+        (&BEARER_TOKEN_REGEX, "Bearer [REDACTED_SECRET]"),
+        (&OPENAI_KEY_REGEX, "[REDACTED_SECRET]"),
+        (&AWS_ACCESS_KEY_ID_REGEX, "[REDACTED_SECRET]"),
+        (&SECRET_ASSIGNMENT_REGEX, "$1$2$3[REDACTED_SECRET]"),
+    ] {
+        if let Cow::Owned(redacted) = pattern.replace_all(&input, replacement) {
+            input = redacted;
+        }
+    }
+    input
 }
 
+#[expect(
+    clippy::panic,
+    reason = "Invalid built-in patterns must stop redaction rather than expose credentials"
+)]
 fn compile_regex(pattern: &str) -> Regex {
     match Regex::new(pattern) {
         Ok(regex) => regex,

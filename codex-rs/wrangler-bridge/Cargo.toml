@@ -16,7 +16,7 @@ anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 chrono = { workspace = true }
 codex-app-server-protocol = { workspace = true }
-codex-app-server-transport = { workspace = true }
+codex-install-context = { workspace = true }
 codex-uds = { workspace = true }
 codex-utils-home-dir = { workspace = true }
 futures = { workspace = true }
