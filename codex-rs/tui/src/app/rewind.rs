@@ -438,7 +438,11 @@ impl App {
         if let Some(rewind) = &mut self.rewind {
             let (view, cells) = rewind.viewport(&mut self.transcript_view);
             view.set_highlight(Some(index));
-            view.jump_to_prompt_heading(cells, index);
+            if last_prompt(cells) == Some(index) {
+                view.jump_to_latest_prompt(cells, index);
+            } else {
+                view.jump_to_prompt_heading(cells, index);
+            }
             let prompt = Arc::clone(&cells[index]);
             rewind.phase = Phase::Browsing(Some(prompt));
         }
@@ -933,7 +937,11 @@ impl App {
         view.set_prompt_selection(&picker, true);
         view.set_highlight(index);
         if let Some(index) = index {
-            view.jump_to_prompt_heading(&picker, index);
+            if matches!(destination, Destination::Sibling { .. }) {
+                view.jump_to_prompt_heading(&picker, index);
+            } else {
+                view.jump_to_latest_prompt(&picker, index);
+            }
         }
         if let Some(rewind) = &mut self.rewind {
             if rewind.frames.prepares_in_background() {

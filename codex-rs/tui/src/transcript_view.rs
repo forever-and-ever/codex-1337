@@ -101,6 +101,7 @@ struct Anchor {
 enum Position {
     #[default]
     Latest,
+    PromptEnd(Anchor),
     Reading(Anchor),
 }
 
@@ -674,21 +675,30 @@ impl TranscriptView {
     }
 
     pub(crate) fn jump_to_entry(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
-        self.jump_to_entry_at(cells, index, false);
+        self.position = Position::Reading(self.jump_anchor(cells, index, false));
+    }
+
+    pub(crate) fn jump_to_latest_prompt(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
+        self.position = Position::PromptEnd(self.jump_anchor(cells, index, true));
     }
 
     /// Rewind's version badge is in the heading, before the first byte of prompt content.
     pub(crate) fn jump_to_prompt_heading(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
-        self.jump_to_entry_at(cells, index, true);
+        self.position = Position::Reading(self.jump_anchor(cells, index, true));
     }
 
-    fn jump_to_entry_at(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize, heading: bool) {
+    fn jump_anchor(
+        &mut self,
+        cells: &[Arc<dyn HistoryCell>],
+        index: usize,
+        heading: bool,
+    ) -> Anchor {
         self.cancel_beginning();
         self.extension.cancel_seek();
         self.release_live_reading();
         let snapshot = self.snapshot_cells();
         let cells = snapshot.as_deref().unwrap_or(cells);
-        self.position = Position::Reading(Anchor {
+        Anchor {
             key: self.entry_key(cells, index),
             index,
             offset: if heading {
@@ -698,7 +708,7 @@ impl TranscriptView {
                     .map_or(0, |layout| layout.content_start())
             },
             row_bias: 0,
-        });
+        }
     }
 
     pub(crate) fn cancel_beginning(&mut self) {
@@ -727,6 +737,11 @@ impl TranscriptView {
     }
 
     pub(crate) fn set_highlight(&mut self, index: Option<usize>) {
+        if index.is_none()
+            && let Position::PromptEnd(anchor) = self.position
+        {
+            self.position = Position::Reading(anchor);
+        }
         self.highlight = index;
     }
 
@@ -742,6 +757,25 @@ impl TranscriptView {
     fn start(&mut self, cells: &[Arc<dyn HistoryCell>]) -> (usize, usize) {
         match self.position {
             Position::Latest => self.bottom_start(cells),
+            Position::PromptEnd(anchor) => {
+                let index = self.resolve(cells, anchor);
+                self.position = Position::PromptEnd(Anchor { index, ..anchor });
+                let Some(layout) = self.layout(cells, index) else {
+                    return (index, 0);
+                };
+                // The preview has no viewport until paint. Reflow and older pages can
+                // change how much history fits above the prompt on later frames.
+                let height = usize::from(self.area.height);
+                if layout.row_count() > height {
+                    return (index, usize::from(layout.separated));
+                }
+                self.move_rows(
+                    cells,
+                    index,
+                    layout.row_count(),
+                    -(self.area.height as isize),
+                )
+            }
             Position::Reading(anchor) => {
                 let index = self.resolve(cells, anchor);
                 let row = self.layout(cells, index).map_or(/*default*/ 0, |layout| {
