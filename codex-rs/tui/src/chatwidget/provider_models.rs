@@ -8,6 +8,7 @@ use super::SelectionItem;
 use super::SelectionViewParams;
 use crate::app::ProviderModelChoice;
 use crate::app::ProviderModelEvent;
+use crate::bottom_pane::SearchMode;
 use crate::model_catalog::ModelListing;
 
 use codex_app_server_protocol::ModelProviderOption;
@@ -81,6 +82,8 @@ impl ChatWidget {
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(PROVIDER_MODELS_VIEW),
             title: Some("Loading models…".into()),
+            is_searchable: true,
+            search_mode: SearchMode::ImmediateWithSlash,
             ..SelectionViewParams::picker()
         });
     }
@@ -111,7 +114,7 @@ impl ChatWidget {
             match models {
                 Ok(models) => {
                     for model in models.iter().filter(|model| model.show_in_picker) {
-                        ids.push(format!("{}/{}", provider.id, model.model));
+                        let id = format!("{}/{}", provider.id, model.model);
                         let provider = provider.clone();
                         let model = model.clone();
                         let current = if self.openrouter_batch_selected() {
@@ -124,8 +127,8 @@ impl ChatWidget {
                             description: Some(model.description.clone()),
                             is_current: current && provider.id == self.config.model_provider_id,
                             search_value: Some(format!(
-                                "{} {} {}",
-                                provider.name, model.display_name, model.model
+                                "{} {} {}\n{id}\n{}",
+                                provider.name, model.display_name, model.model, model.description
                             )),
                             actions: vec![Box::new(move |tx| {
                                 tx.send(AppEvent::OpenProviderReasoning {
@@ -136,6 +139,7 @@ impl ChatWidget {
                             dismiss_on_select: true,
                             ..Default::default()
                         });
+                        ids.push(id);
                     }
                 }
                 Err(error) => {
@@ -151,8 +155,10 @@ impl ChatWidget {
             if provider.id == codex_model_provider_info::OPENROUTER_PROVIDER_ID {
                 let provider = provider.clone();
                 ids.push(format!("provider:{}", provider.id));
+                let name = "Browse OpenRouter…";
                 items.push(SelectionItem {
-                    name: "Browse OpenRouter…".into(),
+                    name: name.into(),
+                    search_value: Some(name.into()),
                     actions: vec![Box::new(move |tx| {
                         tx.send(AppEvent::ProviderModel(ProviderModelEvent::Open(
                             provider.clone(),
@@ -171,6 +177,7 @@ impl ChatWidget {
                 initial_selected_idx: items.iter().position(|item| item.is_current),
                 is_searchable: true,
                 items,
+                search_mode: SearchMode::ImmediateWithSlash,
                 ..SelectionViewParams::picker()
             },
         );
