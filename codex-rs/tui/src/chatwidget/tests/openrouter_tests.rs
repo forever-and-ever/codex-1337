@@ -17,6 +17,7 @@ async fn openrouter_model_menu_snapshot() {
 
     let (mut chat, mut rx, _op_rx) = Box::pin(make_chatwidget_manual(None)).await;
     let mut model = chat.model_catalog.models()[0].clone();
+    model.show_in_picker = true;
     model.model = "moonshotai/kimi-k3".into();
     model.display_name = "Kimi K3".into();
     model.description = "$0.30 in · $11.94 out per M · 1M context".into();
@@ -38,6 +39,21 @@ async fn openrouter_model_menu_snapshot() {
         name: name.into(),
     })
     .to_vec();
+    let request = uuid::Uuid::new_v4();
+    chat.show_draft_models_loading(request);
+    for c in "/SeAr".chars() {
+        chat.handle_key_event(KeyEvent::from(KeyCode::Char(c)));
+    }
+    chat.show_draft_models(
+        request,
+        Ok(vec![(providers[2].clone(), Ok(models.clone()))]),
+        /*cached_live*/ false,
+    );
+    let filtered = render_bottom_popup(&chat, 100);
+    assert!(filtered.contains("research"), "{filtered}");
+    assert!(!filtered.contains("Kimi K3"), "{filtered}");
+    chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
+
     let selected = "moonshotai/kimi-k3".parse().unwrap();
     chat.show_openrouter_models(
         ModelMenu::New(providers[2].clone()),

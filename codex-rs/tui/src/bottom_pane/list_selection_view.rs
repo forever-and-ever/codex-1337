@@ -340,6 +340,7 @@ impl Default for SelectionViewParams {
 pub(crate) enum SearchMode {
     #[default]
     Immediate,
+    ImmediateWithSlash,
     OnDemand(KeyBinding),
 }
 
@@ -503,7 +504,7 @@ impl ListSelectionView {
             Some(active_tab_idx.unwrap_or(0))
         };
         let has_initial_selected_idx = params.initial_selected_idx.is_some();
-        let search_active = matches!(params.search_mode, SearchMode::Immediate)
+        let search_active = !matches!(params.search_mode, SearchMode::OnDemand(_))
             || params.initial_search_query.is_some();
         let search_query = params.initial_search_query.unwrap_or_default();
         let mut s = Self {
@@ -703,8 +704,15 @@ impl ListSelectionView {
                     .flatten()
             });
 
-        if self.is_searchable && !self.search_query.is_empty() {
-            let query_lower = self.search_query.to_lowercase();
+        let query = match self.search_mode {
+            SearchMode::ImmediateWithSlash => self
+                .search_query
+                .strip_prefix('/')
+                .unwrap_or(&self.search_query),
+            SearchMode::Immediate | SearchMode::OnDemand(_) => &self.search_query,
+        };
+        if self.is_searchable && !query.is_empty() {
+            let query_lower = query.to_lowercase();
             self.filtered_indices = self
                 .active_items()
                 .iter()

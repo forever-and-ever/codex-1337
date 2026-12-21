@@ -10,6 +10,7 @@ use super::SelectionItem;
 use super::SelectionViewParams;
 use super::ThreadId;
 use super::key_hint;
+use crate::bottom_pane::SearchMode;
 use crate::openrouter::ACCOUNT_SELECTION_VIEW;
 use crate::openrouter::Event;
 use crate::openrouter::ModelMenu;
@@ -184,7 +185,10 @@ impl ChatWidget {
                                 batch_base.as_deref() == Some(self.current_model())
                             }
                         },
-                    search_value: Some(format!("{} {}", model.model, model.display_name)),
+                    search_value: Some(format!(
+                        "{} {}\n{}",
+                        model.model, model.display_name, model.description
+                    )),
                     actions: vec![Box::new(move |tx| match &menu {
                         ModelMenu::Current if batch_base.is_some() => {
                             if let Some(thread_id) = thread_id {
@@ -238,6 +242,7 @@ impl ChatWidget {
             items,
             is_searchable: true,
             footer_hint: Some(crate::openrouter::MODEL_FOOTER.into()),
+            search_mode: SearchMode::ImmediateWithSlash,
             ..SelectionViewParams::picker()
         }
     }
