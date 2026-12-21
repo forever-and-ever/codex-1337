@@ -115,6 +115,8 @@ impl App {
                     | AppEvent::SelectTranscriptCopy { .. }
                     | AppEvent::TranscriptCopyClosed
                     | AppEvent::InsertHistoryCell(_)
+                    | AppEvent::BindUserPrompt { .. }
+                    | AppEvent::WithdrawPromptEcho { .. }
                     | AppEvent::DiscardStreamItems(_)
                     | AppEvent::CodeModeTranscript { .. }
                     | AppEvent::CodeModeProjection { .. }
@@ -721,6 +723,11 @@ impl App {
                     cell = Box::new(user);
                 }
                 self.insert_history_cell(tui, cell);
+            }
+            AppEvent::WithdrawPromptEcho { thread_id, client_id } => {
+                if self.chat_widget.thread_id() == Some(thread_id) {
+                    self.withdraw_prompt_echo(tui, &client_id);
+                }
             }
             AppEvent::BindUserPrompt { thread_id, identity, timestamp } => {
                 if self.chat_widget.thread_id() == Some(thread_id) {

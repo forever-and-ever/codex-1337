@@ -72,6 +72,7 @@ REQUIRED = {
         "delivery::Queued::blocks_autosend",
         "delivery::Queued::confirmed",
         "delivery::Queued::prepend",
+        "delivery::reconcile",
         "dispatch::Effect::failed",
         "dispatch::Phase::blocks_barrier",
         "dispatch::Phase::eligible",

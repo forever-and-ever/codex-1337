@@ -143,10 +143,12 @@ impl ChatWidget {
         self.update_task_running_state();
     }
 
-    pub(super) fn reconcile_recovered_messages(&mut self, confirmed_message_ids: &[String]) {
+    pub(crate) fn reconcile_recovered_messages(&mut self, confirmed_message_ids: &[String]) {
         self.input_queue
             .queued_user_messages
             .retain(|message| !message.confirmed(confirmed_message_ids));
+        self.input_queue.recovered_queue &= self.input_queue.has_queued_follow_up_messages()
+            || self.input_queue.pending_steer.is_some();
         self.refresh_pending_input_preview();
     }
 
@@ -160,6 +162,7 @@ impl ChatWidget {
         self.turn_lifecycle.restore_running(false, Instant::now());
         self.review.is_review_mode = false;
         self.mcp_startup_status = None;
+        self.reclaim_pending_prompt();
         self.input_queue.pause_unavailable_thread();
         self.update_task_running_state();
         self.refresh_pending_input_preview();

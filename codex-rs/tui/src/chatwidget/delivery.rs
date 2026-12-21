@@ -60,6 +60,33 @@ pub(super) enum MessageDelivery {
     Unconfirmed(Option<String>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum Recovery {
+    Unrelated,
+    WithdrawEcho,
+    KeepReceipt,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures
+        #![verifier::proof_note("Only a matching provisional echo yields to a recovered draft")]
+        (out is Unrelated) == !(shown is Some && shown->Some_0@ == id@),
+        (out is WithdrawEcho) == (shown is Some && shown->Some_0@ == id@ && !confirmed),
+        (out is KeepReceipt) == (shown is Some && shown->Some_0@ == id@ && confirmed),
+))]
+pub(crate) fn reconcile(id: &str, shown: Option<&str>, confirmed: bool) -> Recovery {
+    match shown {
+        Some(other) if other == id => {
+            if confirmed {
+                Recovery::KeepReceipt
+            } else {
+                Recovery::WithdrawEcho
+            }
+        }
+        _ => Recovery::Unrelated,
+    }
+}
+
 #[cfg_attr(
     not(verus_keep_ghost),
     derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)

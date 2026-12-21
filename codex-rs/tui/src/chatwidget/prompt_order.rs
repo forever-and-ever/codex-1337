@@ -50,6 +50,48 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn reclaim_prompt(&mut self, client_id: &str) -> bool {
+        use super::delivery::Recovery;
+
+        match self.last_rendered_user_prompt.recovery(client_id) {
+            Recovery::KeepReceipt => {
+                if self
+                    .input_queue
+                    .turn
+                    .submitted()
+                    .is_some_and(|input| input.client_id == client_id)
+                {
+                    self.input_queue.turn.started();
+                }
+                return false;
+            }
+            Recovery::WithdrawEcho => {
+                self.last_rendered_user_prompt = UserPromptIdentity::default();
+                self.last_rendered_user_message_display = None;
+            }
+            Recovery::Unrelated => {}
+        }
+        if let Some(thread_id) = self.thread_id {
+            self.app_event_tx.send(AppEvent::WithdrawPromptEcho {
+                thread_id,
+                client_id: client_id.to_owned(),
+            });
+        }
+        true
+    }
+
+    pub(super) fn reclaim_pending_prompt(&mut self) {
+        if self.input_queue.turn.is_pending()
+            && let Some(id) = self
+                .input_queue
+                .turn
+                .submitted()
+                .map(|input| input.client_id.clone())
+        {
+            self.reclaim_prompt(&id);
+        }
+    }
+
     pub(super) fn bind_user_prompt(
         &self,
         identity: &UserPromptIdentity,

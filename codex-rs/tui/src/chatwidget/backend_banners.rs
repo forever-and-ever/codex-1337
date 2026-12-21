@@ -218,6 +218,7 @@ impl ChatWidget {
         if !self.model_settings_block_submission() {
             return false;
         }
+        self.reclaim_pending_prompt();
         if self.input_queue.turn.is_pending()
             && let Some(message) = std::mem::take(&mut self.input_queue.turn).into_queued(false)
         {

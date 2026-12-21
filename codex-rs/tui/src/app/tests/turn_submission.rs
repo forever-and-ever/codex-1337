@@ -41,23 +41,17 @@ async fn turn_start_failure_is_shown_without_exiting() -> Result<()> {
 
     assert!(matches!(control, AppRunControl::Continue));
     app.settle_turn_submissions(&mut app_server).await?;
-    let error_cell = std::iter::from_fn(|| app_event_rx.try_recv().ok())
-        .find_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell) => Some(cell),
-            _ => None,
-        })
-        .expect("turn/start failure should be added to history");
+    while let Ok(event) = app_event_rx.try_recv() {
+        app.handle_event(&mut tui, &mut app_server, event).await?;
+    }
+    assert!(render_bottom_popup(&app.chat_widget, 80).contains("Held: hello"));
     let transcript = app
         .transcript_cells
         .iter()
         .map(|cell| lines_to_single_string(&cell.display_lines(/*width*/ 80)))
-        .chain(std::iter::once(lines_to_single_string(
-            &error_cell.display_lines(/*width*/ 80),
-        )))
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!(transcript, @r"
-    › hello
     ■ Failed to start turn: turn/start failed in TUI: turn/start failed: thread not found: 123e4567-e89b-12d3-a456-426614174000 (code -32600)
     ");
 

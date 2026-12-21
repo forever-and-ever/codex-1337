@@ -277,7 +277,7 @@ mod work_status;
 use self::goal_status::GoalStatusState;
 #[cfg(test)]
 use self::goal_status::goal_status_indicator_from_app_goal;
-mod delivery;
+pub(crate) mod delivery;
 pub(crate) mod goal_command;
 mod goal_menu;
 mod input_queue;

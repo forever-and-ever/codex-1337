@@ -8,6 +8,37 @@ use crate::prompt_order::{self};
 use std::sync::Arc;
 
 impl App {
+    pub(super) fn withdraw_prompt_echo(&mut self, tui: &mut tui::Tui, client_id: &str) {
+        use crate::chatwidget::delivery::Recovery;
+
+        let Some((index, resolution)) =
+            self.transcript_cells
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, cell)| {
+                    let user = cell.as_any().downcast_ref::<UserHistoryCell>()?;
+                    let resolution = user.prompt_identity.recovery(client_id);
+                    (!matches!(resolution, Recovery::Unrelated)).then_some((index, resolution))
+                })
+        else {
+            return;
+        };
+        if matches!(resolution, Recovery::KeepReceipt) {
+            self.chat_widget
+                .reconcile_recovered_messages(&[client_id.to_owned()]);
+            return;
+        }
+        self.commit_transcript_splice(
+            tui,
+            TranscriptSplice::Members {
+                range: index..index + 1,
+                cells: Vec::new(),
+                retained: Vec::new(),
+            },
+        );
+    }
+
     pub(super) fn bind_user_prompt_identity(
         &mut self,
         tui: &mut tui::Tui,

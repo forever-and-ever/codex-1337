@@ -95,6 +95,11 @@ requires the active recipient capability.
   the matching receipt resolves that send. Respect dependencies and require
   a current navigation ticket (ID, generation, epoch). Restore text only
   in its thread.
+- After recovery an input cannot appear both as a draft and as a
+  transcript prompt. Match by conversation and client message ID.
+  Withdraw only provisional echoes. A refusal returns an unsent draft;
+  unknown delivery retains the ID so a matching receipt wins in either
+  order. Distinguish held drafts from sends of unknown outcome.
 - A queued input reserves its own row and turn. A receipt fixes the owner
   and disposition. An equal replay is inert; a contradiction fails without
   mutation. Only confirmed agreement enables one cleanup. A veto never
