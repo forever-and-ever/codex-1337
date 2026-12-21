@@ -1115,6 +1115,7 @@ impl Session {
             &model_info,
         );
         if parent_thread_id.is_none()
+            && config.model_provider.requires_openai_auth
             && auth_manager.is_account_scoped()
             && let Some(id) = auth_manager.selected_account_id()
         {
