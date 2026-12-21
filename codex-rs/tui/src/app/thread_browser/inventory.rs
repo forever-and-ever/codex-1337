@@ -504,11 +504,11 @@ async fn read_page(
     };
     let mut rows = Vec::new();
     let mut seen_cursors = cursor.iter().cloned().collect::<HashSet<_>>();
-    let mut remaining = usize::from(RECENT_HERE);
+    let mut remaining = RECENT_HERE;
     for _ in 0..SEARCH_SCAN_PAGES {
         let mut page = loop {
             let limit = if query.promote {
-                u32::try_from(remaining).expect("remaining slots fit in u8")
+                u32::from(remaining)
             } else if search.is_empty() || store == Store::Default {
                 PAGE_SIZE
             } else {
@@ -578,14 +578,11 @@ async fn read_page(
         let start = rows.len();
         rows.extend(raw);
         if query.promote {
-            remaining = remaining.saturating_sub(
-                rows[start..]
-                    .iter()
-                    .filter(|(_, thread, _)| {
-                        AgentsOverviewGroup::for_thread(thread) == AgentsOverviewGroup::Stopped
-                    })
-                    .count(),
-            );
+            for (_, thread, _) in &rows[start..] {
+                if AgentsOverviewGroup::for_thread(thread) == AgentsOverviewGroup::Stopped {
+                    remaining = remaining.saturating_sub(1);
+                }
+            }
             if remaining == 0 || cursor.is_none() {
                 break;
             }

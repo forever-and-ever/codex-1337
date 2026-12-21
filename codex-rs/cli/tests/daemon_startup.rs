@@ -337,7 +337,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
         } else if elevated_launch || command == "restrictive-job" && elevated {
             if let Some(action) = command.strip_prefix("elevated-") {
                 args.push(action.into());
-                steps.push_back(("Thisdirectory", b"\x1b"));
+                steps.push_back(("Notasksyet", b"\x1b"));
             }
             steps.push_back(("GPT-5.6-Terra", b"\x14"));
             "Runningasadministrator:sharedbackgroundserverdisabled."
@@ -368,7 +368,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             }
         } else if quit_history {
             args.extend(["fork".into(), "--no-daemon".into()]);
-            steps.push_back(("Nosessionsyet", b"\x03"));
+            steps.push_back(("Notasksyet", b"\x03"));
             ""
         } else {
             args.extend([command.into(), "--strict-config".into()]);
@@ -395,11 +395,11 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     sessions.join(format!("rollout-2025-01-05T12-00-00-{thread_id}.jsonl")),
                     format!("{metadata}\n{message}\n"),
                 )?;
-                steps.push_back(("Thisdirectory", b""));
+                steps.push_back(("Agentcommandcenter", b""));
                 steps.push_back(("Savedresumesession", b"\r"));
             } else {
-                steps.push_back(("Forkaprevioussession", b""));
-                steps.push_back(("Nosessionsyet", b"\x1b"));
+                steps.push_back(("Forkaconversation", b""));
+                steps.push_back(("Notasksyet", b"\x1b"));
             }
             if elevated {
                 steps.push_back(("GPT-5.6-Terra", b"\x14"));

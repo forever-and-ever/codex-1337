@@ -6,4 +6,4 @@ export type ThreadForkNotice = {
 /**
  * Free-form user context, separate from the conversation name.
  */
-reason?: string | null, };
+reason?: string, };

@@ -659,7 +659,8 @@ pub struct TurnsPage {
 #[ts(export_to = "v2/")]
 pub struct ThreadForkNotice {
     /// Free-form user context, separate from the conversation name.
-    #[ts(optional = nullable)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub reason: Option<String>,
 }
 
