@@ -437,6 +437,11 @@ notes; neither closing the review nor restarting the TUI sends anything.
 versions belong to the same conversation, not to separate entries in Agents.
 Prompts without siblings have no number.
 
+For a separate conversation, use `/fork`. The child sees where the histories
+split. Add a reason with `/fork compare the two designs`; it appears under
+**Injection · Fork** when the model reads it. To name the chat instead, use
+`/fork --name Alternatives`.
+
 **Alt+Z** opens dialogue mode and temporarily folds Response blocks so the
 prompts are easy to scan. When you keep a branch or select a prompt to edit,
 replies reopen unless you had folded them yourself. ↑/↓ choose a prompt.

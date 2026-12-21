@@ -164,8 +164,7 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
-        name: Option<String>,
-        conflict_thread_ids: Vec<String>,
+        argument: Option<crate::app_server_session::ForkArgument>,
         from_agents_overview: bool,
     ) {
         let from_locked_thread = self.chat_widget.is_external_writer_view();
@@ -187,7 +186,7 @@ impl App {
             return;
         }
 
-        self.enqueue_ordinary_fork(app_server, name, conflict_thread_ids, from_agents_overview);
+        self.enqueue_ordinary_fork(app_server, argument, from_agents_overview);
         tui.frame_requester().schedule_frame();
     }
 }

@@ -2068,7 +2068,8 @@ impl Session {
             state.last_started_turn_id = last_started_turn_id;
             // TELOS(interleaved-turn-accounting): late old-turn usage must not hide the resumed turn's subtotal.
             crate::state::token_accounting::restore(&mut state, rollout_items);
-            state.step_mark = step_admission::StepMark::orphaned(rollout_items, self.thread_id);
+            (state.step_mark, state.pending_fork_notice) =
+                step_admission::StepMark::orphaned(rollout_items, self.thread_id);
             state.turn_attribution = turn_attribution;
             state.restored_turn_routing = restored_turn_routing;
             if let Some(mut world_state) = world_state_baseline {

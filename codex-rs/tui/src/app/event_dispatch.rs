@@ -590,8 +590,8 @@ impl App {
             AppEvent::DeleteCurrentThread => {
                 return self.delete_current_thread(tui, app_server).await;
             }
-            AppEvent::ForkCurrentSession { name } => {
-                self.fork_current_thread(tui, app_server, name, Vec::new(), false);
+            AppEvent::ForkCurrentSession { argument } => {
+                self.fork_current_thread(tui, app_server, argument, false);
                 self.chat_widget.maybe_send_next_queued_input();
                 tui.frame_requester().schedule_frame();
             }
@@ -2800,7 +2800,7 @@ impl App {
                         if self.chat_widget.thread_id() != Some(thread_id) {
                             self.chat_widget.add_error_message("Fork canceled because the source thread changed.".to_string());
                         } else {
-                            self.fork_current_thread(tui, app_server, Some(name), conflict_thread_ids, /*from_agents_overview*/ false);
+                            self.fork_current_thread(tui, app_server, Some(crate::app_server_session::ForkArgument::Name { name, conflict_thread_ids }), /*from_agents_overview*/ false);
                             self.chat_widget.maybe_send_next_queued_input();
                         }
                     }

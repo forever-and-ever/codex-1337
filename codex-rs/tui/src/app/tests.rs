@@ -3647,7 +3647,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         app.chat_widget.restore_user_message_to_composer("/fork investigation".into());
         app.chat_widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(std::iter::from_fn(|| app_event_rx.try_recv().ok()).any(|event|
-            matches!(event, AppEvent::ForkCurrentSession { name: Some(name) } if name == "investigation")));
+            matches!(event, AppEvent::ForkCurrentSession { argument: Some(crate::app_server_session::ForkArgument::Reason(reason)) } if reason == "investigation")));
         // A family override is independent of config and survives a fresh app-server/runtime.
         app.handle_event(&mut tui, &mut app_server, AppEvent::SyntaxThemeSelected { name: "eclipse".into() }).await?;
         settle_theme(&mut app, &mut tui, &mut app_server).await?;
@@ -3694,7 +3694,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
         app.config.cwd = app.config.codex_home.abs();
         app.config.service_tier = Some("fast".to_string());
         Box::pin(app.handle_event_and_settle_navigation(&mut tui, &mut app_server,
-            AppEvent::ForkCurrentSession { name: Some("investigation".to_string()) })).await?;
+            AppEvent::ForkCurrentSession { argument: Some(crate::app_server_session::ForkArgument::Reason("investigation".to_string())) })).await?;
         let fork_id = app.chat_widget.thread_id().expect("fork thread");
         assert_ne!(fork_id, child_thread_ids[1]);
         assert_eq!(app.primary_thread_id, Some(fork_id));
@@ -4424,7 +4424,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
         boxed_future!(app.handle_event(
             &mut tui,
             &mut server,
-            AppEvent::ForkCurrentSession { name: None }
+            AppEvent::ForkCurrentSession { argument: None }
         ))
         .await?;
         app.settle_navigation(&mut tui, &mut server).await?;

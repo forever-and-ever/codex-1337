@@ -51,8 +51,8 @@ pub(crate) async fn thread_goal_set(
 use crate::app_event::PermissionProfileSelection;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerStartedThread;
+use crate::app_server_session::ForkArgument;
 use crate::app_server_session::ForkGoalContinuation;
-use crate::app_server_session::ForkName;
 use crate::app_server_session::is_thread_settings_update_unsupported;
 use crate::app_server_session::session_preparation::RequestPolicy;
 use crate::legacy_core::config::Config;
@@ -86,7 +86,7 @@ impl AppServerSession {
         before_turn_id: Option<String>,
         goal_continuation: ForkGoalContinuation,
         selected_profile: Option<&PermissionProfileSelection>,
-        name: Option<ForkName>,
+        argument: Option<ForkArgument>,
     ) -> Result<AppServerStartedThread> {
         let prepared = Box::pin(
             self.prepare_fork_thread(
@@ -99,7 +99,7 @@ impl AppServerSession {
                 before_turn_id,
                 goal_continuation,
                 selected_profile,
-                name,
+                argument,
             )
             .run(),
         )

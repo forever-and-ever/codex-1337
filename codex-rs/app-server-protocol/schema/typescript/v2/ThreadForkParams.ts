@@ -5,6 +5,7 @@ import type { JsonValue } from "../serde_json/JsonValue";
 import type { ApprovalsReviewer } from "./ApprovalsReviewer";
 import type { AskForApproval } from "./AskForApproval";
 import type { SandboxMode } from "./SandboxMode";
+import type { ThreadForkNotice } from "./ThreadForkNotice";
 import type { ThreadForkSnapshot } from "./ThreadForkSnapshot";
 import type { ThreadSource } from "./ThreadSource";
 
@@ -22,6 +23,9 @@ export type ThreadForkParams = {threadId: string, /**
  * How to close an inherited unfinished turn; omission retains interruption semantics.
  */
 snapshot?: ThreadForkSnapshot, /**
+ * Append an ordinary interactive fork boundary to the child's context.
+ */
+notice?: ThreadForkNotice, /**
  * Explicit name for the new conversation; omission allocates a fork name.
  */
 name?: string | null, /**

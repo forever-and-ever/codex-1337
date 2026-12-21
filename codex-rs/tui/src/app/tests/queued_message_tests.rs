@@ -1220,7 +1220,7 @@ async fn stalled_submission_does_not_block_queued_edit_or_typing() -> Result<()>
     }))?]).await?;
     let forks_before = recorded_params(&requests, "thread/fork").len();
     let source_draft = recovered_message(&mut app);
-    app.fork_current_thread(&mut tui, &mut server, None, Vec::new(), false);
+    app.fork_current_thread(&mut tui, &mut server, None, false);
     Box::pin(time::timeout(Duration::from_secs(5), async {
         while recorded_params(&requests, "thread/fork").len() == forks_before {
             tokio::select! {

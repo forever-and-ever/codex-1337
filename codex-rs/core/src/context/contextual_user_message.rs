@@ -24,6 +24,7 @@ use crate::image_preparation::ImagePreparationError;
 
 const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     UserInstructions::matches_text,
+    super::ForkNotice::matches_text,
     super::world_state::is_instruction_diff,
     UserDelegationReceipt::matches_text,
     EnvironmentsState::matches_text,

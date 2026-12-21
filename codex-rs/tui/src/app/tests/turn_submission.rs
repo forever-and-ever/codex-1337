@@ -309,7 +309,7 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
             user_message: Some("Do not fork this stopped thread".into()),
             mode: crate::app_event::SideStartMode::Reuse,
         },
-        AppEvent::ForkCurrentSession { name: None },
+        AppEvent::ForkCurrentSession { argument: None },
         AppEvent::OpenAgentPicker,
         AppEvent::SelectAgentThread(thread_id),
     ] {

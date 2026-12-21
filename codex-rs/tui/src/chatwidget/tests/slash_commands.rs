@@ -3231,7 +3231,7 @@ async fn slash_fork_requests_current_fork() {
 
         assert_matches!(
             rx.try_recv(),
-            Ok(AppEvent::ForkCurrentSession { name: None })
+            Ok(AppEvent::ForkCurrentSession { argument: None })
         );
         assert!(drain_insert_history_transcript(&mut rx).is_empty());
         assert!(!chat.bottom_pane.has_active_view());
@@ -3245,7 +3245,7 @@ async fn slash_fork_with_name_requests_named_fork() {
         chat.turn_lifecycle.agent_turn_running = running;
         chat.bottom_pane.set_task_running(running);
         chat.bottom_pane.set_composer_text(
-            "/fork   Add User  ".to_string(),
+            "/fork --name   Add User  ".to_string(),
             Vec::new(),
             Vec::new(),
         );
@@ -3257,7 +3257,7 @@ async fn slash_fork_with_name_requests_named_fork() {
         assert_matches!(
             rx.try_recv(),
             Ok(AppEvent::ForkCurrentSession {
-                name: Some(name)
+                argument: Some(crate::app_server_session::ForkArgument::Name { name, .. })
             }) if name == "Add User"
         );
         assert!(drain_insert_history_transcript(&mut rx).is_empty());

@@ -106,7 +106,7 @@ impl SlashCommand {
             SlashCommand::Archive => "archive this session",
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
-            SlashCommand::Fork => "fork the current chat",
+            SlashCommand::Fork => "fork the current chat [reason | --name NAME]",
             SlashCommand::Farm => "delegate a task with the current conversation",
             SlashCommand::Jira => "browse this project's issues",
             SlashCommand::FarmFresh => "delegate a task without conversation history",

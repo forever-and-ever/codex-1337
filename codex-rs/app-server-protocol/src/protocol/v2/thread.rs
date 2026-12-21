@@ -654,6 +654,15 @@ pub struct TurnsPage {
     pub backwards_cursor: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadForkNotice {
+    /// Free-form user context, separate from the conversation name.
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+}
+
 impl From<ThreadTurnsListResponse> for TurnsPage {
     fn from(response: ThreadTurnsListResponse) -> Self {
         Self {
@@ -689,6 +698,10 @@ pub struct ThreadForkParams {
     /// How to close an inherited unfinished turn; omission retains interruption semantics.
     #[serde(default, skip_serializing_if = "super::ThreadForkSnapshot::is_default")]
     pub snapshot: super::ThreadForkSnapshot,
+    /// Append an ordinary interactive fork boundary to the child's context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notice: Option<ThreadForkNotice>,
     /// Explicit name for the new conversation; omission allocates a fork name.
     #[ts(optional = nullable)]
     pub name: Option<String>,

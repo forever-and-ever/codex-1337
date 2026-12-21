@@ -21,6 +21,13 @@ effect may have landed, what remains owed, and what the user or model sees.
 For example a request lost before dispatch and one whose reply was lost
 can leave identical screens. Only the first is safe to resend on that basis.
 
+An ordinary interactive fork appends one contextual notice to the child's
+inherited prefix, never to the source. Its optional reason is user text,
+not a command or a new turn. The first request reading the notice exposes
+its text and estimated cost like other injections. Reopening a fork never
+adds another notice. Side chats, retries and delegated work have their own
+boundaries.
+
 ## Authority
 
 - For a trusted Git checkout, the branch owns its ordinary project files.
