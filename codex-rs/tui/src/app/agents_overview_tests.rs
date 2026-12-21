@@ -3383,6 +3383,43 @@ async fn command_center_new_opens_directory_picker_and_leaves_metadata_text_alon
 }
 
 #[tokio::test]
+async fn new_task_chooses_an_existing_match_or_the_literal_path_on_the_same_host() -> Result<()> {
+    use crate::app::agents_task_directory::TaskDirectoryRequest;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    for path in ["/tmp/zulu", "/tmp/alpha", "/tmp/alpha/sub"] {
+        let id = ThreadId::new();
+        let mut thread = overview_thread(id, None, "Task", ThreadStatus::Idle);
+        thread.cwd = test_path_buf(path).abs().into();
+        app.agents_overview.threads.insert(id, Some(thread));
+    }
+    let view = app.agents_overview_view(Vec::new(), None);
+    app.chat_widget.show_bottom_pane_view(Box::new(view));
+    for (query, expected) in [("ALP", "/tmp/alpha"), ("/tmp/a  b", "/tmp/a  b")] {
+        app.handle_agents_task_directory(&server, TaskDirectoryRequest::Open(server.backend_id()));
+        if query.starts_with('/') {
+            app.chat_widget.handle_paste(query.to_owned());
+        } else {
+            for ch in query.chars() {
+                app.chat_widget.handle_key_event(KeyCode::Char(ch).into());
+            }
+        }
+        app.chat_widget.handle_key_event(KeyCode::Enter.into());
+        let choice = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+            AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Choose(origin, cwd)) => {
+                assert!(origin.matches(&app, &server));
+                Some(cwd)
+            }
+            _ => None,
+        });
+        assert_eq!(choice, Some(test_path_buf(expected).abs()));
+    }
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn daemon_start_result_snapshots() -> Result<()> {
     let (mut app, mut events, _ops) = crate::app::tests::make_test_app_with_channels().await;
     let mut server =
