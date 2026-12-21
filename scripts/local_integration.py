@@ -184,7 +184,7 @@ def launcher_contents(distributions: Path, channel: str) -> str:
 for arg do
     [ "$arg" = --enclave ] || continue
     if [ "$#" -ne 1 ]; then
-        echo 'Use codex --enclave alone. Enter your prompt in the private window.' >&2
+        echo 'Use codex --enclave alone. Enter your prompt after signing in.' >&2
         exit 64
     fi
     if [ ! -x /usr/local/libexec/codex-enclave/window.py ]; then

@@ -1,9 +1,13 @@
 # Offline workspace
 
-Run `codex --enclave` on a provisioned X11 desktop. Sign in with the
-offline account, then unlock the vault with its own passphrase. The normal
-Codex daemon, account and home stay outside. Use Ctrl+C to interrupt a
-reply and `/compact` to summarize with the same local model.
+Run `codex --enclave` on the provisioned host. On a local X11 desktop it
+opens a dedicated window. If you SSH in as your ordinary user, it runs in
+that terminal. For a one-shot SSH command, use `ssh -t HOST codex --enclave`.
+
+Sign in with the offline account, then unlock the vault with its own
+passphrase. The normal Codex daemon, account and home stay outside.
+Use Ctrl+C to interrupt a reply and `/compact` to summarize with the
+same local model.
 
 The model can read, change and delete anything in `/work` without further
 approval. Its `workspace` tool starts a fresh Bash process there with
@@ -11,15 +15,17 @@ Python 3, ripgrep and core utilities. Each command gets 60 seconds and
 32 KiB of output. Cancellation stops execution; it doesn't undo writes.
 There's no web access, MCP or mounted desktop folder.
 
-Quit, close the window or let the keyboard idle timer expire to lock
-the vault. The timer starts at unlock and runs through model loading and
-inference. Ctrl+C also cancels startup. The work files, private
-prompt, client settings and chat history survive. Only one login or
-external mount can use the vault at a time.
+Quit, close the terminal or let the keyboard idle timer expire to lock
+the vault. A dropped connection may take time to register. Quit before
+detaching a terminal multiplexer. The timer starts at unlock and runs
+through model loading and inference. Ctrl+C also cancels startup.
+
+Work files, the private prompt, client settings and chat history survive.
+Only one login or external mount can use the vault at a time.
 
 ## Working outside Codex
 
-Close the enclave window. From an ordinary local terminal:
+End the enclave session. From an ordinary terminal on the host:
 
 ```sh
 sudo /usr/local/libexec/codex-enclave/admin.py mount
@@ -65,6 +71,9 @@ workspace cannot consume the home's free blocks or inodes. Encryption
 protects the closed vault's confidentiality, not its integrity against
 offline modification. Use the helper for both mounts; opening the same
 image separately under another name can corrupt it.
+
+**Use a trusted SSH client.** The terminal's usual scrollback, logging
+and clipboard settings apply. The offline account itself stays closed to SSH.
 
 **Trust the desktop.** The terminal relay filters title and clipboard
 commands, but X11 clients can observe input and pixels. Mouse selection

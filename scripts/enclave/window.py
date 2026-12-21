@@ -14,6 +14,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
+def foreground_terminal() -> bool:
+    try:
+        return (
+            all(os.isatty(fd) for fd in range(3))
+            and len({os.ttyname(fd) for fd in range(3)}) == 1
+            and os.tcgetpgrp(0) == os.getpgrp()
+        )
+    except OSError:
+        return False
+
+
 def main() -> None:
     sys.path.insert(0, str(ROOT))
     from settings import Settings
@@ -21,15 +32,22 @@ def main() -> None:
     display = os.environ.get("DISPLAY", "")
     if (
         sys.argv[1:] not in ([], ["--login"])
-        or os.getuid() == 0
+        or not os.getuid()
         or os.getuid() != os.geteuid()
-        or not re.fullmatch(r":[0-9]+(?:\.[0-9]+)?", display)
-        or any(k in os.environ for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
     ):
-        sys.exit("Run codex --enclave from your local X11 desktop.")
-    if sys.argv[1:]:
-        if not os.isatty(0) or not os.isatty(1):
-            sys.exit("A login terminal is required.")
+        sys.exit("Run codex --enclave as your ordinary user.")
+    # SSH selects the terminal, never the account or authentication policy.
+    ssh = any(k in os.environ for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+    if not ssh and not re.fullmatch(r":[0-9]+(?:\.[0-9]+)?", display):
+        sys.exit("Run codex --enclave on a local X11 desktop or in an SSH terminal.")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.chdir("/")
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+    if ssh or sys.argv[1:]:
+        if not foreground_terminal():
+            sys.exit(
+                "Use an interactive foreground terminal. For SSH, allocate a PTY with -t."
+            )
         config = Settings.load(ROOT)
         print(f"Offline Codex · sign in as {config.account}", flush=True)
         os.execve(
@@ -47,9 +65,6 @@ def main() -> None:
     for name in ("XAUTHORITY", "XDG_RUNTIME_DIR"):
         if name in os.environ:
             env[name] = os.environ[name]
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    os.chdir("/")
-    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     os.execve(
         "/usr/bin/alacritty",
         [

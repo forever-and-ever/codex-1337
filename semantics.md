@@ -284,8 +284,12 @@ obligations still apply wherever policy promises them.
 
 ## Offline workspace
 
-One local login and one independent vault unlock authorize one terminal
-session. No reusable grant. No inference before both. Failure never selects
+The desktop launcher opens a dedicated terminal. In an interactive SSH
+session under the ordinary account, it uses the foreground terminal instead.
+No display forwarding is required. Both paths require the same local
+offline account login and independent vault unlock for each session.
+No direct SSH login to the offline account. No reusable grant.
+No inference before both. Failure never selects
 ordinary Codex or an empty substitute home. Quit, terminal loss and keyboard
 expiry end the session and its descendants. A response, timer or repaint
 cannot extend the lease. The private mount dies with the session; no
@@ -338,6 +342,8 @@ explicit parallelism. Unsupported choices fail. A batch outside the
 allowance authorizes no part of itself.
 
 Trust the administrator, OS, installed software, login stack and desktop
-(including programs with display access). Encryption covers the closed
+(including programs with display access). Over SSH, also trust the client
+machine, transport and terminal, including any recorder or multiplexer.
+Encryption covers the closed
 vault, not an external copy, memory, host swap or hibernation, screen
 capture, privileged observation, physical erasure or side channels.
