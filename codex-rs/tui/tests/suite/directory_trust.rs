@@ -199,14 +199,15 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             "state=blocked:app=codex:kind=permission:id=startup/trust",
             "state=clear:id=startup/trust",
         ];
+        let directory_picker = "Filter folders or enter an absolute path";
         let mut consent_count = 0;
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
             ("Agent command center", b"\x0e"),
-            ("Filter folders or enter an absolute path", b"\r"),
+            (directory_picker, b"\r"),
             (prompt, b"\x1b"),
             ("Agent command center", b"\x0e"),
-            ("Filter folders or enter an absolute path", b"other-folder\r"),
+            (directory_picker, b"other-folder\r"),
             ("Folder access", b"\x1b"),
             ("Agent command center", b"\x0f"),
             ("This directory", b""),
@@ -217,7 +218,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             ("Agent command center", b""),
             // Choose the launch folder again; dashboard selection does not set a new task's cwd.
             ("Agent command center", b"\x0e"),
-            ("Filter folders or enter an absolute path", b"\r"),
+            (directory_picker, b"\r"),
             (prompt, b"\r"),
         ]
         .into_iter()
