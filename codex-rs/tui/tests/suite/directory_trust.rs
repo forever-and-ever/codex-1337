@@ -203,10 +203,10 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),
             ("Agent command center", b"\x0e"),
-            ("Choose a working directory", b"\x1b[B\r"),
+            ("Filter folders or enter an absolute path", b"\r"),
             (prompt, b"\x1b"),
             ("Agent command center", b"\x0e"),
-            ("Choose a working directory", b"other-folder\r"),
+            ("Filter folders or enter an absolute path", b"other-folder\r"),
             ("Folder access", b"\x1b"),
             ("Agent command center", b"\x0f"),
             ("This directory", b""),
@@ -217,7 +217,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             ("Agent command center", b""),
             // Choose the launch folder again; dashboard selection does not set a new task's cwd.
             ("Agent command center", b"\x0e"),
-            ("Choose a working directory", b"\x1b[B\r"),
+            ("Filter folders or enter an absolute path", b"\r"),
             (prompt, b"\r"),
         ]
         .into_iter()
