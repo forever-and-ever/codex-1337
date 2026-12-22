@@ -370,15 +370,6 @@ async fn mailbox_preemption_retains_final_without_reopening_for_queue_only_mail(
         final_answer,
         responses::ev_completed("first"),
     ]);
-    if !steer_during_drain {
-        // Mail carried into a new user turn is delivered at that turn's next
-        // sampling boundary, rather than ahead of the initial user input.
-        exchanges.push(vec![
-            responses::ev_response_created("next-boundary"),
-            responses::ev_reasoning_item("next-reasoning", &["Reading the new request"], &[]),
-            responses::ev_completed("next-boundary"),
-        ]);
-    }
     exchanges.push(vec![
         responses::ev_response_created("next"),
         responses::ev_assistant_message("next-final", "The new request is answered."),
@@ -400,36 +391,38 @@ async fn mailbox_preemption_retains_final_without_reopening_for_queue_only_mail(
         assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
         release_drain.send(()).expect("release retained final");
     }
-    let mut completed_messages = Vec::new();
-    wait_for_event(&test.codex, |event| {
-        assert!(
-            !matches!(event, EventMsg::Error(_) | EventMsg::StreamError(_)),
-            "{event:?}"
-        );
-        if let EventMsg::ItemCompleted(item) = event
-            && let codex_protocol::items::TurnItem::AgentMessage(message) = &item.item
-        {
-            completed_messages.push(message.id.clone());
-        }
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    if steer_during_drain {
-        assert_eq!(completed_messages, vec!["retained-final", "next-final"]);
+    // Ordinary mail wakes an idle recipient here. Submitting a user turn on
+    // TurnComplete races that wake and can steer it instead of starting a turn.
+    let expected_turns: &[&[&str]] = if steer_during_drain {
+        &[&["retained-final", "next-final"]]
     } else {
-        assert_eq!(completed_messages, vec!["retained-final"]);
-        assert_eq!(server.single_connection().len(), 3);
-        test.codex
-            .start_or_steer_turn(TurnInputRequest::user_input(vec![super::text(next_prompt)]))
-            .await?;
-        wait_for_event(&test.codex, |event| {
+        &[&["retained-final"], &["next-final"]]
+    };
+    let mut previous_turn = None;
+    for &expected in expected_turns {
+        let mut completed_messages = Vec::new();
+        let EventMsg::TurnComplete(turn) = wait_for_event(&test.codex, |event| {
+            assert!(
+                !matches!(event, EventMsg::Error(_) | EventMsg::StreamError(_)),
+                "{event:?}"
+            );
+            if let EventMsg::ItemCompleted(item) = event
+                && let TurnItem::AgentMessage(message) = &item.item
+            {
+                completed_messages.push(message.id.clone());
+            }
             matches!(event, EventMsg::TurnComplete(_))
         })
-        .await;
+        .await
+        else {
+            unreachable!()
+        };
+        assert_ne!(previous_turn.as_ref(), Some(&turn.turn_id));
+        previous_turn = Some(turn.turn_id);
+        assert_eq!(completed_messages, expected);
     }
     let requests = server.single_connection();
-    assert_eq!(requests.len(), if steer_during_drain { 4 } else { 5 });
+    assert_eq!(requests.len(), 4);
     assert_eq!(
         requests[2].body_json(),
         json!({
@@ -437,7 +430,7 @@ async fn mailbox_preemption_retains_final_without_reopening_for_queue_only_mail(
         }),
     );
     let input = responses::strip_response_item_ids_from_json(responses::strip_metadata_from_json(
-        requests.last().expect("mail delivery request").body_json()["input"].clone(),
+        requests[3].body_json()["input"].clone(),
     ));
     let input = input.as_array().expect("next request input");
     assert_eq!(
@@ -448,16 +441,12 @@ async fn mailbox_preemption_retains_final_without_reopening_for_queue_only_mail(
             .collect::<Vec<_>>(),
         expected_mailbox_input(),
     );
-    let first_next_input = requests[3].body_json()["input"].clone();
-    assert!(
-        first_next_input
-            .as_array()
-            .expect("next user input")
-            .iter()
-            .any(|item| {
-                item["role"] == "user"
-                    && item["content"] == json!([{"type": "input_text", "text": next_prompt}])
-            })
+    assert_eq!(
+        input.iter().any(|item| {
+            item["role"] == "user"
+                && item["content"] == json!([{"type": "input_text", "text": next_prompt}])
+        }),
+        steer_during_drain
     );
     test.codex.shutdown_and_wait().await?;
     server.shutdown().await;
