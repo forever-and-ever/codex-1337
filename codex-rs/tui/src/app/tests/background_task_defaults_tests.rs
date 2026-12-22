@@ -227,7 +227,7 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
         let client_home = tempdir()?;
         let server_home = tempdir()?;
         let launch = tempdir()?;
-        let destination = tempdir()?;
+        let destination = tempfile::Builder::new().prefix("new  task-").tempdir()?;
         std::fs::write(
             client_home.path().join("config.toml"),
             format!(
@@ -392,13 +392,12 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             app.chat_widget.handle_key_event(new_task);
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
             if mode.starts_with("remote") {
-                if launch_override {
-                    app.chat_widget.handle_key_event(KeyCode::Up.into());
-                    app.chat_widget.handle_key_event(KeyCode::Enter.into());
-                    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
-                }
                 app.chat_widget
                     .handle_paste(destination.path().display().to_string());
+            } else {
+                for ch in "TASK-".chars() {
+                    app.chat_widget.handle_key_event(KeyCode::Char(ch).into());
+                }
             }
             app.chat_widget.handle_key_event(KeyCode::Enter.into());
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
