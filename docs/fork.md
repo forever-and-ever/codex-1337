@@ -196,6 +196,11 @@ Provenance, the exact metadata delta and removal condition live in
 
 ## Laptop access over SSH
 
+If you SSH into a host and run Codex there, the working row is static by
+default. Turn on **/config → Appearance → Effects → SSH status animation**
+(`tui.effects.ssh_status = true`) to animate it while focused. A local TUI
+connected to an SSH backend uses its usual animation settings.
+
 ### Install the client
 
 Choose an OpenSSH alias for a host you trust to supply executables. The

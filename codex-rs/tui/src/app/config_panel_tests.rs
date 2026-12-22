@@ -206,6 +206,23 @@ async fn effects_editor_refresh_preserves_pending_toggles() -> Result<()> {
     );
     app.save_config_preference(&mut tui, third_preference).await;
     assert!(app.chat_widget.config_panel_tui.animations);
+    for enabled in [true, false] {
+        app.chat_widget.handle_key_event(KeyCode::Char('3').into());
+        let preference = next_config_preference(&mut rx)?;
+        app.save_config_preference(&mut tui, preference).await;
+        let saved: toml::Value = toml::from_str(&std::fs::read_to_string(
+            &app.local_settings.user_config_path,
+        )?)?;
+        assert_eq!(
+            saved["tui"]["effects"]["ssh_status"].as_bool(),
+            Some(enabled)
+        );
+        assert_eq!(app.local_settings.tui.effects.ssh_status, enabled);
+        assert_eq!(
+            tui.presentation_mode(),
+            crate::tui::PresentationMode::Normal
+        );
+    }
     Ok(())
 }
 

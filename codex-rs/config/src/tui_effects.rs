@@ -13,6 +13,8 @@ pub struct TuiEffects {
     pub starfield: bool,
     /// Shimmer status and loading text.
     pub shimmer: bool,
+    /// Animate the working row when the terminal is focused over SSH.
+    pub ssh_status: bool,
     /// Animate the welcome artwork.
     pub welcome: bool,
     /// Animate reasoning-effort changes in the composer and footer.
@@ -28,6 +30,7 @@ impl Default for TuiEffects {
         Self {
             starfield: true,
             shimmer: true,
+            ssh_status: false,
             welcome: true,
             effort: true,
             progress: true,

@@ -7,8 +7,9 @@ expression: "render(&view, 80)"
   Configure visual effects
 
 
-› 1. [ ] Animations                 Animate the welcome screen, working
-                                    indicator, and transitions
-     [-] Composer stars (disabled)  Turn on Animations to show Astra task stars
+› 1. [ ] Animations                       Animate the welcome screen, working
+                                          indicator, and transitions
+     [-] Composer stars (disabled)        Turn on Animations
+     [-] SSH status animation (disabled)  Turn on Animations
 
   enter toggle · esc back

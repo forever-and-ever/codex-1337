@@ -14,6 +14,7 @@ pub(crate) enum ConfigToggle {
     Animations,
     AutomaticRecaps,
     ComposerStars,
+    SshStatus,
     Notifications,
     PasteDetection,
     StartInVimMode,
@@ -82,15 +83,18 @@ impl ConfigPreference {
     }
 }
 
+fn effect(key: &str, enabled: bool) -> ConfigEdit {
+    ConfigEdit::SetPath {
+        segments: vec!["tui".into(), "effects".into(), key.into()],
+        value: toml_edit::value(enabled),
+    }
+}
+
 impl ConfigToggle {
     pub(crate) fn edit(self, enabled: bool) -> ConfigEdit {
         let (key, value) = match self {
-            Self::ComposerStars => {
-                return ConfigEdit::SetPath {
-                    segments: vec!["tui".into(), "effects".into(), "starfield".into()],
-                    value: toml_edit::value(enabled),
-                };
-            }
+            Self::ComposerStars => return effect("starfield", enabled),
+            Self::SshStatus => return effect("ssh_status", enabled),
             Self::Notifications => {
                 return ConfigEdit::SetTuiNotificationsEnabled { enabled };
             }
@@ -112,6 +116,7 @@ impl ConfigToggle {
             Self::Animations => tui.animations,
             Self::AutomaticRecaps => tui.auto_recap,
             Self::ComposerStars => tui.effects.starfield,
+            Self::SshStatus => tui.effects.ssh_status,
             Self::Notifications => !matches!(
                 tui.notification_settings.notifications,
                 Notifications::Enabled(false)
@@ -129,6 +134,7 @@ impl ConfigToggle {
             Self::Animations => target.animations = source.animations,
             Self::AutomaticRecaps => target.auto_recap = source.auto_recap,
             Self::ComposerStars => target.effects.starfield = source.effects.starfield,
+            Self::SshStatus => target.effects.ssh_status = source.effects.ssh_status,
             Self::Notifications => {
                 target.notification_settings.notifications =
                     source.notification_settings.notifications.clone();

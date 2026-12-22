@@ -37,8 +37,7 @@ fn scheduling_now() -> Instant {
 pub(crate) enum PresentationMode {
     #[default]
     Normal,
-    /// Visible but unfocused: content coalesces, and only the status row moves, glinting on a
-    /// slower beat.
+    /// Coalesce content and animate only the status row, on a slower beat.
     Peripheral,
     Reduced,
     Frozen,

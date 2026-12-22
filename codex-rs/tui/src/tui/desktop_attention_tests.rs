@@ -62,7 +62,7 @@ fn i3_attention_distinguishes_visible_unfocused_tabs_and_floating_focus() {
 #[tokio::test]
 async fn desktop_attention_recovers_on_input_and_fails_open() {
     let mut tui = crate::tui::test_support::make_test_tui().expect("test tui");
-    tui.presentation_over_ssh = false;
+    tui.ssh_status_motion = None;
     tui.set_desktop_attention(DesktopAttention {
         idle: true,
         ..Default::default()
@@ -138,8 +138,38 @@ async fn desktop_attention_recovers_on_input_and_fails_open() {
         tui.presentation_mode(),
         super::super::PresentationMode::Normal
     );
-    tui.presentation_over_ssh = true;
+    tui.ssh_status_motion = Some(crate::motion::MotionMode::Reduced);
+    let mut settings = codex_config::types::Tui {
+        animations: true,
+        ..Default::default()
+    };
+    tui.set_ssh_status_motion(&settings);
+    assert_eq!(
+        tui.presentation_mode(),
+        super::super::PresentationMode::Reduced
+    );
+    settings.effects.ssh_status = true;
+    tui.set_ssh_status_motion(&settings);
+    assert_eq!(
+        tui.presentation_mode(),
+        super::super::PresentationMode::Peripheral
+    );
+    tui.terminal_focused
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     tui.reconcile_presentation();
+    assert_eq!(
+        tui.presentation_mode(),
+        super::super::PresentationMode::Reduced
+    );
+    tui.terminal_focused
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    tui.reconcile_presentation();
+    assert_eq!(
+        tui.presentation_mode(),
+        super::super::PresentationMode::Peripheral
+    );
+    settings.animations = false;
+    tui.set_ssh_status_motion(&settings);
     assert_eq!(
         tui.presentation_mode(),
         super::super::PresentationMode::Reduced

@@ -125,6 +125,7 @@ impl ChatWidget {
                 self.status_surface_overrides.status_line_use_colors = None;
             }
             ConfigToggle::AutomaticRecaps
+            | ConfigToggle::SshStatus
             | ConfigToggle::Notifications
             | ConfigToggle::StartInVimMode
             | ConfigToggle::Tips => {}
@@ -146,27 +147,13 @@ impl ChatWidget {
         notice: Option<String>,
         preference: ConfigPreference,
     ) -> bool {
-        if let ConfigPreference::Toggle { setting, .. } = preference {
-            match setting {
-                ConfigToggle::Animations => {
-                    self.bottom_pane.complete_selection_toggle_for_active_view(
-                        crate::config_panel::EFFECTS_VIEW_ID,
-                        /*index*/ 0,
-                    );
-                }
-                ConfigToggle::ComposerStars => {
-                    self.bottom_pane.complete_selection_toggle_for_active_view(
-                        crate::config_panel::EFFECTS_VIEW_ID,
-                        /*index*/ 1,
-                    );
-                }
-                ConfigToggle::AutomaticRecaps
-                | ConfigToggle::Notifications
-                | ConfigToggle::PasteDetection
-                | ConfigToggle::StartInVimMode
-                | ConfigToggle::StatusLineColors
-                | ConfigToggle::Tips => {}
-            }
+        if let ConfigPreference::Toggle { setting, .. } = preference
+            && let Some(index) = setting.effect_index()
+        {
+            self.bottom_pane.complete_selection_toggle_for_active_view(
+                crate::config_panel::EFFECTS_VIEW_ID,
+                index,
+            );
         }
         let toggle_states = self
             .bottom_pane

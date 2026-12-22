@@ -5852,6 +5852,7 @@
             "effort": true,
             "progress": true,
             "shimmer": true,
+            "ssh_status": false,
             "starfield": true,
             "title": true,
             "welcome": true
@@ -6841,6 +6842,11 @@
         "shimmer": {
           "default": true,
           "description": "Shimmer status and loading text.",
+          "type": "boolean"
+        },
+        "ssh_status": {
+          "default": false,
+          "description": "Animate the working row when the terminal is focused over SSH.",
           "type": "boolean"
         },
         "starfield": {

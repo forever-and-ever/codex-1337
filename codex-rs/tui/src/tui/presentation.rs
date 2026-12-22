@@ -4,6 +4,7 @@ use super::PresentationMode;
 use super::Tui;
 use super::frame_requester::Due;
 use super::glint::FULL_FRAME_FLOOR;
+use crate::motion::MotionMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DesktopAttention {
@@ -52,9 +53,22 @@ impl Tui {
         self.desktop_attention.clone()
     }
 
+    pub(crate) fn set_ssh_status_motion(&mut self, settings: &codex_config::types::Tui) {
+        if let Some(motion) = &mut self.ssh_status_motion {
+            *motion = MotionMode::from_animations_enabled(
+                settings.animations && settings.effects.ssh_status,
+            );
+            self.reconcile_presentation();
+        }
+    }
+
     pub(crate) fn reconcile_presentation(&self) {
-        let mode = if self.presentation_over_ssh {
-            PresentationMode::Reduced
+        let mode = if let Some(motion) = self.ssh_status_motion {
+            if motion == MotionMode::Animated && self.is_terminal_focused() {
+                PresentationMode::Peripheral
+            } else {
+                PresentationMode::Reduced
+            }
         } else if self.desktop_idle || self.window_visible == Some(false) {
             PresentationMode::Frozen
         } else if self.is_terminal_focused() && self.window_focused != Some(false) {

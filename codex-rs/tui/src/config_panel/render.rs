@@ -40,6 +40,30 @@ use unicode_width::UnicodeWidthStr;
 
 pub(crate) const EFFECTS_VIEW_ID: &str = "config-effects";
 
+const EFFECTS: &[(&str, &str, ConfigToggle)] = &[
+    (
+        "Animations",
+        "Animate the welcome screen, working indicator, and transitions",
+        ConfigToggle::Animations,
+    ),
+    (
+        "Composer stars",
+        "Show stars briefly for new Astra tasks",
+        ConfigToggle::ComposerStars,
+    ),
+    (
+        "SSH status animation",
+        "Animate the working row while focused over SSH",
+        ConfigToggle::SshStatus,
+    ),
+];
+
+impl ConfigToggle {
+    pub(crate) fn effect_index(self) -> Option<usize> {
+        EFFECTS.iter().position(|&(_, _, setting)| setting == self)
+    }
+}
+
 pub(crate) fn reasoning_summary(
     configured: Option<codex_protocol::config_types::ReasoningSummary>,
     backend: crate::backend_id::BackendId,
@@ -101,20 +125,9 @@ pub(crate) fn effects_with_toggle_states(
                 .map(|hint| (hint.display_label(), label.into()))
         })
         .collect::<Vec<_>>();
-    let settings = [
-        (
-            "Animations",
-            "Animate the welcome screen, working indicator, and transitions",
-            ConfigToggle::Animations,
-        ),
-        (
-            "Composer stars",
-            "Show stars briefly for new Astra tasks",
-            ConfigToggle::ComposerStars,
-        ),
-    ];
-    let animations_enabled = toggle_states
-        .first()
+    let animations_enabled = ConfigToggle::Animations
+        .effect_index()
+        .and_then(|index| toggle_states.get(index))
         .copied()
         .flatten()
         .map(|state| state.is_on)
@@ -125,15 +138,16 @@ pub(crate) fn effects_with_toggle_states(
         subtitle: Some("Configure visual effects".to_string()),
         footer_hint: Some(footer_hint_items_line(&footer_hint)),
         allow_input_when_disconnected: true,
-        items: settings
-            .into_iter()
+        items: EFFECTS
+            .iter()
+            .copied()
             .enumerate()
             .map(|(index, (label, description, setting))| {
                 let toggle_state = toggle_states.get(index).copied().flatten();
                 let enabled = toggle_state
                     .map(|state| state.is_on)
                     .unwrap_or_else(|| setting.enabled(tui));
-                let available = setting != ConfigToggle::ComposerStars || animations_enabled;
+                let available = setting == ConfigToggle::Animations || animations_enabled;
                 SelectionItem {
                     name: label.to_string(),
                     toggle: Some(SelectionToggle {
@@ -151,8 +165,7 @@ pub(crate) fn effects_with_toggle_states(
                     checkbox_toggle: available,
                     toggle_placeholder: (!available).then_some(SELECTION_TOGGLE_UNAVAILABLE_PREFIX),
                     description: available.then(|| description.to_string()),
-                    disabled_reason: (!available)
-                        .then(|| "Turn on Animations to show Astra task stars".to_string()),
+                    disabled_reason: (!available).then(|| "Turn on Animations".to_string()),
                     dismiss_on_select: false,
                     ..Default::default()
                 }

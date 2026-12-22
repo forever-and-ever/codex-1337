@@ -334,6 +334,7 @@ impl App {
         }
         emit_system_bwrap_warning(&app_event_tx, &config);
         tui.set_notification_settings(&local_settings.tui.notification_settings);
+        tui.set_ssh_status_motion(&local_settings.tui);
 
         let harness_overrides = startup_try!(normalize_harness_overrides_for_cwd(
             harness_overrides,

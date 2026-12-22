@@ -261,6 +261,7 @@ impl LocalSettings {
         settings.tui.animations = self.tui.animations;
         settings.tui.auto_recap = self.tui.auto_recap;
         settings.tui.effects.starfield = self.tui.effects.starfield;
+        settings.tui.effects.ssh_status = self.tui.effects.ssh_status;
         settings.tui.disable_paste_burst = self.tui.disable_paste_burst;
         settings.tui.show_tooltips = self.tui.show_tooltips;
         settings

@@ -173,6 +173,7 @@ impl App {
         };
 
         preference.adopt(&mut self.local_settings.tui, &resolved.tui);
+        tui.set_ssh_status_motion(&self.local_settings.tui);
         self.chat_widget
             .apply_config_preference(preference, &resolved.tui);
         if matches!(
