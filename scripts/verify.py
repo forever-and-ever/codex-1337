@@ -216,23 +216,19 @@ def check_paths(executable: Path, directory: Path) -> None:
 
 
 def check_build(modules: set[Path], directory: Path) -> None:
-    cli = modules
-    bridge = {
-        p
-        for p in cli
-        if p.relative_to(ROOT / "codex-rs").parts[0] not in {"tui", "app-server"}
-    }
-    host = {
-        p
-        for p in cli
-        if p.relative_to(ROOT / "codex-rs")
-        .as_posix()
-        .startswith(("protocol/", "utils/output-truncation/", "utils/string/"))
-    }
+    # Keep the expected inputs independent of the binaries' actual depfiles.
+    def helper_inputs(*specific: str) -> set[Path]:
+        crates = ("protocol/", "utils/string/", *specific)
+        return {
+            path
+            for path in modules
+            if path.relative_to(ROOT / "codex-rs").as_posix().startswith(crates)
+        }
+
     for binary, required in (
-        ("codex", cli),
-        ("codex-wrangler-bridge", bridge),
-        ("codex-code-mode-host", host),
+        ("codex", modules),
+        ("codex-wrangler-bridge", helper_inputs("app-server-protocol/", "history/")),
+        ("codex-code-mode-host", helper_inputs("utils/output-truncation/")),
     ):
         check_paths(directory / binary, directory)
         actual = dependencies(directory / f"{binary}.d") & modules

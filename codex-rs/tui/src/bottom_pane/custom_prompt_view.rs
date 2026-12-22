@@ -45,7 +45,6 @@ struct PendingTextSuggestion {
 
 /// Minimal multi-line text input view to collect custom review instructions.
 pub(crate) struct CustomPromptView {
-    view_id: Option<&'static str>,
     title: String,
     placeholder: String,
     context_label: Option<String>,
@@ -79,7 +78,6 @@ impl CustomPromptView {
         }
 
         Self {
-            view_id: None,
             title,
             placeholder,
             context_label,
@@ -95,11 +93,6 @@ impl CustomPromptView {
             user_edited: false,
             accept_empty_submit: false,
         }
-    }
-
-    pub(crate) fn with_view_id(mut self, id: &'static str) -> Self {
-        self.view_id = Some(id);
-        self
     }
 
     pub(crate) fn allow_empty_submit(mut self) -> Self {
@@ -233,10 +226,6 @@ impl CustomPromptView {
 }
 
 impl BottomPaneView for CustomPromptView {
-    fn view_id(&self) -> Option<&'static str> {
-        self.view_id
-    }
-
     fn cancel_vim_count(&mut self) {
         self.textarea.cancel_vim_count();
     }
