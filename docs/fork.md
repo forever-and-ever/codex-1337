@@ -280,8 +280,9 @@ over SSH, exit and launch the new laptop client rather than reloading that host.
 `codex agents`, interactive `codex resume`, and `/resume` open the same list.
 Interactive `codex fork` uses it to pick a source.
 
-Conversations waiting for your decision come first, then running conversations,
-then the five most recent stopped conversations in this directory on this host.
+Conversations waiting for your decision come first, then running and
+letter-marked conversations, then the five most recent remaining stopped
+conversations in this directory on this host.
 The rest follow in order of last activity. Starting, finishing or interrupting
 a turn counts as activity. Search and filters apply before the five are chosen.
 

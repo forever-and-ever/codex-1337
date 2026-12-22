@@ -446,6 +446,7 @@ impl App {
                     positions.insert(key, rows.len());
                     rows.push(AgentsOverviewRow {
                         key,
+                        mark: self.chat_marks.letter(key),
                         directory_receipt,
                         search_id: None,
                         details: AgentsOverviewDetails::default(),

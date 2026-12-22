@@ -30,7 +30,7 @@ impl AgentsOverviewView {
             grouping,
             AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Project
         );
-        let section = |i: usize| tasks.section(i, self.rows[i].group);
+        let section = |i: usize| tasks.section(i, &self.rows[i]);
         let mut entries = Vec::new();
         let mut previous = None;
         for index in tasks.indices.iter().copied() {

@@ -507,7 +507,7 @@ async fn live_center_navigates_sections() {
 
 #[tokio::test]
 async fn live_center_project_order_keeps_status_before_directory_and_pins() {
-    let app = make_test_app().await;
+    let mut app = make_test_app().await;
     app.agents_overview
         .view_state
         .lock()
@@ -517,7 +517,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
     // Five here, not the five newest overall. Output on the oldest chat and
     // pinned rows do not buy a slot. Eviction leaves the ranking unchanged.
     let id = ThreadId::from_u128;
-    let threads = (1..=11)
+    let threads: Vec<_> = (1..=11)
         .map(|n| {
             let status = match n {
                 1 => ThreadStatus::Active {
@@ -543,7 +543,7 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
             thread
         })
         .collect();
-    let mut view = app.agents_overview_view(threads, Some(id(2)));
+    let mut view = app.agents_overview_view(threads.clone(), Some(id(2)));
     view.pinned_thread_ranks = Some([(id(3), 0), (id(10), 1)].into());
     let visible = |view: &AgentsOverviewView| {
         view.visible_indices()
@@ -591,6 +591,34 @@ async fn live_center_project_order_keeps_status_before_directory_and_pins() {
             id(expected)
         );
     }
+
+    // A mark floors priority, not status. It consumes none of the five here.
+    std::fs::write(
+        app.local_settings.codex_home.join("chat-marks.json"),
+        serde_json::json!({
+            "a": {"host": "Local", "thread": id(1)},
+            "b": {"host": "Local", "thread": id(7)},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    app.refresh_chat_marks();
+    let mut marked = app.agents_overview_view(threads, Some(id(7)));
+    assert_eq!(
+        visible(&marked),
+        [1, 7, 2, 8, 6, 5, 4, 3, 11, 9, 10].map(id)
+    );
+    let output = screen(&marked, 120, 40);
+    assert!(
+        output.contains("Running and marked") && output.contains("[b] Match"),
+        "{output}"
+    );
+    marked.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(visible(&marked), [id(1)]);
+    marked.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(visible(&marked), [id(2)]);
+    marked.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(visible(&marked)[0], id(7));
 }
 
 #[tokio::test]

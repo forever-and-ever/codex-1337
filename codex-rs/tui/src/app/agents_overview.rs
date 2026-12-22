@@ -426,6 +426,7 @@ impl App {
                 details: self.agents_overview_details(root, &children),
                 thread: root.clone(),
                 key,
+                mark: self.chat_marks.letter(key),
                 directory_receipt: None,
                 stop: if self.agents_overview.backends.stopping(key) {
                     StopAvailability::Pending
@@ -464,7 +465,6 @@ impl App {
             self.keymap.clone(),
             Arc::clone(&self.agents_overview.view_state),
         );
-        view.chat_marks = self.chat_marks.badges();
         view.pinned_thread_ranks = self.agents_overview.pinned_thread_ids.as_ref().map(|ids| {
             ids.iter()
                 .copied()

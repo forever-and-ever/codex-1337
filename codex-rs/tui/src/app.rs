@@ -1388,7 +1388,9 @@ impl App {
                 tui.note_terminal_input(tui::Witness::Keyboard);
                 tui.reconcile_presentation();
                 self.apply_presentation_transition(tui, previous)?;
-                self.refresh_chat_marks();
+                if self.refresh_chat_marks() {
+                    self.refresh_marked_rows(app_server);
+                }
                 self.recap.note_focus_gained();
             }
             _ => {}

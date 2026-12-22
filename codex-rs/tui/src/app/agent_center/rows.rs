@@ -118,7 +118,7 @@ impl AgentsOverviewView {
                 CenterRow::Group(index) | CenterRow::Task(index) => *index,
                 CenterRow::Section(section, _) => {
                     line(
-                        section.label().bold(),
+                        section.label(tasks, &self.rows).bold(),
                         row(viewport, offset as u16, /*height*/ 1),
                         buf,
                     );
@@ -184,7 +184,7 @@ impl AgentsOverviewView {
                     .filter(|&&candidate| {
                         candidate != usize::MAX
                             && (!project_label
-                                || tasks.section(candidate, self.rows[candidate].group)
+                                || tasks.section(candidate, &self.rows[candidate])
                                     == super::super::browser_grouping::Section::Other)
                             && self.same_group(&state, candidate, index)
                     })
@@ -286,7 +286,7 @@ impl AgentsOverviewView {
                 task_title.to_owned()
             };
             let mut title_parts = Vec::new();
-            if let Some(letter) = self.chat_marks.get(&task.key) {
+            if let Some(letter) = task.mark {
                 title_parts.push(Span::styled(format!("[{letter}] "), title_style.bold()));
             }
             if let Some(badge) = &task.badge {

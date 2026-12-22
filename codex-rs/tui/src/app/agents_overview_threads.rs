@@ -4,6 +4,7 @@
 
 use super::App;
 use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
+use super::agents_overview_backends::supplement_families;
 use super::agents_overview_details::preview_agent_message;
 use super::agents_overview_discovery::list_pinned_threads;
 use super::agents_overview_discovery::loaded_ids;
@@ -291,7 +292,8 @@ impl App {
         }
 
         let mut unread_rows = Vec::new();
-        if std::mem::take(&mut self.agents_overview.pin_refresh_requested) {
+        let refresh_pins = std::mem::take(&mut self.agents_overview.pin_refresh_requested);
+        if refresh_pins {
             unread_rows.extend(
                 self.agents_overview
                     .visible_threads
@@ -323,6 +325,13 @@ impl App {
                 Default::default()
             }
         });
+        let marks = self
+            .chat_marks
+            .on_backend(self.agents_overview_owner())
+            .filter(|id| {
+                (!initialized || refresh_pins) && !self.agents_overview.threads.contains_key(id)
+            })
+            .collect::<Vec<_>>();
         let mut thread_ids = std::mem::take(&mut self.agents_overview.refresh_thread_ids);
         self.agents_overview.active_refresh_thread_ids = thread_ids.clone();
         let request_handle = app_server.request_handle();
@@ -375,6 +384,23 @@ impl App {
                         if let Ok(thread_id) = ThreadId::from_string(&thread.id) {
                             threads.insert(thread_id, Some((thread, is_unread, None)));
                         }
+                    }
+                }
+
+                let missing = marks
+                    .into_iter()
+                    .filter(|id| !threads.contains_key(id) && !thread_ids.contains(id))
+                    .map(|id| id.to_string())
+                    .collect::<Vec<_>>();
+                if !missing.is_empty() {
+                    let mut marked = HashMap::new();
+                    if let Err(error) =
+                        supplement_families(&request_handle, &mut marked, missing).await
+                    {
+                        tracing::warn!(error = %error.diagnostic(), "failed to list marked chats");
+                    }
+                    for (id, (thread, unread)) in marked {
+                        threads.entry(id).or_insert(Some((thread, unread, None)));
                     }
                 }
 

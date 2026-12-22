@@ -216,10 +216,12 @@ urgent status. A blocking decision precedes running work, which precedes
 stopped work. Pending asynchronous questions do not block. Loading and
 eviction never change a stopped conversation's status.
 
-Apply scope, search and status filters before ranking. In the default view
-promote the five most recent matching stopped conversations in the current
-backend and directory above the other stopped conversations. Neither age
-nor page boundaries exclude older conversations. Within each section show
+Apply scope, search and status filters before ranking. In the default and
+project views, a letter mark gives a conversation at least running priority
+without changing its status. Include eligible marks even beyond the recent
+page. Promote the five most recent remaining stopped conversations in the
+current backend and directory above the other stopped conversations. Neither
+age nor page boundaries exclude older conversations. Within each section show
 newest first, breaking ties by identity. Project grouping orders directories
 by their newest conversation. The activity clock advances on turn start,
 completion or interruption, not commentary, tool output or housekeeping.

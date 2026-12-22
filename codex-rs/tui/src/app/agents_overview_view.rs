@@ -1,6 +1,6 @@
 //! Dashboard for inspecting and managing the TUI's retained daemon tasks.
 //! Search, rename, status filters and selection survive metadata refreshes.
-//! The caller supplies rows in status, descending activity time, and thread ID order.
+//! The caller supplies live rows in priority, descending activity time, and identity order.
 
 use command_center::GuideViewport;
 use std::collections::HashSet;
@@ -117,6 +117,7 @@ pub(super) struct AgentsOverviewRow {
     pub(super) details: AgentsOverviewDetails,
     pub(super) thread: Thread,
     pub(super) key: AgentsOverviewThread,
+    pub(super) mark: Option<char>,
     pub(super) directory_receipt: Option<uuid::Uuid>,
     pub(super) badge: Option<String>,
     pub(super) stale: bool,
@@ -248,7 +249,6 @@ pub(super) struct AgentsOverviewView {
     pub(super) rows: Vec<AgentsOverviewRow>,
     pub(super) browser_page: super::thread_browser::inventory::BrowserPageState,
     pub(super) history_density: codex_config::types::SessionPickerViewMode,
-    pub(super) chat_marks: HashMap<AgentsOverviewThread, char>,
     pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
@@ -299,7 +299,6 @@ impl AgentsOverviewView {
             rows,
             browser_page: Default::default(),
             history_density: Default::default(),
-            chat_marks: HashMap::new(),
             pinned_thread_ranks: None,
             pin_action_pending: false,
             can_return_to_chat: false,

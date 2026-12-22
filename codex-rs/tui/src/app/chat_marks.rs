@@ -6,6 +6,7 @@ use super::agents_overview_backends::AgentsOverviewThread;
 use super::agents_overview_view::command_center::Mode;
 use super::thread_browser::HistoryAction;
 use crate::AppServerTarget;
+use crate::backend_id::BackendId;
 use crate::bottom_pane::ShortcutHud;
 use crate::key_hint::KeyBinding;
 use crate::keymap::KeymapContextSet;
@@ -21,7 +22,6 @@ use crossterm::event::KeyModifiers;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
@@ -147,11 +147,18 @@ impl ChatMarks {
         self.pending.take().is_some()
     }
 
-    pub(super) fn badges(&self) -> HashMap<AgentsOverviewThread, char> {
+    pub(super) fn letter(&self, key: AgentsOverviewThread) -> Option<char> {
         self.slots
             .iter()
-            .filter_map(|(&letter, &row)| Some((row?, letter)))
-            .collect()
+            .find_map(|(&letter, &row)| (row == Some(key)).then_some(letter))
+    }
+
+    pub(super) fn on_backend(&self, backend: BackendId) -> impl Iterator<Item = ThreadId> {
+        self.slots
+            .values()
+            .flatten()
+            .filter(move |row| row.backend == backend)
+            .map(|row| row.thread_id)
     }
 
     pub(super) fn hud(&self) -> Option<ShortcutHud> {
@@ -181,20 +188,41 @@ impl ChatMarks {
 }
 
 impl App {
-    fn apply_chat_marks(&mut self, book: Book) {
+    fn apply_chat_marks(&mut self, book: Book) -> bool {
         let slots = book
             .into_iter()
             .map(|(letter, target)| (letter, target.resolve(&self.ssh_backends)))
             .collect();
-        if self.chat_marks.slots != slots {
-            self.chat_marks.slots = slots;
-            self.repaint_agents_overview();
+        if self.chat_marks.slots == slots {
+            return false;
         }
+        self.chat_marks.slots = slots;
+        // Closing search discards its page. Keep a marked hit without a second read.
+        for id in self.chat_marks.on_backend(self.agents_overview_owner()) {
+            if let Some(thread) = self.agents_overview.search_matches.remove(&id) {
+                self.agents_overview.threads.insert(id, Some(thread));
+            }
+        }
+        self.repaint_agents_overview();
+        true
     }
 
-    pub(super) fn refresh_chat_marks(&mut self) {
-        if let Ok(book) = read(&self.local_settings.codex_home.join("chat-marks.json")) {
-            self.apply_chat_marks(book);
+    pub(super) fn refresh_chat_marks(&mut self) -> bool {
+        read(&self.local_settings.codex_home.join("chat-marks.json"))
+            .is_ok_and(|book| self.apply_chat_marks(book))
+    }
+
+    pub(super) fn refresh_marked_rows(&mut self, server: &AppServerSession) {
+        if self.agents_overview_present() && !self.reconnect.offline {
+            if self
+                .chat_marks
+                .on_backend(self.agents_overview_owner())
+                .any(|id| !self.agents_overview.threads.contains_key(&id))
+            {
+                self.agents_overview.pin_refresh_requested = true;
+                self.refresh_changed_agents_overview_threads(server);
+            }
+            self.refresh_agents_overview_observers(server);
         }
     }
 
@@ -205,10 +233,7 @@ impl App {
                 backend: self.agents_overview_owner(),
                 thread_id,
             };
-            self.chat_marks
-                .slots
-                .iter()
-                .find_map(|(&letter, &row)| (row == Some(key)).then_some(letter))
+            self.chat_marks.letter(key)
         });
         match (mark, host) {
             (None, None) => None,
@@ -245,7 +270,7 @@ impl App {
         })
     }
 
-    fn mark_chat(&mut self, row: AgentsOverviewThread, letter: char) {
+    fn mark_chat(&mut self, server: &AppServerSession, row: AgentsOverviewThread, letter: char) {
         if self.mark_target() != Some(row) {
             self.add_agents_overview_error("Selection changed. Mark the chat again.".into());
             return;
@@ -256,7 +281,11 @@ impl App {
         };
         let path = self.local_settings.codex_home.join("chat-marks.json");
         match toggle(&path, letter, address) {
-            Ok(book) => self.apply_chat_marks(book),
+            Ok(book) => {
+                if self.apply_chat_marks(book) {
+                    self.refresh_marked_rows(server);
+                }
+            }
             Err(error) => {
                 self.add_agents_overview_error(format!("Could not save chat mark: {error}"));
             }
@@ -312,7 +341,7 @@ impl App {
             {
                 let letter = letter.to_ascii_lowercase();
                 match chord {
-                    Chord::Mark(row) => self.mark_chat(row, letter),
+                    Chord::Mark(row) => self.mark_chat(server, row, letter),
                     Chord::Jump => return self.jump_to_mark(tui, server, letter).await.map(Some),
                 }
             }
@@ -332,7 +361,11 @@ impl App {
         }
         let path = self.local_settings.codex_home.join("chat-marks.json");
         match read(&path) {
-            Ok(book) => self.apply_chat_marks(book),
+            Ok(book) => {
+                if self.apply_chat_marks(book) {
+                    self.refresh_marked_rows(server);
+                }
+            }
             Err(error) => {
                 self.add_agents_overview_error(format!("Could not read chat marks: {error}"));
                 return Ok(consumed);

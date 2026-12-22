@@ -4,12 +4,12 @@
 use super::super::App;
 use super::super::agents_overview::AgentsOverviewState;
 use super::super::agents_overview_discovery::matches_query;
-use super::AgentsOverviewGroup;
 use super::AgentsOverviewGrouping;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
 use super::AgentsOverviewViewState;
 use super::TaskList;
+use super::browser_grouping::Section;
 use crate::app::thread_browser::inventory::RECENT_HERE;
 use crate::backend_id::BackendId;
 use crate::legacy_core::config::edit::ConfigEdit;
@@ -29,8 +29,8 @@ pub(super) fn model_name(thread: &Thread) -> &str {
 impl AgentsOverviewRow {
     pub(in crate::app) fn order_live(rows: &mut [Self]) {
         rows.sort_unstable_by(|left, right| {
-            left.group
-                .cmp(&right.group)
+            left.priority()
+                .cmp(&right.priority())
                 .then_with(|| right.activity().cmp(&left.activity()))
                 .then_with(|| left.thread.id.cmp(&right.thread.id))
                 .then_with(|| left.key.backend.cmp(&right.key.backend))
@@ -88,10 +88,10 @@ impl AgentsOverviewView {
         if !state.browser.archived {
             match state.grouping {
                 AgentsOverviewGrouping::Recent | AgentsOverviewGrouping::Project => {
-                    // Rows arrive in status and activity order. Promote a prefix of the
+                    // Rows arrive in priority and activity order. Promote a prefix of the
                     // directory's stopped stream, preserving both remaining orders.
-                    let start = indices
-                        .partition_point(|&i| self.rows[i].group != AgentsOverviewGroup::Stopped);
+                    let start =
+                        indices.partition_point(|&i| self.rows[i].priority() != Section::Other);
                     let mut tail = start;
                     for pos in start..indices.len() {
                         let index = indices[pos];

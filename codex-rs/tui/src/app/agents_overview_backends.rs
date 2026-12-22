@@ -507,12 +507,18 @@ impl App {
                 .client
                 .get_or_insert_with(ObserverConnection::default)
                 .clone();
+            let marks = (reset && query.is_none()).then(|| {
+                self.chat_marks
+                    .on_backend(backend)
+                    .map(|id| id.to_string())
+                    .collect()
+            });
             let task = tokio::spawn(async move {
                 if matches!(page, InventoryPage::Search(_)) && reset {
                     tokio::time::sleep(Duration::from_millis(180)).await;
                 }
                 let result =
-                    fetch_inventory(client, endpoint, cursor, query.as_deref(), limit, reset).await;
+                    fetch_inventory(client, endpoint, cursor, query.as_deref(), limit, marks).await;
                 tx.send(AppEvent::AgentsOverviewInventoryLoaded {
                     backend,
                     page,
@@ -639,6 +645,7 @@ impl App {
                 };
                 rows.push(AgentsOverviewRow {
                     key,
+                    mark: self.chat_marks.letter(key),
                     directory_receipt: None,
                     stop,
                     search_id,
@@ -740,13 +747,14 @@ async fn fetch_inventory(
     cursor: AgentsOverviewDiscovery,
     query: Option<&str>,
     limit: usize,
-    reset: bool,
+    marks: Option<Vec<String>>,
 ) -> Result<InventoryBatch, InventoryError> {
     InventoryObserver { client, endpoint }
         .read(async |handle| {
             let mut batch = collect_batch(cursor, handle, query, limit).await?;
-            if reset && query.is_none() {
-                supplement_loaded(handle, &mut batch.rows).await?;
+            if let Some(mut ids) = marks {
+                ids.extend(loaded_ids(handle).await.map_err(InventoryError::offline)?);
+                supplement_families(handle, &mut batch.rows, ids).await?;
             }
             Ok(batch)
         })
@@ -781,14 +789,14 @@ async fn collect_batch(
     })
 }
 
-// Loaded families are not part of the recency cursor. Counting them towards the
-// refresh depth would grow the dashboard by another page on every timer tick.
-async fn supplement_loaded(
+// Loaded and marked families are outside the recency cursor. Counting them
+// towards refresh depth would grow the dashboard on every timer tick.
+pub(super) async fn supplement_families(
     handle: &AppServerRequestHandle,
     rows: &mut HashMap<ThreadId, (Thread, bool)>,
+    mut pending: Vec<String>,
 ) -> Result<(), InventoryError> {
     let mut seen = rows.keys().map(ToString::to_string).collect::<HashSet<_>>();
-    let mut pending = loaded_ids(handle).await.map_err(InventoryError::offline)?;
     let mut kinds = crate::resume_source_kinds(true);
     kinds.push(ThreadSourceKind::SubAgentThreadSpawn);
     loop {
@@ -847,7 +855,7 @@ async fn supplement_loaded(
                 }
                 let Some(next) = next else { break };
                 if !cursors.insert(next.clone()) {
-                    return Err(InventoryError::offline("repeated loaded metadata cursor"));
+                    return Err(InventoryError::offline("repeated family metadata cursor"));
                 }
                 cursor = Some(next);
             }
@@ -963,12 +971,12 @@ mod tests {
         let mut tui = crate::tui::test_support::make_test_tui()?;
         // Neither the loaded child nor its parent is in the recent page.
         let mut supplement = HashMap::new();
-        supplement_loaded(
-            &AppServerRequestHandle::Remote(remote_client.request_handle()),
-            &mut supplement,
-        )
-        .await
-        .map_err(|error| eyre!("{}", error.diagnostic()))?;
+        let handle = AppServerRequestHandle::Remote(remote_client.request_handle());
+        let loaded = loaded_ids(&handle).await.map_err(|error| eyre!(error))?;
+        supplement_families(&handle, &mut supplement, loaded)
+            .await
+            .map_err(|error| eyre!("{}", error.diagnostic()))?;
+        drop(handle);
         let mut observer = Observer {
             client: Some(ObserverConnection::new(Some(remote_client))),
             ..Observer::default()

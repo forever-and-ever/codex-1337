@@ -218,6 +218,12 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
             let result = match request.method.as_str() {
                 "initialize" => json!({"userAgent": "overview-test/1.0"}),
                 "thread/loaded/list" => json!({"data": [], "nextCursor": null}),
+                "thread/list" if params["includedThreadIds"].is_array() => {
+                    assert_eq!(params["includedThreadIds"], json!([rows[23].id]));
+                    assert_eq!(params["currentAccountOnly"], true);
+                    assert_eq!(params["archived"], false);
+                    json!({"data": [rows[23]], "nextCursor": null})
+                }
                 "thread/list" => {
                     if params["sortKey"] == "section_position" {
                         assert_eq!(params["sectionId"], codex_state::PINNED_THREAD_SECTION_ID);
@@ -450,10 +456,23 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
             .search_matches
             .contains_key(&reopened_pin_id)
     );
+    let marks = app.local_settings.codex_home.join("chat-marks.json");
+    let mark = |id: ThreadId| {
+        std::fs::write(
+            &marks,
+            json!({"q": {"host": "Local", "thread": id}}).to_string(),
+        )
+    };
+    mark(reopened_pin_id)?;
+    app.refresh_chat_marks();
     view.handle_key_event(KeyCode::Esc.into());
+    assert!(app.agents_overview.threads.contains_key(&reopened_pin_id));
     app.agents_overview.threads.clear();
     app.agents_overview.pinned_thread_ids = Some(Vec::new());
     app.agents_overview.refill_count = 0;
+    // Recover a letter mark independently of the server pin and exhausted cursor.
+    mark(ids[23])?;
+    app.refresh_chat_marks();
     app.refresh_agents_overview_threads(&session);
     finish_overview_refresh(&mut app, &session, &mut rx).await;
     assert_eq!(
@@ -461,6 +480,7 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
         Some(vec![reopened_pin_id])
     );
     assert!(app.agents_overview.threads.contains_key(&reopened_pin_id));
+    assert!(app.agents_overview.threads.contains_key(&ids[23]));
     session.shutdown().await?;
     assert_eq!(
         server.await??,
