@@ -287,11 +287,41 @@ def frame(packet: Object) -> bytes:
     return f"event: {packet['type']}\ndata: ".encode() + encode(packet) + b"\n\n"
 
 
+def ordered_output(stream: Iterator[Object], allowance: Allowance) -> Iterator[Object]:
+    """Preserve each item's wire order. Only the first item can stream text."""
+    # llama-server starts commands before closing the preceding text. Project
+    # the bounded stream by index, then validate each item as a whole.
+    slots: list[list[Object]] = []
+    for packet in stream:
+        kind = packet["type"]
+        if kind == "response.completed":
+            # Drain the HTTP terminator before exposing the final response.
+            require(next(stream, None) is None)
+            for slot in slots:
+                yield from slot
+            yield packet
+            return
+        if not slots and kind in ("response.created", "response.in_progress"):
+            yield packet
+            continue
+        index = integer(packet["output_index"])
+        if kind == "response.output_item.added":
+            # At most one message in addition to the permitted commands.
+            require(index == len(slots) and index <= allowance)
+            slots.append([])
+        require(index < len(slots))
+        if index == 0:
+            yield packet
+        else:
+            slots[index].append(packet)
+    raise ValueError("Incomplete response")
+
+
 def response_stream(
     blocks: Iterable[bytes], profile: Settings, count: int, *, allowance: Allowance
 ) -> Iterator[bytes]:
     """Text may stream. No executable item leaves until the entire response checks."""
-    stream = packets(blocks)
+    stream = ordered_output(packets(blocks), allowance)
 
     def read() -> Object:
         item = next(stream, None)
@@ -324,7 +354,7 @@ def response_stream(
     calls = 0
     while added["type"] == "response.output_item.added":
         calls += 1
-        require(calls <= allowance and len(output) < 16)
+        require(calls <= allowance)
         index = len(output)
         item_id = obj(added["item"])["id"]
         if not isinstance(item_id, str) or not re.fullmatch(
@@ -393,7 +423,7 @@ def response_stream(
             },
         },
     )
-    require(terminal == end and next(stream, None) is None)
+    require(terminal == end)
     for outgoing in (*held, end):
         yield frame(outgoing)
 
@@ -528,8 +558,16 @@ def exchange(client: socket.socket, chat: Chat) -> None:
         http.client.HTTPException,
         OSError,
     ):
-        if failure:
-            with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError):
+            if failure:
                 client.sendall(
                     b"HTTP/1.0 " + failure + b"\r\nContent-Length: 0\r\n\r\n"
+                )
+            else:
+                # Never echo worker data or exception text into the transcript.
+                error = {"message": "Incomplete or invalid offline model response."}
+                client.sendall(
+                    frame(
+                        event("failed", response={"status": "failed", "error": error})
+                    )
                 )

@@ -351,7 +351,9 @@ Compaction uses the same local route or fails. The terminal and an
 explicit external mount are the only intended ways to transfer documents.
 
 Only a complete structured call to the advertised tool, with validated
-arguments, can authorize a command. Text never does. The adapter must
+arguments, can authorize a command. Text never does. Output items open
+in index order. Their events may interleave: each item's own sequence
+must be valid and match its entry in the final response. The adapter must
 validate the whole response including accounting and transport completion
 before publishing a call. Failure can leave a partial text preview, never
 a successful completion or partial command. The startup and step policies

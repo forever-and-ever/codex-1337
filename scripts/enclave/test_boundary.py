@@ -12,6 +12,7 @@ from inference import (
     encode,
     event,
     frame,
+    packets,
     project,
     response_stream,
 )
@@ -191,8 +192,10 @@ class Boundary(unittest.TestCase):
         ]
         finish2 = dict(finish, id="fc_" + other, call_id="call_" + other)
         pair = [
-            *head,
-            *second,
+            *head[:-1],
+            *second[:-1],
+            head[-1],
+            second[-1],
             frame(
                 event("completed", response=dict(complete, output=[finish, finish2]))
             ),
@@ -205,8 +208,56 @@ class Boundary(unittest.TestCase):
         self.assertNotIn(b"function_call", b"".join(observed))
         batch = response_stream(pair, profile, 30, allowance=Allowance.BATCH)
         self.assertEqual(b"".join(batch).count(b"output_item.done\n"), 2)
+        # The worker opens the call while the introductory sentence is
+        # still streaming, then closes both items in index order.
+        message = {"id": "msg_" + suffix, "type": "message", "role": "assistant"}
+        address = {"item_id": message["id"], "output_index": 0, "content_index": 0}
+        text = "Checking."
+        part = {"type": "output_text", "text": text, "annotations": [], "logprobs": []}
+        closed = dict(message, content=[part], status="completed")
+        preamble = [
+            *head[:2],
+            frame(
+                event(
+                    "output_item.added",
+                    output_index=0,
+                    item=dict(message, content=[], status="in_progress"),
+                )
+            ),
+            frame(
+                event(
+                    "content_part.added",
+                    part={"type": "output_text", "text": ""},
+                    **address,
+                )
+            ),
+            frame(event("output_text.delta", delta=text, **address)),
+        ]
+        closing = [
+            frame(event("output_text.done", text=text, **address)),
+            frame(event("content_part.done", part=part, **address)),
+            frame(event("output_item.done", output_index=0, item=closed)),
+        ]
+        receipt = frame(
+            event("completed", response=dict(complete, output=[closed, finish2]))
+        )
+        mixed = [*preamble, *second[:-1], *closing, second[-1], receipt]
+        preview = response_stream(mixed, profile, 30, allowance=Allowance.SINGLE)
+        self.assertEqual(
+            list(packets(preview)),
+            list(packets([*preamble, *closing, second[0], second[-1], receipt])),
+        )
+        for stop in range(len(mixed)):
+            observed = []
+            with self.assertRaises(ValueError):
+                observed.extend(
+                    response_stream(
+                        mixed[:stop], profile, 30, allowance=Allowance.SINGLE
+                    )
+                )
+            self.assertNotIn(b"function_call", b"".join(observed))
         for unsupported in ("required", {"type": "function"}, None):
             with self.assertRaises(ValueError):
                 Allowance.resolve({"tool_choice": unsupported}, True)
-        packets = response_stream([*head, end], profile, 30, allowance=Allowance.SINGLE)
-        self.assertEqual(b"".join(packets).count(b"output_item.done\n"), 1)
+        single = response_stream([*head, end], profile, 30, allowance=Allowance.SINGLE)
+        self.assertEqual(b"".join(single).count(b"output_item.done\n"), 1)
