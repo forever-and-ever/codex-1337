@@ -382,11 +382,6 @@ async fn saved_attached_thread_rejects_conflicting_fork_and_discovery_filters() 
             json!({"attachedToThreadId": parent, "ancestorThreadId": parent}),
             "attachedToThreadId cannot be combined",
         ),
-        (
-            "thread/fork",
-            json!({"threadId": parent, "attachToSource": true, "deferGoalContinuation": true}),
-            "attachToSource cannot be combined",
-        ),
     ] {
         let id = mcp.send_raw_request(method, Some(params)).await?;
         let error = mcp

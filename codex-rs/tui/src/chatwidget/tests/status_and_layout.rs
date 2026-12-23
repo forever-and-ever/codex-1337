@@ -1,6 +1,5 @@
 use super::helpers::drain_insert_history_transcript;
 use super::*;
-use crate::bottom_pane::goal_status_indicator_line;
 use crate::chatwidget::ThreadUsageOutcome;
 use crate::chatwidget::rate_limits::NUDGE_MODEL_SLUG;
 use crate::chatwidget::rate_limits::get_limits_duration;
@@ -2332,6 +2331,34 @@ async fn workspace_owner_limit_states_render_state_specific_messages() {
 }
 
 #[tokio::test]
+async fn gateway_spend_limit_keeps_guidance_despite_stale_workspace_state() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let mut limits = snapshot(/*percent*/ 100.0);
+    limits.rate_limit_reached_type = Some(RateLimitReachedType::WorkspaceOwnerUsageLimitReached);
+    chat.on_rate_limit_snapshot(Some(limits));
+
+    handle_error(
+        &mut chat,
+        "Ask in \x1b[31m#ai-access\x1b[0m or visit https://example.com/budget?team=a&b=2\nThen request access.",
+        Some(CodexErrorInfo::GatewaySpendLimitExceeded),
+    );
+
+    let mut terminal =
+        Terminal::new(TestBackend::new(/*width*/ 80, /*height*/ 2)).expect("terminal");
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::InsertHistoryCell(cell) = event {
+            terminal
+                .draw(|frame| cell.render(frame.area(), frame.buffer_mut()))
+                .expect("render gateway error");
+        }
+    }
+    insta::assert_snapshot!(terminal.backend().to_string(), @r#"
+    "■ Ask in #ai-access or visit https://example.com/budget?team=a&b=2              "
+    "Then request access.                                                            "
+    "#);
+}
+
+#[tokio::test]
 async fn academic_researchers_usage_limit_renders_admin_guidance() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let error = codex_protocol::error::UsageLimitReachedError {
@@ -2600,136 +2627,6 @@ async fn answer_phase_controls_working_status_snapshot() {
 }
 
 #[tokio::test]
-async fn ctrl_c_interrupt_pauses_active_goal_turn() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    let thread_id = start_active_goal_turn(&mut chat);
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
-
-    next_interrupt_op(&mut op_rx);
-    assert_goal_paused_event(&mut rx, thread_id);
-}
-
-#[tokio::test]
-async fn program_status_stays_working_when_input_acknowledges_an_active_goal() {
-    use crate::terminal_program_status::ProgramStatus;
-
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    let thread_id = start_active_goal_turn(&mut chat);
-    let mut statuses = vec![chat.desired_program_status()];
-    chat.on_task_complete(
-        /*last_agent_message*/ None, /*completion*/ None, /*from_replay*/ false,
-    );
-    statuses.push(chat.desired_program_status());
-    // App acknowledges input before the composer handles a non-interrupting key.
-    chat.acknowledge_program_status();
-    chat.handle_key_event(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    statuses.push(chat.desired_program_status());
-    update_thread_goal(&mut chat, thread_id, AppThreadGoalStatus::Complete);
-    statuses.push(chat.desired_program_status());
-    chat.acknowledge_program_status();
-    statuses.push(chat.desired_program_status());
-    assert_eq!(
-        statuses,
-        [
-            ProgramStatus::Working,
-            ProgramStatus::Working,
-            ProgramStatus::Working,
-            ProgramStatus::Done,
-            ProgramStatus::Idle,
-        ]
-    );
-}
-
-#[tokio::test]
-async fn remapped_interrupt_pauses_active_goal_turn() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
-    let thread_id = start_active_goal_turn(&mut chat);
-
-    let mut keymap = crate::keymap::RuntimeKeymap::defaults();
-    keymap.chat.interrupt_turn = vec![crate::key_hint::plain(KeyCode::F(12))];
-    chat.chat_keymap = keymap.chat.clone();
-    chat.bottom_pane.set_keymap_bindings(&keymap);
-    chat.handle_key_event(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
-
-    assert_matches!(rx.try_recv(), Ok(AppEvent::CodexOp(Op::Interrupt)));
-    assert_goal_paused_event(&mut rx, thread_id);
-
-    update_thread_goal(&mut chat, thread_id, AppThreadGoalStatus::Paused);
-    let width = 80;
-    let height = chat.desired_height(width);
-    let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).expect("terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw goal paused footer");
-    let snapshot = normalized_backend_snapshot(terminal.backend());
-    assert_chatwidget_snapshot!("esc_interrupt_goal_paused_footer", snapshot);
-}
-
-#[tokio::test]
-async fn request_user_input_interrupt_pauses_active_goal_turn() {
-    for key_event in [KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)] {
-        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        let thread_id = start_active_goal_turn(&mut chat);
-        chat.handle_request_user_input_now(crate::bottom_pane::UserInputRequest {
-            request_id: codex_app_server_protocol::RequestId::String("call-1".to_string()),
-            thread_id,
-            questions: Vec::new(),
-            is_blocking: true,
-        });
-
-        assert!(chat.set_question_card_focus(true));
-        chat.handle_key_event(key_event);
-
-        assert_matches!(rx.try_recv(), Ok(AppEvent::CodexOp(Op::Interrupt)));
-        assert_goal_paused_event(&mut rx, thread_id);
-    }
-}
-
-fn start_active_goal_turn(chat: &mut ChatWidget) -> ThreadId {
-    let thread_id = ThreadId::new();
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.thread_id = Some(thread_id);
-    update_thread_goal(chat, thread_id, AppThreadGoalStatus::Active);
-    chat.on_task_started();
-    thread_id
-}
-
-fn update_thread_goal(chat: &mut ChatWidget, thread_id: ThreadId, status: AppThreadGoalStatus) {
-    let mut goal = test_thread_goal(
-        status,
-        /*token_budget*/ Some(50_000),
-        /*tokens_used*/ 40_000,
-    );
-    let thread_id = thread_id.to_string();
-    goal.thread_id = thread_id.clone();
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id,
-                turn_id: None,
-                goal,
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-}
-
-fn assert_goal_paused_event(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
-    thread_id: ThreadId,
-) {
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::SetThreadGoalStatus {
-            thread_id: event_thread_id,
-            status: AppThreadGoalStatus::Paused,
-        }) if event_thread_id == thread_id
-    );
-}
-
-#[tokio::test]
 async fn unphased_stream_keeps_activity_visible_until_turn_completion() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     handle_turn_started(&mut chat, "turn-1");
@@ -2992,6 +2889,48 @@ async fn status_widget_and_approval_modal_snapshot() {
     assert_chatwidget_snapshot!(
         "status_widget_and_approval_modal",
         normalized_backend_snapshot(terminal.backend())
+    );
+
+    // An IME can display marked text at the hidden cursor. Both the full approval
+    // and a later indicator-only update must leave it in the spacer above the hints.
+    let mut terminal =
+        crate::custom_terminal::Terminal::with_options(VT100Backend::new(width, height))
+            .expect("terminal");
+    let area = Rect::new(/*x*/ 0, /*y*/ 0, width, height);
+    terminal.set_viewport_area(area);
+    for indicator in ["◦", "•"] {
+        terminal
+            .draw(|frame| {
+                chat.render(area, frame.buffer_mut());
+                frame.buffer[(0, 0)].set_symbol(indicator);
+                chat.park_approval_cursor(frame, area);
+            })
+            .expect("draw approval");
+        let screen = terminal.backend().vt100().screen();
+        assert!(screen.hide_cursor());
+        assert_eq!(screen.cursor_position(), (height - 2, 1));
+    }
+
+    // The clipped fullscreen header leaves just two columns for a wide character.
+    let compact = Rect::new(
+        /*x*/ 0,
+        height - 2,
+        /*width*/ 8,
+        /*height*/ 2,
+    );
+    terminal.set_viewport_area(compact);
+    terminal
+        .draw(|frame| {
+            chat.bottom_pane_renderable(Default::default())
+                .render(compact, frame.buffer_mut());
+            chat.park_approval_cursor(frame, compact);
+        })
+        .expect("draw compact approval");
+    let screen = terminal.backend().vt100().screen();
+    assert!(screen.hide_cursor());
+    assert_eq!(
+        screen.cursor_position(),
+        (compact.top(), compact.right() - 2)
     );
 }
 
@@ -3729,7 +3668,7 @@ async fn interrupted_turn_refreshes_estimated_thread_usage() {
         })),
     ));
 
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     assert!(
         std::iter::from_fn(|| rx.try_recv().ok()).any(|event| {
@@ -4598,307 +4537,6 @@ async fn status_line_model_with_reasoning_context_remaining_footer_snapshot() {
         "status_line_model_with_reasoning_context_remaining_footer",
         normalized_backend_snapshot(terminal.backend())
     );
-}
-
-#[tokio::test]
-async fn status_line_goal_active_token_budget_footer_snapshot() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.show_welcome_banner = false;
-    chat.local_settings.tui.status_line = Some(vec!["model-name".to_string()]);
-    chat.refresh_status_line();
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: "thread-1".to_string(),
-                turn_id: None,
-                goal: test_thread_goal(
-                    codex_app_server_protocol::ThreadGoalStatus::Active,
-                    /*token_budget*/ Some(50_000),
-                    /*tokens_used*/ 40_000,
-                ),
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-
-    let width = 80;
-    let height = chat.desired_height(width);
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw goal status footer");
-    assert_chatwidget_snapshot!(
-        "status_line_goal_active_token_budget_footer",
-        normalized_backend_snapshot(terminal.backend())
-    );
-}
-
-#[tokio::test]
-async fn status_line_goal_complete_elapsed_footer_snapshot() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.show_welcome_banner = false;
-    chat.local_settings.tui.status_line = Some(vec!["model-name".to_string()]);
-    chat.refresh_status_line();
-    let mut goal = test_thread_goal(
-        codex_app_server_protocol::ThreadGoalStatus::Complete,
-        /*token_budget*/ None,
-        /*tokens_used*/ 40_000,
-    );
-    goal.time_used_seconds = 2 * 24 * 60 * 60 + 23 * 60 * 60 + 42 * 60;
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: "thread-1".to_string(),
-                turn_id: None,
-                goal,
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-
-    let width = 80;
-    let height = chat.desired_height(width);
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("create terminal");
-    terminal
-        .draw(|f| chat.render(f.area(), f.buffer_mut()))
-        .expect("draw goal status footer");
-    assert_chatwidget_snapshot!(
-        "status_line_goal_complete_elapsed_footer",
-        normalized_backend_snapshot(terminal.backend())
-    );
-}
-
-#[tokio::test]
-async fn session_configured_clears_goal_status_footer() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.4")).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: "thread-1".to_string(),
-                turn_id: None,
-                goal: test_thread_goal(
-                    codex_app_server_protocol::ThreadGoalStatus::Active,
-                    /*token_budget*/ Some(50_000),
-                    /*tokens_used*/ 40_000,
-                ),
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-    assert_eq!(
-        chat.current_goal_status_indicator,
-        Some(GoalStatusIndicator::Active {
-            usage: Some("40K / 50K".to_string())
-        })
-    );
-    chat.turn_lifecycle
-        .budget_limited_turn_ids
-        .insert("turn-1".to_string());
-
-    let rollout_file = NamedTempFile::new().unwrap();
-    chat.handle_thread_session(crate::session_state::ThreadSessionState {
-        openrouter_transport: Default::default(),
-        read_only_history: false,
-        thread_settings_confirmed: true,
-        confirmed_permissions: None,
-        primary_environment_cwd: None,
-        daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
-        thread_id: ThreadId::new(),
-        forked_from_id: None,
-        fork_parent_title: None,
-        thread_name: None,
-        model: "gpt-5.4".to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: AskForApproval::Never,
-        approvals_reviewer: ApprovalsReviewer::User,
-        permission_profile: PermissionProfile::read_only(),
-        active_permission_profile: None,
-        cwd: test_path_buf("/home/user/project").abs().into(),
-        runtime_workspace_roots: Vec::new(),
-        instruction_source_paths: Vec::new(),
-        reasoning_effort: Some(ReasoningEffortConfig::default()),
-        collaboration_mode: None,
-        message_history: None,
-        network_proxy: None,
-        rollout_path: Some(rollout_file.path().to_path_buf()),
-    });
-
-    assert_eq!(chat.current_goal_status_indicator, None);
-    assert!(chat.turn_lifecycle.budget_limited_turn_ids.is_empty());
-}
-
-#[tokio::test]
-async fn thread_goal_update_for_other_thread_is_ignored() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.4")).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.thread_id = Some(ThreadId::new());
-    let other_thread_id = ThreadId::new().to_string();
-    let mut goal = test_thread_goal(
-        codex_app_server_protocol::ThreadGoalStatus::BudgetLimited,
-        /*token_budget*/ Some(50_000),
-        /*tokens_used*/ 50_000,
-    );
-    goal.thread_id = other_thread_id.clone();
-
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: other_thread_id,
-                turn_id: Some("turn-other".to_string()),
-                goal,
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-
-    assert_eq!(chat.current_goal_status_indicator, None);
-    assert!(chat.current_goal_status.is_none());
-    assert!(chat.turn_lifecycle.budget_limited_turn_ids.is_empty());
-}
-
-#[test]
-fn goal_status_indicator_formats_statuses_and_budgets() {
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::Active,
-            /*token_budget*/ Some(50_000),
-            /*tokens_used*/ 40_000,
-        )),
-        Some(GoalStatusIndicator::Active {
-            usage: Some("40K / 50K".to_string()),
-        })
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::Active,
-            /*token_budget*/ None,
-            /*tokens_used*/ 0,
-        )),
-        Some(GoalStatusIndicator::Active {
-            usage: Some("30m".to_string()),
-        })
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::Blocked,
-            /*token_budget*/ None,
-            /*tokens_used*/ 0,
-        )),
-        Some(GoalStatusIndicator::Blocked)
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::UsageLimited,
-            /*token_budget*/ None,
-            /*tokens_used*/ 0,
-        )),
-        Some(GoalStatusIndicator::UsageLimited)
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::BudgetLimited,
-            /*token_budget*/ Some(50_000),
-            /*tokens_used*/ 51_000,
-        )),
-        Some(GoalStatusIndicator::BudgetLimited {
-            usage: Some("51K / 50K tokens".to_string()),
-        })
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::BudgetLimited,
-            /*token_budget*/ None,
-            /*tokens_used*/ 0,
-        )),
-        Some(GoalStatusIndicator::BudgetLimited { usage: None })
-    );
-    assert_eq!(
-        goal_status_indicator_from_app_goal(&test_thread_goal(
-            codex_app_server_protocol::ThreadGoalStatus::Complete,
-            /*token_budget*/ Some(50_000),
-            /*tokens_used*/ 40_000,
-        )),
-        Some(GoalStatusIndicator::Complete {
-            usage: Some("40K tokens".to_string()),
-        })
-    );
-}
-
-#[test]
-fn goal_status_indicator_line_formats_goal_text() {
-    let cases = [
-        (
-            GoalStatusIndicator::Active {
-                usage: Some("4K / 5K".to_string()),
-            },
-            "Pursuing goal (4K / 5K)",
-        ),
-        (
-            GoalStatusIndicator::BudgetLimited {
-                usage: Some("4K / 5K tokens".to_string()),
-            },
-            "Goal unmet (4K / 5K tokens)",
-        ),
-        (GoalStatusIndicator::Paused, "Goal paused (/goal resume)"),
-        (GoalStatusIndicator::Blocked, "Goal stalled (/goal resume)"),
-        (
-            GoalStatusIndicator::UsageLimited,
-            "Goal hit usage limits (/goal resume)",
-        ),
-        (
-            GoalStatusIndicator::BudgetLimited { usage: None },
-            "Goal abandoned",
-        ),
-        (
-            GoalStatusIndicator::Complete {
-                usage: Some("10h 12m".to_string()),
-            },
-            "Goal achieved (10h 12m)",
-        ),
-        (
-            GoalStatusIndicator::Complete { usage: None },
-            "Goal achieved",
-        ),
-    ];
-
-    for (indicator, expected) in cases {
-        let line =
-            goal_status_indicator_line(Some(&indicator)).expect("goal indicator should render");
-        let actual = line
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert_eq!(expected, actual);
-    }
-}
-
-fn test_thread_goal(
-    status: codex_app_server_protocol::ThreadGoalStatus,
-    token_budget: Option<i64>,
-    tokens_used: i64,
-) -> codex_app_server_protocol::ThreadGoal {
-    codex_app_server_protocol::ThreadGoal {
-        thread_id: "thread-1".to_string(),
-        objective: "Keep improving the benchmark".to_string(),
-        status,
-        token_budget,
-        tokens_used,
-        time_used_seconds: 30 * 60,
-        created_at: 0,
-        updated_at: 0,
-    }
 }
 
 #[tokio::test]

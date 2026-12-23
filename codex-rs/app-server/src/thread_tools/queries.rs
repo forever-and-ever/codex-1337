@@ -74,6 +74,7 @@ pub(super) async fn read(
     let thread = service.read(&args.thread_id).await.map_err(error)?;
     let page = service
         .turns(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: args.thread_id,
             cursor: read.selection.anchor.clone(),
             limit: Some(read.selection.limit),

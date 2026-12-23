@@ -25,6 +25,7 @@ codex-1337: downstream fork of openai/codex; Linux and fullscreen TUI only
 - No inline-renderer parity; keep upstream legacy code where it eases merges; legacy-only presentation tests not release gates
 - Shared rendering contracts, headless `codex exec`, server behavior, model-visible output stay supported and correct
 - Transcript: events → owned reducer → immutable cells; never mutate emitted cells by index; replace only via `App::commit_transcript_splice`
+- Server may assume the TUI is at least as new as the server; preserve saved data, not older clients
 - Thin TUI: attach, detach, reconnect and reload never change agent capabilities or work admission
 - Thread coordination and durable delivery belong to app server; new task never waits for frontend; missing frontend never implies approval
 - Never set `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `RUSTC_BOOTSTRAP`, or per-call linker/profile overrides; fix root Cargo config instead

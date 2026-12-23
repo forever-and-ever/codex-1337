@@ -116,11 +116,12 @@ pub(crate) fn persist_clipboard_png(
     Ok(path)
 }
 
-/// Attempt WSL fallback for clipboard image paste.
-///
-/// If clipboard is unavailable (common under WSL because arboard cannot access
-/// the Windows clipboard), attempt a WSL fallback that calls PowerShell on the
-/// Windows side to export the image, then retain it in local Codex home.
+// WinForms can read bitmaps in both Windows PowerShell 5.1 and PowerShell 7.
+// Return bytes so no Windows temp files are needed, even for a rejected paste.
+#[cfg(any(target_os = "linux", all(test, windows)))]
+const WSL_IMAGE_SCRIPT: &str = include_str!("../assets/wsl_clipboard_image.ps1");
+
+/// WSL can read the Windows clipboard even when arboard cannot.
 #[cfg(target_os = "linux")]
 fn try_wsl_clipboard_fallback(error: &PasteImageError) -> Result<PastedImage, PasteImageError> {
     use PasteImageError::ClipboardUnavailable;
@@ -130,11 +131,10 @@ fn try_wsl_clipboard_fallback(error: &PasteImageError) -> Result<PastedImage, Pa
         return Err(error.clone());
     }
 
-    // Return bytes so no Windows temp files are needed, even for a rejected paste.
-    let script = r#"$img = Get-Clipboard -Format Image; if ($null -eq $img) { exit 1 }; $png = New-Object System.IO.MemoryStream; $img.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); if ($png.Length -gt 1GB) { exit 1 }; $png.WriteTo([Console]::OpenStandardOutput())"#;
     for cmd in ["powershell.exe", "pwsh", "powershell"] {
         let Ok(output) = std::process::Command::new(cmd)
-            .args(["-NoProfile", "-Command", script])
+            .current_dir("/")
+            .args(["-NoProfile", "-Command", WSL_IMAGE_SCRIPT])
             .output()
         else {
             continue;

@@ -83,7 +83,8 @@ pub(super) async fn resolve(
             meta: None,
         })),
         Route::Strict(review) => {
-            let _active_elicitation = lifecycle.map(ElicitationLifecycle::start);
+            let _active_elicitation = lifecycle
+                .map(|lifecycle| lifecycle.start(super::ElicitationPolicy::BlockToolResults));
             Ok(Some(match review.await {
                 Ok(Some(response))
                     if (response.action == ElicitationAction::Accept

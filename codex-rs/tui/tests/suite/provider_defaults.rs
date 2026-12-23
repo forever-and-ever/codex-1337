@@ -8,12 +8,14 @@ use anyhow::Result;
 use anyhow::bail;
 use anyhow::ensure;
 use app_test_support::create_fake_rollout;
+use app_test_support::rollout_path;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCRequest;
 use codex_protocol::ThreadId;
 use core_test_support::responses;
 use futures::SinkExt;
 use futures::StreamExt;
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -61,14 +63,29 @@ async fn history_lookup_spans_providers_with_local_and_embedded_servers() -> Res
                 ("10", "openai", "Client provider history"),
                 ("11", "server-provider", "Server provider history"),
             ] {
-                saved.push(create_fake_rollout(
+                let timestamp = format!("2025-01-02T{hour}-00-00");
+                let id = create_fake_rollout(
                     home.path(),
-                    &format!("2025-01-02T{hour}-00-00"),
+                    &timestamp,
                     &format!("2025-01-02T{hour}:00:00Z"),
                     preview,
                     Some(provider),
                     /*git_info*/ None,
-                )?);
+                )?;
+                // The PTY passes -C. Keep this provider-selection fixture in its saved directory.
+                let path = rollout_path(home.path(), &timestamp, &id);
+                let contents = std::fs::read_to_string(&path)?;
+                let (meta, events) = contents
+                    .split_once('\n')
+                    .context("missing session metadata")?;
+                let mut meta: serde_json::Value = serde_json::from_str(meta)?;
+                meta["payload"]["cwd"] = serde_json::to_value(&cwd)?;
+                // --last orders the fixtures by the timestamps set by create_fake_rollout.
+                let modified = path.metadata()?.modified()?;
+                let mut file = std::fs::File::create(path)?;
+                write!(file, "{meta}\n{events}")?;
+                file.set_modified(modified)?;
+                saved.push(id);
             }
             let (mut daemon, remote_endpoint) = super::unix_daemon::start(
                 home.path(),

@@ -1910,7 +1910,7 @@ async fn failed_root_switch_keeps_background_requests_on_the_active_session() ->
 }
 
 #[tokio::test]
-async fn root_switch_preserves_vim_line_yank() -> Result<()> {
+async fn root_switch_preserves_yank_and_live_questions() -> Result<()> {
     // Keep the large setup and root-switch futures off the test thread's stack.
     let mut app = Box::pin(make_test_app()).await;
     trust_fixture_folders(&mut app);
@@ -1922,7 +1922,24 @@ async fn root_switch_preserves_vim_line_yank() -> Result<()> {
         app.chat_widget.config_ref(),
     ))
     .await?;
-    let previous = Box::pin(app_server.start_thread(&app.config)).await?;
+    let source = ThreadId::from_string(
+        &app_test_support::create_fake_rollout(
+            app.config.codex_home.as_path(),
+            "2025-01-04T12-00-00",
+            "2025-01-04T12:00:00Z",
+            "Source task",
+            Some(&app.config.model_provider_id),
+            None,
+        )
+        .expect("materialize source rollout"),
+    )?;
+    let previous = Box::pin(app_server.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        source,
+        crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
+    ))
+    .await?;
     app.enqueue_primary_thread_session(previous.session, previous.turns)
         .await?;
     let target_thread_id = ThreadId::from_string(
@@ -1968,6 +1985,36 @@ async fn root_switch_preserves_vim_line_yank() -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!(composer_lines, @"› new line\n  saved line");
+    let question =
+        ServerNotification::ItemCompleted(codex_app_server_protocol::ItemCompletedNotification {
+            thread_id: source.to_string(),
+            turn_id: "follow-up".into(),
+            content_token_count: None,
+            completed_at_ms: 0,
+            item: serde_json::from_value(serde_json::json!({
+                "type": "agentMessage",
+                "id": "route",
+                "text": "",
+                "questions": [{ "title": "Which route?" }]
+            }))?,
+        });
+    // First arrives offscreen. Then switch away with it open and replay its live receipt.
+    for pass in 0..2 {
+        Box::pin(app.route_verified_server_notification(&app_server, question.clone())).await;
+        assert!(app.chat_widget.question_card().is_none());
+        Box::pin(app.select_agents_overview_thread_and_settle(&mut tui, &mut app_server, source))
+            .await?;
+        assert_eq!(app.current_displayed_thread_id(), Some(source));
+        assert!(app.chat_widget.question_card().is_some());
+        if pass == 0 {
+            Box::pin(app.select_agents_overview_thread_and_settle(
+                &mut tui,
+                &mut app_server,
+                target_thread_id,
+            ))
+            .await?;
+        }
+    }
     app_server.shutdown().await?;
     Ok(())
 }
@@ -2102,7 +2149,8 @@ async fn root_switch_preserves_idle_root_with_running_subagent() -> Result<()> {
 }
 
 #[tokio::test]
-async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() -> Result<()> {
+async fn overview_preserves_unknown_permission_origins_and_obeys_managed_constraints() -> Result<()>
+{
     let mut app = Box::pin(make_test_app()).await;
     trust_fixture_folders(&mut app);
     std::fs::write(
@@ -2154,41 +2202,14 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
         AskForApproval::UnlessTrusted,
     ));
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    for (thread_id, expected_permissions, expected_approval) in [
-        (
-            loaded.thread_id,
-            loaded.permission_profile,
-            loaded.approval_policy,
-        ),
-        (
-            thread_ids[1],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-        (
-            thread_ids[2],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-        (
-            thread_ids[3],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-    ] {
+    // No owner-attributed settings in these old rollouts. Neither a read-only
+    // flag nor an intervening UI edit may replace another chat's saved choice.
+    for thread_id in thread_ids.iter().take(4).copied() {
         if thread_id == thread_ids[2] {
-            // A session-only /permissions choice must survive subsequent cold resumes.
-            std::fs::write(
-                app.config.codex_home.join("config.toml"),
-                "approvals_reviewer = \"auto_review\"\n[tui]\nresume_cwd = \"session\"\n",
-            )?;
             app.harness_overrides.sandbox_mode =
-                Some(codex_protocol::config_types::SandboxMode::WorkspaceWrite);
+                Some(codex_protocol::config_types::SandboxMode::DangerFullAccess);
             app.harness_overrides.approval_policy =
                 Some(codex_protocol::protocol::AskForApproval::Never);
-            app.runtime_approvals_reviewer_override = Some(app.config.approvals_reviewer);
-            app.runtime_permission_profile_override =
-                Some(RuntimePermissionProfileOverride::from_config(&app.config));
             app.runtime_approval_policy_override = Some(RuntimeApprovalPolicyOverride::Explicit(
                 AskForApproval::UnlessTrusted,
             ));
@@ -2199,11 +2220,7 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
             thread_id,
         ))
         .await?;
-        assert_eq!(
-            app.runtime_approvals_reviewer_override,
-            (thread_id == thread_ids[2] || thread_id == thread_ids[3])
-                .then_some(ApprovalsReviewer::User)
-        );
+        assert_eq!(app.runtime_approvals_reviewer_override, None);
         let observed = Box::pin(app_server.resume_thread(
             &app.local_settings,
             app.config.clone(),
@@ -2221,12 +2238,13 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
             ),
             (
                 Some(thread_id),
-                expected_permissions,
-                expected_approval,
-                ApprovalsReviewer::User
+                loaded.permission_profile.clone(),
+                loaded.approval_policy,
+                loaded.approvals_reviewer
             ),
         );
     }
+    app.harness_overrides.approvals_reviewer = Some(ApprovalsReviewer::User);
     let requirements = app.config.codex_home.join("requirements.toml");
     std::fs::write(
         &requirements,
@@ -2262,9 +2280,10 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
     insta::with_settings!({snapshot_path => "../snapshots"}, {
         insta::assert_snapshot!("agents_overview_reviewer_conflict", rendered);
     });
-    // The picker must also abort when a session-only choice violates destination policy.
+    // A conflicting launch setting is not a route around the destination policy.
     std::fs::write(&requirements, "allowed_approval_policies = [\"never\"]\n")?;
-    app.harness_overrides.approval_policy = Some(codex_protocol::protocol::AskForApproval::Never);
+    app.harness_overrides.approval_policy =
+        Some(codex_protocol::protocol::AskForApproval::UnlessTrusted);
     let backend_id = app_server.backend_id();
     Box::pin(app.resume_target_session_and_settle(
         &mut tui,
@@ -2288,6 +2307,7 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
     );
 
     app.loader_overrides.system_requirements_path = None;
+    app.harness_overrides.approvals_reviewer = None;
     app.runtime_permission_profile_override = None;
     Box::pin(app.handle_event(
         &mut tui,
@@ -2305,10 +2325,12 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
             crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
         )
         .await?;
+    // No saved reviewer: the server's updated config supplies the fallback.
     assert_eq!(
         resumed.session.approvals_reviewer,
         ApprovalsReviewer::AutoReview
     );
+    assert_eq!(app.runtime_approvals_reviewer_override, None);
     app_server.shutdown().await?;
     Ok(())
 }
@@ -2869,18 +2891,19 @@ async fn command_center_attach_conflict_opens_read_only_and_retries() -> Result<
         .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID);
     let mut tui = crate::tui::test_support::make_test_tui()?;
 
-    app.config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-    app.runtime_approvals_reviewer_override = Some(ApprovalsReviewer::AutoReview);
-    app.runtime_approval_policy_override = Some(RuntimeApprovalPolicyOverride::Explicit(
-        AskForApproval::Never,
-    ));
-    app.runtime_permission_profile_override =
-        Some(RuntimePermissionProfileOverride::from_config(&app.config));
-    let expected_overrides = (
-        app.runtime_approvals_reviewer_override,
-        app.runtime_approval_policy_override,
-        app.runtime_permission_profile_override.clone(),
-    );
+    // A confirmed choice belongs to its chat, never to an unrelated read-only view.
+    app.harness_overrides.sandbox_mode =
+        Some(codex_protocol::config_types::SandboxMode::DangerFullAccess);
+    app.harness_overrides.approval_policy = Some(AskForApproval::Never.to_core());
+    app.chat_widget.set_permission_profile_with_active_profile(
+        PermissionProfile::read_only(),
+        Some(ActivePermissionProfile::read_only()),
+    )?;
+    app.chat_widget
+        .set_approval_policy(AskForApproval::OnRequest);
+    app.chat_widget
+        .set_approvals_reviewer(ApprovalsReviewer::AutoReview);
+    app.adopt_server_permissions();
     app.chat_widget.handle_key_event(KeyCode::Right.into());
     let event = rx.try_recv()?;
     assert!(
@@ -2952,7 +2975,7 @@ async fn command_center_attach_conflict_opens_read_only_and_retries() -> Result<
             app.runtime_approval_policy_override,
             app.runtime_permission_profile_override.clone()
         ),
-        expected_overrides,
+        (None, None, None),
     );
     assert_eq!(
         app.chat_widget.composer_text_with_pending(),

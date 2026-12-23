@@ -39,6 +39,30 @@ foo = "bar"
 }
 
 #[test]
+fn startup_helpers_report_unknown_overrides_as_json() -> Result<()> {
+    let home = TempDir::new()?;
+    let args = ["-c", "features.future_toggle=true", "app-server"];
+    let print = codex_command(home.path())?
+        .args(args)
+        .arg("--print-startup-config")
+        .assert()
+        .failure();
+    let response: serde_json::Value = serde_json::from_slice(&print.get_output().stdout)?;
+    assert_eq!(response["error"]["data"]["reason"], "configLoad");
+
+    let oauth = codex_command(home.path())?
+        .args(args)
+        .arg("--startup-oauth")
+        .write_stdin(r#"{"id":"probe","method":"configRequirements/read"}"#)
+        .assert()
+        .success();
+    let reply: serde_json::Value = serde_json::from_slice(&oauth.get_output().stdout)?;
+    assert_eq!(reply["id"], "probe");
+    assert_eq!(reply["error"], response["error"]);
+    Ok(())
+}
+
+#[test]
 fn app_server_preserves_config_overrides_across_subcommand() -> Result<()> {
     let home = TempDir::new()?;
     codex_command(home.path())?
@@ -129,6 +153,22 @@ fn agents_reject_inputs_that_cannot_be_applied() -> Result<()> {
             .stderr(contains(expected_error));
     }
 
+    Ok(())
+}
+
+#[test]
+fn app_server_respects_nonempty_log_filters_for_migration_warnings() -> Result<()> {
+    let home = TempDir::new()?;
+    for (filter, count) in [("", 1), ("error", 0)] {
+        codex_command(home.path())?
+            .env("RUST_LOG", filter)
+            .current_dir(home.path())
+            .args(["app-server", "-c", "log_dir=logs"])
+            .write_stdin("")
+            .assert()
+            .success()
+            .stderr(contains("Use --log-dir <DIR>.").count(count));
+    }
     Ok(())
 }
 

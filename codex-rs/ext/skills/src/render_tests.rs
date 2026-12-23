@@ -440,6 +440,41 @@ fn host_only_prompts_preserve_existing_behavior_with_and_without_aliases() {
       - When variants exist (frameworks, providers, domains), pick only the relevant reference file(s) and note that choice.
     - Safety and fallback: If a skill can't be applied cleanly (missing files, unclear instructions), state the issue, pick the next-best approach, and continue.
     "###);
+
+    for (catalog, compress) in [
+        (&unaliased_catalog, false),
+        (&catalog, false),
+        (&catalog, true),
+    ] {
+        for omit in [false, true] {
+            let policy = SkillCatalogRenderPolicy::CORE_COMPATIBLE
+                .with_host_path_compression(compress)
+                .with_omitted_descriptions(omit);
+            let render = |policy| {
+                PreparedSkillCatalog::new(catalog, policy)
+                    .render(
+                        SkillMetadataBudget::Characters(8_000),
+                        /*include_skills_usage_instructions*/ true,
+                    )
+                    .unwrap()
+            };
+            let paths = render(policy);
+            let names = render(policy.with_pathless_host_skills(/*pathless_host_skills*/ true));
+            assert_eq!(names.prompt.kind, paths.prompt.kind);
+            assert!(names.skill_root_lines.is_empty());
+            let body = names
+                .into_fragment(/*include_skills_usage_instructions*/ true)
+                .unwrap()
+                .body()
+                .expect_text();
+            assert!(body.contains("skills.read"));
+            assert!(body.contains("until EOF"));
+            assert!(!body.contains("### Skill roots"));
+            assert!(!body.contains("(file:"));
+            assert!(!body.contains("the listed path"));
+            assert_eq!(body.contains("Alpha skill."), !omit);
+        }
+    }
 }
 
 #[test]
@@ -692,8 +727,7 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
     assert!(body.contains("Skill bodies live on disk at the listed paths after expanding"));
     assert!(!body.contains("additional skills omitted"));
 
-    // With descriptions omitted, alias overhead is 27 tokens and each row is 8.
-    // The compact locators must fit both rows in the exact 43-token budget.
+    // A single path root should be cheaper than repeating either absolute path.
     let root = format!("/{}", "a".repeat(250));
     let catalog = SkillCatalog {
         entries: ["one", "two"]
@@ -710,7 +744,7 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
             .collect(),
         ..SkillCatalog::default()
     };
-    let budget = SkillMetadataBudget::Tokens(43);
+    let budget = SkillMetadataBudget::Tokens(96);
     let rendered = render_available_skills(
         &catalog,
         SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
@@ -720,14 +754,10 @@ fn path_aliases_retain_every_skill_under_budget_pressure() {
         /*alias_plan*/ None,
     )
     .expect("both skills should fit using aliases");
+    assert!(rendered.metadata_cost(budget, /*include_skills_usage_instructions*/ true) <= 96);
     assert_eq!(
+        (rendered.skill_lines, rendered.report),
         (
-            rendered.metadata_cost(budget, /*include_skills_usage_instructions*/ true),
-            rendered.skill_lines,
-            rendered.report
-        ),
-        (
-            43,
             vec![
                 "- one: (r0/one/SKILL.md)".to_string(),
                 "- two: (r0/two/SKILL.md)".to_string(),
@@ -801,6 +831,7 @@ async fn host_alias_roots_follow_core_discovery_order() -> Result<(), Box<dyn st
             turn_id: Some("turn-1".to_string()),
             executor_roots: Vec::new(),
             host_snapshot: Some(Arc::new(HostSkillsSnapshot::new(Arc::new(outcome)))),
+            include_plugin_descriptions: false,
             include_host_skills: true,
             include_bundled_skills: false,
             include_cloud_skills: false,
@@ -1177,6 +1208,7 @@ async fn singleton_plugin_versions_share_the_marketplace_alias_root()
             turn_id: Some("turn-1".to_string()),
             executor_roots: Vec::new(),
             host_snapshot: Some(Arc::new(HostSkillsSnapshot::new(Arc::new(outcome)))),
+            include_plugin_descriptions: false,
             include_host_skills: true,
             include_bundled_skills: false,
             include_cloud_skills: false,

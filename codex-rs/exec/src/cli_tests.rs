@@ -140,3 +140,35 @@ fn approve_for_me_flag_conflicts_with_other_sandbox_modes() {
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 }
+#[test]
+fn subagent_preference_follows_the_last_flag_on_local_prompts() {
+    for (args, expected) in [
+        (vec!["hello"], None),
+        (vec!["--", "--subagents"], None),
+        (vec!["--", "--no-subagents"], None),
+        (vec!["--subagents", "--no-subagents", "hello"], Some(false)),
+        (vec!["--no-subagents", "--subagents", "hello"], Some(true)),
+    ] {
+        let prompt = args.last().copied();
+        let mut cli = Cli::try_parse_from(["codex-exec", "run"].into_iter().chain(args)).unwrap();
+        cli.apply_launch_flags().unwrap();
+        let Command::Run(run) = &cli.command else {
+            unreachable!()
+        };
+        assert_eq!(run.prompt.as_deref(), prompt);
+        let expected = expected.map(|v| format!("agents.enabled={v}"));
+        assert_eq!(cli.config_overrides.raw_overrides, expected.as_slice());
+    }
+}
+
+#[test]
+fn subagent_flags_require_a_fresh_local_exec_prompt() {
+    for args in [
+        vec!["--subagents", "review", "--uncommitted"],
+        vec!["--no-subagents", "resume", "--last"],
+        vec!["--subagents", "fork", "id"],
+    ] {
+        let mut cli = Cli::try_parse_from(std::iter::once("codex-exec").chain(args)).unwrap();
+        assert!(cli.apply_launch_flags().is_err());
+    }
+}

@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from ._goal import _GoalOperationState
 from .errors import CodexError, TransportClosedError, map_jsonrpc_error
 from .generated.notification_registry import notification_turn_id
 from .generated.v2_all import AccountLoginCompletedNotification
@@ -86,7 +85,6 @@ class MessageRouter:
         self._turn_states: dict[str, _TurnState] = {}
         self._turn_notifications: dict[str, _TurnSubscription] = {}
         self._pending_turn_requests: dict[str, BaseException | None] = {}
-        self._goal_operations: dict[str, _GoalOperationState] = {}
         self._global_notifications: queue.Queue[NotificationQueueItem] = queue.Queue()
 
     def create_response_waiter(self, request_id: str) -> queue.Queue[ResponseQueueItem]:
@@ -225,36 +223,6 @@ class MessageRouter:
                 raise RuntimeError(f"turn {turn_id!r} is not registered for streaming")
         return subscription.next()
 
-    def register_goal(self, thread_id: str) -> _GoalOperationState:
-        """Register one thread-scoped logical goal operation before it starts."""
-        state = _GoalOperationState(thread_id=thread_id)
-        state.activate_turn_routing()
-        return self._register_goal(state)
-
-    def reserve_goal(self, thread_id: str) -> _GoalOperationState:
-        """Reserve a thread route without accepting physical turns yet."""
-        return self._register_goal(_GoalOperationState(thread_id=thread_id))
-
-    def _register_goal(self, state: _GoalOperationState) -> _GoalOperationState:
-        with self._lock:
-            if state.thread_id in self._goal_operations:
-                raise RuntimeError(
-                    f"thread {state.thread_id!r} already has an active goal operation"
-                )
-            self._goal_operations[state.thread_id] = state
-        return state
-
-    def unregister_goal(self, state: _GoalOperationState) -> None:
-        """Stop routing notifications to a completed logical goal operation."""
-        with self._lock:
-            if self._goal_operations.get(state.thread_id) is state:
-                self._goal_operations.pop(state.thread_id)
-
-    def has_goal(self, thread_id: str) -> bool:
-        """Return whether a logical goal operation owns this thread route."""
-        with self._lock:
-            return thread_id in self._goal_operations
-
     def route_response(self, msg: dict[str, JsonValue]) -> None:
         """Deliver a JSON-RPC response or error to its request waiter."""
 
@@ -297,16 +265,6 @@ class MessageRouter:
 
         turn_id = self._notification_turn_id(notification)
         thread_id = self._notification_thread_id(notification)
-        if thread_id is not None:
-            with self._lock:
-                goal_state = self._goal_operations.get(thread_id)
-            if goal_state is not None and (
-                turn_id is not None or notification.method.startswith("thread/goal/")
-            ):
-                if goal_state.observe(notification):
-                    if goal_state.is_finished():
-                        self.unregister_goal(goal_state)
-                    return
         if turn_id is None:
             self._global_notifications.put(notification)
             return
@@ -338,16 +296,12 @@ class MessageRouter:
                 state.completed = True
                 self._prune_turn_events(state)
             self._turn_condition.notify_all()
-            goal_operations = list(self._goal_operations.values())
-            self._goal_operations.clear()
         # Put the same transport failure into every queue so no SDK call blocks
         # forever waiting for a response that cannot arrive.
         for waiter in response_waiters:
             waiter.put(exc)
         for login_queue in login_queues:
             login_queue.put(exc)
-        for goal_operation in goal_operations:
-            goal_operation.fail(exc)
         self._global_notifications.put(exc)
 
     def _notification_turn_id(self, notification: Notification) -> str | None:

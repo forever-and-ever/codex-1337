@@ -140,6 +140,7 @@ async fn observe(service: &ThreadCoordinationService, target: &WaitTarget) -> Re
     let thread = service.read(&target.thread_id).await.map_err(error)?;
     let page = service
         .turns(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id.clone(),
             cursor: None,
             limit: Some(1),
@@ -158,6 +159,7 @@ async fn observe(service: &ThreadCoordinationService, target: &WaitTarget) -> Re
     let items = if let Some(turn) = turn {
         service
             .items(ThreadItemsListParams {
+                defer_images: false,
                 defer_output: None,
                 thread_id: thread.id.clone(),
                 turn_id: Some(turn.id.clone()),

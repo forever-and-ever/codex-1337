@@ -32,6 +32,9 @@ pub(crate) struct McpBindingClients {
 }
 
 impl McpBindingClients {
+    pub(crate) fn all_ready(&self) -> bool {
+        self.deferred_servers.is_empty()
+    }
     pub(crate) fn new(
         clients: HashMap<McpServerKey, Arc<ManagedClient>>,
         mut deferred_servers: Vec<McpServerKey>,

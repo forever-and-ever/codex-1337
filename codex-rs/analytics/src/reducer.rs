@@ -20,7 +20,6 @@ use crate::events::CodexDynamicToolCallEventParams;
 use crate::events::CodexDynamicToolCallEventRequest;
 use crate::events::CodexFileChangeEventParams;
 use crate::events::CodexFileChangeEventRequest;
-use crate::events::CodexGoalEventRequest;
 use crate::events::CodexHookRunEventRequest;
 use crate::events::CodexImageGenerationEventParams;
 use crate::events::CodexImageGenerationEventRequest;
@@ -71,7 +70,6 @@ use crate::events::WebSearchActionKind;
 use crate::events::codex_app_metadata;
 use crate::events::codex_artifact_operation_event_request;
 use crate::events::codex_compaction_event_params;
-use crate::events::codex_goal_event_params;
 use crate::events::codex_hook_run_metadata;
 use crate::events::codex_plugin_install_requested_metadata;
 use crate::events::codex_plugin_used_metadata;
@@ -86,7 +84,6 @@ use crate::facts::ArtifactOperationInput;
 use crate::facts::CodeModeToolCallFact;
 use crate::facts::CodeModeToolCallStatus;
 use crate::facts::CodexCompactionEvent;
-use crate::facts::CodexGoalEvent;
 use crate::facts::ControlToolCallFact;
 use crate::facts::ControlToolCallStatus;
 use crate::facts::CustomAnalyticsFact;
@@ -165,6 +162,7 @@ use codex_git_utils::SanitizedGitUrl;
 use codex_git_utils::get_git_origin_url;
 use codex_git_utils::get_git_repo_root;
 use codex_login::default_client::originator;
+use codex_protocol::approvals::SANDBOX_RETRY_APPROVAL_PREFIX;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
@@ -328,16 +326,6 @@ impl<'a> AnalyticsDropSite<'a> {
             event_name: "compaction",
             thread_id: &input.thread_id,
             turn_id: Some(&input.turn_id),
-            review_id: None,
-            item_id: None,
-        }
-    }
-
-    fn goal(input: &'a CodexGoalEvent) -> Self {
-        Self {
-            event_name: "goal",
-            thread_id: &input.thread_id,
-            turn_id: input.turn_id.as_deref(),
             review_id: None,
             item_id: None,
         }
@@ -768,9 +756,6 @@ impl AnalyticsReducer {
                 }
                 CustomAnalyticsFact::Compaction(input) => {
                     self.ingest_compaction(*input, out);
-                }
-                CustomAnalyticsFact::Goal(input) => {
-                    self.ingest_goal(*input, out);
                 }
                 CustomAnalyticsFact::ThreadHintStatus(input) => {
                     self.ingest_thread_hint(*input, out);
@@ -1838,15 +1823,20 @@ impl AnalyticsReducer {
                         .and_then(|network| network.enabled)
                         .unwrap_or(false);
                 let requested_additional_permissions = params.additional_permissions.is_some();
+                let is_retry = params
+                    .approval_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(SANDBOX_RETRY_APPROVAL_PREFIX));
                 let trigger = if is_stdin_review {
                     ReviewTrigger::Initial
                 } else if params.kind != CommandExecutionApprovalKind::HumanCommand
                     && params.approval_id.is_some()
+                    && !is_retry
                 {
                     ReviewTrigger::ExecveIntercept
                 } else if requested_network_access {
                     ReviewTrigger::NetworkPolicyDenial
-                } else if requested_additional_permissions {
+                } else if is_retry || requested_additional_permissions {
                     ReviewTrigger::SandboxDenial
                 } else {
                     ReviewTrigger::Initial
@@ -2658,26 +2648,6 @@ impl AnalyticsReducer {
                 thread.recent_voice_sessions.push_back(session);
             }
         }
-    }
-
-    fn ingest_goal(&mut self, input: CodexGoalEvent, out: &mut Vec<TrackEventRequest>) {
-        let Some((connection_state, thread_state, thread_metadata)) =
-            self.thread_context_or_warn(AnalyticsDropSite::goal(&input))
-        else {
-            return;
-        };
-        out.push(TrackEventRequest::Goal(Box::new(CodexGoalEventRequest {
-            event_type: "codex_goal_event",
-            event_params: codex_goal_event_params(
-                input,
-                thread_metadata.session_id.clone(),
-                thread_state.app_server_client(connection_state),
-                connection_state.runtime.clone(),
-                thread_metadata.thread_source.clone(),
-                thread_metadata.subagent_source.clone(),
-                thread_metadata.parent_thread_id.clone(),
-            ),
-        })));
     }
 
     fn ingest_guardian_review_completed(

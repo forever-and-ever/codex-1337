@@ -94,12 +94,6 @@ qualified forms.
   It says how the last turn in view ended (Finished, Interrupted or Failed, and Ready before
   one, as on a resumed thread) and carries the engaged shimmer's idle paint, glinting as the
   status row does.
-- quotabox, halt, reword: `/goal quotabox` sets a floor on the provider
-  quota left for a root agent's goal: a percentage of a subscription's weekly
-  window or the dollars an OpenRouter key can still spend. At the floor the
-  server pauses the goal, asks the agent to stop gracefully and refuses to
-  resume it. Rewording an unfinished goal (`/goal set`) keeps its usage and
-  quotabox. Completing or clearing the goal removes the quotabox.
 
 ## Speaker-reactive shimmers
 
@@ -297,7 +291,8 @@ by directory, newest directory first. **Ctrl+T** previews the transcript.
 **Ctrl+U** opens the archive. Press **?** for all shortcuts.
 
 **Alt+M**, then a letter **a–z**, marks the open chat or the selected row.
-**Alt+J**, then that letter, jumps to it. Repeat the mark to clear it.
+**Alt+J** lists marked chats by letter. Press the letter to jump to a chat.
+Repeat the mark to clear it.
 Reusing a letter or giving a chat a different one replaces the old mark.
 Marks are shared by windows using the same local Codex home. A mark
 on an SSH chat follows its configured host alias.
@@ -389,7 +384,8 @@ catalog refresh cannot change them. A custom catalog or explicitly supplied
 mode instructions can. Starting in ordinary Default adds no mode reminder;
 switching back from Plan does.
 
-Persistent reasoning is separate from Plan mode. The
+Use `/persistent` to toggle Persistent reasoning on supported models.
+Plan mode is independent. The
 [Persistent prompt](../codex-rs/prompts/templates/persistent_mode.md) ties
 completion to the user's objective. Stock catalogs cannot impose a deadline.
 Custom catalogs can supply their own instructions and a renewable deadline
@@ -827,9 +823,7 @@ the job before admitting its answer, and does not resubmit an uncertain POST
 or repeat a tool whose effects are uncertain. Batch samples use
 `thread/sample/start`, then `thread/sample/read` with the returned handle;
 reading the handle cannot start another inference. Key status distinguishes
-unsettled batches from invoiced spend. Because acceptance does not quote a
-maximum bill, a dollar quotabox treats that key's guaranteed uncommitted
-balance as zero until outstanding jobs settle.
+unsettled batches from invoiced spend.
 
 A memory startup job is an independently admitted operation. It captures its
 conversation's committed credential authority before any worker is queued and

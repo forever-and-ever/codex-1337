@@ -13,7 +13,7 @@ pub(crate) fn emit_metric_for_tool_read(invocation: &ToolInvocation, success: bo
     let success = if success { "true" } else { "false" };
     let tool_name = invocation.tool_name.to_string();
     for (kind, version) in memories_usage_from_command(&command) {
-        invocation.turn.session_telemetry.counter(
+        invocation.step_context.turn.session_telemetry.counter(
             MEMORIES_USAGE_METRIC,
             /*inc*/ 1,
             &[

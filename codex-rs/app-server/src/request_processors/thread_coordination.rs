@@ -68,14 +68,14 @@ impl ThreadCoordinationService {
     }
 
     pub(crate) async fn read(&self, thread_id: &str) -> Result<Thread, JSONRPCErrorError> {
-        Ok(self
-            .threads
-            .thread_read_response_inner(ThreadReadParams {
+        Ok(
+            Box::pin(self.threads.thread_read_response_inner(ThreadReadParams {
                 thread_id: thread_id.to_owned(),
                 include_turns: false,
-            })
+            }))
             .await?
-            .thread)
+            .thread,
+        )
     }
 
     pub(crate) async fn resolve_message_name(
@@ -138,7 +138,7 @@ impl ThreadCoordinationService {
         self.threads
             .thread_turns_list_response_inner(params, /*experimental_api_enabled*/ false)
             .await
-            .map(Into::into)
+            .map(|(page, _)| page.into())
     }
 
     pub(crate) async fn items(

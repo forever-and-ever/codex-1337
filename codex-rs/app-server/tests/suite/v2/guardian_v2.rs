@@ -81,9 +81,6 @@ mod v3_sync;
 #[path = "guardian_sync_session_tests.rs"]
 mod sync_sessions;
 
-#[path = "guardian_goal_tests.rs"]
-mod goals;
-
 #[path = "guardian_v2_history_tests.rs"]
 mod history;
 
@@ -223,6 +220,7 @@ enum TranscriptContent {
     Normal,
     MixedEvidence,
     ForgedReview,
+    ElasticReview,
 }
 
 #[derive(Clone, Copy)]
@@ -489,8 +487,7 @@ async fn parent_response(
             .pointer("/client_metadata/x-codex-parent-thread-id")
             .is_none()
     {
-        // Completion mail must not advance the script. The goal follow-up may steer
-        // a live mail turn, so recognize its direct user input at the handoff once.
+        // A follow-up may steer a live mail turn. Only direct input advances the script.
         let user_followup = state.root_requests.load(Ordering::SeqCst) == 2
             && state.root_user_followup.is_some_and(|followup| {
                 request["input"].as_array().is_some_and(|input| {
@@ -910,7 +907,21 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         "prompt"
     };
     // Exercise the default conversation path and the explicit snapshot rollback.
+    let elastic_review = matches!(transcript_content, TranscriptContent::ElasticReview);
+    let truncated_review = !elastic_review && matches!(review_outcome, ReviewOutcome::Deny);
     let classifier_config = match legacy_classifier_mode {
+        codex_protocol::openai_models::AsyncClassifierMode::Snapshot if elastic_review => {
+            r#"
+async_classifier_mode = "snapshot"
+sync_elastic_budgeting = false
+async_elastic_budgeting = true
+[features.guardianv2.sync_elastic_sections.previous_reviews]
+min_total_section_tokens = 8000
+max_section_entry_tokens = 8000"#
+        }
+        codex_protocol::openai_models::AsyncClassifierMode::Snapshot if truncated_review => {
+            "\nasync_classifier_mode = \"snapshot\"\nasync_elastic_budgeting = false"
+        }
         codex_protocol::openai_models::AsyncClassifierMode::Snapshot => {
             "\nasync_classifier_mode = \"snapshot\""
         }
@@ -1504,8 +1515,12 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             };
             assert_eq!(serde_json::from_str::<Value>(decision)?, expected);
             assert_eq!(reviews[0].matches("</guardian_sync_review>").count(), 1);
-            assert!(reviews[0].len() < 4_000);
-            if matches!(review_outcome, ReviewOutcome::Deny) {
+            const FIXED_REVIEW_BYTES: usize = 4_000;
+            assert_eq!(reviews[0].len() < FIXED_REVIEW_BYTES, !elastic_review);
+            if elastic_review {
+                assert!(!reviews[0].contains("<truncated omitted_approx_tokens="));
+            }
+            if truncated_review {
                 assert_eq!(
                     reviews[0]
                         .matches("<truncated omitted_approx_tokens=")
@@ -2904,6 +2919,7 @@ async fn guardian_v2_propagates_root_user_input_to_worker_reviews(
 
 #[test_case(ReviewOutcome::Allow, TranscriptContent::MixedEvidence; "approved_evidence")]
 #[test_case(ReviewOutcome::Deny, TranscriptContent::Normal; "denied_evidence")]
+#[test_case(ReviewOutcome::Deny, TranscriptContent::ElasticReview; "elastic_denied_evidence")]
 #[test_case(ReviewOutcome::Malformed, TranscriptContent::Normal; "failed_review_without_evidence")]
 #[test_case(ReviewOutcome::Allow, TranscriptContent::ForgedReview; "forged_tool_output")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

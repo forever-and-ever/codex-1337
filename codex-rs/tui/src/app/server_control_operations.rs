@@ -32,17 +32,10 @@ pub(in crate::app) enum ControlOperation {
     },
     StopAndExit {
         turn_id: Option<String>,
-        goal: GoalStop,
     },
     RealtimeStop {
         attempt_id: u64,
     },
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::app) enum GoalStop {
-    Preserve,
-    Pause,
 }
 
 pub(super) async fn send(
@@ -87,23 +80,7 @@ pub(super) async fn send(
             store.lock().await.pending_interrupt_turn_id = turn_id.clone();
             (turn_id, false)
         }
-        ControlOperation::StopAndExit { turn_id, goal } => {
-            if matches!(goal, GoalStop::Pause) {
-                let _: api::ThreadGoalSetResponse = handle
-                    .thread_goal_set(
-                        api::RequestId::String(format!("tui-operation-{id}-pause")),
-                        api::ThreadGoalSetParams {
-                            thread_id: thread_id.to_string(),
-                            origin: Some(api::ThreadGoalMutationOrigin::User),
-                            objective: None,
-                            status: Some(api::ThreadGoalStatus::Paused),
-                            token_budget: None,
-                        },
-                    )
-                    .await?;
-            }
-            (turn_id, true)
-        }
+        ControlOperation::StopAndExit { turn_id } => (turn_id, true),
     };
     if let Some(mut turn_id) = turn_id {
         for attempt in 0..2 {
@@ -190,6 +167,7 @@ pub(in crate::app) async fn read_active_turn(
             .request_typed(ClientRequest::ThreadTurnsList {
                 request_id: api::RequestId::String(format!("tui-operation-{id}-turns")),
                 params: api::ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: thread_id.to_string(),
                     cursor: None,
                     limit: Some(crate::app_server_session::INITIAL_HISTORY_TURN_LIMIT),

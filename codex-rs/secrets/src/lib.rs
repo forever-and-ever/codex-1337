@@ -15,6 +15,7 @@ use sha2::Sha256;
 
 mod local;
 
+pub use codex_utils_redaction::redact_command_history;
 pub use codex_utils_redaction::redact_secrets;
 pub use local::LocalSecretsBackend;
 pub use local::LocalSecretsNamespace;

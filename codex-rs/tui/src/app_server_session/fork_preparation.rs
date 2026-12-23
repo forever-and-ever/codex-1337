@@ -3,7 +3,6 @@ use super::ClientRequest;
 use super::Config;
 use super::ForkArgument;
 use super::ForkConfigSource;
-use super::ForkGoalContinuation;
 use super::ForkPermissionMode;
 use super::ForkPresentation;
 use super::HistoryHydrationScope;
@@ -81,7 +80,6 @@ impl AppServerSession {
             parent,
             None,
             None,
-            ForkGoalContinuation::StartIfIdle,
             ForkPresentation::SideConversation(SideChatStorage::Temporary),
             selected_profile,
             ForkPermissionMode::InheritSaved,
@@ -105,7 +103,6 @@ impl AppServerSession {
             thread_id,
             None,
             None,
-            ForkGoalContinuation::StartIfIdle,
             ForkPresentation::Regular,
             None,
             permission_mode,
@@ -127,7 +124,6 @@ impl AppServerSession {
         thread_id: ThreadId,
         last_turn_id: Option<String>,
         before_turn_id: Option<String>,
-        goal_continuation: ForkGoalContinuation,
         selected_profile: Option<&PermissionProfileSelection>,
         argument: Option<ForkArgument>,
     ) -> ForkPreparation {
@@ -138,7 +134,6 @@ impl AppServerSession {
             thread_id,
             last_turn_id,
             before_turn_id,
-            goal_continuation,
             ForkPresentation::Regular,
             selected_profile,
             ForkPermissionMode::InheritSaved,
@@ -159,7 +154,6 @@ impl AppServerSession {
         thread_id: ThreadId,
         last_turn_id: Option<String>,
         before_turn_id: Option<String>,
-        goal_continuation: ForkGoalContinuation,
         presentation: ForkPresentation,
         selected_profile: Option<&PermissionProfileSelection>,
         permission_mode: ForkPermissionMode,
@@ -194,7 +188,6 @@ impl AppServerSession {
             conflict_thread_ids,
             last_turn_id,
             before_turn_id,
-            defer_goal_continuation: goal_continuation == ForkGoalContinuation::DeferUntilNextTurn,
             ..thread_fork_params_from_config(
                 session_config,
                 thread_id,
@@ -304,9 +297,7 @@ impl ForkPreparation {
                 params.ephemeral = config.ephemeral;
                 params.developer_instructions = config.developer_instructions.clone();
                 params.attach_to_source = storage == SideChatStorage::Attached;
-                if params.attach_to_source {
-                    params.thread_source = Some(codex_app_server_protocol::ThreadSource::Feature(super::ATTACHED_SIDE_CHAT_SOURCE.to_owned()));
-                }
+                params.thread_source = Some(codex_app_server_protocol::ThreadSource::Feature(super::SIDE_CHAT_SOURCE.to_owned()));
                 // Inherited turn context can suppress configured instructions; checkpoint both policy and boundary.
                 boundary_items = storage.policy().fork_items();
                 observations.side_storage = Some(storage);
@@ -354,7 +345,6 @@ impl ForkPreparation {
                         && source.message == "attached threads is not supported yet" =>
                 {
                     params.attach_to_source = false;
-                    params.thread_source = None;
                     params.ephemeral = true;
                     params.developer_instructions = Some(SideChatStorage::Temporary.policy().instructions(base_developer_instructions.as_deref()));
                     presentation = ForkPresentation::SideConversation(SideChatStorage::Temporary);

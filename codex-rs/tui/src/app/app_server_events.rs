@@ -29,6 +29,36 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::request_permissions::RequestPermissionProfile as CoreRequestPermissionProfile;
 
+/// A live question belongs to the thread's input, not to the mounted transcript.
+/// Keep both the channel and its recovery copy current before routing can drop the event.
+pub(super) async fn observe_inactive_input(
+    channel: Option<&super::thread_events::ThreadEventChannel>,
+    retained: Option<&mut super::ThreadInputState>,
+    notification: &ServerNotification,
+) {
+    let ServerNotification::ItemCompleted(done) = notification else {
+        return;
+    };
+    let item = &done.item.payload;
+    if !matches!(
+        item,
+        ThreadItemPayload::AgentMessage {
+            questions: Some(_),
+            ..
+        } | ThreadItemPayload::UserMessage { .. }
+    ) {
+        return;
+    }
+    if let Some(channel) = channel
+        && let Some(input) = channel.store.lock().await.input_state.as_mut()
+    {
+        input.observe_completion(item);
+    }
+    if let Some(input) = retained {
+        input.observe_completion(item);
+    }
+}
+
 impl App {
     fn reject_unsupported_app_server_request(
         &mut self,
@@ -448,27 +478,13 @@ impl App {
                 let attaching_saved = self
                     .saved_openings
                     .preparing(thread_id, self.thread_event_channels.get(&thread_id));
-                if self.current_displayed_thread_id() != Some(thread_id)
-                    && let ServerNotification::ItemCompleted(item) = &notification
-                    && let ThreadItemPayload::UserMessage {
-                        client_id: Some(client_id),
-                        ..
-                    } = &item.item.payload
-                {
-                    // Acknowledge by ID before routing can discard the receipt. ID-less receipts
-                    // cannot safely distinguish identical pending submissions.
-                    let mut store = match self.thread_event_channels.get(&thread_id) {
-                        Some(channel) => Some(channel.store.lock().await),
-                        None => None,
-                    };
-                    for input in store
-                        .as_mut()
-                        .and_then(|store| store.input_state.as_mut())
-                        .into_iter()
-                        .chain(self.agents_overview.input_states.get_mut(&thread_id))
-                    {
-                        input.input_queue.discard_pending_steer(client_id);
-                    }
+                if self.current_displayed_thread_id() != Some(thread_id) {
+                    observe_inactive_input(
+                        self.thread_event_channels.get(&thread_id),
+                        self.agents_overview.input_states.get_mut(&thread_id),
+                        &notification,
+                    )
+                    .await;
                 }
                 let background_voice = self.background_voice.as_ref().is_some_and(|owner| {
                     owner.thread_id() == Some(thread_id) && owner.realtime_conversation_is_running()

@@ -267,7 +267,10 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
         replacement_meta.runtime_workspace_roots,
         Some(vec![home.path().join("workspace")])
     );
-    assert_eq!(turn_ids(&store, thread_id).await, vec!["turn-1"]);
+    assert_eq!(
+        reverted_turn_ids(&store, thread_id, false).await,
+        vec!["turn-1"]
+    );
     for id in &ids[..2] {
         assert_eq!(
             state_db
@@ -370,7 +373,10 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
         })
         .await
         .expect("revert before first turn");
-    assert_eq!(turn_ids(&store, thread_id).await, Vec::<String>::new());
+    assert_eq!(
+        reverted_turn_ids(&store, thread_id, false).await,
+        Vec::<String>::new()
+    );
     assert!(
         store
             .find_accepted_agent_mail(thread_id, &ids)
@@ -620,8 +626,12 @@ async fn create_paginated_thread(store: &LocalThreadStore, thread_id: ThreadId) 
         .expect("create paginated thread");
 }
 
-async fn turn_ids(store: &LocalThreadStore, thread_id: ThreadId) -> Vec<String> {
-    store
+async fn reverted_turn_ids(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    has_revision: bool,
+) -> Vec<String> {
+    let page = store
         .list_turns(ListTurnsParams {
             thread_id,
             include_archived: false,
@@ -631,11 +641,9 @@ async fn turn_ids(store: &LocalThreadStore, thread_id: ThreadId) -> Vec<String> 
             items_view: StoredTurnItemsView::NotLoaded,
         })
         .await
-        .expect("list turns")
-        .turns
-        .into_iter()
-        .map(|turn| turn.turn_id)
-        .collect()
+        .expect("list turns");
+    assert_eq!(page.items_revision.is_some(), has_revision);
+    page.turns.into_iter().map(|turn| turn.turn_id).collect()
 }
 
 fn turn_started(turn_id: &str) -> RolloutItem {
@@ -870,7 +878,7 @@ async fn rewind_preserves_nested_variants_and_tracks_admission_across_reopen() {
         .expect("checked out root");
     assert_eq!(root_active.latest, c, "checkout is not conversation");
     assert_eq!(
-        turn_ids(&store, thread_id).await,
+        reverted_turn_ids(&store, thread_id, true).await,
         ["opening", "old-tail", "old-end"]
     );
     let aba = root_active.selection.head.clone();

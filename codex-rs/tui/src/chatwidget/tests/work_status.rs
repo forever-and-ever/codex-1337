@@ -75,45 +75,24 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
     assert_eq!(drain_insert_history(&mut rx).len(), 0);
     chat.on_agent_reasoning_delta("**Checking the lifecycle**".into());
     let mut panels = Vec::new();
-    for goal in [
-        None,
-        Some("Ship useful status updates without cluttering the transcript"),
-    ] {
-        chat.current_goal_status = goal.map(|objective| {
-            GoalStatusState::new(
-                codex_app_server_protocol::ThreadGoal {
-                    thread_id: chat.thread_id.unwrap().to_string(),
-                    objective: objective.into(),
-                    status: codex_app_server_protocol::ThreadGoalStatus::Active,
-                    token_budget: None,
-                    tokens_used: 0,
-                    time_used_seconds: 0,
-                    created_at: 0,
-                    updated_at: 0,
-                },
-                Instant::now(),
-            )
-        });
-        for width in [80, 30] {
-            let height = chat.desired_height(width);
-            let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|frame| chat.render(frame.area(), frame.buffer_mut()))
-                .unwrap();
-            panels.push(normalized_backend_snapshot(terminal.backend()));
-            let (_, cursor_y) = chat
-                .cursor_pos(Rect::new(0, 0, width, height))
-                .expect("composer cursor");
-            let status_height = super::super::work_status::WorkStatusView {
-                goal,
-                reasoning: chat
-                    .reasoning_header
-                    .as_ref()
-                    .map(|header| header.text.as_str()),
-            }
-            .desired_height(width);
-            assert!(cursor_y < height - status_height);
+    for width in [80, 30] {
+        let height = chat.desired_height(width);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| chat.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+        panels.push(normalized_backend_snapshot(terminal.backend()));
+        let (_, cursor_y) = chat
+            .cursor_pos(Rect::new(0, 0, width, height))
+            .expect("composer cursor");
+        let status_height = super::super::work_status::WorkStatusView {
+            reasoning: chat
+                .reasoning_header
+                .as_ref()
+                .map(|header| header.text.as_str()),
         }
+        .desired_height(width);
+        assert!(cursor_y < height - status_height);
     }
     insta::assert_snapshot!("work_status_below_composer", panels.join("\n\n"));
     let mut changed = notification.clone();
@@ -248,7 +227,6 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
             chat.bottom_pane.status_widget().unwrap().header(),
             "Working"
         );
-        assert!(chat.current_goal_status.is_some());
         // Late completion metadata must not resurrect the previous turn's activity.
         chat.handle_server_notification(notification.clone(), /*replay_kind*/ None);
         assert_eq!(chat.current_work_status, None);
@@ -260,7 +238,6 @@ async fn work_status_below_composer_clears_with_activity_transcript_entries() {
         );
     }
     chat.bottom_pane.hide_status_indicator();
-    chat.current_goal_status = None;
     chat.bottom_pane
         .set_composer_text(String::new(), Vec::new(), Vec::new());
     let ids: Vec<_> = (0..9).map(|_| ThreadId::new()).collect();

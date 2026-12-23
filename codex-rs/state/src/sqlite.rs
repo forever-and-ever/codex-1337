@@ -47,7 +47,6 @@ use validation::SqliteQuickCheckManager;
 
 const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-const GOALS_DB_FILENAME: &str = "goals_1.sqlite";
 const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
 const QUEUE_DB_FILENAME: &str = "queue_1.sqlite";
 const STATE_DB_FILENAME: &str = "state_5.sqlite";
@@ -81,15 +80,6 @@ const STATE_DB: RuntimeDbSpec = RuntimeDbSpec {
     kind: DbKind::State,
     open_phase: "open_state",
     migrate_phase: "migrate_state",
-    recovery: RecoveryMode::BackupAndRebuild,
-};
-
-const GOALS_DB: RuntimeDbSpec = RuntimeDbSpec {
-    label: "goals DB",
-    filename: GOALS_DB_FILENAME,
-    kind: DbKind::Goals,
-    open_phase: "open_goals",
-    migrate_phase: "migrate_goals",
     recovery: RecoveryMode::BackupAndRebuild,
 };
 
@@ -127,9 +117,8 @@ const THREAD_HISTORY_DB: RuntimeDbSpec = RuntimeDbSpec {
     recovery: RecoveryMode::Unavailable,
 };
 
-const RUNTIME_DBS: [RuntimeDbSpec; 6] = [
+const RUNTIME_DBS: [RuntimeDbSpec; 5] = [
     STATE_DB,
-    GOALS_DB,
     MEMORIES_DB,
     MEMORIES_V2_DB,
     QUEUE_DB,
@@ -203,6 +192,14 @@ impl SqliteConfig {
         )
     }
 
+    /// Exercise NFS journal and metadata policies against a temporary local database.
+    pub fn new_for_testing_on_nfs(sqlite_home: AbsolutePathBuf) -> Self {
+        Self {
+            is_nfs: Arc::new(OnceCell::new_with(Some(true))),
+            ..Self::new_for_testing(sqlite_home)
+        }
+    }
+
     pub fn home(&self) -> &Path {
         self.sqlite_home.as_path()
     }
@@ -231,11 +228,6 @@ impl SqliteConfig {
     /// Return the path to the primary state database.
     pub fn state_db_path(&self) -> PathBuf {
         STATE_DB.path(self)
-    }
-
-    /// Return the path to the goals database.
-    pub fn goals_db_path(&self) -> PathBuf {
-        GOALS_DB.path(self)
     }
 
     /// Return the path to the memories database.
@@ -286,15 +278,6 @@ impl SqliteConfig {
         // existing DB requires a full VACUUM. Do not attempt that during process
         // startup: it is maintenance work that can contend with foreground writers.
         self.open_runtime_db(STATE_DB, migrator, telemetry_override)
-            .await
-    }
-
-    pub(super) async fn open_goals_db(
-        &self,
-        migrator: &Migrator,
-        telemetry_override: Option<&dyn DbTelemetry>,
-    ) -> anyhow::Result<SqlitePool> {
-        self.open_runtime_db(GOALS_DB, migrator, telemetry_override)
             .await
     }
 

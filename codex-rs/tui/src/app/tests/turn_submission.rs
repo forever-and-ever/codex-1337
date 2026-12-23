@@ -2,7 +2,6 @@ use super::*;
 use crate::chatwidget::UserMessage;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ErrorNotification;
-use codex_app_server_protocol::ThreadGoalStatus;
 use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -211,7 +210,7 @@ async fn turn_start_failure_is_shown_without_exiting() -> Result<()> {
 }
 
 #[tokio::test]
-async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result<()> {
+async fn misalignment_policy_blocks_queued_turns() -> Result<()> {
     let (mut app, _app_event_rx, mut op_rx) = make_test_app_with_channels().await;
     let checkout = tempfile::tempdir()?;
     app.config.cwd = AbsolutePathBuf::from_absolute_path(checkout.path())?;
@@ -246,14 +245,6 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
     let session = started.session.clone();
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
-    crate::test_support::thread_goal_set(
-        &app_server,
-        thread_id,
-        Some("Do not restart this stopped goal".to_string()),
-        Some(ThreadGoalStatus::Blocked),
-        /*token_budget*/ None,
-    )
-    .await?;
     app.chat_widget
         .restore_user_message_to_composer("queued before terminal failure".into());
     app.chat_widget
@@ -275,8 +266,6 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
         unreachable!("embedded app-server request IDs are integers");
     };
 
-    app.maybe_prompt_resume_paused_goal_after_resume(&mut app_server, thread_id)
-        .await;
     for event in [
         AppEvent::SubmitThreadOp {
             thread_id,
@@ -286,18 +275,6 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
             id: AppServerRequestId::String("queued-approval".into()),
             decision: codex_app_server_protocol::CommandExecutionApprovalDecision::Accept,
         }),
-        AppEvent::SetThreadGoalStatus {
-            thread_id,
-            status: ThreadGoalStatus::Active,
-        },
-        AppEvent::SetThreadGoalDraft {
-            thread_id,
-            draft: crate::goal_files::GoalDraft {
-                objective: "Do not replace this stopped goal".to_string(),
-                ..Default::default()
-            },
-            mode: crate::app_event::ThreadGoalSetMode::ReplaceExisting,
-        },
         AppEvent::StartSide {
             parent_thread_id: thread_id,
             user_message: Some("Do not fork this stopped thread".into()),
@@ -318,14 +295,6 @@ async fn misalignment_policy_blocks_queued_turns_and_goal_resumption() -> Result
     assert_eq!(
         render_bottom_popup(&app.chat_widget, /*width*/ 80),
         precaution
-    );
-    assert_eq!(
-        crate::test_support::thread_goal_get(&app_server, thread_id)
-            .await?
-            .goal
-            .unwrap()
-            .status,
-        ThreadGoalStatus::Blocked
     );
 
     app_server.shutdown().await?;

@@ -113,6 +113,7 @@ pub(super) async fn thread_turns_page(
         ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor,
                 limit: Some(limit),

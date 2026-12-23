@@ -2444,7 +2444,8 @@ impl AuthManager {
                     policy: runtime
                         .auth_route_config
                         .application_network_policy()
-                        .clone(),
+                        .clone()
+                        .for_current_account(),
                     requirement,
                 }
             },

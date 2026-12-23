@@ -267,12 +267,12 @@ impl PermissionsInstructions {
             denied_read_globs.dedup();
             (writable_roots, denied_read_paths, denied_read_globs)
         } else {
-            let mut writable_roots = file_system_policy.get_writable_roots_with_cwd(cwd);
-            writable_roots.sort_by(|left, right| left.root.as_path().cmp(right.root.as_path()));
+            let mut writable_roots = file_system_policy.configured_writable_roots_with_cwd(cwd);
+            writable_roots.sort();
             (
                 writable_roots
                     .iter()
-                    .map(|root| root.root.to_string_lossy().into_owned())
+                    .map(|root| root.to_string_lossy().into_owned())
                     .collect(),
                 file_system_policy
                     .get_unreadable_roots_with_cwd(cwd)

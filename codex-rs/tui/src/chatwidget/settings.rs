@@ -16,13 +16,19 @@ impl ChatWidget {
             .set_daybreak_command_description(self.daybreak_command_description());
     }
 
+    /// Command-backed bearer tokens use the same forwarding policy as API keys.
+    pub(crate) fn daybreak_uses_api_key_auth(&self) -> bool {
+        self.status_account_display() == Some(&StatusAccountDisplay::ApiKey)
+            || self
+                .config
+                .model_providers
+                .get(&self.config.model_provider_id)
+                .is_some_and(codex_model_provider_info::ModelProviderInfo::has_command_auth)
+    }
+
     fn daybreak_feature_enabled(&self) -> bool {
         self.config.features.enabled(Feature::CliDaybreak)
-            && (self.has_chatgpt_account()
-                || !matches!(
-                    self.status_account_display().cloned(),
-                    Some(StatusAccountDisplay::ApiKey)
-                )
+            && (!self.daybreak_uses_api_key_auth()
                 || self
                     .config
                     .features
@@ -38,12 +44,13 @@ impl ChatWidget {
                 .get(&self.config.model_provider_id)
                 .is_some_and(|provider| {
                     provider.supports_cyber_access_programs(&self.config.model_provider_id)
+                        && (provider.has_command_auth()
+                            || self.has_chatgpt_account()
+                            || matches!(
+                                self.status_account_display(),
+                                Some(StatusAccountDisplay::ApiKey)
+                            ))
                 })
-            && (self.has_chatgpt_account()
-                || matches!(
-                    self.status_account_display().cloned(),
-                    Some(StatusAccountDisplay::ApiKey)
-                ))
     }
 
     pub(crate) fn catalog_requires_daybreak(&self, model: &str) -> bool {
@@ -192,16 +199,6 @@ impl ChatWidget {
         if feature == Feature::Plugins {
             self.sync_plugins_command_enabled();
             self.refresh_plugin_mentions();
-        }
-        if feature == Feature::Goals {
-            self.sync_goal_command_enabled();
-            if !enabled {
-                self.current_goal_status_indicator = None;
-                self.current_goal_status = None;
-                self.turn_lifecycle.goal_status_active_turn_started_at = None;
-                self.turn_lifecycle.budget_limited_turn_ids.clear();
-                self.update_collaboration_mode_indicator();
-            }
         }
         if feature == Feature::RealtimeConversation && !enabled {
             self.realtime_conversation_available_for_thread = false;
@@ -376,6 +373,13 @@ impl ChatWidget {
         self.plugin_install_apps_needing_auth.clear();
         self.bottom_pane
             .dismiss_view_by_id(super::plugins::PLUGINS_SELECTION_VIEW_ID);
+        if self
+            .bottom_pane
+            .dismiss_view_by_id(super::plugins::PLUGINS_CHECK_VIEW_ID)
+            && self.no_modal_or_popup_active()
+        {
+            self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
+        }
     }
 
     pub(crate) fn invalidate_account_state(&mut self) {
@@ -412,7 +416,7 @@ impl ChatWidget {
         self.status_line_workspace_messages_disabled = false;
         self.clear_thread_usage_state();
         self.quota_plan = None;
-        self.clear_account_models();
+        self.clear_account_models(None);
     }
 
     pub(crate) fn update_account_state(
@@ -431,7 +435,7 @@ impl ChatWidget {
             self.refresh_account_scoped_models();
         }
         self.set_daybreak_enabled(self.daybreak_enabled);
-        self.sync_service_tier_commands();
+        self.sync_model_commands();
         self.bottom_pane
             .set_connectors_enabled(self.connectors_enabled());
         self.refresh_connector_mentions(/*force_refresh*/ false);
@@ -477,11 +481,6 @@ impl ChatWidget {
     pub(super) fn sync_plugins_command_enabled(&mut self) {
         self.bottom_pane
             .set_plugins_command_enabled(self.config.features.enabled(Feature::Plugins));
-    }
-
-    pub(super) fn sync_goal_command_enabled(&mut self) {
-        self.bottom_pane
-            .set_goal_command_enabled(self.config.features.enabled(Feature::Goals));
     }
 
     pub(super) fn sync_mentions_v2_enabled(&mut self) {
@@ -595,7 +594,7 @@ impl ChatWidget {
             .set_daybreak_command_description(self.daybreak_command_description());
         // Keep composer paste affordances aligned with the currently effective model.
         self.sync_image_paste_enabled();
-        self.sync_service_tier_commands();
+        self.sync_model_commands();
         self.refresh_terminal_title();
         let effort = self.effective_reasoning_effort();
         self.bottom_pane
@@ -749,7 +748,7 @@ impl ChatWidget {
         self.set_effective_collaboration_mode(settings.collaboration_mode);
         self.refresh_effective_service_tier();
         self.refresh_status_surfaces();
-        self.sync_service_tier_commands();
+        self.sync_model_commands();
         if cwd_changed {
             #[cfg(target_os = "windows")]
             if self.windows_sandbox_local_server
@@ -823,55 +822,45 @@ impl ChatWidget {
 
     pub(super) fn update_collaboration_mode_indicator(&mut self) {
         let indicator = self.collaboration_mode_indicator();
-        let goal_indicator = if indicator.is_none() {
-            self.goal_status_indicator(Instant::now())
+        let persistent = if indicator.is_none() {
+            self.persistent_indicator()
         } else {
             None
         };
-        self.current_goal_status_indicator = goal_indicator.clone();
+        self.current_persistent_indicator = persistent.clone();
         self.bottom_pane.set_collaboration_mode_indicator(indicator);
-        self.bottom_pane.set_goal_status_indicator(goal_indicator);
+        self.bottom_pane.set_persistent_indicator(persistent);
     }
 
-    pub(crate) fn refresh_goal_status_indicator_for_time_tick(&mut self) {
+    pub(crate) fn refresh_persistent_indicator_for_time_tick(&mut self) {
         if self.collaboration_mode_indicator().is_some() {
             return;
         }
-        let goal_indicator = self.goal_status_indicator(Instant::now());
-        if goal_indicator != self.current_goal_status_indicator {
-            self.current_goal_status_indicator = goal_indicator.clone();
-            self.bottom_pane.set_goal_status_indicator(goal_indicator);
+        let persistent = self.persistent_indicator();
+        if persistent != self.current_persistent_indicator {
+            self.current_persistent_indicator = persistent.clone();
+            self.bottom_pane.set_persistent_indicator(persistent);
         }
     }
 
-    fn goal_status_indicator(&self, now: Instant) -> Option<GoalStatusIndicator> {
-        if !self.config.features.enabled(Feature::Goals) {
+    fn persistent_indicator(&self) -> Option<PersistentIndicator> {
+        if !self.turn_lifecycle.agent_turn_running {
+            return (self.selected_model_and_effort().1 == Some(ReasoningEffortConfig::Persistent))
+                .then_some(PersistentIndicator::Persistent { elapsed_secs: None });
+        }
+        if !self.turn_lifecycle.persistent_turn {
             return None;
         }
-        self.current_goal_status.as_ref().and_then(|state| {
-            state.indicator(now, self.turn_lifecycle.goal_status_active_turn_started_at)
-        })
-    }
-
-    pub(super) fn on_thread_goal_updated(&mut self, goal: AppThreadGoal, turn_id: Option<String>) {
-        if let Some(active_thread_id) = self.thread_id
-            && active_thread_id.to_string() != goal.thread_id
-        {
-            return;
+        if self.turn_lifecycle.sleep_item_id.is_some() {
+            return Some(PersistentIndicator::Sleeping);
         }
-        if !self.config.features.enabled(Feature::Goals) {
-            self.current_goal_status_indicator = None;
-            self.current_goal_status = None;
-            self.update_collaboration_mode_indicator();
-            return;
-        }
-        if goal.status == AppThreadGoalStatus::BudgetLimited
-            && let Some(turn_id) = turn_id
-        {
-            self.turn_lifecycle.mark_budget_limited(turn_id);
-        }
-        self.current_goal_status = Some(GoalStatusState::new(goal, Instant::now()));
-        self.update_collaboration_mode_indicator();
+        self.frame_requester
+            .schedule_frame_in(Duration::from_secs(/*secs*/ 1));
+        let elapsed_secs = self
+            .bottom_pane
+            .status_elapsed()
+            .map(|elapsed| elapsed.as_secs());
+        Some(PersistentIndicator::Persistent { elapsed_secs })
     }
 
     /// Cycle to the next collaboration mode variant (Plan -> Default -> Plan).

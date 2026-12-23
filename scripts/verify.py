@@ -127,6 +127,7 @@ REQUIRED = {
         "reply_book::register",
         "retry::plan",
         "selection::ToolPolicy::allows",
+        "selection::ToolPolicy::dynamic_tools_only",
         "selection::ToolPolicy::excludes_all",
         "selection::ToolPolicy::intersect",
         "selection::ToolPolicy::registration_key",

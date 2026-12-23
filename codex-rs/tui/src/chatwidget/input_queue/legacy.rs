@@ -21,6 +21,7 @@ use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::openai_models::ReasoningEffort;
 use serde::Deserialize;
 use serde::de::Error;
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,6 +166,7 @@ impl LegacyInput {
                     },
                 });
         Ok(ThreadInputState {
+            effort_before_persistent: HashMap::new(),
             provider_error: None,
             questions: self.questions,
             pending_thread_settings: self.pending_thread_settings,

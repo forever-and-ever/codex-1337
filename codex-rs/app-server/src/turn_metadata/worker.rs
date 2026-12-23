@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
+use codex_app_server_protocol::FilePatch;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::extract_turn_metadata;
@@ -15,6 +16,7 @@ use codex_state::SqliteConfig;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::ThreadStore;
 use codex_thread_store::TurnChange;
+use codex_utils_path_uri::LegacyAppPathString;
 use tokio::sync::mpsc;
 
 use super::Contribution;
@@ -27,8 +29,12 @@ pub(super) struct ActiveTurn {
     start: i64,
     next_byte: i64,
     pub(super) count: i64,
-    saw_prompt: bool,
     step_admissions: HashSet<String>,
+    prompt_id: Option<String>,
+    // Only the snapshot after the final patch can supply counts at completion.
+    cwd: Option<LegacyAppPathString>,
+    pub(super) patches: Vec<FilePatch>,
+    pub(super) counts_ready: bool,
 }
 
 impl TurnCache {
@@ -45,7 +51,10 @@ impl TurnCache {
             }
             let (sender, mut receiver) = mpsc::channel(32);
             if !local.subscribe_turn_changes(move |change| {
-                let _ = sender.try_send(change);
+                // Reserve the last slot for history rather than optional counts.
+                if !matches!(change, TurnChange::FileEdits { .. }) || sender.capacity() > 1 {
+                    let _ = sender.try_send(change);
+                }
             }) {
                 return;
             }
@@ -77,6 +86,16 @@ impl TurnCache {
                 range,
                 changes,
             } => (rollout, range, changes),
+            TurnChange::FileEdits {
+                rollout,
+                turn_id,
+                edits,
+            } => {
+                if let Some(turn) = active.get_mut(&rollout).filter(|turn| turn.id == turn_id) {
+                    turn.counts_ready = FilePatch::finish(&mut turn.patches, edits).is_some();
+                }
+                return;
+            }
         };
         // A full queue or another writer can skip a replacement without
         // changing the stored item count. Never continue across a byte gap.
@@ -103,7 +122,14 @@ impl TurnCache {
                 let batch = std::mem::take(&mut items);
                 if matches!(turn.status, TurnStatus::Completed)
                     && let Ok(Some(position)) = local
-                        .completed_turn_metadata(rollout, &done.id, done.start, ordinal, done.count)
+                        .completed_turn_metadata(
+                            rollout,
+                            &done.id,
+                            done.start,
+                            ordinal,
+                            done.count,
+                            done.prompt_id.as_deref(),
+                        )
                         .await
                 {
                     let _ = self.save(rollout, &done, batch, Some(position)).await;
@@ -113,7 +139,7 @@ impl TurnCache {
                 let Some(turn) = current.as_mut().filter(|turn| turn.id == item.turn_id) else {
                     continue;
                 };
-                let payload = item.item.payload;
+                let payload = &item.item.payload;
                 // Billing snapshots replace the same stored step item when its admission settles.
                 // They carry no metadata facts, so count only the initial row toward completeness.
                 if matches!(payload.native_item(), ThreadItemPayload::StepAdmission(_))
@@ -122,9 +148,28 @@ impl TurnCache {
                     continue;
                 }
                 turn.count += 1;
-                let prompt = matches!(payload, ThreadItemPayload::UserMessage { .. });
-                let in_summary = prompt && !turn.saw_prompt;
-                turn.saw_prompt |= prompt;
+                if matches!(item.item.payload, ThreadItemPayload::FileChange { .. }) {
+                    let Some(patch) = FilePatch::new(item.item, ordinal, turn.cwd.clone()) else {
+                        current = None;
+                        continue;
+                    };
+                    turn.patches.push(patch);
+                    turn.counts_ready = false;
+                    continue;
+                }
+                let payload = item.item.payload;
+                if let ThreadItemPayload::CommandExecution { cwd, .. } = &payload {
+                    turn.cwd = Some(cwd.clone());
+                }
+                // Only the history writer knows whether a first tool output delivered a
+                // prompt. Completion must confirm that exact ID before we can publish.
+                let in_summary = turn.prompt_id.is_none()
+                    && (matches!(payload, ThreadItemPayload::UserMessage { .. })
+                        || (turn.count == 1
+                            && matches!(payload, ThreadItemPayload::FunctionCallOutput { .. })));
+                if in_summary {
+                    turn.prompt_id = Some(payload.id().to_owned());
+                }
                 items.push(TurnItem {
                     ordinal,
                     payload,
@@ -152,6 +197,10 @@ pub(super) async fn extract_item_metadata(items: Vec<TurnItem>) -> Result<Vec<Co
     tokio::task::spawn_blocking(move || {
         items
             .into_iter()
+            .filter(|item| {
+                !(item.in_summary
+                    && matches!(item.payload, ThreadItemPayload::FunctionCallOutput { .. }))
+            })
             .map(|item| {
                 let item_id = item.payload.id().to_owned();
                 // The cache stores the item ID on every fact. Bound the

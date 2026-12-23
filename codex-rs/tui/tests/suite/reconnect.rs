@@ -191,7 +191,6 @@ async fn automatic_reconnect_restores_draft_and_routes_new_notifications() -> Re
                         json!({"turn": {"id": turn_id, "items": [], "status": "inProgress", "error": null}})
                     }
                     "thread/read" => json!({"thread": thread}),
-                    "thread/goal/get" => json!({"goal": null}),
                     "skills/list" => json!({"data": []}),
                     _ => {
                         socket

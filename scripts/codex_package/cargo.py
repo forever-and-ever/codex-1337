@@ -64,7 +64,7 @@ def build_source_binaries(
             cmd.extend(["--bin", binary])
 
         cargo_env = None
-        if entrypoint_bin is None or code_mode_host_bin is None:
+        if code_mode_host_bin is None:
             codex_v8_env = resolve_codex_v8_cargo_env(spec)
             if codex_v8_env:
                 cargo_env = {**os.environ, **codex_v8_env}

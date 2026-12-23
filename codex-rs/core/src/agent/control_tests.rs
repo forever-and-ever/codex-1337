@@ -2493,7 +2493,6 @@ async fn cold_resume_with_thread_instructions_preserves_lazy_v2_child_inheritanc
         SendMessageHandler
             .handle(ToolInvocation {
                 session: Arc::clone(session),
-                turn,
                 step_context: issuing_step,
                 cancellation_token: CancellationToken::new(),
                 tracker: Default::default(),
@@ -3260,6 +3259,7 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
                 ThreadSettingsAppliedEvent {
                     thread_id: Some(parent_thread_id),
                     thread_settings: ThreadSettingsSnapshot {
+                        permission_origin: Default::default(),
                         openrouter_transport: Default::default(),
                         account_id: None,
                         spawn_environment_ids: None,

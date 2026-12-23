@@ -13,13 +13,10 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
-use codex_features::Feature;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use sha2::Digest;
-use sha2::Sha256;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -47,7 +44,7 @@ async fn prompt_prefix_matches_release() -> Result<()> {
         )
         .await;
         let home = TempDir::new()?;
-        let mut config = MockResponsesConfig::new(&server.uri())
+        let config = MockResponsesConfig::new(&server.uri())
             .with_model(MODEL)
             .with_root_config(&format!(
                 "model_catalog_json = {}",
@@ -55,14 +52,6 @@ async fn prompt_prefix_matches_release() -> Result<()> {
             ))
             // CCA disables bundled skills in its orchestrator.
             .with_root_config("skills.bundled.enabled = false");
-        if program.is_some() {
-            // Compare the release's opt-in catalog with the current defaults byte for byte.
-            // Remove this once all contract releases default to lookup.
-            config = config
-                .enable_feature(Feature::ModelCatalogLookup)
-                .enable_feature(Feature::ModelCatalogInContext)
-                .enable_feature(Feature::HideModelCatalogInContext);
-        }
         config.write(home.path())?;
         let mut builder = TestAppServer::builder()
             .with_codex_home(home.path())
@@ -137,22 +126,8 @@ async fn prompt_prefix_matches_release() -> Result<()> {
 
     if release.is_some() && prefixes[0] != prefixes[1] {
         let mut released: Value = serde_json::from_str(&prefixes[0])?;
-        let mut current: Value = serde_json::from_str(&prefixes[1])?;
-        // Accept only the standalone goals hint after permissions on older releases.
-        let goals_hint = json!({
-            "type": "input_text",
-            "text": "<tools>\nDeferred tool namespaces:\n- goals: Tools in the goals namespace.\n</tools>",
-        });
-        accept_deferred_question_rollout(&mut released, &mut current, &goals_hint);
-        if released.pointer("/input/2/content/1") != Some(&goals_hint)
-            && current["input"][2]["role"] == "developer"
-            && let Some(content) = current["input"][2]["content"].as_array_mut()
-            && content.len() == 2
-            && content[1] == goals_hint
-        {
-            content.pop();
-        }
-        prefixes[1] = serde_json::to_string_pretty(&current)?;
+        let current: Value = serde_json::from_str(&prefixes[1])?;
+        accept_retired_goal_roster(&mut released);
         accept_spawn_agent_shortlist_rollout(&mut released, &current);
         accept_default_tool_description_rollouts(&mut released, &current);
         // Releases before #19024 append the catalog's Default block after permissions.
@@ -185,38 +160,20 @@ async fn prompt_prefix_matches_release() -> Result<()> {
     Ok(())
 }
 
-// #21097 replaces the eager question after exec and wait with one namespace hint.
-// Match the entire released schema (compact JSON with sorted object keys) and
-// the exact replacement together. Leave all other prefix bytes under comparison.
-fn accept_deferred_question_rollout(released: &mut Value, current: &mut Value, goals_hint: &Value) {
-    let hint = json!({
-        "type": "input_text",
-        "text": "<tools>\nDeferred tool namespaces:\n- goals: Tools in the goals namespace.\n- message_user: Ask the user questions.\n</tools>",
-    });
-    if current.pointer("/input/2/content/1") != Some(&hint)
-        || current["input"][2]["role"] != "developer"
-        || released["input"][0]["role"] != "developer"
-        || released["input"][0]["tools"][0]["name"] != "functions"
+// Only the three adjacent, previously advertised tools may disappear from the roster.
+fn accept_retired_goal_roster(released: &mut Value) {
+    const RETIRED: &str = concat!(
+        "- goals.create_goal (tools.goals__create_goal): Create a goal only when explicitly requested by the user or system/developer instructions; do not infer goals from ordinary tasks.\n",
+        "- goals.get_goal (tools.goals__get_goal): Get the current goal for this thread, including status, budgets, token and elapsed-time usage, and remaining token budget.\n",
+        "- goals.update_goal (tools.goals__update_goal): Update the existing goal's status.\n",
+    );
+    if released.pointer("/input/2/role").and_then(Value::as_str) == Some("developer")
+        && let Some(Value::String(roster)) = released.pointer_mut("/input/2/content/0/text")
+        && roster.starts_with("<nested_tools>\n")
+        && roster.matches(RETIRED).count() == 1
     {
-        return;
+        *roster = roster.replace(RETIRED, "");
     }
-    let Some(tools) = released
-        .pointer_mut("/input/0/tools/0/tools")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    let Some(mut question) = tools.get(2).cloned() else {
-        return;
-    };
-    question.sort_all_objects();
-    if format!("{:x}", Sha256::digest(question.to_string().as_bytes()))
-        != "d966b55e964da3155fb6956528a375b7cea02b3fc189086b7d9225f4d025fa6c"
-    {
-        return;
-    }
-    tools.remove(2);
-    current["input"][2]["content"][1] = goals_hint.clone();
 }
 
 // Accept the exact default-on shortlist expansion from #18296 while comparing with
@@ -349,19 +306,24 @@ fn accept_default_tool_description_rollouts(released: &mut Value, current: &Valu
         );
         updated = updated.replace(OLD_NESTED_LOGIN, &new_nested_login);
     }
-    // Default goal deferral removes all three fenced declarations from exec.
-    let goals = [
-        "### `create_goal`\n",
-        "### `get_goal`\n",
-        "### `update_goal`\n",
-    ];
-    if goals.iter().all(|heading| {
-        updated.matches(*heading).count() == 1 && !current_description.contains(*heading)
-    }) {
-        updated = updated
-            .split_inclusive("\n```\n\n")
-            .filter(|section| !goals.iter().any(|heading| section.starts_with(*heading)))
-            .collect();
+    // #21289 changes only the max_output_tokens comment on both nested shell tools.
+    const OLD_LIMIT: &str = "  // Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.\n  max_output_tokens?: number;";
+    const NEW_LIMIT: &str = "  // Output token budget. If omitted, return all captured output up to policy limits.\n  max_output_tokens?: number;";
+    let shell_tools = ["exec_command", "write_stdin"];
+    if updated.matches(OLD_LIMIT).count() == shell_tools.len()
+        && shell_tools.iter().all(|name| {
+            updated
+                .split_once(&format!("declare const tools: {{ {name}(args: {{\n"))
+                .and_then(|(_, rest)| rest.split_once("\n}):"))
+                .is_some_and(|(args, _)| args.contains(OLD_LIMIT))
+        })
+    {
+        updated = updated.replace(OLD_LIMIT, NEW_LIMIT);
+    }
+    // In compact Code Mode the field appears once, in exec_command.
+    const NESTED_LIMIT: &str = "  max_output_tokens (optional): number. Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.\n";
+    if updated.matches(NESTED_LIMIT).count() == 1 {
+        updated = updated.replace(NESTED_LIMIT, "  max_output_tokens (optional): number. Output token budget. If omitted, return all captured output up to policy limits.\n");
     }
     if current
         .pointer(TOOL)

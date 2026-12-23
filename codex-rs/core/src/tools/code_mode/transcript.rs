@@ -62,7 +62,7 @@ pub(crate) async fn capture_input(invocation: &crate::tools::context::ToolInvoca
         ToolPayload::ToolSearch { .. } => return,
     };
     let session = &invocation.session;
-    let turn = &invocation.turn;
+    let turn = &invocation.step_context.turn;
     session
         .send_event(
             turn,

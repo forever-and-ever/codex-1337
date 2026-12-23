@@ -386,13 +386,21 @@ async fn safety_buffering_offers_one_retry_with_app_wording() {
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     open_safety_buffering_retry_confirmation(&mut chat, &mut rx);
+    // The modal covers the Working label but leaves its blinking indicator visible.
+    let confirmation = |width| {
+        let popup = render_bottom_popup(&chat, width);
+        match popup.strip_prefix('◦') {
+            Some(rest) => format!("•{rest}"),
+            None => popup,
+        }
+    };
     assert_chatwidget_snapshot!(
         "safety_buffering_retry_confirmation",
-        render_bottom_popup(&chat, /*width*/ 80)
+        confirmation(/*width*/ 80)
     );
     assert_chatwidget_snapshot!(
         "safety_buffering_retry_confirmation_narrow",
-        render_bottom_popup(&chat, /*width*/ 40)
+        confirmation(/*width*/ 40)
     );
     assert!(op_rx.try_recv().is_err());
     while let Ok(event) = rx.try_recv() {
@@ -2225,9 +2233,11 @@ async fn live_app_server_interleaved_flush_repairs_mismatched_completion() {
 async fn live_app_server_stream_recovery_restores_previous_status_header() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
+    let thread_id = ThreadId::new();
+    chat.thread_id = Some(thread_id);
     chat.handle_server_notification(
         ServerNotification::TurnStarted(TurnStartedNotification {
-            thread_id: "thread-1".to_string(),
+            thread_id: thread_id.to_string(),
             turn: AppServerTurn {
                 id: "turn-1".to_string(),
                 client_turn_id: None,
@@ -2287,7 +2297,7 @@ async fn live_app_server_stream_recovery_restores_previous_status_header() {
                 additional_details: None,
             },
             will_retry: true,
-            thread_id: "thread-1".to_string(),
+            thread_id: thread_id.to_string(),
             turn_id: "turn-1".to_string(),
         }),
         /*replay_kind*/ None,
@@ -2319,7 +2329,7 @@ async fn live_app_server_stream_recovery_restores_previous_status_header() {
     chat.handle_server_notification(
         ServerNotification::AgentMessageDelta(
             codex_app_server_protocol::AgentMessageDeltaNotification {
-                thread_id: "thread-1".to_string(),
+                thread_id: thread_id.to_string(),
                 turn_id: "turn-1".to_string(),
                 item_id: "item-1".to_string(),
                 delta: "hello".to_string(),

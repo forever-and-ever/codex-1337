@@ -1,6 +1,6 @@
 //! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
-//! Guardian approval applies to the reviewed authority; escalating a sandboxed
-//! attempt requires a fresh review of the retry.
+//! Command approval covers the reviewed permissions. Dropping the sandbox
+//! requires a decision on the escalated action.
 use crate::config::NetworkProxySpec;
 use crate::guardian::GuardianReviewContext;
 use crate::network_policy_decision::network_approval_context_from_payload;

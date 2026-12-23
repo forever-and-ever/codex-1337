@@ -298,10 +298,14 @@ def main() -> int:
     directory = tempfile.TemporaryDirectory(
         prefix="codex_test_", dir=root, delete=False
     )
-    scratch = directory.name
     clean = True
     try:
+        # The credential projection fixture enumerates all siblings of its home.
+        # Keep high-churn test files one level down, out of its mount plan.
+        scratch = os.path.join(directory.name, "t")
+        os.mkdir(scratch, mode=0o700)
         environment = os.environ | dict.fromkeys(("TMPDIR", "TMP", "TEMP"), scratch)
+        environment["CODEX_TEST_RUN_ROOT"] = directory.name
         # Nextest otherwise writes local JUnit reports to workspace/target,
         # even when Cargo has assigned this checkout a separate build arena.
         metadata = subprocess.check_output(
@@ -441,7 +445,7 @@ def main() -> int:
             directory.cleanup()
         else:
             print(
-                f"Test descendants did not exit; retained scratch: {scratch}",
+                f"Test descendants did not exit; retained scratch: {directory.name}",
                 file=sys.stderr,
             )
     if not clean:

@@ -1,6 +1,5 @@
-//! Account-bound Daybreak intent for native helpers and live goals.
+//! Account-bound Daybreak intent for native helpers.
 
-pub(crate) mod goal;
 pub(crate) mod turn;
 
 use crate::session::session::Session;

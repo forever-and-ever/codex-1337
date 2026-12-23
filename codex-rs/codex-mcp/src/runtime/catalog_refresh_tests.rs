@@ -13,6 +13,7 @@ async fn ordinary_notifications_invalidate_cached_bindings_at_the_next_boundary(
         crate::McpServerPermissions::Thread,
     );
     let published = Arc::new(PublishedMcpRuntime {
+        startup_input: None,
         connections: Arc::clone(&fixture.connections),
         config: Some(Arc::new(config)),
         auth: None,
@@ -30,6 +31,7 @@ async fn ordinary_notifications_invalidate_cached_bindings_at_the_next_boundary(
     let capture = || {
         McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            None,
             /*required_servers*/ &[],
             &required_plugins,
         )
@@ -59,6 +61,7 @@ async fn ordinary_notifications_invalidate_cached_bindings_at_the_next_boundary(
     // Host-call attribution observes current catalogs; it is not a model boundary.
     let observed = catalog_boundary::binding_from_published_runtime(
         Arc::clone(&published),
+        None,
         &[],
         &required_plugins,
         crate::client_tool_catalog::CatalogReadMode::Current,

@@ -33,6 +33,7 @@ pub enum ResponseEvent {
     ServerReasoningIncluded(bool),
     Completed {
         response_id: String,
+        engine_timing: Option<crate::ResponseEngineTiming>,
         token_usage: Option<TokenUsage>,
         usage_metadata: Option<ResponseUsageMetadata>,
         /// Bounded diagnostic counts; absent when the provider reports no transformation data.

@@ -76,6 +76,38 @@ async fn model_picker_opens_after_discovery_populates_an_empty_catalog() {
 }
 
 #[tokio::test]
+async fn daybreak_refresh_releases_queued_input_only_after_the_current_lookup_finishes() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.test_account_mut().display = Some(StatusAccountDisplay::ApiKey);
+    chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
+    chat.set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ true);
+    chat.set_daybreak_enabled(/*enabled*/ true);
+    chat.refresh_account_scoped_models();
+    let stale = chat.model_popup_request.as_ref().unwrap().id();
+    assert!(chat.queue_user_message("queued prompt".into()));
+    chat.refresh_account_scoped_models();
+    let current = chat.model_popup_request.as_ref().unwrap().id();
+
+    chat.on_models_loaded(
+        stale,
+        Ok(crate::model_catalog::ModelListing {
+            models: Vec::new(),
+            providers: Vec::new(),
+        }),
+    );
+    assert_eq!(chat.queued_user_message_texts(), ["queued prompt"]);
+    chat.on_models_loaded(current, Err("discovery timed out".into()));
+    // Explicit Daybreak must never silently fall back on a failed lookup.
+    assert_no_submit_op(&mut ops);
+    assert_eq!(chat.queued_user_message_texts(), ["queued prompt"]);
+    chat.set_daybreak_enabled(false);
+    assert!(chat.maybe_send_next_queued_input());
+    assert_matches!(next_submit_op(&mut ops), Op::UserTurn { .. });
+    assert!(chat.queued_user_message_texts().is_empty());
+}
+
+#[tokio::test]
 async fn model_picker_restores_provider_models_and_ignores_late_replies() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let mut session = configured_thread_session(ThreadId::new());
@@ -128,7 +160,7 @@ async fn model_picker_restores_provider_models_and_ignores_late_replies() {
     chat.open_model_popup();
     assert!(chat.model_popup_request.is_some());
 
-    chat.clear_account_models();
+    chat.clear_account_models(/*except_provider*/ None);
     assert!(chat.model_catalog.models().is_empty());
     chat.handle_thread_session(session);
     assert!(chat.model_catalog.models().is_empty());
@@ -182,4 +214,47 @@ async fn legacy_remote_picker_keeps_the_server_catalog_unscoped() {
     assert_eq!(chat.model_catalog.models(), &[preset]);
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("unscoped_remote_model_picker", popup);
+}
+
+#[tokio::test]
+async fn initial_session_catalog_refresh_restores_reasoning_shortcuts() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    set_chatgpt_auth(&mut chat);
+    let presets = chat.model_catalog.models().to_vec();
+    chat.clear_account_models(/*except_provider*/ None);
+    chat.refresh_account_scoped_models();
+    let stale = chat.model_popup_request.as_ref().unwrap().id();
+
+    let mut session = configured_thread_session(ThreadId::new());
+    session.model = "gpt-5.5".into();
+    session.reasoning_effort = Some(ReasoningEffortConfig::Medium);
+    chat.handle_thread_session(session);
+    assert!(!chat.on_models_loaded(
+        stale,
+        Ok(crate::model_catalog::ModelListing {
+            models: presets.clone(),
+            providers: Vec::new()
+        })
+    ));
+    let current = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::FetchModels { request_id } if request_id != stale => Some(request_id),
+            _ => None,
+        })
+        .expect("replacement catalog request");
+    assert!(chat.on_models_loaded(
+        current,
+        Ok(crate::model_catalog::ModelListing {
+            models: presets,
+            providers: Vec::new()
+        })
+    ));
+
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::UpdateReasoningEffort(Some(ReasoningEffortConfig::High))
+        ))
+    );
 }

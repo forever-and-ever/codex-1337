@@ -10,6 +10,15 @@ static BEARER_TOKEN_REGEX: LazyLock<Regex> =
 static SECRET_ASSIGNMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     compile_regex(r#"(?i)\b(api[_-]?key|token|secret|password)\b(\s*[:=]\s*)(["']?)[^\s"']{8,}"#)
 });
+static COMMAND_SECRET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    compile_regex(concat!(
+        r"[\w+.-]+://[^\s/?#]*@\S*",
+        r"|(?<escape>\\[nrt]|\b)(?:sk-|github_pat_|gh[pousr]_)[A-Za-z0-9_-]{20,}",
+        r"|(?i)\b(?<assignment>(?:[a-z0-9]+[_-])*",
+        r"(?:api[_-]?key|secret[_-]?access[_-]?key|(?:_?auth)?token|_auth|secret|(?:pg)?password)",
+        r#"\b["']?[ \t]*[:=]\s*)[^\r\n]*"#,
+    ))
+});
 
 /// Mask common credential formats in user-visible text.
 pub fn redact_secrets(mut input: String) -> String {
@@ -24,6 +33,42 @@ pub fn redact_secrets(mut input: String) -> String {
         }
     }
     input
+}
+
+/// Redact command text and diagnostics before recording them in history.
+/// Headers and shell arguments can contain multiple credentials or quoted values.
+pub fn redact_command_history(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("authorization:")
+        || lower.contains("cookie:")
+        || lower.contains("sshpass")
+        || lower.contains("--password")
+        || lower
+            .split_whitespace()
+            .any(|arg| matches!(arg.trim_matches(['\'', '"']), "--token" | "--api-key"))
+        || lower.contains("--user=")
+        || (lower.contains("curl")
+            && lower.split_whitespace().any(|arg| {
+                matches!(arg, "--user" | "--cookie")
+                    || arg.starts_with("--cookie=")
+                    || arg.starts_with("-u")
+                    || arg.starts_with("-b")
+            }))
+    {
+        return "[REDACTED_SECRET]".to_string();
+    }
+
+    let redacted = BEARER_TOKEN_REGEX.replace_all(text, "Bearer [REDACTED_SECRET]");
+    let redacted = AWS_ACCESS_KEY_ID_REGEX.replace_all(&redacted, "[REDACTED_SECRET]");
+    if !redacted.contains(['=', ':', '_']) && !redacted.contains("sk-") {
+        return redacted.into_owned();
+    }
+
+    // `env` prints values with spaces unquoted. Mask through the end of
+    // the assignment line so the next diagnostic stays visible.
+    COMMAND_SECRET_REGEX
+        .replace_all(&redacted, "$escape$assignment[REDACTED_SECRET]")
+        .into_owned()
 }
 
 #[expect(

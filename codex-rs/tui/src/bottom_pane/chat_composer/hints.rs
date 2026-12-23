@@ -173,8 +173,7 @@ impl ChatComposer {
                     };
                     let right_line = if let Some(line) = self.footer.local_shell_notice.as_ref() {
                         Some(line.clone())
-                    } else if let Some(label) = self.footer.side_conversation_context_label.as_ref()
-                    {
+                    } else if let Some(label) = self.visible_side_conversation_context_label() {
                         Some(side_conversation_context_line(label))
                     } else if let Some(line) = self.shell_mode_footer_line() {
                         Some(line)

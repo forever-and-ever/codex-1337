@@ -34,6 +34,7 @@ codex-model-provider-info = { workspace = true }
 codex-models-manager = { workspace = true }
 codex-protocol = { workspace = true }
 codex-prompts = { workspace = true }
+codex-utils-string = { workspace = true }
 codex-websocket-client = { workspace = true }
 dirs = { workspace = true }
 http = { workspace = true }

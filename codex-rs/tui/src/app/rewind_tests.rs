@@ -131,6 +131,7 @@ async fn rewind_branch_scenario() -> Result<()> {
                     .collect(),
             ),
             page: ThreadTurnsListResponse {
+                items_revision: None,
                 data: turns.into_iter().map(Into::into).collect(),
                 next_cursor: newer.map(str::to_owned),
                 backwards_cursor: None,

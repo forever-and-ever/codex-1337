@@ -227,8 +227,15 @@ impl Handoffs {
                 }
                 if let ServerNotificationThreadTarget::Thread(thread_id) =
                     server_notification_thread_target(&notification)
-                    && let Some(channel) = parked.state.threads.get_mut(&thread_id)
                 {
+                    let channel = parked.state.threads.get_mut(&thread_id);
+                    super::app_server_events::observe_inactive_input(
+                        channel.as_deref(),
+                        parked.state.inputs.get_mut(&thread_id),
+                        &notification,
+                    )
+                    .await;
+                    let Some(channel) = channel else { return };
                     if matches!(notification.as_ref(), ServerNotification::ThreadClosed(_)) {
                         channel.mark_replay_only();
                     }

@@ -935,10 +935,7 @@ impl CwdMatcher {
         if let Some(&matches) = cache.get(raw) {
             return matches;
         }
-        let matches = self
-            .wanted
-            .iter()
-            .any(|filter| path_utils::paths_match_after_normalization(cwd, filter));
+        let matches = matches_cwd_filters(cwd, &self.wanted);
         cache.insert(raw.to_owned(), matches);
         matches
     }
@@ -965,6 +962,21 @@ impl SummaryFilters {
                 .as_ref()
                 .is_none_or(|matcher| matcher.matches(&meta.cwd))
     }
+}
+
+/// Match a thread-list working directory against the requested project roots.
+pub fn matches_cwd_filters(cwd: &Path, filters: &[PathBuf]) -> bool {
+    // An exact match later in the list saves resolving all the earlier roots.
+    if filters.len() > 1
+        && filters
+            .iter()
+            .any(|root| root.as_os_str() == cwd.as_os_str())
+    {
+        return true;
+    }
+    filters
+        .iter()
+        .any(|root| path_utils::paths_match_after_normalization(cwd, root))
 }
 
 fn read_head_summary(

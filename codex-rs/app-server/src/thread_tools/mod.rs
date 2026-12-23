@@ -254,6 +254,7 @@ impl CoordinationTool {
                 } else if matches!(thread.status, ThreadStatus::Active { .. }) {
                     service
                         .turns(ThreadTurnsListParams {
+                            defer_images: false,
                             thread_id: thread_id.clone(),
                             cursor: None,
                             limit: Some(1),

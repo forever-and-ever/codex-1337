@@ -219,7 +219,6 @@ async fn build_and_install_compaction(
     };
     let RemoteCompactV2Attempt {
         rejected_audio_file_ids,
-        input_goal_ids,
         trace_input_history,
         prompt_input,
         prompt_input_metadata,
@@ -266,6 +265,10 @@ async fn build_and_install_compaction(
                 prefix,
                 prefix_context,
                 initial_context,
+                window_prefix_ids: cutoff_world_state
+                    .window_prefix_ids()
+                    .chain(world_state.window_prefix_ids())
+                    .collect(),
                 reset_world_state_sections: world_state
                     .full_context_excluded_section_ids()
                     .chain(cutoff_world_state.full_context_excluded_section_ids())
@@ -290,7 +293,6 @@ async fn build_and_install_compaction(
         .await;
         let (window_number, window_ids) = sess.advance_auto_compact_window().await;
         let installation = CompactedHistoryMetadata {
-            input_goal_ids,
             message: String::new(),
             source_history: None,
             window: crate::compact::CompactionWindow::Existing {

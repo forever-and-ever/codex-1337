@@ -104,6 +104,7 @@ pub(crate) struct GuardianReviewOptions {
 pub(super) struct GuardianReviewSessionConfig {
     pub(super) reviewer_route: super::reviewer_route::ReviewerRoute,
     pub(super) spawn_config: crate::config::Config,
+    pub(super) reviewer_header_model: Option<String>,
     pub(super) node_repl_policy: GuardianNodeReplPolicy,
     review_model: ReviewModel,
     deny_threshold_basis_points: Option<u16>,
@@ -142,15 +143,24 @@ pub(super) async fn guardian_review_session_config_for_route(
         Some(network_proxy) => Some(network_proxy.proxy().current_cfg().await?),
         None => None,
     };
-    let (review_model, guardian_model_info) = match route {
+    let (review_model, guardian_model_info, managed_reviewer) = match route {
         super::reviewer_route::ReviewerRoute::OpenRouterUnavailable => {
             anyhow::bail!(super::reviewer_route::OPENROUTER_REVIEW_LOGIN_REQUIRED);
         }
         super::reviewer_route::ReviewerRoute::ParentProvider => {
-            super::reviewer_config::resolve_review_model(session, context).await?
+            let (model, info, manager) =
+                super::reviewer_catalog::resolve_with_catalog(session, context).await?;
+            let managed = super::reviewer_config::managed_reviewer(
+                context,
+                manager.as_ref(),
+                session.services.models_manager.as_ref(),
+                &info,
+            );
+            (model, info, managed)
         }
         super::reviewer_route::ReviewerRoute::ChatgptAutoReview { .. } => {
-            route.resolve_chatgpt_model(context).await?
+            let (model, info) = route.resolve_chatgpt_model(context).await?;
+            (model, info, None)
         }
     };
     if context.encrypted_mcp_call.is_some() {
@@ -165,8 +175,11 @@ pub(super) async fn guardian_review_session_config_for_route(
         .thread_extension_data
         .get::<codex_guardian_reviewer::ReviewerConfig<crate::config::Config>>()
         .ok_or_else(|| anyhow::anyhow!("Guardian reviewer configuration is not installed"))?;
-    let model_messages = ResolvedModelMessages::from_model(&guardian_model_info);
     let reviewer_config = (reviewer_config.0)(turn.config.as_ref())?;
+    // A refresh can change the template and threshold without changing the reviewer slug.
+    let model_messages = ResolvedModelMessages::from_model(
+        managed_reviewer.as_ref().unwrap_or(&guardian_model_info),
+    );
     let deny_threshold_basis_points = model_messages
         .auto_review()
         .deny_threshold_basis_points
@@ -181,6 +194,7 @@ pub(super) async fn guardian_review_session_config_for_route(
         model_messages,
         deny_threshold_basis_points,
         retrieval,
+        managed_reviewer.as_ref(),
     )?;
     route.apply(&mut spawn_config);
     if context.model_info.computer_use_review_required() {
@@ -201,6 +215,9 @@ pub(super) async fn guardian_review_session_config_for_route(
         reviewer_route: route.clone(),
         spawn_config,
         node_repl_policy: GuardianNodeReplPolicy::from_messages(model_messages),
+        reviewer_header_model: managed_reviewer
+            .filter(|reviewer| reviewer.slug != review_model.default_review_model_id)
+            .map(|reviewer| reviewer.slug),
         deny_threshold_basis_points,
         review_model,
         default_reasoning_effort: guardian_model_info.default_reasoning_level.clone(),
@@ -235,6 +252,7 @@ impl ReviewInput {
             parent_history: self.history,
             parent_context: self.context,
             spawn_config: config.spawn_config,
+            reviewer_header_model: config.reviewer_header_model,
             node_repl_policy: config.node_repl_policy,
             request: self.request,
             category,

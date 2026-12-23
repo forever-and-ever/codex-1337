@@ -23,6 +23,8 @@ use std::path::PathBuf;
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
+    #[command(flatten)]
+    pub(crate) launch_flags: crate::launch_flags::ExecLaunchFlags,
 
     /// Error out when config.toml contains unrecognized fields.
     #[arg(long = "strict-config", global = true, default_value_t = false)]

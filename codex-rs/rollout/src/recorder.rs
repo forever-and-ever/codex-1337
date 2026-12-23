@@ -81,6 +81,13 @@ pub struct RolloutRecorder {
     pub(crate) rollout_path: PathBuf,
 }
 
+/// A live thread has already checked Git, even if the workspace had no repository.
+#[derive(Clone)]
+pub enum RolloutGitInfo {
+    CollectOnWrite,
+    Captured(Option<ProtocolGitInfo>),
+}
+
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum RolloutRecorderParams {
@@ -113,6 +120,7 @@ pub enum RolloutRecorderParams {
         history_base: Option<HistoryPosition>,
         subagent_history_start_ordinal: Option<u64>,
         initial_window_id: Option<codex_protocol::ContextWindowId>,
+        git_info: RolloutGitInfo,
     },
     Resume {
         path: PathBuf,
@@ -246,7 +254,18 @@ impl RolloutRecorderParams {
             history_base: None,
             subagent_history_start_ordinal: None,
             initial_window_id: None,
+            git_info: RolloutGitInfo::CollectOnWrite,
         }
+    }
+
+    pub fn with_git_info(mut self, git_info: RolloutGitInfo) -> Self {
+        if let Self::Create {
+            git_info: value, ..
+        } = &mut self
+        {
+            *value = git_info;
+        }
+        self
     }
 
     /// Record the authenticated identity at thread creation, or preserve it on revert.
@@ -929,8 +948,6 @@ impl RolloutRecorder {
         params: RolloutRecorderParams,
         writer_lock: Arc<crate::WriterLockGuard>,
     ) -> std::io::Result<Self> {
-        // Clone the cwd for the spawned task to collect git info asynchronously.
-        let cwd = config.cwd().to_path_buf();
         let mut state = match params {
             RolloutRecorderParams::Create {
                 session_id,
@@ -955,6 +972,7 @@ impl RolloutRecorder {
                 history_base,
                 subagent_history_start_ordinal,
                 initial_window_id,
+                git_info,
             } => {
                 let (path, started_at) =
                     precompute_new_rollout_path(config, conversation_id, rollout_id_override)?;
@@ -976,7 +994,7 @@ impl RolloutRecorder {
                         .filter(|_| forked_from_id.is_some()),
                     parent_thread_id,
                     timestamp,
-                    cwd,
+                    cwd: config.cwd().to_path_buf(),
                     runtime_workspace_roots,
                     originator,
                     account_scoped,
@@ -1004,7 +1022,7 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                RolloutWriterState::deferred(path, session_meta, writer_lock)
+                RolloutWriterState::deferred(path, session_meta, git_info, writer_lock)
             }
             RolloutRecorderParams::Resume { path } => {
                 let (path, sink, ordinal_state) =
@@ -1022,7 +1040,6 @@ impl RolloutRecorder {
                     #[cfg(unix)]
                     directories_to_sync: path.parent().into_iter().map(Path::to_path_buf).collect(),
                     meta: None,
-                    cwd,
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
@@ -1727,8 +1744,7 @@ struct RolloutWriterState {
     /// Directory entries required before acknowledging the first durable input.
     #[cfg(unix)]
     directories_to_sync: Vec<PathBuf>,
-    meta: Option<SessionMeta>,
-    cwd: PathBuf,
+    meta: Option<(SessionMeta, RolloutGitInfo)>,
     rollout_path: PathBuf,
     ordinal_state: RolloutOrdinalState,
     last_logged_error: Option<String>,
@@ -1738,6 +1754,7 @@ impl RolloutWriterState {
     fn deferred(
         rollout_path: PathBuf,
         meta: SessionMeta,
+        git_info: RolloutGitInfo,
         writer_lock: Arc<crate::WriterLockGuard>,
     ) -> Self {
         Self {
@@ -1748,9 +1765,8 @@ impl RolloutWriterState {
             input_sync_pending: false,
             #[cfg(unix)]
             directories_to_sync: Vec::new(),
-            cwd: meta.cwd.clone(),
             ordinal_state: RolloutOrdinalState::for_new_rollout(&meta),
-            meta: Some(meta),
+            meta: Some((meta, git_info)),
             rollout_path,
             last_logged_error: None,
         }
@@ -1897,14 +1913,14 @@ impl RolloutWriterState {
     }
 
     async fn write_session_meta_if_needed(&mut self) -> std::io::Result<()> {
-        let Some(session_meta) = self.meta.as_ref().cloned() else {
+        let Some((session_meta, git_info)) = self.meta.clone() else {
             return Ok(());
         };
         write_session_meta(
             self.writer.as_mut(),
             &mut self.ordinal_state,
             session_meta,
-            &self.cwd,
+            git_info,
         )
         .await?;
         self.meta = None;
@@ -1988,7 +2004,12 @@ async fn rollout_writer(
                 let _ = ack.send(state.observe_append_witness().await);
             }
             RolloutCmd::ReadUnpersistedSessionMeta { ack } => {
-                let _ = ack.send(state.meta.clone());
+                let metadata = if state.is_deferred() {
+                    state.meta.as_ref().map(|(meta, _)| meta.clone())
+                } else {
+                    None
+                };
+                let _ = ack.send(metadata);
             }
             RolloutCmd::AddItems(items) => {
                 state.add_items(items);
@@ -2028,20 +2049,26 @@ async fn rollout_writer(
     Ok(())
 }
 
+/// Capture the Git fields shared by thread metadata and the initial rollout header.
+pub async fn collect_session_git_info(cwd: &Path) -> Option<ProtocolGitInfo> {
+    get_git_repo_root(cwd)?;
+    let info = collect_git_info(cwd).await?;
+    Some(ProtocolGitInfo {
+        commit_hash: info.commit_hash,
+        branch: info.branch,
+        repository_url: info.repository_url,
+    })
+}
+
 async fn write_session_meta(
     mut writer: Option<&mut JsonlWriter>,
     ordinal_state: &mut RolloutOrdinalState,
     session_meta: SessionMeta,
-    cwd: &Path,
+    git_info: RolloutGitInfo,
 ) -> std::io::Result<()> {
-    let git_info = if get_git_repo_root(cwd).is_some() {
-        collect_git_info(cwd).await.map(|info| ProtocolGitInfo {
-            commit_hash: info.commit_hash,
-            branch: info.branch,
-            repository_url: info.repository_url,
-        })
-    } else {
-        None
+    let git_info = match git_info {
+        RolloutGitInfo::Captured(git) => git,
+        RolloutGitInfo::CollectOnWrite => collect_session_git_info(&session_meta.cwd).await,
     };
     let session_meta_line = SessionMetaLine {
         meta: session_meta,

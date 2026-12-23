@@ -132,7 +132,12 @@ impl<'i> Ready<'_, 'i> {
             call_state,
         );
         if result.result.contains_external_context()
-            && invocation.turn.config.memories.disable_on_external_context
+            && invocation
+                .step_context
+                .turn
+                .config
+                .memories
+                .disable_on_external_context
         {
             state_db::mark_thread_memory_mode_polluted(
                 invocation.session.services.state_db.as_deref(),

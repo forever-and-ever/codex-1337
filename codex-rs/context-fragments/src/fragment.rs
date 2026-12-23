@@ -160,7 +160,7 @@ impl<F: ContextualUserFragment> ContextualUserFragment for AttributedFragment<F>
     }
 }
 
-pub(crate) fn matches_marked_text(start_marker: &str, end_marker: &str, text: &str) -> bool {
+pub fn matches_marked_text(start_marker: &str, end_marker: &str, text: &str) -> bool {
     if start_marker.is_empty() || end_marker.is_empty() {
         return false;
     }

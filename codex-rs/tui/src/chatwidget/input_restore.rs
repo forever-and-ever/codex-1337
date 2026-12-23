@@ -337,7 +337,7 @@ impl ChatWidget {
     /// or review completion.
     /// When there are queued user messages, restore them into the composer
     /// separated by newlines rather than auto-submitting the next one.
-    pub(super) fn on_interrupted_server_turn(&mut self, reason: TurnAbortReason, turn_id: &str) {
+    pub(super) fn on_interrupted_server_turn(&mut self, turn_id: &str) {
         let later = if self
             .input_queue
             .pending_steer
@@ -357,7 +357,7 @@ impl ChatWidget {
                 true
             }
         });
-        self.on_interrupted_turn(reason);
+        self.on_interrupted_turn();
         if later.is_some() {
             self.input_queue.pending_steer = later;
         }
@@ -365,16 +365,14 @@ impl ChatWidget {
         self.refresh_pending_input_preview();
     }
 
-    pub(super) fn on_interrupted_turn(&mut self, reason: TurnAbortReason) {
+    pub(super) fn on_interrupted_turn(&mut self) {
         self.requeue_image_submission();
         // Finalize, log a gentle prompt, and clear running state.
         self.finalize_turn();
         self.rest_after_turn(crate::bottom_pane::Rest::Interrupted);
         // Cancellation means idle in the program-status protocol, not a failed task.
-        if reason == TurnAbortReason::Interrupted {
-            self.status_state.program_status_after_turn =
-                crate::terminal_program_status::ProgramStatus::Idle;
-        }
+        self.status_state.program_status_after_turn =
+            crate::terminal_program_status::ProgramStatus::Idle;
         let send_pending_steer_immediately = self.input_queue.pending_steer.interrupt()
             == input_queue::SteerInterrupt::SubmitAsTurn
             && !self.is_read_only_view();
@@ -391,16 +389,7 @@ impl ChatWidget {
                     /*hint*/ None,
                 ));
             } else {
-                match reason {
-                    TurnAbortReason::BudgetLimited => {
-                        self.add_to_history(history_cell::new_error_event(
-                            "Goal budget reached - the turn was stopped.".to_string(),
-                        ))
-                    }
-                    TurnAbortReason::Interrupted => {
-                        self.add_to_history(history_cell::InterruptionNotice)
-                    }
-                }
+                self.add_to_history(history_cell::InterruptionNotice);
             }
         }
 
@@ -545,6 +534,7 @@ impl ChatWidget {
             reconnect_pending: false,
             current_collaboration_mode: Some(self.current_collaboration_mode.clone()),
             active_collaboration_mask: self.active_collaboration_mask.clone(),
+            effort_before_persistent: self.effort_before_persistent.clone(),
             plan_mode_reasoning_effort: self.config.plan_mode_reasoning_effort.clone(),
             status_surface_overrides: self.status_surface_overrides.clone(),
             task_running: self.bottom_pane.is_task_running(),
@@ -606,7 +596,7 @@ impl ChatWidget {
                 self.restore_status_surface_overrides(input_state.status_surface_overrides);
             }
             self.turn_lifecycle
-                .restore_running(restored_agent_turn_running, Instant::now());
+                .restore_running(restored_agent_turn_running);
             self.input_queue = input_state.input_queue;
             if !preserve_in_flight_turn {
                 self.input_queue
@@ -616,7 +606,7 @@ impl ChatWidget {
             self.refresh_model_dependent_surfaces();
             self.restore_composer_state(input_state.composer.unwrap_or_default());
         } else {
-            self.turn_lifecycle.restore_running(false, Instant::now());
+            self.turn_lifecycle.restore_running(false);
             self.input_queue.clear();
             self.input_queue_frontend.clear();
             self.restore_composer_state(Default::default());
@@ -627,7 +617,7 @@ impl ChatWidget {
         self.bottom_pane
             .set_active_reasoning_effort_baseline(effort.as_ref());
         self.turn_lifecycle
-            .restore_running(self.turn_lifecycle.agent_turn_running, Instant::now());
+            .restore_running(self.turn_lifecycle.agent_turn_running);
         self.update_task_running_state();
         if restored_task_running && !self.bottom_pane.is_task_running() {
             self.bottom_pane.set_task_running(true);

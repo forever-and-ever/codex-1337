@@ -204,9 +204,11 @@ impl ThreadRequestProcessor {
                 .load_live_thread_view(thread_id, /*include_turns*/ false, &thread)
                 .await
                 .map_err(thread_read_view_error)?;
-            let (turns_backwards_cursor, items_backwards_cursor) =
-                Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id)
-                    .await?;
+            let codex_thread_store::ThreadHistoryHead {
+                turns_backwards_cursor,
+                items_backwards_cursor,
+                ..
+            } = Self::read_history_head(self.thread_store.as_ref(), thread_id).await?;
             return Ok(Some(ClientResponsePayload::ThreadBranchesCheckout(
                 ThreadRevertResponse {
                     thread,
@@ -216,7 +218,10 @@ impl ThreadRequestProcessor {
             )));
         }
 
-        let _runtime_change = self.thread_state_manager.lock_goal_resume(thread_id).await;
+        let _runtime_change = self
+            .thread_state_manager
+            .lock_runtime_change(thread_id)
+            .await;
         let (runtime, shutdown_drain) =
             Box::pin(self.prepare_history_runtime(&request_id, thread_id, &thread)).await?;
         let Some(reservations) = self
@@ -233,9 +238,6 @@ impl ThreadRequestProcessor {
             .await
             .ok_or_else(rewind_busy_error)?;
         queue.ensure_no_pending_rewind_work(thread_id).await?;
-        self.thread_goal_processor
-            .ensure_no_active_rewind_goal(thread_id, &thread)
-            .await?;
         let marker = {
             let mut pending = self.pending_thread_unloads.lock().await;
             if pending.contains_key(&thread_id) {

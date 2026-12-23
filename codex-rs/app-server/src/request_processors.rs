@@ -209,16 +209,6 @@ use codex_app_server_protocol::ThreadDeletedNotification;
 use codex_app_server_protocol::ThreadEnvironment;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
-use codex_app_server_protocol::ThreadGoal;
-use codex_app_server_protocol::ThreadGoalClearParams;
-use codex_app_server_protocol::ThreadGoalClearResponse;
-use codex_app_server_protocol::ThreadGoalClearedNotification;
-use codex_app_server_protocol::ThreadGoalGetParams;
-use codex_app_server_protocol::ThreadGoalGetResponse;
-use codex_app_server_protocol::ThreadGoalSetParams;
-use codex_app_server_protocol::ThreadGoalSetResponse;
-use codex_app_server_protocol::ThreadGoalStatus;
-use codex_app_server_protocol::ThreadGoalUpdatedNotification;
 use codex_app_server_protocol::ThreadHistoryBuilder;
 use codex_app_server_protocol::ThreadIncrementElicitationParams;
 use codex_app_server_protocol::ThreadIncrementElicitationResponse;
@@ -461,7 +451,6 @@ use codex_rollout::ResumedHistory;
 use codex_rollout::RolloutItem;
 use codex_rollout::persisted_rollout_item;
 use codex_rollout::state_db::StateDbHandle;
-use codex_rollout::state_db::reconcile_rollout;
 use codex_state::ThreadMetadata;
 use codex_state::log_db::LogDbLayer;
 use codex_thread_store::ArchiveThreadParams as StoreArchiveThreadParams;
@@ -553,7 +542,6 @@ mod rollout;
 mod search;
 mod thread_attachments;
 mod thread_enrichment;
-mod thread_fork_goal;
 mod thread_input;
 pub(crate) mod thread_list_state;
 mod thread_memory;
@@ -588,7 +576,6 @@ pub(crate) use process_exec_processor::ProcessExecRequestProcessor;
 pub(crate) use projects::ProjectRequestProcessor;
 pub(crate) use remote_control_processor::RemoteControlRequestProcessor;
 pub(crate) use search::SearchRequestProcessor;
-pub(crate) use thread_goal_processor::ThreadGoalRequestProcessor;
 pub(crate) use thread_processor::ServerResume;
 pub(crate) use thread_processor::ThreadRequestProcessor;
 pub(crate) use thread_processor::ThreadResumeTarget;
@@ -609,6 +596,13 @@ use crate::thread_state::ThreadState;
 use crate::thread_state::ThreadStateManager;
 use token_usage_replay::restored_token_usage_turn_id;
 use token_usage_replay::send_thread_token_usage_update_to_connection;
+
+fn is_chatgpt_mobile_client(name: &str) -> bool {
+    matches!(
+        name,
+        "codex_chatgpt_android_remote" | "codex_chatgpt_ios_remote"
+    )
+}
 
 pub(crate) fn apply_live_thread_settings(
     thread: &mut Thread,
@@ -727,11 +721,8 @@ fn resolve_runtime_workspace_roots(workspace_roots: Vec<AbsolutePathBuf>) -> Vec
 }
 
 pub(crate) mod config_errors;
-mod goal_box_host;
 mod request_errors;
 mod thread_delete;
-pub(crate) use goal_box_host::AppServerGoalBoxHost;
-mod thread_goal_processor;
 mod thread_lifecycle;
 mod thread_resume_redaction;
 mod thread_retire;
@@ -739,7 +730,6 @@ mod thread_summary;
 
 use self::config_errors::*;
 use self::request_errors::*;
-use self::thread_goal_processor::api_thread_goal_from_state;
 use self::thread_lifecycle::*;
 use self::thread_resume_redaction::*;
 use self::thread_summary::*;

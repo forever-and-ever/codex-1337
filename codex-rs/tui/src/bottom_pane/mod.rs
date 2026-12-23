@@ -199,9 +199,7 @@ mod skills_toggle_view;
 pub(crate) mod slash_commands;
 mod watch_help;
 pub(crate) use footer::CollaborationModeIndicator;
-pub(crate) use footer::GoalStatusIndicator;
-#[cfg(test)]
-pub(crate) use footer::goal_status_indicator_line;
+pub(crate) use footer::PersistentIndicator;
 pub(crate) use list_selection_view::ColumnWidthMode;
 pub(crate) use list_selection_view::ListSelectionView;
 pub(crate) use list_selection_view::PickerSurface;
@@ -433,8 +431,7 @@ impl BottomPane {
             composer_config,
         );
         composer.set_frame_requester(frame_requester.clone());
-        let keymap = RuntimeKeymap::defaults();
-        composer.set_keymap_bindings(&keymap);
+        let keymap = composer.keymap.clone();
         composer.set_skill_mentions(skills);
         Self {
             composer,
@@ -678,8 +675,8 @@ impl BottomPane {
         self.request_redraw();
     }
 
-    pub fn set_goal_status_indicator(&mut self, indicator: Option<GoalStatusIndicator>) {
-        self.composer.set_goal_status_indicator(indicator);
+    pub fn set_persistent_indicator(&mut self, indicator: Option<PersistentIndicator>) {
+        self.composer.set_persistent_indicator(indicator);
         self.request_redraw();
     }
 
@@ -693,18 +690,20 @@ impl BottomPane {
         self.request_redraw();
     }
 
-    pub fn set_service_tier_commands(
+    pub fn set_model_commands(
         &mut self,
+        model_command_description: Option<String>,
         commands: Vec<ServiceTierCommand>,
         speeds: crate::slash_command_settings::ModelSpeeds,
     ) {
-        self.composer.set_service_tier_commands(commands, speeds);
+        self.composer
+            .set_model_commands(model_command_description, commands, speeds);
         self.request_redraw();
     }
 
-    pub fn set_goal_command_enabled(&mut self, enabled: bool) {
-        self.composer.set_goal_command_enabled(enabled);
-        self.request_redraw();
+    pub(crate) fn set_persistent_command_description(&mut self, description: Option<&'static str>) {
+        self.composer
+            .set_persistent_command_description(description);
     }
 
     pub fn set_voice_command_enabled(&mut self, enabled: bool) {
@@ -988,6 +987,7 @@ impl BottomPane {
             questions
                 .composer
                 .copy_history_for_key(&self.composer, key_event);
+            questions.composer.persistent_turn = self.composer.persistent_turn;
             questions.composer.set_task_running(self.is_task_running);
             questions.handle_key_event(key_event);
             self.request_redraw();
@@ -1540,6 +1540,10 @@ impl BottomPane {
     }
 
     // esc_backtrack_hint_visible removed; hints are controlled internally.
+
+    pub(crate) fn set_persistent_turn(&mut self, persistent: bool) {
+        self.composer.persistent_turn = persistent;
+    }
 
     pub fn set_task_running(&mut self, running: bool) {
         let was_running = self.is_task_running;
@@ -2517,6 +2521,15 @@ impl BottomPane {
         self.composer
             .on_file_search_result(query, matches, local_paths);
         self.request_redraw();
+    }
+
+    pub(crate) fn on_mcp_server_names(&mut self, id: uuid::Uuid, names: Option<Vec<String>>) {
+        self.composer.on_mcp_server_names(id, names);
+        self.request_redraw();
+    }
+
+    pub(crate) fn invalidate_mcp_server_names(&mut self) {
+        self.composer.invalidate_mcp_server_names();
     }
 
     /// Settle typing before an accepted handoff image without starting shell mode.

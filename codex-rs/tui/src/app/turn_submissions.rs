@@ -34,7 +34,6 @@ use super::Mutex;
 use super::Path;
 use super::PathBuf;
 use super::PermissionProfileSelection;
-use super::PermissionProfileSnapshot;
 use super::ProviderModelChoice;
 use super::Result;
 use super::RuntimeApprovalPolicyOverride;
@@ -120,7 +119,6 @@ pub(in crate::app) use requests::ServerOperation;
 #[path = "server_control_operations.rs"]
 mod control;
 pub(in crate::app) use control::ControlOperation;
-pub(in crate::app) use control::GoalStop;
 pub(in crate::app) use control::read_active_turn;
 
 #[derive(Debug)]

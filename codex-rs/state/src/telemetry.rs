@@ -41,7 +41,6 @@ pub fn install_process_db_telemetry(telemetry: DbTelemetryHandle) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) enum DbKind {
     State,
-    Goals,
     Memories,
     Queue,
     ThreadHistory,
@@ -51,7 +50,6 @@ impl DbKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::State => "state",
-            Self::Goals => "goals",
             Self::Memories => "memories",
             Self::Queue => "queue",
             Self::ThreadHistory => "thread_history",

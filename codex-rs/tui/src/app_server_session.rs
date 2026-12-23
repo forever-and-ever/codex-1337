@@ -151,12 +151,6 @@ const JSONRPC_INVALID_PARAMS: i64 = -32602;
 const THREAD_SETTINGS_UPDATE_METHOD: &str = "thread/settings/update";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ForkGoalContinuation {
-    StartIfIdle,
-    DeferUntilNextTurn,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ForkPermissionMode {
     InheritSaved,
     OverrideFromCurrentConfig,
@@ -174,7 +168,7 @@ enum ForkPresentation {
     SideConversation(SideChatStorage),
 }
 
-pub(crate) const ATTACHED_SIDE_CHAT_SOURCE: &str = "tui_side_chat";
+pub(crate) const SIDE_CHAT_SOURCE: &str = codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SideChatStorage {
@@ -183,7 +177,7 @@ pub(crate) enum SideChatStorage {
 }
 
 impl SideChatStorage {
-    fn policy(self) -> SideConversationPolicy {
+    pub(crate) fn policy(self) -> SideConversationPolicy {
         match self {
             Self::Temporary => SideConversationPolicy::Temporary,
             Self::Attached => SideConversationPolicy::Attached,
@@ -866,6 +860,7 @@ impl AppServerSession {
         if !available_models.is_empty()
             && matches!(&account, BootstrapAccount::Loaded(account)
                 if matches!(&account.display, Some(StatusAccountDisplay::ApiKey)))
+            || config.model_provider.has_command_auth()
         {
             available_models = self
                 .constrain_api_key_models(
@@ -1284,7 +1279,7 @@ pub(crate) async fn start_thread_with_request_handle(
         launch_choices.approvals_reviewer,
         &launch_choices.approval_policy,
     );
-    launch_choices.configure(&mut params);
+    launch_choices.configure(&mut params, thread_params_mode, &config);
     params.model_provider = model_provider_override.or(params.model_provider);
     params.daybreak_enabled = (config.daybreak_enabled && !config.ephemeral).then_some(true);
     if let Some(context) = &draft {
@@ -1554,7 +1549,7 @@ fn service_tier_override_from_config(config: &Config) -> Option<Option<String>> 
     })
 }
 
-fn sandbox_mode_from_permission_profile(
+pub(crate) fn sandbox_mode_from_permission_profile(
     permission_profile: &PermissionProfile,
     cwd: &std::path::Path,
 ) -> Option<codex_app_server_protocol::SandboxMode> {
@@ -1660,7 +1655,7 @@ fn permissions_selection_from_config(
 
     config
         .permissions
-        .active_permission_profile()
+        .permission_profile_for_launch()
         .map(permission_profile_id_from_active_profile)
 }
 
@@ -1709,6 +1704,7 @@ fn thread_start_params_with_reviewer(
                 Some(config.permissions.approval_policy.value().into())
             }
             startup_launch::StartupApprovalPolicy::Invocation(policy) => *policy,
+            startup_launch::StartupApprovalPolicy::Projectless(policy) => Some(*policy),
             startup_launch::StartupApprovalPolicy::ConfigOverride(_) => None,
         },
         approvals_reviewer: match reviewer_source {
@@ -1740,12 +1736,14 @@ fn thread_resume_params_from_config(
     model_settings: ResumeModelSettings,
     permission_overrides: crate::resume_permissions::ResumePermissions,
 ) -> ThreadResumeParams {
+    let permission_defaults = permission_overrides.defaults(&config, thread_params_mode);
     if matches!(
         model_settings,
         ResumeModelSettings::PreserveExistingThread | ResumeModelSettings::PreserveSideConversation
     ) {
         return ThreadResumeParams {
             thread_id: thread_id.to_string(),
+            permission_defaults,
             developer_instructions: if model_settings
                 == ResumeModelSettings::PreserveSideConversation
             {
@@ -1759,17 +1757,8 @@ fn thread_resume_params_from_config(
             ..ThreadResumeParams::default()
         };
     }
-    let permissions = permissions_selection_from_config(&config, thread_params_mode);
-    let sandbox = permissions
-        .is_none()
-        .then(|| {
-            sandbox_mode_from_permission_profile(
-                &config.permissions.effective_permission_profile(),
-                config.cwd.as_path(),
-            )
-        })
-        .flatten();
     let mut config_overrides = config_request_overrides_from_config(&config, thread_params_mode);
+    remove_permission_config_overrides(&mut config_overrides);
     if model_settings == ResumeModelSettings::RestoreFromThread
         && let Some(overrides) = config_overrides.as_mut()
     {
@@ -1794,27 +1783,13 @@ fn thread_resume_params_from_config(
         service_tier: service_tier_override_from_config(&config),
         cwd: thread_cwd_from_config(&config, thread_params_mode, remote_cwd_override),
         runtime_workspace_roots: thread_params_mode.workspace_roots_from_config(&config),
-        approval_policy: Some(config.permissions.approval_policy.value().into()),
-        approvals_reviewer: approvals_reviewer_override_from_config(&config),
-        sandbox,
-        permissions,
+        permission_defaults,
         config: config_overrides,
         developer_instructions: with_terminal_visualization_instructions(
             &config, /*control_instructions*/ None,
         ),
         ..ThreadResumeParams::default()
     };
-    if thread_params_mode == ThreadParamsMode::Remote || !permission_overrides.approval_policy {
-        params.approval_policy = None;
-    }
-    if thread_params_mode == ThreadParamsMode::Remote || !permission_overrides.approvals_reviewer {
-        params.approvals_reviewer = None;
-    }
-    if thread_params_mode == ThreadParamsMode::Remote || !permission_overrides.profile {
-        params.sandbox = None;
-        params.permissions = None;
-        remove_permission_config_overrides(&mut params.config);
-    }
     if !permission_overrides.workspace_roots {
         params.runtime_workspace_roots = None;
     }
@@ -1984,7 +1959,7 @@ async fn thread_session_state_from_thread_start_response(
         Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
-        response.runtime_workspace_roots.clone(),
+        reported_workspace_roots(&response.thread, &response.runtime_workspace_roots).to_vec(),
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
         local_settings,
@@ -2025,7 +2000,7 @@ async fn thread_session_state_from_thread_resume_response(
         Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
-        response.runtime_workspace_roots.clone(),
+        reported_workspace_roots(&response.thread, &response.runtime_workspace_roots).to_vec(),
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
         local_settings,
@@ -2065,7 +2040,7 @@ async fn thread_session_state_from_thread_fork_response(
         Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
-        response.runtime_workspace_roots.clone(),
+        reported_workspace_roots(&response.thread, &response.runtime_workspace_roots).to_vec(),
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
         local_settings,
@@ -2100,6 +2075,41 @@ fn display_permission_profile_from_thread_response(
             .permission_profile_for_cwd(cwd)
             .map_err(|err| err.to_string()),
     }
+}
+
+// The server leaves the top-level list empty when there is no single default executor.
+fn reported_workspace_roots<'a>(
+    thread: &'a Thread,
+    roots: &'a [LegacyAppPathString],
+) -> &'a [LegacyAppPathString] {
+    thread
+        .environments
+        .as_deref()
+        .filter(|envs| envs.len() > 1)
+        .and_then(|envs| {
+            envs.iter()
+                .find(|env| env.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID)
+        })
+        .map_or(roots, |env| env.runtime_workspace_roots.as_slice())
+}
+
+pub(crate) fn decode_workspace_roots(
+    roots: &[LegacyAppPathString],
+    local_start: bool,
+) -> Result<Vec<PathUri>, String> {
+    roots
+        .iter()
+        .cloned()
+        .map(|root| {
+            if local_start && root.as_path().is_absolute() {
+                // Native conversion preserves tabs and newlines that URL parsing would strip.
+                AbsolutePathBuf::try_from(root).map(PathUri::from)
+            } else {
+                PathUri::try_from(root)
+            }
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|err| err.to_string())
 }
 
 pub(crate) fn decode_thread_cwd(
@@ -2254,7 +2264,6 @@ mod tests {
     use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
     use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
     use codex_protocol::models::ManagedFileSystemPermissions;
-    use codex_protocol::openai_models::ModelAccessPrograms;
     use codex_protocol::openai_models::ModelServiceTier;
     use codex_protocol::openai_models::ReasoningEffort;
     use codex_protocol::permissions::FileSystemAccessMode;
@@ -2262,7 +2271,6 @@ mod tests {
     use codex_protocol::permissions::FileSystemSandboxEntry;
     use codex_protocol::permissions::FileSystemSpecialPath;
     use codex_protocol::permissions::NetworkSandboxPolicy;
-    use codex_protocol::turn_input::CyberAccessProgram;
     use codex_utils_absolute_path::test_support::PathBufExt;
     use codex_utils_absolute_path::test_support::test_path_buf;
     use codex_utils_path_uri::LegacyAppPathString;
@@ -2331,13 +2339,7 @@ mod tests {
         let mut config = build_config(&codex_home).await;
         let mut catalog = codex_models_manager::bundled_models_response()?;
         for model in &mut catalog.models {
-            model.available_access_programs = Some(ModelAccessPrograms {
-                daybreak_availability: Default::default(),
-                cyber: vec![
-                    CyberAccessProgram::Standard,
-                    CyberAccessProgram::DaybreakBlue,
-                ],
-            });
+            model.available_access_programs = Some(crate::test_support::DAYBREAK_PROGRAMS.clone());
         }
         let catalog_path = codex_home.path().join("models.json");
         std::fs::write(&catalog_path, serde_json::to_vec(&catalog)?)?;
@@ -2439,6 +2441,36 @@ mod tests {
                 }
             }
             assert_eq!(api_key.available_models, expected);
+            // Command-backed tokens have no account/read identity but use the same
+            // server forwarding gate as API keys, even when the client flag is on.
+            let mut command_config = client_config.clone();
+            command_config.model_provider_id = "proxy".into();
+            command_config.model_provider =
+                toml::from_str(crate::test_support::COMMAND_AUTH_PROXY)?;
+            command_config
+                .model_providers
+                .insert("proxy".into(), command_config.model_provider.clone());
+            if cli_override.is_none() {
+                command_config
+                    .features
+                    .enable(Feature::ApiKeyCyberAccessPrograms)?;
+            }
+            let command_auth = app_server
+                .bootstrap_with_account(
+                    &command_config,
+                    GetAccountResponse {
+                        user_id: None,
+                        account_id: None,
+                        display_name: None,
+                        weekly_reserve_percent: None,
+                        account: None,
+                        requires_openai_auth: false,
+                        workspace_routing: None,
+                    },
+                    /*model_provider*/ None,
+                )
+                .await?;
+            assert_eq!(command_auth.available_models, expected);
             let thread = app_server.start_thread(&client_config).await?;
             let refreshed = app_server
                 .constrain_api_key_models(
@@ -3463,7 +3495,7 @@ mod tests {
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
             ResumeModelSettings::PreserveExistingThread,
-            crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
+            crate::resume_permissions::ResumePermissions::default(),
         );
 
         assert_eq!(
@@ -4025,6 +4057,7 @@ mod tests {
             initial_turns_page: None,
             turns_backwards_cursor: None,
             items_backwards_cursor: None,
+            items_revision: None,
         };
 
         let started = started_thread_from_resume_response(
@@ -4095,6 +4128,16 @@ mod tests {
         .await
         .expect("embedded resume response should map");
         assert_eq!(started.session.permission_profile, read_only_profile);
+        assert_eq!(
+            started.session.runtime_workspace_roots,
+            response
+                .runtime_workspace_roots
+                .clone()
+                .into_iter()
+                .map(PathUri::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        );
 
         let mut empty_roots_response = response;
         empty_roots_response.runtime_workspace_roots = Vec::new();

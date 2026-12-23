@@ -9,13 +9,12 @@ use crate::history_cell::ForkedThreadHistoryCell;
 use crate::style::accent_color;
 
 impl ChatWidget {
-    /// Voice transcripts, renames and goals can save a thread without a live turn.
+    /// Voice transcripts and renames can save a thread without a live turn.
     pub(crate) fn has_persistable_activity(&self) -> bool {
         self.is_agent_turn_running()
             || self.last_turn_id().is_some()
             || self.may_receive_realtime_transcripts()
             || self.thread_display_name.is_some()
-            || self.current_goal_status.is_some()
     }
 
     /// A parked widget continues the session it originally received. Read-only
@@ -127,6 +126,7 @@ impl ChatWidget {
         self.set_skills(/*skills*/ None);
         self.session_network_proxy = session.network_proxy.clone();
         let previous_thread_id = self.thread_id;
+        let refresh_interrupted = self.model_popup_request.is_some();
         if previous_thread_id != Some(session.thread_id) {
             self.provider_turn_rate_limits.clear();
             if previous_thread_id.is_some()
@@ -164,12 +164,18 @@ impl ChatWidget {
             });
         self.bottom_pane
             .set_queue_submissions(/*queue_submissions*/ false);
+        // A server-only provider may already match the catalog even though bootstrap used
+        // the client's default (for example, when the server returned an unscoped list).
+        let provider_changed = self.config.model_provider_id != session.model_provider_id;
         self.set_model_provider(&session.model_provider_id);
         if previous_thread_id != self.thread_id {
-            if self.model_popup_request.is_none()
-                && (previous_thread_id.is_some() || cwd_changed)
-                && self.status_account_display() == Some(&StatusAccountDisplay::ApiKey)
-            {
+            let check_access = self.daybreak_uses_api_key_auth()
+                && (previous_thread_id.is_some()
+                    || cwd_changed
+                    || provider_changed
+                    || refresh_interrupted);
+            let needs_models = refresh_interrupted && self.model_catalog.models().is_empty();
+            if self.model_popup_request.is_none() && (check_access || needs_models) {
                 self.refresh_account_scoped_models();
             }
             self.backend_banner_notice_model = None;
@@ -194,8 +200,7 @@ impl ChatWidget {
         {
             self.thread_display_name = None;
         }
-        self.current_goal_status_indicator = None;
-        self.current_goal_status = None;
+        self.current_persistent_indicator = None;
         self.update_collaboration_mode_indicator();
         self.forked_from = session.forked_from_id;
         self.current_rollout_path = session.rollout_path.clone();
@@ -304,9 +309,8 @@ impl ChatWidget {
         if previous_thread_id != self.thread_id {
             self.schedule_backend_banner_fallback(session.thread_id);
         }
-        self.sync_service_tier_commands();
+        self.sync_model_commands();
         self.sync_plugins_command_enabled();
-        self.sync_goal_command_enabled();
         self.refresh_plugin_mentions();
         let model_for_header = self.current_model().to_string();
         if display == SessionConfiguredDisplay::Normal {
@@ -425,7 +429,7 @@ impl ChatWidget {
         )));
     }
 
-    /// Clear history-derived state while preserving this thread's settings and goal.
+    /// Clear history-derived state while preserving this thread's settings.
     pub(crate) fn reset_after_prompt_revert(
         &mut self,
         rollout_path: Option<PathBuf>,

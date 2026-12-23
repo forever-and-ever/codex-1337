@@ -51,6 +51,9 @@ def needs_codex_v8_artifacts(environ: Mapping[str, str]) -> bool:
     if environ.get("V8_FROM_SOURCE") in {"true", "1", "yes"}:
         return False
 
+    if environ.get("RUSTY_V8_SKIP_DOWNLOAD") in {"true", "1", "yes"}:
+        raise RuntimeError("Unset RUSTY_V8_SKIP_DOWNLOAD to link the selected archive.")
+
     archive_override = environ.get("RUSTY_V8_ARCHIVE")
     binding_override = environ.get("RUSTY_V8_SRC_BINDING_PATH")
     if archive_override and binding_override:

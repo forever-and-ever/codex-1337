@@ -4,7 +4,6 @@ use crate::ThreadMetadata;
 use crate::ThreadMetadataBuilder;
 use crate::ThreadsPage;
 use crate::apply_rollout_item;
-use crate::migrations::runtime_goals_migrator;
 use crate::migrations::runtime_memories_migrator;
 use crate::migrations::runtime_queue_migrator;
 use crate::migrations::runtime_state_migrator;
@@ -43,7 +42,6 @@ mod comms;
 // TELOS(warpaint): durable per-family pack choices.
 mod context_role;
 mod farm_requests;
-mod goals;
 mod memories;
 mod memory_versions;
 pub(crate) mod model_ids;
@@ -84,10 +82,6 @@ pub use farm_requests::FarmRejectionKind;
 pub use farm_requests::FarmRequestClaim;
 pub use farm_requests::FarmRequestRecord;
 pub use farm_requests::FarmRequestState;
-pub use goals::GoalAccountingMode;
-pub use goals::GoalAccountingOutcome;
-pub use goals::GoalStore;
-pub use goals::GoalUpdate;
 pub use memories::MemoryStore;
 pub use queued_items::SqliteQueueStore;
 pub use recovery::backup_runtime_db_for_fresh_start;
@@ -106,7 +100,6 @@ pub struct StateRuntime {
     sqlite: SqliteConfig,
     default_provider: String,
     pool: Arc<sqlx::SqlitePool>,
-    thread_goals: GoalStore,
     memories: MemoryStore,
     memories_v2: Arc<tokio::sync::OnceCell<MemoryStore>>,
     thread_queue: SqliteQueueStore,
@@ -141,11 +134,9 @@ impl StateRuntime {
     ) -> anyhow::Result<Arc<Self>> {
         tokio::fs::create_dir_all(sqlite.home()).await?;
         let state_migrator = runtime_state_migrator();
-        let goals_migrator = runtime_goals_migrator();
         let memories_migrator = runtime_memories_migrator();
         let queue_migrator = runtime_queue_migrator();
         let state_path = sqlite.state_db_path();
-        let goals_path = sqlite.goals_db_path();
         let memories_path = sqlite.memories_db_path();
         let queue_path = sqlite.queue_db_path();
         let pool = match sqlite
@@ -159,17 +150,6 @@ impl StateRuntime {
             }
         };
         let has_memories_v2 = tokio::fs::try_exists(sqlite.memories_v2_db_path()).await?;
-        let goals_pool = match sqlite
-            .open_goals_db(&goals_migrator, telemetry_override)
-            .await
-        {
-            Ok(db) => Arc::new(db),
-            Err(err) => {
-                warn!("failed to open goals db at {}: {err}", goals_path.display());
-                close_sqlite_pools(&[pool.as_ref()]).await;
-                return Err(err);
-            }
-        };
         let memories_pool = match sqlite
             .open_memories_db(&memories_migrator, telemetry_override)
             .await
@@ -180,7 +160,7 @@ impl StateRuntime {
                     "failed to open memories db at {}: {err}",
                     memories_path.display()
                 );
-                close_sqlite_pools(&[pool.as_ref(), goals_pool.as_ref()]).await;
+                close_sqlite_pools(&[pool.as_ref()]).await;
                 return Err(err);
             }
         };
@@ -191,8 +171,7 @@ impl StateRuntime {
             Ok(db) => Arc::new(db),
             Err(err) => {
                 warn!("failed to open queue db at {}: {err}", queue_path.display());
-                close_sqlite_pools(&[pool.as_ref(), goals_pool.as_ref(), memories_pool.as_ref()])
-                    .await;
+                close_sqlite_pools(&[pool.as_ref(), memories_pool.as_ref()]).await;
                 return Err(err);
             }
         };
@@ -206,13 +185,7 @@ impl StateRuntime {
             &backfill_state_result,
         );
         if let Err(err) = backfill_state_result {
-            close_sqlite_pools(&[
-                pool.as_ref(),
-                goals_pool.as_ref(),
-                memories_pool.as_ref(),
-                queue_pool.as_ref(),
-            ])
-            .await;
+            close_sqlite_pools(&[pool.as_ref(), memories_pool.as_ref(), queue_pool.as_ref()]).await;
             return Err(err);
         }
         let started = Instant::now();
@@ -236,7 +209,6 @@ impl StateRuntime {
                 Err(err) => {
                     close_sqlite_pools(&[
                         pool.as_ref(),
-                        goals_pool.as_ref(),
                         memories_pool.as_ref(),
                         queue_pool.as_ref(),
                     ])
@@ -247,7 +219,6 @@ impl StateRuntime {
         let thread_updated_at_millis = thread_updated_at_millis.unwrap_or(0);
         let thread_recency_at_millis = thread_recency_at_millis.unwrap_or(0);
         let runtime = Arc::new(Self {
-            thread_goals: GoalStore::new(Arc::clone(&goals_pool)),
             memories: MemoryStore::new(Arc::clone(&memories_pool), Arc::clone(&pool)),
             memories_v2: Arc::new(tokio::sync::OnceCell::new()),
             thread_queue: SqliteQueueStore::new(queue_pool),
@@ -275,10 +246,6 @@ impl StateRuntime {
         &self.sqlite
     }
 
-    pub fn thread_goals(&self) -> &GoalStore {
-        &self.thread_goals
-    }
-
     pub fn memories(&self) -> &MemoryStore {
         &self.memories
     }
@@ -295,7 +262,6 @@ impl StateRuntime {
         if let Some(memories) = self.memories_v2.get() {
             memories.close().await;
         }
-        self.thread_goals.close().await;
         self.pool.close().await;
     }
 
@@ -539,8 +505,6 @@ mod tests {
         let expected = [
             "open_state",
             "migrate_state",
-            "open_goals",
-            "migrate_goals",
             "open_memories",
             "migrate_memories",
             "open_queue",

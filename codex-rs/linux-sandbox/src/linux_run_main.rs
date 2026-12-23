@@ -27,7 +27,7 @@ use crate::proxy_routing::HostProxyBridge;
 use crate::proxy_routing::activate_proxy_routes_in_netns;
 use crate::proxy_routing::prepare_host_proxy_route_spec;
 use crate::proxy_routing::start_host_proxy_bridges;
-use crate::seccomp::apply_sandbox_policies_to_current_thread;
+use crate::seccomp::apply_seccomp_to_current_thread;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::PermissionProfile;
@@ -51,6 +51,7 @@ const SYNTHETIC_MOUNT_MARKER_SYNTHETIC: &[u8] = b"synthetic\n";
 const SYNTHETIC_MOUNT_MARKER_EXISTING: &[u8] = b"existing\n";
 // The reaper still reads markers left by older sandbox processes.
 const PROTECTED_CREATE_MARKER: &[u8] = b"protected-create\n";
+const FIRST_NON_STDIO_FD: i64 = (libc::STDERR_FILENO + 1) as i64;
 
 #[derive(Debug)]
 struct SyntheticMountTargetRegistration {
@@ -88,9 +89,13 @@ pub struct LinuxSandboxCommand {
         hide = true,
         value_parser = parse_permission_profile
     )]
-    pub permission_profile: Option<PermissionProfile>,
+    pub(crate) permission_profile: Option<LinuxLaunchPermissions>,
 
-    /// Request legacy Landlock mode. Bubblewrap is the default.
+    /// Verify the resolved helper mounts after constructing the real launch plan.
+    #[arg(long, hide = true, conflicts_with_all = ["use_legacy_landlock", "apply_seccomp_then_exec"])]
+    expected_helper_mounts: Option<String>,
+
+    /// Request the legacy seccomp-only mode. Filesystem restrictions require bubblewrap.
     #[arg(long = "use-legacy-landlock", hide = true, default_value_t = false)]
     pub use_legacy_landlock: bool,
 
@@ -111,8 +116,37 @@ pub struct LinuxSandboxCommand {
     )]
     pin_inner_helper_with_fallback: Option<PathBuf>,
 
-    #[arg(long, hide = true, requires = "apply_seccomp_then_exec", value_parser = clap::value_parser!(i32).range(3..))]
+    #[arg(long, hide = true, requires = "pin_inner_helper_with_fallback", value_parser = clap::value_parser!(i32).range(FIRST_NON_STDIO_FD..))]
+    bundled_bwrap_fd: Option<i32>,
+
+    /// Sealing was unsupported, so the installed bundle may be used.
+    #[arg(
+        long,
+        hide = true,
+        requires = "pin_inner_helper_with_fallback",
+        conflicts_with = "bundled_bwrap_fd"
+    )]
+    allow_unsealed_bwrap: bool,
+
+    /// Nonblocking executor socket for the selected inner route.
+    #[arg(long, hide = true, requires = "pin_inner_helper_with_fallback", value_parser = clap::value_parser!(i32).range(3..))]
+    inner_route_fd: Option<i32>,
+
+    /// The retained bundled bwrap failed digest verification.
+    #[arg(
+        long,
+        hide = true,
+        requires = "pin_inner_helper_with_fallback",
+        conflicts_with_all = ["bundled_bwrap_fd", "allow_unsealed_bwrap"]
+    )]
+    bundled_bwrap_rejected: bool,
+
+    #[arg(long, hide = true, requires = "apply_seccomp_then_exec", value_parser = clap::value_parser!(i32).range(FIRST_NON_STDIO_FD..))]
     inner_exe_fd: Option<i32>,
+
+    /// Unread /proc/self/statm for Bubblewrap and each of its supervisors.
+    #[arg(long = "launcher-statm-fd", hide = true, requires = "apply_seccomp_then_exec", value_parser = clap::value_parser!(i32).range(FIRST_NON_STDIO_FD..))]
+    launcher_statm_fds: Vec<i32>,
 
     /// Effective managed-network policy prepared for this command launch.
     #[arg(
@@ -129,6 +163,24 @@ pub struct LinuxSandboxCommand {
     /// Inherited fallback mounts that must be authenticated before sandboxed code runs.
     #[arg(long = "verify-fd-mount", hide = true)]
     pub verify_fd_mounts: Vec<String>,
+
+    /// Sealed command environment applied only inside the sandbox.
+    #[arg(long, hide = true)]
+    credential_file_command_env_fd: Option<i32>,
+
+    /// Parallel lists of original descriptors, sealed replacement descriptors and paths.
+    #[arg(long, hide = true, requires = "credential_file_path")]
+    credential_file_source_fd: Vec<i32>,
+    #[arg(long, hide = true, requires = "credential_file_path")]
+    credential_file_masked_fd: Vec<i32>,
+    #[arg(long, hide = true, conflicts_with_all = [
+        "apply_seccomp_then_exec", "use_legacy_landlock", "no_proc", "inherit_pid_namespace"
+    ])]
+    credential_file_path: Vec<PathBuf>,
+
+    /// Require procfs views in the completed namespace to refer to its own PID namespace.
+    #[arg(long, hide = true, requires = "apply_seccomp_then_exec", conflicts_with_all = ["verify_fd_mounts"])]
+    verify_credential_procfs: bool,
 
     /// When set, skip mounting a fresh `/proc` even though PID isolation is
     /// still enabled. This is primarily intended for restrictive container
@@ -160,17 +212,42 @@ pub fn run_main() -> ! {
         command_cwd,
         expected_cwd_identity,
         permission_profile,
+        expected_helper_mounts,
         use_legacy_landlock,
         apply_seccomp_then_exec,
+        launcher_statm_fds,
         managed_network,
         proxy_route_spec,
         pin_inner_helper_with_fallback,
+        bundled_bwrap_fd,
+        allow_unsealed_bwrap,
+        inner_route_fd,
+        bundled_bwrap_rejected,
         inner_exe_fd,
         verify_fd_mounts,
+        credential_file_source_fd,
+        credential_file_masked_fd,
+        credential_file_path,
+        verify_credential_procfs,
+        credential_file_command_env_fd,
         no_proc,
         inherit_pid_namespace,
         command,
     } = LinuxSandboxCommand::parse();
+    if inner_route_fd.is_some() && inner_route_fd == bundled_bwrap_fd {
+        panic!("inner route socket and bundled bubblewrap require distinct descriptors");
+    }
+    let route_socket = inner_route_fd.and_then(|fd| match crate::fd_mount::take_attachment(fd) {
+        Ok(file) => Some(std::os::unix::net::UnixStream::from(
+            std::os::fd::OwnedFd::from(file),
+        )),
+        Err(err) if err.raw_os_error() == Some(libc::EBADF) => None,
+        Err(err) => exit_with_bwrap_build_error(err.into()),
+    });
+    let bundled = bundled_bwrap_fd.map(|fd| {
+        crate::fd_mount::take_attachment(fd)
+            .unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()))
+    });
     if let Some(fd) = inner_exe_fd {
         close_fd_or_panic(fd, "close inner sandbox executable");
     }
@@ -197,16 +274,79 @@ pub fn run_main() -> ! {
         panic!("--verify-fd-mount is only supported in the inner sandbox stage");
     }
     ensure_inner_stage_mode_is_valid(apply_seccomp_then_exec, use_legacy_landlock);
+    if verify_credential_procfs {
+        crate::credential_file::verify_procfs()
+            .unwrap_or_else(|err| panic!("unsafe credential procfs: {err}"));
+    }
+    let (permission_profile, implicit_tmpdir_root) = permission_profile
+        .map(|launch| (launch.profile, launch.implicit_tmpdir_root))
+        .unzip();
+    let implicit_tmpdir_root = implicit_tmpdir_root.flatten();
     let EffectivePermissions {
         permission_profile,
         file_system_sandbox_policy,
         network_sandbox_policy,
     } = resolve_permission_profile(permission_profile).unwrap_or_else(|err| panic!("{err}"));
-    ensure_legacy_landlock_mode_supports_policy(use_legacy_landlock, &file_system_sandbox_policy);
+    if use_legacy_landlock && !file_system_sandbox_policy.has_full_disk_write_access() {
+        panic!("filesystem-restricted execution requires bubblewrap to isolate app-server sockets");
+    }
+
+    if credential_file_command_env_fd.is_some()
+        != (!credential_file_path.is_empty() || verify_credential_procfs)
+    {
+        panic!("credential projection requires a sealed command environment");
+    }
+    let mut command_env = credential_file_command_env_fd.map(|fd| {
+        if credential_file_source_fd.contains(&fd) || credential_file_masked_fd.contains(&fd) {
+            panic!("invalid credential environment handoff");
+        }
+        crate::credential_file_env::claim(fd)
+            .unwrap_or_else(|_| panic!("invalid protected command environment"))
+    });
+    let projection = (!credential_file_path.is_empty()).then(|| {
+        if file_system_sandbox_policy.has_full_disk_write_access() {
+            panic!("credential files require a read-only root");
+        }
+        crate::credential_file::Projection::prepare(
+            credential_file_path,
+            credential_file_source_fd,
+            credential_file_masked_fd,
+            command_env
+                .take()
+                .unwrap_or_else(|| panic!("missing protected command environment")),
+            &file_system_sandbox_policy,
+            &sandbox_policy_cwd,
+        )
+        .unwrap_or_else(|err| panic!("cannot prepare credential files: {err}"))
+    });
 
     // Inner stage: apply seccomp/no_new_privs after bubblewrap has already
     // established the filesystem view.
     if apply_seccomp_then_exec {
+        if !launcher_statm_fds.is_empty() {
+            // An AppArmor profile change on exec can clear bwrap's parent-death signal.
+            // Restore it on PID 1 before starting any workers or the command.
+            kill_on_parent_death(caller_pid);
+        }
+        // PID 1 sees PPID zero even after reparenting. Linux drops the launcher's
+        // address space before reparenting, so statm starts with 0 or fails to read.
+        for fd in launcher_statm_fds {
+            let mut statm = crate::fd_mount::take_attachment(fd)
+                .unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()));
+            let mut size = [0];
+            let err = match statm.read_exact(&mut size).map(|()| size[0]) {
+                Ok(b'1'..=b'9') => continue,
+                // A stopped launcher is either a zombie or has already been reaped.
+                Ok(b'0') => std::process::exit(128 + libc::SIGKILL),
+                Err(err) if err.raw_os_error() == Some(libc::ESRCH) => {
+                    std::process::exit(128 + libc::SIGKILL);
+                }
+                Ok(_) => std::io::Error::other("invalid statm size"),
+                Err(err) => err,
+            };
+            eprintln!("failed to read launcher statm: {err}");
+            std::process::exit(1);
+        }
         if let Err(err) = crate::fd_mount::verify_fd_mounts(&verify_fd_mounts) {
             panic!("failed to verify descriptor-backed bubblewrap mount: {err}");
         }
@@ -217,6 +357,11 @@ pub fn run_main() -> ! {
             panic!("Linux sandbox retained effective or permitted capabilities");
         }
 
+        // Close the carrier before claiming any proxy control descriptors.
+        let child_environment = command_env.map(|file| {
+            crate::credential_file_env::read(file)
+                .unwrap_or_else(|_| panic!("invalid protected command environment"))
+        });
         if allow_network_for_proxy {
             let spec = proxy_route_spec
                 .as_deref()
@@ -227,11 +372,9 @@ pub fn run_main() -> ! {
             )
             .unwrap_or_else(|err| panic!("error activating Linux proxy routing bridge: {err}"));
         }
-        if let Err(e) = apply_sandbox_policies_to_current_thread(
+        if let Err(e) = apply_seccomp_to_current_thread(
             &file_system_sandbox_policy,
             network_sandbox_policy,
-            &sandbox_policy_cwd,
-            /*apply_landlock_fs*/ false,
             managed_network.as_ref(),
             managed_network.as_ref().is_some_and(|context| {
                 context.allow_local_binding
@@ -257,6 +400,9 @@ pub fn run_main() -> ! {
         if command_pid == 0 {
             reset_forwarded_signal_handlers_to_default();
             signal_mask.restore();
+            if let Some(environment) = child_environment {
+                crate::credential_file_env::exec(command, environment);
+            }
             exec_or_panic(command);
         }
 
@@ -274,11 +420,9 @@ pub fn run_main() -> ! {
     }
 
     if file_system_sandbox_policy.has_full_disk_write_access() && !allow_network_for_proxy {
-        if let Err(e) = apply_sandbox_policies_to_current_thread(
+        if let Err(e) = apply_seccomp_to_current_thread(
             &file_system_sandbox_policy,
             network_sandbox_policy,
-            &sandbox_policy_cwd,
-            /*apply_landlock_fs*/ false,
             managed_network.as_ref(),
             /*proxy_routed_network*/ false,
         ) {
@@ -299,7 +443,9 @@ pub fn run_main() -> ! {
             (None, Vec::new())
         };
         let options = BwrapOptions {
+            expected_helper_mounts: expected_helper_mounts.as_deref(),
             require_command_cwd: expected_cwd_identity.is_some(),
+            implicit_tmpdir_root: implicit_tmpdir_root.as_deref(),
             mount_proc: !no_proc && !inherit_pid_namespace,
             inherit_pid_namespace,
             network_mode: bwrap_network_mode(network_sandbox_policy, allow_network_for_proxy),
@@ -351,17 +497,20 @@ pub fn run_main() -> ! {
             InnerLaunch {
                 command: inner,
                 pin_helper,
+                bundled,
+                allow_unsealed_bwrap,
+                bundled_bwrap_rejected,
+                projection,
+                route_report: route_socket.map(|socket| (socket, program)),
             },
             proxy_bridges,
         );
     }
 
-    // Legacy pipeline: apply in-process restrictions without bubblewrap.
-    if let Err(e) = apply_sandbox_policies_to_current_thread(
+    // Legacy mode reaches this path only with full filesystem write access.
+    if let Err(e) = apply_seccomp_to_current_thread(
         &file_system_sandbox_policy,
         network_sandbox_policy,
-        &sandbox_policy_cwd,
-        /*apply_landlock_fs*/ true,
         managed_network.as_ref(),
         /*proxy_routed_network*/ false,
     ) {
@@ -390,7 +539,15 @@ impl fmt::Display for ResolvePermissionProfileError {
     }
 }
 
-fn parse_permission_profile(value: &str) -> std::result::Result<PermissionProfile, String> {
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(crate) struct LinuxLaunchPermissions {
+    #[serde(default, rename = "ambient_tmpdir")]
+    pub(crate) implicit_tmpdir_root: Option<codex_utils_absolute_path::AbsolutePathBuf>,
+    #[serde(flatten)]
+    pub(crate) profile: PermissionProfile,
+}
+
+fn parse_permission_profile(value: &str) -> std::result::Result<LinuxLaunchPermissions, String> {
     serde_json::from_str(value).map_err(|err| format!("invalid permission profile JSON: {err}"))
 }
 
@@ -419,18 +576,14 @@ fn ensure_inner_stage_mode_is_valid(apply_seccomp_then_exec: bool, use_legacy_la
     }
 }
 
-fn ensure_legacy_landlock_mode_supports_policy(
-    use_legacy_landlock: bool,
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-) {
-    if use_legacy_landlock && !file_system_sandbox_policy.has_full_disk_write_access() {
-        panic!("filesystem-restricted execution requires bubblewrap to isolate app-server sockets");
-    }
-}
-
 struct InnerLaunch {
     command: Vec<String>,
     pin_helper: bool,
+    bundled: Option<fs::File>,
+    allow_unsealed_bwrap: bool,
+    bundled_bwrap_rejected: bool,
+    projection: Option<crate::credential_file::Projection>,
+    route_report: Option<(std::os::unix::net::UnixStream, PathBuf)>,
 }
 
 fn run_bwrap_with_proc_fallback(
@@ -438,10 +591,11 @@ fn run_bwrap_with_proc_fallback(
     sandbox_policy_cwd: &Path,
     command_cwd: Option<&Path>,
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    mut options: BwrapOptions,
+    mut options: BwrapOptions<'_>,
     inner: InnerLaunch,
     proxy_bridges: Vec<HostProxyBridge>,
 ) -> ! {
+    let mut projection = inner.projection;
     let command_cwd = command_cwd.unwrap_or(sandbox_policy_cwd);
 
     // An inherited SIG_IGN would auto-reap bubblewrap before we can collect
@@ -454,8 +608,22 @@ fn run_bwrap_with_proc_fallback(
     }
 
     // Select before the preflight, whose synthetic policy omits writable roots.
-    initialize_bwrap_launcher(file_system_sandbox_policy, sandbox_policy_cwd);
-    if options.mount_proc
+    let system_bwrap = initialize_bwrap_launcher(
+        file_system_sandbox_policy,
+        sandbox_policy_cwd,
+        inner.bundled,
+        inner.pin_helper && !inner.allow_unsealed_bwrap,
+        inner.bundled_bwrap_rejected,
+        if projection.is_some() {
+            // Legacy verification cannot authenticate siblings covered by later policy masks.
+            crate::launcher::FdMountSupport::RequireNative
+        } else {
+            crate::launcher::FdMountSupport::AllowLegacy
+        },
+    );
+
+    if projection.is_none()
+        && options.mount_proc
         && !preflight_proc_mount_support(options)
             .unwrap_or_else(|err| exit_with_bwrap_build_error(err))
     {
@@ -464,29 +632,103 @@ fn run_bwrap_with_proc_fallback(
         options.mount_proc = false;
     }
 
-    let bwrap_args = build_bwrap_argv(
-        inner.command,
-        file_system_sandbox_policy,
-        sandbox_policy_cwd,
-        command_cwd,
-        options,
-    )
-    .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
-    if matches!(options.network_mode, BwrapNetworkMode::ProxyOnly)
-        && bwrap_args.synthetic_mount_targets.is_empty()
-    {
-        // The caller can exit during the procfs probe, even when no ports were
-        // granted and there are no bridges to supervise.
-        kill_on_parent_death(caller_pid);
-    }
-    let mut bwrap_args = start_bwrap_supervisors(bwrap_args, proxy_bridges);
+    let mut replanned = false;
+    let mut bwrap_args = loop {
+        let mut bwrap_args = build_bwrap_argv(
+            inner.command.clone(),
+            file_system_sandbox_policy,
+            sandbox_policy_cwd,
+            command_cwd,
+            options,
+        )
+        .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
+        if matches!(options.network_mode, BwrapNetworkMode::ProxyOnly)
+            && bwrap_args.synthetic_mount_targets.is_empty()
+        {
+            // The caller can exit during the procfs probe, even when no ports were
+            // granted and there are no bridges to supervise.
+            kill_on_parent_death(caller_pid);
+        }
+        let targets = std::mem::take(&mut bwrap_args.synthetic_mount_targets);
+        if targets.is_empty() {
+            mountpoint_reaper::sweep_unregistered();
+        }
+        // Consume the original files once, after revalidation and before any marker or fork.
+        let mut finalize = || {
+            if let Some(projection) = projection.take() {
+                projection
+                    .apply(&mut bwrap_args)
+                    .unwrap_or_else(|err| panic!("cannot mount credential files: {err}"));
+            }
+        };
+        if targets.is_empty() && proxy_bridges.is_empty() {
+            finalize();
+            break bwrap_args;
+        }
+        // Register before either fork so markers name the PID the caller will reap.
+        let mask = ForwardedSignalMask::block();
+        match register_after_validation(&targets, finalize) {
+            Ok(registrations) => {
+                break start_bwrap_supervisors(
+                    bwrap_args,
+                    proxy_bridges,
+                    registrations,
+                    mask,
+                    options,
+                );
+            }
+            Err(err) if replanned => exit_with_bwrap_build_error(err),
+            Err(_) => mask.restore(),
+        }
+        replanned = true;
+    };
+    track_launcher(&mut bwrap_args, options);
     let pinned = inner.pin_helper
         && crate::inner_exe::pin_if_visible(&mut bwrap_args)
             .unwrap_or_else(|err| exit_with_bwrap_build_error(err.into()));
     if !pinned {
         apply_inner_command_argv0(&mut bwrap_args.args);
     }
-    exec_bwrap(bwrap_args.args, bwrap_args.preserved_files);
+    if let Some((mut socket, install_path)) = inner.route_report {
+        use std::io::Write;
+        // Report the final launch only. Each byte is independently countable.
+        let route = inner_route_marker(
+            pinned.then_some(install_path.as_path()),
+            system_bwrap.is_some(),
+        );
+        if let Some(candidate) = system_bwrap {
+            let host_access = match candidate.host_modifiable() {
+                Ok(true) => b'W',
+                Ok(false) => b'S',
+                Err(_) => b'U',
+            };
+            let _ = socket.write(&[route, host_access]);
+        } else {
+            let _ = socket.write(&[route]);
+        }
+    }
+    exec_bwrap(bwrap_args);
+}
+
+fn inner_route_marker(fd_install_path: Option<&Path>, system_bwrap: bool) -> u8 {
+    let Some(path) = fd_install_path else {
+        return b'P';
+    };
+    if system_bwrap {
+        let changed = match path.metadata() {
+            Ok(installed) => fs::metadata("/proc/self/exe").is_ok_and(|running| {
+                (installed.dev(), installed.ino()) != (running.dev(), running.ino())
+            }),
+            Err(err) => matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ),
+        };
+        if changed {
+            return b'R';
+        }
+    }
+    b'F'
 }
 
 fn bwrap_network_mode(
@@ -507,7 +749,7 @@ fn build_bwrap_argv(
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     sandbox_policy_cwd: &Path,
     command_cwd: &Path,
-    options: BwrapOptions,
+    options: BwrapOptions<'_>,
 ) -> CodexResult<crate::bwrap::BwrapArgs> {
     let bwrap_args = create_bwrap_command_args(
         inner,
@@ -525,7 +767,7 @@ fn build_bwrap_argv(
     })
 }
 
-fn exit_with_bwrap_build_error(err: codex_protocol::error::CodexErr) -> ! {
+pub(crate) fn exit_with_bwrap_build_error(err: codex_protocol::error::CodexErr) -> ! {
     eprintln!("error building bubblewrap command: {err}");
     std::process::exit(1);
 }
@@ -538,15 +780,18 @@ fn apply_inner_command_argv0(argv: &mut Vec<String>) {
     );
 }
 
+fn bwrap_command_separator(argv: &[String]) -> usize {
+    argv.iter()
+        .position(|arg| arg == "--")
+        .unwrap_or_else(|| panic!("bubblewrap argv is missing command separator '--'"))
+}
+
 fn apply_inner_command_argv0_for_launcher(
     argv: &mut Vec<String>,
     supports_argv0: bool,
     argv0_fallback_command: String,
 ) {
-    let command_separator_index = argv
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or_else(|| panic!("bubblewrap argv is missing command separator '--'"));
+    let command_separator_index = bwrap_command_separator(argv);
 
     if supports_argv0 {
         argv.splice(
@@ -570,13 +815,13 @@ fn current_process_argv0() -> String {
     }
 }
 
-fn preflight_proc_mount_support(options: BwrapOptions) -> CodexResult<bool> {
+fn preflight_proc_mount_support(options: BwrapOptions<'_>) -> CodexResult<bool> {
     let preflight_argv = build_preflight_bwrap_argv(options)?;
     let stderr = run_bwrap_in_child_capture_stderr(preflight_argv);
     Ok(!is_proc_mount_failure(stderr.as_str()))
 }
 
-fn build_preflight_bwrap_argv(options: BwrapOptions) -> CodexResult<crate::bwrap::BwrapArgs> {
+fn build_preflight_bwrap_argv(options: BwrapOptions<'_>) -> CodexResult<crate::bwrap::BwrapArgs> {
     let file_system_sandbox_policy =
         FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
             path: FileSystemPath::Special {
@@ -592,8 +837,10 @@ fn build_preflight_bwrap_argv(options: BwrapOptions) -> CodexResult<crate::bwrap
         Path::new("/"),
         Path::new("/"),
         BwrapOptions {
+            implicit_tmpdir_root: None,
             mount_proc: true,
             require_command_cwd: false,
+            expected_helper_mounts: None,
             // The alias check must see the same WSL masks as the main sandbox.
             ..options
         },
@@ -609,6 +856,26 @@ fn resolve_true_command() -> String {
     "true".to_string()
 }
 
+// AppArmor can clear the parent-death signal on either exec. Pin each supervisor
+// before it forks and Bubblewrap before exec so PID 1 can detect a missed Stop.
+fn track_launcher(launch: &mut crate::bwrap::BwrapArgs, options: BwrapOptions<'_>) {
+    if options.inherit_pid_namespace {
+        return;
+    }
+    let statm = File::open("/proc/self/statm")
+        .and_then(|file| crate::proxy_lifecycle::move_fd_above_stdio(file.into()))
+        .unwrap_or_else(|err| {
+            eprintln!("failed to open launcher statm: {err}");
+            std::process::exit(1);
+        });
+    let command_index = bwrap_command_separator(&launch.args) + 1;
+    launch.args.insert(
+        command_index + 1,
+        format!("--launcher-statm-fd={}", statm.as_raw_fd()),
+    );
+    launch.preserved_files.push(statm.into());
+}
+
 /// With both supervisors, the launcher runs `proxy supervisor -> mount cleanup supervisor -> bubblewrap`.
 /// Each optional supervisor waits for its child. Separate descriptor tables
 /// let mount cleanup proceed even when proxy connections exhaust theirs.
@@ -616,22 +883,15 @@ fn resolve_true_command() -> String {
 fn start_bwrap_supervisors(
     mut bwrap_args: crate::bwrap::BwrapArgs,
     proxy_bridges: Vec<HostProxyBridge>,
+    registrations: Vec<SyntheticMountTargetRegistration>,
+    setup_signal_mask: ForwardedSignalMask,
+    options: BwrapOptions<'_>,
 ) -> crate::bwrap::BwrapArgs {
-    if bwrap_args.synthetic_mount_targets.is_empty() {
-        mountpoint_reaper::sweep_unregistered();
-        if proxy_bridges.is_empty() {
-            return bwrap_args;
-        }
-    }
-
-    let setup_signal_mask = ForwardedSignalMask::block();
-    // Register before either fork so markers name the PID the caller will reap.
-    let registrations = register_synthetic_mount_targets(&bwrap_args.synthetic_mount_targets);
-
     if !proxy_bridges.is_empty() {
+        track_launcher(&mut bwrap_args, options);
         let child_pid = fork_supervised_child();
         if child_pid > 0 {
-            drop(bwrap_args.preserved_files);
+            drop(bwrap_args);
             // Bridge threads inherit the blocked signals. The supervising thread
             // receives cancellation and forwards it to the child.
             start_host_proxy_bridges(proxy_bridges);
@@ -645,10 +905,11 @@ fn start_bwrap_supervisors(
     }
 
     if !registrations.is_empty() {
+        track_launcher(&mut bwrap_args, options);
         let child_pid = fork_supervised_child();
         if child_pid > 0 {
             mountpoint_reaper::enlist(&registrations, child_pid);
-            drop(bwrap_args.preserved_files);
+            drop(bwrap_args);
             supervise_child(child_pid, &setup_signal_mask, || {
                 cleanup_synthetic_mount_targets(&registrations);
             });
@@ -832,13 +1093,32 @@ fn wait_for_child(pid: libc::pid_t) -> (libc::pid_t, libc::c_int) {
 
 fn register_synthetic_mount_targets(
     targets: &[crate::bwrap::SyntheticMountTarget],
-) -> Vec<SyntheticMountTargetRegistration> {
+) -> CodexResult<Vec<SyntheticMountTargetRegistration>> {
+    register_after_validation(targets, || {})
+}
+
+fn register_after_validation(
+    targets: &[crate::bwrap::SyntheticMountTarget],
+    finalize: impl FnOnce(),
+) -> CodexResult<Vec<SyntheticMountTargetRegistration>> {
     if targets.is_empty() {
-        return Vec::new();
+        finalize();
+        return Ok(Vec::new());
     }
     with_synthetic_mount_registry_lock(|| {
         mountpoint_reaper::sweep(&synthetic_mount_registry_root());
-        targets
+        // Cleanup may have unlinked a bind source since planning. Replan before
+        // publishing any markers so the missing path gets a synthetic mask.
+        if targets
+            .iter()
+            .any(crate::bwrap::SyntheticMountTarget::file_bind_changed)
+        {
+            return Err(codex_protocol::error::CodexErr::Fatal(
+                "read-only mount source changed during launch".into(),
+            ));
+        }
+        finalize();
+        let registrations = targets
             .iter()
             .map(|target| {
                 let marker_dir = synthetic_mount_marker_dir(target.path());
@@ -882,7 +1162,8 @@ fn register_synthetic_mount_targets(
                     marker_dir,
                 }
             })
-            .collect()
+            .collect();
+        Ok(registrations)
     })
 }
 
@@ -1133,14 +1414,10 @@ fn exit_with_wait_status(status: libc::c_int) -> ! {
 ///   command, and reads are bounded to a fixed max size.
 fn run_bwrap_in_child_capture_stderr(bwrap_args: crate::bwrap::BwrapArgs) -> String {
     const MAX_PREFLIGHT_STDERR_BYTES: u64 = 64 * 1024;
-    let crate::bwrap::BwrapArgs {
-        args,
-        preserved_files,
-        synthetic_mount_targets,
-        ..
-    } = bwrap_args;
     let setup_signal_mask = ForwardedSignalMask::block();
-    let synthetic_mount_registrations = register_synthetic_mount_targets(&synthetic_mount_targets);
+    let synthetic_mount_registrations =
+        register_synthetic_mount_targets(&bwrap_args.synthetic_mount_targets)
+            .unwrap_or_else(|err| exit_with_bwrap_build_error(err));
 
     let mut pipe_fds = [0; 2];
     let pipe_res = unsafe { libc::pipe2(pipe_fds.as_mut_ptr(), libc::O_CLOEXEC) };
@@ -1170,7 +1447,7 @@ fn run_bwrap_in_child_capture_stderr(bwrap_args: crate::bwrap::BwrapArgs) -> Str
             close_fd_or_panic(write_fd, "close write end in bubblewrap child");
         }
 
-        exec_bwrap(args, preserved_files);
+        exec_bwrap(bwrap_args);
     }
 
     mountpoint_reaper::enlist(&synthetic_mount_registrations, pid);

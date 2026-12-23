@@ -14,9 +14,7 @@ use crate::app_server_session::turn_permissions_overrides;
 use crate::config_update::format_config_error;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::session_resume::cwds_differ;
-use crate::status::StatusAccountDisplay;
 use codex_app_server_client::thread_title::parse_thread_title;
-use codex_app_server_protocol::ThreadGoalStatus;
 #[cfg(target_os = "windows")]
 use codex_app_server_protocol::WindowsSandboxSetupMode;
 
@@ -203,11 +201,6 @@ impl App {
                         ..
                     }
                     | AppEvent::RevertSessionForPromptEdit { .. }
-                    | AppEvent::SetThreadGoalDraft { .. }
-                    | AppEvent::SetThreadGoalStatus {
-                        status: ThreadGoalStatus::Active,
-                        ..
-                    }
             )
         {
             return Ok(AppRunControl::Continue);
@@ -876,7 +869,6 @@ impl App {
                         && self.chat_widget.is_agent_turn_running()
                         && self.chat_widget.submit_op(AppCommand::interrupt())
                     {
-                        self.chat_widget.pause_active_goal_for_interrupt();
                     } else if self.side_threads.contains_key(&thread_id)
                         && let Err(error) = self
                             .try_submit_active_thread_op_via_app_server(
@@ -891,16 +883,10 @@ impl App {
                     }
                 }
                 RunningTaskExitAction::Exit => {
-                    let goal = if self.chat_widget.thread_id() == Some(thread_id)
-                        && self.chat_widget.is_active_goal_turn_running() {
-                        super::turn_submissions::GoalStop::Pause
-                    } else {
-                        super::turn_submissions::GoalStop::Preserve
-                    };
                     let turn_id = self.active_turn_id_for_thread(thread_id).await;
                     self.enqueue_server_operation(app_server, thread_id,
                         super::turn_submissions::ServerOperation::Control(
-                            super::turn_submissions::ControlOperation::StopAndExit { turn_id, goal }));
+                            super::turn_submissions::ControlOperation::StopAndExit { turn_id }));
                 }
             },
             AppEvent::Logout => self.request_logout(app_server),
@@ -1222,6 +1208,25 @@ impl App {
             AppEvent::PluginInstallAuthAbandon => {
                 self.chat_widget.abandon_plugin_install_auth_flow();
             }
+            AppEvent::CheckPlugins { thread_id, request_id } => {
+                // A global catalog can have entries even when this project disables plugins.
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                crate::experimental_features::fetch(
+                    app_server.request_handle(), Some(thread_id), format!("tui-plugins-{thread_id}"), tx,
+                );
+                let sender = self.chat_widget.event_sender().clone();
+                tokio::spawn(async move {
+                    let enabled = rx.await
+                        .unwrap_or_else(|_| Err("Plugin check was interrupted".to_string()))
+                        .map(|features| features.iter()
+                            .find(|feature| feature.name == Feature::Plugins.key())
+                            .is_none_or(|feature| feature.enabled));
+                    sender.send(AppEvent::PluginsChecked { request_id, enabled });
+                });
+            }
+            AppEvent::PluginsChecked { request_id, enabled } => {
+                self.chat_widget.on_plugins_checked(request_id, enabled);
+            }
             AppEvent::FetchPluginsList { cwd } => {
                 self.fetch_plugins_list(app_server, cwd);
             }
@@ -1461,6 +1466,12 @@ impl App {
             AppEvent::FetchMcpInventory { detail, thread_id } => {
                 self.fetch_mcp_inventory(app_server, detail, thread_id);
             }
+            AppEvent::FetchMcpServerNames { request_id, environment_id } => {
+                self.fetch_mcp_server_names(app_server, request_id, environment_id);
+            }
+            AppEvent::McpServerNamesLoaded { request_id, names } => {
+                self.chat_widget.on_mcp_server_names(request_id, names);
+            }
             AppEvent::StartMcpLogin { name, environment_id, thread_id } => {
                 if self.pending_mcp_login_start.is_some() {
                     self.chat_widget.add_info_message(
@@ -1669,30 +1680,6 @@ impl App {
             }
             AppEvent::RefreshStatusLineWorkspaceHeadline { request_id } => {
                 self.refresh_status_line_workspace_headline(app_server, request_id);
-            }
-            AppEvent::OpenThreadGoalMenu { thread_id } => {
-                self.open_thread_goal_menu(app_server, thread_id).await;
-            }
-            AppEvent::OpenThreadGoalEditor { thread_id } => {
-                self.open_thread_goal_editor(app_server, thread_id).await;
-            }
-            AppEvent::SetThreadGoalDraft {
-                thread_id,
-                draft,
-                mode,
-            } => {
-                self.set_thread_goal_draft(app_server, thread_id, draft, mode)
-                    .await;
-            }
-            AppEvent::SetThreadGoalStatus { thread_id, status } => {
-                self.set_thread_goal_status(app_server, thread_id, status)
-                    .await;
-            }
-            AppEvent::ClearThreadGoal { thread_id } => {
-                self.clear_thread_goal(app_server, thread_id).await;
-            }
-            AppEvent::ThreadGoalBoxes { thread_id, command } => {
-                self.thread_goal_boxes(app_server, thread_id, command);
             }
             AppEvent::SendAddCreditsNudgeEmail { credit_type } => {
                 if let Some(request_id) = self
@@ -2214,7 +2201,7 @@ impl App {
             }
             AppEvent::ModelsLoaded { request_id, result: Ok(models) }
                 if self.chat_widget.model_popup_request_is_current(request_id)
-                    && self.chat_widget.status_account_display() == Some(&StatusAccountDisplay::ApiKey) =>
+                    && self.chat_widget.daybreak_uses_api_key_auth() =>
             {
                 let checked = app_server.constrain_api_key_models(
                     self.chat_widget.config_ref(),

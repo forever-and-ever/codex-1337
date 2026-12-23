@@ -5,7 +5,6 @@
 //! dispatch step and records the staged entry once the command has been handled, so
 //! slash-command recall follows the same submitted-input rule as ordinary text.
 
-use super::goal_command::GOAL_USAGE_HINT;
 use super::*;
 use crate::bottom_pane::prompt_args::parse_slash_name;
 use crate::bottom_pane::prompt_args::slash_args_elements;
@@ -14,7 +13,6 @@ use crate::bottom_pane::slash_commands::ServiceTierCommand;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
 use crate::bottom_pane::slash_commands::find_slash_command;
 use crate::get_git_diff::get_git_diff;
-use crate::goal_display::GOAL_USAGE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SlashCommandDispatchSource {
@@ -25,7 +23,6 @@ pub(super) enum SlashCommandDispatchSource {
 struct PreparedSlashCommandArgs {
     args: String,
     text_elements: Vec<TextElement>,
-    pending_pastes: Vec<(String, String)>,
     local_images: Vec<LocalImageAttachment>,
     remote_image_urls: Vec<String>,
     mention_bindings: Vec<MentionBinding>,
@@ -47,6 +44,7 @@ impl ChatWidget {
     pub(crate) fn show_archive_confirmation(&mut self, warning: String) {
         self.bottom_pane.show_selection_view(SelectionViewParams {
             title: Some("Archive this session?".to_string()),
+            require_full_confirmation: true,
             subtitle: Some(warning),
             footer_hint: Some(standard_popup_hint_line()),
             items: vec![
@@ -86,9 +84,6 @@ impl ChatWidget {
             return;
         }
         self.dispatch_command(cmd);
-        if cmd == SlashCommand::Goal {
-            self.bottom_pane.drain_pending_submission_state();
-        }
         self.bottom_pane.record_pending_slash_command_history();
     }
 
@@ -120,7 +115,6 @@ impl ChatWidget {
     ) {
         // TELOS(explicit-command-verbs): a typo cannot start a draft session.
         if match cmd {
-            SlashCommand::Goal => self.reject_invalid_goal_command(&args),
             SlashCommand::ContextRole => self.reject_invalid_context_role_command(&args),
             _ => false,
         } {
@@ -517,21 +511,7 @@ impl ChatWidget {
                 .app_event_tx
                 .send(AppEvent::Pins(crate::app::pins::Event::Open)),
             SlashCommand::PlanReview => self.request_plan_review(),
-            SlashCommand::Goal => {
-                if !self.config.features.enabled(Feature::Goals) {
-                    return;
-                }
-                if let Some(thread_id) = self.thread_id {
-                    self.app_event_tx
-                        .send(AppEvent::OpenThreadGoalMenu { thread_id });
-                    self.append_message_history_entry("/goal".to_string());
-                } else {
-                    self.add_info_message(
-                        GOAL_USAGE.to_string(),
-                        Some(GOAL_USAGE_HINT.to_string()),
-                    );
-                }
-            }
+            SlashCommand::Persistent => self.toggle_persistent_mode(),
             SlashCommand::Voice => {
                 self.app_event_tx.send(AppEvent::VoiceControl {
                     thread_id: self.thread_id(),
@@ -835,25 +815,6 @@ impl ChatWidget {
             return;
         }
 
-        if cmd == SlashCommand::Goal {
-            if !self.bottom_pane.image_pastes_ready() {
-                return;
-            }
-            self.dispatch_prepared_command_with_args(
-                cmd,
-                PreparedSlashCommandArgs {
-                    args,
-                    text_elements,
-                    pending_pastes: self.bottom_pane.composer_pending_pastes(),
-                    local_images: self.bottom_pane.composer_local_images().to_vec(),
-                    remote_image_urls: self.bottom_pane.remote_image_urls(),
-                    mention_bindings: Vec::new(),
-                    source: SlashCommandDispatchSource::Live,
-                },
-            );
-            return;
-        }
-
         let Some((prepared_args, prepared_elements)) =
             self.prepare_live_inline_args(args, text_elements)
         else {
@@ -864,7 +825,6 @@ impl ChatWidget {
             PreparedSlashCommandArgs {
                 args: prepared_args,
                 text_elements: prepared_elements,
-                pending_pastes: Vec::new(),
                 local_images: Vec::new(),
                 remote_image_urls: Vec::new(),
                 mention_bindings: Vec::new(),
@@ -883,16 +843,6 @@ impl ChatWidget {
         } else {
             self.bottom_pane
                 .prepare_inline_args_submission(/*record_history*/ false)
-        }
-    }
-
-    pub(super) fn clear_live_goal_submission(&mut self) {
-        self.bottom_pane
-            .set_composer_text(String::new(), Vec::new(), Vec::new());
-        self.bottom_pane.set_composer_pending_pastes(Vec::new());
-        self.bottom_pane.drain_pending_submission_state();
-        if self.bottom_pane.composer_is_vim_enabled() {
-            self.bottom_pane.enable_vim_in_insert_mode();
         }
     }
 
@@ -943,7 +893,6 @@ impl ChatWidget {
         let PreparedSlashCommandArgs {
             args,
             text_elements,
-            pending_pastes,
             local_images,
             remote_image_urls,
             mention_bindings,
@@ -1159,19 +1108,8 @@ impl ChatWidget {
                     mention_bindings,
                     source,
                 );
-                if !plan_available
-                    || !self.is_session_configured()
-                    || self.current_model().trim().is_empty()
-                    || (!self.current_model_supports_images()
-                        && (!user_message.local_images.is_empty()
-                            || !user_message.remote_image_urls.is_empty()))
-                {
-                    const PLAN_PREFIX: &str = "/plan ";
-                    user_message.text.insert_str(0, PLAN_PREFIX);
-                    for element in &mut user_message.text_elements {
-                        element.byte_range.start += PLAN_PREFIX.len();
-                        element.byte_range.end += PLAN_PREFIX.len();
-                    }
+                if !plan_available || !self.is_session_configured() {
+                    user_message.prepend_prefix("/plan ");
                 }
                 if !plan_available {
                     self.restore_user_message_to_composer(user_message);
@@ -1182,10 +1120,17 @@ impl ChatWidget {
                     self.reasoning_header = None;
                     self.reasoning_summary_parts.clear();
                     self.set_status_header(String::from("Working"));
-                    self.submit_user_message_with_shell_escape_policy(
-                        user_message,
-                        ShellEscapePolicy::Disallow,
-                    );
+                    let (accepted, _) = self
+                        .submit_user_message_with_history_and_shell_escape_policy(
+                            user_message,
+                            UserMessageHistoryRecord::UserMessageText,
+                            ShellEscapePolicy::Disallow,
+                            UserMessageSource::Prompt,
+                        );
+                    if !accepted {
+                        // Leave the recovered draft's bindings and attachments intact.
+                        return;
+                    }
                 } else {
                     self.queue_user_message_with_options(
                         user_message,
@@ -1193,17 +1138,6 @@ impl ChatWidget {
                         Vec::new(),
                     );
                 }
-            }
-            SlashCommand::Goal if !trimmed.is_empty() => {
-                // TELOS(explicit-command-verbs): unknown verbs never become objectives.
-                self.dispatch_goal_command(
-                    &args,
-                    &text_elements,
-                    pending_pastes,
-                    local_images,
-                    remote_image_urls,
-                    source,
-                );
             }
             SlashCommand::Btw if !trimmed.is_empty() => {
                 let Some(parent_thread_id) = self.thread_id else {
@@ -1234,7 +1168,7 @@ impl ChatWidget {
             }
             _ => self.dispatch_command_from_source(cmd, source),
         }
-        if source == SlashCommandDispatchSource::Live && cmd != SlashCommand::Goal {
+        if source == SlashCommandDispatchSource::Live {
             self.bottom_pane.drain_pending_submission_state();
         }
     }
@@ -1243,11 +1177,7 @@ impl ChatWidget {
         &mut self,
         queued_message: QueuedUserMessage,
     ) -> QueueDrain {
-        let QueuedUserMessage {
-            user_message,
-            pending_pastes,
-            ..
-        } = queued_message;
+        let QueuedUserMessage { user_message, .. } = queued_message;
         let UserMessage {
             text,
             local_images,
@@ -1334,7 +1264,6 @@ impl ChatWidget {
             PreparedSlashCommandArgs {
                 args: trimmed_rest.to_string(),
                 text_elements: args_elements,
-                pending_pastes,
                 local_images,
                 remote_image_urls,
                 mention_bindings,
@@ -1363,7 +1292,7 @@ impl ChatWidget {
             connectors_enabled: self.connectors_enabled(),
             plugins_command_enabled: self.config.features.enabled(Feature::Plugins),
             token_activity_command_enabled: self.has_codex_backend_auth(),
-            goal_command_enabled: self.config.features.enabled(Feature::Goals),
+            persistent_command_description: self.persistent_command_description(),
             service_tier_commands_enabled: !self.current_model_service_tier_commands().is_empty(),
             daybreak_command_description: self.daybreak_command_description(),
             voice_command_enabled: self.realtime_conversation_available_for_thread,
@@ -1454,7 +1383,7 @@ impl ChatWidget {
             | SlashCommand::Pins
             | SlashCommand::PlanReview
             | SlashCommand::Alarms
-            | SlashCommand::Goal
+            | SlashCommand::Persistent
             | SlashCommand::Btw
             | SlashCommand::Keymap
             | SlashCommand::Agents
@@ -1485,7 +1414,7 @@ impl ChatWidget {
             "'/{}' is unavailable in side conversations. {SIDE_SLASH_COMMAND_UNAVAILABLE_HINT}",
             cmd.command()
         ));
-        if !cmd.requires_dispatch_validation() {
+        if !cmd.requires_dispatch_validation() && cmd != SlashCommand::Persistent {
             self.bottom_pane.drain_pending_submission_state();
         }
         false

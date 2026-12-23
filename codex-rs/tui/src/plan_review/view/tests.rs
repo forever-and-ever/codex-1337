@@ -237,7 +237,7 @@ impl ReviewDriver {
     fn compare(&mut self, previous: &str) {
         let diff = PlanDiff::between(previous, self.view.markdown());
         self.view
-            .set_comparison(Ok(Some(diff)), RuntimeKeymap::defaults().pager);
+            .set_comparison(Ok(Some(diff)), RuntimeKeymap::defaults().pager.clone());
     }
 
     fn paint(&mut self) {

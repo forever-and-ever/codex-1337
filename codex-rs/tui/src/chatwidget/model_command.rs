@@ -1,4 +1,4 @@
-//! Validate inline model choices before applying them through session-only model selection.
+//! Resolve inline model choices and Persistent mode for session-only model selection.
 
 mod slots;
 pub(crate) use slots::ModelSlotKey;
@@ -8,6 +8,7 @@ use super::session_model_selection::AstraModelPickerAction;
 use super::slash_command_args;
 use crate::app_event::AppEvent;
 use crate::history_cell;
+use crate::slash_command::SlashCommand;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -185,6 +186,77 @@ impl ChatWidget {
             return Err(format!("Speed '{tier}' is unavailable for this model."));
         }
         Ok(())
+    }
+
+    pub(crate) fn persistent_mode_available(&self) -> bool {
+        self.persistent_models().next().is_some()
+            || self.selected_model_and_effort().1 == Some(ReasoningEffort::Persistent)
+    }
+
+    pub(super) fn persistent_models(&self) -> impl Iterator<Item = &ModelPreset> {
+        self.model_catalog
+            .models()
+            .iter()
+            .filter(|model| crate::model_catalog::supports_persistent(model))
+    }
+
+    pub(super) fn persistent_command_description(&self) -> Option<&'static str> {
+        self.persistent_mode_available().then(|| {
+            if self.selected_model_and_effort().1 == Some(ReasoningEffort::Persistent) {
+                "disable persistent mode"
+            } else {
+                SlashCommand::Persistent.description()
+            }
+        })
+    }
+
+    pub(super) fn toggle_persistent_mode(&mut self) {
+        let (current, effort) = self.selected_model_and_effort();
+        let active = effort == Some(ReasoningEffort::Persistent);
+        if !self.is_session_configured() {
+            self.add_info_message(
+                "Model selection is disabled until startup completes.".into(),
+                /*hint*/ None,
+            );
+        } else if let Some(message) = self.model_picker_unavailable() {
+            self.add_info_message(message, /*hint*/ None);
+        } else if !active && !self.persistent_models().any(|model| model.model == current) {
+            self.open_persistent_model_picker();
+            self.defer_input_until_settings_applied();
+            return;
+        } else {
+            let next = if active {
+                let previous = self.effort_before_persistent.get(&self.active_mode_kind());
+                self.model_catalog
+                    .models()
+                    .iter()
+                    .find(|model| model.model == current)
+                    .and_then(|model| {
+                        let supported = &model.supported_reasoning_efforts;
+                        if let Some(previous) = previous
+                            && supported.iter().any(|choice| choice.effort == *previous)
+                        {
+                            return Some(previous.clone());
+                        }
+                        std::iter::once(&model.default_reasoning_effort)
+                            .chain(supported.iter().map(|choice| &choice.effort))
+                            .find(|effort| **effort != ReasoningEffort::Persistent)
+                            .cloned()
+                    })
+            } else {
+                Some(ReasoningEffort::Persistent)
+            };
+            if let Some(next) = next {
+                self.set_queue_autosend_suppressed(/*suppressed*/ true);
+                let select = self.select_session_model_action(current, Some(next));
+                select(&self.app_event_tx);
+            } else {
+                self.add_error_message(format!(
+                    "No non-persistent reasoning effort is available for {current}."
+                ));
+            }
+        }
+        self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
     }
 
     pub(super) fn handle_model_command_args(&mut self, args: &str) {

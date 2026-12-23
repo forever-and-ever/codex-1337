@@ -111,11 +111,13 @@ async fn configured_welcome_opt_out_controls_static_landing_page() -> anyhow::Re
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await?;
         let local_settings = crate::local_settings::LocalSettings::from_bootstrap(
             &presentation.bootstrap_config,
             codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(codex_home.path())?,
+            crate::motion::MotionMode::Animated,
         )
         .expect("bootstrap settings");
         let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();

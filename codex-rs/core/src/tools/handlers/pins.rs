@@ -135,7 +135,7 @@ impl ToolExecutor<ToolInvocation> for PinTool {
                     let SetPin { key, text } = serde_json::from_str(arguments).map_err(fault)?;
                     let (revision, changed) = invocation
                         .session
-                        .set_pin(&invocation.turn.sub_id, &key, &text)
+                        .set_pin(&invocation.step_context.turn.sub_id, &key, &text)
                         .await
                         .map_err(fault)?;
                     json!({"revision": revision, "changed": changed})

@@ -324,13 +324,19 @@ async fn remote_compact_v2_retains_metadata_from_resumed_history() -> Result<()>
             .build(&server)
             .await?;
         initial.submit_turn(retained_text).await?;
-        initial
-            .codex
-            .record_user_goal_update(codex_core::context::UserGoalUpdate::Set {
-                objective: None,
-                status: Some(codex_protocol::protocol::ThreadGoalStatus::Active),
-            })
-            .await?;
+        // A saved user instruction from before goal retirement must survive resume.
+        let mut instruction = core_test_support::responses::user_message_item(
+            "<codex_internal_context source=\"user_goal\">\nUser set goal status: \"active\".\n</codex_internal_context>",
+        );
+        if let codex_protocol::models::ResponseItem::Message {
+            internal_chat_message_metadata_passthrough, ..
+        } = &mut instruction {
+            *internal_chat_message_metadata_passthrough = Some(codex_protocol::models::InternalChatMessageMetadataPassthrough {
+                content_item_kinds: Some(vec![codex_protocol::models::ContentItemKind("user.goal".into())]),
+                ..Default::default()
+            });
+        }
+        initial.codex.inject_response_items(vec![instruction]).await?;
         let home = initial.home.clone();
         let rollout_path = initial
             .session_configured
@@ -2035,7 +2041,7 @@ async fn remote_mid_turn_compact_v2_sends_turn_state_over_websocket() -> Result<
         .with_config(|config| {
             config.model_auto_compact_token_limit = Some(200);
         });
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     // Phase 1: startup prewarm stays empty, then WebSocket sampling mints state and schedules
     // inline v2 compaction.

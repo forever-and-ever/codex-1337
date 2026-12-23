@@ -67,6 +67,15 @@ static HOST: Voice = Voice {
     restored: "The previously listed host skills are available again.",
 };
 
+pub(crate) fn is_catalog_status(body: &str) -> bool {
+    let Some((heading, notice)) = body.trim().split_once('\n') else {
+        return false;
+    };
+    [&EXECUTOR, &CLOUD, &HOST].into_iter().any(|voice| {
+        heading == voice.heading && (notice == voice.nothing || notice == voice.hidden)
+    }) || heading == HOST.heading && notice == OMITTED_HOST_SKILLS
+}
+
 /// What one section can show the model on this step.
 pub(crate) enum Content {
     /// No catalog: the section stays silent or posts a notice.

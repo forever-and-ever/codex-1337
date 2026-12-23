@@ -262,10 +262,11 @@ impl CommandAction {
 /// A thread item and its recorded lifecycle times. The payload stays flat on the wire.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadItem {
+#[schemars(rename = "ThreadItem")]
+#[ts(export_to = "v2/", concrete(Payload = ThreadItemPayload))]
+pub struct ThreadItem<Payload = ThreadItemPayload> {
     #[serde(flatten)]
-    pub payload: ThreadItemPayload,
+    pub payload: Payload,
     /// Unix timestamp in milliseconds when the item started, if recorded.
     #[serde(default)]
     #[ts(type = "number | null", optional)]
@@ -1796,7 +1797,8 @@ pub struct CommandExecutionRequestApprovalParams {
     pub started_at_ms: i64,
     /// Unique identifier for this specific approval callback.
     ///
-    /// For regular shell/unified_exec approvals, this is null.
+    /// A regular initial command approval uses null. A sandbox retry keeps
+    /// the same `itemId` and gets its own opaque `approvalId`.
     ///
     /// For zsh-exec-bridge subcommand approvals, multiple callbacks can belong to
     /// one parent `itemId`, so `approvalId` is a distinct opaque callback id

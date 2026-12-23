@@ -50,7 +50,7 @@ pub enum SlashCommand {
     PlanReview,
     Pins,
     Voice,
-    Goal,
+    Persistent,
     Agents,
     Btw,
     Copy,
@@ -151,7 +151,7 @@ impl SlashCommand {
             SlashCommand::PlanReview => "annotate a completed plan",
             SlashCommand::Pins => "view this chat’s pinned notes",
             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
-            SlashCommand::Goal => crate::chatwidget::goal_command::GOAL_DESCRIPTION,
+            SlashCommand::Persistent => "enable persistent mode",
             SlashCommand::Agents => "open the agent command center",
             SlashCommand::MultiAgents => "switch between this session's subagents",
             SlashCommand::Btw => "start a side conversation",
@@ -201,7 +201,6 @@ impl SlashCommand {
                 | SlashCommand::Farm
                 | SlashCommand::FarmFresh
                 | SlashCommand::Plan
-                | SlashCommand::Goal
                 | SlashCommand::Voice
                 | SlashCommand::Keymap
                 | SlashCommand::Mcp
@@ -338,7 +337,7 @@ impl SlashCommand {
             | SlashCommand::Ps
             | SlashCommand::Stop
             | SlashCommand::App
-            | SlashCommand::Goal
+            | SlashCommand::Persistent
             | SlashCommand::Voice
             | SlashCommand::Mcp
             | SlashCommand::Apps
@@ -390,7 +389,6 @@ mod tests {
 
     #[test]
     fn certain_commands_are_available_during_task() {
-        assert!(SlashCommand::Goal.available_during_task());
         assert!(SlashCommand::Title.available_during_task());
         assert!(SlashCommand::Statusline.available_during_task());
         assert!(SlashCommand::Raw.available_during_task());

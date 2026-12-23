@@ -415,8 +415,13 @@ impl App {
         let previous_generate = self.config.memories.generate_memories;
         let origin = self.current_displayed_thread_id();
         let cwd = self.chat_widget.config_ref().cwd.display().to_string();
-        let edits =
-            crate::config_update::build_memory_settings_edits(use_memories, generate_memories);
+        let edits = crate::config_update::build_memory_settings_edits(
+            (use_memories != self.config.memories.use_memories).then_some(use_memories),
+            (generate_memories != previous_generate).then_some(generate_memories),
+        );
+        if edits.is_empty() {
+            return;
+        }
         self.request_server(
                 server,
                 UiRequestScope::Connection,

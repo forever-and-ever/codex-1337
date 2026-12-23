@@ -6,6 +6,21 @@ promises they serve. The [proof index](proofs/README.md) records evidence
 and assumptions, not a second definition of correctness. A path that skips
 a decision still owes its result.
 
+## Permission choices
+
+Permission precedence belongs to a thread, not a window or its place in
+the server's cache. A fresh thread without a permission choice inherits.
+An accepted launch choice or explicit settings edit selects, even if its
+value equals the current default. An ordinary turn, a model change and a
+reconnection are not choices.
+
+Launch defaults apply only to an inheriting thread. Selection survives
+checkpoints, unload and resume. An older checkpoint with unknown origin
+keeps its saved policy. An in-chat edit can replace a selection. All of
+these choices remain subject to the executing server's constraints. A
+rejected edit publishes neither its values nor its origin. Attaching to
+live work never silently changes its authority.
+
 ## Histories
 
 A history is a sequence of requests, decisions, effects and observations.
@@ -54,6 +69,8 @@ boundaries.
   list = ∅. Requirements accumulate; optional powers require both policies.
   A utility with no tools admits none. Web-only requires and admits exactly
   the public query and its native executor. Neither can relax the sandbox.
+  A dynamic-only startup admits only the supplied client tools, never a
+  built-in with the same name. A later restriction cannot enable a handler.
   Startup must confirm the exact requested ceiling.
 - Dispatch requires a registration admitted both at startup and in the
   issuing step. Redemption binds that registration to the final reviewed
@@ -86,6 +103,9 @@ requires the active recipient capability.
 - A question call releases one ordered batch of its non-skipped answers
   when the last question is settled. Until then advance to the first
   unanswered sibling. A queued answer queues the batch. Send no empty batch.
+  Switching chats does not settle a question. Live questions and answer
+  receipts follow their originating backend and thread, including while its
+  editor is parked. Historical display alone never creates a new question.
 - While the client observes live compaction, expediting a pending steer
   leaves it queued. It neither interrupts the turn nor sends a second copy.
   An explicit stop still interrupts.
@@ -224,7 +244,14 @@ current backend and directory above the other stopped conversations. Neither
 age nor page boundaries exclude older conversations. Within each section show
 newest first, breaking ties by identity. Project grouping orders directories
 by their newest conversation. The activity clock advances on turn start,
-completion or interruption, not commentary, tool output or housekeeping.
+accepted steering, completion or interruption. Rejected input, commentary,
+tool output and housekeeping never advance it.
+
+Delete fixes the whole target family before it can stop a writer. Until
+the deletion finishes, list mutations and resumes of targets cannot pass.
+An independent canonical root resume need not wait for the dependency
+scan, shutdown or unlink. Aliases, paths and uncertain ownership retain
+exclusive ordering. A late result never changes the newly selected chat.
 
 ### Chat marks
 

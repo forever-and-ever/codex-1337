@@ -37,7 +37,7 @@ use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
-async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Result<()> {
+async fn managed_restart_resumes_loaded_threads_without_replaying_work() -> Result<()> {
     let home = TempDir::new()?;
     let (release_response, response_gate) = oneshot::channel();
     let (release_recovered, recovered_gate) = oneshot::channel();
@@ -94,15 +94,6 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
     let idle = start_thread(&mut client, /*id*/ 7, json!({})).await?;
     start_turn(&mut client, /*id*/ 5, &thread.thread.id).await?;
     wait_for_requests(&mock, /*count*/ 1).await?;
-    request(
-        &mut client,
-        /*id*/ 6,
-        "thread/goal/set",
-        json!({
-            "threadId":thread.thread.id,"objective":"continue after restart"
-        }),
-    )
-    .await?;
     request_shutdown(&server, &socket_path).await?;
     assert_still_running(&mut server, "active turn must finish first").await;
     release_response.send(()).expect("response is waiting");
@@ -117,20 +108,13 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
     saved.insert("!missing".into());
     daemon_recovery::write_candidates(&recovery_file, &saved)?;
     let mut successor = spawn_server(home.path(), &socket_path)?;
-    // No client reconnects until the goal has made an inference request.
-    wait_for_requests(&mock, /*count*/ 2).await?;
-    let requests = mock.requests().await;
-    let recovered: serde_json::Value = serde_json::from_slice(&requests[1])?;
-    assert_eq!(recovered["model"], "gpt-5.2");
-    assert!(recovered["input"]
-        .as_array()
-        .context("recovered conversation")?
-        .iter()
-        .any(|item| item["role"] == "assistant" && item["content"].to_string().contains("Done")));
-    assert!(
-        recovered["tools"].to_string().contains("lookup_ticket"),
-        "{recovered}"
-    );
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        while recovery_file.exists() {
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?;
+    assert_eq!(mock.requests().await.len(), 1);
     assert!(!recovery_file.exists());
     let mut reconnected = connect_daemon_client(
         &socket_path,
@@ -175,16 +159,21 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
         }
     })
     .await??;
-    request(
-        &mut reconnected,
-        /*id*/ 3,
-        "thread/goal/clear",
-        json!({"threadId":thread.thread.id}),
-    )
-    .await?;
-    release_recovered
-        .send(())
-        .expect("recovered goal is waiting");
+    start_turn(&mut reconnected, /*id*/ 3, &thread.thread.id).await?;
+    wait_for_requests(&mock, /*count*/ 2).await?;
+    let requests = mock.requests().await;
+    let recovered: serde_json::Value = serde_json::from_slice(&requests[1])?;
+    assert_eq!(recovered["model"], "gpt-5.2");
+    assert!(recovered["input"]
+        .as_array()
+        .context("recovered conversation")?
+        .iter()
+        .any(|item| item["role"] == "assistant" && item["content"].to_string().contains("Done")));
+    assert!(
+        recovered["tools"].to_string().contains("lookup_ticket"),
+        "{recovered}"
+    );
+    release_recovered.send(()).expect("resumed turn is waiting");
     request_shutdown(&successor, &socket_path).await?;
     wait_success(&mut successor).await?;
     Ok(())

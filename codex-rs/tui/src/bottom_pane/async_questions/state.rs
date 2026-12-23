@@ -5,33 +5,22 @@ use super::*;
 use codex_context_fragments::AnsweredQuestion;
 use codex_context_fragments::ContextualUserFragment;
 
-impl AsyncQuestions {
-    #[cfg(test)]
-    pub(crate) fn append(&mut self, message_id: &str, questions: &[AsyncUserInputQuestion]) {
-        self.append_in_mode(
-            message_id,
-            questions,
-            codex_protocol::config_types::ModeKind::Default,
-        );
-    }
-
+impl QuestionState {
     pub(crate) fn append_in_mode(
         &mut self,
         message_id: &str,
         questions: &[AsyncUserInputQuestion],
         mode: codex_protocol::config_types::ModeKind,
     ) {
-        if questions.is_empty() || !self.state.seen_ids.insert(message_id.to_string()) {
+        if questions.is_empty() || !self.seen_ids.insert(message_id.to_string()) {
             return;
         }
-        let was_empty = self.state.pending.is_empty();
+        let was_empty = self.pending.is_empty();
         for (index, question) in questions.iter().enumerate() {
             // Match the desktop's JSON.stringify([tool name, item id, question index]).
             let question_id =
                 serde_json::json!(["request_user_input_async", message_id, index]).to_string();
-            if self.state.answered_ids.contains(&question_id)
-                || self.state.answered_ids.contains(message_id)
-            {
+            if self.answered_ids.contains(&question_id) || self.answered_ids.contains(message_id) {
                 continue;
             }
             // Bound work before cloning or wrapping model-authored suggestions.
@@ -52,7 +41,7 @@ impl AsyncQuestions {
                 .is_some_and(|options| !options.is_empty());
             let mut options_state = ScrollState::new();
             options_state.selected_idx = has_options.then_some(0);
-            self.state.pending.push(PendingQuestion {
+            self.pending.push(PendingQuestion {
                 message_id: message_id.into(),
                 question_id,
                 question,
@@ -67,7 +56,58 @@ impl AsyncQuestions {
             });
         }
         if was_empty {
-            self.state.current_idx = 0;
+            self.current_idx = 0;
+        }
+    }
+
+    pub(crate) fn resolve_answers(&mut self, question_ids: &[String]) -> bool {
+        // History can arrive before live questions or before restoring local drafts.
+        self.answered_ids.extend(question_ids.iter().cloned());
+        // Older desktop replies identify the whole source message instead of one question.
+        let answered = |question: &PendingQuestion| {
+            question_ids.contains(&question.question_id)
+                || question_ids.contains(&question.message_id)
+        };
+        if !self.pending.iter().any(answered) {
+            return false;
+        }
+        let current_answered = self.pending.get(self.current_idx).is_some_and(answered);
+        let current_idx = self
+            .pending
+            .iter()
+            .take(self.current_idx)
+            .filter(|question| !answered(question))
+            .count();
+        self.pending.retain(|question| !answered(question));
+        self.current_idx = if current_idx < self.pending.len() {
+            current_idx
+        } else {
+            0
+        };
+        self.expanded &= !self.pending.is_empty();
+        current_answered
+    }
+}
+
+impl AsyncQuestions {
+    #[cfg(test)]
+    pub(crate) fn append(&mut self, message_id: &str, questions: &[AsyncUserInputQuestion]) {
+        self.append_in_mode(
+            message_id,
+            questions,
+            codex_protocol::config_types::ModeKind::Default,
+        );
+    }
+
+    pub(crate) fn append_in_mode(
+        &mut self,
+        message_id: &str,
+        questions: &[AsyncUserInputQuestion],
+        mode: codex_protocol::config_types::ModeKind,
+    ) {
+        let was_empty = self.state.pending.is_empty();
+        self.state.append_in_mode(message_id, questions, mode);
+        if was_empty && !self.state.pending.is_empty() {
             self.restore_current_draft();
         }
     }
@@ -152,36 +192,11 @@ impl AsyncQuestions {
 
     /// Return whether resolving these answers changed the expanded question's input target.
     pub(crate) fn resolve_answers(&mut self, question_ids: &[String]) -> bool {
-        // History can arrive before live questions or before restoring local drafts.
-        self.state.answered_ids.extend(question_ids.iter().cloned());
-        // Older desktop replies identify the whole source message instead of one question.
-        let answered = |question: &PendingQuestion| {
-            question_ids.contains(&question.question_id)
-                || question_ids.contains(&question.message_id)
-        };
-        if !self.state.pending.iter().any(answered) {
-            return false;
-        }
-        let current_answered = self.current_answer().is_some_and(answered);
-        let displayed_answer_changed = self.expanded && current_answered;
-        if current_answered {
-            self.composer.flush_pending_input();
-        }
-        let current_idx = self
-            .state
-            .pending
-            .iter()
-            .take(self.state.current_idx)
-            .filter(|question| !answered(question))
-            .count();
-        self.state.pending.retain(|question| !answered(question));
-        self.state.current_idx = if current_idx < self.state.pending.len() {
-            current_idx
-        } else {
-            0
-        };
+        let changed = self.state.resolve_answers(question_ids);
+        let displayed_answer_changed = self.expanded && changed;
         self.expanded &= !self.state.pending.is_empty();
-        if current_answered {
+        if changed {
+            self.composer.flush_pending_input();
             self.restore_current_draft();
             self.composer.reset_vim_mode();
         }

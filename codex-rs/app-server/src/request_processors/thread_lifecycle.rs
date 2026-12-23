@@ -5,6 +5,7 @@ use super::*;
 #[path = "thread_created_announcement.rs"]
 mod thread_created_announcement;
 use crate::extensions::send_thread_warning;
+use crate::notification_media::without_notification_media;
 use crate::thread_state::ListenerBinding;
 use crate::thread_state::ListenerInstallMode;
 use crate::thread_state::ListenerStateCandidate;
@@ -20,6 +21,7 @@ use codex_protocol::protocol::SessionSource;
 use thread_created_announcement::announce_created_thread;
 #[path = "thread_unload_policy.rs"]
 mod thread_unload_policy;
+use codex_thread_store::ThreadHistoryHead;
 use std::borrow::Cow;
 use thread_unload_policy::UnloadingState;
 use thread_unload_policy::begin_idle_unload;
@@ -310,7 +312,7 @@ async fn start_listener(
         };
         // Publish the drain receiver before a cold resume can start a replacement.
         let _admission_guard = if created {
-            Some(ThreadState::lock_goal_resume(&thread_state).await)
+            Some(ThreadState::lock_runtime_change(&thread_state).await)
         } else {
             None
         };
@@ -601,6 +603,8 @@ async fn start_listener(
                             thread_id: conversation_id.to_string(),
                             turn_id: mcp_turn_id.clone(),
                             item_ids: std::mem::take(&mut mcp_result_ids),
+                            defer_images: false,
+                            defer_output: None,
                         })
                     } else {
                         None
@@ -631,7 +635,7 @@ async fn start_listener(
                 idle_guard = async {
                     if unloading_state.wait_for_unloading_trigger().await {
                         // Keep serving listener commands while a cold resume attaches its subscriber.
-                        Some(ThreadState::lock_goal_resume(&thread_state).await)
+                        Some(ThreadState::lock_runtime_change(&thread_state).await)
                     } else {
                         None
                     }
@@ -715,10 +719,10 @@ async fn start_listener(
                         };
                         relay_command(listener_command).await;
                     }
-                    // Keep relaying commands while waiting for a cold resume or goal mutation.
+                    // Keep relaying commands while waiting for a cold resume or history cutover.
                     resume_guard = async {
                         if unloading_state.wait_for_unloading_trigger().await {
-                            Some(ThreadState::lock_goal_resume(&thread_state).await)
+                            Some(ThreadState::lock_runtime_change(&thread_state).await)
                         } else {
                             None
                         }
@@ -727,7 +731,7 @@ async fn start_listener(
                             let Some(resume_guard) = resume_guard else {
                                 break;
                             };
-                            // A goal mutation may have queued a command between the select's
+                            // A resume may have queued a command between the select's
                             // receive poll and the lock acquisition. Deliver it before cleanup.
                             if !listener_command_rx.is_empty() {
                                 continue;
@@ -827,17 +831,6 @@ async fn handle_thread_listener_command(
             // The resume response is complete even if its replay is later cancelled.
             let _ = completion_tx.send(());
         }
-        ThreadListenerCommand::EmitThreadGoalUpdated { turn_id, goal } => {
-            outgoing
-                .send_server_notification(ServerNotification::ThreadGoalUpdated(
-                    ThreadGoalUpdatedNotification {
-                        thread_id: conversation_id.to_string(),
-                        turn_id,
-                        goal,
-                    },
-                ))
-                .await;
-        }
         ThreadListenerCommand::EmitThreadQueueChanged => {
             let subscribed_connection_ids = thread_state_manager
                 .subscribed_connection_ids(conversation_id)
@@ -857,18 +850,6 @@ async fn handle_thread_listener_command(
         }
         ThreadListenerCommand::EmitWarning { message } => {
             send_thread_warning(outgoing, thread_state_manager, conversation_id, message).await;
-        }
-        ThreadListenerCommand::EmitThreadGoalCleared => {
-            outgoing
-                .send_server_notification(ServerNotification::ThreadGoalCleared(
-                    ThreadGoalClearedNotification {
-                        thread_id: conversation_id.to_string(),
-                    },
-                ))
-                .await;
-        }
-        ThreadListenerCommand::EmitThreadGoalSnapshot { state_db } => {
-            send_thread_goal_snapshot_notification(outgoing, conversation_id, &state_db).await;
         }
         ThreadListenerCommand::ResolveServerRequest {
             request_id,
@@ -903,8 +884,9 @@ async fn handle_pending_thread_resume_request(
     replays: &mut JoinSet<()>,
     mut pending: crate::thread_state::PendingThreadResumeRequest,
 ) {
-    let (active_turn_metadata, mut active_turn, active_page_params) = {
+    let (mut active_turn, active_page_params, evicted_agent_ids, mut in_progress_items) = {
         let state = thread_state.lock().await;
+        let projection = state.live_thread_projection();
         let active_page_params = pending.initial_turns_page.as_ref().filter(|params| {
             pending
                 .paginated_initial_turns_page
@@ -913,22 +895,35 @@ async fn handle_pending_thread_resume_request(
                     params.sort_direction != Some(SortDirection::Asc)
                         || (page.next_cursor.is_none()
                             && page.data.len() < thread_turns_page_size(params.limit))
-                        || state.active_turn_id().is_some_and(|active_turn_id| {
+                        || projection.current_turn_id().is_some_and(|active_turn_id| {
                             page.data.iter().any(|turn| turn.id == active_turn_id)
                         })
                 })
         });
         let items_view = if pending.include_turns {
-            Some(TurnItemsView::Full)
+            TurnItemsView::Full
+        } else if let Some(params) = active_page_params {
+            params.items_view.unwrap_or(TurnItemsView::Summary)
         } else {
-            active_page_params.map(|params| params.items_view.unwrap_or(TurnItemsView::Summary))
+            TurnItemsView::NotLoaded
         };
-        let active_turn =
-            items_view.and_then(|view| state.active_turn_snapshot_with_items_view(view));
+        // A legacy page is sliced later and may omit the current turn even with full items.
+        let includes_full_active_turn = pending.include_turns
+            || (pending.paginated_initial_turns_page.is_some()
+                && items_view == TurnItemsView::Full);
         (
-            state.active_turn_metadata_snapshot(),
-            active_turn,
+            projection.current_turn_snapshot(items_view),
             active_page_params,
+            if items_view == TurnItemsView::Full {
+                projection.evicted_agent_message_ids()
+            } else {
+                HashSet::new()
+            },
+            if includes_full_active_turn {
+                Vec::new()
+            } else {
+                projection.in_progress_items()
+            },
         )
     };
     if let Some(store) = pending.resume_cursor_store.as_deref()
@@ -941,7 +936,9 @@ async fn handle_pending_thread_resume_request(
                 .iter_mut()
                 .flat_map(|page| &mut page.data),
         );
-        if let Err(error) = restore_evicted_payloads(store, conversation_id, turn, stored).await {
+        if let Err(error) =
+            restore_evicted_payloads(store, conversation_id, turn, &evicted_agent_ids, stored).await
+        {
             outgoing.send_error(pending.request_id, error).await;
             return;
         }
@@ -949,14 +946,14 @@ async fn handle_pending_thread_resume_request(
     tracing::debug!(
         thread_id = %conversation_id,
         request_id = ?pending.request_id,
-        active_turn_present = active_turn_metadata.is_some(),
-        active_turn_id = ?active_turn_metadata.as_ref().map(|turn| turn.turn_id.as_str()),
-        active_turn_status = ?active_turn_metadata.as_ref().map(|turn| &turn.status),
+        active_turn_present = active_turn.is_some(),
+        active_turn_id = ?active_turn.as_ref().map(|turn| turn.id.as_str()),
+        active_turn_status = ?active_turn.as_ref().map(|turn| &turn.status),
         "composing running thread resume response"
     );
     let has_live_in_progress_turn =
         matches!(conversation.agent_status().await, AgentStatus::Running)
-            || active_turn_metadata
+            || active_turn
                 .as_ref()
                 .is_some_and(|turn| matches!(turn.status, TurnStatus::InProgress));
 
@@ -973,8 +970,13 @@ async fn handle_pending_thread_resume_request(
                 /*active_turn*/ None,
             );
         }
-        if let Some(active_turn) = active_turn.as_ref() {
-            merge_turn_history_with_active_turn(&mut thread.turns, active_turn.clone());
+        let full_turn = if pending.initial_turns_page.is_some() {
+            active_turn.clone()
+        } else {
+            active_turn.take()
+        };
+        if let Some(turn) = full_turn {
+            merge_turn_history_with_active_turn(&mut thread.turns, turn);
         }
     }
 
@@ -987,6 +989,8 @@ async fn handle_pending_thread_resume_request(
         thread_status.clone(),
         has_live_in_progress_turn,
     );
+    // Inline review pages use the delegate's ID, while replayed items use the parent's ID.
+    let active_turn_id = active_turn.as_ref().map(|turn| turn.id.clone());
     let mut initial_turns_page = if let Some(mut page) = pending.paginated_initial_turns_page.take()
     {
         if let (Some(active_turn), Some(params)) = (active_turn, active_page_params) {
@@ -1033,11 +1037,32 @@ async fn handle_pending_thread_resume_request(
         initial_turns_page = None;
     }
     if pending.redact_resume_payloads {
+        in_progress_items.retain_mut(|item| retain_redacted_resume_item(&mut item.item));
         redact_thread_resume_payloads(&mut thread.turns);
         if let Some(initial_turns_page) = initial_turns_page.as_mut() {
             redact_thread_resume_payloads(&mut initial_turns_page.data);
         }
     }
+
+    if let Some(id) = active_turn_id
+        && let Some(turn) = initial_turns_page
+            .as_ref()
+            .and_then(|page| page.data.iter().find(|turn| turn.id == id))
+    {
+        in_progress_items.retain(|started| {
+            turn.items_view != TurnItemsView::Full
+                && !turn.items.iter().any(|item| item.id() == started.item.id())
+        });
+    }
+    let omit_notification_media = conversation.enabled(Feature::OmitAppServerNotificationMedia);
+    let in_progress_notifications = in_progress_items.into_iter().map(|item| {
+        let notification = ServerNotification::ItemStarted(item);
+        if omit_notification_media {
+            without_notification_media(notification)
+        } else {
+            notification
+        }
+    });
 
     {
         let pending_thread_unloads = pending_thread_unloads.lock().await;
@@ -1063,23 +1088,21 @@ async fn handle_pending_thread_resume_request(
         }
     }
 
-    let (turns_backwards_cursor, items_backwards_cursor) = if let Some(thread_store) =
-        pending.resume_cursor_store.as_ref()
-    {
-        match super::thread_processor::ThreadRequestProcessor::paginated_resume_backwards_cursors(
+    let history_head = if let Some(thread_store) = pending.resume_cursor_store.as_ref() {
+        match super::thread_processor::ThreadRequestProcessor::read_history_head(
             thread_store.as_ref(),
             conversation_id,
         )
         .await
         {
-            Ok(cursors) => cursors,
+            Ok(history_head) => history_head,
             Err(error) => {
                 outgoing.send_error(request_id, error).await;
                 return;
             }
         }
     } else {
-        (None, None)
+        ThreadHistoryHead::default()
     };
 
     let config_snapshot = pending.config_snapshot;
@@ -1132,8 +1155,9 @@ async fn handle_pending_thread_resume_request(
         collaboration_mode: Some(collaboration_mode),
         multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
         initial_turns_page,
-        turns_backwards_cursor,
-        items_backwards_cursor,
+        turns_backwards_cursor: history_head.turns_backwards_cursor,
+        items_backwards_cursor: history_head.items_backwards_cursor,
+        items_revision: history_head.items_revision,
     };
     // Retire the previous replay before the new response can reach this client.
     // The connection retains the receipt for any write already queued.
@@ -1143,6 +1167,11 @@ async fn handle_pending_thread_resume_request(
     outgoing
         .send_response_with_thread_originator(request_id, response, originator)
         .await;
+    for notification in in_progress_notifications {
+        outgoing
+            .send_server_notification_to_connections(&[connection_id], notification)
+            .await;
+    }
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.
     if let Some(token_usage_turn_id) = token_usage_turn_id {
@@ -1156,16 +1185,6 @@ async fn handle_pending_thread_resume_request(
             token_usage_turn_id,
         )
         .await;
-    }
-    if pending.emit_thread_goal_update {
-        if let Some(state_db) = pending.thread_goal_state_db {
-            send_thread_goal_snapshot_notification(outgoing, conversation_id, &state_db).await;
-        } else {
-            tracing::warn!(
-                thread_id = %conversation_id,
-                "state db unavailable when reading thread goal for running thread resume"
-            );
-        }
     }
     pending
         .prompt_cache
@@ -1186,41 +1205,6 @@ async fn handle_pending_thread_resume_request(
     conversation
         .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
         .await;
-}
-
-pub(super) async fn send_thread_goal_snapshot_notification(
-    outgoing: &Arc<OutgoingMessageSender>,
-    thread_id: ThreadId,
-    state_db: &StateDbHandle,
-) {
-    match state_db.thread_goals().get_thread_goal(thread_id).await {
-        Ok(Some(goal)) => {
-            outgoing
-                .send_server_notification(ServerNotification::ThreadGoalUpdated(
-                    ThreadGoalUpdatedNotification {
-                        thread_id: thread_id.to_string(),
-                        turn_id: None,
-                        goal: api_thread_goal_from_state(goal),
-                    },
-                ))
-                .await;
-        }
-        Ok(None) => {
-            outgoing
-                .send_server_notification(ServerNotification::ThreadGoalCleared(
-                    ThreadGoalClearedNotification {
-                        thread_id: thread_id.to_string(),
-                    },
-                ))
-                .await;
-        }
-        Err(err) => {
-            tracing::warn!(
-                thread_id = %thread_id,
-                "failed to read thread goal for resume snapshot: {err}"
-            );
-        }
-    }
 }
 
 pub(crate) fn populate_thread_turns_from_history(
@@ -1259,24 +1243,28 @@ pub(super) async fn restore_evicted_payloads<'a>(
     store: &dyn ThreadStore,
     thread_id: ThreadId,
     turn: &mut Turn,
+    evicted_agent_ids: &HashSet<String>,
     stored: impl Iterator<Item = &'a mut Turn>,
 ) -> Result<(), JSONRPCErrorError> {
     restore_evicted_mcp_results(store, thread_id, turn).await?;
-    restore_evicted_agent_text(store, thread_id, turn, stored).await
+    restore_evicted_agent_text(store, thread_id, turn, evicted_agent_ids, stored).await
 }
 
 async fn restore_evicted_agent_text<'a>(
     store: &dyn ThreadStore,
     thread_id: ThreadId,
     turn: &mut Turn,
+    evicted_agent_ids: &HashSet<String>,
     stored: impl Iterator<Item = &'a mut Turn>,
 ) -> Result<(), JSONRPCErrorError> {
-    // Live history skips empty assistant completions, so every empty slot was evicted.
+    if evicted_agent_ids.is_empty() {
+        return Ok(());
+    }
     let mut missing: HashMap<_, _> = turn
         .items
         .iter_mut()
         .filter_map(|item| match &mut item.payload {
-            ThreadItemPayload::AgentMessage { id, text, .. } if text.is_empty() => {
+            ThreadItemPayload::AgentMessage { id, text, .. } if evicted_agent_ids.contains(id) => {
                 Some((HistoryItemId(Cow::Borrowed(id)), text))
             }
             _ => None,
@@ -1376,6 +1364,8 @@ async fn read_evicted_items(
         thread_id: thread_id.to_string(),
         turn_id: turn_id.to_owned(),
         item_ids: ids.iter().map(|id| id.0.to_string()).collect(),
+        defer_images: false,
+        defer_output: None,
     };
     ThreadRequestProcessor::read_thread_items(store, params).await
 }

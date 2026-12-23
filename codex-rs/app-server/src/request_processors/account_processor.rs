@@ -1,3 +1,5 @@
+use super::config_processor::ReloadScope;
+use super::config_processor::refresh_guardian_policy;
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
 use crate::external_auth::ExternalAuthBridge;
@@ -16,13 +18,12 @@ use codex_model_provider::provider_uses_first_party_auth_path;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
+pub(crate) mod account_session_unsupported;
 mod backend_client;
 mod enterprise_login;
 mod gateway_oauth;
 mod initial_account;
 mod quota;
-pub(super) use quota::QuotaReader;
-pub(crate) mod account_session_unsupported;
 mod quota_cache;
 mod rate_limit_resets;
 mod security_setup;
@@ -929,6 +930,10 @@ impl AccountRequestProcessor {
             payload.error = Some(error.to_string());
         }
         if payload.success && auth_changes.borrow().owner_generation == owner_generation {
+            refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All)
+                .await;
+        }
+        if payload.success && auth_changes.borrow().owner_generation == owner_generation {
             Self::maybe_refresh_plugin_caches_for_current_config(
                 &self.config_manager,
                 &self.thread_manager,
@@ -1012,6 +1017,7 @@ impl AccountRequestProcessor {
 
         *self.workspace_routing.lock().await = None;
 
+        refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All).await;
         Self::maybe_refresh_plugin_caches_for_current_config(
             &self.config_manager,
             &self.thread_manager,

@@ -2,15 +2,18 @@
 
 use super::internal_error;
 use codex_app_server_protocol::JSONRPCErrorError;
+use codex_protocol::ThreadId;
 use futures::future::BoxFuture;
 use futures::future::MaybeDone;
 use futures::future::maybe_done;
+use std::collections::HashSet;
 use tokio::sync::Mutex;
 use tokio::sync::MutexGuard;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
 use tokio::sync::Semaphore;
 use tokio::sync::SemaphorePermit;
+use tokio::sync::watch;
 
 const PERMITS: u32 = 1024;
 type ProbeOrder<'a> = MaybeDone<BoxFuture<'a, MutexGuard<'a, ()>>>;
@@ -19,6 +22,7 @@ pub(crate) struct ThreadListState {
     admission: RwLock<()>,
     probe_order: Mutex<()>,
     semaphore: Semaphore,
+    deleting: watch::Sender<HashSet<ThreadId>>,
 }
 
 impl Default for ThreadListState {
@@ -27,6 +31,7 @@ impl Default for ThreadListState {
             admission: RwLock::new(()),
             probe_order: Mutex::new(()),
             semaphore: Semaphore::new(PERMITS as usize),
+            deleting: watch::Sender::default(),
         }
     }
 }
@@ -41,17 +46,45 @@ impl ThreadListState {
         self.acquire(PERMITS).await
     }
 
+    /// Discover under the writer permit. Publish the exact exclusion set before
+    /// releasing any readers; retain one permit to fence every list writer.
+    pub(super) async fn reserve_deletion(
+        &self,
+        discover: impl Future<Output = Result<Vec<ThreadId>, JSONRPCErrorError>>,
+    ) -> Result<Deletion<'_>, JSONRPCErrorError> {
+        let mut exclusive = self.acquire_exclusive().await?;
+        let targets = discover.await?;
+        let permit = exclusive
+            .split(1)
+            .ok_or_else(|| internal_error("missing list writer permit"))?;
+        self.deleting
+            .send_replace(targets.iter().copied().collect());
+        Ok(Deletion {
+            state: self,
+            targets,
+            _permit: permit,
+        })
+    }
+
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "keep later writers behind the probe until its shared permit is acquired"
     )]
     pub(super) async fn acquire_resume(
         &self,
-        shared: bool,
+        canonical: Option<ThreadId>,
     ) -> Result<ThreadListResumePermit<'_>, JSONRPCErrorError> {
-        if shared {
+        if let Some(id) = canonical {
             let admission = self.admission.read().await;
             let permit = self.acquire(/*count*/ 1).await?;
+            // Our permit prevents a new deletion from starting between check and use.
+            if self.deleting.borrow().contains(&id) {
+                self.deleting
+                    .subscribe()
+                    .wait_for(|ids| !ids.contains(&id))
+                    .await
+                    .map_err(|_| internal_error("thread list closed during deletion"))?;
+            }
             let mut order: ProbeOrder<'_> = maybe_done(Box::pin(self.probe_order.lock()));
             // Poll once to reserve this probe's FIFO position without blocking other probes.
             let _ = futures::poll!(&mut order);
@@ -76,6 +109,25 @@ impl ThreadListState {
         self.semaphore.acquire_many(count).await.map_err(|err| {
             internal_error(format!("failed to acquire thread list state permit: {err}"))
         })
+    }
+}
+
+pub(super) struct Deletion<'a> {
+    state: &'a ThreadListState,
+    targets: Vec<ThreadId>,
+    _permit: SemaphorePermit<'a>,
+}
+
+impl Deletion<'_> {
+    pub(super) fn targets(&self) -> &[ThreadId] {
+        &self.targets
+    }
+}
+
+impl Drop for Deletion<'_> {
+    fn drop(&mut self) {
+        // Wake affected readers before releasing the last writer fence, even on cancellation.
+        self.state.deleting.send_replace(HashSet::new());
     }
 }
 

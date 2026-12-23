@@ -800,8 +800,10 @@ async fn turn_start_steers_active_turn_and_returns_active_turn_id() -> Result<()
     Ok(())
 }
 
+#[test_case::test_case(TurnItemsView::Full; "full")]
+#[test_case::test_case(TurnItemsView::Summary; "summary")]
 #[tokio::test]
-async fn each_scheduled_run_has_its_own_prompt_after_restart() -> Result<()> {
+async fn each_scheduled_run_has_its_own_prompt_after_restart(view: TurnItemsView) -> Result<()> {
     let server = create_mock_responses_server_sequence_unchecked(vec![
         create_final_assistant_message_sse_response("First report")?,
         create_final_assistant_message_sse_response("Second report")?,
@@ -853,11 +855,12 @@ async fn each_scheduled_run_has_its_own_prompt_after_restart() -> Result<()> {
     let mut mcp = builder().build_initialized().await?;
     let page_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id,
             cursor: None,
             limit: None,
             sort_direction: None,
-            items_view: Some(TurnItemsView::Full),
+            items_view: Some(view),
         })
         .await?;
     let page: ThreadTurnsListResponse = mcp.read_response(page_id).await?;
@@ -1863,73 +1866,6 @@ async fn code_mode_exec_emits_correlated_production_analytics() -> Result<()> {
     .await
 }
 
-#[tokio::test]
-async fn deferred_goal_tools_are_discovered_by_search() -> Result<()> {
-    let server = responses::start_mock_server().await;
-    let search = responses::sse(vec![
-        responses::ev_tool_search_call("search", &json!({"query": "goal"})),
-        responses::ev_completed("resp-1"),
-    ]);
-    let read = responses::sse(vec![
-        responses::ev_function_call_with_namespace("read-goal", "goals", "get_goal", "{}"),
-        responses::ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_sequence(
-        &server,
-        vec![search, read, responses::sse_completed("resp-3")],
-    )
-    .await;
-    let home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .with_model("gpt-5.5")
-        .enable_feature(Feature::DeferGoalTools)
-        .enable_feature(Feature::DeferredToolWorldState)
-        // Excluding goals from Code Mode must not affect native discovery.
-        .with_extra_config(
-            "[features.code_mode]\nenabled = false\nexcluded_tool_namespaces = ['goals']",
-        )
-        .write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let thread = app.start_thread(ThreadStartParams::default()).await?.thread;
-    app.start_turn_and_wait_for_completion(TurnStartParams {
-        thread_id: thread.id,
-        input: vec![V2UserInput::Text {
-            text: "Find the goal tools.".into(),
-            text_elements: vec![],
-        }],
-        ..Default::default()
-    })
-    .await?;
-    let requests = mock.requests();
-    let initial = requests[0].body_json();
-    let eager = initial["tools"].as_array().expect("initial tools");
-    assert!(eager.iter().any(|tool| tool["type"] == "tool_search"));
-    assert!(!eager.iter().any(|tool| tool["name"] == "goals"));
-    assert!(
-        requests[0]
-            .message_input_texts("developer")
-            .iter()
-            .any(|text| text.contains("<tools>") && text.contains("- goals"))
-    );
-    let search = requests[1].tool_search_output("search");
-    for name in ["create_goal", "get_goal", "update_goal"] {
-        assert!(!eager.iter().any(|tool| tool["name"] == name));
-        assert!(responses::namespace_child_tool(&search, "goals", name).is_some());
-    }
-    let output = requests[2]
-        .function_call_output_text("read-goal")
-        .expect("goal lookup");
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&output)?,
-        json!({"goal": null, "remainingTokens": null, "completionBudgetReport": null})
-    );
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()> {
     let control_tools = [
@@ -1943,17 +1879,6 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
             "image-call",
             "view_image",
             json!({"path": "PRIVATE_IMAGE_PATH.png"}),
-        ),
-        ("get-goal-call", "goals.get_goal", json!({})),
-        (
-            "create-goal-call",
-            "goals.create_goal",
-            json!({"objective": "PRIVATE_GOAL"}),
-        ),
-        (
-            "update-goal-call",
-            "goals.update_goal",
-            json!({"status": "complete"}),
         ),
     ];
     let mut responses = vec![
@@ -1981,7 +1906,6 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
     mock_server::run(&[&server], async {
         let codex_home = TempDir::new()?;
         MockResponsesConfig::new(&server.uri())
-            .enable_feature(Feature::Goals)
             .with_root_config(&format!(
                 "chatgpt_base_url = \"{}\"\ntools.update_plan.enabled = true",
                 server.uri()
@@ -2134,7 +2058,6 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                 ![
                     "PRIVATE_PLAN",
                     "PRIVATE_IMAGE_PATH",
-                    "PRIVATE_GOAL",
                     "Proceed with the plan?"
                 ]
                 .iter()
@@ -2155,7 +2078,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                 "total": second_turn_event["event_params"]["total_tool_call_count"],
                 "dynamic": second_turn_event["event_params"]["dynamic_tool_call_count"],
             }),
-            json!({"rootTurnId": second_turn.turn.id, "total": 5, "dynamic": 0})
+            json!({"rootTurnId": second_turn.turn.id, "total": 2, "dynamic": 0})
         );
 
         Ok(())
@@ -3489,6 +3412,7 @@ async fn run_turn_start_exec_approval_rejection_v2(
             .await?;
         let page_id = mcp
             .send_thread_turns_list_request(ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread.id,
                 cursor: None,
                 limit: None,
@@ -4605,7 +4529,6 @@ async fn multi_agent_v2_subagent_text_input_preserves_ownership(
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
         .enable_feature(Feature::MultiAgentV2)
-        .enable_feature(Feature::Goals)
         .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .write(codex_home.path())?;
     write_models_cache(codex_home.path()).await?;
@@ -5041,11 +4964,6 @@ async fn multi_agent_v2_subagent_text_input_preserves_ownership(
             json!({"text": "Speak through the child."}),
         ),
         ("thread/realtime/stop", json!({})),
-        (
-            "thread/goal/set",
-            json!({"objective": "Replace the child's goal."}),
-        ),
-        ("thread/goal/clear", json!({})),
     ] {
         params["threadId"] = json!(child_thread_id);
         let request_id = mcp.send_raw_request(method, Some(params)).await?;

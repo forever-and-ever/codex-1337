@@ -10,6 +10,7 @@ use codex_protocol::openai_models::ApprovalMessages;
 use codex_protocol::openai_models::ModelMessages;
 use codex_protocol::openai_models::PermissionMessages;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol_test_support::ContentItemTestExt;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::path::Path;
@@ -55,6 +56,74 @@ fn snapshots() {
         (Known(&only_a), Known(&fallback)),
         (Known(&only_a), Known(&read_only)),
     ]));
+}
+
+#[cfg(unix)]
+#[test]
+fn permission_description_survives_unresolvable_workspace_metadata() -> anyhow::Result<()> {
+    use codex_protocol::permissions::FileSystemPolicyProjection;
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+
+    let temp = tempfile::tempdir()?;
+    let cwd = temp.path().canonicalize()?;
+    let root = AbsolutePathBuf::from_absolute_path(cwd.join("output"))?;
+    std::fs::create_dir(&root)?;
+    let profile = PermissionProfile::workspace_write_with(
+        std::slice::from_ref(&root),
+        NetworkSandboxPolicy::Restricted,
+        /*exclude_tmpdir_env_var*/ true,
+        /*exclude_slash_tmp*/ true,
+    );
+    let describe = || {
+        PermissionDescription::new(
+            &profile,
+            AskForApproval::OnRequest,
+            ApprovalPromptContext::new(ApprovalsReviewer::User, ResolvedModelMessages::bundled()),
+            &cwd,
+            /*paths*/ None,
+            /*exec_permission_approvals_enabled*/ false,
+            /*request_permissions_tool_enabled*/ false,
+        )
+    };
+    let before = describe();
+    // The link chain exceeds the launcher's limit, even though the configured grant is unchanged.
+    std::os::unix::fs::symlink("0", root.join(".codex"))?;
+    const EXCESSIVE_LINK_COUNT: usize = 41;
+    for i in 0..EXCESSIVE_LINK_COUNT {
+        std::os::unix::fs::symlink((i + 1).to_string(), root.join(i.to_string()))?;
+    }
+    assert!(
+        profile
+            .file_system_sandbox_policy()
+            .resolve_for_enforcement(&cwd, FileSystemPolicyProjection::Native)
+            .is_err()
+    );
+    let after = describe();
+    assert!(
+        profile
+            .file_system_sandbox_policy()
+            .configured_writable_roots_with_cwd(&cwd)
+            .contains(&root)
+    );
+    // The environment block alone lists writable roots.
+    assert!(
+        !after
+            .instructions
+            .body()
+            .expect_text()
+            .contains(root.to_str().unwrap())
+    );
+    assert_eq!(after.instructions.body(), before.instructions.body());
+    assert_eq!(after.fingerprint, before.fingerprint);
+    assert!(
+        profile
+            .file_system_sandbox_policy()
+            .get_writable_roots_with_cwd(&cwd)
+            .iter()
+            .any(|grant| grant.root == root)
+    );
+    Ok(())
 }
 
 #[test]

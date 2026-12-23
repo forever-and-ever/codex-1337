@@ -121,7 +121,7 @@ pub(crate) fn assert_wait_history_retains_completion(wait: &codex_protocol::item
                 // Check every canonical/legacy prefix, not only a final canonical winner.
                 assert_eq!(
                     history
-                        .active_turn_snapshot()
+                        .turn_snapshot(history.active_turn_id().unwrap())
                         .unwrap()
                         .item_payloads()
                         .cloned()

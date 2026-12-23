@@ -4,7 +4,10 @@
 pub(super) fn is_apple_terminal(input: &[u8]) -> Option<bool> {
     let primary = device_attributes(input, b"[?")?;
     let secondary = device_attributes(input, b"[>")?;
-    Some(primary == b"1;2" && secondary == b"1;95;0")
+    Some(matches!(
+        (primary, secondary),
+        (b"1;2", b"1;95;0") | (b"61;1;21;22", b"61;7600;1")
+    ))
 }
 
 fn device_attributes<'a>(input: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {

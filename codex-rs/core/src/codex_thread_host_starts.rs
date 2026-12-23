@@ -4,6 +4,7 @@ use super::CodexThread;
 use crate::session::Submission;
 use crate::session::new_submission_id;
 use crate::session::submission::SubmissionOp;
+use codex_extension_api::SessionIsolation;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::Op;
@@ -11,6 +12,18 @@ use codex_protocol::protocol::W3cTraceContext;
 use tokio::sync::oneshot;
 
 impl CodexThread {
+    pub(super) fn check_op_policy(&self, op: &Op) -> CodexResult<()> {
+        if matches!(op, Op::Review { .. })
+            && (self.session_isolation() == SessionIsolation::Explicit
+                || self.tool_policy().dynamic_tools_only())
+        {
+            return Err(CodexErr::InvalidRequest(
+                "This session policy does not support delegated reviews. Use turn/start.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Host requests can return before the session dispatches the operation. Transfer
     /// a turn permit with each start so an idle upgrade cannot race that interval.
     pub async fn submit_host_op_with_trace(
@@ -24,7 +37,7 @@ impl CodexThread {
         ) {
             return self.submit_with_trace(op, trace).await;
         }
-
+        self.check_op_policy(&op)?;
         let admission = self
             .session
             .services

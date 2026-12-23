@@ -563,8 +563,6 @@ async fn exit_interrupts_before_requesting_shutdown() -> Result<()> {
     let cwd = tempdir()?;
     app.config.cwd = cwd.path().abs();
     prepare_running_local_daemon(&mut app)?;
-    app.chat_widget
-        .set_feature_enabled(Feature::Goals, /*enabled*/ true);
     let (mut app_server, mut tui) =
         prepare_background_exit_test(&app, &mut app_event_rx, &mut op_rx).await?;
     let started = app_server.start_thread(&app.config).await?;
@@ -572,28 +570,6 @@ async fn exit_interrupts_before_requesting_shutdown() -> Result<()> {
     app.active_thread_id = Some(thread_id);
     app.chat_widget
         .handle_thread_session(started.session.clone());
-    let goal = crate::test_support::thread_goal_set(
-        &app_server,
-        thread_id,
-        Some("test goal".to_string()),
-        Some(codex_app_server_protocol::ThreadGoalStatus::Paused),
-        /*token_budget*/ None,
-    )
-    .await?
-    .goal;
-    app.chat_widget.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: thread_id.to_string(),
-                turn_id: None,
-                goal: codex_app_server_protocol::ThreadGoal {
-                    status: codex_app_server_protocol::ThreadGoalStatus::Active,
-                    ..goal
-                },
-            },
-        ),
-        /*replay_kind*/ None,
-    );
     // Keep the command alive until interruption, even on a busy runner. Dropping
     // the directory also releases it if the test fails before reaching the exit.
     let running = tempdir()?;

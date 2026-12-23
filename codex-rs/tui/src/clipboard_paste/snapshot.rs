@@ -1,5 +1,5 @@
 //! Pasted file paths reserve a frontend attachment before a worker copies the pinned source.
-//! Only an atomically published final file can leave the frontend in a turn or goal.
+//! Only an atomically published final file can leave the frontend in a turn.
 
 use std::fs::File;
 use std::fs::Metadata;

@@ -366,6 +366,12 @@ async fn protected_model_settings_use_the_proposed_permissions(
     assert!(response.requests().is_empty());
 
     let expected = ThreadSettingsSnapshot {
+        permission_origin: match operation {
+            SettingsOperation::Standalone | SettingsOperation::StandaloneWithReply => {
+                codex_protocol::permission_origin::PermissionOrigin::Explicit
+            }
+            SettingsOperation::TurnStart => initial.permission_origin,
+        },
         account_id: None,
         model: PROTECTED_MODEL.to_string(),
         collaboration_mode: initial.collaboration_mode.with_updates(

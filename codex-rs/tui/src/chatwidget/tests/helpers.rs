@@ -443,7 +443,7 @@ pub(crate) async fn make_chatwidget_manual_with_sender() -> (
     tokio::sync::mpsc::UnboundedReceiver<Op>,
 ) {
     let (widget, rx, op_rx) = boxed_future!(make_chatwidget_manual(/*model_override*/ None)).await;
-    let app_event_tx = AppEventSender::new(widget.app_event_tx.channel());
+    let app_event_tx = widget.app_event_tx.new_scope(widget.app_event_tx.channel());
     (widget, app_event_tx, rx, op_rx)
 }
 
@@ -1273,11 +1273,6 @@ pub(super) fn handle_turn_interrupted(chat: &mut ChatWidget, turn_id: &str) {
         }),
         /*replay_kind*/ None,
     );
-}
-
-pub(super) fn handle_budget_limited_turn(chat: &mut ChatWidget, turn_id: &str) {
-    chat.turn_lifecycle.mark_budget_limited(turn_id.to_string());
-    handle_turn_interrupted(chat, turn_id);
 }
 
 pub(crate) fn begin_exec(

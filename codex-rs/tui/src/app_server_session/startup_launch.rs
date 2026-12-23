@@ -63,6 +63,7 @@ pub(crate) struct StartupLaunchChoices {
     pub(crate) effort: Option<serde_json::Value>,
     provider: Option<String>,
     selected_profile: bool,
+    inherit_sandbox: bool,
     pub(super) approval_policy: StartupApprovalPolicy,
     pub(super) approvals_reviewer: StartupApprovalsReviewer,
 }
@@ -73,6 +74,7 @@ pub(super) enum StartupApprovalPolicy {
     ResolvedConfig,
     Invocation(Option<AskForApproval>),
     ConfigOverride(HashMap<String, serde_json::Value>),
+    Projectless(AskForApproval),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -84,6 +86,7 @@ pub(super) enum StartupApprovalsReviewer {
 
 impl StartupLaunchChoices {
     pub(crate) fn set_initial_permission_preset(&mut self, preset: &Config) {
+        self.inherit_sandbox = false;
         self.approval_policy = StartupApprovalPolicy::ResolvedConfig;
         // Keep the request so the server can warn on managed fallback and restore the
         // requested reviewer if the restriction lifts.
@@ -160,6 +163,21 @@ impl StartupLaunchChoices {
                     .map(str::to_owned)
             }),
             selected_profile: false,
+            inherit_sandbox: harness_overrides.sandbox_mode.is_none()
+                && harness_overrides.permission_profile.is_none()
+                && harness_overrides.default_permissions.is_none()
+                && !cli_overrides.iter().any(|(key, _)| {
+                    matches!(
+                        key.split('.').next(),
+                        Some(
+                            "default_permissions"
+                                | "sandbox_mode"
+                                | "sandbox_workspace_write"
+                                | "permissions"
+                                | "network"
+                        )
+                    )
+                }),
             approval_policy,
             approvals_reviewer: StartupApprovalsReviewer::Invocation(
                 harness_overrides
@@ -179,11 +197,44 @@ impl StartupLaunchChoices {
             && let Some(policy) = policy.map(AskForApproval::from)
             && allowed.is_none_or(|allowed| allowed.contains(&policy))
         {
-            self.approval_policy = StartupApprovalPolicy::Invocation(Some(policy));
+            self.approval_policy = StartupApprovalPolicy::Projectless(policy);
         }
     }
 
-    pub(super) fn configure(self, params: &mut ThreadStartParams) {
+    pub(super) fn configure(
+        self,
+        params: &mut ThreadStartParams,
+        mode: super::ThreadParamsMode,
+        config: &Config,
+    ) {
+        params.ambient_permissions = self.inherit_sandbox
+            && matches!(
+                self.approval_policy,
+                StartupApprovalPolicy::Invocation(None) | StartupApprovalPolicy::Projectless(_)
+            )
+            && matches!(
+                self.approvals_reviewer,
+                StartupApprovalsReviewer::Invocation(None)
+            );
+        // Local drafts already resolved projectless defaults. A remote draft must
+        // inherit the server's sandbox, not the laptop's.
+        let local_draft = self.draft.is_some() && mode == super::ThreadParamsMode::Embedded;
+        if local_draft
+            && matches!(
+                self.approval_policy,
+                StartupApprovalPolicy::Invocation(None)
+            )
+        {
+            params.approval_policy = Some(config.permissions.approval_policy.value().into());
+        }
+        if self.inherit_sandbox
+            && !local_draft
+            && !matches!(self.approval_policy, StartupApprovalPolicy::Projectless(_))
+        {
+            params.sandbox = None;
+            params.permissions = None;
+            super::remove_permission_config_overrides(&mut params.config);
+        }
         if self.selected_profile {
             params.model_provider = self.provider.or(params.model_provider.take());
             return;

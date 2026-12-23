@@ -1,5 +1,4 @@
 use super::TurnRequestProcessor;
-use crate::config_manager::ConfigManager;
 use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use crate::models::supported_models;
@@ -35,7 +34,6 @@ use codex_core::CodexThread;
 use codex_core::config::Config;
 use codex_core::config::edit::ConfigEdit;
 use codex_core::config::edit::ConfigEditsBuilder;
-use codex_goal_extension::QuotaError;
 use codex_model_provider::openrouter::Bearer;
 use codex_model_provider::openrouter::Client;
 use codex_model_provider::openrouter::Error;
@@ -51,7 +49,6 @@ use codex_protocol::EndpointSlug;
 use codex_protocol::KeyName;
 use codex_protocol::ModelSlug;
 use codex_protocol::Usd;
-use codex_protocol::goal_boxes::QuotaReading;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -101,53 +98,6 @@ impl KeyStatusCache {
             },
         );
         state
-    }
-}
-
-/// Reads `OpenRouter` key states through the server's shared status cache.
-#[derive(Clone)]
-pub(crate) struct KeyStatusReader {
-    cache: KeyStatusCache,
-    config_manager: ConfigManager,
-}
-
-impl KeyStatusReader {
-    /// What an `OpenRouter` key can still spend: the lesser of its account's balance and what its
-    /// own limit leaves. This is the quota a dollar quotabox watches.
-    pub(crate) async fn usd_available(&self, name: &KeyName) -> Result<QuotaReading, QuotaError> {
-        let unreadable = |error: JSONRPCErrorError| QuotaError::Unreadable(error.message);
-        let config = self
-            .config_manager
-            .load_non_project_config()
-            .await
-            .map_err(|error| QuotaError::Unreadable(error.to_string()))?;
-        let key =
-            key(&preferences(&config).await.map_err(unreadable)?, name).map_err(unreadable)?;
-        let client = client(&config).map_err(unreadable)?;
-        let url = base_url(&config).map_err(unreadable)?;
-        if openrouter_liability(&config, url, &key)
-            .await
-            .map_err(QuotaError::Unreadable)?
-            > 0
-        {
-            // A dollar quota watches guaranteed available funds, not an optimistic balance.
-            return Ok(QuotaReading::UsdAvailable {
-                usd: Usd::default(),
-            });
-        }
-        match self.cache.state(&client, url, &key).await {
-            OpenRouterKeyState::Read { balance, limit, .. } => balance
-                .into_iter()
-                .chain(limit.map(|limit| limit.remaining))
-                .min()
-                .map(|usd| QuotaReading::UsdAvailable { usd })
-                .ok_or_else(|| {
-                    QuotaError::Unsupported(format!(
-                        "OpenRouter key {name} reports neither a balance nor a limit."
-                    ))
-                }),
-            OpenRouterKeyState::Failed { error } => Err(QuotaError::Unreadable(error)),
-        }
     }
 }
 
@@ -403,13 +353,6 @@ async fn fetch_state(
 }
 
 impl TurnRequestProcessor {
-    pub(crate) fn openrouter_key_reader(&self) -> KeyStatusReader {
-        KeyStatusReader {
-            cache: self.openrouter_key_cache.clone(),
-            config_manager: self.config_manager.clone(),
-        }
-    }
-
     async fn openrouter_config(&self) -> Result<Arc<Config>, JSONRPCErrorError> {
         self.config_manager
             .load_non_project_config()

@@ -1,5 +1,6 @@
 //! Retains exact V2 residency exclusion through sealed, cancellation-independent teardown.
 
+use super::ThreadEvictionPolicy;
 use super::runtime::AgentTreeMembership;
 use crate::CodexThread;
 use crate::ThreadEvictionOutcome;
@@ -16,6 +17,7 @@ impl ThreadManagerState {
         thread: Arc<CodexThread>,
         membership: &AgentTreeMembership,
         eligibility: IdleCloseEligibility,
+        policy: ThreadEvictionPolicy,
     ) -> CodexResult<ThreadEvictionOutcome> {
         let Ok(residency_guard) = Arc::clone(&thread.residency_gate).try_write_owned() else {
             return Ok(ThreadEvictionOutcome::Contended);
@@ -27,6 +29,35 @@ impl ThreadManagerState {
             .is_ok_and(|registered| Arc::ptr_eq(&registered, &thread))
         {
             return Ok(ThreadEvictionOutcome::NotCurrent);
+        }
+        // The seal below rechecks the idle generation after these probes.
+        if policy == ThreadEvictionPolicy::PreserveSessionState {
+            let session = &thread.session;
+            let paused = *session
+                .services
+                .elicitations
+                .tool_results
+                .subscribe()
+                .borrow();
+            if paused
+                || session.services.code_mode_service.has_executed()
+                || !session
+                    .services
+                    .network_approval
+                    .can_discard_session_policy()
+                || !session.services.tool_approvals.lock().await.is_empty()
+                || !session
+                    .services
+                    .granted_permissions_by_environment_id
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_empty()
+                || session.services.unified_exec_manager.has_processes().await
+                || session.hooks().has_pending_async_tasks()
+                || !session.async_hook_results.is_empty()
+            {
+                return Ok(ThreadEvictionOutcome::Busy);
+            }
         }
         match self.seal_idle_thread(
             &thread,

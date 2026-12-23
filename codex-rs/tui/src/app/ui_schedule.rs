@@ -1131,7 +1131,7 @@ pub(super) async fn drive(
             }, if tui.presentation_mode() == tui::PresentationMode::Normal => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::Timer);
-                app.chat_widget.refresh_goal_status_indicator_for_time_tick();
+                app.chat_widget.refresh_persistent_indicator_for_time_tick();
                 app.chat_widget.refresh_terminal_title();
                 AppRunControl::Continue
             }

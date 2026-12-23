@@ -64,7 +64,12 @@ impl ThreadManager {
             };
             return self
                 .state
-                .evict_idle_v2(thread, &membership, eligibility)
+                .evict_idle_v2(
+                    thread,
+                    &membership,
+                    eligibility,
+                    crate::ThreadEvictionPolicy::Standard,
+                )
                 .await;
         }
         let Ok(gate) = Arc::clone(&thread.residency_gate).try_write_owned() else {

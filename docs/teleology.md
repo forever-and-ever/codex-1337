@@ -75,8 +75,8 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### standing-context-trims
 
 - Telos: the standing context carries nothing the model cannot use or already has.
-- Holds (each an omission): `exec` documents `audio()` only for models with audio input and `generatedImage()` only when image generation is available; the three MCP resource tools are registered only when an initialized server advertises resources; `update_goal`'s description omits the completion and blocked audits that `ext/goal/templates/goals/continuation.md` carries; no model sees approved command prefixes; the permissions text omits writable roots and states its escalation paragraph once; the environment context folds rules repeated under every workspace root into `:workspace_roots` entries; stock models share one Default and one Plan prompt; stock Persistent follows the objective without a catalog deadline, even when the provider advertises a renewable budget; neither a provider switch nor a stock catalog refresh can prescribe a different planning process; `exec_command` claims a PTY only for `tty`.
-- Owners: `codex-rs/code-mode-protocol/src/description.rs` (`MediaHelpers`), `codex-rs/core/src/tools/spec_plan.rs`, `codex-rs/codex-mcp/src/connection_manager.rs` (`McpConnectionSet::offers_resources`), `codex-rs/codex-mcp/src/binding.rs`, `codex-rs/ext/goal/src/spec.rs`, `codex-rs/core/src/session/world_state.rs`, `codex-rs/core/src/context/world_state/persistent_mode/stock.rs`, `codex-rs/prompts/src/permissions_instructions.rs`, `codex-rs/prompts/templates/permissions/approval_policy/on_request.md`, `codex-rs/core/src/context/environment_context/workspace_root_folding.rs`, `codex-rs/collaboration-mode-templates/templates/default.md`, `codex-rs/core/src/tools/handlers/shell_spec.rs`, `codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs`.
+- Holds (each an omission): `exec` documents `audio()` only for models with audio input and `generatedImage()` only when image generation is available; the three MCP resource tools are registered only when an initialized server advertises resources; no model sees approved command prefixes; the permissions text omits writable roots and states its escalation paragraph once; the environment context folds rules repeated under every workspace root into `:workspace_roots` entries; stock models share one Default and one Plan prompt; stock Persistent follows the objective without a catalog deadline, even when the provider advertises a renewable budget; neither a provider switch nor a stock catalog refresh can prescribe a different planning process; `exec_command` claims a PTY only for `tty`.
+- Owners: `codex-rs/code-mode-protocol/src/description.rs` (`MediaHelpers`), `codex-rs/core/src/tools/spec_plan.rs`, `codex-rs/codex-mcp/src/connection_manager.rs` (`McpConnectionSet::offers_resources`), `codex-rs/codex-mcp/src/binding.rs`, `codex-rs/core/src/session/world_state.rs`, `codex-rs/core/src/context/world_state/persistent_mode/stock.rs`, `codex-rs/prompts/src/permissions_instructions.rs`, `codex-rs/prompts/templates/permissions/approval_policy/on_request.md`, `codex-rs/core/src/context/environment_context/workspace_root_folding.rs`, `codex-rs/collaboration-mode-templates/templates/default.md`, `codex-rs/core/src/tools/handlers/shell_spec.rs`, `codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs`.
 - Tripwire: stock Persistent: `persistent_async_message_guidance_follows_tool_availability` (`codex-rs/core/tests/suite/request_user_input_async.rs`). Approved prefixes: `saved_prefix_only_bypasses_guardian_for_general_models` (`codex-rs/core/tests/suite/cyber_exec_policy.rs`). The rest is noisy: `codex-rs/core/tests/suite/snapshots/all__suite__scenarios__*.snap` and `codex-rs/core/src/context/world_state/snapshots/`; no absence or budget assertion.
 - Pressure: 0.162 #50546 always registers the MCP resource tools in Code Mode Only so that tool definitions stay stable across server changes, reversing the resource gate; #50536 always includes the shared MCP type preamble; #50540, #50447 and #49560 edit `world_state.rs`; #50962 and #50741 edit `shell_spec.rs` and `exec_command.rs`.
 - Evidence: e7942f28c6, 1ed0c355cd.
@@ -152,15 +152,6 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Tripwire: `response_stage_pipeline` (`codex-rs/core/tests/suite/code_mode_pipeline.rs`) covers successful and failed stages; scheduler and cancellation cases live beside the fence implementation.
 - Pressure: stream dispatch, parallel-tool locking and Code Mode worker boundaries can lose ordering or confuse handled data with the cell's terminal outcome; model description overrides must retain the fence contract.
 - Evidence: 7e44726e4e; owner cell-outcome doctrine decision, 2026-10-18.
-
-### retained-goal-rules
-
-- Telos: continuing a goal pays for its full rules once per retained context, rather than once per continuation.
-- Holds: the goal extension contributes full continuation rules as an owned world-state section and emits short subsequent reminders. A saved section snapshot cannot suppress rules absent from retained history; only a complete, kind-aligned fragment with matching provenance proves presence, never unannotated matching user text.
-- Owners: `codex-rs/ext/goal/src/world_state.rs`, `codex-rs/ext/goal/src/extension.rs`, `codex-rs/ext/goal/src/runtime.rs`, `codex-rs/core/src/context/world_state/mod.rs`; prompt text remains in `codex-rs/ext/goal/templates/goals/`.
-- Tripwire: `missing_retained_fragment_is_rendered_again` (`codex-rs/core/src/context/world_state/world_state_tests.rs`); existing goal continuation cases cover the emitted reminders.
-- Pressure: compaction, history truncation and changes to world-state rendering or content-kind alignment must not drop rules or restore repeated full instructions.
-- Evidence: a7c3becfcf.
 
 ## Prompt-cache stability
 
@@ -422,15 +413,6 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Pressure: 0.162 #51415 edits `pending_interactive_replay.rs`; `reconnect.rs` takes 7 upstream commits (#49472, #49715, #49809, #49857, #50148, #50199, #51500).
 - Evidence: b56191783c, 2926fc7aa0, 0aaf58f10c, c201932da2, 9a8bc53195, 8773e03b0d, 13c6bad38d, 6bc6d40a59, 64a630c9f0, cbed4dd438, 186954aa13.
 
-### goal-boxes
-
-- Telos: a user can reserve provider quota while a root agent pursues a goal without a frontend.
-- Holds: only a root agent's unfinished goal can have a quotabox. When quota reaches the floor, the server pauses the active goal, injects the halt prompt into a running turn and warns the thread's clients. Neither activation nor idle continuation may start at or below the floor. Rewording keeps the quotabox and usage. Completion and clearing remove the quotabox. An unreadable quota fails open with one warning per lapse.
-- Owners: `codex-rs/ext/goal/src/boxes.rs`, `codex-rs/ext/goal/src/runtime/boxes.rs`, `codex-rs/ext/goal/src/api/boxes.rs`, `codex-rs/state/src/runtime/goals/boxes.rs`, `codex-rs/state/goals_migrations/0003_thread_goal_boxes.sql`, `codex-rs/protocol/src/goal_boxes.rs`, `codex-rs/app-server-protocol/src/protocol/v2/goal_boxes.rs`, `codex-rs/app-server/src/request_processors/goal_box_host.rs`, `codex-rs/app-server/src/request_processors/thread_goal_boxes.rs`, `codex-rs/tui/src/goal_boxes.rs`, `codex-rs/tui/src/app/thread_goal_actions/boxes.rs`; prompt text remains in `codex-rs/ext/goal/templates/goals/`.
-- Tripwire: `boxes_outlive_rewording_and_end_with_completion` (`codex-rs/state/src/runtime/goals/boxes.rs`), `goal_box_grammar` (`codex-rs/tui/src/goal_boxes.rs`); no test drives a halt end to end.
-- Pressure: upstream changes to idle continuation and activation in `codex-rs/ext/goal/src/runtime.rs` and `codex-rs/ext/goal/src/api.rs` must keep the halt checks; `thread_goals` writes must update rows in place, never replace them, or boxes vanish; goal migrations share upstream's version sequence, so a merge may renumber `0003_thread_goal_boxes.sql`.
-- Evidence: 788025de66.
-
 ## Resilience policy
 
 ### compaction-is-not-input
@@ -438,7 +420,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Telos: compaction preserves enough handling evidence to continue without repeating already-handled or superseded work.
 - Holds: a bounded factual record comes from the frozen compaction input, retaining recent requests, explicit goal changes, assistant reports and paired tool receipts. Acknowledgment is not completion and missing evidence proves nothing. Only host annotations authenticate a retained record; quoted user/tool wrappers do not. Replacement retains concurrent history, and malformed authenticated evidence returns an error without replacing history. Persisted record framing does not depend on reminder wording. Refreshed standing instructions remain separate from this evidence.
 - Owners: `codex-rs/core/src/context/compaction_continuation.rs`, `codex-rs/core/src/compact.rs`, `codex-rs/core/src/compact_remote_v2.rs`, `codex-rs/core/src/compact_native.rs`.
-- Tripwire: `native_checkpoint_swap_retains_concurrent_tail_and_rejects_stale_prefix_atomically` (`codex-rs/core/src/session/native_compaction_tests.rs`), `remote_compact_v2_retains_metadata_from_resumed_history` and the existing goal/guardian compaction interactions.
+- Tripwire: `native_checkpoint_swap_retains_concurrent_tail_and_rejects_stale_prefix_atomically` (`codex-rs/core/src/session/native_compaction_tests.rs`), `remote_compact_v2_retains_metadata_from_resumed_history` and the existing Guardian compaction interactions.
 - Pressure: upstream summary-only replacement, retained-history filtering or provider-specific checkpoint installation must not turn compaction into new user intent or discard the host-authenticated continuation.
 - Evidence: 2387ddf521, fabf777aac.
 
@@ -666,10 +648,10 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### explicit-command-verbs
 
 - Telos: a mistyped command never becomes an instruction to execute or a value to store.
-- Holds: a command with no subcommands may accept bare prose; if subcommands exist, all are explicit. Enumerated verbs reject unknowns before executing, queuing work, or changing goal, conversation, or draft state. Prose at a verb-bearing boundary requires its explicit verb. Bare menu/status affordances remain valid. `/goal set <objective>` alone enters the objective path; `/goal` opens the existing menu, and replacing an unfinished goal still requires confirmation. Use the existing typed enum/parsing machinery, not a second generic command framework.
-- Owners: `codex-rs/tui/src/chatwidget/goal_command.rs` (`GoalCommand`, `ChatWidget::dispatch_goal_command`), `codex-rs/tui/src/chatwidget/context_role.rs` (`ContextRoleCommand`), `codex-rs/tui/src/chatwidget/pets_command.rs` (`PetCommand`), `codex-rs/tui/src/chatwidget/slash_dispatch.rs`, `codex-rs/tui/src/goal_display.rs`, `codex-rs/tui/src/slash_command.rs`, `codex-rs/exec/src/command_grammar.rs` (`Command`), `codex-rs/cli/src/sandbox_command.rs` (`SandboxSubcommand`); top-level CLI prose is already explicit through `codex --prompt` in `codex-rs/tui/src/cli.rs`.
-- Tripwire: `goal_control_slash_commands_emit_goal_events`, `goal_slash_command_emits_attached_images`, `queued_goal_slash_command_emits_set_goal_event_after_thread_starts`, `restored_queued_goal_slash_command_emits_set_goal_event`, `slash_pets_with_arg_selects_named_pet` (`codex-rs/tui/src/chatwidget/tests/slash_commands.rs`), `context_role_command_output` (`codex-rs/tui/src/chatwidget/tests/context_role_tests.rs`), `goal_slash_command_emits_only_inserted_paste_text_element` (`codex-rs/tui/src/chatwidget/tests/goal_validation.rs`), `set_thread_goal_draft_materializes_long_objective_and_confirms_before_paste` (`codex-rs/tui/src/app/tests.rs`), `parses_config_isolation_flags` (`codex-rs/exec/src/cli_tests.rs`), stdin interactions (`codex-rs/exec/tests/suite/prompt_stdin.rs`), `unrecognized_words_are_rejected_rather_than_seeded_as_prompts` and `sandbox_uninstall_respects_command_separator` (`codex-rs/cli/src/main.rs`).
-- Pressure: upstream `/goal` treats every unrecognized control word as a new objective; upstream's CLI also allows bare positional prompts. Preserve explicit verbs and the confirmation path when merging dispatch, help, or completion changes.
+- Holds: a command with no subcommands may accept bare prose; if subcommands exist, all are explicit. Enumerated verbs reject unknowns before executing, queuing work, or changing conversation or draft state. Prose at a verb-bearing boundary requires its explicit verb. Bare menu/status affordances remain valid. Use the existing typed enum/parsing machinery, not a second generic command framework.
+- Owners: `codex-rs/tui/src/chatwidget/context_role.rs` (`ContextRoleCommand`), `codex-rs/tui/src/chatwidget/slash_dispatch.rs`, `codex-rs/tui/src/slash_command.rs`, `codex-rs/exec/src/command_grammar.rs` (`Command`), `codex-rs/cli/src/sandbox_command.rs` (`SandboxSubcommand`); top-level CLI prose is already explicit through `codex --prompt` in `codex-rs/tui/src/cli.rs`.
+- Tripwire: `context_role_command_output` (`codex-rs/tui/src/chatwidget/tests/context_role_tests.rs`), `parses_config_isolation_flags` (`codex-rs/exec/src/cli_tests.rs`), stdin interactions (`codex-rs/exec/tests/suite/prompt_stdin.rs`), `unrecognized_words_are_rejected_rather_than_seeded_as_prompts` and `sandbox_uninstall_respects_command_separator` (`codex-rs/cli/src/main.rs`).
+- Pressure: keep explicit verbs when merging dispatch, help or completion changes. Persistent reasoning belongs to the model; do not restore goal tools, commands, RPCs or automatic continuations.
 - Evidence: command-grammar owner decision, 2026-10-12.
 
 ### scoped-config-overrides
@@ -862,7 +844,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/compact_model_fallback.rs`: compaction-stops-on-uncertainty
 - `codex-rs/core/src/compact_remote_v2.rs`: compaction-stops-on-uncertainty, compaction-is-not-input
 - `codex-rs/core/src/config/mod.rs`: adapter-not-transport
-- `codex-rs/core/src/context/world_state/mod.rs`: retained-goal-rules, mcp-roster
+- `codex-rs/core/src/context/world_state/mod.rs`: mcp-roster
 - `codex-rs/core/src/mcp_tool_call.rs`: human-only-facts, catalog-at-model-boundaries
 - `codex-rs/core/src/responses_retry.rs`: backpressure-waits
 - `codex-rs/core/src/session/context_window.rs`: adapter-not-transport
@@ -887,9 +869,6 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/tools/spec_plan.rs`: mcp-roster, standing-context-trims, turn-economy, local-coprocessor, response-order-fences, startup-tool-ceiling
 - `codex-rs/core/src/tools/router.rs`: mcp-roster
 - `codex-rs/core/src/unified_exec/process_manager.rs`: local-coprocessor, alarm-watched-sessions
-- `codex-rs/ext/goal/src/extension.rs`: retained-goal-rules, goal-boxes
-- `codex-rs/ext/goal/src/runtime.rs`: retained-goal-rules, goal-boxes
-- `codex-rs/ext/goal/src/spec.rs`: standing-context-trims
 - `codex-rs/ext/queue/src/service.rs`: server-hosted-agents
 - `codex-rs/model-provider-info/src/lib.rs`: subscription-boundary, adapter-not-transport
 - `codex-rs/mxc-sandbox/Cargo.toml`: removed-stacks
@@ -905,8 +884,6 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/streaming/controller.rs`: fast-ui-thread
 - `codex-rs/tui/src/app_server_session.rs`: fast-ui-thread, warpaint
 - `codex-rs/tui/src/app/config_persistence.rs`: fast-ui-thread, warpaint
-- `codex-rs/tui/src/app/thread_goal_actions.rs`: fast-ui-thread, goal-boxes
-- `codex-rs/tui/src/goal_files.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/app_server_requests.rs`: durable-approvals-and-queues
 - `codex-rs/tui/src/app/pending_interactive_replay.rs`: durable-approvals-and-queues
 - `codex-rs/tui/src/app/thread_event_buffer.rs`: durable-approvals-and-queues
@@ -916,13 +893,12 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/tui/src/bottom_pane/request_user_input/mod.rs`: async-questions-never-auto-answered
 - `codex-rs/tui/src/chatwidget/interaction.rs`: key-doctrine
 - `codex-rs/tui/src/chatwidget.rs`: explicit-command-verbs, attention-gated-painting
-- `codex-rs/tui/src/goal_display.rs`: explicit-command-verbs
 - `codex-rs/tui/src/chatwidget/questions.rs`: async-questions-never-auto-answered
 - `codex-rs/tui/src/clipboard_copy.rs`: key-doctrine
 - `codex-rs/tui/src/exec_cell/compact.rs`: fullscreen-only
 - `codex-rs/tui/src/keymap.rs`: key-doctrine
 - `codex-rs/tui/src/keymap/bindings.rs`: key-doctrine
-- `codex-rs/tui/src/lib.rs`: shared-daemon, warpaint, goal-boxes, one-thread-browser
+- `codex-rs/tui/src/lib.rs`: shared-daemon, warpaint, one-thread-browser
 - `codex-rs/tui/src/transcript_view/selection.rs`: key-doctrine
 - `codex-rs/tui/src/tui/frame_requester.rs`: attention-gated-painting, fast-ui-thread
 - `codex-rs/windows-sandbox-rs/Cargo.toml`: removed-stacks
@@ -997,7 +973,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/codex-api/src/api_bridge.rs`: native-robustness
 - `codex-rs/app-server-protocol/src/protocol/v2/account.rs`: recoverable-sign-in
 - `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`: recoverable-sign-in
-- `codex-rs/app-server/src/request_processors.rs`: goal-boxes, recoverable-sign-in
+- `codex-rs/app-server/src/request_processors.rs`: recoverable-sign-in
 - `codex-rs/app-server/src/request_processors/thread_processor.rs`: recoverable-sign-in, warpaint
 - `codex-rs/core/src/session/mod.rs`: server-owned-titles, recoverable-sign-in, recoverable-output, interleaved-turn-accounting, framed-rollouts
 - `codex-rs/ext/guardian-reviewer/src/retry.rs`: recoverable-sign-in
@@ -1005,14 +981,14 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/models-manager/src/manager.rs`: recoverable-sign-in
 - `codex-rs/protocol/src/codex_error_info.rs`: recoverable-sign-in
 - `codex-rs/protocol/src/error.rs`: recoverable-sign-in
-- `codex-rs/protocol/src/lib.rs`: goal-boxes, recoverable-sign-in
+- `codex-rs/protocol/src/lib.rs`: recoverable-sign-in
 - `codex-rs/protocol/src/protocol.rs`: recoverable-sign-in
 - `codex-rs/tui/src/app.rs`: warpaint, attention-gated-painting, recoverable-sign-in
-- `codex-rs/tui/src/app/event_dispatch.rs`: fast-ui-thread, goal-boxes, recoverable-sign-in, warpaint
+- `codex-rs/tui/src/app/event_dispatch.rs`: fast-ui-thread, recoverable-sign-in, warpaint
 - `codex-rs/tui/src/app/reconnect.rs`: durable-approvals-and-queues, recoverable-sign-in, warpaint
 - `codex-rs/tui/src/app/session_lifecycle.rs`: recoverable-sign-in
 - `codex-rs/tui/src/app/thread_events.rs`: recoverable-sign-in
-- `codex-rs/tui/src/app_event.rs`: goal-boxes, recoverable-sign-in, warpaint
+- `codex-rs/tui/src/app_event.rs`: recoverable-sign-in, warpaint
 - `codex-rs/tui/src/chatwidget/slash_dispatch.rs`: explicit-command-verbs, recoverable-sign-in
 - `codex-rs/tui/src/chatwidget/turn_runtime.rs`: recoverable-sign-in
 - `codex-rs/tui/src/slash_command.rs`: explicit-command-verbs, recoverable-sign-in
@@ -1082,7 +1058,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/tui/src/app/model_defaults/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/test_support/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/tests/resume_shutdown_tests/verification.rs`: fast-ui-thread
-- `codex-rs/tui/src/app/thread_goal_actions/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/thread_settings/continuations.rs`: fast-ui-thread
 - `codex-rs/app-server/src/request_processors/auto_title.rs`: server-owned-titles
 - `codex-rs/core/src/first_prompt_title.rs`: server-owned-titles
@@ -1096,7 +1071,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/tui/src/chatwidget/session_flow/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/chatwidget/transcript_export/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/config_update/continuations.rs`: fast-ui-thread
-- `codex-rs/tui/src/goal_files/continuations.rs`: fast-ui-thread
 - `codex-rs/tui/src/test_support/server_requests.rs`: fast-ui-thread
 - `codex-rs/tui/src/transcript_view/invocation.rs`: fast-ui-thread
 - `codex-rs/tui/src/history_cell/invocation.rs`: fast-ui-thread
@@ -1189,7 +1163,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/core/src/unified_exec/initial_wait.rs`: turn-economy
 - `codex-rs/core/src/unified_exec/completion_receipts.rs`: turn-economy
 - `codex-rs/core/src/unified_exec/output_collection.rs`: turn-economy
-- `codex-rs/ext/goal/src/world_state.rs`: retained-goal-rules
 - `codex-rs/feature-floor/Cargo.toml`: one-dependency-graph
 - `codex-rs/history/src/tool_failure.rs`: stable-native-identities
 - `codex-rs/model-provider/src/claude_catalog.rs`: claude-native-voice
@@ -1210,7 +1183,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/tui/src/app/transcript_splice.rs`: fullscreen-only, stable-feed-publication
 - `codex-rs/tui/src/app/ui_reload.rs`: reload-host
 - `codex-rs/tui/src/app_server_session/account.rs`: pinned-accounts
-- `codex-rs/tui/src/chatwidget/goal_command.rs`: explicit-command-verbs
 - `codex-rs/tui/src/chatwidget/context_role.rs`: explicit-command-verbs
 - `codex-rs/tui/src/history_cell/code_mode.rs`: fullscreen-only, stable-feed-publication
 - `codex-rs/tui/src/history_cell/code_mode_projection.rs`: fullscreen-only
@@ -1301,18 +1273,8 @@ Fork-owned files, absent upstream:
 - `codex-rs/ansi-escape/src/quarantine.rs`: warpaint
 - `codex-rs/tui/src/app/warpaint_capture.rs`: warpaint
 - `scripts/warpaint/`: warpaint
-- `codex-rs/app-server-protocol/src/protocol/common.rs`: goal-boxes, warpaint
-- `codex-rs/app-server-protocol/src/protocol/v2/mod.rs`: goal-boxes
-- `codex-rs/app-server/src/message_processor.rs`: goal-boxes
-- `codex-rs/app-server/src/request_processors/account_processor.rs`: goal-boxes
-- `codex-rs/app-server/src/request_processors/thread_goal_processor.rs`: goal-boxes
-- `codex-rs/ext/goal/src/api.rs`: goal-boxes
-- `codex-rs/ext/goal/src/lib.rs`: goal-boxes
-- `codex-rs/ext/goal/src/steering.rs`: goal-boxes
-- `codex-rs/state/src/runtime/goals.rs`: goal-boxes
-- `codex-rs/tui/src/app/owned_transcript_tests.rs`: goal-boxes
-- `codex-rs/tui/src/app/tests.rs`: goal-boxes, warpaint
-- `codex-rs/tui/src/chatwidget/tests/slash_commands.rs`: goal-boxes
+- `codex-rs/app-server-protocol/src/protocol/common.rs`: warpaint
+- `codex-rs/tui/src/app/tests.rs`: warpaint
 - `codex-rs/hooks/src/events/common.rs`: no-vacuous-injections
 - `codex-rs/code-mode-protocol/src/session.rs`: code-mode-cell-outcomes
 - `codex-rs/code-mode-runtime/src/session_runtime/types.rs`: code-mode-cell-outcomes

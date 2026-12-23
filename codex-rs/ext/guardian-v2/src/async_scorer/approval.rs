@@ -156,6 +156,8 @@ impl GuardianApprovalReviewer {
                     {
                         return scored;
                     }
+                    #[cfg(test)]
+                    cache.progress.awaiting_score.notify_waiters();
                     if updates.changed().await.is_err() {
                         break;
                     }

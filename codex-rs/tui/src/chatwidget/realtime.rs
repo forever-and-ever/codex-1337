@@ -352,6 +352,12 @@ impl ChatWidget {
         let Some(audio) = self.realtime_audio_settings() else {
             return;
         };
+        let Some(path) = dirs::runtime_dir().or_else(dirs::data_local_dir) else {
+            self.add_error_message("Cannot locate a runtime directory for voice.".into());
+            return;
+        };
+        let call =
+            codex_realtime_webrtc::VoiceCall::new(path.join("com.openai.codex").join("voice.lock"));
         self.realtime_conversation.recover_late_transcripts = false;
         self.realtime_conversation.attempt_id =
             NEXT_REALTIME_ATTEMPT_ID.fetch_add(1, Ordering::Relaxed);
@@ -378,16 +384,15 @@ impl ChatWidget {
         };
         let app_event_tx = self.app_event_tx.clone();
         let startup_abort = session_lock.start_media(move |abort_registration| {
-            let result =
-                RealtimeWebrtcSession::start(abort_registration, selection).map_err(|error| {
-                    RealtimeWebrtcStartupFailure {
-                        cause: error
-                            .downcast_ref::<codex_realtime_webrtc::ConnectionError>()
-                            .copied()
-                            .unwrap_or(codex_realtime_webrtc::ConnectionError::Failed),
-                        message: error.to_string(),
-                    }
-                });
+            let result = RealtimeWebrtcSession::start(abort_registration, selection, call).map_err(
+                |error| RealtimeWebrtcStartupFailure {
+                    cause: error
+                        .downcast_ref::<codex_realtime_webrtc::ConnectionError>()
+                        .copied()
+                        .unwrap_or(codex_realtime_webrtc::ConnectionError::Failed),
+                    message: error.to_string(),
+                },
+            );
             app_event_tx.send(AppEvent::RealtimeWebrtcOfferCreated {
                 thread_id,
                 attempt_id,

@@ -56,6 +56,13 @@ pub use codex_history::resume_multi_agent_version;
 pub use codex_history::stamp_item_ordinals;
 pub(crate) use codex_protocol::protocol;
 
+/// Parse a single item without the timestamp and ordinal of a rollout line.
+/// Use this for history reads, imports and exports that need the complete record.
+pub fn parse_rollout_item(json: &str) -> serde_json::Result<RolloutItem> {
+    // Materialize numbers before decoding tagged enums, as in decode_rollout_line.
+    serde_json::from_str::<Value>(json).and_then(serde_json::from_value)
+}
+
 /// Decodes a persisted rollout record without Serde's flattened-envelope buffering.
 ///
 /// With `serde_json/arbitrary_precision`, Serde's generic buffer cannot replay
@@ -170,6 +177,7 @@ pub use list::find_thread_path_by_id_str;
 pub use list::find_thread_path_by_id_str as find_conversation_path_by_id_str;
 pub use list::get_threads;
 pub use list::get_threads_in_root;
+pub use list::matches_cwd_filters;
 pub use list::parse_cursor;
 pub use list::prefetch_sibling_rollout_paths;
 pub use list::read_head_for_summary;
@@ -184,6 +192,7 @@ pub use metadata::rollout_id_from_path;
 pub use metadata::thread_id_from_rollout_path;
 pub use model_context::ModelContextScan;
 pub use model_context::ModelContextScanProgress;
+pub use model_context::parse_model_context_item;
 pub use persistence_metrics::RolloutPersistenceBatchMeasurement;
 pub use persistence_metrics::RolloutPersistenceTelemetry;
 pub use persistence_metrics::measure_and_filter_rollout_items;
@@ -195,9 +204,11 @@ pub use policy::should_persist_response_item;
 pub use policy::should_persist_response_item_for_memories;
 pub use recorder::ProjectionOrdinals;
 pub use recorder::RolloutCheckpoint;
+pub use recorder::RolloutGitInfo;
 pub use recorder::RolloutRecorder;
 pub use recorder::RolloutRecorderParams;
 pub use recorder::append_rollout_item_to_path;
+pub use recorder::collect_session_git_info;
 pub use recorder::thread_item_from_state_metadata;
 pub use reverse_jsonl_scanner::ReverseJsonlScanner;
 pub use reverse_jsonl_scanner::ScanOutcome;

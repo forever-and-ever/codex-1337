@@ -50,13 +50,10 @@ impl App {
         target_session: &SessionTarget,
         source: ResumeSource<'_>,
     ) -> std::result::Result<PreparedResume, AppRunControl> {
-        let (mut resume_config, local_settings) = self
+        let (resume_config, local_settings) = self
             .resume_config_for_target(tui, app_server, target_session, source)
             .await?;
-        if let Err(error) = self.apply_runtime_policy_overrides(
-            &mut resume_config,
-            RuntimePolicyOverrideScope::ExplicitOnly,
-        ) {
+        if let Err(error) = self.validate_launch_permissions(&resume_config) {
             self.add_session_picker_error(format!("{error:#}"));
             return Err(AppRunControl::Continue);
         }

@@ -10,6 +10,7 @@ use crate::CodexThread;
 use crate::runtime_holds::RuntimeHolds;
 use crate::state::ActiveTurn;
 use crate::state::TurnState;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -26,6 +27,8 @@ impl Session {
 
     pub(crate) fn reserve_runtime_turn(&self) -> Option<ActiveTurn> {
         Some(ActiveTurn {
+            injected_mail_ids: HashSet::new(),
+            from_recorded_mail: false,
             task: None,
             turn_id: None,
             admitted: false,

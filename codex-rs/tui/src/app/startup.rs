@@ -3,7 +3,7 @@
 //! Owns the main app run loop from app-server bootstrap through terminal shutdown. Startup input
 //! remains isolated from protected interactive requests until the initialized composer owns it.
 //! Queued resume history replaces the provisional loading frame only when it is ready to render.
-//! Explicit local launch permissions remain runtime overrides across new sessions and reconnects.
+//! Explicit local launch permissions remain runtime overrides across new sessions only.
 
 use super::reconnect::ReconnectState;
 use super::startup_bootstrap::bootstrap_server_owned_start;
@@ -583,12 +583,6 @@ impl App {
 
         let wait_for_initial_session_configured =
             !draft_session && Self::should_wait_for_initial_session(&session_selection);
-        let should_prompt_for_paused_goal_after_startup_resume =
-            Self::should_prompt_for_paused_goal_after_startup_resume(
-                &session_selection,
-                &initial_prompt,
-                &initial_images,
-            );
         let thread_and_widget_started_at = Instant::now();
         let pending_startup_thread_start = !draft_session
             && matches!(
@@ -1284,20 +1278,6 @@ See the Codex keymap documentation for supported actions and examples."
             if let Some(notice) = history_notice {
                 app.chat_widget
                     .add_info_message(notice.to_string(), /*hint*/ None);
-            }
-            if !read_only_thread
-                && should_prompt_for_paused_goal_after_startup_resume
-                && let Err(err) = startup_draft
-                    .run_until(
-                        tui,
-                        app.maybe_prompt_resume_paused_goal_after_resume(
-                            &mut app_server,
-                            thread_id,
-                        ),
-                    )
-                    .await
-            {
-                return shutdown_on_startup_error(app_server, err).await;
             }
         }
         if !start_in_agents_overview

@@ -2111,6 +2111,7 @@ pub enum CodexErrorInfo {
     ApiKeySpendLimitExceeded,
     ProjectSpendLimitExceeded,
     OrganizationSpendLimitExceeded,
+    GatewaySpendLimitExceeded,
     RateLimitExceeded,
     FlexUnavailable,
     ServerOverloaded,
@@ -2163,6 +2164,7 @@ impl CodexErrorInfo {
                 | Self::ApiKeySpendLimitExceeded
                 | Self::ProjectSpendLimitExceeded
                 | Self::OrganizationSpendLimitExceeded
+                | Self::GatewaySpendLimitExceeded
         )
     }
 
@@ -2176,6 +2178,7 @@ impl CodexErrorInfo {
             | Self::ApiKeySpendLimitExceeded
             | Self::ProjectSpendLimitExceeded
             | Self::OrganizationSpendLimitExceeded
+            | Self::GatewaySpendLimitExceeded
             | Self::RateLimitExceeded
             | Self::FlexUnavailable
             | Self::ServerOverloaded
@@ -2230,7 +2233,30 @@ pub struct GuardianResponseAttribution {
     pub incomplete_error: bool,
 }
 
-/// Usage and metadata reported by one upstream model response completion.
+/// Response-scoped duration aggregates computed by Rust Responses on local clocks.
+/// This boundary is upstream of ChatGPT delivery and is not an exact harness residual.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineTiming {
+    pub version: u32,
+    pub complete: bool,
+    pub boundary: InferenceTimingBoundary,
+    #[serde(alias = "num_engine_calls")]
+    pub num_engine_calls: u32,
+    #[serde(alias = "engine_service_ttft_ms")]
+    pub engine_service_ttft_ms: Option<f64>,
+    #[serde(alias = "engine_service_sampling_ms")]
+    pub engine_service_sampling_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InferenceTimingBoundary {
+    FirstOutputTextOrRefusal,
+    ResponseEnd,
+}
+
+/// Exact usage and metadata reported by one upstream Responses API completion.
 ///
 /// Unlike TokenCountEvent, this is not accumulated or estimated. Reasoning-bearing
 /// completions retain their human-transcript descriptor for replay.
@@ -2581,6 +2607,8 @@ pub struct ThreadSettingsAppliedEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
 pub struct ThreadSettingsSnapshot {
+    #[serde(default)]
+    pub permission_origin: crate::permission_origin::PermissionOrigin,
     /// Saved ChatGPT login bound to this thread, independent of the default for new threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -4643,20 +4671,6 @@ pub enum ThreadGoalStatus {
     UsageLimited,
     BudgetLimited,
     Complete,
-}
-
-pub const MAX_THREAD_GOAL_OBJECTIVE_CHARS: usize = 4_000;
-
-pub fn validate_thread_goal_objective(value: &str) -> Result<(), String> {
-    if value.is_empty() {
-        return Err("goal objective must not be empty".to_string());
-    }
-    if value.chars().count() > MAX_THREAD_GOAL_OBJECTIVE_CHARS {
-        return Err(format!(
-            "goal objective must be at most {MAX_THREAD_GOAL_OBJECTIVE_CHARS} characters"
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]

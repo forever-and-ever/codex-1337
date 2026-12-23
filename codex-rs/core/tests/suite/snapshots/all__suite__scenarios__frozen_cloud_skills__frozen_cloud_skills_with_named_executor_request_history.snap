@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python
@@ -51,7 +51,7 @@ Settings:
         - clock.curr_time (tools.clock__curr_time): Return the current time in UTC.
         - clock.sleep (tools.clock__sleep): Pause execution for a specified duration.
         - skills.installations (tools.skills__installations): Find a skill's enabled Cloud and executor locations, including those omitted by skills.read.
-        - skills.list (tools.skills__list): List skills owned by the requested authority.
+        - skills.list (tools.skills__list): List skills, optionally filtered by plugin name or authority.
         - skills.read (tools.skills__read): Read one page from a skill.
         - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
         - tools.list_pins: Read the current thread's text pins in display order.

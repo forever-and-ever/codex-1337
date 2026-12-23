@@ -203,7 +203,11 @@ fast_default_opt_out = true
         )
         .await?;
         assert_eq!(
-            LocalSettings::from_bootstrap(&bootstrap, config.codex_home.clone())?,
+            LocalSettings::from_bootstrap(
+                &bootstrap,
+                config.codex_home.clone(),
+                crate::system_motion::mode()
+            )?,
             LocalSettings::from(&config),
         );
         assert_eq!(config.features.legacy_feature_usages().count(), 1);

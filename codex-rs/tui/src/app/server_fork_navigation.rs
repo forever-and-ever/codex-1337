@@ -39,7 +39,6 @@ use super::ui_requests;
 use crate::app::safety_buffering::safety_retry_fork_point;
 use crate::app::thread_name::ThreadNameRequest;
 use crate::app_server_session::ForkArgument;
-use crate::app_server_session::ForkGoalContinuation;
 use crate::app_server_session::fork_preparation::ForkPreparation;
 use crate::app_server_session::session_preparation::PreparedSafetyHistory;
 use crate::app_server_session::session_preparation::PreparedSession;
@@ -664,31 +663,11 @@ impl App {
             ));
             return;
         }
-        let (before_turn_id, goal_continuation, argument) = match &context.input.purpose {
-            ForkPurpose::Ordinary {
-                argument,
-                source_turn_running,
-                ..
-            } => (
-                None,
-                if *source_turn_running {
-                    ForkGoalContinuation::DeferUntilNextTurn
-                } else {
-                    ForkGoalContinuation::StartIfIdle
-                },
-                argument.clone(),
-            ),
+        let (before_turn_id, argument) = match &context.input.purpose {
+            ForkPurpose::Ordinary { argument, .. } => (None, argument.clone()),
             ForkPurpose::Side { .. } => unreachable!("side fork prepared separately"),
-            ForkPurpose::Recourse { turn_id, .. } => (
-                Some(turn_id.clone()),
-                ForkGoalContinuation::StartIfIdle,
-                None,
-            ),
-            ForkPurpose::Safety(retry) => (
-                Some(retry.turn_id.clone()),
-                ForkGoalContinuation::DeferUntilNextTurn,
-                None,
-            ),
+            ForkPurpose::Recourse { turn_id, .. } => (Some(turn_id.clone()), None),
+            ForkPurpose::Safety(retry) => (Some(retry.turn_id.clone()), None),
         };
         let plan = server.prepare_fork_thread(
             RequestPolicy::Interactive,
@@ -698,7 +677,6 @@ impl App {
             context.input.thread_id(),
             None,
             before_turn_id,
-            goal_continuation,
             context.input.permissions.selection(),
             argument,
         );

@@ -39,6 +39,8 @@ pub(crate) struct CommandPopup {
     commands: Vec<CommandItem>,
     side_conversation_active: bool,
     state: ScrollState,
+    pub(super) model_command_description: Option<String>,
+    persistent_command_description: Option<&'static str>,
     daybreak_command_description: Option<&'static str>,
 }
 
@@ -51,7 +53,7 @@ pub(crate) struct CommandPopupFlags {
     pub(crate) token_activity_command_enabled: bool,
     pub(crate) service_tier_commands_enabled: bool,
     pub(crate) daybreak_command_description: Option<&'static str>,
-    pub(crate) goal_command_enabled: bool,
+    pub(crate) persistent_command_description: Option<&'static str>,
     pub(crate) voice_command_enabled: bool,
     pub(crate) windows_degraded_sandbox_active: bool,
     pub(crate) side_conversation_active: bool,
@@ -66,7 +68,7 @@ impl From<CommandPopupFlags> for BuiltinCommandFlags {
             token_activity_command_enabled: value.token_activity_command_enabled,
             service_tier_commands_enabled: value.service_tier_commands_enabled,
             daybreak_command_description: value.daybreak_command_description,
-            goal_command_enabled: value.goal_command_enabled,
+            persistent_command_description: value.persistent_command_description,
             voice_command_enabled: value.voice_command_enabled,
             allow_elevate_sandbox: value.windows_degraded_sandbox_active,
             side_conversation_active: value.side_conversation_active,
@@ -99,9 +101,11 @@ impl CommandPopup {
         Self {
             disconnected: flags.disconnected,
             command_filter: None,
+            model_command_description: None,
             commands,
             side_conversation_active: flags.side_conversation_active,
             state: ScrollState::new(),
+            persistent_command_description: flags.persistent_command_description,
             daybreak_command_description: flags.daybreak_command_description,
         }
     }
@@ -223,6 +227,13 @@ impl CommandPopup {
             .map(|(index, (item, indices))| {
                 let name = format!("/{}", item.command());
                 let description = match item {
+                    CommandItem::Builtin(SlashCommand::Model) => self
+                        .model_command_description
+                        .as_deref()
+                        .unwrap_or(item.description()),
+                    CommandItem::Builtin(SlashCommand::Persistent) => self
+                        .persistent_command_description
+                        .unwrap_or(item.description()),
                     CommandItem::Builtin(SlashCommand::Daybreak) => self
                         .daybreak_command_description
                         .unwrap_or(item.description()),
@@ -683,7 +694,7 @@ mod tests {
                 token_activity_command_enabled: false,
                 service_tier_commands_enabled: false,
                 daybreak_command_description: None,
-                goal_command_enabled: false,
+                persistent_command_description: None,
                 voice_command_enabled: false,
                 windows_degraded_sandbox_active: false,
                 side_conversation_active: false,

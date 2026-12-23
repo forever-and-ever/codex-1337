@@ -173,14 +173,8 @@ impl ChatWidget {
                 || (!key_hint::ctrl(KeyCode::Char('r')).is_press(key_event)
                     && !key_hint::ctrl(KeyCode::Char('u')).is_press(key_event)))
         {
-            let should_pause_active_goal = self
-                .bottom_pane
-                .active_view_will_interrupt_turn_on_key_event(key_event);
             self.bottom_pane
                 .handle_key_event_with_activation_key(key_event, activation_key);
-            if should_pause_active_goal {
-                self.pause_active_goal_for_interrupt();
-            }
             if self.bottom_pane.no_modal_or_popup_active() {
                 self.on_modal_or_popup_closed();
             }
@@ -220,9 +214,7 @@ impl ChatWidget {
             if self.is_cancellable_work_active() {
                 self.requeue_image_submission();
                 self.input_queue.recovered_queue = true;
-                if self.submit_op(AppCommand::interrupt()) {
-                    self.pause_active_goal_for_interrupt();
-                }
+                self.submit_op(AppCommand::interrupt());
             } else {
                 self.cancel_image_submission();
             }
@@ -330,9 +322,7 @@ impl ChatWidget {
             self.input_queue
                 .pending_steer
                 .set_interrupt(input_queue::SteerInterrupt::SubmitAsTurn);
-            if self.submit_op(AppCommand::interrupt()) {
-                self.pause_active_goal_for_interrupt();
-            } else {
+            if !self.submit_op(AppCommand::interrupt()) {
                 self.input_queue
                     .pending_steer
                     .set_interrupt(input_queue::SteerInterrupt::RestoreDraft);
@@ -361,8 +351,6 @@ impl ChatWidget {
             }
             _ => {
                 let had_modal_or_popup = !self.bottom_pane.no_modal_or_popup_active();
-                let should_pause_active_goal =
-                    self.bottom_pane.should_interrupt_running_task(key_event);
                 let input_result = self
                     .bottom_pane
                     .handle_key_event_with_activation_key(key_event, activation_key);
@@ -374,9 +362,6 @@ impl ChatWidget {
                 }
                 crate::startup_recovery::submitted(&input_result);
                 self.sync_backend_banner_view();
-                if should_pause_active_goal {
-                    self.pause_active_goal_for_interrupt();
-                }
                 self.handle_composer_input_result(input_result, had_modal_or_popup);
             }
         }
@@ -686,7 +671,7 @@ impl ChatWidget {
     pub(super) fn on_ctrl_c(&mut self) {
         let key = key_hint::ctrl(KeyCode::Char('c'));
         let modal_or_popup_active = !self.bottom_pane.no_modal_or_popup_active();
-        let should_pause_active_goal = self
+        let interrupting = self
             .bottom_pane
             .active_view_will_interrupt_turn_on_key_event(KeyEvent::new(
                 KeyCode::Char('c'),
@@ -703,11 +688,10 @@ impl ChatWidget {
                     self.arm_quit_shortcut(key);
                 }
             }
-            if should_pause_active_goal {
+            if interrupting {
                 self.input_queue
                     .pending_steer
                     .set_interrupt(input_queue::SteerInterrupt::RestoreDraft);
-                self.pause_active_goal_for_interrupt();
             }
             if modal_or_popup_active && self.bottom_pane.no_modal_or_popup_active() {
                 self.on_modal_or_popup_closed();
@@ -742,9 +726,7 @@ impl ChatWidget {
                 self.quit_shortcut_expires_at = None;
                 self.quit_shortcut_key = None;
                 self.bottom_pane.clear_quit_shortcut_hint();
-                if self.submit_op(AppCommand::interrupt()) {
-                    self.pause_active_goal_for_interrupt();
-                }
+                self.submit_op(AppCommand::interrupt());
             } else {
                 self.request_quit_without_confirmation();
             }
@@ -760,8 +742,8 @@ impl ChatWidget {
 
         self.arm_quit_shortcut(key);
 
-        if self.is_cancellable_work_active() && self.submit_op(AppCommand::interrupt()) {
-            self.pause_active_goal_for_interrupt();
+        if self.is_cancellable_work_active() {
+            self.submit_op(AppCommand::interrupt());
         }
     }
 
@@ -836,26 +818,5 @@ impl ChatWidget {
 
     pub(crate) fn is_agent_turn_running(&self) -> bool {
         self.turn_lifecycle.agent_turn_running
-    }
-
-    pub(crate) fn is_active_goal_turn_running(&self) -> bool {
-        self.turn_lifecycle.agent_turn_running
-            && self
-                .current_goal_status
-                .as_ref()
-                .is_some_and(GoalStatusState::is_active)
-    }
-
-    pub(crate) fn pause_active_goal_for_interrupt(&self) {
-        if !self.is_active_goal_turn_running() {
-            return;
-        }
-        let Some(thread_id) = self.thread_id else {
-            return;
-        };
-        self.app_event_tx.send(AppEvent::SetThreadGoalStatus {
-            thread_id,
-            status: AppThreadGoalStatus::Paused,
-        });
     }
 }

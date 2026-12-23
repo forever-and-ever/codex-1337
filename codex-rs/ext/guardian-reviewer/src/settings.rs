@@ -56,6 +56,7 @@ pub fn reviewer_tool_policy() -> ToolPolicy {
             .collect(),
         ),
         require_managed_sandbox: true,
+        sources: codex_extension_api::ToolSources::All,
         require_unified_exec: true,
         expose_additional_permissions: false,
     }

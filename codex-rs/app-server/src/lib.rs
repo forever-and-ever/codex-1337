@@ -156,6 +156,7 @@ mod shutdown;
 mod skills_watcher;
 mod startup_warnings;
 mod subscription_lifetimes;
+mod thread_image_references;
 mod thread_sample;
 mod thread_state;
 mod thread_status;
@@ -383,6 +384,8 @@ pub enum PluginStartupTasks {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppServerRuntimeOptions {
     pub linux_sandbox_pid_namespace: codex_sandboxing::LinuxSandboxPidNamespace,
+    pub log_dir_requested: bool,
+    pub legacy_option_warnings: Vec<String>,
     /// Optional host-owned frozen cloud skill catalog and resources, loaded once at startup.
     pub cloud_skills_snapshot: Option<std::path::PathBuf>,
     pub code_mode_host_transport: CodeModeHostTransport,
@@ -397,6 +400,8 @@ impl Default for AppServerRuntimeOptions {
     fn default() -> Self {
         Self {
             linux_sandbox_pid_namespace: Default::default(),
+            log_dir_requested: false,
+            legacy_option_warnings: Vec::new(),
             cloud_skills_snapshot: None,
             code_mode_host_transport: CodeModeHostTransport::Local,
             plugin_startup_tasks: PluginStartupTasks::Start,
@@ -642,17 +647,24 @@ pub async fn run_main_with_transport_options(
     // SQLx enters the caller's span for each command. Skip enter/exit records
     // that can block its worker on stderr while holding a write transaction.
     // Preserve span boundaries, busy/idle timings, and explicit events.
+    let stderr_filter = if std::env::var_os("RUST_LOG").is_some_and(|filter| !filter.is_empty()) {
+        EnvFilter::from_default_env()
+    } else if runtime_options.log_dir_requested {
+        EnvFilter::new("error,codex_app_server::legacy_cli=warn,codex_app_server::log_dir=warn")
+    } else {
+        EnvFilter::new("error,codex_app_server::legacy_cli=warn")
+    };
     let stderr_fmt: StderrLogLayer = match log_format_from_env() {
         LogFormat::Json => tracing_subscriber::fmt::layer()
             .json()
             .with_writer(codex_app_server_daemon::stderr_writer)
             .with_span_events(stderr_span_events())
-            .with_filter(EnvFilter::from_default_env())
+            .with_filter(stderr_filter)
             .boxed(),
         LogFormat::Default => tracing_subscriber::fmt::layer()
             .with_writer(codex_app_server_daemon::stderr_writer)
             .with_span_events(stderr_span_events())
-            .with_filter(EnvFilter::from_default_env())
+            .with_filter(stderr_filter)
             .boxed(),
     };
 
@@ -680,6 +692,9 @@ pub async fn run_main_with_transport_options(
     #[cfg(unix)]
     if let Some(Err(err)) = nofile_limit_result {
         warn!(%err, "failed to raise managed app-server file descriptor limit");
+    }
+    for warning in runtime_options.legacy_option_warnings {
+        warn!(target: "codex_app_server::legacy_cli", "{warning}");
     }
     for warning in &config_warnings {
         match &warning.details {
@@ -1063,6 +1078,7 @@ pub async fn run_main_with_transport_options(
                                 let Some(session) = connections.remove(&connection_id) else {
                                     continue;
                                 };
+                                session.disconnect.cancel();
                                 let stdio_closed = session.origin == ConnectionOrigin::Stdio;
                                 session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx

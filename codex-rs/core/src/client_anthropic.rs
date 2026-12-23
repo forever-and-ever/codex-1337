@@ -250,6 +250,7 @@ impl ModelClientSession {
             {
                 Ok(stream) => {
                     return Ok(OpenedModelResponse {
+                        http_completed: None,
                         stream,
                         wait_for_output: false,
                         telemetry: request_telemetry,

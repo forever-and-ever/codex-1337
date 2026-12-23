@@ -29,6 +29,7 @@ use crate::McpServerKey;
 use crate::binding_clients::McpBindingClients;
 use crate::binding_clients::McpResourceListing;
 use crate::client_tool_catalog::ToolCatalogSnapshot;
+use crate::connection_manager::BindingCatalogRevision;
 use crate::connection_manager::McpConnectionSet;
 use crate::rmcp_client::ManagedClient;
 use crate::runtime::McpDispatchLeaseGuard;
@@ -41,8 +42,22 @@ pub struct McpBinding {
     clients: Arc<McpBindingClients>,
     config: Arc<McpConfig>,
     plugins_available: bool,
-    tools: Arc<[ToolInfo]>,
-    calls: HashMap<(McpServerKey, String), PreparedMcpCall>,
+    pub(crate) catalog: Arc<McpBindingCatalog>,
+    sources: HashMap<McpServerKey, McpCallSource>,
+}
+
+/// Model-specific descriptions. No clients, credentials, or executable calls.
+#[derive(Default)]
+pub(crate) struct McpBindingCatalog {
+    pub(crate) tools: Arc<[ToolInfo]>,
+    pub(crate) calls: HashMap<McpServerKey, HashMap<String, PreparedToolInfo>>,
+}
+
+pub(crate) struct McpCallSource {
+    pub(crate) snapshot: Arc<ToolCatalogSnapshot>,
+    pub(crate) metadata: McpServerMetadata,
+    pub(crate) plugin_id: Option<String>,
+    pub(crate) selected_plugin_server: bool,
 }
 
 impl crate::McpRuntime {
@@ -54,7 +69,7 @@ impl crate::McpRuntime {
     ) -> Result<PreparedMcpCall> {
         let unavailable = || advertised.unavailable_to_model_error();
         let issued = binding
-            .tools
+            .tools()
             .iter()
             .find(|tool| {
                 tool.server_key() == advertised.server_key()
@@ -68,7 +83,7 @@ impl crate::McpRuntime {
             .ok_or_else(unavailable)?;
         // A dormant advertisement has no prepared call yet. Preparing it starts
         // the issuing connection and verifies the full live declaration.
-        let current = self.prepare_call(issued).await?;
+        let current = self.prepare_live_call(issued, Some(binding)).await?;
         if !current.uses_connection_from(binding) {
             return Err(unavailable());
         }
@@ -102,7 +117,7 @@ impl McpBinding {
             Arc::new(McpBindingClients::default()),
             config,
             /*plugins_available*/ false,
-            Vec::new(),
+            Arc::default(),
             HashMap::new(),
         )
     }
@@ -112,16 +127,16 @@ impl McpBinding {
         clients: Arc<McpBindingClients>,
         config: Arc<McpConfig>,
         plugins_available: bool,
-        tools: impl Into<Arc<[ToolInfo]>>,
-        calls: HashMap<(McpServerKey, String), PreparedMcpCall>,
+        catalog: Arc<McpBindingCatalog>,
+        sources: HashMap<McpServerKey, McpCallSource>,
     ) -> Self {
         Self {
             connections,
             clients,
             config,
             plugins_available,
-            tools: tools.into(),
-            calls,
+            catalog,
+            sources,
         }
     }
 
@@ -135,22 +150,81 @@ impl McpBinding {
 
     /// Returns the frozen model-visible catalog captured for this binding.
     pub fn tools(&self) -> &[ToolInfo] {
-        &self.tools
+        &self.catalog.tools
     }
 
     /// Returns permitted tool metadata, including app-only tools.
     pub fn tool_info(&self, server: &McpServerKey, tool: &str) -> Option<&ToolInfo> {
-        self.calls
-            .get(&(server.clone(), tool.to_string()))
-            .map(PreparedMcpCall::tool_info)
+        self.catalog
+            .calls
+            .get(server)?
+            .get(tool)
+            .map(PreparedToolInfo::get)
     }
 
+    pub(crate) fn matches_sources(
+        &self,
+        revisions: &HashMap<McpServerKey, BindingCatalogRevision>,
+    ) -> bool {
+        self.sources.len() == revisions.len()
+            && self.clients.all_ready()
+            && revisions.iter().all(|(key, revision)| {
+                let BindingCatalogRevision::Ready(revision) = revision else {
+                    return false;
+                };
+                self.sources
+                    .get(key)
+                    .is_some_and(|source| source.snapshot.revision == revision.revision)
+                    && self
+                        .clients
+                        .client(key)
+                        .is_some_and(|client| Arc::ptr_eq(&client.tool_catalog, &revision.catalog))
+            })
+    }
+    /// Search can have a different schema and invocation context for each model.
+    /// That projection is authoritative only for the exact publication and listing
+    /// that issued it. A reconnect or relist goes through live validation.
+    pub(crate) async fn issued_search(
+        &self,
+        connections: &Arc<McpConnectionSet>,
+        config: &Arc<McpConfig>,
+        issued: &ToolInfo,
+    ) -> Option<PreparedMcpCall> {
+        if issued.server_name() != crate::CODEX_APPS_MCP_SERVER_NAME
+            || issued.connector_id.as_deref() != Some(codex_api::SEARCH_MCP_CONNECTOR_ID)
+            || !Arc::ptr_eq(connections, &self.connections)
+            || !Arc::ptr_eq(config, &self.config)
+        {
+            return None;
+        }
+        let call = self.prepare_call(issued.server_key(), &issued.tool.name)?;
+        if call.tool_info().tool != issued.tool || call.client.client.is_closed().await {
+            return None;
+        }
+        let revision = call
+            .client
+            .tool_catalog
+            .read(|snapshot| snapshot.revision)
+            .await;
+        (revision == call.catalog_snapshot.revision).then_some(call)
+    }
     /// Binds a model-visible call to the exact client and metadata in this binding.
     pub fn prepare_call(&self, server: &McpServerKey, tool: &str) -> Option<PreparedMcpCall> {
-        self.calls
-            .get(&(server.clone(), tool.to_string()))
-            .filter(|call| crate::tool_is_model_visible(call.tool_info()))
-            .cloned()
+        let source = self.sources.get(server)?;
+        let info = self.catalog.calls.get(server)?.get(tool)?;
+        if !crate::tool_is_model_visible(info.get()) {
+            return None;
+        }
+        PreparedMcpCall::new(
+            Arc::clone(&self.connections),
+            self.clients.client(server)?,
+            Arc::clone(&self.config),
+            Arc::clone(&source.snapshot),
+            info.clone(),
+            source.metadata.clone(),
+            source.plugin_id.clone(),
+            source.selected_plugin_server,
+        )
     }
 
     pub fn has_servers(&self) -> bool {
@@ -232,8 +306,8 @@ impl fmt::Debug for McpBinding {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("McpBinding")
-            .field("tools", &self.tools)
-            .field("prepared_call_count", &self.calls.len())
+            .field("tools", &self.catalog.tools)
+            .field("server_count", &self.sources.len())
             .finish_non_exhaustive()
     }
 }

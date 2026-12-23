@@ -6,6 +6,10 @@ use std::time::Duration;
 use std::time::Instant;
 
 mod partition;
+mod sampling_execution;
+pub use sampling_execution::EngineTiming;
+pub use sampling_execution::SamplingExecution;
+
 mod review_execution;
 pub use review_execution::ReviewExecution;
 pub use review_execution::ReviewExecutionAttempt;
@@ -66,6 +70,7 @@ struct Node {
     previous: CriticalPath,
     kind: WorkKind,
     reviews: Vec<ReviewExecution>,
+    sampling: Option<SamplingExecution>,
     start: Instant,
     end: Instant,
     origin: Instant,
@@ -76,6 +81,8 @@ struct Node {
 #[derive(Debug, PartialEq, Eq)]
 pub struct PathDurations {
     pub sampling: Duration,
+    /// None if any selected sampling interval lacks complete, unclipped engine timing.
+    pub sampling_engine: Option<EngineTiming>,
     pub compaction: Duration,
     pub auto_review: Duration,
     /// Subcomponent of auto_review excluding the union of observed child execution.
@@ -91,6 +98,7 @@ impl Default for PathDurations {
     fn default() -> Self {
         Self {
             sampling: Duration::ZERO,
+            sampling_engine: Some(EngineTiming::default()),
             compaction: Duration::ZERO,
             auto_review: Duration::ZERO,
             auto_review_overhead: Some(Duration::ZERO),
@@ -106,6 +114,7 @@ impl PathDurations {
     fn record(&mut self, kind: WorkKind, duration: Duration) {
         if matches!(kind, WorkKind::Unknown) {
             self.auto_review_overhead = None;
+            self.sampling_engine = None;
         }
         let total = match kind {
             WorkKind::Sampling => &mut self.sampling,
@@ -146,13 +155,24 @@ impl CriticalPath {
     /// Append work after the existing path ends, clipping overlap and ignoring empty segments.
     /// Exceeding the history limit collapses the retained interval into unknown work.
     pub fn work(self, start: Instant, end: Instant, kind: WorkKind) -> Self {
-        self.append(start, end, kind, Vec::new())
+        self.append(start, end, kind, Vec::new(), /*sampling*/ None)
     }
 
     /// Adds review time with the exact reviews active during this segment. Their
     /// child execution union is clipped to the segment and requested window.
     pub fn auto_review(self, start: Instant, end: Instant, reviews: Vec<ReviewExecution>) -> Self {
-        self.append(start, end, WorkKind::AutoReview, reviews)
+        self.append(
+            start,
+            end,
+            WorkKind::AutoReview,
+            reviews,
+            /*sampling*/ None,
+        )
+    }
+
+    /// Associate request measurements without changing path selection or sampling time.
+    pub fn sampling(self, start: Instant, end: Instant, execution: SamplingExecution) -> Self {
+        self.append(start, end, WorkKind::Sampling, Vec::new(), Some(execution))
     }
 
     fn append(
@@ -161,6 +181,7 @@ impl CriticalPath {
         end: Instant,
         kind: WorkKind,
         reviews: Vec<ReviewExecution>,
+        sampling: Option<SamplingExecution>,
     ) -> Self {
         let start = self.end().map_or(start, |previous| previous.max(start));
         if start >= end {
@@ -176,6 +197,7 @@ impl CriticalPath {
             previous: self,
             kind,
             reviews,
+            sampling,
             start,
             end,
             origin,
@@ -211,6 +233,23 @@ impl CriticalPath {
             if part.work != 0 {
                 let duration = from_nanos(part.work);
                 totals.record(node.kind, duration);
+                if matches!(node.kind, WorkKind::Sampling) {
+                    let segment_start = start.max(node.start);
+                    let segment_end = segment_start + duration;
+                    totals.sampling_engine = totals
+                        .sampling_engine
+                        .zip(
+                            node.sampling
+                                .as_ref()
+                                .and_then(|s| s.timing(segment_start, segment_end)),
+                        )
+                        .and_then(|(total, timing)| {
+                            Some(EngineTiming {
+                                ttft: total.ttft.checked_add(timing.ttft)?,
+                                generation: total.generation.checked_add(timing.generation)?,
+                            })
+                        });
+                }
                 if matches!(node.kind, WorkKind::AutoReview) {
                     totals.auto_review_overhead = totals.auto_review_overhead.and_then(|total| {
                         review_execution::overhead(&node.reviews, start.max(node.start), duration)

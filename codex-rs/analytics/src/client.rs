@@ -11,7 +11,6 @@ use crate::facts::AppMentionedInput;
 use crate::facts::AppUsedInput;
 use crate::facts::ArtifactOperation;
 use crate::facts::ArtifactOperationInput;
-use crate::facts::CodexGoalEvent;
 use crate::facts::CustomAnalyticsFact;
 use crate::facts::ElicitationType;
 use crate::facts::ExternalAgentConfigImportCompletedInput;
@@ -729,12 +728,6 @@ impl AnalyticsEventsClient {
         self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::GuardianV2(
             Box::new(event),
         )));
-    }
-
-    pub fn track_goal_event(&self, event: CodexGoalEvent) {
-        self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::Goal(Box::new(
-            event,
-        ))));
     }
 
     pub fn track_thread_hint_status(&self, event: crate::thread_hint::ThreadHintStatusEvent) {

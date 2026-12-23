@@ -7,6 +7,7 @@ pub mod common;
 pub mod event_mapping;
 pub mod item_builders;
 mod lifecycle;
+pub mod live_thread_projection;
 mod mappers;
 mod serde_helpers;
 pub mod thread_history;

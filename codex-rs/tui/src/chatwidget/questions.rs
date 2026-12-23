@@ -5,6 +5,43 @@ use super::*;
 use crate::bottom_pane::QuestionSubmission;
 use codex_protocol::items::AsyncUserInputQuestion;
 
+impl ThreadInputState {
+    /// Apply live input receipts even when this thread has no mounted composer.
+    pub(crate) fn observe_completion(&mut self, item: &ThreadItemPayload) {
+        match item {
+            ThreadItemPayload::AgentMessage {
+                id,
+                questions: Some(questions),
+                ..
+            } => {
+                let mode = self
+                    .active_collaboration_mask
+                    .as_ref()
+                    .and_then(|mask| mask.mode)
+                    .unwrap_or(ModeKind::Default);
+                self.questions
+                    .get_or_insert_default()
+                    .append_in_mode(id, questions, mode);
+            }
+            ThreadItemPayload::UserMessage {
+                client_id, content, ..
+            } => {
+                if let Some(client_id) = client_id {
+                    self.input_queue.discard_pending_steer(client_id);
+                }
+                if let Some(replies) = crate::async_question_reply::parse_input(content) {
+                    let ids = replies
+                        .into_iter()
+                        .map(|reply| reply.question_item_id)
+                        .collect::<Vec<_>>();
+                    self.questions.get_or_insert_default().resolve_answers(&ids);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl ChatWidget {
     pub(crate) fn question_card_is_focused(&self) -> bool {
         self.bottom_pane
@@ -71,14 +108,9 @@ impl ChatWidget {
             );
             return true;
         }
-        if let Some(question) = self.bottom_pane.focused_sync_question() {
-            use crate::bottom_pane::BottomPaneView;
-            let interrupting = question.will_interrupt_turn_on_key_event(key);
+        if self.bottom_pane.focused_sync_question().is_some() {
             self.bottom_pane
                 .handle_key_event_with_activation_key(key, activation_key);
-            if interrupting {
-                self.pause_active_goal_for_interrupt();
-            }
             return true;
         }
         if forward
@@ -140,11 +172,7 @@ impl ChatWidget {
         if key_hint::ctrl(KeyCode::Char('c')).is_press(key) {
             self.on_ctrl_c();
         } else {
-            let interrupting = !editing && self.chat_keymap.interrupt_turn.is_pressed(key);
             self.bottom_pane.handle_key_event(key);
-            if interrupting {
-                self.pause_active_goal_for_interrupt();
-            }
             let submission = self
                 .bottom_pane
                 .questions

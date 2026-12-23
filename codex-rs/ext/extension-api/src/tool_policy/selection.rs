@@ -5,6 +5,14 @@ use codex_protocol::tool_policy::ToolPolicyCeiling;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Copy, Debug, Eq, PartialEq))]
+pub enum ToolSources {
+    All,
+    /// Only dynamic handlers registered at startup, not built-in namesakes.
+    DynamicOnly,
+}
+
 /// Supply through `ExtensionDataInit` before starting a thread. The host captures
 /// the policy once; later extension-state changes cannot relax it. Callers must
 /// supply it again when resuming a thread.
@@ -15,6 +23,7 @@ pub struct ToolPolicy {
     /// Names include their namespace; plain names use the default namespace.
     /// Generated tools such as Code Mode's `exec` and `wait` must also be listed.
     pub allowed_tools: Option<Vec<ToolName>>,
+    pub sources: ToolSources,
     /// Omit core tools unless the thread and every ready environment use a managed sandbox.
     /// The metadata-only `environment_info` lookup is exempt and still subject to `allowed_tools`.
     pub require_managed_sandbox: bool,
@@ -61,6 +70,15 @@ proof fn appended(xs: Seq<ToolName>, t: ToolName)
 }
 
 impl ToolPolicy {
+    #[cfg_attr(verus_keep_ghost, verus_spec(isolated =>
+        ensures
+            #![verifier::proof_note("The isolated dispatch path is selected exactly for dynamic-only handlers")]
+            isolated == (self.sources is DynamicOnly),
+    ))]
+    pub fn dynamic_tools_only(&self) -> bool {
+        matches!(self.sources, ToolSources::DynamicOnly)
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(empty =>
         ensures
             #![verifier::proof_note("An empty list admits no dispatch and is not an unrestricted policy")]
@@ -84,6 +102,7 @@ impl ToolPolicy {
             ok ==> forall|k: Key| #[trigger] permits(final(self), k) ==> permits(old(self), k),
             ok ==> final(self).allowed_tools is Some &&
                 (final(self).allowed_tools->Some_0)@.len() == if limit is NoTools { 0int } else { 2int },
+            final(self).sources == old(self).sources,
             final(self).require_managed_sandbox == old(self).require_managed_sandbox,
             final(self).require_unified_exec == old(self).require_unified_exec,
             final(self).expose_additional_permissions == old(self).expose_additional_permissions,
@@ -171,6 +190,7 @@ impl ToolPolicy {
             (out.allowed_tools is None) == (self.allowed_tools is None && other.allowed_tools is None),
             #![verifier::proof_note("Admit exactly the keys allowed by both policies")]
             forall|k: Key| #[trigger] permits(&out, k) == (permits(self, k) && permits(other, k)),
+            (out.sources is DynamicOnly) == ((self.sources is DynamicOnly) || (other.sources is DynamicOnly)),
             out.require_managed_sandbox == (self.require_managed_sandbox || other.require_managed_sandbox),
             out.require_unified_exec == (self.require_unified_exec || other.require_unified_exec),
             out.expose_additional_permissions == (self.expose_additional_permissions && other.expose_additional_permissions),
@@ -183,6 +203,11 @@ impl ToolPolicy {
         };
         Self {
             allowed_tools,
+            sources: if self.dynamic_tools_only() || other.dynamic_tools_only() {
+                ToolSources::DynamicOnly
+            } else {
+                ToolSources::All
+            },
             require_managed_sandbox: self.require_managed_sandbox || other.require_managed_sandbox,
             require_unified_exec: self.require_unified_exec || other.require_unified_exec,
             expose_additional_permissions: self.expose_additional_permissions

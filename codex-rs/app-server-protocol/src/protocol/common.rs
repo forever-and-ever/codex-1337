@@ -107,10 +107,11 @@ macro_rules! experimental_method_entry {
 
 #[cfg(test)]
 macro_rules! experimental_type_entry {
-    (#[experimental($reason:expr)] $ty:ty) => {
-        stringify!($ty)
+    (#[experimental($reason:expr)] $ty:ty $(, $stable_schema:ty)?) => {
+        // Strip the exported schema name even when the runtime response is generic.
+        [$(stringify!($stable_schema),)? stringify!($ty)][0]
     };
-    ($ty:ty) => {
+    ($ty:ty $(, $stable_schema:ty)?) => {
         ""
     };
 }
@@ -203,6 +204,9 @@ macro_rules! serialization_scope_expr {
 /// `response` types. Also generates a `export_client_responses()` function to
 /// export all response types to TypeScript.
 macro_rules! client_request_definitions {
+    // A history page can reuse its original Vec. Its public schema always describes one array.
+    (@schema $response:ty) => { $response };
+    (@schema $response:ty, $schema:ty) => { $schema };
     (
         $(
             $(#[experimental($reason:expr)])?
@@ -213,6 +217,7 @@ macro_rules! client_request_definitions {
                 serialization: $serialization:ident $( ( $($serialization_args:tt)* ) )?,
                 $(manual_payload_conversion: $manual_payload_conversion:ident,)?
                 response: $response:ty,
+                $(stable_schema: $stable_schema:ty, experimental_schema: $experimental_schema:ty,)?
             }
         ),* $(,)?
     ) => {
@@ -413,24 +418,33 @@ macro_rules! client_request_definitions {
         #[cfg(test)]
         pub(crate) const EXPERIMENTAL_CLIENT_METHOD_RESPONSE_TYPES: &[&str] = &[
             $(
-                experimental_type_entry!($(#[experimental($reason)])? $response),
+                experimental_type_entry!($(#[experimental($reason)])? $response $(, $stable_schema)?),
             )*
         ];
 
         #[cfg(test)]
         pub fn export_client_responses(
             out_dir: &::std::path::Path,
+            experimental_api: bool,
         ) -> ::std::result::Result<(), ::ts_rs::ExportError> {
             $(
-                <$response as ::ts_rs::TS>::export_all_to(out_dir)?;
+                $(if !experimental_api {
+                    <$stable_schema as ::ts_rs::TS>::export_all_to(out_dir)?;
+                } else)? {
+                    <client_request_definitions!(@schema $response $(, $experimental_schema)?) as ::ts_rs::TS>::export_all_to(out_dir)?;
+                }
             )*
             Ok(())
         }
 
         #[cfg(test)]
-        pub(crate) fn visit_client_response_types(v: &mut impl ::ts_rs::TypeVisitor) {
+        pub(crate) fn visit_client_response_types(v: &mut impl ::ts_rs::TypeVisitor, experimental_api: bool) {
             $(
-                v.visit::<$response>();
+                $(if !experimental_api {
+                    v.visit::<$stable_schema>();
+                } else)? {
+                    v.visit::<client_request_definitions!(@schema $response $(, $experimental_schema)?)>();
+                }
             )*
         }
 
@@ -438,10 +452,17 @@ macro_rules! client_request_definitions {
         #[allow(clippy::vec_init_then_push)]
         pub fn export_client_response_schemas(
             out_dir: &::std::path::Path,
+            experimental_api: bool,
         ) -> ::anyhow::Result<Vec<GeneratedSchema>> {
             let mut schemas = Vec::new();
             $(
-                schemas.push(write_json_schema::<$response>(out_dir, stringify!($response))?);
+                // The stable type names the public schema in both export sets.
+                let name = [$(stringify!($stable_schema),)? stringify!($response)][0];
+                schemas.push($(if !experimental_api {
+                    write_json_schema::<$stable_schema>(out_dir, name)?
+                } else)? {
+                    write_json_schema::<client_request_definitions!(@schema $response $(, $experimental_schema)?)>(out_dir, name)?
+                });
             )*
             Ok(schemas)
         }
@@ -694,31 +715,6 @@ client_request_definitions! {
         params: v2::ThreadPredictionRequestParams,
         serialization: thread_id(params.thread_id),
         response: v2::ThreadPredictionRequestResponse,
-    },
-    ThreadGoalSet => "thread/goal/set" {
-        params: v2::ThreadGoalSetParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalSetResponse,
-    },
-    ThreadGoalGet => "thread/goal/get" {
-        params: v2::ThreadGoalGetParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalGetResponse,
-    },
-    ThreadGoalClear => "thread/goal/clear" {
-        params: v2::ThreadGoalClearParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalClearResponse,
-    },
-    ThreadGoalBoxesRead => "thread/goal/boxes/read" {
-        params: v2::ThreadGoalBoxesReadParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalBoxesReadResponse,
-    },
-    ThreadGoalQuotaboxSet => "thread/goal/quotabox/set" {
-        params: v2::ThreadGoalQuotaboxSetParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadGoalQuotaboxSetResponse,
     },
     #[experimental("thread/queue/add")]
     ThreadQueueAdd => "thread/queue/add" {
@@ -1050,9 +1046,12 @@ client_request_definitions! {
     },
     ThreadTurnsList => "thread/turns/list" {
         params: v2::ThreadTurnsListParams,
+        inspect_params: true,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadTurnsListResponse,
+        response: v2::ThreadTurnsListPage<v2::ThreadTurnRows>,
+        stable_schema: v2::ThreadTurnsListResponse,
+        experimental_schema: v2::ThreadTurnsListPage<Vec<v2::ThreadListTurn>>,
     },
     #[experimental("thread/metadata/list")]
     ThreadMetadataList => "thread/metadata/list" {
@@ -1065,14 +1064,24 @@ client_request_definitions! {
         inspect_params: true,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadItemsListResponse,
+        response: v2::ThreadItemsListPage<v2::ThreadItemRows>,
+        stable_schema: v2::ThreadItemsListResponse,
+        experimental_schema: v2::ThreadItemsListPage<Vec<v2::ThreadListEntry>>,
     },
     #[experimental("thread/items/read")]
     ThreadItemsRead => "thread/items/read" {
         params: v2::ThreadItemsReadParams,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadItemsReadResponse,
+        response: v2::ThreadItemsReadResponse<v2::ThreadItemRows>,
+        stable_schema: v2::ThreadItemsReadResponse,
+        experimental_schema: v2::ThreadItemsReadResponse<Vec<v2::ThreadListEntry>>,
+    },
+    #[experimental("thread/images/read")]
+    ThreadImageRead => "thread/images/read" {
+        params: v2::ThreadImageReadParams,
+        serialization: None,
+        response: v2::ThreadImageReadResponse,
     },
     #[experimental("thread/guardianReview")]
     /// Assess a supplied tool call against an idle thread's history without executing it.
@@ -2277,10 +2286,8 @@ server_notification_definitions! {
     ThreadNameUpdated => "thread/name/updated" (v2::ThreadNameUpdatedNotification),
     ThreadSectionChanged => "thread/section/changed" (v2::ThreadSectionChangedNotification),
     ThreadAttachmentUpdated => "thread/attachment/updated" (v2::ThreadAttachmentUpdatedNotification),
-    ThreadGoalUpdated => "thread/goal/updated" (v2::ThreadGoalUpdatedNotification),
     #[experimental("thread/prediction/updated")]
     ThreadPredictionUpdated => "thread/prediction/updated" (v2::ThreadPredictionUpdatedNotification),
-    ThreadGoalCleared => "thread/goal/cleared" (v2::ThreadGoalClearedNotification),
     ThreadWorkStatusUpdated => "thread/workStatus/updated" (v2::ThreadWorkStatusUpdatedNotification),
     ThreadAlarmsUpdated => "thread/alarms/updated" (v2::ThreadAlarmsUpdatedNotification),
     ThreadPromptCacheUpdated => "thread/promptCache/updated" (v2::ThreadPromptCacheUpdatedNotification),
@@ -2879,23 +2886,6 @@ mod tests {
             Some(ClientRequestSerializationScope::Global("account-auth"))
         );
 
-        let thread_goal_set = ClientRequest::ThreadGoalSet {
-            request_id: request_id(),
-            params: v2::ThreadGoalSetParams {
-                origin: None,
-                thread_id: "goal-thread".to_string(),
-                objective: Some("ship it".to_string()),
-                status: None,
-                token_budget: None,
-            },
-        };
-        assert_eq!(
-            thread_goal_set.serialization_scope(),
-            Some(ClientRequestSerializationScope::Thread {
-                thread_id: "goal-thread".to_string()
-            })
-        );
-
         let guardian_approval = ClientRequest::ThreadApproveGuardianDeniedAction {
             request_id: request_id(),
             params: v2::ThreadApproveGuardianDeniedActionParams {
@@ -3004,6 +2994,7 @@ mod tests {
             request_id: request_id(),
             params: v2::ThreadTurnsListParams {
                 thread_id: "thread-1".to_string(),
+                defer_images: false,
                 cursor: None,
                 limit: None,
                 sort_direction: None,
@@ -3016,6 +3007,7 @@ mod tests {
             request_id: request_id(),
             params: v2::ThreadItemsListParams {
                 thread_id: "thread-1".to_string(),
+                defer_images: false,
                 turn_id: None,
                 cursor: None,
                 limit: None,
@@ -3556,6 +3548,7 @@ mod tests {
                 draft: None,
                 openrouter_transport: Default::default(),
                 tool_policy: None,
+                isolated_dynamic_tools: false,
                 disabled_plugin_ids: Vec::new(),
                 thread: v2::Thread {
                     theme: None,
@@ -4690,77 +4683,6 @@ mod tests {
 
         let reason = crate::experimental_api::ExperimentalApi::experimental_reason(&request);
         assert_eq!(reason, Some("command/exec.permissionProfile"));
-    }
-
-    #[test]
-    fn thread_goal_methods_are_not_marked_experimental() {
-        let set_request = ClientRequest::ThreadGoalSet {
-            request_id: RequestId::Integer(1),
-            params: v2::ThreadGoalSetParams {
-                origin: None,
-                thread_id: "thr_123".to_string(),
-                objective: Some("ship goal mode".to_string()),
-                status: Some(v2::ThreadGoalStatus::Active),
-                token_budget: Some(Some(10_000)),
-            },
-        };
-        let get_request = ClientRequest::ThreadGoalGet {
-            request_id: RequestId::Integer(2),
-            params: v2::ThreadGoalGetParams {
-                thread_id: "thr_123".to_string(),
-            },
-        };
-        let clear_request = ClientRequest::ThreadGoalClear {
-            request_id: RequestId::Integer(3),
-            params: v2::ThreadGoalClearParams {
-                origin: None,
-                thread_id: "thr_123".to_string(),
-            },
-        };
-
-        assert_eq!(
-            crate::experimental_api::ExperimentalApi::experimental_reason(&set_request),
-            None
-        );
-        assert_eq!(
-            crate::experimental_api::ExperimentalApi::experimental_reason(&get_request),
-            None
-        );
-        assert_eq!(
-            crate::experimental_api::ExperimentalApi::experimental_reason(&clear_request),
-            None
-        );
-    }
-
-    #[test]
-    fn thread_goal_notifications_are_not_marked_experimental() {
-        let goal = v2::ThreadGoal {
-            thread_id: "thr_123".to_string(),
-            objective: "ship goal mode".to_string(),
-            status: v2::ThreadGoalStatus::Active,
-            token_budget: Some(10_000),
-            tokens_used: 123,
-            time_used_seconds: 45,
-            created_at: 1_700_000_000,
-            updated_at: 1_700_000_123,
-        };
-        let updated = ServerNotification::ThreadGoalUpdated(v2::ThreadGoalUpdatedNotification {
-            thread_id: "thr_123".to_string(),
-            turn_id: None,
-            goal,
-        });
-        let cleared = ServerNotification::ThreadGoalCleared(v2::ThreadGoalClearedNotification {
-            thread_id: "thr_123".to_string(),
-        });
-
-        assert_eq!(
-            crate::experimental_api::ExperimentalApi::experimental_reason(&updated),
-            None
-        );
-        assert_eq!(
-            crate::experimental_api::ExperimentalApi::experimental_reason(&cleared),
-            None
-        );
     }
 
     #[test]

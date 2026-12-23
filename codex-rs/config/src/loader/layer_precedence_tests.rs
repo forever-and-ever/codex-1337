@@ -75,33 +75,6 @@ extra = true
 }
 
 #[tokio::test]
-async fn managed_goal_token_budget_overrides_user_config() -> anyhow::Result<()> {
-    let tmp = tempdir()?;
-    let managed_path = tmp.path().join("managed_config.toml");
-    std::fs::write(
-        tmp.path().join(CONFIG_TOML_FILE),
-        "[goals]\nmax_goal_token_budget = 20000\n",
-    )?;
-    std::fs::write(&managed_path, "[goals]\nmax_goal_token_budget = 5000\n")?;
-
-    let state = load_layers(
-        tmp.path(),
-        AbsolutePathBuf::try_from(tmp.path())?,
-        LoaderOverrides::with_managed_config_path_for_tests(managed_path),
-    )
-    .await?;
-
-    assert_eq!(
-        state
-            .effective_config()
-            .get("goals")
-            .and_then(|goals| goals.get("max_goal_token_budget")),
-        Some(&TomlValue::Integer(5_000))
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn returns_packaged_defaults_when_other_layers_are_missing() {
     let tmp = tempdir().expect("tempdir");
     let managed_path = tmp.path().join("managed_config.toml");

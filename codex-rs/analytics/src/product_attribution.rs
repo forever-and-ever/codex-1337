@@ -80,7 +80,6 @@ pub(crate) fn event_thread_id(event: &TrackEventRequest) -> Option<&str> {
         TrackEventRequest::AppUsed(event) => event.event_params.app.thread_id.as_deref(),
         TrackEventRequest::HookRun(event) => event.event_params.thread_id.as_deref(),
         TrackEventRequest::Compaction(event) => Some(&event.event_params.thread_id),
-        TrackEventRequest::Goal(event) => Some(&event.event_params.thread_id),
         TrackEventRequest::ThreadHintStatus(event) => Some(&event.event_params.thread_id),
         TrackEventRequest::McpRuntimeRefresh(event) => Some(&event.event_params.thread_id),
         TrackEventRequest::TurnEvent(event) => Some(&event.event_params.thread_id),

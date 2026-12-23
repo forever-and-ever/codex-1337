@@ -221,10 +221,10 @@ fn doctor_reports_failed_database_paths() -> Result<()> {
     )?;
 
     for (snapshot_name, failed_paths) in [
-        ("doctor_failed_goals_database", vec![sqlite.goals_db_path()]),
+        ("doctor_failed_state_database", vec![sqlite.state_db_path()]),
         (
             "doctor_failed_multiple_databases",
-            vec![sqlite.goals_db_path(), sqlite.memories_db_path()],
+            vec![sqlite.state_db_path(), sqlite.memories_db_path()],
         ),
     ] {
         for path in &failed_paths {
@@ -310,7 +310,7 @@ fn doctor_redacts_failed_database_paths_in_json() -> Result<()> {
         &config_file,
         format!("sqlite_home = {sqlite_home}\nlog_dir = {sqlite_home}\n{config}"),
     )?;
-    std::fs::write(sqlite.goals_db_path(), "not a SQLite database")?;
+    std::fs::write(sqlite.memories_db_path(), "not a SQLite database")?;
 
     let output = fixture.command()?.args(["doctor", "--json"]).output()?;
     assert_eq!(output.status.code(), Some(1));

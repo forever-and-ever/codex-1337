@@ -386,6 +386,9 @@ pub async fn reload_user_config(sess: &Arc<Session>) {
     Box::pin(sess.reload_user_config_layer()).await;
 }
 
+/// Marks the turn created by `Op::Compact`. Inline compaction stays on the original turn.
+pub(super) struct StandaloneCompaction;
+
 pub async fn compact(sess: &Arc<Session>, sub_id: String) -> CodexResult<()> {
     sess.check_agent_mail_task_start().await?;
     let local_reset = sess.enabled(Feature::TokenBudget);
@@ -413,6 +416,7 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) -> CodexResult<()> {
         turn_context
     };
 
+    turn_context.extension_data.insert(StandaloneCompaction);
     match sess
         .spawn_task(turn_context, Vec::new(), CompactTask)
         .await?
@@ -461,6 +465,7 @@ pub async fn set_thread_memory_mode(sess: &Arc<Session>, sub_id: String, mode: T
 }
 
 pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+    sess.cancel_cloud_catalog_refreshes();
     sess.approval_publications.close();
     if let Some(reporting) = &sess.outcome_reporting {
         reporting.handoffs.close();

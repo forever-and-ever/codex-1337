@@ -534,6 +534,8 @@ struct LogoutCommand {
 struct AppServerCommand {
     #[command(flatten)]
     local_exec: codex_app_server::AppServerLocalExecArgs,
+    #[command(flatten)]
+    server_startup: codex_utils_cli::ServerStartupOptions,
 
     #[command(flatten)]
     startup_config: codex_app_server::StartupConfigArgs,
@@ -981,6 +983,11 @@ async fn dispatch_cli(
 ) -> anyhow::Result<Option<impl Future<Output = anyhow::Result<()>>>> {
     let mut cli = config_override_args::try_parse_from(std::env::args_os())
         .unwrap_or_else(|error| error.exit());
+    let server_validation = if let Some(Subcommand::AppServer(server)) = &cli.subcommand {
+        config_override_args::validate_server_overrides(server, &cli.config_overrides)
+    } else {
+        Ok(())
+    };
     config_override_args::expand_flags(&mut cli)?;
     let MultitoolCli {
         config_overrides: mut root_config_overrides,
@@ -1179,6 +1186,7 @@ async fn dispatch_cli(
         Some(Subcommand::AppServer(app_server_cli)) => {
             let AppServerCommand {
                 local_exec,
+                server_startup,
                 startup_config,
                 cloud_skills_snapshot,
                 subcommand,
@@ -1192,7 +1200,15 @@ async fn dispatch_cli(
                 analytics_default_enabled,
                 auth,
             } = app_server_cli;
+            let log_dir_requested = server_startup.log_dir_requested();
             let strict_config = app_server_strict_config || root_strict_config;
+            if subcommand.is_some() {
+                anyhow::ensure!(
+                    server_startup == codex_utils_cli::ServerStartupOptions::default(),
+                    "server startup flags require a direct `codex app-server` launch. For a managed daemon, set these options in config.toml."
+                );
+            }
+            let legacy_option_warnings = server_startup.apply(&mut root_config_overrides);
             reject_strict_config_for_app_server_subcommand(strict_config, subcommand.as_ref())?;
             reject_remote_mode_for_app_server_subcommand(
                 root_remote.as_deref(),
@@ -1206,7 +1222,7 @@ async fn dispatch_cli(
                 );
                 codex_app_server::print_startup_config(
                     arg0_paths,
-                    root_config_overrides,
+                    server_validation.map(|()| root_config_overrides),
                     LoaderOverrides::default(),
                     strict_config,
                     startup_config,
@@ -1214,6 +1230,7 @@ async fn dispatch_cli(
                 .await?;
                 return Ok(None);
             }
+            server_validation.map_err(anyhow::Error::msg)?;
             match subcommand {
                 None => {
                     let transport = if stdio {
@@ -1232,6 +1249,8 @@ async fn dispatch_cli(
                     }
                     let runtime_options = codex_app_server::AppServerRuntimeOptions {
                         linux_sandbox_pid_namespace: local_exec.linux_sandbox_pid_namespace,
+                        log_dir_requested,
+                        legacy_option_warnings,
                         cloud_skills_snapshot,
                         code_mode_host_transport: code_mode_host.into(),
                         managed_daemon,
@@ -1975,6 +1994,7 @@ async fn run_debug_prompt_input_command(
     codex_skills_extension::install(&mut extensions, |config: &Config| {
         codex_skills_extension::SkillsExtensionConfig {
             include_instructions: config.include_skill_instructions,
+            catalog_layout: config.skill_catalog_layout,
             catalog_deltas_enabled: config
                 .features
                 .enabled(codex_features::Feature::SkillCatalogDeltas),

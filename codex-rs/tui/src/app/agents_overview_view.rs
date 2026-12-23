@@ -128,7 +128,7 @@ pub(super) struct AgentsOverviewRow {
     pub(super) has_voice: bool,
 }
 
-fn display_title(thread: &Thread) -> &str {
+pub(super) fn display_title(thread: &Thread) -> &str {
     let title = thread.name.as_deref().unwrap_or(&thread.preview);
     title.trim().lines().next().unwrap_or("Untitled task")
 }

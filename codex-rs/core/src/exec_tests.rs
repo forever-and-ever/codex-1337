@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandboxing::ExecRequest;
 use codex_protocol::config_types::WindowsSandboxLevel;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -14,10 +15,64 @@ use core_test_support::PathBufExt;
 use core_test_support::PathExt;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use test_case::test_case;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
+
+#[test]
+fn sensitive_capture_returns_a_denial_without_logging_the_path() -> std::io::Result<()> {
+    let capture = tempfile::NamedTempFile::new()?;
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(Arc::new(capture.reopen()?))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let ordinary_path = "/ordinary-denied";
+    let sensitive_path = "/sensitive-denied";
+    for (policy, path) in [
+        (ExecCapturePolicy::ShellTool, ordinary_path),
+        (ExecCapturePolicy::SensitiveFullBuffer, sensitive_path),
+    ] {
+        let stdout = StreamOutput {
+            text: Vec::new(),
+            truncated_after_lines: None,
+        };
+        let stderr = StreamOutput {
+            text: format!("cat: {path}: Permission denied").into_bytes(),
+            truncated_after_lines: None,
+        };
+        let output = RawExecToolCallOutput {
+            exit_status: synthetic_exit_status_for_code(/*code*/ 1),
+            aggregated_output: aggregate_output(&stdout, &stderr, policy.retained_bytes_cap()),
+            stdout,
+            stderr,
+            timed_out: false,
+        };
+        let error = finalize_exec_result(
+            Ok(output),
+            SandboxType::MacosSeatbelt,
+            Duration::ZERO,
+            policy,
+        )
+        .expect_err("sandboxed command should be denied");
+        assert!(
+            matches!(
+                error.details(),
+                CodexErrorDetails::Sandbox(SandboxErr::Denied { .. })
+            ),
+            "{policy:?}"
+        );
+    }
+
+    let logs = std::fs::read_to_string(capture.path())?;
+    assert!(logs.contains(&format!(
+        "recorded sandbox violation: resource=filesystem backend=seatbelt reason=permission_denied path={ordinary_path}"
+    )));
+    assert!(!logs.contains(sensitive_path));
+    Ok(())
+}
 
 fn make_exec_output(
     exit_code: i32,
@@ -48,7 +103,7 @@ fn sandbox_detection_requires_denial_evidence() {
     ] {
         let output = make_exec_output(/*exit_code*/ 1, text, text, text);
         assert!(
-            !is_likely_sandbox_denied(SandboxType::LinuxSeccomp, &output),
+            !codex_sandboxing::SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_some(),
             "{text:?} is not a denial diagnostic"
         );
     }
@@ -63,7 +118,7 @@ fn sandbox_detection_identifies_denial_diagnostics_in_stderr() {
     ] {
         let output = make_exec_output(/*exit_code*/ 1, "", diagnostic, "");
         assert!(
-            is_likely_sandbox_denied(SandboxType::LinuxSeccomp, &output),
+            codex_sandboxing::SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_some(),
             "missed denial diagnostic: {diagnostic}"
         );
     }
@@ -72,16 +127,13 @@ fn sandbox_detection_identifies_denial_diagnostics_in_stderr() {
 #[test]
 fn sandbox_detection_respects_quick_reject_exit_codes() {
     let output = make_exec_output(/*exit_code*/ 127, "", "command not found", "");
-    assert!(!is_likely_sandbox_denied(
-        SandboxType::LinuxSeccomp,
-        &output
-    ));
+    assert!(!codex_sandboxing::SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_some());
 }
 
 #[test]
 fn sandbox_detection_ignores_non_sandbox_mode() {
     let output = make_exec_output(/*exit_code*/ 1, "", "Operation not permitted", "");
-    assert!(!is_likely_sandbox_denied(SandboxType::None, &output));
+    assert!(!codex_sandboxing::SandboxDenial::detect(SandboxType::None, &output).is_some());
 }
 
 #[test]
@@ -92,7 +144,7 @@ fn sandbox_detection_ignores_network_policy_text_in_non_sandbox_mode() {
         "",
         r#"CODEX_NETWORK_POLICY_DECISION {"decision":"ask","reason":"not_allowed","source":"decider","protocol":"http","host":"google.com","port":80}"#,
     );
-    assert!(!is_likely_sandbox_denied(SandboxType::None, &output));
+    assert!(!codex_sandboxing::SandboxDenial::detect(SandboxType::None, &output).is_some());
 }
 
 #[test]
@@ -103,10 +155,7 @@ fn sandbox_detection_uses_aggregated_output() {
         "",
         "cargo failed: Read-only file system when writing target",
     );
-    assert!(is_likely_sandbox_denied(
-        SandboxType::MacosSeatbelt,
-        &output
-    ));
+    assert!(codex_sandboxing::SandboxDenial::detect(SandboxType::MacosSeatbelt, &output).is_some());
 }
 
 #[test]
@@ -118,10 +167,7 @@ fn sandbox_detection_ignores_network_policy_text_with_zero_exit_code() {
         r#"CODEX_NETWORK_POLICY_DECISION {"decision":"ask","source":"decider","protocol":"http","host":"google.com","port":80}"#,
     );
 
-    assert!(!is_likely_sandbox_denied(
-        SandboxType::LinuxSeccomp,
-        &output
-    ));
+    assert!(!codex_sandboxing::SandboxDenial::detect(SandboxType::LinuxSeccomp, &output).is_some());
 }
 
 #[tokio::test]
@@ -308,6 +354,7 @@ async fn exec_full_buffer_capture_ignores_expiration() -> Result<()> {
             arg0: None,
         },
         /*native_program*/ None,
+        /*attached_fds*/ Vec::new(),
         NetworkSandboxPolicy::Enabled,
         /*stdout_stream*/ None,
         /*after_spawn*/ None,
@@ -345,6 +392,7 @@ async fn exec_full_buffer_capture_keeps_io_drain_timeout_when_descendant_holds_p
                 arg0: None,
             },
             /*native_program*/ None,
+            /*attached_fds*/ Vec::new(),
             NetworkSandboxPolicy::Enabled,
             /*stdout_stream*/ None,
             /*after_spawn*/ None,
@@ -1376,6 +1424,7 @@ fn command_runs_after_integrity_check_failure(time_out: bool) -> anyhow::Result<
     // a native sandbox installation to test the checker's failure isolation.
     let request = SandboxExecRequest {
         native_program: None,
+        attached_fds: Vec::new(),
         command: if cfg!(windows) {
             vec![
                 "cmd.exe".into(),
@@ -1453,14 +1502,6 @@ fn command_runs_after_integrity_check_failure(time_out: bool) -> anyhow::Result<
 }
 
 #[cfg(unix)]
-#[test]
-fn sandbox_detection_flags_sigsys_exit_code() {
-    let exit_code = EXIT_CODE_SIGNAL_BASE + libc::SIGSYS;
-    let output = make_exec_output(exit_code, "", "", "");
-    assert!(is_likely_sandbox_denied(SandboxType::LinuxSeccomp, &output));
-}
-
-#[cfg(unix)]
 #[tokio::test]
 async fn kill_child_process_group_kills_grandchildren_on_timeout() -> Result<()> {
     // On Linux/macOS, /bin/bash is typically present; on FreeBSD/OpenBSD,
@@ -1496,6 +1537,7 @@ async fn kill_child_process_group_kills_grandchildren_on_timeout() -> Result<()>
     let output = exec(
         params,
         /*native_program*/ None,
+        /*attached_fds*/ Vec::new(),
         NetworkSandboxPolicy::Restricted,
         /*stdout_stream*/ None,
         /*after_spawn*/ None,

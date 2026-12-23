@@ -91,7 +91,6 @@ async fn open_with_retries(
     reader::open_once(path, metrics, scope).await
 }
 
-#[cfg(test)]
 pub(crate) use path::compressed_rollout_path;
 
 pub(crate) fn is_compressed_rollout_path(path: &Path) -> bool {

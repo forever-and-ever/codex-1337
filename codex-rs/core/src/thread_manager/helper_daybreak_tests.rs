@@ -561,105 +561,70 @@ async fn copied_program_rechecks_the_spawning_turn_owner() {
     root.thread.shutdown_and_wait().await.expect("stop root");
 }
 
+#[test_case::test_case(true, CyberAccessProgram::DaybreakBlue; "daybreak")]
+#[test_case::test_case(false, CyberAccessProgram::Standard; "standard")]
 #[tokio::test]
-async fn goal_daybreak_retains_saved_choice_without_leaking_to_foreground() {
-    let home = tempdir().expect("create test home");
-    let blue = CyberAccessProgram::DaybreakBlue;
-    let red = CyberAccessProgram::DaybreakRed;
-    let standard = CyberAccessProgram::Standard;
-    let (config, mut manager, mut turns) =
-        paused_helpers(home.path(), Some(vec![blue, red, standard])).await;
-    Arc::get_mut(&mut manager.state)
-        .expect("unshared manager")
-        .auth_manager = codex_login::AuthManager::from_auth_for_testing_with_home(
-        CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        home.path().to_owned(),
-    );
-    let root = manager
-        .start_thread(StartThreadOptions::new(config))
-        .await
-        .expect("start root");
-    let thread = &root.thread;
-    save_choice(thread, /*enabled*/ true).await;
-    let saved = thread.capture_saved_goal_daybreak().await;
-    assert!(saved.is_some());
-
-    save_choice(thread, /*enabled*/ false).await;
-    thread
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(text()).on_start(TurnStartOptions {
-                cyber_access_program: Some(red),
-                ..Default::default()
-            }),
-        )
-        .await
-        .expect("admit foreground turn with explicit override");
-    let foreground = admitted_turn(&mut turns, thread).await;
-    assert_eq!(foreground.cyber_access_program, Some(red));
-
-    let goal_request = || {
-        TurnInputRequest::user_input(Vec::new()).on_start(TurnStartOptions {
-            turn_trigger: Some("goal".to_owned()),
-            ..Default::default()
-        })
-    };
-    assert_eq!(
-        thread
-            .start_goal_turn_if_idle(goal_request(), saved.clone())
-            .await
-            .unwrap(),
-        crate::StartIfIdleSubmission::NotSubmitted {
-            reason: crate::NotSubmittedReason::NotIdle,
-        }
-    );
-
-    thread
-        .session
-        .abort_all_tasks(TurnAbortReason::Interrupted)
-        .await;
-    thread
-        .start_goal_turn_if_idle(goal_request(), saved.clone())
-        .await
-        .unwrap();
-    let continuation = admitted_turn(&mut turns, thread).await;
-    assert_eq!(continuation.cyber_access_program, Some(blue));
-
-    thread
-        .session
-        .abort_all_tasks(TurnAbortReason::Interrupted)
-        .await;
-    thread
-        .start_or_steer_turn(TurnInputRequest::user_input(text()))
-        .await
-        .unwrap();
-    let next_foreground = admitted_turn(&mut turns, thread).await;
-    assert_eq!(next_foreground.cyber_access_program, None);
-
-    let auth = manager.auth_manager();
-    codex_login::auth::login_with_chatgpt_auth_tokens(
+async fn nested_helper_uses_resolved_program_when_catalog_metadata_is_missing(
+    enabled: bool,
+    expected: CyberAccessProgram,
+) -> anyhow::Result<()> {
+    let home = tempdir()?;
+    let (mut config, manager, mut turns) = paused_helpers(
         home.path(),
-        "header.e30.changed",
-        "other-account",
-        /*chatgpt_plan_type*/ None,
+        Some(vec![
+            CyberAccessProgram::DaybreakBlue,
+            CyberAccessProgram::Standard,
+        ]),
     )
-    .expect("switch account");
-    auth.reload().await;
-    thread
+    .await;
+    let root = manager
+        .start_thread(StartThreadOptions::new(config.clone()))
+        .await?;
+    save_choice(&root.thread, enabled).await;
+    root.thread
+        .start_or_steer_turn(TurnInputRequest::user_input(text()))
+        .await?;
+    let root_turn = admitted_turn(&mut turns, &root.thread).await;
+    let child = spawn_child(
+        &manager,
+        &config,
+        &root.thread,
+        &root_turn,
+        SpawnProgramSource::ParentTurn,
+    )
+    .await?;
+    let worker = admitted_turn(&mut turns, &child).await;
+    assert_eq!(worker.cyber_access_program, Some(expected));
+
+    config.model = Some("uncatalogued-helper".to_owned());
+    let nested = spawn_child(
+        &manager,
+        &config,
+        &child,
+        &worker,
+        SpawnProgramSource::ParentTurn,
+    )
+    .await?;
+    let nested_turn = admitted_turn(&mut turns, &nested).await;
+    assert!(nested_turn.model_info().available_access_programs.is_none());
+    assert_eq!(nested_turn.cyber_access_program, Some(expected));
+    assert_eq!(
+        crate::agent::helper_daybreak::turn::explicit_program_for_spawn(&nested_turn),
+        None
+    );
+
+    save_choice(&nested, !enabled).await;
+    nested
         .session
         .abort_all_tasks(TurnAbortReason::Interrupted)
         .await;
-    thread
-        .start_goal_turn_if_idle(goal_request(), saved)
-        .await
-        .expect("admit and reject old owner's program before sampling");
-    let switched = admitted_turn(&mut turns, thread).await;
-    assert_eq!(switched.cyber_access_program, None);
-    let error = switched
-        .extension_data
-        .get::<crate::agent::helper_daybreak::turn::SavedProgramResolution>()
-        .expect("guard old owner's choice")
-        .validate()
-        .expect_err("account switch invalidates old preference");
-    assert!(error.to_string().contains("account for this goal"));
-    thread.shutdown_and_wait().await.expect("shut down root");
+    nested
+        .start_or_steer_turn(TurnInputRequest::user_input(text()))
+        .await?;
+    let local = admitted_turn(&mut turns, &nested).await;
+    assert_eq!(local.cyber_access_program, None);
+    nested.shutdown_and_wait().await?;
+    child.shutdown_and_wait().await?;
+    root.thread.shutdown_and_wait().await?;
+    Ok(())
 }

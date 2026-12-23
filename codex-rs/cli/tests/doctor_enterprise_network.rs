@@ -82,7 +82,7 @@ async fn network_only_selects_checks_without_database_or_mcp_scans() -> Result<(
         .await;
     let sqlite =
         SqliteConfig::new_for_testing(AbsolutePathBuf::try_from(home.path().to_path_buf())?);
-    let database = sqlite.goals_db_path();
+    let database = sqlite.memories_db_path();
     std::fs::write(&database, "not a SQLite database")?;
     let mcp_url = format!("{}/unrelated-mcp", server.uri());
     let output = local_command(&home)?

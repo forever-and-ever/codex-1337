@@ -182,7 +182,23 @@ impl App {
         self.config.model_reasoning_effort = self.chat_widget.current_reasoning_effort();
         self.config.service_tier = self.chat_widget.draft_model().service_tier;
         self.pending_startup_thread_start = true;
-        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::default();
+        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
+            &self.cli_kv_overrides,
+            &self.harness_overrides,
+            &self.loader_overrides,
+        );
+        if matches!(
+            self.runtime_approval_policy_override,
+            Some(super::RuntimeApprovalPolicyOverride::Explicit(_))
+        ) || self
+            .runtime_permission_profile_override
+            .as_ref()
+            .is_some_and(|p| {
+                p.turn_override == super::RuntimePermissionProfileTurnOverride::LegacySandbox
+            })
+        {
+            launch_choices.set_initial_permission_preset(&self.config);
+        }
         launch_choices.draft = Some(self.chat_widget.draft_context.clone());
         // Thread start expresses batch as a model selector; settings/update has a transport field.
         launch_choices.model = self.config.model.as_ref().map(|model| {

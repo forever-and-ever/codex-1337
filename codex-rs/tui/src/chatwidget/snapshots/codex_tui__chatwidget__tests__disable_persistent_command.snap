@@ -1,0 +1,13 @@
+---
+source: tui/src/chatwidget/tests/slash_commands.rs
+expression: menu
+---
+  • Ready
+
+────────────────────────────────────────────────────────────────────────────────
+› /persistent  disable persistent mode
+
+› /persistent
+                                                                              󰜗
+  GPT-5.5 persistent · /tmp/project
+                                                                   ∞ Persistent

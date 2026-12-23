@@ -9,8 +9,10 @@ use codex_protocol::config_types::ForcedLoginMethod;
 use codex_protocol::config_types::SandboxMode;
 use codex_protocol::config_types::ToolResultLogConfig;
 use codex_protocol::config_types::WebSearchMode;
+use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::permissions::grants_root_write;
 use codex_protocol::protocol::AskForApproval;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
@@ -34,6 +36,7 @@ use crate::ManagedHooksRequirementsToml;
 use crate::McpServerRequirement;
 use crate::PluginRequirementsToml;
 use crate::RequirementsExecPolicy;
+use crate::WorkspaceAnnouncementToml;
 use crate::browser_computer_use_requirements::BrowserUseRequirementsToml;
 use crate::browser_computer_use_requirements::ComputerUseRequirementsToml;
 use crate::config_toml::ConfigToml;
@@ -1284,6 +1287,12 @@ pub struct ConfigRequirementsToml {
     pub hooks: Option<ManagedHooksRequirementsToml>,
     pub mcp_servers: Option<BTreeMap<String, McpServerRequirement>>,
     pub plugins: Option<BTreeMap<String, PluginRequirementsToml>>,
+    /// Ordered workspace announcements. A higher-priority list replaces the entire list.
+    #[serde(
+        default,
+        deserialize_with = "crate::workspace_announcements::deserialize"
+    )]
+    pub workspace_announcements: Option<Vec<WorkspaceAnnouncementToml>>,
     pub marketplaces: Option<MarketplaceRequirementsToml>,
     pub otel: Option<Box<OtelRequirementsToml>>,
     pub apps: Option<AppsRequirementsToml>,
@@ -1443,6 +1452,7 @@ pub struct ConfigRequirementsWithSources {
     pub hooks: Option<Sourced<ManagedHooksRequirementsToml>>,
     pub mcp_servers: Option<Sourced<BTreeMap<String, McpServerRequirement>>>,
     pub plugins: Option<Sourced<BTreeMap<String, PluginRequirementsToml>>>,
+    pub workspace_announcements: Option<Sourced<Vec<WorkspaceAnnouncementToml>>>,
     pub marketplaces: Option<Sourced<MarketplaceRequirementsToml>>,
     pub otel: Option<Box<Sourced<OtelRequirementsToml>>>,
     pub apps: Option<Sourced<AppsRequirementsToml>>,
@@ -1533,6 +1543,7 @@ impl ConfigRequirementsWithSources {
             hooks: _,
             mcp_servers: _,
             plugins: _,
+            workspace_announcements: _,
             marketplaces: _,
             otel: _,
             apps: _,
@@ -1607,6 +1618,7 @@ impl ConfigRequirementsWithSources {
                 hooks,
                 mcp_servers,
                 plugins,
+                workspace_announcements,
                 marketplaces,
                 rules,
                 enforce_residency,
@@ -1706,6 +1718,7 @@ impl ConfigRequirementsWithSources {
             hooks,
             mcp_servers,
             plugins,
+            workspace_announcements,
             marketplaces,
             otel,
             apps,
@@ -1771,6 +1784,7 @@ impl ConfigRequirementsWithSources {
             hooks: hooks.map(|sourced| sourced.value),
             mcp_servers: mcp_servers.map(|sourced| sourced.value),
             plugins: plugins.map(|sourced| sourced.value),
+            workspace_announcements: workspace_announcements.map(|sourced| sourced.value),
             marketplaces: marketplaces.map(|sourced| sourced.value),
             otel: otel.map(|sourced| Box::new(sourced.value)),
             apps: apps.map(|sourced| sourced.value),
@@ -1817,6 +1831,20 @@ pub enum SandboxModeRequirement {
 
     #[serde(rename = "external-sandbox")]
     ExternalSandbox,
+}
+
+impl SandboxModeRequirement {
+    pub fn for_allowlist(profile: &PermissionProfile) -> Self {
+        if let PermissionProfile::Managed {
+            file_system: ManagedFileSystemPermissions::Restricted { entries, .. },
+            ..
+        } = profile
+            && grants_root_write(entries)
+        {
+            return Self::DangerFullAccess;
+        }
+        sandbox_mode_requirement_for_permission_profile(profile)
+    }
 }
 
 impl From<SandboxMode> for SandboxModeRequirement {
@@ -1923,6 +1951,7 @@ impl ConfigRequirementsToml {
                 .plugins
                 .as_ref()
                 .is_none_or(|plugins| plugins.values().all(PluginRequirementsToml::is_empty))
+            && self.workspace_announcements.is_none()
             && self
                 .marketplaces
                 .as_ref()
@@ -2332,6 +2361,7 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             hooks,
             mcp_servers,
             plugins,
+            workspace_announcements: _,
             marketplaces,
             otel,
             apps: _apps,
@@ -2472,7 +2502,7 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
 
                 let requirement_source_for_error = requirement_source.clone();
                 let constrained = Constrained::new(default_permission_profile, move |candidate| {
-                    let mode = sandbox_mode_requirement_for_permission_profile(candidate);
+                    let mode = SandboxModeRequirement::for_allowlist(candidate);
                     if modes.contains(&mode) {
                         Ok(())
                     } else {

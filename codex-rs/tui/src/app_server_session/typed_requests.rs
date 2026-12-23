@@ -56,11 +56,6 @@ typed_requests! {
     thread_metadata_update(api::ThreadMetadataUpdateParams) -> api::ThreadMetadataUpdateResponse = ThreadMetadataUpdate;
     thread_memory_mode_set(api::ThreadMemoryModeSetParams) -> api::ThreadMemoryModeSetResponse = ThreadMemoryModeSet;
     memory_reset(Option<()>) -> api::MemoryResetResponse = MemoryReset;
-    thread_goal_get(api::ThreadGoalGetParams) -> api::ThreadGoalGetResponse = ThreadGoalGet;
-    thread_goal_set(api::ThreadGoalSetParams) -> api::ThreadGoalSetResponse = ThreadGoalSet;
-    thread_goal_clear(api::ThreadGoalClearParams) -> api::ThreadGoalClearResponse = ThreadGoalClear;
-    thread_goal_boxes_read(api::ThreadGoalBoxesReadParams) -> api::ThreadGoalBoxesReadResponse = ThreadGoalBoxesRead;
-    thread_goal_quotabox_set(api::ThreadGoalQuotaboxSetParams) -> api::ThreadGoalQuotaboxSetResponse = ThreadGoalQuotaboxSet;
     thread_branches_read(api::ThreadBranchesReadParams) -> api::ThreadBranchesReadResponse = ThreadBranchesRead;
     thread_branches_page(api::ThreadBranchesPageParams) -> api::ThreadBranchesPageResponse = ThreadBranchesPage;
     thread_branches_checkout(api::ThreadBranchesCheckoutParams) -> api::ThreadRevertResponse = ThreadBranchesCheckout;

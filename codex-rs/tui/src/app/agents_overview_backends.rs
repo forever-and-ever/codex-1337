@@ -258,6 +258,20 @@ enum Read<'a> {
 }
 
 impl App {
+    pub(super) fn marked_thread(&self, key: AgentsOverviewThread) -> Option<&Thread> {
+        if let Some(thread) = self.browser_inventory_thread(key) {
+            return Some(thread);
+        }
+        if key.backend == self.agents_overview_owner() {
+            return self.agents_overview.threads.get(&key.thread_id)?.as_ref();
+        }
+        let observer = self.agents_overview.backends.observers.get(&key.backend)?;
+        observer
+            .recent
+            .rows
+            .get(&key.thread_id)
+            .map(|(thread, _)| thread)
+    }
     pub(super) fn agents_overview_observer(
         &mut self,
         backend: BackendId,
@@ -797,70 +811,81 @@ pub(super) async fn supplement_families(
     mut pending: Vec<String>,
 ) -> Result<(), InventoryError> {
     let mut seen = rows.keys().map(ToString::to_string).collect::<HashSet<_>>();
-    let mut kinds = crate::resume_source_kinds(true);
-    kinds.push(ThreadSourceKind::SubAgentThreadSpawn);
     loop {
         pending.retain(|id| seen.insert(id.clone()));
         if pending.is_empty() {
-            break;
+            return Ok(());
         }
         let mut parents = Vec::new();
-        for ids in pending.chunks(100) {
-            let mut cursor = None;
-            let mut cursors = HashSet::new();
-            loop {
-                let page = handle
-                    .request_typed::<ThreadListResponse>(ClientRequest::ThreadList {
-                        request_id: RequestId::String(Uuid::new_v4().to_string()),
-                        params: ThreadListParams {
-                            current_account_only: true,
-                            included_thread_ids: Some(ids.to_vec()),
-                            model_providers: Some(Vec::new()),
-                            source_kinds: Some(kinds.clone()),
-                            archived: Some(false),
-                            use_state_db_only: true,
-                            cursor,
-                            limit: Some(100),
-                            include_attached_threads: false,
-                            excluded_thread_ids: None,
-                            sort_key: None,
-                            sort_direction: None,
-                            originators: None,
-                            section_id: None,
-                            project_id: None,
-                            cwd: None,
-                            search_term: None,
-                            parent_thread_id: None,
-                            ancestor_thread_id: None,
-                            attached_to_thread_id: None,
-                        },
-                    })
-                    .await
-                    .map_err(|err| InventoryError::offline(err.to_string()))?;
-                let next = page.next_cursor.clone();
-                for (mut thread, unread) in listed_threads(page) {
-                    if thread.ephemeral
-                        || thread.attached_to_thread_id.is_some()
-                        || !ids.contains(&thread.id)
-                    {
-                        continue;
-                    }
-                    normalize_parents(std::iter::once(&mut thread));
-                    if let Some(parent) = &thread.parent_thread_id {
-                        parents.push(parent.clone());
-                    }
-                    if let Ok(id) = ThreadId::from_string(&thread.id) {
-                        rows.insert(id, (thread, unread));
-                    }
-                }
-                let Some(next) = next else { break };
-                if !cursors.insert(next.clone()) {
-                    return Err(InventoryError::offline("repeated family metadata cursor"));
-                }
-                cursor = Some(next);
+        indexed_threads(handle, &pending, |id, thread, unread| {
+            if let Some(parent) = &thread.parent_thread_id {
+                parents.push(parent.clone());
             }
-        }
+            rows.insert(id, (thread, unread));
+        })
+        .await?;
         pending = parents;
+    }
+}
+
+pub(super) async fn indexed_threads(
+    handle: &AppServerRequestHandle,
+    pending: &[String],
+    mut accept: impl FnMut(ThreadId, Thread, bool),
+) -> Result<(), InventoryError> {
+    let mut kinds = crate::resume_source_kinds(true);
+    kinds.push(ThreadSourceKind::SubAgentThreadSpawn);
+    for ids in pending.chunks(100) {
+        let mut cursor = None;
+        let mut cursors = HashSet::new();
+        loop {
+            let page = handle
+                .request_typed::<ThreadListResponse>(ClientRequest::ThreadList {
+                    request_id: RequestId::String(Uuid::new_v4().to_string()),
+                    params: ThreadListParams {
+                        current_account_only: true,
+                        included_thread_ids: Some(ids.to_vec()),
+                        model_providers: Some(Vec::new()),
+                        source_kinds: Some(kinds.clone()),
+                        archived: Some(false),
+                        use_state_db_only: true,
+                        cursor,
+                        limit: Some(100),
+                        include_attached_threads: false,
+                        excluded_thread_ids: None,
+                        sort_key: None,
+                        sort_direction: None,
+                        originators: None,
+                        section_id: None,
+                        project_id: None,
+                        cwd: None,
+                        search_term: None,
+                        parent_thread_id: None,
+                        ancestor_thread_id: None,
+                        attached_to_thread_id: None,
+                    },
+                })
+                .await
+                .map_err(|err| InventoryError::offline(err.to_string()))?;
+            let next = page.next_cursor.clone();
+            for (mut thread, unread) in listed_threads(page) {
+                if thread.ephemeral
+                    || thread.attached_to_thread_id.is_some()
+                    || !ids.contains(&thread.id)
+                {
+                    continue;
+                }
+                normalize_parents(std::iter::once(&mut thread));
+                if let Ok(id) = ThreadId::from_string(&thread.id) {
+                    accept(id, thread, unread);
+                }
+            }
+            let Some(next) = next else { break };
+            if !cursors.insert(next.clone()) {
+                return Err(InventoryError::offline("repeated family metadata cursor"));
+            }
+            cursor = Some(next);
+        }
     }
     Ok(())
 }

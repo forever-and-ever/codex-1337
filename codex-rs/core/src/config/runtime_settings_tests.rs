@@ -208,25 +208,6 @@ async fn fresh_memory_profiles_preserve_explicit_version_and_transition_opt_out(
 }
 
 #[tokio::test]
-async fn goal_max_token_budget_requires_positive_integer() {
-    let config = load_base_toml(
-        tempdir().expect("tempdir").abs(),
-        "[goals]\nmax_goal_token_budget = 25000\n",
-    )
-    .await
-    .expect("positive goal token budget should load");
-    assert_eq!(config.max_goal_token_budget, Some(25_000));
-
-    for invalid in ["0", "-1", "1.5", "\"100\""] {
-        let config = format!("[goals]\nmax_goal_token_budget = {invalid}\n");
-        assert!(
-            toml::from_str::<ConfigToml>(&config).is_err(),
-            "invalid goal token budget should be rejected: {invalid}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn load_config_resolves_experimental_request_user_input_enabled() -> std::io::Result<()> {
     let codex_home = tempdir()?;
     let config = load_base_config(

@@ -41,9 +41,9 @@ async fn startup_reports_shared_and_fallback_recovery() -> Result<()> {
         .await?;
         pool.close().await;
 
-        // Memories recover inside the pool opener; the unreadable goals header forces
-        // the outer startup fallback and a retry after that first recovery.
-        tokio::fs::write(sqlite.goals_db_path(), b"damaged goals database").await?;
+        // A damaged state header forces the outer fallback. Memory integrity is
+        // checked separately when opening the recovered runtime.
+        tokio::fs::write(sqlite.state_db_path(), b"damaged state database").await?;
 
         let read_timeout = Duration::from_secs(/*secs*/ 30);
         let mut server = TestAppServer::builder()
@@ -69,7 +69,7 @@ async fn startup_reports_shared_and_fallback_recovery() -> Result<()> {
             assert!(details.contains(&backup.path().display().to_string()));
         }
         assert!(details.contains(&sqlite.memories_db_path().display().to_string()));
-        assert!(details.contains(&sqlite.goals_db_path().display().to_string()));
+        assert!(details.contains(&sqlite.state_db_path().display().to_string()));
         let backup_dir = backups
             .iter()
             .map(std::fs::DirEntry::path)

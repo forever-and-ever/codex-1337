@@ -36,11 +36,12 @@ async fn selected_profile_controls_submit_before_the_first_frame() -> anyhow::Re
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await?;
         assert_eq!(
             (
-                presentation.screen.keymap.composer.submit,
+                presentation.screen.keymap.composer.submit.clone(),
                 presentation.screen.disable_paste_burst,
                 presentation.screen.max_conversation_width,
             ),
@@ -82,6 +83,7 @@ async fn first_frame_respects_screen_and_status_line_overrides() -> anyhow::Resu
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await?;
         assert_eq!(
@@ -114,11 +116,53 @@ async fn incompatible_screen_options_fail_before_taking_the_terminal() -> anyhow
             },
             Vec::new(),
             /*config_cwd*/ None,
+            std::future::ready(Ok(crate::motion::MotionMode::Animated)),
         )
         .await
         .err()
         .expect("incompatible terminal config should fail");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_loads_before_the_motion_probe_finishes() -> anyhow::Result<()> {
+    use crate::motion::MotionMode;
+
+    let home = tempfile::tempdir()?;
+    let cli = Cli::try_parse_from(["codex"])?;
+    let config = home.path().join("config.toml");
+    let overrides = LoaderOverrides {
+        ignore_project_config: true,
+        ..LoaderOverrides::without_managed_config_for_tests()
+    };
+    std::fs::write(&config, "[tui]\nanimations = true\n")?;
+    let presentation = load(
+        &cli,
+        home.path(),
+        overrides.clone(),
+        Vec::new(),
+        /*config_cwd*/ None,
+        async {
+            // The bootstrap snapshot must already have been read when we wait for motion.
+            std::fs::write(&config, "[invalid")?;
+            tokio::task::yield_now().await;
+            Ok(MotionMode::Reduced)
+        },
+    )
+    .await?;
+    assert!(presentation.screen.welcome_enabled);
+    let invalid = load(
+        &cli,
+        home.path(),
+        overrides,
+        Vec::new(),
+        /*config_cwd*/ None,
+        async { panic!("invalid config must not wait for motion") },
+    )
+    .await;
+    assert!(invalid.is_err());
     Ok(())
 }

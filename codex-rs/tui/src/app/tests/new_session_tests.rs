@@ -415,6 +415,9 @@ async fn replacement_uses_server_defaults_and_preserves_explicit_launch_settings
                 client_home.path().to_path_buf(),
             ));
         match explicit {
+            "network_only" => app
+                .cli_kv_overrides
+                .push(("network.enabled".into(), false.into())),
             "model" => app.harness_overrides.model = Some("cli-model".to_string()),
             "effort" => app.cli_kv_overrides.push((
                 "model_reasoning_effort".to_string(),

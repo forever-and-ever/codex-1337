@@ -9,6 +9,7 @@ use crate::ExtensionData;
 
 mod selection;
 pub use selection::ToolPolicy;
+pub use selection::ToolSources;
 
 /// Host callback returning an optional restriction for the current model step.
 /// The arguments are the current configuration, session source, and session store.
@@ -29,6 +30,7 @@ impl Default for ToolPolicy {
     fn default() -> Self {
         Self {
             allowed_tools: None,
+            sources: ToolSources::All,
             require_managed_sandbox: false,
             require_unified_exec: false,
             expose_additional_permissions: true,

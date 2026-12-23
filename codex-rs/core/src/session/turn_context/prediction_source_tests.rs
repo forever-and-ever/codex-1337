@@ -53,7 +53,8 @@ async fn prediction_source_records_admission_and_tracks_model_switches(
                 finish: Arc::clone(&finish),
             },
         )
-        .await;
+        .await
+        .expect("admit prediction source");
     let source = data.get::<PredictionSource>().expect("admitted source");
     assert_eq!(source.turn_id, id);
     assert_eq!(

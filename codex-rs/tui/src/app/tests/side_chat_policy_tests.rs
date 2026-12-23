@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
+use crate::app_server_session::SideChatStorage;
 use crate::sidebar_chooser::side_chat_label;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ClientRequest;
@@ -11,6 +12,7 @@ use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 /// Captures one real model request and waits until its turn can be inherited by a fork.
 pub(super) async fn ask(
@@ -56,9 +58,30 @@ pub(super) async fn ask(
 
 #[tokio::test]
 async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
+    check_side_chat_first_request(SideChatStorage::Temporary).await
+}
+
+#[tokio::test]
+async fn saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode() -> Result<()> {
+    check_side_chat_first_request(SideChatStorage::Attached).await
+}
+
+async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
     let mut app = make_test_app().await;
     let model = responses::start_mock_server().await;
-    app_test_support::MockResponsesConfig::new(&model.uri()).write(&app.config.codex_home)?;
+    let mut info = codex_models_manager::model_info::model_info_from_slug("mock-model");
+    info.supports_reasoning_effort_updates = true;
+    info.use_responses_lite = true;
+    info.default_reasoning_level = Some(ReasoningEffortConfig::Low);
+    let catalog = app.config.codex_home.as_path().join("catalog.json");
+    std::fs::write(&catalog, serde_json::to_vec(&json!({"models": [info]}))?)?;
+    app_test_support::MockResponsesConfig::new(&model.uri())
+        .with_model("custom/mock-model")
+        .with_provider_name("OpenAI")
+        .with_provider_config("supports_websockets = false")
+        .with_root_config(&format!("model_catalog_json = {catalog:?}"))
+        .with_root_config("model_reasoning_effort = 'persistent'")
+        .write(&app.config.codex_home)?;
     app.config = app
         .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
         .await?;
@@ -73,45 +96,81 @@ async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
         /*initial_user_message*/ None,
     )
     .await?;
-    ask(&mut server, &model, parent, "Parent question").await?;
+    let parent_request = ask(&mut server, &model, parent, "Parent question").await?;
+    assert!(
+        parent_request
+            .message_input_texts("developer")
+            .iter()
+            .any(|text| text.starts_with("<persistent_mode>"))
+    );
 
     let prepared = server
         .prepare_side_thread(
             crate::app_server_session::session_preparation::RequestPolicy::Unbounded,
             &app.local_settings,
             app.side_fork_config(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             parent,
             None,
         )
-        .with_storage(crate::app_server_session::SideChatStorage::Temporary)
+        .with_storage(storage)
         .run()
         .await;
+    assert_eq!(prepared.observations.side_storage, Some(storage));
     server.apply_session_observations(prepared.observations)?;
     let fork = prepared.result?;
+    assert_eq!(fork.session.reasoning_effort, None);
     let child = ask(&mut server, &model, fork.session.thread_id, "Side question").await?;
+    assert_eq!(child.body_json()["reasoning"]["effort"], "disabled");
+    assert!(child.input().starts_with(&parent_request.input()));
+    assert_eq!(
+        child.inputs_of_type("configuration_update"),
+        vec![
+            json!({"type": "configuration_update", "reasoning": {"effort": "disabled"}}),
+            json!({"type": "configuration_update", "reasoning": {"effort": "low"}}),
+        ]
+    );
+    let instructions = child.message_input_texts("developer");
+    assert!(instructions.iter().any(|text| {
+        text.contains("The previously provided persistent-mode instructions no longer apply.")
+    }));
     let policy = child
         .message_input_texts("developer")
         .into_iter()
-        .find(|text| {
-            text.contains(
-                &codex_context_fragments::SideConversationPolicy::Temporary.instructions(None),
-            )
-        })
+        .find(|text| text.contains(&storage.policy().instructions(None)))
         .unwrap_or_else(|| {
             panic!(
                 "first child request must contain the side-chat developer policy: {:?}",
                 child.message_input_texts("developer")
             )
         });
-    assert!(policy.contains("Scheduled updates"));
-    assert!(policy.contains("main conversation without calling create_worktree"));
+    if storage == SideChatStorage::Temporary {
+        assert!(policy.contains("Scheduled updates"));
+        assert!(policy.contains("main conversation without calling create_worktree"));
+    }
     assert!(
         child
             .message_input_texts("user")
             .iter()
             .any(|text| text.starts_with("Side conversation boundary."))
     );
+
+    // A resumed parent can have no saved effort even when config.toml selects Persistent.
+    app.chat_widget.set_reasoning_effort(/*effort*/ None);
+    let unset = server
+        .prepare_side_thread(
+            crate::app_server_session::session_preparation::RequestPolicy::Unbounded,
+            &app.local_settings,
+            app.side_fork_config(),
+            /*parent_permissions*/ None,
+            parent,
+            None,
+        )
+        .with_storage(storage)
+        .run()
+        .await;
+    server.apply_session_observations(unset.observations)?;
+    assert_eq!(unset.result?.session.reasoning_effort, None);
     server.shutdown().await?;
     Ok(())
 }

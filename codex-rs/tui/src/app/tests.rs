@@ -1,5 +1,7 @@
 //! App-level orchestration tests for the TUI.
 
+#[path = "tests/command_auth_daybreak_tests.rs"]
+mod command_auth_daybreak_tests;
 #[path = "tests/plan_review_tests.rs"]
 mod plan_review_tests;
 #[path = "tests/scripted_server.rs"]
@@ -157,7 +159,6 @@ use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
 use crate::chatwidget::tests::set_chatgpt_auth;
 use crate::chatwidget::tests::set_fast_mode_test_catalog;
 use crate::file_search::FileSearchManager;
-use crate::goal_files;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::AgentMessageCell;
 use crate::history_cell::HistoryCell;
@@ -174,7 +175,6 @@ use crate::diff_model::FileChange;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
 use crate::legacy_core::config::PermissionProfileSnapshot;
-use codex_app_server_client::AppServerPath;
 use codex_app_server_protocol::AdditionalFileSystemPermissions;
 use codex_app_server_protocol::AdditionalNetworkPermissions;
 use codex_app_server_protocol::AdditionalPermissionProfile;
@@ -238,7 +238,6 @@ use codex_protocol::models::NetworkPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::MAX_THREAD_GOAL_OBJECTIVE_CHARS;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionSource as RolloutSessionSource;
@@ -4023,7 +4022,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
                         attach_to_source: true,
                         ephemeral: false,
                         thread_source: Some(codex_app_server_protocol::ThreadSource::Feature(
-                            crate::app_server_session::ATTACHED_SIDE_CHAT_SOURCE.to_owned(),
+                            crate::app_server_session::SIDE_CHAT_SOURCE.to_owned(),
                         )),
                         ..Default::default()
                     },
@@ -4038,7 +4037,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
             crate::app_server_session::session_preparation::RequestPolicy::Unbounded,
             &app.local_settings,
             config.clone(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             parent,
             None,
         )
@@ -4051,7 +4050,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
         .fork_side_thread(
             &app.local_settings,
             config.clone(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             parent,
             /*selected_profile*/ None,
             SideChatStorage::Attached,
@@ -6854,13 +6853,31 @@ async fn update_memory_settings_persists_and_updates_widget_config() -> Result<(
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
 
+    // Disabling generation outside the TUI must survive changing only "Use memories".
+    let path = codex_home.path().join("config.toml");
+    std::fs::write(&path, "[memories]\ngenerate_memories = false\n")?;
+    Box::pin(app.update_memory_settings_with_app_server(
+        &mut app_server,
+        /*use_memories*/ false,
+        /*generate_memories*/ true,
+    ))
+    .await;
+    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
+    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
+        .await?;
+    let saved = toml::from_str::<TomlValue>(&std::fs::read_to_string(&path)?)?;
+    assert_eq!(saved["memories"]["use_memories"].as_bool(), Some(false));
+    assert_eq!(
+        saved["memories"]["generate_memories"].as_bool(),
+        Some(false)
+    );
+
     Box::pin(app.update_memory_settings_with_app_server(
         &mut app_server,
         /*use_memories*/ false,
         /*generate_memories*/ false,
     ))
     .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
     app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
         .await?;
 
@@ -6869,7 +6886,7 @@ async fn update_memory_settings_persists_and_updates_widget_config() -> Result<(
     assert!(!app.chat_widget.config_ref().memories.use_memories);
     assert!(!app.chat_widget.config_ref().memories.generate_memories);
 
-    let config = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
+    let config = std::fs::read_to_string(path)?;
     let config_value = toml::from_str::<TomlValue>(&config)?;
     let memories = config_value
         .as_table()
@@ -10444,265 +10461,6 @@ pub(super) async fn make_test_app_with_channels() -> (
     )
 }
 
-#[tokio::test]
-async fn thread_goal_pause_and_resume_without_a_goal_explain_how_to_create_one() -> Result<()> {
-    use codex_app_server_protocol::ThreadGoalStatus;
-
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    let started = server.start_thread(&app.config).await?;
-    let thread_id = started.session.thread_id;
-    app.enqueue_primary_thread_session(started.session, started.turns)
-        .await?;
-    while events.try_recv().is_ok() {}
-    for status in [ThreadGoalStatus::Paused, ThreadGoalStatus::Active] {
-        app.set_thread_goal_status(&mut server, thread_id, status)
-            .await;
-        app.settle_server_ui_requests(&mut tui, &mut server).await?;
-        assert_eq!(
-            next_history_message(&mut events),
-            "■ No goal is set. Use `/goal <objective>` to create one."
-        );
-    }
-    server.shutdown().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn set_thread_goal_draft_materializes_long_objective_and_confirms_before_paste() -> Result<()>
-{
-    let mut app = make_test_app().await;
-    let mut app_server =
-        crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref()).await?;
-    let started = app_server
-        .start_thread(app.chat_widget.config_ref())
-        .await?;
-    let thread_id = started.session.thread_id;
-    app.enqueue_primary_thread_session(started.session, started.turns)
-        .await?;
-    let long_paste = "한글".repeat(MAX_THREAD_GOAL_OBJECTIVE_CHARS / 2);
-    let long_placeholder = "[Pasted Content 4000 chars]";
-    let objective = format!("Prefix {long_paste} suffix");
-
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        crate::goal_files::GoalDraft {
-            objective: format!("Prefix {long_placeholder} suffix"),
-            text_elements: vec![TextElement::new(
-                (7..7 + long_placeholder.len()).into(),
-                Some(long_placeholder.to_string()),
-            )],
-            pending_pastes: vec![(long_placeholder.to_string(), long_paste)],
-            ..Default::default()
-        },
-        crate::app_event::ThreadGoalSetMode::ConfirmIfExists,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-
-    let response = crate::test_support::thread_goal_get(&app_server, thread_id).await?;
-    let goal = response.goal.expect("goal should be set");
-    let saved_objective = goal.objective.clone();
-    let codex_home = app_server
-        .codex_home_path(&app.chat_widget.config_ref().codex_home)
-        .expect("codex home");
-    assert!(goal_files::objective_file_path(&goal.objective, Some(&codex_home)).is_some());
-    assert_eq!(
-        goal_files::objective_text_for_edit(
-            &app_server.file_system(),
-            Some(&codex_home),
-            &goal.objective
-        )
-        .await
-        .expect("managed goal file should be readable"),
-        objective
-    );
-    let is_managed = |home: &AppServerPath, path: &str| {
-        let reference = goal_files::objective_file_reference(&AppServerPath::from_app_server(path))
-            .expect("goal objective reference");
-        goal_files::objective_file_path(&reference, Some(home)).is_some()
-    };
-    let suffix = "attachments/00000000-0000-4000-8000-000000000000/goal-objective.md";
-    for path in [
-        format!("/tmp/{suffix}"),
-        format!("{codex_home}/../other/{suffix}"),
-        format!("{codex_home}/other/{suffix}"),
-    ] {
-        assert!(!is_managed(&codex_home, &path));
-    }
-    assert!(!is_managed(
-        &AppServerPath::from_app_server("/tmp/codex\\home"),
-        &format!("/tmp/codex/home/{suffix}")
-    ));
-    let unix_path = AppServerPath::from_app_server("/tmp/codex\\").join("a");
-    assert_eq!(unix_path.as_str(), "/tmp/codex\\/a");
-    let attachments_dir = app.chat_widget.config_ref().codex_home.join("attachments");
-    let attachment_count = std::fs::read_dir(&attachments_dir)?.count();
-    let placeholder = "[Pasted Content 5 chars]";
-    let paste_draft = crate::goal_files::GoalDraft {
-        objective: format!("Use {placeholder}"),
-        text_elements: vec![TextElement::new(
-            (4..4 + placeholder.len()).into(),
-            Some(placeholder.to_string()),
-        )],
-        pending_pastes: vec![(placeholder.to_string(), "hello".to_string())],
-        ..Default::default()
-    };
-
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        paste_draft.clone(),
-        crate::app_event::ThreadGoalSetMode::ConfirmIfExists,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-
-    assert_eq!(
-        std::fs::read_dir(&attachments_dir)?.count(),
-        attachment_count
-    );
-    assert_eq!(
-        crate::test_support::thread_goal_get(&app_server, thread_id)
-            .await?
-            .goal
-            .expect("goal should still be set")
-            .objective,
-        saved_objective
-    );
-
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        paste_draft,
-        crate::app_event::ThreadGoalSetMode::ReplaceExisting,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-    let goal = crate::test_support::thread_goal_get(&app_server, thread_id)
-        .await?
-        .goal
-        .expect("replacement goal should be set");
-    assert_eq!(goal.objective, "Use hello");
-    assert_eq!(
-        std::fs::read_dir(&attachments_dir)?.count(),
-        attachment_count
-    );
-
-    let stale_paste = (placeholder.to_string(), "hello".to_string());
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        crate::goal_files::GoalDraft {
-            objective: "small goal".to_string(),
-            pending_pastes: vec![stale_paste],
-            ..Default::default()
-        },
-        crate::app_event::ThreadGoalSetMode::ReplaceExisting,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-    assert_eq!(
-        std::fs::read_dir(&attachments_dir)?.count(),
-        attachment_count
-    );
-
-    let whitespace_placeholder = "[Pasted Content 3 chars]";
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        crate::goal_files::GoalDraft {
-            objective: whitespace_placeholder.to_string(),
-            text_elements: vec![TextElement::new(
-                (0..whitespace_placeholder.len()).into(),
-                Some(whitespace_placeholder.to_string()),
-            )],
-            pending_pastes: vec![(whitespace_placeholder.to_string(), " \n\t".to_string())],
-            ..Default::default()
-        },
-        crate::app_event::ThreadGoalSetMode::ReplaceExisting,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-    assert_eq!(
-        std::fs::read_dir(&attachments_dir)?.count(),
-        attachment_count
-    );
-    assert_eq!(
-        crate::test_support::thread_goal_get(&app_server, thread_id)
-            .await?
-            .goal
-            .expect("small goal should remain set")
-            .objective,
-        "small goal"
-    );
-
-    let image_dir = tempfile::tempdir()?;
-    let image_path = image_dir.path().join("local-image.png");
-    std::fs::write(&image_path, b"png bytes")?;
-    let image_placeholder = "[Image #3]";
-    app.set_thread_goal_draft(
-        &mut app_server,
-        thread_id,
-        crate::goal_files::GoalDraft {
-            objective: format!("Describe {placeholder} {image_placeholder}"),
-            text_elements: vec![
-                TextElement::new(
-                    (9..9 + placeholder.len()).into(),
-                    Some(placeholder.to_string()),
-                ),
-                TextElement::new(
-                    (10 + placeholder.len()..10 + placeholder.len() + image_placeholder.len())
-                        .into(),
-                    Some(image_placeholder.to_string()),
-                ),
-            ],
-            pending_pastes: vec![(placeholder.to_string(), "hello".to_string())],
-            local_images: vec![crate::bottom_pane::LocalImageAttachment {
-                placeholder: image_placeholder.to_string(),
-                path: image_path,
-            }],
-            remote_image_urls: vec![
-                "https://example.com/first.png".to_string(),
-                "https://example.com/second.png".to_string(),
-            ],
-        },
-        crate::app_event::ThreadGoalSetMode::ReplaceExisting,
-    )
-    .await;
-    let mut settle_tui = crate::tui::test_support::make_test_tui()?;
-    app.settle_server_ui_requests(&mut settle_tui, &mut app_server)
-        .await?;
-    let objective = crate::test_support::thread_goal_get(&app_server, thread_id)
-        .await?
-        .goal
-        .expect("image goal should be set")
-        .objective;
-    let copied_image = objective
-        .strip_prefix("Describe hello image file: ")
-        .and_then(|text| text.split_once("\n\n"))
-        .map(|(path, _)| path)
-        .expect("copied image path");
-    assert_eq!(std::fs::read(copied_image)?, b"png bytes");
-    assert!(objective.contains(
-        "Referenced image URLs:\n- [Image #1]: https://example.com/first.png\n- [Image #2]: https://example.com/second.png"
-    ));
-    app_server.shutdown().await?;
-    Ok(())
-}
-
 pub(super) fn test_thread_session(thread_id: ThreadId, cwd: PathBuf) -> ThreadSessionState {
     ThreadSessionState {
         openrouter_transport: Default::default(),
@@ -12599,15 +12357,6 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
     assert_eq!(crate::app_backtrack::user_count(&app.transcript_cells), 2);
     let child_id = ThreadId::new();
     let child = Arc::clone(&app.ensure_thread_channel(child_id).store);
-    let goal = crate::test_support::thread_goal_set(
-        &app_server,
-        source_thread_id,
-        Some("Keep this goal".into()),
-        Some(codex_app_server_protocol::ThreadGoalStatus::Paused),
-        /*token_budget*/ None,
-    )
-    .await?
-    .goal;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     let size = Size::new(/*width*/ 80, /*height*/ 24);
@@ -12791,7 +12540,6 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
         &app.thread_event_channels[&child_id].store
     ));
     assert_eq!(app.chat_widget.current_model(), "gpt-5.4");
-    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 120).contains("Goal paused"));
     assert!(matches!(control, AppRunControl::Continue));
     let reverted_thread_id = app
         .chat_widget
@@ -12914,12 +12662,6 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
         .collect::<Vec<_>>();
     assert_eq!(prompts, vec!["older prompt"]);
     assert!(!app_server.has_older_history(source_thread_id));
-    assert_eq!(
-        crate::test_support::thread_goal_get(&app_server, source_thread_id)
-            .await?
-            .goal,
-        Some(goal)
-    );
     tui.set_owned_screen(/*owned*/ false)?;
     app_server.shutdown().await?;
 
@@ -14062,7 +13804,7 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
     }) as Arc<dyn HistoryCell>];
     app.overlay = Some(Overlay::new_transcript(
         app.transcript_cells.clone(),
-        crate::keymap::RuntimeKeymap::defaults().pager,
+        crate::keymap::RuntimeKeymap::defaults().pager.clone(),
         /*copy_on_select*/ false,
         /*mouse_scroll_speed*/ 1.0,
         /*bidi_layout*/ false,

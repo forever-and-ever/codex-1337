@@ -78,13 +78,9 @@ pub(crate) enum CollaborationModeIndicator {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum GoalStatusIndicator {
-    Active { usage: Option<String> },
-    Paused,
-    Blocked,
-    UsageLimited,
-    BudgetLimited { usage: Option<String> },
-    Complete { usage: Option<String> },
+pub(crate) enum PersistentIndicator {
+    Persistent { elapsed_secs: Option<u64> },
+    Sleeping,
 }
 
 const FOOTER_CONTEXT_GAP_COLS: u16 = 1;
@@ -551,35 +547,19 @@ pub(crate) fn mode_indicator_line(
     indicator.map(|indicator| indicator.styled_line(show_cycle_hint))
 }
 
-pub(crate) fn goal_status_indicator_line(
-    indicator: Option<&GoalStatusIndicator>,
+pub(crate) fn persistent_indicator_line(
+    indicator: Option<&PersistentIndicator>,
 ) -> Option<Line<'static>> {
     let indicator = indicator?;
     let label = match indicator {
-        GoalStatusIndicator::Active { usage } => {
-            if let Some(usage) = usage {
-                format!("Pursuing goal ({usage})")
-            } else {
-                "Pursuing goal".to_string()
-            }
-        }
-        GoalStatusIndicator::Paused => "Goal paused (/goal resume)".to_string(),
-        GoalStatusIndicator::Blocked => "Goal stalled (/goal resume)".to_string(),
-        GoalStatusIndicator::UsageLimited => "Goal hit usage limits (/goal resume)".to_string(),
-        GoalStatusIndicator::BudgetLimited { usage } => {
-            if let Some(usage) = usage {
-                format!("Goal unmet ({usage})")
-            } else {
-                "Goal abandoned".to_string()
-            }
-        }
-        GoalStatusIndicator::Complete { usage } => {
-            if let Some(usage) = usage {
-                format!("Goal achieved ({usage})")
-            } else {
-                "Goal achieved".to_string()
-            }
-        }
+        PersistentIndicator::Persistent { elapsed_secs } => match elapsed_secs {
+            Some(seconds) => format!(
+                "∞ Persistent ({})",
+                crate::status_indicator_widget::fmt_elapsed_compact(*seconds)
+            ),
+            None => "∞ Persistent".to_string(),
+        },
+        PersistentIndicator::Sleeping => "∞ Sleeping".to_string(),
     };
 
     Some(Line::from(vec![Span::from(label).magenta()]))
@@ -587,11 +567,11 @@ pub(crate) fn goal_status_indicator_line(
 
 pub(crate) fn status_line_right_indicator_line(
     collaboration_mode_indicator: Option<CollaborationModeIndicator>,
-    goal_status_indicator: Option<&GoalStatusIndicator>,
+    persistent_indicator: Option<&PersistentIndicator>,
     show_cycle_hint: bool,
 ) -> Option<Line<'static>> {
     mode_indicator_line(collaboration_mode_indicator, show_cycle_hint)
-        .or_else(|| goal_status_indicator_line(goal_status_indicator))
+        .or_else(|| persistent_indicator_line(persistent_indicator))
 }
 
 pub(crate) fn side_conversation_context_line(label: &str) -> Line<'static> {
@@ -610,6 +590,7 @@ pub(crate) fn side_conversation_context_line(label: &str) -> Line<'static> {
             " to cycle",
             " to switch",
             " to close",
+            " to stop & leave",
             " to archive",
             " for side",
         ]
@@ -1086,12 +1067,12 @@ mod tests {
                 let right_line = if status_line_active {
                     let full = status_line_right_indicator_line(
                         collaboration_mode_indicator,
-                        /*goal_status_indicator*/ None,
+                        /*persistent_indicator*/ None,
                         show_cycle_hint,
                     );
                     let compact = status_line_right_indicator_line(
                         collaboration_mode_indicator,
-                        /*goal_status_indicator*/ None,
+                        /*persistent_indicator*/ None,
                         /*show_cycle_hint*/ false,
                     );
                     let full_width = full.as_ref().map(|line| line.width() as u16).unwrap_or(0);

@@ -292,7 +292,7 @@ async fn run_until_thread_start(
 ) -> Result<()> {
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.pause_events();
-    let mut run = Box::pin(run_startup_for_test(
+    let run = run_startup_for_test(
         &mut tui,
         server,
         config,
@@ -300,16 +300,25 @@ async fn run_until_thread_start(
         SessionSelection::StartFresh,
         Some("Initial prompt".into()),
         AppServerTarget::Embedded,
-    ));
+    );
+    run_until_startup_request(run, requests, "thread/start").await
+}
+
+async fn run_until_startup_request(
+    run: impl std::future::Future<Output = Result<AppExitInfo>>,
+    requests: &RecordedRequests,
+    method: &str,
+) -> Result<()> {
+    tokio::pin!(run);
     tokio::time::timeout(Duration::from_secs(/*secs*/ 15), async {
         loop {
-            if !recorded_params(requests, "thread/start").is_empty() {
+            if !recorded_params(requests, method).is_empty() {
                 return Ok::<(), color_eyre::eyre::Report>(());
             }
             tokio::select! {
                 result = &mut run => {
                     result?;
-                    return Err(color_eyre::eyre::eyre!("startup exited before thread/start"));
+                    return Err(color_eyre::eyre::eyre!("startup exited before {method}"));
                 }
                 () = tokio::time::sleep(Duration::from_millis(/*millis*/ 20)) => {}
             }
@@ -569,7 +578,15 @@ requires_openai_auth = false
             serde_json::json!(expected_policy),
             "{choice}"
         );
+        if choice == "kv_model" {
+            assert!(starts[0]["config"].get("approval_policy").is_none());
+            assert_eq!(started.session.approval_policy, AskForApproval::Never);
+        }
         if choice == "kv_reviewer" {
+            assert_eq!(
+                started.session.approvals_reviewer,
+                ApprovalsReviewer::AutoReview
+            );
             assert_eq!(
                 started.session.approval_policy,
                 AskForApproval::Granular {

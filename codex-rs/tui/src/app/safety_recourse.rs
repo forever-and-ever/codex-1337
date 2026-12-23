@@ -29,6 +29,7 @@ async fn turns(
         ClientRequest::ThreadTurnsList {
             request_id: RequestId::String(format!("tui-recourse-{}", Uuid::new_v4())),
             params: codex_app_server_protocol::ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread.to_string(),
                 cursor: None,
                 limit: Some(limit),

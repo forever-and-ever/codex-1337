@@ -22,6 +22,8 @@ pub(super) struct GuardianV2ScoreProgress {
     pub(super) actions: Arc<Mutex<ActionState>>,
     initial_failure_index: usize,
     pub(super) updates: tokio::sync::watch::Sender<()>,
+    #[cfg(test)]
+    pub(super) awaiting_score: tokio::sync::Notify,
     pub(super) metrics: Option<Arc<dyn ExtensionMetrics>>,
 }
 

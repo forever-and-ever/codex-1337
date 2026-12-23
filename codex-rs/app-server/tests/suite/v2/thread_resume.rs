@@ -6,12 +6,10 @@ use app_test_support::create_apply_patch_sse_response;
 use app_test_support::create_command_execution_sse_response;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_rollout;
-use app_test_support::create_fake_rollout_with_source;
 use app_test_support::create_fake_rollout_with_text_elements;
 use app_test_support::create_fake_rollout_with_token_usage;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_repeating_assistant;
-use app_test_support::create_mock_responses_server_sequence;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::rollout_path;
 use app_test_support::test_absolute_path;
@@ -19,13 +17,13 @@ use app_test_support::to_response;
 use app_test_support::write_chatgpt_auth;
 use chrono::Utc;
 use codex_app_server_protocol::ActivePermissionProfile;
+use codex_app_server_protocol::AgentMessageDeltaNotification;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
-use codex_app_server_protocol::CyberAccessProgram;
 use codex_app_server_protocol::DeprecationNoticeNotification;
 use codex_app_server_protocol::FileChangeApprovalDecision;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
@@ -49,12 +47,6 @@ use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadActiveFlag;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
-use codex_app_server_protocol::ThreadGoalClearResponse;
-use codex_app_server_protocol::ThreadGoalGetParams;
-use codex_app_server_protocol::ThreadGoalGetResponse;
-use codex_app_server_protocol::ThreadGoalSetResponse;
-use codex_app_server_protocol::ThreadGoalStatus;
-use codex_app_server_protocol::ThreadGoalUpdatedNotification;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadListResponse;
@@ -62,7 +54,6 @@ use codex_app_server_protocol::ThreadLoadedListParams;
 use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadMetadataGitInfoUpdateParams;
 use codex_app_server_protocol::ThreadMetadataUpdateParams;
-use codex_app_server_protocol::ThreadMetadataUpdateResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeInitialTurnsPageParams;
@@ -106,7 +97,6 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::openai_models::ModelAccessPrograms;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AgentMessageEvent;
 use codex_protocol::protocol::EventMsg;
@@ -117,7 +107,6 @@ use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource as RolloutSessionSource;
-use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::TokenCountEvent;
@@ -126,7 +115,6 @@ use codex_protocol::protocol::TokenUsageInfo;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnStartedEvent;
-use codex_protocol::turn_input::CyberAccessProgram as ProtocolCyberAccessProgram;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
 use codex_rollout::CompactedItem;
@@ -169,7 +157,6 @@ use super::analytics::assert_basic_thread_initialized_event;
 use super::analytics::mount_analytics_capture;
 use super::analytics::thread_initialized_event;
 use super::analytics::wait_for_analytics_payload;
-use super::analytics::wait_for_goal_event;
 use super::analytics::wait_for_matching_analytics_event;
 
 #[path = "thread_resume_account_tests.rs"]
@@ -179,160 +166,6 @@ mod account_tests;
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 #[cfg(not(windows))]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-#[test_case(true; "enrolled")]
-#[test_case(false; "opted out")]
-#[tokio::test]
-async fn external_goal_daybreak_respects_thread_enrollment(enrolled: bool) -> Result<()> {
-    let server = responses::start_sse_server().await;
-    let response = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("new-goal"),
-            responses::ev_completed_with_tokens("new-goal", /*total_tokens*/ 100),
-        ]),
-    )
-    .await;
-    let home = TempDir::new()?;
-    let catalog_path = home.path().join("models.json");
-    let mut catalog = codex_models_manager::bundled_models_response()?;
-    let model = catalog
-        .models
-        .iter_mut()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("bundled test model");
-    model.available_access_programs = Some(ModelAccessPrograms {
-        cyber: vec![ProtocolCyberAccessProgram::Standard],
-        daybreak_availability: Default::default(),
-    });
-    std::fs::write(&catalog_path, serde_json::to_vec(&catalog)?)?;
-    std::fs::write(
-        home.path().join("config.toml"),
-        format!(
-            r#"
-model = "gpt-5.5"
-approval_policy = "never"
-openai_base_url = "{}/v1"
-cli_auth_credentials_store = "file"
-model_catalog_json = {}
-
-[features]
-goals = true
-daybreak_program_propagation = true
-enable_request_compression = false
-"#,
-            server.uri(),
-            serde_json::to_string(&catalog_path)?,
-        ),
-    )?;
-    write_chatgpt_auth(
-        home.path(),
-        ChatGptAuthFixture::new("chatgpt-test-token").plan_type("pro"),
-        AuthCredentialsStoreMode::File,
-    )?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let thread = app
-        .start_thread(ThreadStartParams {
-            daybreak_enabled: Some(true),
-            daybreak_program_propagation_enrolled: Some(enrolled),
-            ..Default::default()
-        })
-        .await?
-        .thread;
-    assert_eq!(thread.daybreak_program_propagation_enrolled, Some(enrolled));
-
-    for resume in [false, true] {
-        let goal_params = if resume {
-            let request = app
-                .send_thread_metadata_update_request(ThreadMetadataUpdateParams {
-                    thread_id: thread.id.clone(),
-                    daybreak_enabled: Some(false),
-                    project_id: None,
-                    git_info: None,
-                    theme: None,
-                    comms: None,
-                })
-                .await?;
-            let update: ThreadMetadataUpdateResponse =
-                timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
-            assert_eq!(update.thread.daybreak_enabled, Some(false));
-            json!({"threadId": thread.id, "status": "active"})
-        } else {
-            json!({"threadId": thread.id, "objective": "Original goal", "tokenBudget": 100})
-        };
-        let request = app
-            .send_raw_request("thread/goal/set", Some(goal_params))
-            .await?;
-        let goal: ThreadGoalSetResponse =
-            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
-        assert_eq!(goal.goal.objective, "Original goal");
-        let completed: TurnCompletedNotification = timeout(
-            DEFAULT_READ_TIMEOUT,
-            app.read_notification("turn/completed"),
-        )
-        .await??;
-        if !enrolled {
-            assert_eq!(completed.turn.status, TurnStatus::Completed);
-            assert_eq!(
-                response.single_request().body_json().get("access_programs"),
-                None
-            );
-            app.shutdown_gracefully().await?;
-            return Ok(());
-        }
-        assert_eq!(completed.turn.status, TurnStatus::Failed);
-        assert_eq!(
-            completed
-                .turn
-                .error
-                .expect("unsupported Daybreak model")
-                .message,
-            "Model gpt-5.5 does not advertise Daybreak support. Turn Daybreak off and start a new Goal to apply the change, or choose a compatible model."
-        );
-        timeout(DEFAULT_READ_TIMEOUT, async {
-            loop {
-                let update: ThreadGoalUpdatedNotification =
-                    app.read_notification("thread/goal/updated").await?;
-                if update.goal.status == ThreadGoalStatus::Blocked {
-                    return Ok::<_, anyhow::Error>(());
-                }
-            }
-        })
-        .await??;
-        assert!(response.requests().is_empty());
-    }
-
-    let request = app
-        .send_raw_request("thread/goal/clear", Some(json!({"threadId": thread.id})))
-        .await?;
-    let clear: ThreadGoalClearResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
-    assert!(clear.cleared);
-    let request = app
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({"threadId": thread.id, "objective": "New goal", "tokenBudget": 100})),
-        )
-        .await?;
-    let _: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
-    let completed: TurnCompletedNotification = timeout(
-        DEFAULT_READ_TIMEOUT,
-        app.read_notification("turn/completed"),
-    )
-    .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
-    assert_eq!(
-        response.single_request().body_json()["access_programs"],
-        json!({"cyber": "standard"})
-    );
-    app.shutdown_gracefully().await?;
-    Ok(())
-}
 
 #[tokio::test]
 async fn independent_cold_resumes_overlap() -> Result<()> {
@@ -1639,7 +1472,7 @@ stream_max_retries = 0
         .await?;
     let resume_id = mcp
         .send_thread_resume_request(ThreadResumeParams {
-            thread_id,
+            thread_id: thread_id.clone(),
             approval_policy,
             ..Default::default()
         })
@@ -1649,16 +1482,55 @@ stream_max_retries = 0
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
 
     assert_eq!(approval_policy, expected_approval_policy);
+    drop(mcp);
+
+    // A launch default can replace an inherited value exactly once. An in-chat
+    // selection can replace it, and then outranks subsequent defaults. Exercise real cold reopens.
+    let mut expected = AskForApproval::OnRequest;
+    for (launch, manual) in [
+        (AskForApproval::OnRequest, false),
+        (AskForApproval::Never, true),
+        (AskForApproval::OnRequest, false),
+    ] {
+        let mut mcp = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .without_auto_env()
+            .build_initialized()
+            .await?;
+        let request = mcp
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: thread_id.clone(),
+                permission_defaults: Some(codex_app_server_protocol::ThreadPermissionDefaults {
+                    approval_policy: Some(launch),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await?;
+        let resumed: ThreadResumeResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
+        assert_eq!(resumed.approval_policy, expected);
+        if manual {
+            expected = AskForApproval::Never;
+            let request = mcp
+                .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+                    thread_id: thread_id.clone(),
+                    approval_policy: Some(expected),
+                    ..Default::default()
+                })
+                .await?;
+            let _: ThreadSettingsUpdateResponse =
+                timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
+        }
+    }
     Ok(())
 }
 
 #[tokio::test]
-async fn thread_resume_preserves_goal_first_and_fork_approvals_reviewer() -> Result<()> {
+async fn thread_resume_preserves_parent_and_fork_approvals_reviewer() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
+    mock_responses_config(&server.uri()).write(codex_home.path())?;
 
     let (thread_id, fork_thread_id) = {
         let mut mcp = TestAppServer::builder()
@@ -1679,28 +1551,27 @@ async fn thread_resume_preserves_goal_first_and_fork_approvals_reviewer() -> Res
             timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
         let rollout_path = thread.path.clone().expect("thread path");
 
-        for objective in [
-            "keep auto review after restart",
-            "still keep auto review after restart",
-        ] {
-            let goal_id = mcp
-                .send_raw_request(
-                    "thread/goal/set",
-                    Some(json!({
-                        "threadId": thread.id,
-                        "objective": objective,
-                        "status": "paused",
-                    })),
-                )
-                .await?;
-            let _: ThreadGoalSetResponse =
-                timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-            timeout(
-                DEFAULT_READ_TIMEOUT,
-                mcp.read_stream_until_notification_message("thread/goal/updated"),
-            )
-            .await??;
-        }
+        let turn_id = mcp
+            .send_turn_start_request(TurnStartParams {
+                thread_id: thread.id.clone(),
+                client_user_message_id: None,
+                input: vec![UserInput::Text {
+                    text: "materialize this thread".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            })
+            .await?;
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
+        )
+        .await??;
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_notification_message("turn/completed"),
+        )
+        .await??;
 
         let persisted_rollout = codex_rollout::read_rollout_text(rollout_path)?;
         assert_eq!(
@@ -2097,25 +1968,33 @@ async fn thread_resume_restores_collaboration_mode_from_legacy_turn_context() ->
     Ok(())
 }
 
+#[test_case(r#"extends = ":workspace""#; "active")]
+#[test_case(
+    r#"filesystem = { ":root" = "write", ":tmpdir" = "read" }"#;
+    "constrained to read-only"
+)]
 #[tokio::test]
-async fn cold_resume_reresolves_persisted_active_permission_profile() -> Result<()> {
+async fn cold_resume_reresolves_persisted_active_permission_profile(profile: &str) -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
         let codex_home = TempDir::new()?;
         let previous_workspace_root = TempDir::new()?;
         let profile_workspace = TempDir::new()?;
-        write_dev_permission_config(&server.uri(), codex_home.path(), ":workspace")?;
         let profile_root = serde_json::to_string(profile_workspace.path())?;
-        writeln!(
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(codex_home.path().join("config.toml"))?,
-            "\n[permissions.dev.workspace_roots]\n{profile_root} = true"
+        MockResponsesConfig::new(&server.uri())
+            .with_approval_policy("on-request")
+            .with_root_config(r#"default_permissions = ":workspace""#)
+            .with_extra_config(&format!(
+                "[permissions.dev]\n{profile}\n[permissions.dev.workspace_roots]\n{profile_root} = true"
+            ))
+            .write(codex_home.path())?;
+        std::fs::write(
+            codex_home.path().join("requirements.toml"),
+            r#"allowed_sandbox_modes = ["read-only", "workspace-write"]"#,
         )?;
         let thread_id = {
             let mut mcp = TestAppServer::builder()
                 .with_codex_home(codex_home.path())
-                .without_managed_config()
                 .build_initialized()
                 .await?;
             let thread_id = materialize_dev_permission_thread(&mut mcp, history_mode).await?;
@@ -2534,375 +2413,6 @@ fn write_dev_permission_config(
         .with_root_config("default_permissions = \":danger-full-access\"")
         .with_extra_config(&format!("[permissions.dev]\nextends = \"{dev_extends}\""))
         .write(codex_home)
-}
-
-#[tokio::test]
-async fn thread_goal_get_rejects_unmaterialized_thread() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            ephemeral: Some(true),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/get",
-            Some(json!({
-                "threadId": thread.id,
-            })),
-        )
-        .await?;
-    let goal_err: JSONRPCError = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(goal_id)),
-    )
-    .await??;
-    assert!(
-        goal_err
-            .error
-            .message
-            .contains("ephemeral thread does not support goals"),
-        "unexpected goal/get error: {}",
-        goal_err.error.message
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn unloaded_thread_goal_mutations_respect_parent_ownership() -> Result<()> {
-    const TIMESTAMP: &str = "2026-08-20T12-00-00";
-    let server = responses::start_mock_server().await;
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::Goals)
-        .enable_feature(Feature::Sqlite)
-        .write(codex_home.path())?;
-    let child_source = RolloutSessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-        parent_thread_id: ThreadId::new(),
-        depth: 1,
-        agent_path: None,
-        agent_nickname: None,
-        agent_role: None,
-    });
-    let mut app = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    for (source, version) in [
-        (child_source.clone(), Some(MultiAgentVersion::V2)),
-        (child_source.clone(), Some(MultiAgentVersion::V1)),
-        (child_source, None),
-        (RolloutSessionSource::Cli, Some(MultiAgentVersion::V2)),
-    ] {
-        let rejects_mutation = matches!(source, RolloutSessionSource::SubAgent(_))
-            && version == Some(MultiAgentVersion::V2);
-        let thread_id = create_fake_rollout_with_source(
-            codex_home.path(),
-            TIMESTAMP,
-            "2026-08-20T12:00:00Z",
-            "Saved task",
-            Some("mock_provider"),
-            /*git_info*/ None,
-            source,
-        )?;
-        let path = rollout_path(codex_home.path(), TIMESTAMP, &thread_id);
-        let params = json!({
-            "threadId": thread_id,
-            "objective": "Original goal",
-            "status": "paused",
-        });
-        let request_id = app
-            .send_raw_request("thread/goal/set", Some(params))
-            .await?;
-        let original: ThreadGoalSetResponse =
-            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-
-        // The initial header has no version, as in older rollouts. Later metadata
-        // must take precedence, just as it does when the thread resumes.
-        let mut meta = read_session_meta_line(&path).await?;
-        meta.meta.multi_agent_version = version;
-        append_rollout_item_to_path(&path, &RolloutItem::SessionMeta(Box::new(meta))).await?;
-
-        for (method, params) in [
-            (
-                "thread/goal/set",
-                json!({"threadId": thread_id, "objective": "Replacement goal", "status": "paused"}),
-            ),
-            ("thread/goal/clear", json!({"threadId": thread_id})),
-        ] {
-            let request_id = app.send_raw_request(method, Some(params)).await?;
-            if rejects_mutation {
-                let error = timeout(
-                    DEFAULT_READ_TIMEOUT,
-                    app.read_stream_until_error_message(RequestId::Integer(request_id)),
-                )
-                .await??;
-                assert_eq!(
-                    error.error,
-                    JSONRPCErrorError {
-                        code: -32600,
-                        message:
-                            "direct app-server input is not allowed for multi-agent v2 sub-agents"
-                                .to_string(),
-                        data: None,
-                    },
-                );
-                let retained: ThreadGoalGetResponse = app
-                    .request(|request_id| ClientRequest::ThreadGoalGet {
-                        request_id,
-                        params: ThreadGoalGetParams {
-                            thread_id: thread_id.clone(),
-                        },
-                    })
-                    .await?;
-                assert_eq!(
-                    retained,
-                    ThreadGoalGetResponse {
-                        goal: Some(original.goal.clone()),
-                    },
-                );
-            } else if method == "thread/goal/set" {
-                let _: ThreadGoalSetResponse =
-                    timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-            } else {
-                let cleared: ThreadGoalClearResponse =
-                    timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-                assert_eq!(cleared, ThreadGoalClearResponse { cleared: true });
-            }
-        }
-    }
-
-    let loaded: ThreadLoadedListResponse = app
-        .request(|request_id| ClientRequest::ThreadLoadedList {
-            request_id,
-            params: ThreadLoadedListParams::default(),
-        })
-        .await?;
-    assert_eq!(loaded.data, Vec::<String>::new());
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_mutations_preserve_authoritative_sqlite_metadata() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-    let thread_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "Rollout preview",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let state_db = StateRuntime::init(
-        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
-        "mock_provider".into(),
-    )
-    .await?;
-    let thread_id = ThreadId::from_string(&thread_id)?;
-    let mut metadata = state_db
-        .get_thread(thread_id)
-        .await?
-        .expect("thread metadata should exist");
-    metadata.preview = Some("SQLite preview before goal set".to_string());
-    state_db.upsert_thread(&metadata).await?;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread_id.to_string(),
-                "objective": "preserve SQLite metadata",
-                "status": "paused",
-            })),
-        )
-        .await?;
-    let _: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let mut metadata = state_db
-        .get_thread(thread_id)
-        .await?
-        .expect("thread metadata should survive goal set");
-    assert_eq!(
-        metadata.preview.as_deref(),
-        Some("SQLite preview before goal set")
-    );
-    metadata.preview = Some("SQLite preview before goal clear".to_string());
-    state_db.upsert_thread(&metadata).await?;
-
-    let clear_id = mcp
-        .send_raw_request(
-            "thread/goal/clear",
-            Some(json!({
-                "threadId": thread_id.to_string(),
-            })),
-        )
-        .await?;
-    let cleared: ThreadGoalClearResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_id)).await??;
-    assert!(cleared.cleared);
-    let metadata = state_db
-        .get_thread(thread_id)
-        .await?
-        .expect("thread metadata should survive goal clear");
-    assert_eq!(
-        metadata.preview.as_deref(),
-        Some("SQLite preview before goal clear")
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_set_repairs_missing_sqlite_metadata() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-    let thread_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "Rollout preview",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let state_db = StateRuntime::init(
-        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
-        "mock_provider".into(),
-    )
-    .await?;
-    let thread_id = ThreadId::from_string(&thread_id)?;
-    state_db.delete_thread(thread_id).await?;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread_id.to_string(),
-                "objective": "repair missing SQLite metadata",
-                "status": "paused",
-            })),
-        )
-        .await?;
-    let _: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    assert!(state_db.get_thread(thread_id).await?.is_some());
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn goal_first_live_thread_appears_in_state_db_thread_list() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    let codex_home_path = normalized_existing_path(codex_home.path())?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(&codex_home_path)?;
-
-    let sqlite_home = codex_home_path
-        .as_path()
-        .to_str()
-        .expect("test codex home should be utf-8");
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(&codex_home_path)
-        .without_managed_config()
-        .with_env_overrides(&[("CODEX_SQLITE_HOME", Some(sqlite_home))])
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, cwd, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id.clone(),
-                "objective": "keep the goal-first thread visible",
-                "status": "paused",
-            })),
-        )
-        .await?;
-    let _goal: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let list_id = mcp
-        .send_raw_request(
-            "thread/list",
-            Some(json!({
-                "limit": 10,
-                "modelProviders": ["mock_provider"],
-                "sourceKinds": ["vscode"],
-                "archived": false,
-                "cwd": cwd.as_path().to_string_lossy().to_string(),
-                "useStateDbOnly": true,
-            })),
-        )
-        .await?;
-    let list: ThreadListResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(list_id)).await??;
-    assert_eq!(
-        list.data
-            .iter()
-            .map(|thread| &thread.id)
-            .collect::<Vec<_>>(),
-        vec![&thread.id]
-    );
-
-    Ok(())
 }
 
 #[tokio::test]
@@ -3584,1019 +3094,6 @@ async fn thread_resume_rejects_archived_session_by_id() -> Result<()> {
 }
 
 #[tokio::test]
-async fn thread_resume_keeps_tool_paused_goal_paused() -> Result<()> {
-    let server = create_mock_responses_server_sequence(vec![
-        responses::sse(vec![
-            responses::ev_response_created("create-goal"),
-            responses::ev_function_call_with_namespace(
-                "create-goal-call",
-                "goals",
-                "create_goal",
-                r#"{"objective":"keep polishing"}"#,
-            ),
-            responses::ev_completed("create-goal"),
-        ]),
-        responses::sse(vec![
-            responses::ev_response_created("pause-goal"),
-            responses::ev_function_call_with_namespace(
-                "pause-goal-call",
-                "goals",
-                "update_goal",
-                r#"{"status":"paused"}"#,
-            ),
-            responses::ev_completed("pause-goal"),
-        ]),
-        create_final_assistant_message_sse_response("The goal is paused.")?,
-    ])
-    .await;
-    mock_server::run(&[&server], async {
-        let codex_home = TempDir::new()?;
-        mock_responses_config(&server.uri())
-            .enable_feature(Feature::Goals)
-            .write(codex_home.path())?;
-
-        let mut mcp = TestAppServer::builder()
-            .with_codex_home(codex_home.path())
-            .without_managed_config()
-            .without_managed_config()
-            .build_initialized()
-            .await?;
-
-        let start_id = mcp
-            .send_thread_start_request_with_auto_env(ThreadStartParams {
-                model: Some("gpt-5.2-codex".to_string()),
-                ..Default::default()
-            })
-            .await?;
-        let ThreadStartResponse { thread, .. } =
-            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-        let turn_id = mcp
-            .send_turn_start_request(TurnStartParams {
-                thread_id: thread.id.clone(),
-                client_user_message_id: None,
-                input: vec![UserInput::Text {
-                    text: "Create a goal to keep polishing, then pause it.".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                ..Default::default()
-            })
-            .await?;
-        let _turn_resp: JSONRPCResponse = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
-        )
-        .await??;
-        timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_notification_message("turn/completed"),
-        )
-        .await??;
-
-        let goal_id = mcp
-            .send_raw_request("thread/goal/get", Some(json!({ "threadId": thread.id })))
-            .await?;
-        let goal: ThreadGoalGetResponse =
-            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-        assert_eq!(
-            goal.goal.expect("goal should exist").status,
-            ThreadGoalStatus::Paused
-        );
-        mcp.clear_message_buffer();
-
-        let resume_id = mcp
-            .send_thread_resume_request(ThreadResumeParams {
-                thread_id: thread.id.clone(),
-                ..Default::default()
-            })
-            .await?;
-        let _resume: ThreadResumeResponse =
-            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
-        let notification = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_notification_message("thread/goal/updated"),
-        )
-        .await??;
-        let notification: ServerNotification = notification.try_into()?;
-        let ServerNotification::ThreadGoalUpdated(notification) = notification else {
-            anyhow::bail!("expected thread goal update notification");
-        };
-        assert_eq!(notification.goal.status, ThreadGoalStatus::Paused);
-        assert!(
-            !mcp.pending_notification_methods()
-                .iter()
-                .any(|method| method == "turn/started"),
-            "paused goal should not continue after thread resume"
-        );
-
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .with_extra_config("[goals]\nmax_goal_token_budget = 200")
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            config: Some(
-                [("goals.max_goal_token_budget".to_string(), json!(100))]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let oversized_creation_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "oversized goal",
-                "tokenBudget": 101,
-            })),
-        )
-        .await?;
-    let creation_error: JSONRPCError = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(oversized_creation_id)),
-    )
-    .await??;
-    assert_eq!(
-        creation_error.error.message,
-        "goal token budget 101 exceeds the maximum allowed goal token budget of 100"
-    );
-
-    let creation_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "bounded goal",
-            })),
-        )
-        .await?;
-    let creation: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(creation_id)).await??;
-    assert_eq!(creation.goal.token_budget, Some(100));
-
-    let clear_budget_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({ "threadId": thread.id, "tokenBudget": null })),
-        )
-        .await?;
-    let clear_budget: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_budget_id)).await??;
-    assert_eq!(clear_budget.goal.token_budget, Some(100));
-
-    let oversized_update_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "tokenBudget": 101,
-            })),
-        )
-        .await?;
-    let update_error: JSONRPCError = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(oversized_update_id)),
-    )
-    .await??;
-    assert_eq!(
-        update_error.error.message,
-        "goal token budget 101 exceeds the maximum allowed goal token budget of 100"
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_set_preserves_budget_limited_same_objective() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let turn_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "materialize this thread".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    let _turn_resp: JSONRPCResponse = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "keep polishing",
-                "status": "budgetLimited",
-                "tokenBudget": 10,
-            })),
-        )
-        .await?;
-    let goal: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    assert_eq!(goal.goal.status, ThreadGoalStatus::BudgetLimited);
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let replacement_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "keep polishing",
-            })),
-        )
-        .await?;
-    let replacement: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(replacement_id)).await??;
-
-    assert_eq!(replacement.goal.status, ThreadGoalStatus::BudgetLimited);
-    assert_eq!(replacement.goal.token_budget, Some(10));
-    assert_eq!(replacement.goal.tokens_used, 0);
-    assert_eq!(replacement.goal.time_used_seconds, 0);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_set_persists_resumable_stopped_statuses() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let turn_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "materialize this thread".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    let _turn_resp: JSONRPCResponse = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    for (wire_status, expected_status) in [
-        ("blocked", ThreadGoalStatus::Blocked),
-        ("usageLimited", ThreadGoalStatus::UsageLimited),
-    ] {
-        let goal_id = mcp
-            .send_raw_request(
-                "thread/goal/set",
-                Some(json!({
-                    "threadId": thread.id.clone(),
-                    "objective": "keep polishing",
-                    "status": wire_status,
-                })),
-            )
-            .await?;
-        let goal: ThreadGoalSetResponse =
-            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-        assert_eq!(goal.goal.status, expected_status);
-
-        let notification = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_notification_message("thread/goal/updated"),
-        )
-        .await??;
-        let notification: ServerNotification = notification.try_into()?;
-        let ServerNotification::ThreadGoalUpdated(notification) = notification else {
-            anyhow::bail!("expected thread goal update notification");
-        };
-        assert_eq!(notification.goal.status, expected_status);
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .write(codex_home.path())?;
-    let thread_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread_id,
-                "objective": "keep polishing",
-                "status": "active",
-                "tokenBudget": 40,
-            })),
-        )
-        .await?;
-    let goal: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let state_db = StateRuntime::init(
-        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
-        "mock_provider".into(),
-    )
-    .await?;
-    let thread_id = ThreadId::from_string(&thread_id)?;
-    let thread_metadata = state_db
-        .get_thread(thread_id)
-        .await?
-        .expect("thread metadata should exist");
-    assert_eq!(thread_metadata.preview.as_deref(), Some("keep polishing"));
-    let persisted_goal = state_db
-        .thread_goals()
-        .get_thread_goal(thread_id)
-        .await?
-        .expect("goal should exist");
-    state_db
-        .thread_goals()
-        .account_thread_goal_usage(
-            thread_id,
-            /*time_delta_seconds*/ 12,
-            /*token_delta*/ 50,
-            codex_state::GoalAccountingMode::ActiveOnly,
-            Some(persisted_goal.goal_id.as_str()),
-        )
-        .await?;
-
-    let edit_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread_id.to_string(),
-                "objective": "keep polishing with clearer wording",
-                "status": "active",
-                "tokenBudget": 40,
-            })),
-        )
-        .await?;
-    let edit: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(edit_id)).await??;
-    let updated_goal = state_db
-        .thread_goals()
-        .get_thread_goal(thread_id)
-        .await?
-        .expect("goal should still exist");
-    let thread_metadata = state_db
-        .get_thread(thread_id)
-        .await?
-        .expect("thread metadata should still exist");
-
-    assert_eq!(persisted_goal.goal_id, updated_goal.goal_id);
-    assert_eq!(thread_metadata.preview.as_deref(), Some("keep polishing"));
-    assert_eq!(edit.goal.objective, "keep polishing with clearer wording");
-    assert_eq!(edit.goal.status, ThreadGoalStatus::BudgetLimited);
-    assert_eq!(edit.goal.token_budget, Some(40));
-    assert_eq!(edit.goal.tokens_used, 50);
-    assert_eq!(edit.goal.time_used_seconds, 12);
-    assert_eq!(edit.goal.created_at, goal.goal.created_at);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_goal_keeps_original_root_until_external_objective_edit() -> Result<()> {
-    check_thread_goal_continuation_program(/*enrolled*/ true).await
-}
-
-#[tokio::test]
-async fn thread_goal_continuation_respects_daybreak_opt_out() -> Result<()> {
-    check_thread_goal_continuation_program(/*enrolled*/ false).await
-}
-
-async fn check_thread_goal_continuation_program(enrolled: bool) -> Result<()> {
-    let (release_original_turn, original_turn_gate) = oneshot::channel();
-    let (release_edited_turn, edited_turn_gate) = oneshot::channel();
-    let (server, _response_completions) = start_streaming_sse_server(vec![
-        ungated_goal_response(responses::sse(vec![
-            responses::ev_response_created("create-original-goal"),
-            responses::ev_function_call_with_namespace(
-                "create-original-goal-call",
-                "goals",
-                "create_goal",
-                r#"{"objective":"keep its original owner","token_budget":100}"#,
-            ),
-            responses::ev_completed_with_tokens("create-original-goal", /*total_tokens*/ 5),
-        ])),
-        vec![StreamingSseChunk {
-            gate: Some(original_turn_gate),
-            body: responses::sse_completed("finish-original-user-turn"),
-        }],
-        ungated_goal_response(responses::sse_completed("reopen-original-user-turn")),
-        ungated_goal_response(responses::sse_completed("finish-intervening-user-turn")),
-        ungated_goal_response(responses::sse(vec![
-            responses::ev_response_created("goal-continuation-after-intervening-turn"),
-            responses::ev_completed_with_tokens(
-                "goal-continuation-after-intervening-turn",
-                /*total_tokens*/ 40,
-            ),
-        ])),
-        vec![StreamingSseChunk {
-            gate: Some(edited_turn_gate),
-            body: responses::sse_completed("second-goal-continuation"),
-        }],
-        ungated_goal_response(responses::sse_completed("reopened-goal-turn")),
-        ungated_goal_response(responses::sse(vec![
-            responses::ev_response_created("rootless-goal-continuation"),
-            responses::ev_completed_with_tokens(
-                "rootless-goal-continuation",
-                /*total_tokens*/ 100,
-            ),
-        ])),
-        ungated_goal_response(responses::sse(vec![
-            responses::ev_response_created("replacement-goal-continuation"),
-            responses::ev_completed_with_tokens(
-                "replacement-goal-continuation",
-                /*total_tokens*/ 100,
-            ),
-        ])),
-    ])
-    .await;
-    let codex_home = TempDir::new()?;
-    std::fs::write(
-        codex_home.path().join("config.toml"),
-        format!(
-            r#"
-model = "gpt-5.4"
-approval_policy = "never"
-openai_base_url = "{}/v1"
-cli_auth_credentials_store = "file"
-
-[features]
-goals = true
-untrusted_as_tool_output = true
-daybreak_program_propagation = true
-enable_request_compression = false
-"#,
-            server.uri()
-        ),
-    )?;
-    write_chatgpt_auth(
-        codex_home.path(),
-        ChatGptAuthFixture::new("chatgpt-test-token").plan_type("pro"),
-        AuthCredentialsStoreMode::File,
-    )?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let thread = mcp
-        .start_thread(ThreadStartParams {
-            daybreak_program_propagation_enrolled: Some(enrolled),
-            ..Default::default()
-        })
-        .await?
-        .thread;
-    assert_eq!(thread.daybreak_program_propagation_enrolled, Some(enrolled));
-
-    let start_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "create the original goal".to_string(),
-                text_elements: Vec::new(),
-            }],
-            cyber_access_program: Some(CyberAccessProgram::DaybreakBlue),
-            ..Default::default()
-        })
-        .await?;
-    let original_turn: TurnStartResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request_count(/*count*/ 2),
-    )
-    .await?;
-
-    let injection_id = mcp
-        .send_raw_request(
-            "thread/inject_items",
-            Some(json!({
-                "threadId": thread.id,
-                "items": [{
-                    "type": "message",
-                    "role": "developer",
-                    "content": [{
-                        "type": "input_text",
-                        "text": "externally injected context",
-                    }],
-                }],
-            })),
-        )
-        .await?;
-    let _: serde_json::Value =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(injection_id)).await??;
-
-    let queue_id = mcp
-        .send_raw_request(
-            "thread/queue/add",
-            Some(json!({
-                "threadId": thread.id,
-                "input": [{
-                    "type": "text",
-                    "text": "an intervening user message",
-                    "textElements": [],
-                }],
-                "clientUserMessageId": "intervening-goal-message",
-            })),
-        )
-        .await?;
-    let _: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(queue_id)).await??;
-    release_original_turn
-        .send(())
-        .expect("original turn should remain open until the user message is queued");
-
-    for _ in 0..3 {
-        timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_notification_message("turn/completed"),
-        )
-        .await??;
-    }
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request_count(/*count*/ 6),
-    )
-    .await?;
-
-    let edit_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "externally updated goal",
-                "status": "active",
-            })),
-        )
-        .await?;
-    let edited_goal: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(edit_id)).await??;
-    assert_eq!(edited_goal.goal.objective, "externally updated goal");
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let get_id = mcp
-        .send_raw_request("thread/goal/get", Some(json!({ "threadId": thread.id })))
-        .await?;
-    let _: codex_app_server_protocol::ThreadGoalGetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(get_id)).await??;
-    release_edited_turn
-        .send(())
-        .expect("goal turn should remain open until its external edit");
-
-    for _ in 0..2 {
-        timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_notification_message("turn/completed"),
-        )
-        .await??;
-    }
-
-    let clear_id = mcp
-        .send_raw_request("thread/goal/clear", Some(json!({"threadId": thread.id})))
-        .await?;
-    let clear: ThreadGoalClearResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_id)).await??;
-    assert!(clear.cleared);
-
-    let replacement_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "a different goal",
-                "tokenBudget": 100,
-            })),
-        )
-        .await?;
-    let replacement: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(replacement_id)).await??;
-    assert_eq!(replacement.goal.objective, "a different goal");
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let requests = server.requests().await;
-    assert_eq!(requests.len(), 9);
-    // Explicit requests retain their program regardless of enrollment; automatic goal turns
-    // propagate it only for enrolled threads, including after an objective edit.
-    let programs = requests
-        .iter()
-        .map(|request| {
-            let body: serde_json::Value = serde_json::from_slice(request)?;
-            Ok(body["access_programs"]["cyber"].as_str().map(str::to_owned))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let continuation_program = enrolled.then_some("daybreak_blue");
-    assert_eq!(
-        programs.iter().map(Option::as_deref).collect::<Vec<_>>(),
-        [
-            Some("daybreak_blue"),
-            Some("daybreak_blue"),
-            Some("daybreak_blue"),
-            None,
-            continuation_program,
-            continuation_program,
-            continuation_program,
-            continuation_program,
-            None,
-        ]
-    );
-    let reopened_original_request = serde_json::from_slice::<serde_json::Value>(&requests[2])?;
-    assert_eq!(
-        reopened_original_request["client_metadata"]["turn_id"].as_str(),
-        Some(original_turn.turn.id.as_str())
-    );
-    responses::assert_root_turn(
-        &reopened_original_request,
-        Some(original_turn.turn.id.as_str()),
-    )?;
-    let intervening_request = serde_json::from_slice::<serde_json::Value>(&requests[3])?;
-    let intervening_turn_id = intervening_request["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("intervening user turn ID");
-    responses::assert_root_turn(&intervening_request, Some(intervening_turn_id))?;
-    let first_continuation = serde_json::from_slice::<serde_json::Value>(&requests[4])?;
-    let created = serde_json::from_slice::<serde_json::Value>(&requests[1])?;
-    let objective = created["input"]
-        .as_array()
-        .expect("request input")
-        .iter()
-        .find(|item| item["name"] == "goal_objective")
-        .expect("model-written goal objective");
-    assert!(
-        first_continuation["input"]
-            .as_array()
-            .expect("continuation input")
-            .contains(objective)
-    );
-    let mut wire_item = objective.as_object().expect("goal context item").clone();
-    // The snapshot covers the tool output. These fields carry per-run identifiers and timing.
-    wire_item.remove("id");
-    wire_item.remove("internal_chat_message_metadata_passthrough");
-    wire_item.sort_keys();
-    insta::assert_snapshot!(
-        "model_written_goal_as_untrusted_tool_output",
-        serde_json::to_string_pretty(&wire_item)?,
-    );
-    for request in [&created, &first_continuation] {
-        let input = request["input"].as_array().expect("request input");
-        assert!(!input.iter().any(|item| {
-            item["role"] == "user"
-                && item["content"]
-                    .to_string()
-                    .contains("keep its original owner")
-        }));
-    }
-    let first_continuation_turn_id = first_continuation["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("first continuation turn ID");
-    let second_continuation = serde_json::from_slice::<serde_json::Value>(&requests[5])?;
-    for (request, parent_turn_id) in [
-        (&first_continuation, intervening_turn_id),
-        (&second_continuation, first_continuation_turn_id),
-    ] {
-        responses::assert_root_turn(request, Some(original_turn.turn.id.as_str()))?;
-        responses::assert_parent_turn(request, Some(parent_turn_id))?;
-    }
-    let edited_turn_id = second_continuation["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("second continuation turn ID");
-
-    let reopened_request = serde_json::from_slice::<serde_json::Value>(&requests[6])?;
-    assert_eq!(
-        reopened_request["client_metadata"]["turn_id"].as_str(),
-        Some(edited_turn_id)
-    );
-    responses::assert_root_turn(&reopened_request, Some(original_turn.turn.id.as_str()))?;
-    let continuation_request = serde_json::from_slice::<serde_json::Value>(&requests[7])?;
-    let continuation_turn_id = continuation_request["client_metadata"]["turn_id"]
-        .as_str()
-        .expect("independent continuation turn ID");
-    assert_ne!(continuation_turn_id, edited_turn_id);
-    responses::assert_root_turn(&continuation_request, Some(continuation_turn_id))?;
-    responses::assert_parent_turn(&continuation_request, /*expected*/ None)?;
-
-    server.shutdown().await;
-    Ok(())
-}
-
-fn ungated_goal_response(body: String) -> Vec<StreamingSseChunk> {
-    vec![StreamingSseChunk { gate: None, body }]
-}
-
-#[tokio::test]
-async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(vec![
-        responses::sse(vec![
-            responses::ev_response_created("materialize-thread"),
-            responses::ev_completed("materialize-thread"),
-        ]),
-        responses::sse(vec![
-            responses::ev_response_created("goal-continuation"),
-            responses::ev_completed_with_tokens("goal-continuation", /*total_tokens*/ 200),
-        ]),
-    ])
-    .await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::Goals)
-        .with_root_config(&format!(r#"chatgpt_base_url = "{}""#, server.uri()))
-        .write(codex_home.path())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT.saturating_mul(2))
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.2-codex".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let turn_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "materialize this thread".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    let _turn_resp: JSONRPCResponse = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let goal_id = mcp
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": thread.id,
-                "objective": "do not serialize this objective",
-                "tokenBudget": 100,
-            })),
-        )
-        .await?;
-    let _goal: ThreadGoalSetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(goal_id)).await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/updated"),
-    )
-    .await??;
-
-    let created = wait_for_goal_event(&server, DEFAULT_READ_TIMEOUT, "created", "active").await?;
-    let persisted_goal_id = created["event_params"]["goal_id"]
-        .as_str()
-        .expect("created goal id");
-    assert_eq!(created["event_params"]["thread_id"], thread.id);
-    assert_eq!(created["event_params"]["turn_id"], serde_json::Value::Null);
-    assert_eq!(created["event_params"]["has_token_budget"], true);
-    assert!(created["event_params"]["session_id"].is_string());
-    assert!(created["event_params"]["app_server_client"].is_object());
-    assert!(created["event_params"]["runtime"].is_object());
-    assert!(created["event_params"].get("objective").is_none());
-    assert!(created["event_params"].get("token_budget").is_none());
-
-    let usage = wait_for_goal_event(
-        &server,
-        DEFAULT_READ_TIMEOUT,
-        "usage_accounted",
-        "budget_limited",
-    )
-    .await?;
-    let causal_turn_id = usage["event_params"]["turn_id"]
-        .as_str()
-        .expect("accounted usage turn id");
-    assert_eq!(usage["event_params"]["goal_id"], persisted_goal_id);
-    assert_eq!(usage["event_params"]["cumulative_tokens_accounted"], 200);
-    assert!(
-        usage["event_params"]["cumulative_time_accounted_seconds"]
-            .as_i64()
-            .is_some()
-    );
-
-    let requests = server
-        .received_requests()
-        .await
-        .expect("wiremock should record response requests");
-    let response_requests = requests
-        .iter()
-        .filter(|request| request.url.path().ends_with("/responses"))
-        .collect::<Vec<_>>();
-    assert_eq!(response_requests.len(), 2);
-    let metadata_header = response_requests[1]
-        .headers
-        .get("x-codex-turn-metadata")
-        .expect("goal continuation should include turn metadata")
-        .to_str()?;
-    let metadata: serde_json::Value = serde_json::from_str(metadata_header)?;
-    assert_eq!(metadata["turn_trigger"].as_str(), Some("goal"));
-
-    let status = wait_for_goal_event(
-        &server,
-        DEFAULT_READ_TIMEOUT,
-        "status_changed",
-        "budget_limited",
-    )
-    .await?;
-    assert_eq!(status["event_params"]["goal_id"], persisted_goal_id);
-    assert_eq!(status["event_params"]["turn_id"], causal_turn_id);
-    assert_eq!(
-        status["event_params"]["cumulative_tokens_accounted"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        status["event_params"]["cumulative_time_accounted_seconds"],
-        serde_json::Value::Null
-    );
-
-    let requests = server.received_requests().await.expect("wiremock requests");
-    let goal_request = requests
-        .iter()
-        .filter(|request| request.url.path().ends_with("/responses"))
-        .nth(1)
-        .expect("externally created goal continuation request");
-    let goal_request_body = goal_request.body_json::<serde_json::Value>()?;
-    assert_eq!(
-        goal_request_body["client_metadata"]["turn_id"],
-        causal_turn_id
-    );
-    responses::assert_root_turn(&goal_request_body, Some(causal_turn_id))?;
-    responses::assert_parent_turn(&goal_request_body, /*expected*/ None)?;
-
-    let clear_id = mcp
-        .send_raw_request(
-            "thread/goal/clear",
-            Some(json!({
-                "threadId": thread.id,
-            })),
-        )
-        .await?;
-    let clear: ThreadGoalClearResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_id)).await??;
-    assert!(clear.cleared);
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("thread/goal/cleared"),
-    )
-    .await??;
-
-    let cleared =
-        wait_for_goal_event(&server, DEFAULT_READ_TIMEOUT, "cleared", "budget_limited").await?;
-    assert_eq!(cleared["event_params"]["goal_id"], persisted_goal_id);
-    assert_eq!(cleared["event_params"]["turn_id"], serde_json::Value::Null);
-
-    let get_id = mcp
-        .send_raw_request(
-            "thread/goal/get",
-            Some(json!({
-                "threadId": thread.id,
-            })),
-        )
-        .await?;
-    let get: codex_app_server_protocol::ThreadGoalGetResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(get_id)).await??;
-    assert_eq!(None, get.goal);
-
-    let clear_again_id = mcp
-        .send_raw_request(
-            "thread/goal/clear",
-            Some(json!({
-                "threadId": thread.id,
-            })),
-        )
-        .await?;
-    let clear_again: ThreadGoalClearResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_again_id)).await??;
-    assert!(!clear_again.cleared);
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn thread_resume_emits_restored_token_usage_before_next_turn() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
@@ -4754,6 +3251,7 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns(compacted: b
     let turns_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread.id,
+            defer_images: false,
             cursor: None,
             limit: Some(1),
             sort_direction: Some(SortDirection::Desc),
@@ -4880,6 +3378,7 @@ async fn cold_paginated_resume_omits_usage_when_its_turn_is_ambiguous(
     let turns_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread.id,
+            defer_images: false,
             cursor: None,
             limit: Some(1),
             sort_direction: Some(SortDirection::Desc),
@@ -5919,6 +4418,7 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
                     responses::ev_message_item_added("progress", ""),
                     responses::ev_assistant_message("progress", "Checking"),
                     responses::ev_message_item_added("msg-2", ""),
+                    responses::ev_output_text_delta("Still working"),
                 ]),
             },
             StreamingSseChunk {
@@ -5932,7 +4432,9 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
     ])
     .await;
     let codex_home = TempDir::new()?;
-    mock_responses_config(server.uri()).write(codex_home.path())?;
+    mock_responses_config(server.uri())
+        .enable_feature(Feature::OmitAppServerNotificationMedia)
+        .write(codex_home.path())?;
 
     let mut primary = TestAppServer::builder()
         .with_codex_home(codex_home.path())
@@ -5969,14 +4471,23 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
     .await??;
     primary.clear_message_buffer();
 
+    let image = UserInput::Image {
+        image: codex_app_server_protocol::ImageReference::File {
+            file_id: "file_123".to_string(),
+        },
+        detail: None,
+    };
     let running_turn_id = primary
         .send_turn_start_request(TurnStartParams {
             thread_id: thread.id.clone(),
             client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "keep running".to_string(),
-                text_elements: Vec::new(),
-            }],
+            input: vec![
+                UserInput::Text {
+                    text: "keep running".to_string(),
+                    text_elements: Vec::new(),
+                },
+                image.clone(),
+            ],
             ..Default::default()
         })
         .await?;
@@ -6003,7 +4514,33 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
         assert_eq!(completed.turn_id, running_turn.id);
         live_items.push(completed.item);
     }
-    let summary_items = [live_items[0].clone(), live_items[2].clone()];
+    primary.clear_message_buffer();
+    let original_start: ItemStartedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_notification("item/started"),
+    )
+    .await??;
+    assert_eq!(original_start.item.id(), "msg-2");
+    let live_delta: AgentMessageDeltaNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_notification("item/agentMessage/delta"),
+    )
+    .await??;
+    assert_eq!(live_delta.delta, "Still working");
+    let mut in_progress_item = original_start.item;
+    let ThreadItemPayload::AgentMessage { text, .. } = &mut in_progress_item.payload else {
+        panic!("expected an agent message");
+    };
+    text.push_str(&live_delta.delta);
+    // Only notifications omit media. Resume history retains the original input.
+    let ThreadItemPayload::UserMessage { content, .. } = &mut live_items[0].payload else {
+        panic!("expected user message");
+    };
+    assert!(matches!(content.as_slice(), [UserInput::Text { .. }]));
+    content.push(image);
+    let summary_items = [live_items[0].clone(), in_progress_item.clone()];
+    let mut full_live_items = live_items.clone();
+    full_live_items.push(in_progress_item);
 
     let resume_id = primary
         .send_thread_resume_request(ThreadResumeParams {
@@ -6043,6 +4580,35 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
         primary.read_stream_until_notification_message("thread/tokenUsage/updated"),
     )
     .await??;
+    primary.clear_message_buffer();
+
+    let replay_resume_id = primary
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread.id.clone(),
+            exclude_turns: true,
+            initial_turns_page: Some(ThreadResumeInitialTurnsPageParams {
+                limit: Some(1),
+                sort_direction: Some(SortDirection::Desc),
+                items_view: Some(TurnItemsView::NotLoaded),
+            }),
+            ..Default::default()
+        })
+        .await?;
+    let _: ThreadResumeResponse = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_response(replay_resume_id),
+    )
+    .await??;
+    let replayed_start: ItemStartedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_notification("item/started"),
+    )
+    .await??;
+    assert!(matches!(
+        replayed_start.item.payload,
+        ThreadItemPayload::AgentMessage { id, text, .. }
+            if id == "msg-2" && text == "Still working"
+    ));
 
     let metadata_resume_id = primary
         .send_thread_resume_request(ThreadResumeParams {
@@ -6103,7 +4669,7 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
         );
         let page_turn = &page.data[0];
         let expected = if page_turn.items_view == TurnItemsView::Full {
-            live_items.as_slice()
+            full_live_items.as_slice()
         } else {
             &summary_items
         };
@@ -6120,7 +4686,7 @@ async fn thread_resume_rejoins_running_paginated_thread_with_initial_page() -> R
             let full_turn = resumed.thread.turns.last().expect("full active turn");
             assert_eq!(full_turn.id, running_turn.id);
             assert_eq!(full_turn.items_view, TurnItemsView::Full);
-            assert_eq!(full_turn.items, live_items);
+            assert_eq!(full_turn.items, full_live_items);
         }
     }
 

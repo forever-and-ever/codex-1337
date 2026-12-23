@@ -1,12 +1,9 @@
 //! Builds and sends foreground and speculative remote V2 compaction attempts.
 //! Only known legacy compaction models omit final-answer schemas.
 
-use crate::context::UserGoalUpdate;
 use codex_login::AuthOwner;
-use codex_protocol::ResponseItemId;
 use codex_protocol::openai_models::CatalogModel;
 use std::collections::BTreeSet;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::CompactionRequestTransport;
@@ -41,7 +38,6 @@ use tracing::info;
 
 pub(super) struct RemoteCompactV2Attempt {
     pub(super) rejected_audio_file_ids: BTreeSet<String>,
-    pub(super) input_goal_ids: HashSet<ResponseItemId>,
     pub(super) trace_input_history: Option<Vec<ResponseItem>>,
     pub(super) prompt_input: Vec<ResponseItem>,
     pub(super) prompt_input_metadata: Vec<Option<CodexHarnessMetadata>>,
@@ -89,7 +85,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
     let mut owned_client_session = None;
     let (
         model_info,
-        input_goal_ids,
         trace_input_history,
         base_instructions,
         mut input,
@@ -106,7 +101,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
                 .clone_history()
                 .await
                 .for_compaction(&world_state.render_full().0);
-            let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
             let tools_in_history = step_context.incremental_tools_feature().is_some()
                 && history.has_tool_declarations();
             let mut base_instructions = if tools_in_history {
@@ -163,7 +157,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
             });
             (
                 model_info,
-                input_goal_ids,
                 trace_input_history,
                 base_instructions,
                 input,
@@ -174,7 +167,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
         }
         RemoteCompactV2AttemptInput::Background(input) => (
             &step_context.settings.model_info,
-            UserGoalUpdate::message_ids(input.input.iter()),
             None,
             input.base_instructions,
             input.input,
@@ -361,7 +353,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
     prompt_input.pop(); // Exclude the request-only trigger from checkpoint history.
     Ok(RemoteCompactV2Attempt {
         rejected_audio_file_ids: unavailable,
-        input_goal_ids,
         trace_input_history,
         prompt_input,
         prompt_input_metadata,

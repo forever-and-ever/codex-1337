@@ -124,7 +124,6 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
     insta::assert_debug_snapshot!(headers);
     for width in [80, 40] {
         let view = super::super::work_status::WorkStatusView {
-            goal: None,
             reasoning: chat
                 .reasoning_header
                 .as_ref()
@@ -145,7 +144,7 @@ async fn reasoning_status_tracks_items_and_restores_after_tool_activity() {
             terminal.backend()
         );
     }
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
     delta(&mut chat, "second", "**After interruption**");
     assert_eq!(chat.status_state.reasoning_item_id, None);
     assert_eq!(chat.reasoning_header, None);

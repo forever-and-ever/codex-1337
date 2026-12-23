@@ -1324,6 +1324,7 @@ async fn offline_find_closes_before_the_next_ctrl_c_quits() -> Result<()> {
 async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
+    app.chat_widget.set_model("gpt-test");
     app.chat_widget
         .set_status_line(Some("gpt-test default · /tmp/project".into()));
     app.local_settings.tui.animations = false;
@@ -1337,7 +1338,7 @@ async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-    for (width, height) in [(80, 14), (32, 14), (80, 7), (80, 5)] {
+    for (width, height) in [(80, 14), (32, 14), (32, 7), (80, 7), (80, 5)] {
         let size = Size::new(width, height);
         tui.terminal.resize(size)?;
         app.chat_widget.apply_external_edit(String::new());
@@ -1384,7 +1385,11 @@ async fn slash_picker_overlays_history_without_moving_the_transcript_or_composer
             let menu_y = open_text
                 .lines()
                 .position(|line| line.contains("› /model"))
-                .unwrap_or_else(|| panic!("missing command matches at {width}×{height}, composer_y={composer_y}:\n{open_text}"));
+                .expect("available rows show command matches");
+            assert!(
+                open_text.lines().nth(menu_y).unwrap().contains("gpt-test"),
+                "{open_text}"
+            );
             let prefix_len = menu_y * usize::from(width);
             assert_eq!(
                 &open.content()[..prefix_len],
@@ -1768,13 +1773,8 @@ async fn inline_confirmation_preserves_compact_viewport_without_replaying_histor
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ false)?;
     let size = Size::new(/*width*/ 80, /*height*/ 24);
-    app.show_reword_thread_goal_confirmation(
-        ThreadId::new(),
-        crate::goal_files::GoalDraft {
-            objective: "A replacement goal".to_string(),
-            ..Default::default()
-        },
-    );
+    app.chat_widget
+        .show_archive_confirmation("Archive this chat?".into());
     app.render_chat_widget_frame(&mut tui, size)?;
     assert!(tui.terminal.viewport_area.height < size.height);
     app.chat_widget.handle_key_event(KeyCode::Esc.into());

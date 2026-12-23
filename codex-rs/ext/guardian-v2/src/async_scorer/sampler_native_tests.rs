@@ -107,6 +107,7 @@ async fn native_classification_requires_complete_structured_output() {
         if let Some(end_turn) = terminal {
             tx.send(Ok(ResponseEvent::Completed {
                 response_id: "classifier".into(),
+                engine_timing: None,
                 token_usage: None,
                 usage_metadata,
                 end_turn: Some(end_turn),

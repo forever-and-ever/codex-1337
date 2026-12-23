@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=6c6a2ecd2d74998f):
-    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=1325ffa79c84341e
+  tools (9; hash=563b48b1aca92c68):
+    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=e31a9afa9d36043b
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
     - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
     - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
@@ -54,7 +54,7 @@ Settings:
         - mcp__known_resources.cwd (tools.mcp__known_resources__cwd): Return the current working directory of this test server process.
         - mcp__known_resources.echo (tools.mcp__known_resources__echo): Echo back the provided message and include environment data.
         - mcp__known_resources.echo_tool (tools.mcp__known_resources__echo_tool): Echo back the provided message via a tool name that is not a legal JS identifier.
-        <OMITTED 25 LINES; ~751 TOKENS; hash=7331be99e888d598>
+        <OMITTED 25 LINES; ~784 TOKENS; hash=38cbac86215f8980>
         - tools.view_image: View a local image file from the filesystem when visual inspection is needed.
         - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
         - wrangler_agents.followup_task (tools.wrangler_agents__followup_task): Send a follow-up task to an exis...n-root target agent and trigger a turn if it is idle. [hash=474c3519e27ad661]
@@ -95,58 +95,71 @@ Settings:
     List available MCP resources and templates.
 04:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-05:custom_tool_call/exec:text(describe_tool("list_mcp_resources"));
-    text(await tools.list_mcp_resources({}));
-    text(describe_tool("list_mcp_resource_templates"));
-    text(await tools.list_mcp_resource_templates({}));
+05:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
+    text(await tools.mcp_utils__list_mcp_resources({}));
+    text(describe_tool("mcp_utils__list_mcp_resource_templates"));
+    text(await tools.mcp_utils__list_mcp_resource_templates({}));
 06:custom_tool_call_output:Script completed
     Output:
-     | Call: await tools.list_mcp_resources(args).
+     | Call: await tools.mcp_utils__list_mcp_resources(args).
     Parameters: object
       cursor (optional): string. Catalog cursor from the previous page.
       server (optional): string. Catalog server for list_mcp_resources.
       Other fields forbidden.
     Returns: no declared shape.
 
-    Catalog instructions for list_mcp_resources. | {"resources":[{"server":"known_resources","uri":"memo://codex/example-note","name":"example-note","title...Type":"text/plain"}],"deferredServers":["resources"]} [hash=8dc982f1a8ff7f82] | Call: await tools.list_mcp_resource_templates(args).
+    Catalog instructions for list_mcp_resources.
+
+    Discover MCP resources and resource templates, and read resource contents. | {"resources":[{"server":"known_resources","uri":"memo://codex/example-note","name":"example-note","title...Type":"text/plain"}],"deferredServers":["resources"]} [hash=8dc982f1a8ff7f82] | Call: await tools.mcp_utils__list_mcp_resource_templates(args).
     Parameters: object
       cursor (optional): string. Catalog cursor from the previous page.
       server (optional): string. Catalog server for list_mcp_resource_templates.
       Other fields forbidden.
     Returns: no declared shape.
 
-    Catalog instructions for list_mcp_resource_templates. | {"resourceTemplates":[{"server":"known_resources","uriTemplate":"memo://codex/{slug}","name":"codex-memo...Type":"text/plain"}],"deferredServers":["resources"]} [hash=b1a9df9fa6b901b5]
+    Catalog instructions for list_mcp_resource_templates.
+
+    Discover MCP resources and resource templates, and read resource contents. | {"resourceTemplates":[{"server":"known_resources","uriTemplate":"memo://codex/{slug}","name":"codex-memo...Type":"text/plain"}],"deferredServers":["resources"]} [hash=b1a9df9fa6b901b5]
 -- request 3 (turn) --
 07:message/user:
     Query the deferred server by name and read its example note.
 -- request 4 (turn) --
-08:custom_tool_call/exec:text(describe_tool("list_mcp_resources"));
-    text(await tools.list_mcp_resources({"server":"resources"}));
-    text(describe_tool("list_mcp_resource_templates"));
-    text(await tools.list_mcp_resource_templates({"server":"resources"}));
-    text(describe_tool("read_mcp_resource"));
-    text(await tools.read_mcp_resource({"server":"resources","uri":"memo://codex/example-note"}));
+08:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
+    text(await tools.mcp_utils__list_mcp_resources({"server":"resources"}));
+    text(describe_tool("mcp_utils__list_mcp_resource_templates"));
+    text(await tools.mcp_utils__list_mcp_resource_templates({"server":"resources"}));
+    text(describe_tool("mcp_utils__read_mcp_resource"));
+    text(await tools.mcp_utils__read_mcp_resource({"server":"resources","uri":"memo://codex/example-note"}));
+    const resourceTools = ALL_TOOLS.filter(({ name }) =>
+        name.startsWith("mcp_utils__list_mcp_resource") || name === "mcp_utils__read_mcp_resource");
+    text(resourceTools);
 09:custom_tool_call_output:Script completed
     Output:
-     | Call: await tools.list_mcp_resources(args).
+     | Call: await tools.mcp_utils__list_mcp_resources(args).
     Parameters: object
       cursor (optional): string. Catalog cursor from the previous page.
       server (optional): string. Catalog server for list_mcp_resources.
       Other fields forbidden.
     Returns: no declared shape.
 
-    Catalog instructions for list_mcp_resources. | {"server":"resources","resources":[{"server":"resources","uri":"memo://codex/example-note","name":"examp...ed for integration tests.","mimeType":"text/plain"}]} [hash=75d187638a7af2d4] | Call: await tools.list_mcp_resource_templates(args).
+    Catalog instructions for list_mcp_resources.
+
+    Discover MCP resources and resource templates, and read resource contents. | {"server":"resources","resources":[{"server":"resources","uri":"memo://codex/example-note","name":"examp...ed for integration tests.","mimeType":"text/plain"}]} [hash=75d187638a7af2d4] | Call: await tools.mcp_utils__list_mcp_resource_templates(args).
     Parameters: object
       cursor (optional): string. Catalog cursor from the previous page.
       server (optional): string. Catalog server for list_mcp_resource_templates.
       Other fields forbidden.
     Returns: no declared shape.
 
-    Catalog instructions for list_mcp_resource_templates. | {"server":"resources","resourceTemplates":[{"server":"resources","uriTemplate":"memo://codex/{slug}","na... resources used in tests.","mimeType":"text/plain"}]} [hash=b1c7082eb114fc9b] | Call: await tools.read_mcp_resource(args).
+    Catalog instructions for list_mcp_resource_templates.
+
+    Discover MCP resources and resource templates, and read resource contents. | {"server":"resources","resourceTemplates":[{"server":"resources","uriTemplate":"memo://codex/{slug}","na... resources used in tests.","mimeType":"text/plain"}]} [hash=b1c7082eb114fc9b] | Call: await tools.mcp_utils__read_mcp_resource(args).
     Parameters: object
       server (required): string. Catalog server for read_mcp_resource.
       uri (required): string. Catalog URI returned by resource discovery.
       Other fields forbidden.
     Returns: no declared shape.
 
-    Catalog instructions for read_mcp_resource. | {"server":"resources","uri":"memo://codex/example-note","contents":[{"uri":"memo://codex/example-note","...mple MCP resource served by the rmcp test server."}]} [hash=45385fc57640b555]
+    Catalog instructions for read_mcp_resource.
+
+    Discover MCP resources and resource templates, and read resource contents. | {"server":"resources","uri":"memo://codex/example-note","contents":[{"uri":"memo://codex/example-note","...mple MCP resource served by the rmcp test server."}]} [hash=45385fc57640b555] | [{"name":"mcp_utils__list_mcp_resource_templates","description":"Catalog instructions for list_mcp_resou...tion":"Catalog instructions for read_mcp_resource."}] [hash=fd1d8d44e8a91e95]

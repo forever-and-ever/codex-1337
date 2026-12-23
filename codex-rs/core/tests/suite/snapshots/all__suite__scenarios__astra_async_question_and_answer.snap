@@ -6,8 +6,8 @@ Scenario: Astra uses the harness question schema to ask who a launch update is f
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python

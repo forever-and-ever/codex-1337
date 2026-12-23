@@ -93,7 +93,7 @@ fn full_disk_write_keeps_never_warning_when_network_is_restricted() {
         &FileSystemSandboxPolicy::unrestricted(),
         NetworkSandboxPolicy::Restricted,
     );
-    let text = PermissionsInstructions::from_permission_profile(
+    let instructions = PermissionsInstructions::from_permission_profile(
         &profile,
         AskForApproval::Never,
         user_approval_context(),
@@ -101,9 +101,8 @@ fn full_disk_write_keeps_never_warning_when_network_is_restricted() {
         /*paths*/ None,
         /*exec_permission_approvals_enabled*/ false,
         /*request_permissions_tool_enabled*/ false,
-    )
-    .body()
-    .expect_text();
+    );
+    let text = instructions.body().expect_text();
 
     assert!(text.contains("Do not provide the `sandbox_permissions`"));
 }

@@ -422,10 +422,11 @@ mod tests {
     #[test]
     fn static_bidi_headers_only_schedule_clock_ticks_without_progress() {
         for (header, animations, progress, expected_ms) in [
-            ("שלום עולם", true, false, 1_000),
-            ("Checking lines ١٢-٣٤", true, false, 1_000),
-            ("Working", true, false, 0),
-            ("שלום עולם", true, true, 0),
+            ("Working", false, true, None),
+            ("שלום עולם", true, false, Some(1_000)),
+            ("Checking lines ١٢-٣٤", true, false, Some(1_000)),
+            ("Working", true, false, Some(0)),
+            ("שלום עולם", true, true, Some(0)),
         ] {
             let (tx, _rx) = unbounded_channel();
             let (requester, mut requests) = FrameRequester::test_channel();
@@ -446,6 +447,10 @@ mod tests {
             row.with_timer(&timer)
                 .render(area, &mut Buffer::empty(area));
             let after = Instant::now();
+            let Some(expected_ms) = expected_ms else {
+                assert!(requests.is_empty());
+                continue;
+            };
             let requested = requests.try_recv().expect("scheduled frame");
             let interval = Duration::from_millis(expected_ms);
             assert!((before + interval..=after + interval).contains(&requested.at));

@@ -155,6 +155,7 @@ pub(super) fn sample_thread_start_response(
     ClientResponsePayload::ThreadStart(ThreadStartResponse {
         draft: None,
         openrouter_transport: Default::default(),
+        isolated_dynamic_tools: false,
         disabled_plugin_ids: Vec::new(),
         thread: sample_thread_with_metadata(
             thread_id,
@@ -247,6 +248,7 @@ pub(super) fn sample_thread_resume_response_with_source(
         initial_turns_page: None,
         turns_backwards_cursor: None,
         items_backwards_cursor: None,
+        items_revision: None,
     })
 }
 

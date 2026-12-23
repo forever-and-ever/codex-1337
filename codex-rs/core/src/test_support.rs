@@ -41,6 +41,51 @@ use crate::responses_metadata::subagent_metadata_kind;
 use crate::thread_manager;
 use crate::unified_exec;
 
+/// Join the same reconciliation a model step awaits. Status reads are passive.
+pub async fn settle_mcp(thread: &crate::CodexThread) {
+    thread.session.refresh_mcp_if_dirty().await;
+}
+
+/// Record an accepted /farm instruction while a review is in flight, without launching a child.
+pub async fn record_test_delegation(
+    thread: &crate::CodexThread,
+    task: &str,
+) -> std::io::Result<()> {
+    thread
+        .session
+        .record_user_delegation(codex_history::RetainedUserMessage {
+            turn_id: String::new(),
+            message_id: Some(format!("farm:{}", uuid::Uuid::now_v7())),
+            text: format!("/farm {task}"),
+            complete: true,
+            origin: codex_history::UserInputOrigin::User,
+            phase: None,
+        })
+        .await
+}
+/// Supply the typed approval request for a mocked Guardian reviewer turn.
+pub fn set_pending_guardian_review(
+    thread: &crate::CodexThread,
+    context: codex_guardian_context::ComposedContext,
+    optional: crate::guardian_review::OptionalReviewInputs,
+) {
+    thread
+        .thread_extension_data()
+        .insert(crate::guardian::PendingReviewContext {
+            context,
+            optional,
+            elastic: None,
+        });
+}
+
+/// Read the admission result after a mocked Guardian turn.
+pub fn take_guardian_input_count(thread: &crate::CodexThread) -> Option<usize> {
+    thread
+        .thread_extension_data()
+        .remove::<crate::guardian::AdmittedReviewInputs>()
+        .map(|accepted| accepted.0)
+}
+
 /// Supply fixed model metadata to tests without implementing a provider.
 pub fn fixed_model_catalog(
     manager: SharedModelsManager,

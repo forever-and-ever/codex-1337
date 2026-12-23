@@ -196,6 +196,7 @@ impl ElasticBudgetConfig {
             (Section::TranscriptTools, 10_000, 1_000),
             (Section::RootConversationMessages, 16_000, 1_000),
             (Section::NodeReplEvidence, 12_000, 6_000),
+            (Section::PreviousReviews, 8_000, 1_000),
         ] {
             let limits =
                 ElasticSectionLimits::new(total, entry)?.with_max_total_section_tokens(total)?;
@@ -206,7 +207,6 @@ impl ElasticBudgetConfig {
             (Section::TrustedUserAnswers, 8_000, 8_000),
             (Section::SenderUserMessages, 8_000, 8_000),
             (Section::PlannedAction, 4_000, 4_000),
-            (Section::PreviousReviews, 8_000, 8_000),
             (Section::TrustedTools, 2_000, 2_000),
             (Section::TrustedSkills, 2_000, 2_000),
             (Section::TranscriptImages, 20_000, 9_000),
@@ -217,6 +217,18 @@ impl ElasticBudgetConfig {
                 .insert(section, ElasticSectionLimits::new(minimum, entry)?);
         }
         Ok(policy)
+    }
+
+    /// Nested tools whose enclosing exec outputs have a dedicated reservation.
+    pub fn selected_exec_tools(&self) -> &[String] {
+        if self
+            .sections
+            .contains_key(&ElasticSection::TranscriptSelectedExecResults)
+        {
+            &self.selected_exec_tool_names
+        } else {
+            &[]
+        }
     }
 
     /// Includes fallback policies for sections omitted from the configured map.
@@ -441,6 +453,13 @@ impl ComposedContext {
             .fold(0usize, usize::saturating_add)
     }
 
+    /// Whether the selected evidence already includes the request's omission notice.
+    pub fn has_budget_omission(&self) -> bool {
+        self.sections
+            .iter()
+            .any(|section| section.id == "budget_omission")
+    }
+
     /// Stable section names and numeric costs; never exposes evidence in diagnostics.
     pub fn section_costs(&self) -> impl Iterator<Item = (&'static str, SectionCost)> + '_ {
         let mut costs: Vec<(&'static str, SectionCost)> = Vec::new();
@@ -457,6 +476,9 @@ impl ComposedContext {
                         }
                         SectionContent::Other(item) => cost.add_content(item),
                     }),
+                SectionDelivery::DeveloperEntries(group) => group
+                    .content()
+                    .fold(SectionCost::default(), SectionCost::add_content),
                 SectionDelivery::Message(message) => match &message.content.item {
                     ResponseItem::Message { content, .. } => content
                         .iter()
@@ -576,6 +598,7 @@ pub(super) fn section_tokens(section: &SectionOutput) -> usize {
             .iter()
             .map(|item| section_content_tokens(&item.content))
             .fold(content_framing_tokens(content.len()), usize::saturating_add),
+        SectionDelivery::DeveloperEntries(group) => group.estimated_tokens(),
         SectionDelivery::Message(message) => {
             crate::native_tool_call::estimate_tokens(&message.content.item)
         }
@@ -591,7 +614,7 @@ pub(super) fn content_framing_tokens(item_count: usize) -> usize {
 }
 
 // The serialized estimate already includes the UTF-8 payload and wire framing.
-fn visible_text_surcharge(text: &str) -> usize {
+pub(super) fn visible_text_surcharge(text: &str) -> usize {
     let visible_bytes = approx_bytes_for_tokens(estimate_text_tokens(text));
     if visible_bytes <= text.len() {
         return 0;

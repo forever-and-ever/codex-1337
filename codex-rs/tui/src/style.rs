@@ -95,6 +95,10 @@ pub fn user_message_style() -> Style {
     user_message_style_for(default_bg())
 }
 
+pub(crate) fn draft_prompt_style() -> Style {
+    let style = user_message_style();
+    style.bg.map_or(style, painted_prompt_style)
+}
 pub(crate) fn formatted_output_style() -> Style {
     let preferred = default_fg().map_or(Color::Cyan, |foreground| {
         rgb_color(blend((90, 165, 180), foreground, /*alpha*/ 0.25))
@@ -346,6 +350,18 @@ pub fn user_message_style_for(terminal_bg: Option<(u8, u8, u8)>) -> Style {
     match terminal_bg {
         Some(bg) => Style::default().bg(user_message_bg(bg)),
         None => Style::default(),
+    }
+}
+
+/// Pair known text with its fill even when the terminal silently changes its defaults.
+fn painted_prompt_style(background: Color) -> Style {
+    let style = Style::default().bg(background);
+    if background != Color::Reset
+        && let Some(foreground) = default_fg()
+    {
+        style.fg(readable_color_on(rgb_color(foreground), Some(background)))
+    } else {
+        style
     }
 }
 

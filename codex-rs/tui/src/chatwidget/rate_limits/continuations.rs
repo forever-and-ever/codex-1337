@@ -6,6 +6,7 @@ impl ChatWidget {
     pub(in crate::chatwidget) fn submission_settings_pending(&self) -> bool {
         self.input_queue.rate_limit_recovery_pending
             || self.input_queue_frontend.automatic_model_switch_pending
+            || self.awaiting_model_access()
     }
 
     pub(crate) fn automatic_model_switch_pending(&self) -> bool {

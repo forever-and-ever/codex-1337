@@ -158,7 +158,6 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
                     }
                     "thread/read" => Some(json!({"result": {"thread": thread}})),
                     "thread/list" | "thread/loaded/list" => Some(json!({"result": {"data": [], "nextCursor": null}})),
-                    "thread/goal/get" => Some(json!({"result": {"goal": null}})),
                     "turn/start" => {
                         assert!(!edit_offline);
                         let params = request.params.as_ref().unwrap();
@@ -297,13 +296,16 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
         assert!(app.pending_server_profiles.is_empty());
         assert!(app.agents_overview.requested_permission_profiles.is_empty());
         if pending_profile {
+            let config = app.chat_widget.config_ref();
             assert_eq!(
-                app.resume_permission_overrides(&app.config),
-                crate::resume_permissions::ResumePermissions {
-                    approvals_reviewer: true,
-                    ..Default::default()
-                }
+                config.permissions.permission_profile(),
+                &PermissionProfile::Disabled
             );
+            assert_eq!(
+                config.permissions.approval_policy.value(),
+                AskForApproval::Never.to_core()
+            );
+            assert_eq!(config.approvals_reviewer, ApprovalsReviewer::User);
         }
 
         assert!(!app.reconnect.offline);
@@ -568,7 +570,6 @@ async fn reconnect_restores_offscreen_edits_and_reconciles_the_pending_profile()
                 }
                 "thread/list" | "thread/loaded/list" =>
                     json!({"result": {"data": [], "nextCursor": null}}),
-                "thread/goal/get" => json!({"result": {"goal": null}}),
                 method => panic!("unexpected reconnect request: {method}"),
             }))
         })
@@ -838,9 +839,6 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
                         }
                         if matches!(request.method.as_str(), "thread/list" | "thread/loaded/list") {
                             return Some(json!({"result": {"data": [], "nextCursor": null}}));
-                        }
-                        if request.method == "thread/goal/get" {
-                            return Some(json!({"result": {"goal": null}}));
                         }
                         if request.method == "account/login/start" {
                             return Some(json!({"result": {"type": "claudeSubscription", "loginId": "reauth", "authUrl": "https://example.test"}}));

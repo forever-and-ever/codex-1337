@@ -118,6 +118,8 @@ async fn matching_builtin_permission_selection_submits_pending_prompt() -> Resul
     };
     while events.try_recv().is_ok() {}
     app.select_permission_profile(&mut server, selection).await;
+    // Selecting the current value still records an explicit choice before dispatch.
+    app.settle_turn_submissions(&mut server).await?;
     assert!(app.chat_widget.initial_user_message.is_none());
     assert!(app.pending_server_profiles.is_empty());
     let Op::UserTurn { items, .. } = next_user_turn_op(&mut ops) else {
@@ -639,7 +641,7 @@ async fn custom_permission_selection_scenario() -> Result<()> {
         server.fork_side_thread(
             &app.local_settings,
             app.config.clone(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             thread_id,
             app.agents_overview
                 .requested_permission_profiles

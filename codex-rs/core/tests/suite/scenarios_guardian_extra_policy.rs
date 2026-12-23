@@ -6,7 +6,6 @@ use codex_config::loader::load_guardian_policy_snapshot;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::ConfigRefreshOutcome;
 use codex_core::config::Constrained;
-use codex_core::context::UserGoalUpdate;
 use codex_exec_server::LOCAL_FS;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -129,12 +128,9 @@ guardian_extra_policy = "Draft reminders without sending them."
         .build_with_auto_env(&server)
         .await?;
     test.codex
-        .record_user_goal_update(UserGoalUpdate::Set {
-            objective: Some(
-                "Inspect the workspace; do not run commands outside the sandbox.".to_owned(),
-            ),
-            status: None,
-        })
+        .inject_response_items(vec![core_test_support::responses::user_message_item(
+            "Inspect the workspace; do not run commands outside the sandbox."
+        )])
         .await?;
     test.submit_text_turn("Check the workspace.").await?;
 

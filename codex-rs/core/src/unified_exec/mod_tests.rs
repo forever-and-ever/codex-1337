@@ -306,8 +306,7 @@ async fn blocking_terminate_unified_process(
         },
         OutputDrainPolicy::WaitForOutputClosure,
         |_| {},
-    )
-    .await?)
+    ))
 }
 
 async fn write_stdin(
@@ -943,6 +942,7 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             codex_sandboxing::SandboxExecRequest {
                 command,
                 native_program,
+                attached_fds: Vec::new(),
                 cwd: cwd.clone(),
                 sandbox_policy_cwd: cwd,
                 env,

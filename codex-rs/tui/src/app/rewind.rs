@@ -1024,6 +1024,7 @@ impl App {
             mut data,
             next_cursor,
             backwards_cursor,
+            items_revision: _,
         } = page;
         let (older, newer) = if direction == SortDirection::Desc {
             data.reverse();

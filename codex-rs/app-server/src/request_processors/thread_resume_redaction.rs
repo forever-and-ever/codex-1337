@@ -1,6 +1,7 @@
 #[cfg(test)]
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::McpToolCallResult;
+use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use serde_json::Value as JsonValue;
@@ -9,52 +10,55 @@ use serde_json::Value as JsonValue;
 // image-generation payloads. Keep this response-only so persisted rollout
 // history, model resume history, and other APIs stay unchanged.
 const REDACTED_PAYLOAD: &str = "[redacted]";
-const CHATGPT_REMOTE_CLIENT_NAMES: &[&str] =
-    &["codex_chatgpt_android_remote", "codex_chatgpt_ios_remote"];
 
 pub(super) fn should_redact_thread_resume_payloads(client_name: Option<&str>) -> bool {
-    client_name.is_some_and(|client_name| CHATGPT_REMOTE_CLIENT_NAMES.contains(&client_name))
+    client_name.is_some_and(super::is_chatgpt_mobile_client)
 }
 
 pub(super) fn redact_thread_resume_payloads(turns: &mut [Turn]) {
     for turn in turns {
-        turn.items = std::mem::take(&mut turn.items)
-            .into_iter()
-            .filter_map(|mut entry| {
-                let (owner, mut payload) = match entry.payload {
-                    ThreadItemPayload::CodeModeOwned(owned) => {
-                        let (owner, payload) = owned.into_parts();
-                        (Some(owner), *payload)
-                    }
-                    payload => (None, payload),
-                };
-                match &mut payload {
-                    ThreadItemPayload::McpToolCall {
-                        arguments,
-                        result,
-                        error,
-                        ..
-                    } => {
-                        *arguments = JsonValue::String(REDACTED_PAYLOAD.to_string());
-                        if result.is_some() {
-                            *result = Some(Box::new(redacted_mcp_tool_call_result()));
-                        }
-                        if let Some(error) = error {
-                            error.message = REDACTED_PAYLOAD.to_string();
-                        }
-                    }
-                    ThreadItemPayload::ImageGeneration(_) => return None,
-                    _ => {}
-                }
-                entry.payload = match owner {
-                    Some(owner) => ThreadItemPayload::CodeModeOwned(
-                        codex_app_server_protocol::CodeModeOwned::new(owner, Box::new(payload)),
-                    ),
-                    None => payload,
-                };
-                Some(entry)
-            })
-            .collect();
+        turn.items.retain_mut(retain_redacted_resume_item);
+    }
+}
+
+pub(super) fn retain_redacted_resume_item(item: &mut ThreadItem) -> bool {
+    if let ThreadItemPayload::CodeModeOwned(owned) = &mut item.payload {
+        if !matches!(
+            owned.payload().as_ref(),
+            ThreadItemPayload::McpToolCall { .. } | ThreadItemPayload::ImageGeneration(_)
+        ) {
+            return true;
+        }
+        let mut nested = owned.payload().as_ref().clone();
+        if !redact_payload(&mut nested) {
+            return false;
+        }
+        *owned =
+            codex_app_server_protocol::CodeModeOwned::new(owned.owner.clone(), Box::new(nested));
+        return true;
+    }
+    redact_payload(&mut item.payload)
+}
+
+fn redact_payload(payload: &mut ThreadItemPayload) -> bool {
+    match payload {
+        ThreadItemPayload::McpToolCall {
+            arguments,
+            result,
+            error,
+            ..
+        } => {
+            *arguments = JsonValue::String(REDACTED_PAYLOAD.to_string());
+            if result.is_some() {
+                *result = Some(Box::new(redacted_mcp_tool_call_result()));
+            }
+            if let Some(error) = error {
+                error.message = REDACTED_PAYLOAD.to_string();
+            }
+            true
+        }
+        ThreadItemPayload::ImageGeneration(_) => false,
+        _ => true,
     }
 }
 

@@ -315,10 +315,6 @@ impl Session {
         self.start_task(turn_context, input, task).await
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "register the turn and its pending input atomically with the suspension fence"
-    )]
     pub(crate) async fn start_task<T: SessionTask>(
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
@@ -337,6 +333,7 @@ impl Session {
             }
             return Err(error);
         }
+        self.end_cloud_plugin_prewarm_idle();
         self.activate_plugin_selection(&turn_context).await;
         // Inherited or recovered roots are applied before task start. Otherwise this
         // task owns its turn, including background work. Later mail cannot change it.
@@ -428,6 +425,14 @@ impl Session {
         let turn = active.as_mut().expect("task admission owns an active turn");
         debug_assert!(turn.task.is_none());
         let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
+        // A follow-up can carry injections from a previous turn. Claim their IDs before admission.
+        for input in &pending_items {
+            if let TurnInput::ResponseItem(item) = input
+                && let Some(id) = item.item.id()
+            {
+                turn.injected_mail_ids.insert(id.clone());
+            }
+        }
         self.input_queue
             .extend_pending_input_for_turn_state(turn_state.as_ref(), pending_items)
             .await;
@@ -487,6 +492,7 @@ impl Session {
             codex.turn.token_usage.output_tokens = field::Empty,
             codex.turn.token_usage.reasoning_output_tokens = field::Empty,
             codex.turn.token_usage.total_tokens = field::Empty,
+            codex.turn.guardian_completion = field::Empty,
         );
         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let execution_hold = Arc::clone(&turn.runtime_hold);
@@ -698,7 +704,6 @@ impl Session {
             prompt_cache_ttl: start_options.prompt_cache_ttl,
             cyber_access_program: start_options.cyber_access_program,
             helper_admission: triggered.then_some(helper_admission).flatten(),
-            goal_daybreak: None,
         };
         let turn_context = self
             .new_turn_with_configuration(sub_id, session_configuration, options)
@@ -1235,19 +1240,19 @@ impl Session {
                 time_to_first_token_ms,
             })
         };
-        let saved_guardian_completion =
+        let private_guardian_completion =
             matches!(event, EventMsg::TurnComplete(_)) && self.is_private_guardian_reviewer().await;
         self.finish_turn_diff(&turn_context, &event).await;
         let cleared_active_turn = {
             let _publication;
-            if !saved_guardian_completion {
+            if !private_guardian_completion {
                 _publication = self.terminal_publication.lock().await;
                 self.send_event(turn_context.as_ref(), event.clone()).await;
             }
             self.clear_taskless_turn(&turn_state).await
         };
         drop(slot_released);
-        if saved_guardian_completion {
+        if private_guardian_completion {
             // The parent can request another review as soon as it receives this event.
             self.send_event(turn_context.as_ref(), event).await;
         }
@@ -1261,9 +1266,9 @@ impl Session {
         // A failed, unrecorded queue item remains the head of its queue. Keep its
         // dispatch pin through this turn's idle hook so it cannot retry itself.
         crate::session::queued_input::cancel_unrecorded_queued_input(&turn_context);
-        // Private reviewers already flushed the terminal event before delivering it.
+        // Private reviewers already queued or flushed the save before delivering the terminal event.
         // Other buffering writers still need a barrier for the terminal event.
-        if !saved_guardian_completion && let Err(err) = self.flush_rollout().await {
+        if !private_guardian_completion && let Err(err) = self.flush_rollout().await {
             warn!("failed to flush rollout after emitting terminal turn event: {err}");
         }
         if cleared_active_turn && !sampling_interrupted {
@@ -1277,7 +1282,16 @@ impl Session {
         let (EventMsg::TurnComplete(_), Some(tracker)) = (terminal_event, tracker) else {
             return;
         };
-        let unified_diff = tracker.lock().await.get_unified_diff();
+        let (edits, unified_diff) = {
+            let tracker = tracker.lock().await;
+            (tracker.file_edits(), tracker.get_unified_diff())
+        };
+        if let Some(edits) = edits
+            && let Some(thread) = &self.services.live_thread
+            && let Some(send) = thread.file_edit_subscriber()
+        {
+            send(&turn.sub_id, edits);
+        }
         if let Some(unified_diff) = unified_diff {
             self.send_event(turn, EventMsg::TurnDiff(TurnDiffEvent { unified_diff }))
                 .await;
@@ -1353,6 +1367,42 @@ impl Session {
         if let Err(err) = self.flush_rollout().await {
             warn!("failed to flush rollout before terminal event: {err}");
         }
+    }
+
+    /// Injection acknowledges queueing. After the task stops, save its mail
+    /// before interruption or suspension discards the remaining input.
+    pub(crate) async fn record_pending_agent_mail(&self, context: &TurnContext, turn: &ActiveTurn) {
+        let model_info = context.capture_current_model_info();
+        let mut remaining_input = Vec::new();
+        for entry in self
+            .input_queue
+            .take_pending_input_for_turn_state(&turn.turn_state)
+            .await
+        {
+            match entry {
+                InputQueueEntry {
+                    input: TurnInput::ResponseItem(item),
+                    additional_context,
+                } if matches!(item.item, ResponseItem::AgentMessage { .. }) => {
+                    if let Some(additional_context) = additional_context {
+                        record_delivered_additional_context(
+                            self,
+                            context,
+                            &model_info,
+                            &additional_context,
+                        )
+                        .await;
+                    }
+                    self.record_annotated_conversation_items(context, &model_info, vec![item])
+                        .await;
+                }
+                entry => remaining_input.push(entry),
+            }
+        }
+        // Existing cleanup requeues native terminal results from this input.
+        self.input_queue
+            .extend_pending_input_for_turn_state(&turn.turn_state, remaining_input)
+            .await;
     }
 
     async fn handle_task_abort(

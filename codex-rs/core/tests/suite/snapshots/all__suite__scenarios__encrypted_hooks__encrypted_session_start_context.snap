@@ -6,8 +6,8 @@ Scenario: A synchronous MCP SessionStart hook returns a public status and marked
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=2713c533a504f487):
-        - namespace/functions; hash=0a7ab62abecf3723
+00:additional_tools/developer (2; hash=66f8b5da16b5cb36):
+        - namespace/functions; hash=6eb2c0a0b85da854
           - custom/exec
           - function/wait
           - custom/python
@@ -48,19 +48,22 @@ Scenario: A synchronous MCP SessionStart hook returns a public status and marked
     <MULTI_AGENT_ROLE>
 04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
-    <ENVIRONMENT_CONTEXT>
-06:message/developer:
+05:message/developer:
     Lookup completed
-07:function_call_output/mcp__memory.encrypted_output:<encrypted_content>
-08:message/user:
+06:function_call_output/mcp__memory.encrypted_output:<encrypted_content>
+07:message/developer:
+    <project>active</project>
+08:message/user[2]:
+    [01] <AGENTS_MD>
+    [02] <ENVIRONMENT_CONTEXT>
+09:message/user:
     Load the context.
-09:configuration_update:reasoning={"effort":"low"}
+10:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-10:message/assistant:
+11:message/assistant:
     Context loaded.
-11:message/user:
-    <ENVIRONMENT_CONTEXT>
 12:message/user:
+    <ENVIRONMENT_CONTEXT>
+13:message/user:
     Use the context again.
-13:configuration_update:reasoning={"effort":"low"}
+14:configuration_update:reasoning={"effort":"low"}

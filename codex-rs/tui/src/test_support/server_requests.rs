@@ -2,57 +2,10 @@
 
 use crate::app_server_session::typed_requests::SessionRpc;
 
-pub(crate) async fn thread_goal_get(
-    server: &AppServerSession,
-    thread_id: ThreadId,
-) -> Result<codex_app_server_protocol::ThreadGoalGetResponse> {
-    use codex_app_server_protocol::RequestId;
-    use codex_app_server_protocol::ThreadGoalGetParams;
-    Ok(server
-        .request_handle()
-        .thread_goal_get(
-            RequestId::String(format!("test-goal-read-{}", uuid::Uuid::new_v4())),
-            ThreadGoalGetParams {
-                thread_id: thread_id.to_string(),
-            },
-        )
-        .await?)
-}
-
-#[expect(
-    clippy::option_option,
-    reason = "Wire patch distinguishes keeping, clearing, and setting the token budget"
-)]
-pub(crate) async fn thread_goal_set(
-    server: &AppServerSession,
-    thread_id: ThreadId,
-    objective: Option<String>,
-    status: Option<codex_app_server_protocol::ThreadGoalStatus>,
-    token_budget: Option<Option<i64>>,
-) -> Result<codex_app_server_protocol::ThreadGoalSetResponse> {
-    use codex_app_server_protocol::RequestId;
-    use codex_app_server_protocol::ThreadGoalMutationOrigin;
-    use codex_app_server_protocol::ThreadGoalSetParams;
-    Ok(server
-        .request_handle()
-        .thread_goal_set(
-            RequestId::String(format!("test-goal-set-{}", uuid::Uuid::new_v4())),
-            ThreadGoalSetParams {
-                thread_id: thread_id.to_string(),
-                objective,
-                status,
-                token_budget,
-                origin: Some(ThreadGoalMutationOrigin::User),
-            },
-        )
-        .await?)
-}
-
 use crate::app_event::PermissionProfileSelection;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerStartedThread;
 use crate::app_server_session::ForkArgument;
-use crate::app_server_session::ForkGoalContinuation;
 use crate::app_server_session::is_thread_settings_update_unsupported;
 use crate::app_server_session::session_preparation::RequestPolicy;
 use crate::legacy_core::config::Config;
@@ -84,7 +37,6 @@ impl AppServerSession {
         thread_id: ThreadId,
         last_turn_id: Option<String>,
         before_turn_id: Option<String>,
-        goal_continuation: ForkGoalContinuation,
         selected_profile: Option<&PermissionProfileSelection>,
         argument: Option<ForkArgument>,
     ) -> Result<AppServerStartedThread> {
@@ -97,7 +49,6 @@ impl AppServerSession {
                 thread_id,
                 last_turn_id,
                 before_turn_id,
-                goal_continuation,
                 selected_profile,
                 argument,
             )
@@ -199,6 +150,7 @@ impl AppServerSession {
             .request_typed(ClientRequest::ThreadTurnsList {
                 request_id: RequestId::String(uuid::Uuid::new_v4().to_string()),
                 params: codex_app_server_protocol::ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: thread_id.to_string(),
                     cursor,
                     limit: Some(limit),

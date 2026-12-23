@@ -41,13 +41,6 @@ fn queue_composer_text_with_tab(chat: &mut ChatWidget, text: &str) {
     chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
 }
 
-fn queue_goal_with_large_paste(chat: &mut ChatWidget, paste: String) {
-    chat.bottom_pane
-        .set_composer_text("/goal set ".to_string(), Vec::new(), Vec::new());
-    chat.handle_paste(paste);
-    chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-}
-
 fn recall_latest_after_clearing(chat: &mut ChatWidget) -> String {
     chat.bottom_pane
         .set_composer_text(String::new(), Vec::new(), Vec::new());
@@ -309,6 +302,31 @@ async fn queued_and_offline_dispatches_rank_the_next_slash_menu() {
     ] {
         assert_eq!(select(&mut chat, input), InputResult::Command(expected));
     }
+}
+
+#[tokio::test]
+async fn queued_persistent_command_keeps_draft_images() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let model = persistent_model(&chat);
+    set_test_model_catalog(&mut chat, vec![model]);
+    chat.sync_model_commands();
+    handle_turn_started(&mut chat, "turn-1");
+    let image = "https://example.com/draft.png".to_string();
+    chat.set_remote_image_urls(vec![image.clone()]);
+    queue_composer_text_with_tab(&mut chat, "/persistent");
+    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
+    complete_turn_with_message(&mut chat, "turn-1", Some("done"));
+    assert_eq!(chat.remote_image_urls(), vec![image]);
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::SelectSessionModel {
+                effort: Some(ReasoningEffortConfig::Persistent),
+                ..
+            }
+        ))
+    );
 }
 
 #[tokio::test]
@@ -816,432 +834,162 @@ async fn inline_slash_command_is_available_from_local_recall_after_dispatch() {
     assert_eq!(chat.bottom_pane.composer_text(), "/rename Better title");
 }
 
-#[tokio::test]
-async fn goal_slash_command_emits_set_goal_event() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    let command = "/goal set --tokens 98.5K improve benchmark coverage";
-
-    submit_composer_text(&mut chat, command);
-    assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-
-    let event = rx.try_recv().expect("expected goal draft event");
-    let AppEvent::SetThreadGoalDraft {
-        thread_id: actual_thread_id,
-        draft,
-        mode,
-    } = event
-    else {
-        panic!("expected SetThreadGoalDraft, got {event:?}");
-    };
-    assert_eq!(actual_thread_id, thread_id);
-    assert_eq!(draft.objective, "--tokens 98.5K improve benchmark coverage");
-    assert_eq!(mode, crate::app_event::ThreadGoalSetMode::ConfirmIfExists);
-    assert_no_submit_op(&mut op_rx);
-    assert_eq!(recall_latest_after_clearing(&mut chat), command);
+fn persistent_model(chat: &ChatWidget) -> ModelPreset {
+    let mut model = get_available_model(chat, "gpt-5.5");
+    model
+        .supported_reasoning_efforts
+        .push(ReasoningEffortPreset {
+            effort: ReasoningEffortConfig::Persistent,
+            description: "Continue working".into(),
+        });
+    model
 }
 
 #[tokio::test]
-async fn goal_slash_command_uses_plain_text_for_mentions() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    chat.bottom_pane.set_composer_text_with_mention_bindings(
-        "/goal set use $figma for the mockup".to_string(),
-        Vec::new(),
-        Vec::new(),
-        vec![MentionBinding {
-            sigil: '$',
-            mention: "figma".to_string(),
-            path: "app://figma".to_string(),
-        }],
-        crate::bottom_pane::CommandPrefixHandling::default(),
-    );
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    let draft = next_goal_draft(&mut rx, thread_id);
-    assert_eq!(draft.objective, "use $figma for the mockup");
-    assert_no_submit_op(&mut op_rx);
-}
-
-#[tokio::test]
-async fn goal_slash_command_emits_attached_images() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    let remote_url = "https://example.com/goal.png".to_string();
-    let local_image = chat.config.codex_home.join("goal-local.png");
-    std::fs::write(&local_image, b"png bytes").expect("write local image");
-    let placeholder = "[Image #2]";
-    let command = format!("/goal set literal {placeholder} describe {placeholder}");
-    let placeholder_start = command.rfind(placeholder).expect("placeholder in command");
-    chat.set_remote_image_urls(vec![remote_url.clone()]);
-    chat.bottom_pane.set_composer_text(
-        command,
-        vec![TextElement::new(
-            (placeholder_start..placeholder_start + placeholder.len()).into(),
-            Some(placeholder.to_string()),
-        )],
-        vec![local_image.to_path_buf()],
-    );
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    let draft = next_goal_draft(&mut rx, thread_id);
-    assert_eq!(
-        draft.objective,
-        format!("literal {placeholder} describe {placeholder}")
-    );
-    let inserted_start = draft.objective.rfind(placeholder).expect("inserted image");
-    assert_eq!(draft.text_elements.len(), 1);
-    assert_eq!(
-        draft.text_elements[0].byte_range,
-        (inserted_start..inserted_start + placeholder.len()).into()
-    );
-    assert_eq!(draft.remote_image_urls, vec![remote_url]);
-    assert_eq!(draft.local_images.len(), 1);
-    assert_eq!(draft.local_images[0].placeholder, placeholder);
-    assert_eq!(draft.local_images[0].path, local_image.to_path_buf());
-    assert!(chat.remote_image_urls().is_empty());
-    assert!(chat.bottom_pane.composer_local_image_paths().is_empty());
-    assert_no_submit_op(&mut op_rx);
-}
-
-#[tokio::test]
-async fn bare_goal_slash_command_drains_pending_submission_state() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    let remote_url = "https://example.com/goal-menu.png".to_string();
-    let local_image = PathBuf::from("/tmp/goal-menu-local.png");
-    chat.set_remote_image_urls(vec![remote_url]);
-    chat.bottom_pane
-        .set_composer_text("/goal".to_string(), Vec::new(), vec![local_image]);
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::OpenThreadGoalMenu { thread_id: opened }) if opened == thread_id
-    );
-    assert!(chat.remote_image_urls().is_empty());
-    assert!(chat.bottom_pane.composer_local_image_paths().is_empty());
-}
-
-#[tokio::test]
-async fn goal_control_slash_commands_emit_goal_events() {
-    // A misspelled control used to become a replacement objective, including before startup.
-    for thread_id in [None, Some(ThreadId::new())] {
-        for args in [
-            "rsume",
-            "improve benchmark coverage",
-            "set",
-            "set \t\n",
-            "resume extra",
-            "edit extra",
-            "clear extra",
-            "pause extra",
-        ] {
-            let (mut chat, mut rx, mut op_rx) =
-                make_chatwidget_manual(/*model_override*/ None).await;
-            chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-            chat.thread_id = thread_id;
-            let command = format!("/goal {args}");
-            chat.bottom_pane
-                .set_composer_text(command.clone(), Vec::new(), Vec::new());
-
-            chat.handle_key_event(KeyCode::Esc.into());
-            chat.handle_key_event(KeyCode::Enter.into());
-
-            let mut errors = Vec::new();
-            while let Ok(event) = rx.try_recv() {
-                match event {
-                    AppEvent::FollowTranscript => {}
-                    AppEvent::InsertHistoryCell(cell) => {
-                        errors.push(lines_to_single_string(&cell.display_lines(200)));
-                    }
-                    event => panic!("invalid goal command emitted {event:?}"),
-                }
-            }
-            assert_eq!(errors.len(), 1, "{command}");
-            assert!(errors[0].contains("Usage: /goal"), "{}", errors[0]);
-            assert_eq!(chat.bottom_pane.composer_text(), command);
-            assert!(chat.input_queue.queued_user_messages.is_empty());
-            assert_no_submit_op(&mut op_rx);
-
-            let queued = QueuedUserMessage::new(
-                UserMessage::from(command.as_str()),
-                QueuedInputAction::ParseSlash,
-            );
-            chat.submit_queued_slash_prompt(queued);
-            let mut errors = Vec::new();
-            while let Ok(event) = rx.try_recv() {
-                match event {
-                    AppEvent::InsertHistoryCell(cell) => {
-                        errors.push(lines_to_single_string(&cell.display_lines(200)));
-                    }
-                    event => panic!("invalid queued goal command emitted {event:?}"),
-                }
-            }
-            assert_eq!(errors.len(), 1, "{command}");
-            assert!(errors[0].contains("Usage: /goal"), "{}", errors[0]);
-            assert_eq!(chat.bottom_pane.composer_text(), command);
-            assert_no_submit_op(&mut op_rx);
+async fn persistent_commands_use_the_current_model_or_offer_only_eligible_models() {
+    let command = "/persistent";
+    for current_supports_persistent in [false, true] {
+        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        let current = get_available_model(&chat, "gpt-5.5");
+        let mut eligible = persistent_model(&chat);
+        let mut hidden = eligible.clone();
+        hidden.model = "hidden".into();
+        hidden.display_name = "Hidden".into();
+        hidden.show_in_picker = false;
+        let mut models = vec![hidden];
+        if !current_supports_persistent {
+            models.push(current);
+            eligible.model = "other".into();
+            eligible.display_name = "Other".into();
         }
-    }
-
-    let cases = [
-        ("/goal clear", None),
-        ("/goal pause", Some(AppThreadGoalStatus::Paused)),
-        ("/goal resume", Some(AppThreadGoalStatus::Active)),
-    ];
-
-    for (command, status) in cases {
-        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-        let thread_id = ThreadId::new();
-        chat.thread_id = Some(thread_id);
-        chat.bottom_pane.set_vim_enabled(/*enabled*/ true);
-
+        let expected = eligible.model.clone();
+        models.push(eligible);
+        let request_id = uuid::Uuid::new_v4();
+        chat.set_model_refresh_request(request_id);
+        assert!(chat.on_models_loaded(
+            request_id,
+            Ok(crate::model_catalog::ModelListing {
+                models,
+                providers: Vec::new()
+            })
+        ));
         chat.bottom_pane
             .set_composer_text(command.into(), Vec::new(), Vec::new());
-        chat.handle_key_event(KeyCode::Esc.into());
-        chat.handle_key_event(KeyCode::Enter.into());
-        assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-
-        match status {
-            Some(status) => {
-                let event = rx.try_recv().expect("expected goal status event");
-                let AppEvent::SetThreadGoalStatus {
-                    thread_id: actual_thread_id,
-                    status: actual_status,
-                } = event
-                else {
-                    panic!("expected SetThreadGoalStatus, got {event:?}");
-                };
-                assert_eq!(actual_thread_id, thread_id);
-                assert_eq!(actual_status, status);
-            }
-            None => {
-                let event = rx.try_recv().expect("expected clear goal event");
-                let AppEvent::ClearThreadGoal {
-                    thread_id: actual_thread_id,
-                } = event
-                else {
-                    panic!("expected ClearThreadGoal, got {event:?}");
-                };
-                assert_eq!(actual_thread_id, thread_id);
-            }
+        if current_supports_persistent {
+            let menu = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));
+            assert_chatwidget_snapshot!("persistent_command", menu);
         }
-        chat.handle_key_event(KeyCode::Char('x').into());
-        chat.handle_key_event(KeyCode::Right.into());
-        chat.handle_key_event(KeyCode::Esc.into());
-        chat.handle_key_event(KeyCode::Char('.').into());
-        assert_eq!(chat.bottom_pane.composer_text(), "xx");
-    }
-}
-
-#[tokio::test]
-async fn goal_control_slash_command_without_thread_shows_full_usage() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-
-    submit_composer_text(&mut chat, "/goal pause");
-
-    let cells = drain_insert_history(&mut rx);
-    assert_eq!(cells.len(), 1, "expected goal usage message");
-    insta::assert_snapshot!(
-        lines_to_single_string(&cells[0]),
-        @"
-        • Usage: /goal [set <objective>|clear|edit|pause|resume|quotabox] The session
-          must start before you can change a goal.
-        "
-    );
-}
-
-#[tokio::test]
-async fn goal_edit_slash_command_opens_goal_editor() {
-    for thread_id in [Some(ThreadId::new()), None] {
-        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-        chat.thread_id = thread_id;
-
-        submit_composer_text(&mut chat, "/goal edit");
-        assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
-
-        let event = rx.try_recv().expect("expected goal editor event");
-        let AppEvent::OpenThreadGoalEditor {
-            thread_id: actual_thread_id,
-        } = event
-        else {
-            panic!("expected OpenThreadGoalEditor, got {event:?}");
-        };
-        assert_eq!(actual_thread_id, thread_id);
+        chat.handle_key_event(KeyCode::Enter.into());
+        if !current_supports_persistent {
+            assert_chatwidget_snapshot!(
+                "persistent_model_picker",
+                render_bottom_popup(&chat, /*width*/ 80)
+            );
+            chat.handle_key_event(KeyCode::Enter.into());
+        }
+        assert!(chat.no_modal_or_popup_active());
+        let selections: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AppEvent::SelectSessionModel {
+                    model,
+                    effort,
+                    service_tier,
+                    ..
+                } => Some((model, effort, service_tier)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            selections,
+            vec![(expected, Some(ReasoningEffortConfig::Persistent), None)]
+        );
         assert_no_submit_op(&mut op_rx);
     }
 }
 
 #[tokio::test]
-async fn queued_goal_slash_command_emits_set_goal_event_after_thread_starts() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let command = "/goal set improve benchmark coverage";
-
-    submit_composer_text(&mut chat, command);
-    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
-    assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
-
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    chat.maybe_send_next_queued_input();
-
-    let draft = next_goal_draft(&mut rx, thread_id);
-    assert_eq!(draft.objective, "improve benchmark coverage");
-    assert_no_submit_op(&mut op_rx);
+async fn persistent_toggle_restores_supported_effort() {
+    for prior in [ReasoningEffortConfig::High, ReasoningEffortConfig::Ultra] {
+        let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        let mut model = persistent_model(&chat);
+        model.default_reasoning_effort = ReasoningEffortConfig::Medium;
+        model
+            .supported_reasoning_efforts
+            .retain(|choice| choice.effort != ReasoningEffortConfig::Ultra);
+        set_test_model_catalog(&mut chat, vec![model]);
+        chat.set_reasoning_effort(Some(prior.clone()));
+        chat.set_reasoning_effort(Some(ReasoningEffortConfig::Persistent));
+        chat.bottom_pane
+            .set_composer_text("/persistent".into(), Vec::new(), Vec::new());
+        if prior == ReasoningEffortConfig::High {
+            let menu = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));
+            assert_chatwidget_snapshot!("disable_persistent_command", menu);
+        }
+        let image = "https://example.com/draft.png".to_string();
+        chat.set_remote_image_urls(vec![image.clone()]);
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_eq!(chat.remote_image_urls(), vec![image]);
+        let selections: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AppEvent::SelectSessionModel { model, effort, .. } => Some((model, effort)),
+                _ => None,
+            })
+            .collect();
+        let expected = if prior == ReasoningEffortConfig::High {
+            prior
+        } else {
+            ReasoningEffortConfig::Medium
+        };
+        assert_eq!(selections, vec![("gpt-5.5".to_string(), Some(expected))]);
+    }
 }
 
 #[tokio::test]
-async fn queued_goal_slash_command_preserves_large_paste() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
+async fn persistent_turn_footer_tracks_work_and_sleep() {
+    let (mut chat, _rx, mut ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::Persistent));
+    chat.refresh_persistent_indicator_for_time_tick();
+    let idle = render_bottom_popup(&chat, /*width*/ 80);
     handle_turn_started(&mut chat, "turn-1");
-    let paste = "x".repeat(codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS + 1);
-
-    queue_goal_with_large_paste(&mut chat, paste.clone());
-
-    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
-    complete_turn_with_message(&mut chat, "turn-1", Some("done"));
-
-    let draft = next_goal_draft(&mut rx, thread_id);
-    assert_eq!(draft.pending_pastes.len(), 1);
-    assert_eq!(draft.pending_pastes[0].1, paste);
-    assert!(draft.objective.contains(&draft.pending_pastes[0].0));
-    assert_no_submit_op(&mut op_rx);
-}
-
-#[tokio::test]
-async fn queued_goal_slash_command_restores_large_paste_for_edit() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    handle_turn_started(&mut chat, "turn-1");
-    let paste = "x".repeat(codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS + 1);
-
-    queue_goal_with_large_paste(&mut chat, paste.clone());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
-
-    assert_eq!(chat.bottom_pane.composer_pending_pastes()[0].1, paste);
-    complete_turn_with_message(&mut chat, "turn-1", Some("done"));
-    submit_current_composer(&mut chat);
-
-    let draft = next_goal_draft(&mut rx, thread_id);
-    assert_eq!(draft.pending_pastes.len(), 1);
-    assert_eq!(draft.pending_pastes[0].1, paste);
-    assert_no_submit_op(&mut op_rx);
-}
-
-#[tokio::test]
-async fn interrupt_disambiguates_same_sized_goal_pastes() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    handle_turn_started(&mut chat, "turn-1");
-    let first = "a".repeat(codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS + 1);
-    let second = "b".repeat(first.len());
-
-    queue_goal_with_large_paste(&mut chat, first);
     chat.bottom_pane
-        .set_composer_text("/goal set ".to_string(), Vec::new(), Vec::new());
-    chat.handle_paste(second.clone());
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
-
-    let remaining = chat.bottom_pane.composer_pending_pastes();
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].1, second);
-    assert!(chat.bottom_pane.composer_text().contains(&remaining[0].0));
+        .reset_status_timer(Duration::from_secs(/*secs*/ 135));
+    chat.refresh_persistent_indicator_for_time_tick();
+    let working = render_bottom_popup(&chat, /*width*/ 80);
+    let sleep = AppServerThreadItemPayload::Sleep(codex_app_server_protocol::SleepItem {
+        id: "clock".into(),
+        duration_ms: 1000,
+    });
+    handle_exec_begin(&mut chat, sleep.clone());
+    let sleeping = render_bottom_popup(&chat, /*width*/ 80);
+    queue_composer_text_with_tab(&mut chat, "wake up");
+    assert_matches!(next_submit_op(&mut ops), Op::UserTurn { items, .. }
+        if matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "wake up"));
+    handle_exec_end(&mut chat, sleep);
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    assert_chatwidget_snapshot!(
+        "persistent_footer",
+        normalize_snapshot_paths([working, sleeping, idle].join("\n\n"))
+    );
 }
 
 #[tokio::test]
-async fn queued_goal_slash_command_preserves_current_draft_metadata() {
-    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let command = "/goal set improve benchmark coverage";
-
-    submit_composer_text(&mut chat, command);
-    assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
-
-    let remote_url = "https://example.com/current-draft.png".to_string();
-    let local_image = PathBuf::from("/tmp/current-draft-local.png");
-    let placeholder = "[Image #3]";
-    let draft = format!("draft with {placeholder}");
-    let placeholder_start = draft.find(placeholder).expect("placeholder in draft");
-    chat.set_remote_image_urls(vec![remote_url.clone()]);
-    chat.bottom_pane.set_composer_text(
-        draft.clone(),
-        vec![TextElement::new(
-            (placeholder_start..placeholder_start + placeholder.len()).into(),
-            Some(placeholder.to_string()),
-        )],
-        vec![local_image.clone()],
-    );
-
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-    chat.maybe_send_next_queued_input();
-
-    let _ = next_goal_draft(&mut rx, thread_id);
-    assert_no_submit_op(&mut op_rx);
-    assert_eq!(chat.bottom_pane.composer_text(), draft);
-    assert_eq!(chat.remote_image_urls(), vec![remote_url]);
+async fn hidden_persistent_models_do_not_advertise_the_command() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(None).await;
+    let mut hidden = persistent_model(&chat);
+    hidden.show_in_picker = false;
+    set_test_model_catalog(&mut chat, vec![hidden]);
+    chat.sync_model_commands();
     assert_eq!(
-        chat.bottom_pane.composer_local_image_paths(),
-        vec![local_image]
+        crate::bottom_pane::slash_commands::find_builtin_command(
+            "persistent",
+            chat.builtin_command_flags()
+        ),
+        None
     );
 }
-
-#[tokio::test]
-async fn restored_queued_goal_slash_command_emits_set_goal_event() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    let command = "/goal set improve benchmark coverage";
-
-    submit_composer_text(&mut chat, command);
-    let input_state = chat
-        .capture_thread_input_state()
-        .expect("expected queued input state");
-
-    let (mut restored_chat, mut restored_rx, mut restored_op_rx) =
-        make_chatwidget_manual(/*model_override*/ None).await;
-    restored_chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    restored_chat.restore_thread_input_state(
-        Some(input_state),
-        ThreadInputStateRestoreMode {
-            preserve_in_flight_turn: true,
-        },
-    );
-    let thread_id = ThreadId::new();
-    restored_chat.thread_id = Some(thread_id);
-    restored_chat.maybe_send_next_queued_input();
-
-    let _ = next_goal_draft(&mut restored_rx, thread_id);
-    assert_no_submit_op(&mut restored_op_rx);
-}
-
 #[test]
 fn merged_history_record_preserves_raw_text_and_rebased_elements() {
     let first = UserMessage {
@@ -1262,7 +1010,7 @@ fn merged_history_record_preserves_raw_text_and_rebased_elements() {
         (
             second,
             UserMessageHistoryRecord::Override(UserMessageHistoryOverride {
-                text: "/goal set inspect [Image #1]".to_string(),
+                text: "Please inspect [Image #1]".to_string(),
                 text_elements: vec![TextElement::new(
                     (18..28).into(),
                     Some("[Image #1]".to_string()),
@@ -1274,7 +1022,7 @@ fn merged_history_record_preserves_raw_text_and_rebased_elements() {
     assert_eq!(
         history_record,
         UserMessageHistoryRecord::Override(UserMessageHistoryOverride {
-            text: "Ask $figma\n/goal set inspect [Image #1]".to_string(),
+            text: "Ask $figma\nPlease inspect [Image #1]".to_string(),
             text_elements: vec![
                 TextElement::new((4..10).into(), Some("$figma".to_string())),
                 TextElement::new((29..39).into(), Some("[Image #1]".to_string())),
@@ -1396,7 +1144,7 @@ async fn interrupted_merged_message_history_encodes_mentions_once() {
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::ALT));
     next_interrupt_op(&mut op_rx);
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     match next_submit_op(&mut op_rx) {
         Op::UserTurn { items, .. } => {
@@ -2841,35 +2589,6 @@ async fn agent_turn_complete_notification_does_not_reuse_stale_copy_source() {
 }
 
 #[tokio::test]
-async fn active_goal_without_follow_up_suppresses_agent_turn_complete_notification() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-    chat.handle_server_notification(
-        ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: "thread-1".to_string(),
-                turn_id: None,
-                goal: codex_app_server_protocol::ThreadGoal {
-                    thread_id: "thread-1".to_string(),
-                    objective: "finish the benchmark".to_string(),
-                    status: codex_app_server_protocol::ThreadGoalStatus::Active,
-                    token_budget: None,
-                    tokens_used: 0,
-                    time_used_seconds: 0,
-                    created_at: 1,
-                    updated_at: 1,
-                },
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-
-    complete_turn_with_message(&mut chat, "turn-1", Some("Still working"));
-
-    assert_matches!(chat.pending_notification, None);
-}
-
-#[tokio::test]
 async fn queued_follow_up_suppresses_agent_turn_complete_notification() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
@@ -3027,12 +2746,13 @@ async fn local_picker_actions_keep_task_running() {
 
         chat.dispatch_command(command);
         assert!(chat.bottom_pane.has_active_view(), "{command:?}");
+        let _ = render_bottom_popup(&chat, 80);
         if command == SlashCommand::Theme {
             chat.handle_key_event(KeyEvent::from(KeyCode::Down));
         }
         chat.handle_key_event(KeyEvent::from(close));
 
-        assert!(!chat.bottom_pane.has_active_view());
+        assert!(!chat.bottom_pane.has_active_view(), "{command:?} {close:?}");
         assert!(chat.bottom_pane.is_task_running());
         assert!(chat.is_agent_turn_running());
         let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
@@ -3098,16 +2818,33 @@ async fn slash_mcp_login_targets_the_active_thread() {
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
 
-    for (args, expected_name, expected_environment_id) in [
-        ("enterprise", "enterprise", None),
-        ("Team's notes", "Team's notes", None),
+    for (prefix, args, expected_name, expected_environment_id) in [
+        (Some("sam"), "sample-files", "sample-files", None),
+        (Some("-s"), "-sample", "-sample", None),
+        (Some("Team's - "), "Team's - notes", "Team's - notes", None),
         (
+            None,
             "\"Team notes\" --environment env-b",
             "Team notes",
             Some("env-b"),
         ),
     ] {
-        submit_composer_text(&mut chat, &format!("/mcp login {args}"));
+        let completed = format!("/mcp login {args}");
+        if let Some(prefix) = prefix {
+            let draft = format!("/mcp login {prefix}");
+            queue_composer_text_with_tab(&mut chat, &draft);
+            let AppEvent::FetchMcpServerNames { request_id, .. } = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(chat.bottom_pane.composer_text(), draft);
+            chat.on_mcp_server_names(request_id, Some(vec![args.into()]));
+            chat.handle_key_event(KeyCode::Tab.into());
+            assert_eq!(chat.bottom_pane.composer_text(), completed);
+            assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
+            chat.handle_key_event(KeyCode::Enter.into());
+        } else {
+            submit_composer_text(&mut chat, &completed);
+        }
         assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
         assert_matches!(
             rx.try_recv(),
@@ -3117,6 +2854,35 @@ async fn slash_mcp_login_targets_the_active_thread() {
         );
     }
     assert!(op_rx.try_recv().is_err(), "expected no core op to be sent");
+}
+
+#[tokio::test]
+async fn slash_mcp_login_tab_preserves_collapsed_paste() {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = ThreadId::new();
+    chat.thread_id = Some(thread_id);
+    let paste = format!("login sample-files{}", " ".repeat(1024));
+    let expanded = format!("/mcp {paste}");
+
+    for (running, head) in [(true, "lo"), (false, "login"), (true, ""), (false, "")] {
+        chat.bottom_pane.set_task_running(running);
+        chat.bottom_pane
+            .set_composer_text(format!("/mcp {head}"), Vec::new(), Vec::new());
+        chat.handle_paste(paste[head.len()..].to_owned());
+        let collapsed = chat.bottom_pane.composer_text();
+        assert_ne!(collapsed, expanded);
+        chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(chat.bottom_pane.composer_text(), collapsed);
+        assert_eq!(chat.bottom_pane.composer_text_with_pending(), expanded);
+        assert!(chat.input_queue.queued_user_messages.is_empty());
+        assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    submit_current_composer(&mut chat);
+    assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
+    assert_matches!(rx.try_recv(), Ok(AppEvent::StartMcpLogin { name, thread_id: actual, .. })
+        if name == "sample-files" && actual == thread_id);
+    assert_no_submit_op(&mut op_rx);
 }
 
 #[tokio::test]
@@ -3172,6 +2938,12 @@ async fn slash_archive_confirmation_requests_current_thread_archive() {
         assert!(chat.bottom_pane.has_active_view());
         assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
         assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
+
+        render_bottom_popup_at_size(&chat, /*width*/ 80, /*height*/ 3);
+        chat.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
+        chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+        assert!(chat.bottom_pane.has_active_view());
+        assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
 
         let popup = render_bottom_popup(&chat, /*width*/ 80);
         if running {

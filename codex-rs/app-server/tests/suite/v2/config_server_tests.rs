@@ -426,7 +426,7 @@ async fn stdin_token_startup(
     Ok(())
 }
 
-async fn https_mock_server(
+pub(super) async fn https_mock_server(
     home: &Path,
     policy: &MockServer,
 ) -> Result<(String, PathBuf, AbortOnDropHandle<()>)> {

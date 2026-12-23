@@ -70,7 +70,8 @@ impl ChatComposer {
         key: KeyEvent,
     ) -> Option<InputResult> {
         if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            && (self.submit_keys.is_pressed(key) || self.queue_keys.is_pressed(key))
+            && (self.keymap.composer.submit.is_pressed(key)
+                || self.keymap.composer.queue.is_pressed(key))
         {
             self.try_local_shell_submission()
         } else {

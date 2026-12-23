@@ -124,7 +124,6 @@ impl McpConnectionSet {
             event_stream_connection: None,
             disabled_servers: Vec::new(),
             required_servers: Vec::new(),
-            optional_startup_deadline: OnceLock::new(),
             tool_plugin_context: Arc::new(ToolPluginContext::default()),
             prefix_mcp_tool_names,
             non_prefixed_mcp_tool_servers: Vec::new(),
@@ -156,7 +155,9 @@ impl McpConnectionSet {
                 protocol_mode: crate::McpProtocolMode::Legacy,
                 startup_readiness: Default::default(),
                 startup_catalog_tracks_changes: true,
+                optional_startup_deadline: Arc::default(),
                 connection: Arc::new(McpServerConnection {
+                    startup_retries: 0,
                     identity: None,
                     client,
                     startup_timeout: DEFAULT_STARTUP_TIMEOUT,
@@ -178,6 +179,26 @@ impl McpConnectionSet {
                 catalog_item_limit: crate::pagination::MAX_MCP_CATALOG_ITEMS,
             },
         );
+    }
+
+    pub(crate) async fn capture_binding_with_metadata(
+        self: &Arc<Self>,
+        config: Arc<crate::McpConfig>,
+        plugins_available: bool,
+        required_servers: &[McpServerKey],
+        required_plugins: &HashSet<String>,
+    ) -> McpBinding {
+        boundary::capture_for_model(
+            self,
+            CatalogReadMode::Boundary,
+            /*model*/ None,
+            config,
+            plugins_available,
+            required_servers,
+            required_plugins,
+        )
+        .await
+        .0
     }
 
     fn test_client(&self, name: &str) -> &AsyncManagedClient {
@@ -565,7 +586,7 @@ async fn legacy_tool_catalog_rejects_repeated_pagination_cursor() -> anyhow::Res
 
     let error = list_tools_for_client_uncached(
         "legacy",
-        /*is_codex_apps_mcp_server*/ false,
+        /*model*/ None,
         "test",
         &client,
         Some(Duration::from_secs(5)),
@@ -836,6 +857,7 @@ async fn connection_statuses_observe_clients_without_starting_them() {
                 error: "broken".to_string(),
                 is_authentication_required: false,
                 http_status: None,
+                retryable_since: None,
                 is_ema_authentication_required: false,
                 shutdown: None,
             },
@@ -846,6 +868,7 @@ async fn connection_statuses_observe_clients_without_starting_them() {
                 error: "login".to_string(),
                 is_authentication_required: true,
                 http_status: None,
+                retryable_since: None,
                 is_ema_authentication_required: false,
                 shutdown: None,
             },
@@ -936,6 +959,7 @@ async fn connection_statuses_follow_latest_reconnect_outcome() {
                         error: "retry failed".to_string(),
                         is_authentication_required: attempt == 0,
                         http_status: None,
+                        retryable_since: None,
                         is_ema_authentication_required: false,
                         shutdown: None,
                     }),
@@ -1110,6 +1134,7 @@ fn create_test_manager_with_failed_apps_startup(
         error: "startup failed".to_string(),
         is_authentication_required: false,
         http_status: None,
+        retryable_since: None,
         is_ema_authentication_required: false,
         shutdown: None,
     }))
@@ -3335,8 +3360,10 @@ async fn capture_binding_exposes_cached_tools_before_startup() {
         codex_home.path().to_path_buf(),
         Some("account-one"),
         Some("user-one"),
-    );
+    )
+    .with_discovery_model("initial");
     let mut cached_tool = create_test_tool(CODEX_APPS_MCP_SERVER_NAME, "shared_cached_tool");
+    cached_tool.connector_id = Some(codex_api::SEARCH_MCP_CONNECTOR_ID.into());
     cached_tool.tool.annotations = Some(
         rmcp::model::ToolAnnotations::new()
             .read_only(true)
@@ -3398,6 +3425,19 @@ async fn capture_binding_exposes_cached_tools_before_startup() {
     );
     let manager = Arc::new(manager);
     let cached_binding = capture_binding(&manager).await;
+    let (switched, cacheable) = boundary::capture_for_model(
+        &manager,
+        CatalogReadMode::Boundary,
+        Some("alternate"),
+        Arc::clone(cached_binding.config()),
+        /*plugins_available*/ false,
+        &[],
+        &HashSet::new(),
+    )
+    .now_or_never()
+    .expect("switching models should not wait for Apps startup");
+    assert_eq!(switched.tools(), cached_binding.tools());
+    assert!(!cacheable, "retry discovery on the next step");
     assert_eq!(
         cached_binding
             .tools()
@@ -3529,7 +3569,6 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
             &manager,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
-            CatalogReadMode::Boundary,
         )
         .await
         .is_none()
@@ -3704,6 +3743,7 @@ async fn stable_catalog_revisions_ignore_terminal_optional_server_failures() {
             error: "optional startup failed".to_string(),
             is_authentication_required: false,
             http_status: None,
+            retryable_since: None,
             is_ema_authentication_required: false,
             shutdown: None,
         },
@@ -3718,7 +3758,6 @@ async fn stable_catalog_revisions_ignore_terminal_optional_server_failures() {
             &manager,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
-            CatalogReadMode::Boundary,
         )
         .await
         .is_some()
@@ -3731,7 +3770,6 @@ async fn stable_catalog_revisions_ignore_terminal_optional_server_failures() {
             &manager,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
-            CatalogReadMode::Boundary,
         )
         .await
         .is_none()
@@ -3946,7 +3984,7 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
     );
     assert!(catalog(McpProtocolMode::DiscoverLocalStdio).is_none());
     let cache_context = catalog(McpProtocolMode::V20260728).expect("modern catalog");
-    let (mut client, started, _release) = create_gated_async_managed_client(
+    let (mut client, started, release) = create_gated_async_managed_client(
         create_test_managed_client(vec![create_test_tool("pending", "live_tool")]).await,
     );
     client.tool_catalog_cache_context = Some(cache_context.clone());
@@ -3956,6 +3994,12 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
         /*prefix_mcp_tool_names*/ true,
     );
     manager.insert_test_client("pending", client);
+    let server = McpServerKey::unscoped("pending");
+    manager
+        .servers
+        .get_mut(&server)
+        .expect("pending server")
+        .startup_readiness = McpStartupReadiness::Catalog;
     let manager = Arc::new(manager);
 
     let binding = capture_binding(&manager);
@@ -3973,7 +4017,7 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
 
     let binding = binding.await;
     assert!(
-        !manager.servers[&McpServerKey::unscoped("pending")]
+        !manager.servers[&server]
             .connection
             .client
             .startup_complete
@@ -3982,6 +4026,32 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
     assert_eq!(
         model_tool_names(binding.tools()),
         HashSet::from([ToolName::namespaced("mcp__pending", "peer_tool")]),
+    );
+
+    // Startup can finish between the cache lookup and rebinding. The cached
+    // server has no ready client for the per-client revision checks.
+    let revisions = boundary::catalog_revisions(&manager, &[], &HashSet::new())
+        .await
+        .expect("cached catalog");
+    release.send(()).expect("finish startup");
+    assert!(manager.wait_for_server_startup(&server).await);
+    assert!(
+        manager
+            .rebind_catalog(
+                Arc::clone(&binding.catalog),
+                &revisions,
+                binding.config(),
+                binding.plugins_available(),
+                /*required_servers*/ &[],
+                /*required_plugins*/ &HashSet::new(),
+            )
+            .await
+            .is_none(),
+        "the live catalog must replace the cached declarations"
+    );
+    assert_eq!(
+        model_tool_names(capture_binding(&manager).await.tools()),
+        HashSet::from([ToolName::namespaced("mcp__pending", "live_tool")]),
     );
 }
 
@@ -4750,6 +4820,7 @@ async fn list_all_tools_uses_shared_codex_apps_cache_when_client_startup_fails()
             error: "startup failed".to_string(),
             is_authentication_required: false,
             http_status: None,
+            retryable_since: None,
             is_ema_authentication_required: false,
             shutdown: None,
         },
@@ -4844,7 +4915,6 @@ async fn list_all_tools_reconnects_failed_codex_apps_startup_and_reuses_client()
             &manager,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
-            CatalogReadMode::Boundary,
         )
         .await
         .is_none()
@@ -4868,7 +4938,6 @@ async fn list_all_tools_reconnects_failed_codex_apps_startup_and_reuses_client()
             &manager,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
-            CatalogReadMode::Boundary,
         )
         .await
         .is_some()
@@ -4920,6 +4989,7 @@ async fn later_tool_list_retries_after_failed_reconnect_and_keeps_cached_tools()
                     error: "recreated startup failed".to_string(),
                     is_authentication_required: false,
                     http_status: None,
+                    retryable_since: None,
                     is_ema_authentication_required: false,
                     shutdown: None,
                 })
@@ -5613,6 +5683,7 @@ async fn assert_host_mcp_commands_blocked(executors: &[(&str, &str)]) {
                 tool_input_schema_max_bytes: None,
                 omit_tools_from: None,
                 disabled_reason: None,
+                upstream_url: None,
                 startup_timeout_sec: None,
                 tool_timeout_sec: None,
                 default_tools_approval_mode: None,
@@ -5644,6 +5715,7 @@ async fn assert_host_mcp_commands_blocked(executors: &[(&str, &str)]) {
                 tool_input_schema_max_bytes: None,
                 omit_tools_from: None,
                 disabled_reason: None,
+                upstream_url: None,
                 startup_timeout_sec: None,
                 tool_timeout_sec: None,
                 default_tools_approval_mode: None,
@@ -5768,6 +5840,7 @@ fn mcp_init_error_display_prompts_for_github_pat() {
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: None,
@@ -5807,6 +5880,7 @@ fn mcp_init_error_display_prompts_for_login_when_auth_required() {
             error: "OAuth refresh token was rejected: invalid_grant".to_string(),
             is_authentication_required: true,
             http_status: None,
+            retryable_since: None,
             is_ema_authentication_required: false,
             shutdown: None,
         },
@@ -5841,6 +5915,7 @@ fn mcp_init_error_display_identifies_oauth_reauthentication() {
         error: "authorization required: Bearer error=\"invalid_token\"".to_string(),
         is_authentication_required: true,
         http_status: None,
+        retryable_since: None,
         is_ema_authentication_required: false,
         shutdown: None,
     };
@@ -5907,6 +5982,7 @@ fn mcp_startup_failure_reason_requires_existing_oauth_and_auth_failure() {
             error: "startup failed".to_string(),
             is_authentication_required,
             http_status: None,
+            retryable_since: None,
             is_ema_authentication_required: false,
             shutdown: None,
         };
@@ -5940,6 +6016,7 @@ fn mcp_init_error_display_reports_generic_errors() {
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: None,
@@ -6022,6 +6099,7 @@ fn reusable_server_config(url: &str) -> McpServerConfig {
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: None,
@@ -6086,7 +6164,9 @@ async fn manager_with_reusable_ready_server(
             protocol_mode: crate::McpProtocolMode::Legacy,
             startup_readiness: Default::default(),
             startup_catalog_tracks_changes: true,
+            optional_startup_deadline: Arc::default(),
             connection: Arc::new(McpServerConnection {
+                startup_retries: 0,
                 identity: Some(reusable_server_identity("docs", config, runtime_context)),
                 client: create_ready_async_managed_client(tools).await,
                 startup_timeout: config
@@ -6223,20 +6303,17 @@ async fn apps_catalog_broadcast_preserves_running_calls_and_rejects_stale_calls(
         "an unchanged startup broadcast must not invalidate prepared calls"
     );
 
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let running = catalog.run_with_snapshot(&snapshot, |_| async { released.await.unwrap() });
-    tokio::pin!(running);
-    assert!(futures::poll!(&mut running).is_pending());
-    store_current_tools(&context, updated.clone());
-    let stale = catalog.run_with_snapshot(&snapshot, |_| async { panic!("stale preparation") });
-    tokio::pin!(stale);
-    assert!(
-        futures::poll!(&mut stale).is_pending(),
-        "publication does not wait, but adoption must wait for the running call"
-    );
-    release.send(()).unwrap();
-    assert_eq!(running.await, Some(()));
-    assert_eq!(stale.await, None::<()>);
+    let running = catalog.run_with_snapshot(&snapshot, |_| async {
+        store_current_tools(&context, updated.clone());
+        let latest = catalog.read(Arc::new).await;
+        let stale = catalog.run_with_snapshot(&snapshot, |_| async { panic!("stale preparation") });
+        assert_eq!(stale.await, None::<()>);
+        catalog
+            .run_with_snapshot(&latest, |_| async {})
+            .await
+            .expect("current tools must be usable");
+    });
+    assert_eq!(running.now_or_never(), Some(Some(())));
     assert_eq!(
         catalog
             .read(|catalog| (catalog.revision, catalog.tools.to_vec()))
@@ -6531,7 +6608,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         .await?;
     let (initial_tools, initial_meta) = list_tools_for_client_uncached(
         "docs",
-        /*is_codex_apps_mcp_server*/ false,
+        /*model*/ None,
         /*codex_apps_refresh_trigger*/ "test",
         &client,
         /*timeout*/ None,
@@ -6573,7 +6650,9 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
             protocol_mode: crate::McpProtocolMode::Legacy,
             startup_readiness: Default::default(),
             startup_catalog_tracks_changes: true,
+            optional_startup_deadline: Arc::default(),
             connection: Arc::new(McpServerConnection {
+                startup_retries: 0,
                 identity: Some(reusable_server_identity("docs", &config, &runtime_context)),
                 client: AsyncManagedClient {
                     ema_auth: None,
@@ -6700,14 +6779,9 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     })
     .await?;
     assert!(
-        crate::connection_manager::boundary::catalog_revisions(
-            &reconciled,
-            &[],
-            &HashSet::new(),
-            crate::client_tool_catalog::CatalogReadMode::Current
-        )
-        .await
-        .is_none()
+        crate::connection_manager::boundary::catalog_revisions(&reconciled, &[], &HashSet::new(),)
+            .await
+            .is_none()
     );
     assert!(!cache.has_tools());
     assert_eq!(
@@ -6905,6 +6979,7 @@ async fn reconciliation_retries_non_oauth_authentication_failures() {
         error: "bearer token rejected".to_string(),
         is_authentication_required: true,
         http_status: None,
+        retryable_since: None,
         is_ema_authentication_required: false,
         shutdown: None,
     }))
@@ -7435,6 +7510,7 @@ async fn reconciliation_replaces_closed_connections() -> anyhow::Result<()> {
     let mut connected_client = view.connection.client().await?;
     connected_client.client = Arc::clone(&client);
     view.connection = Arc::new(McpServerConnection {
+        startup_retries: 0,
         identity: Some(reusable_server_identity("docs", &config, &runtime_context)),
         client: AsyncManagedClient {
             ema_auth: None,

@@ -16,6 +16,7 @@ use ratatui::style::Styled;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
+use ratatui::widgets::Block;
 use ratatui::widgets::Clear;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
@@ -33,11 +34,95 @@ pub(crate) struct ShortcutHud {
 }
 
 enum HudEntries {
+    Dialog {
+        entries: Vec<Line<'static>>,
+        page: isize,
+    },
     Flat(Vec<Line<'static>>),
     Grouped(Vec<(&'static str, Vec<Line<'static>>)>),
 }
 
 impl ShortcutHud {
+    pub(crate) fn dialog(
+        title: impl Into<String>,
+        entries: Vec<Line<'static>>,
+        page: isize,
+        commands: Vec<Line<'static>>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            viewport: None,
+            entries: HudEntries::Dialog { entries, page },
+            commands,
+        }
+    }
+
+    fn render_dialog(
+        &self,
+        entries: &[Line<'static>],
+        page: isize,
+        viewport: Rect,
+        buf: &mut Buffer,
+    ) -> Rect {
+        let title = Line::from(format!(" {} ", self.title)).bold();
+        let content_width = entries
+            .iter()
+            .map(line_width)
+            .max()
+            .unwrap_or_default()
+            .max(line_width(&title))
+            .max(
+                self.commands.iter().map(line_width).sum::<usize>()
+                    + self.commands.len().saturating_sub(1) * COMMAND_SEPARATOR.len(),
+            );
+        let width = u16::try_from(content_width.saturating_add(6))
+            .unwrap_or(u16::MAX)
+            .min(viewport.width);
+        let commands = self.command_lines(width.saturating_sub(6));
+        let rows = entries.len() + commands.len() + usize::from(!entries.is_empty());
+        let height = u16::try_from(rows + 4)
+            .unwrap_or(u16::MAX)
+            .min(viewport.height);
+        let area = Rect::new(
+            viewport.x + (viewport.width - width) / 2,
+            viewport.y + (viewport.height - height) / 2,
+            width,
+            height,
+        );
+        Clear.render(area, buf);
+        let padding = 1 + u16::from(usize::from(height) >= rows + 4);
+        let content = area.inset(Insets::tlbr(padding, 3, padding, 3));
+        let commands = if commands.len() + 1 < usize::from(content.height) {
+            commands
+        } else {
+            Vec::new()
+        };
+        let footer = commands.len() + usize::from(!commands.is_empty());
+        let capacity = usize::from(content.height).saturating_sub(footer).max(1);
+        let pages = isize::try_from(entries.len().div_ceil(capacity))
+            .unwrap_or(isize::MAX)
+            .max(1);
+        let index = page.rem_euclid(pages).unsigned_abs();
+        let mut block = Block::bordered()
+            .style(crate::style::shortcut_hud_style())
+            .border_style(secondary_text_style())
+            .title(title.centered());
+        if pages > 1 {
+            let position = format!(" ↑ {}/{pages} ↓ ", index + 1);
+            block = block.title_bottom(Line::from(position).centered());
+        }
+        block.render(area, buf);
+        let entries = entries
+            .iter()
+            .skip(index * capacity)
+            .take(capacity)
+            .cloned()
+            .map(|entry| truncate_line_with_ellipsis_if_overflow(entry, usize::from(content.width)))
+            .collect();
+        Self::render_lines(entries, commands, content, buf);
+        area
+    }
+
     pub(crate) fn new(
         title: impl Into<String>,
         entries: Vec<Line<'static>>,
@@ -72,6 +157,7 @@ impl ShortcutHud {
     fn body_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut lines = vec![Line::default()];
         lines.extend(match &self.entries {
+            HudEntries::Dialog { entries, .. } => entries.clone(),
             HudEntries::Flat(entries) => {
                 let limit = if entries.len() > SINGLE_COLUMN_ENTRY_LIMIT {
                     2
@@ -121,6 +207,9 @@ impl ShortcutHud {
     }
 
     fn render_overlay(&self, viewport: Rect, buf: &mut Buffer) -> Rect {
+        if let HudEntries::Dialog { entries, page } = &self.entries {
+            return self.render_dialog(entries, *page, viewport, buf);
+        }
         // Inline composers can allocate just a few rows. Put caller commands in the title
         // when they fit; otherwise reserve rows for them below the completions.
         if viewport.height < 7
@@ -195,10 +284,7 @@ impl ShortcutHud {
         let command_height = u16::try_from(commands.len())
             .unwrap_or(u16::MAX)
             .min(content.height);
-        let gap = content
-            .height
-            .saturating_sub(command_height)
-            .min(/*other*/ 1);
+        let gap = u16::from(command_height > 0 && command_height < content.height);
         let body = Rect {
             height: content.height.saturating_sub(command_height + gap),
             ..content

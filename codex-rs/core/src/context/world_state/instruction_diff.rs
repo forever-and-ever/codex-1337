@@ -296,6 +296,21 @@ fn revision(snapshot: &WorldStateSnapshot, id: &str) -> Option<Revision> {
     })
 }
 
+/// A deferred instruction has not reached history. Keep its last published
+/// revision so the input pass diffs against exactly what the model saw.
+pub(super) fn defer(
+    id: &str,
+    stored: Option<&WorldStateSnapshot>,
+    snapshot: &mut WorldStateSnapshot,
+) {
+    let key = format!("{STATE_PREFIX}{id}");
+    if let Some(previous) = stored.and_then(|state| state.sections.get(&key)) {
+        snapshot.sections.insert(key, previous.clone());
+    } else {
+        snapshot.sections.remove(&key);
+    }
+}
+
 pub(super) fn has_revision(
     snapshot: &WorldStateSnapshot,
     id: &str,

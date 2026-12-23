@@ -4,7 +4,6 @@ use super::*;
 use crate::suite::scenarios::guardian_direct_mcp::recorded_mcp_items;
 use crate::suite::scenarios::guardian_direct_review::assess_with_transcript_reviewer;
 use crate::suite::scenarios::guardian_direct_review::model_input;
-use codex_core::context::UserGoalUpdate;
 use codex_history::RolloutItem;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::protocol::GuardianAssessmentStatus;
@@ -528,6 +527,7 @@ async fn guardian_reviews_with_offline_selected_executor() -> Result<()> {
     codex_skills_extension::install(&mut extensions, |config: &Config| {
         codex_skills_extension::SkillsExtensionConfig {
             include_instructions: config.include_skill_instructions,
+            catalog_layout: config.skill_catalog_layout,
             catalog_deltas_enabled: config
                 .features
                 .enabled(codex_features::Feature::SkillCatalogDeltas),
@@ -796,12 +796,7 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
     // retry must still reach the model and respect the updated authorization.
     let guidance = "Do not grant network permission after all.";
     let mut expected_authorization = test.codex.guardian_authorization_version().await;
-    test.codex
-        .record_user_goal_update(UserGoalUpdate::Set {
-            objective: Some(guidance.to_owned()),
-            status: None,
-        })
-        .await?;
+    codex_core::test_support::record_test_delegation(&test.codex, guidance).await?;
     expected_authorization.user_message_revision += 1;
     assert_eq!(
         test.codex.guardian_authorization_version().await,

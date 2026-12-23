@@ -345,7 +345,7 @@ mod tests {
         });
         let mut composer = message.clone();
         composer["pending_pastes"] = json!([["[Paste1]", "pasted payload"]]);
-        let history = json!({"Override": {"text": "/goal keep", "text_elements": []}});
+        let history = json!({"Override": {"text": "/new keep", "text_elements": []}});
         let legacy_input = json!({
             "questions": null, "pending_thread_settings": null, "composer": composer,
             "safety_buffering_prompt": message, "safety_buffering_source": "QuestionAnswer",

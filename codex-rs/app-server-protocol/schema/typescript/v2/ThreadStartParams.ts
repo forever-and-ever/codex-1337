@@ -14,7 +14,10 @@ import type { ToolPolicyCeiling } from "./ToolPolicyCeiling";
 export type ThreadStartParams = {model?: string | null, /**
  * Pin this interactive draft and remember its first accepted turn.
  */
-draft?: DraftBinding, modelProvider?: string | null, /**
+draft?: DraftBinding, /**
+ * The supplied permissions are resolved defaults, not an explicit user choice.
+ */
+ambientPermissions?: boolean, modelProvider?: string | null, /**
  * Generate a name from the first committed user text on this new durable user thread.
  * Omitted or false leaves naming to the client.
  */

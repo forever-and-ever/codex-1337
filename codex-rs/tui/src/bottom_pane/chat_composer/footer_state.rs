@@ -37,7 +37,7 @@ use ratatui::widgets::Widget;
 
 use crate::bottom_pane::footer::CollaborationModeIndicator;
 use crate::bottom_pane::footer::FooterMode;
-use crate::bottom_pane::footer::GoalStatusIndicator;
+use crate::bottom_pane::footer::PersistentIndicator;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::ShortcutHint;
@@ -127,7 +127,7 @@ impl super::ChatComposer {
                     .then_some(key_hint::plain(KeyCode::Left).into()),
                 toggle_shortcuts: self.footer.toggle_shortcuts_key,
                 shortcut_guide: self.footer.shortcut_guide_keys,
-                queue: self.footer.queue_key,
+                queue: self.footer.queue_key.filter(|_| !self.persistent_turn),
                 insert_newline: self.footer.insert_newline_key,
                 external_editor: self.footer.external_editor_key,
                 edit_previous: self.footer.rewind_key,
@@ -288,7 +288,7 @@ impl super::ChatComposer {
     }
 
     pub(in crate::bottom_pane) fn handle_shortcut_view_key(&mut self, key: KeyEvent) -> bool {
-        let can_switch = self.is_empty() && !self.toggle_shortcuts_keys.is_pressed(key);
+        let can_switch = self.is_empty() && !self.keymap.composer.toggle_shortcuts.is_pressed(key);
         let props = self.footer_props();
         let FooterMode::ShortcutOverlay(view) = &mut self.footer.mode else {
             return false;
@@ -436,7 +436,7 @@ pub(super) struct FooterState {
     pub(super) context_window_used_tokens: Option<i64>,
     pub(super) context_window_hidden: bool,
     pub(super) collaboration_mode_indicator: Option<CollaborationModeIndicator>,
-    pub(super) goal_status_indicator: Option<GoalStatusIndicator>,
+    pub(super) persistent_indicator: Option<PersistentIndicator>,
     pub(super) status_line_value: Option<StatusLine>,
     pub(super) labeled_status_line: std::cell::RefCell<Option<StatusLine>>,
     pub(super) status_line_area: std::cell::Cell<Rect>,

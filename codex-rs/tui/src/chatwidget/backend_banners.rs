@@ -70,6 +70,7 @@ impl ChatWidget {
     pub(crate) fn invalidate_ordinary_usage_recovery(&mut self) {
         // Keep the current banner, but never reuse permission from before a new hard stop.
         self.backend_banner_state.ordinary_usage_recovered = false;
+        self.sync_model_commands();
     }
 
     pub(super) fn waiting_for_luna_reserve(&self) -> bool {
@@ -322,6 +323,7 @@ impl ChatWidget {
                 && response.rate_limit_upsell.is_none()
                 && response.rate_limits.spend_control_reached != Some(true)
                 && response.rate_limits.rate_limit_reached_type.is_none();
+        self.sync_model_commands();
         if self.backend_banner_state.ordinary_usage_recovered {
             self.luna_reserve_notice_account_id = None;
         }

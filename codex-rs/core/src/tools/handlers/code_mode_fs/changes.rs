@@ -98,7 +98,7 @@ impl WriteChange {
             invocation
                 .session
                 .emit_turn_item_completed(
-                    &invocation.turn,
+                    &invocation.step_context.turn,
                     TurnItem::FileChange(FileChangeItem {
                         id: invocation.call_id.to_string(),
                         changes: HashMap::from([(change.path.to_path_buf(), protocol_change)]),
@@ -114,7 +114,7 @@ impl WriteChange {
             invocation
                 .session
                 .send_event(
-                    &invocation.turn,
+                    &invocation.step_context.turn,
                     EventMsg::TurnDiff(TurnDiffEvent {
                         unified_diff: unified_diff.unwrap_or_default(),
                     }),

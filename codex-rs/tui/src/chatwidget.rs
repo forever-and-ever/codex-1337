@@ -104,8 +104,6 @@ use codex_app_server_protocol::ReviewTarget;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::SkillMetadata;
-use codex_app_server_protocol::ThreadGoal as AppThreadGoal;
-use codex_app_server_protocol::ThreadGoalStatus as AppThreadGoalStatus;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
@@ -201,7 +199,6 @@ use crate::bottom_pane::ColumnWidthMode;
 use crate::bottom_pane::DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED;
 use crate::bottom_pane::ExecApprovalRequest;
 use crate::bottom_pane::ExperimentalFeaturesView;
-use crate::bottom_pane::GoalStatusIndicator;
 use crate::bottom_pane::HistoryEntry;
 use crate::bottom_pane::InputResult;
 use crate::bottom_pane::LocalImageAttachment;
@@ -210,6 +207,7 @@ use crate::bottom_pane::McpServerElicitationFormRequest;
 use crate::bottom_pane::MemoriesSettingsView;
 use crate::bottom_pane::MentionBinding;
 use crate::bottom_pane::PermissionsApprovalRequest;
+use crate::bottom_pane::PersistentIndicator;
 use crate::bottom_pane::QUIT_SHORTCUT_TIMEOUT;
 use crate::bottom_pane::QueuedInputAction;
 use crate::bottom_pane::SelectionAction;
@@ -272,17 +270,11 @@ use self::exec_state::UnifiedExecWaitStreak;
 use self::exec_state::command_execution_command_and_parsed;
 use self::exec_state::is_standard_tool_call;
 use self::exec_state::is_unified_exec_source;
-mod goal_status;
-mod work_status;
-use self::goal_status::GoalStatusState;
-#[cfg(test)]
-use self::goal_status::goal_status_indicator_from_app_goal;
 pub(crate) mod delivery;
-pub(crate) mod goal_command;
-mod goal_menu;
 mod input_queue;
 mod provider_error;
 mod reconnect;
+mod work_status;
 use self::input_queue::InputQueueState;
 mod image_submission;
 mod server_queue;
@@ -596,6 +588,7 @@ pub(crate) struct ChatWidget {
     current_collaboration_mode: CollaborationMode,
     /// The currently active collaboration mask, if any.
     active_collaboration_mask: Option<CollaborationModeMask>,
+    effort_before_persistent: HashMap<ModeKind, ReasoningEffortConfig>,
     account: crate::app_server_session::BootstrapAccount,
     backend_authority: crate::app_server_session::BackendAuthority,
     model_catalog: Arc<ModelCatalog>,
@@ -675,6 +668,8 @@ pub(crate) struct ChatWidget {
     unified_exec_wait_streak: Option<UnifiedExecWaitStreak>,
     turn_lifecycle: TurnLifecycleState,
     safety_recourse: Option<safety_recourse::PendingRecourse>,
+    /// A verified fork's follow-up must be submitted directly, before ordinary queued input.
+    pub(crate) pending_safety_rewrite: Option<(ThreadId, String)>,
     realtime_conversation: RealtimeConversationUiState,
     realtime_conversation_available_for_thread: bool,
     safety_buffering: SafetyBufferingState,
@@ -719,7 +714,7 @@ pub(crate) struct ChatWidget {
     read_only_thread: Option<ReadOnlyThread>,
     pub(crate) read_only_history: bool,
     thread_settings_confirmed: bool,
-    confirmed_permissions: Option<Arc<crate::session_state::ConfirmedPermissions>>,
+    pub(crate) confirmed_permissions: Option<Arc<crate::session_state::ConfirmedPermissions>>,
     provider_error: Option<codex_app_server_protocol::ModelProviderError>,
     /// Covers both queued and executing forks so repeated shortcuts cannot queue another one.
     pub(crate) fork_in_progress: bool,
@@ -826,9 +821,7 @@ pub(crate) struct ChatWidget {
     status_line_workspace_messages_disabled: bool,
     // Cached backend-estimated cost and bounded refresh state for the current thread.
     thread_usage: thread_usage::ThreadUsageState,
-    // Current thread-goal status shown in the status line when plan mode is inactive.
-    current_goal_status_indicator: Option<GoalStatusIndicator>,
-    current_goal_status: Option<GoalStatusState>,
+    current_persistent_indicator: Option<PersistentIndicator>,
     current_work_status: Option<codex_protocol::protocol::WorkStatus>,
     prompt_cache: codex_app_server_protocol::PromptCacheEstimate,
     weekly_reset: Option<codex_app_server_protocol::WeeklyReset>,
@@ -896,12 +889,6 @@ enum SessionConfiguredDisplay {
     /// Apply session state without emitting the session info cell.
     Quiet,
     SideConversation,
-}
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum TurnAbortReason {
-    Interrupted,
-    BudgetLimited,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1173,7 +1160,7 @@ impl ChatWidget {
         self.flush_realtime_transcript_history();
         if self.frame_requester.mode() == crate::tui::PresentationMode::Normal {
             self.refresh_realtime_microphone_level();
-            self.refresh_goal_status_indicator_for_time_tick();
+            self.refresh_persistent_indicator_for_time_tick();
         }
         if self.frame_requester.mode() != crate::tui::PresentationMode::Frozen
             && self.terminal_title_shows_action_required()
@@ -1606,6 +1593,10 @@ impl ChatWidget {
         self.transcript.active_cell = None;
         self.bump_active_cell_revision();
         self.request_redraw();
+    }
+
+    pub(crate) fn on_mcp_server_names(&mut self, id: uuid::Uuid, names: Option<Vec<String>>) {
+        self.bottom_pane.on_mcp_server_names(id, names);
     }
 
     /// Forward file-search results to the bottom pane.

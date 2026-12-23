@@ -742,6 +742,7 @@ mod tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
+                    permission_origin: Default::default(),
                     openrouter_transport: Default::default(),
                     account_id: None,
                     spawn_environment_ids: None,

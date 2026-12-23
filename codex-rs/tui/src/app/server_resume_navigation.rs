@@ -10,7 +10,6 @@ use super::ApprovalsReviewer;
 use super::AskForApproval;
 use super::CODEX_CLI_VERSION;
 use super::CleanupContinuation;
-use super::ClientRequest;
 use super::Config;
 use super::DetachScope;
 use super::ExitReason;
@@ -22,12 +21,9 @@ use super::NavigationIntent;
 use super::NavigationReceipt;
 use super::PathBuf;
 use super::PendingNavigation;
-use super::PermissionProfileSnapshot;
 use super::Result;
 use super::RuntimeApprovalPolicyOverride;
 use super::RuntimePermissionProfileOverride;
-use super::RuntimePermissionProfileTurnOverride;
-use super::RuntimePolicyOverrideScope;
 use super::SelectionAfter;
 use super::ServerCompletion;
 use super::SessionTarget;
@@ -246,9 +242,7 @@ pub(super) enum ResumeStage {
         thread_id: ThreadId,
         presentation: ResumePresentation,
         after: SelectionAfter,
-        query_goal: bool,
     },
-    Goal(ThreadId),
 }
 
 impl ResumeStage {
@@ -260,8 +254,7 @@ impl ResumeStage {
             | Self::OverviewAdmitted { thread_id, .. }
             | Self::OverviewConfig { thread_id, .. }
             | Self::OverviewMetadata { thread_id, .. }
-            | Self::Following { thread_id, .. }
-            | Self::Goal(thread_id) => *thread_id,
+            | Self::Following { thread_id, .. } => *thread_id,
             Self::Admitted(target)
             | Self::Config(target)
             | Self::Cwd { target, .. }
@@ -328,7 +321,6 @@ enum ResumeOutcome {
     Viewed(PreparedView),
     Detached(detach::DetachReceipt),
     Loaded(Result<Vec<(ThreadId, Result<api::Thread>)>>),
-    Goal(Result<api::ThreadGoalGetResponse>),
     Terminated,
 }
 
@@ -350,7 +342,6 @@ enum ResumeEffect {
     View(Box<ViewPreparation>),
     Detach(detach::DetachPlan),
     Loaded(ThreadId),
-    Goal(ThreadId),
 }
 
 struct StartupBootstrapInput {
@@ -360,6 +351,36 @@ struct StartupBootstrapInput {
 }
 
 impl App {
+    // A saved profile belongs to its chat. Re-applying it as a fresh selection
+    // would both pin ambient settings and leak them into unrelated drafts.
+    pub(super) fn restore_resume_permissions(
+        &mut self,
+        baseline: &OverviewBaseline,
+        read_only: bool,
+    ) {
+        if read_only {
+            self.runtime_approval_policy_override = None;
+            self.runtime_permission_profile_override = None;
+            self.runtime_approvals_reviewer_override = None;
+            return;
+        }
+        let session = self.chat_widget.config_ref();
+        self.config.permissions = session.permissions.clone();
+        self.config.approvals_reviewer = session.approvals_reviewer;
+        if self.app_server_target.uses_remote_workspace() {
+            self.config
+                .permissions
+                .set_workspace_roots(self.config.workspace_roots.clone());
+        }
+        let approval = AskForApproval::from(self.config.permissions.approval_policy.value());
+        self.runtime_approvals_reviewer_override = None;
+        self.runtime_approval_policy_override = (approval != baseline.approval)
+            .then_some(RuntimeApprovalPolicyOverride::Restored(approval));
+        self.runtime_permission_profile_override =
+            (!baseline.permissions.matches_config(&self.config)
+                || baseline.reviewer != self.config.approvals_reviewer)
+                .then(|| RuntimePermissionProfileOverride::from_restored_config(&self.config));
+    }
     pub(in crate::app) fn enqueue_session_resume(
         &mut self,
         server: &AppServerSession,
@@ -505,22 +526,6 @@ impl App {
                                 root,
                             )
                             .await,
-                        ),
-                        ResumeEffect::Goal(thread_id) => ResumeOutcome::Goal(
-                            preparation::request(
-                                RequestPolicy::Interactive,
-                                &handle,
-                                ClientRequest::ThreadGoalGet {
-                                    request_id: api::RequestId::String(format!(
-                                        "tui-navigation-{id}-goal"
-                                    )),
-                                    params: api::ThreadGoalGetParams {
-                                        thread_id: thread_id.to_string(),
-                                    },
-                                },
-                            )
-                            .await
-                            .map_err(Into::into),
                         ),
                     }
                 })
@@ -762,30 +767,9 @@ impl App {
         if let ResumePurpose::Overview { baseline, .. } = &mut context.purpose {
             **baseline = OverviewBaseline::capture(&context.config);
         }
-        if !loaded_overview {
-            if let Err(error) = self.apply_runtime_policy_overrides(
-                &mut context.config,
-                RuntimePolicyOverrideScope::ExplicitOnly,
-            ) {
-                self.add_agents_overview_error(format!("{error:#}"));
-                return;
-            }
-            if matches!(context.purpose, ResumePurpose::Overview { .. })
-                && (matches!(self.runtime_approval_policy_override, Some(RuntimeApprovalPolicyOverride::Explicit(policy)) if policy.to_core() != context.config.permissions.approval_policy.value())
-                    || self
-                        .runtime_permission_profile_override
-                        .as_ref()
-                        .is_some_and(|profile| {
-                            profile.turn_override
-                                == RuntimePermissionProfileTurnOverride::LegacySandbox
-                                && !profile.matches_config(&context.config)
-                        }))
-            {
-                self.add_agents_overview_error(
-                    "Cannot resume task without preserving the selected permissions.".into(),
-                );
-                return;
-            }
+        if !loaded_overview && let Err(error) = self.validate_launch_permissions(&context.config) {
+            self.add_agents_overview_error(format!("{error:#}"));
+            return;
         }
         if let Some(mode) = context.target.history_mode {
             server.remember_thread_history_mode(context.target.thread_id, mode);
@@ -1482,7 +1466,6 @@ impl App {
                     thread_id,
                     presentation,
                     after,
-                    query_goal,
                 },
                 ResumeOutcome::Loaded(result),
             ) if matching => {
@@ -1501,45 +1484,8 @@ impl App {
                     ) {
                         self.replay_agents_overview_requests(server, thread_id)
                             .await;
-                        if query_goal
-                            && !matches!(after, SelectionAfter::Fork)
-                            && !self.chat_widget.has_misalignment_policy_violation()
-                        {
-                            operation.intent =
-                                NavigationIntent::Resume(ResumeStage::Goal(thread_id));
-                            self.spawn_resume_effect(
-                                &mut operation,
-                                handle,
-                                ResumeEffect::Goal(thread_id),
-                            );
-                            self.server_operations.navigation.current = Some(operation);
-                        }
                     }
                     self.finish_selection_after(tui, server, after).await?;
-                }
-            }
-            (ResumeStage::Goal(thread_id), ResumeOutcome::Goal(result)) if matching => {
-                if self.current_displayed_thread_id() == Some(thread_id)
-                    && !self.chat_widget.has_misalignment_policy_violation()
-                {
-                    match result {
-                        Ok(response) => {
-                            if let Some(goal) = response.goal
-                                && matches!(
-                                    goal.status,
-                                    api::ThreadGoalStatus::Paused
-                                        | api::ThreadGoalStatus::Blocked
-                                        | api::ThreadGoalStatus::UsageLimited
-                                )
-                            {
-                                self.chat_widget
-                                    .show_resume_paused_goal_prompt(thread_id, goal.objective);
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "failed to read thread goal after resume");
-                        }
-                    }
                 }
             }
             (stage, ResumeOutcome::Terminated) => {
@@ -1705,11 +1651,6 @@ impl App {
         }
         let thread_id = ready.started.session.thread_id;
         let opened_history = matches!(ready.context.purpose, ResumePurpose::History(_));
-        let query_goal = match ready.context.purpose {
-            ResumePurpose::History(HistoryAction::Fork) => false,
-            ResumePurpose::History(HistoryAction::Resume) => !self.startup_history_has_prompt(),
-            _ => true,
-        };
         let has_authoritative_mode = ready.started.session.collaboration_mode.is_some();
         let running = ready
             .started
@@ -1740,6 +1681,7 @@ impl App {
         }
         self.local_settings = ready.context.settings;
         self.config = ready.context.config;
+        let baseline = OverviewBaseline::capture(&self.config);
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         tui.set_notification_settings(&self.local_settings.tui.notification_settings);
         self.file_search
@@ -1767,27 +1709,7 @@ impl App {
             }
             return Ok(());
         }
-        if ready.context.preset.is_some() {
-            // The scoped launch preset won for this attach. Do not immediately overwrite
-            // the confirmed authority with a generic runtime launch override on its first turn.
-            self.runtime_approval_policy_override = None;
-            self.runtime_approvals_reviewer_override = None;
-            self.runtime_permission_profile_override = None;
-        }
-        if !read_only
-            && self
-                .runtime_permission_profile_override
-                .as_ref()
-                .is_some_and(|profile| {
-                    profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-                        && profile.matches_config(self.chat_widget.config_ref())
-                })
-        {
-            self.runtime_permission_profile_override =
-                Some(RuntimePermissionProfileOverride::from_restored_config(
-                    self.chat_widget.config_ref(),
-                ));
-        }
+        self.restore_resume_permissions(&baseline, read_only);
         // Resume admission does not switch widgets. Restore the destination only after
         // installation succeeds, keeping its saved input available on failure.
         if let Some(mut input) = self.agents_overview.input_states.remove(&thread_id) {
@@ -1823,26 +1745,10 @@ impl App {
         if opened_history {
             self.deliver_startup_history_input(read_only);
         }
-        if matches!(
-            self.runtime_approval_policy_override,
-            Some(RuntimeApprovalPolicyOverride::Restored(_))
-        ) {
-            self.runtime_approval_policy_override = None;
-        }
-        if self
-            .runtime_permission_profile_override
-            .as_ref()
-            .is_some_and(|profile| {
-                profile.turn_override == RuntimePermissionProfileTurnOverride::Preserve
-            })
-        {
-            self.runtime_permission_profile_override = None;
-        }
         operation.intent = NavigationIntent::Resume(ResumeStage::Following {
             thread_id,
             presentation: ready.presentation,
             after: SelectionAfter::SelectOnly,
-            query_goal,
         });
         self.spawn_resume_effect(
             &mut operation,

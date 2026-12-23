@@ -60,8 +60,6 @@ from .v2_all import ThreadArchivedNotification
 from .v2_all import ThreadAttachmentUpdatedNotification
 from .v2_all import ThreadClosedNotification
 from .v2_all import ThreadDeletedNotification
-from .v2_all import ThreadGoalClearedNotification
-from .v2_all import ThreadGoalUpdatedNotification
 from .v2_all import ThreadNameUpdatedNotification
 from .v2_all import ThreadPinsUpdatedNotification
 from .v2_all import ThreadPredictionUpdatedNotification
@@ -157,8 +155,6 @@ KnownNotificationPayload: TypeAlias = (
     | ThreadAttachmentUpdatedNotification
     | ThreadClosedNotification
     | ThreadDeletedNotification
-    | ThreadGoalClearedNotification
-    | ThreadGoalUpdatedNotification
     | ThreadNameUpdatedNotification
     | ThreadPinsUpdatedNotification
     | ThreadPredictionUpdatedNotification
@@ -259,8 +255,6 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "thread/deleted": ThreadDeletedNotification,
     "thread/environment/connected": EnvironmentConnectionNotification,
     "thread/environment/disconnected": EnvironmentConnectionNotification,
-    "thread/goal/cleared": ThreadGoalClearedNotification,
-    "thread/goal/updated": ThreadGoalUpdatedNotification,
     "thread/name/updated": ThreadNameUpdatedNotification,
     "thread/pins/updated": ThreadPinsUpdatedNotification,
     "thread/prediction/updated": ThreadPredictionUpdatedNotification,
@@ -326,7 +320,6 @@ DIRECT_TURN_ID_NOTIFICATION_TYPES: tuple[type[BaseModel], ...] = (
     StreamItemsDiscardedNotification,
     StrictReviewRequiredNotification,
     TerminalInteractionNotification,
-    ThreadGoalUpdatedNotification,
     ThreadTokenUsageUpdatedNotification,
     TurnDiffUpdatedNotification,
     TurnModerationMetadataNotification,

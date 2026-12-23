@@ -43,8 +43,12 @@ impl ToolExecutor<ToolInvocation> for Handler {
                 target: String,
             }
             let args: Args = parse_arguments(&function_arguments(invocation.payload)?)?;
-            let target =
-                resolve_agent_target(&invocation.session, &invocation.turn, &args.target).await?;
+            let target = resolve_agent_target(
+                &invocation.session,
+                &invocation.step_context.turn,
+                &args.target,
+            )
+            .await?;
             let retired = invocation
                 .session
                 .services

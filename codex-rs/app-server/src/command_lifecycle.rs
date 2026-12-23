@@ -19,12 +19,7 @@ use std::time::UNIX_EPOCH;
 use tokio::sync::Mutex;
 
 #[derive(Default)]
-pub(crate) struct CommandStarts(BTreeMap<String, Start>);
-
-enum Start {
-    Native,
-    Synthesized(Box<CommandSentinel>),
-}
+pub(crate) struct CommandStarts(BTreeMap<String, Box<CommandSentinel>>);
 
 enum Review {
     Pending,
@@ -38,22 +33,6 @@ struct CommandSentinel {
 }
 
 impl CommandStarts {
-    /// A canonical start proves approval and suppresses a second start notification.
-    pub(crate) fn insert(&mut self, id: String) -> bool {
-        match self.0.entry(id) {
-            Entry::Vacant(slot) => {
-                slot.insert(Start::Native);
-                true
-            }
-            Entry::Occupied(mut slot) => {
-                if let Start::Synthesized(sentinel) = slot.get_mut() {
-                    sentinel.review = Review::Approved;
-                }
-                false
-            }
-        }
-    }
-
     pub(crate) fn register(
         &mut self,
         notification: &ItemStartedNotification,
@@ -62,11 +41,11 @@ impl CommandStarts {
         let Entry::Vacant(slot) = self.0.entry(notification.item.id().to_owned()) else {
             return false;
         };
-        slot.insert(Start::Synthesized(Box::new(CommandSentinel {
+        slot.insert(Box::new(CommandSentinel {
             notification: notification.clone(),
             outgoing: outgoing.clone(),
             review: Review::Pending,
-        })));
+        }));
         true
     }
 
@@ -74,17 +53,14 @@ impl CommandStarts {
         self.0.remove(id).is_some()
     }
 
-    fn approve(&mut self, id: &str) {
-        if let Some(Start::Synthesized(sentinel)) = self.0.get_mut(id) {
+    pub(crate) fn approve(&mut self, id: &str) {
+        if let Some(sentinel) = self.0.get_mut(id) {
             sentinel.review = Review::Approved;
         }
     }
 
     pub(crate) async fn drain(&mut self) {
-        for start in std::mem::take(&mut self.0).into_values() {
-            let Start::Synthesized(sentinel) = start else {
-                continue;
-            };
+        for sentinel in std::mem::take(&mut self.0).into_values() {
             let mut item = sentinel.notification.item;
             let ThreadItemPayload::CommandExecution { status, .. } = &mut item.payload else {
                 unreachable!("only command starts acquire sentinels");

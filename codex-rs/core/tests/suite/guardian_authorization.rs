@@ -8,7 +8,6 @@ use codex_core::context::ContextualUserFragment;
 use codex_core::context::GuardianContextMode;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
-use codex_core::context::UserGoalUpdate;
 use codex_features::Feature;
 use codex_history::RolloutItem;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -376,12 +375,11 @@ async fn guardian_authorization_revision_survives_compaction_not_user_input() ->
         .await?;
     assert_eq!(test.codex.guardian_authorization_version().await, expected);
 
-    // An explicit user goal edit invalidates cached authorization, unlike its continuation.
+    // A user instruction invalidates cached authorization, unlike runtime context.
     test.codex
-        .record_user_goal_update(UserGoalUpdate::Set {
-            objective: Some("Do not deploy; inspect only.".to_owned()),
-            status: None,
-        })
+        .inject_response_items(vec![responses::user_message_item(
+            "Do not deploy; inspect only.",
+        )])
         .await?;
     expected.user_message_revision += 1;
     assert_eq!(test.codex.guardian_authorization_version().await, expected);

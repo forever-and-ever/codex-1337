@@ -41,7 +41,6 @@ use super::Path;
 use super::PathBuf;
 use super::PendingSubmission;
 use super::PermissionProfileSelection;
-use super::PermissionProfileSnapshot;
 use super::ProviderModelChoice;
 use super::Result;
 use super::RuntimeApprovalPolicyOverride;

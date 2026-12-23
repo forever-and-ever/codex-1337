@@ -494,6 +494,7 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
             .request(|request_id| ClientRequest::ThreadItemsList {
                 request_id,
                 params: ThreadItemsListParams {
+                    defer_images: false,
                     thread_id: thread.id.clone(),
                     turn_id: None,
                     cursor: items_backwards_cursor
@@ -532,6 +533,7 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
             .request(|request_id| ClientRequest::ThreadItemsList {
                 request_id,
                 params: ThreadItemsListParams {
+                    defer_images: false,
                     defer_output: None,
                     thread_id: thread.id.clone(),
                     turn_id: None,
@@ -792,6 +794,7 @@ async fn turn_ids_from_cursor(
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor,
                 limit: None,

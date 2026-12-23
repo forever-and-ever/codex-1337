@@ -19,7 +19,6 @@ use super::TurnError;
 use super::TurnItemsView;
 use super::TurnStatus;
 use super::UserInput;
-use super::shared::v2_enum_from_core;
 use crate::JsonSchema;
 use crate::RequestId;
 use crate::TS;
@@ -36,7 +35,6 @@ pub use codex_protocol::dynamic_tools::DynamicToolNamespaceTool;
 pub use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::ThreadGoalStatus as CoreThreadGoalStatus;
 use codex_protocol::protocol::TokenUsage as CoreTokenUsage;
 use codex_protocol::protocol::TokenUsageInfo as CoreTokenUsageInfo;
 use codex_utils_path_uri::LegacyAppPathString;
@@ -79,6 +77,9 @@ pub struct ThreadStartParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub draft: Option<super::DraftBinding>,
+    /// The supplied permissions are resolved defaults, not an explicit user choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambient_permissions: bool,
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
     /// Generate a name from the first committed user text on this new durable user thread.
@@ -169,6 +170,10 @@ pub struct ThreadStartParams {
     #[experimental("thread/start.environments")]
     #[ts(optional = nullable)]
     pub environments: Option<Vec<TurnEnvironmentParams>>,
+    /// Start a fresh ephemeral thread without inherited instructions, MCP or built-in tools.
+    #[experimental("thread/start.isolatedDynamicTools")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_dynamic_tools: bool,
     #[experimental("thread/start.dynamicTools")]
     #[serde(
         default,
@@ -223,6 +228,10 @@ pub struct ThreadStartResponse {
         skip_serializing_if = "codex_protocol::openrouter::OpenRouterTransport::is_live"
     )]
     pub openrouter_transport: codex_protocol::openrouter::OpenRouterTransport,
+    /// True only when the host applied the requested dynamic-only startup policy.
+    #[experimental("thread/start.isolatedDynamicTools")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_dynamic_tools: bool,
     pub thread: Thread,
     /// The verified payer for an interactive draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -478,6 +487,10 @@ pub struct ThreadResumeParams {
     #[ts(optional = nullable)]
     pub use_search_mcp: Option<bool>,
     pub thread_id: String,
+    /// Launch choices for a chat that has never selected its own permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_defaults: Option<super::ThreadPermissionDefaults>,
 
     /// [UNSTABLE] FOR CODEX CLOUD - DO NOT USE.
     /// If specified, the thread will be resumed with the provided history
@@ -621,6 +634,12 @@ pub struct ThreadResumeResponse {
     /// `sortDirection: "desc"`. The first page includes the item identified by the cursor.
     #[serde(default)]
     pub items_backwards_cursor: Option<String>,
+    /// Opaque revision of the thread's persisted items.
+    ///
+    /// See `thread/turns/list` for when you can reuse item pages across resume.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub items_revision: Option<String>,
 }
 
 impl ThreadResumeResponse {
@@ -793,7 +812,7 @@ pub struct ThreadForkParams {
     pub ephemeral: bool,
     /// Persist the fork as an attached thread of its resolved source, hidden from ordinary
     /// lists. The source cannot be deleted while attached threads exist. Requires a paginated source and local storage;
-    /// incompatible with ephemeral and deferGoalContinuation. Omitted or false creates an ordinary fork.
+    /// incompatible with ephemeral. Omitted or false creates an ordinary fork.
     #[experimental("thread/fork.attachToSource")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attach_to_source: bool,
@@ -807,12 +826,6 @@ pub struct ThreadForkParams {
     /// and `thread/items/list` instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_turns: bool,
-    /// When true, carry the source thread's current goal into the fork without
-    /// starting its initial automatic continuation. The next explicit turn owns
-    /// the goal lifecycle, and normal automatic continuation resumes after it.
-    #[experimental("thread/fork.deferGoalContinuation")]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub defer_goal_continuation: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
@@ -1068,121 +1081,6 @@ pub struct ThreadUnarchiveParams {
 pub struct ThreadSetNameResponse {
     /// Persisted spelling, including any generated collision suffix.
     pub thread_name: Option<String>,
-}
-
-v2_enum_from_core! {
-    pub enum ThreadGoalStatus from CoreThreadGoalStatus {
-        Active,
-        Paused,
-        Blocked,
-        UsageLimited,
-        BudgetLimited,
-        Complete,
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoal {
-    pub thread_id: String,
-    pub objective: String,
-    pub status: ThreadGoalStatus,
-    #[ts(type = "number | null")]
-    pub token_budget: Option<i64>,
-    #[ts(type = "number")]
-    pub tokens_used: i64,
-    #[ts(type = "number")]
-    pub time_used_seconds: i64,
-    #[ts(type = "number")]
-    pub created_at: i64,
-    #[ts(type = "number")]
-    pub updated_at: i64,
-}
-
-impl From<codex_protocol::protocol::ThreadGoal> for ThreadGoal {
-    fn from(value: codex_protocol::protocol::ThreadGoal) -> Self {
-        Self {
-            thread_id: value.thread_id.to_string(),
-            objective: value.objective,
-            status: value.status.into(),
-            token_budget: value.token_budget,
-            tokens_used: value.tokens_used,
-            time_used_seconds: value.time_used_seconds,
-            created_at: value.created_at,
-            updated_at: value.updated_at,
-        }
-    }
-}
-
-/// Distinguishes explicit user actions from automatic goal lifecycle mutations.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum ThreadGoalMutationOrigin {
-    User,
-    Automatic,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalSetParams {
-    pub thread_id: String,
-    /// Missing provenance does not supply user authorization.
-    #[ts(optional = nullable)]
-    pub origin: Option<ThreadGoalMutationOrigin>,
-    #[ts(optional = nullable)]
-    pub objective: Option<String>,
-    #[ts(optional = nullable)]
-    pub status: Option<ThreadGoalStatus>,
-    #[serde(
-        default,
-        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
-        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional = nullable, type = "number | null")]
-    pub token_budget: Option<Option<i64>>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalSetResponse {
-    pub goal: ThreadGoal,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalGetParams {
-    pub thread_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalGetResponse {
-    pub goal: Option<ThreadGoal>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalClearParams {
-    pub thread_id: String,
-    /// Missing provenance does not supply user authorization.
-    #[ts(optional = nullable)]
-    pub origin: Option<ThreadGoalMutationOrigin>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalClearResponse {
-    pub cleared: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
@@ -2201,11 +2099,15 @@ pub struct ThreadPrepareApprovedPlanResponse {
     pub prompt: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadTurnsListParams {
     pub thread_id: String,
+    /// Replace inline images in paginated turn summaries with references. Defaults to false.
+    #[experimental("thread/turns/list.deferImages")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_images: bool,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     #[ts(optional = nullable)]
     pub cursor: Option<String>,
@@ -2243,11 +2145,29 @@ impl From<Turn> for ThreadTurnsListTurn {
     }
 }
 
+pub type ThreadTurnsListResponse = ThreadTurnsListPage<Vec<ThreadTurnsListTurn>>;
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadTurnsListResponse {
-    pub data: Vec<ThreadTurnsListTurn>,
+#[schemars(rename = "ThreadTurnsListResponse")]
+#[ts(rename = "ThreadTurnsListResponse", export_to = "v2/", concrete(Rows = Rows))]
+pub struct ThreadTurnsListPage<Rows> {
+    pub data: Rows,
+    /// Opaque revision of the thread's persisted items. Available on
+    /// `notLoaded` pages and eligible local experimental `summary` pages.
+    ///
+    /// To reuse item pages across `thread/resume`, read this revision before
+    /// fetching the items and again after both the item reads and resume finish.
+    /// All three revisions, including the one returned by `thread/resume`,
+    /// must be non-null and equal.
+    ///
+    /// The same check permits reusing completed turns' summary items and
+    /// saved records. Finish metadata continuations before the last read.
+    /// Use fresh turn headers and cursors, and reuse records only for turns
+    /// that remain completed. Require the same ordered turn IDs and output options.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub items_revision: Option<String>,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     /// if None, there are no more turns to return.
     pub next_cursor: Option<String>,
@@ -2263,6 +2183,10 @@ pub struct ThreadTurnsListResponse {
 #[ts(export_to = "v2/")]
 pub struct ThreadItemsListParams {
     pub thread_id: String,
+    /// Replace eligible inline images on this page with references. Defaults to false.
+    #[experimental("thread/items/list.deferImages")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_images: bool,
     /// Optional turn id to filter by. When omitted, returns items across the thread.
     #[ts(optional = nullable)]
     pub turn_id: Option<String>,
@@ -2324,11 +2248,12 @@ pub enum ThreadItemsListAnchor {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadItemEntry {
+#[schemars(rename = "ThreadItemEntry")]
+#[ts(export_to = "v2/", concrete(Item = ThreadItem))]
+pub struct ThreadItemEntry<Item = ThreadItem> {
     /// Turn containing this item.
     pub turn_id: String,
-    pub item: ThreadItem,
+    pub item: Item,
     /// The saved output was omitted. Fetch the complete item with `thread/items/read`.
     #[experimental("thread/items/list.outputDeferred")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2368,11 +2293,14 @@ impl TryFrom<ThreadItemEntry> for ThreadItem {
     }
 }
 
+pub type ThreadItemsListResponse = ThreadItemsListPage<Vec<ThreadItemEntry>>;
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadItemsListResponse {
-    pub data: Vec<ThreadItemEntry>,
+#[schemars(rename = "ThreadItemsListResponse")]
+#[ts(rename = "ThreadItemsListResponse", export_to = "v2/", concrete(Rows = Rows))]
+pub struct ThreadItemsListPage<Rows> {
+    pub data: Rows,
     /// Opaque cursor to pass to the next call to continue after the last item.
     /// if None, there are no more items to return.
     pub next_cursor: Option<String>,
@@ -2390,14 +2318,47 @@ pub struct ThreadItemsReadParams {
     pub turn_id: String,
     /// Item IDs to retrieve. Supply 1 to 100 IDs.
     pub item_ids: Vec<String>,
+    /// Replace eligible inline images with references. Defaults to false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_images: bool,
+    /// Choose which saved outputs to omit. Leave unset to retrieve the full saved output.
+    #[ts(optional = nullable)]
+    pub defer_output: Option<ThreadItemOutputDeferral>,
 }
 
 /// EXPERIMENTAL - persisted items returned in canonical stored order.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ThreadItemsReadResponse")]
+#[ts(export_to = "v2/", concrete(Rows = Rows))]
+pub struct ThreadItemsReadResponse<Rows = Vec<ThreadItemEntry>> {
+    pub data: Rows,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadItemsReadResponse {
-    pub data: Vec<ThreadItemEntry>,
+pub struct ThreadImageReadParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub item_id: String,
+    /// Image position within user content. Generated images use zero.
+    pub index: u32,
+    /// Identifies the expected image in this saved item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_key: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(untagged)]
+#[ts(untagged)]
+#[ts(export_to = "v2/")]
+pub enum ThreadImageReadResponse {
+    /// The inline data URL from a user image.
+    Input { url: String },
+    /// The inline result from an image generation.
+    Generated { result: String },
 }
 
 /// EXPERIMENTAL - list ordinary and realtime thread history in rollout order.
@@ -2689,22 +2650,6 @@ pub struct ThreadNameUpdatedNotification {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub thread_name: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalUpdatedNotification {
-    pub thread_id: String,
-    pub turn_id: Option<String>,
-    pub goal: ThreadGoal,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadGoalClearedNotification {
-    pub thread_id: String,
 }
 
 /// Live presentation metadata, excluded from thread history and resume snapshots.

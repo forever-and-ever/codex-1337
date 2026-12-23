@@ -80,6 +80,7 @@ pub mod network_policy;
 pub mod num_format;
 pub mod openai_models;
 pub mod parse_command;
+pub mod permission_origin;
 mod permission_profile_intersection;
 mod permission_profile_snapshot;
 pub mod permissions;
@@ -101,7 +102,6 @@ pub mod user_input;
 mod work_status;
 pub use stream_discard::StreamItemsDiscardedEvent;
 
-pub mod goal_boxes;
 pub mod openrouter;
 pub use openrouter::EndpointFilter;
 pub use openrouter::EndpointSet;

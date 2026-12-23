@@ -14,7 +14,7 @@ impl ConfigManager {
         let previous_loader = self.current_managed_config_loader();
         let loader = managed_config_bundle_loader(
             auth,
-            config.chatgpt_base_url.clone(),
+            Some(config.chatgpt_base_url.clone()),
             self.codex_home.clone(),
             config
                 .http_client_factory()

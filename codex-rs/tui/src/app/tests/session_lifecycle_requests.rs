@@ -1473,7 +1473,7 @@ async fn delete_current_thread_navigates_only_after_success() -> Result<()> {
             .fork_side_thread(
                 &app.local_settings,
                 side_config.clone(),
-                /*workspace_roots*/ None,
+                /*parent_permissions*/ None,
                 thread_id,
                 /*selected_profile*/ None,
                 crate::app_server_session::SideChatStorage::Temporary,
@@ -1716,7 +1716,7 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
                 .fork_side_thread(
                     &app.local_settings,
                     side_config,
-                    /*workspace_roots*/ None,
+                    /*parent_permissions*/ None,
                     thread_id,
                     /*selected_profile*/ None,
                     crate::app_server_session::SideChatStorage::Temporary,
@@ -2500,7 +2500,6 @@ async fn paginated_resume_and_fork_survive_post_response_hydration_failure() -> 
             parent_thread_id,
             None,
             None,
-            crate::app_server_session::ForkGoalContinuation::StartIfIdle,
             None,
             None,
         )
@@ -2946,7 +2945,7 @@ async fn paginated_workflows_never_request_full_thread_history() -> Result<()> {
     Box::pin(app_server.fork_side_thread(
         &crate::local_settings::LocalSettings::from(&side_config),
         side_config,
-        /*workspace_roots*/ None,
+        /*parent_permissions*/ None,
         paginated_thread_id,
         /*selected_profile*/ None,
         crate::app_server_session::SideChatStorage::Temporary,
@@ -3381,6 +3380,11 @@ async fn changing_directory_preserves_project_trust_permissions_history_and_hook
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     app.config.sqlite = SqliteConfig::new_for_testing(codex_home.path().abs());
     app.harness_overrides.permission_profile = Some(PermissionProfile::workspace_write());
+    // The server must support workspace-write for the denied override case below.
+    fs::write(
+        codex_home.path().join("config.toml"),
+        "windows.sandbox = 'unelevated'\n",
+    )?;
     let names = ["root", "trusted", "unknown", "untrusted", "p", "failure"];
     let [current, trusted, unknown, untrusted, mismatch, failed] =
         names.map(|name| codex_home.path().join(name));
@@ -3692,7 +3696,6 @@ async fn changing_directory_preserves_project_trust_permissions_history_and_hook
     assert_eq!(params["cwd"], serde_json::json!(trusted));
     assert_eq!(params["approvalsReviewer"].as_str(), Some("auto_review"));
     assert_eq!(params["developerInstructions"], "destination policy");
-    assert_eq!(params["deferGoalContinuation"], serde_json::json!(true));
     assert_eq!(&params["runtimeWorkspaceRoots"], &json!([trusted]));
     assert_eq!(rec(&requests, "hooks/list")[0]["cwds"], json!([trusted]));
     for suffix in "start resume settings/update archive".split(' ') {

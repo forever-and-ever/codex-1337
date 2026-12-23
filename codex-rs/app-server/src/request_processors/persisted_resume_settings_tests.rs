@@ -33,6 +33,7 @@ fn settings_item(
         ThreadSettingsAppliedEvent {
             thread_id,
             thread_settings: ThreadSettingsSnapshot {
+                permission_origin: Default::default(),
                 openrouter_transport: Default::default(),
                 account_id: None,
                 spawn_environment_ids: None,
@@ -94,6 +95,7 @@ fn turn_context_item(
 #[test]
 fn latest_settings_snapshot_wins() {
     let expected = PersistedResumeSettings {
+        permission_origin: Default::default(),
         approval_policy: AskForApproval::OnRequest,
         approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
         active_permission_profile: Some(ActivePermissionProfile::new("dev")),
@@ -120,6 +122,7 @@ fn latest_settings_snapshot_wins() {
 #[test]
 fn latest_turn_context_wins_over_earlier_settings_update() {
     let expected = PersistedResumeSettings {
+        permission_origin: Default::default(),
         approval_policy: AskForApproval::UnlessTrusted,
         approvals_reviewer: Some(ApprovalsReviewer::User),
         active_permission_profile: Some(ActivePermissionProfile::read_only()),
@@ -181,6 +184,7 @@ fn newer_legacy_permissions_only_supersede_their_own_threads_checkpoint() {
     );
     let mut history = vec![owned.clone(), legacy.clone(), stale_turn.clone()];
     let expected = Some(PersistedResumeSettings {
+        permission_origin: Default::default(),
         approval_policy: AskForApproval::OnRequest,
         approvals_reviewer: Some(ApprovalsReviewer::User),
         active_permission_profile: Some(read_only),
@@ -198,6 +202,7 @@ fn newer_legacy_permissions_only_supersede_their_own_threads_checkpoint() {
     assert_eq!(
         PersistedResumeSettings::from_history(&[owned, foreign, legacy, stale_turn], thread_id),
         Some(PersistedResumeSettings {
+            permission_origin: Default::default(),
             approval_policy: AskForApproval::Never,
             approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             active_permission_profile: Some(workspace),
@@ -226,6 +231,7 @@ fn older_reviewer_is_used_when_latest_turn_context_omits_it() {
     assert_eq!(
         latest_persisted_resume_settings(&history),
         Some(PersistedResumeSettings {
+            permission_origin: Default::default(),
             approval_policy: AskForApproval::OnRequest,
             approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             active_permission_profile: None,
@@ -244,6 +250,7 @@ fn an_unattributed_snapshot_restores_only_portable_read_only_permissions() {
     );
     let thread_id = ThreadId::new();
     let expected = PersistedResumeSettings {
+        permission_origin: Default::default(),
         approval_policy: AskForApproval::OnRequest,
         approvals_reviewer: Some(ApprovalsReviewer::User),
         active_permission_profile: None,

@@ -39,14 +39,15 @@ impl ChatWidget {
         let from_replay = replay_kind.is_some();
         let is_resume_initial_replay =
             matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages));
-        let is_retry_error = matches!(
+        // A rename on resume says nothing about the pending retry.
+        let preserve_retry_status = matches!(
             &notification,
             ServerNotification::Error(ErrorNotification {
                 will_retry: true,
                 ..
-            })
+            }) | ServerNotification::ThreadNameUpdated(_)
         );
-        if !is_resume_initial_replay && !is_retry_error {
+        if !is_resume_initial_replay && !preserve_retry_status {
             self.restore_retry_status_header_if_present();
         }
         match notification {
@@ -85,9 +86,6 @@ impl ChatWidget {
                 }
             }
             ServerNotification::ThreadPinsUpdated(_) => {} // Live app metadata, not transcript history.
-            ServerNotification::ThreadGoalUpdated(notification) => {
-                self.on_thread_goal_updated(notification.goal, notification.turn_id);
-            }
             ServerNotification::ThreadAlarmsUpdated(notification) => {
                 self.on_alarms_updated(notification)
             }
@@ -109,9 +107,6 @@ impl ChatWidget {
                 {
                     self.on_work_status_updated(notification.status);
                 }
-            }
-            ServerNotification::ThreadGoalCleared(notification) => {
-                self.on_thread_goal_cleared(notification.thread_id.as_str());
             }
             ServerNotification::ThreadRealtimeSdp(notification) => {
                 if !from_replay {
@@ -603,15 +598,7 @@ impl ChatWidget {
             }
             TurnStatus::Interrupted => {
                 self.last_non_retry_error = None;
-                let reason = if self
-                    .turn_lifecycle
-                    .take_budget_limited(notification.turn.id.as_str())
-                {
-                    TurnAbortReason::BudgetLimited
-                } else {
-                    TurnAbortReason::Interrupted
-                };
-                self.on_interrupted_server_turn(reason, &notification.turn.id);
+                self.on_interrupted_server_turn(&notification.turn.id);
             }
             TurnStatus::Failed
                 if replay_kind.is_some()
@@ -742,6 +729,12 @@ impl ChatWidget {
                     self.on_reasoning_item_started(id);
                     self.replace_reasoning_parts(summary, content);
                 }
+            }
+            ThreadItemPayload::Sleep(item)
+                if !matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages)) =>
+            {
+                self.turn_lifecycle.sleep_item_id = Some(item.id);
+                self.refresh_persistent_indicator_for_time_tick();
             }
             ThreadItemPayload::ContextCompaction { id }
                 if !matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages)) =>

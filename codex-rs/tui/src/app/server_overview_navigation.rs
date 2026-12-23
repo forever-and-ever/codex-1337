@@ -1,12 +1,10 @@
 use super::App;
 use super::AppRunControl;
 use super::AppServerSession;
-use super::AskForApproval;
 use super::CODEX_CLI_VERSION;
 use super::CleanupContinuation;
 use super::NavigationIntent;
 use super::PendingNavigation;
-use super::PermissionProfileSnapshot;
 use super::Result;
 use super::ResumeEffect;
 use super::ResumePresentation;
@@ -14,10 +12,6 @@ use super::ResumePurpose;
 use super::ResumeReady;
 use super::ResumeSource;
 use super::ResumeStage;
-use super::RuntimeApprovalPolicyOverride;
-use super::RuntimePermissionProfileOverride;
-use super::RuntimePermissionProfileTurnOverride;
-use super::RuntimePolicyOverrideScope;
 use super::SelectionAfter;
 use super::SessionTarget;
 use super::ThreadAttachPresentation;
@@ -256,7 +250,7 @@ impl App {
             presentation,
         } = ready;
         let ResumePurpose::Overview {
-            thread,
+            thread: _,
             baseline,
             after,
         } = context.purpose
@@ -265,24 +259,8 @@ impl App {
         };
         let thread_id = started.session.thread_id;
         let has_authoritative_mode = started.session.collaboration_mode.is_some();
-        let unloaded = matches!(thread.status, api::ThreadStatus::NotLoaded);
         let restored_blank = matches!(presentation, ResumePresentation::CachedBlank);
         let read_only = matches!(presentation, ResumePresentation::ReadOnly { .. });
-        let preserve_explicit = unloaded || read_only;
-        self.runtime_approvals_reviewer_override = self
-            .runtime_approvals_reviewer_override
-            .filter(|_| preserve_explicit);
-        self.runtime_approval_policy_override =
-            self.runtime_approval_policy_override.filter(|policy| {
-                preserve_explicit && matches!(policy, RuntimeApprovalPolicyOverride::Explicit(_))
-            });
-        self.runtime_permission_profile_override = self
-            .runtime_permission_profile_override
-            .take()
-            .filter(|profile| {
-                preserve_explicit
-                    && profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-            });
         self.local_settings = context.settings;
         self.config = context.config;
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
@@ -319,65 +297,9 @@ impl App {
             destination
                 .workspace_roots
                 .clone_from(&self.config.workspace_roots);
-            destination
-                .permissions
-                .set_workspace_roots(self.config.permissions.workspace_roots().to_vec());
-        }
-        if unloaded {
-            let accepted = destination.clone();
-            if let Err(error) = self.apply_runtime_policy_overrides(
-                &mut destination,
-                RuntimePolicyOverrideScope::ExplicitOnly,
-            ) {
-                self.config = accepted;
-                self.chat_widget.add_error_message(format!(
-                    "Could not restore the selected permissions: {error:#}"
-                ));
-                return Ok(());
-            }
-            self.chat_widget
-                .set_approval_policy(destination.permissions.approval_policy.value().into());
-            if let Err(error) = self
-                .chat_widget
-                .set_permission_profile_from_session_snapshot(
-                    PermissionProfileSnapshot::from_session_snapshot(
-                        destination.permissions.permission_profile().clone(),
-                        destination.permissions.active_permission_profile(),
-                    ),
-                )
-            {
-                self.chat_widget.add_error_message(format!(
-                    "Could not restore the selected permissions: {error}"
-                ));
-            }
-            self.chat_widget
-                .set_approvals_reviewer(destination.approvals_reviewer);
-            self.chat_widget
-                .set_permission_network(destination.permissions.network.clone());
         }
         self.config = destination;
-        if !read_only {
-            let approval = self.config.permissions.approval_policy.value();
-            if self
-                .runtime_approval_policy_override
-                .is_none_or(|policy| policy.policy().to_core() != approval)
-            {
-                self.runtime_approval_policy_override = (AskForApproval::from(approval)
-                    != baseline.approval)
-                    .then_some(RuntimeApprovalPolicyOverride::Restored(approval.into()));
-            }
-            if self
-                .runtime_permission_profile_override
-                .as_ref()
-                .is_none_or(|profile| !profile.matches_config(&self.config))
-            {
-                self.runtime_permission_profile_override = (!baseline
-                    .permissions
-                    .matches_config(&self.config)
-                    || baseline.reviewer != self.config.approvals_reviewer)
-                    .then(|| RuntimePermissionProfileOverride::from_restored_config(&self.config));
-            }
-        }
+        self.restore_resume_permissions(&baseline, read_only);
         // Family discovery completes under this owner before the explicit fork continuation.
         // Keep restored source input parked until that continuation owns the fork.
         self.chat_widget.fork_in_progress = matches!(after, SelectionAfter::Fork);
@@ -409,14 +331,12 @@ impl App {
                 self.chat_widget.maybe_send_next_queued_input();
             }
         }
-        let query_goal = !self.startup_history_has_prompt();
         self.deliver_startup_observer_input(server, thread_id, read_only);
         self.queue_farm_receipt_replay();
         operation.intent = NavigationIntent::Resume(ResumeStage::Following {
             thread_id,
             presentation,
             after,
-            query_goal,
         });
         self.spawn_resume_effect(
             &mut operation,

@@ -10,35 +10,26 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadDeleteParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let mut deleted_thread_ids = Vec::new();
-        let result = {
-            let _thread_list_state_permit = self.acquire_thread_list_state_permit().await?;
-            self.thread_delete_response(params, &mut deleted_thread_ids)
-                .await
-        };
-        match result {
-            Ok(response) => {
-                self.outgoing
-                    .send_response(request_id.clone(), response)
-                    .await;
-                self.send_thread_deleted_notifications(deleted_thread_ids)
-                    .await;
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        let deleted = self.delete_family(params).await?;
+        self.outgoing
+            .send_response(request_id, ThreadDeleteResponse {})
+            .await;
+        self.send_thread_deleted_notifications(deleted).await;
+        Ok(None)
     }
 
-    async fn thread_delete_response(
+    async fn deletion_targets(
         &self,
         params: ThreadDeleteParams,
-        deleted_thread_ids: &mut Vec<String>,
-    ) -> Result<ThreadDeleteResponse, JSONRPCErrorError> {
+    ) -> Result<Vec<ThreadId>, JSONRPCErrorError> {
         let thread_id = ThreadId::from_string(&params.thread_id)
             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
 
         let mut thread_ids = self.state_db_spawn_subtree_thread_ids(thread_id).await?;
 
+        if thread_ids.first() != Some(&thread_id) {
+            return Err(internal_error("missing deletion root"));
+        }
         self.validate_root_thread_delete(thread_id, thread_ids.len() > 1)
             .await?;
         let local_store = self
@@ -79,32 +70,41 @@ impl ThreadRequestProcessor {
                 }
             }
         }
-        if let Some(store) = local_store {
+        Ok(thread_ids)
+    }
+
+    async fn delete_family(
+        &self,
+        params: ThreadDeleteParams,
+    ) -> Result<Vec<String>, JSONRPCErrorError> {
+        // Freeze the membership before allowing independent roots to resume.
+        let reservation = self
+            .thread_list_state_permit
+            .reserve_deletion(self.deletion_targets(params))
+            .await?;
+        let thread_ids = reservation.targets();
+        if let Some(store) = self
+            .thread_store
+            .as_any()
+            .downcast_ref::<LocalThreadStore>()
+        {
             store
-                .preflight_delete_threads(&thread_ids, /*include_fork_references*/ true)
+                .preflight_delete_threads(thread_ids, /*include_fork_references*/ true)
                 .await
                 .map_err(thread_store_delete_error)?;
         }
-        for thread_id_to_delete in thread_ids.iter().copied() {
-            self.prepare_thread_for_delete(thread_id_to_delete).await?;
+        for &thread_id in thread_ids {
+            self.prepare_thread_for_delete(thread_id).await?;
         }
 
-        let mut delete_order: Vec<_> = thread_ids.iter().skip(1).rev().copied().collect();
-        delete_order.push(thread_id);
-
+        let delete_order = thread_ids.iter().rev().copied().collect::<Vec<_>>();
         self.thread_store
             .delete_threads(StoreDeleteThreadsParams {
                 thread_ids: delete_order.clone(),
             })
             .await
             .map_err(thread_store_delete_error)?;
-
-        deleted_thread_ids.extend(
-            delete_order
-                .into_iter()
-                .map(|thread_id| thread_id.to_string()),
-        );
-        Ok(ThreadDeleteResponse {})
+        Ok(delete_order.into_iter().map(|id| id.to_string()).collect())
     }
 
     async fn send_thread_deleted_notifications(&self, deleted_thread_ids: Vec<String>) {

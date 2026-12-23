@@ -498,10 +498,14 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
                 if loaded.is_empty() && child_runtime.upgrade().is_none() {
                     break;
                 }
-                // The harness transport is bounded. Real disconnected-client routing
-                // still drains broadcasts; don't pin terminal listeners on its queue
-                // while waiting for the exact runtimes those listeners must release.
+                // Keep dispatching after disconnect. A late child result can reload
+                // its parent, which needs its own listener to unload again.
                 tokio::select! {
+                    reopened = created.recv() => {
+                        let id = reopened.expect("thread creation channel stays open");
+                        assert_eq!(id.to_string(), parent.thread.id);
+                        processor.try_attach_thread_listener(id, Vec::new()).await;
+                    }
                     message = outgoing.recv() => assert!(message.is_some(), "outgoing channel stays open"),
                     () = tokio::task::yield_now() => {}
                 }

@@ -40,7 +40,6 @@ use crate::request_processors::ProjectRequestProcessor;
 use crate::request_processors::RemoteControlRequestProcessor;
 use crate::request_processors::SearchRequestProcessor;
 use crate::request_processors::ServerResume;
-use crate::request_processors::ThreadGoalRequestProcessor;
 use crate::request_processors::ThreadQueueRequestProcessor;
 use crate::request_processors::ThreadRequestProcessor;
 use crate::request_processors::ThreadResumeTarget;
@@ -91,7 +90,6 @@ use codex_core::config::ThreadStoreConfig;
 use codex_exec_server::EnvironmentManager;
 use codex_extension_api::TurnStartAdmission;
 use codex_features::Feature;
-use codex_goal_extension::GoalService;
 use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::AuthManager;
 use codex_mcp::ParentMcpBindings;
@@ -192,7 +190,6 @@ pub(crate) struct MessageProcessor {
     project_processor: ProjectRequestProcessor,
     pub(super) remote_control_processor: RemoteControlRequestProcessor,
     search_processor: SearchRequestProcessor,
-    thread_goal_processor: ThreadGoalRequestProcessor,
     thread_queue_processor: ThreadQueueRequestProcessor,
     thread_processor: Arc<ThreadRequestProcessor>,
     turn_processor: TurnRequestProcessor,
@@ -204,7 +201,7 @@ pub(crate) struct MessageProcessor {
 
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
-    disconnect: CancellationToken,
+    pub(crate) disconnect: CancellationToken,
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
     pub(crate) origin: crate::transport::ConnectionOrigin,
     pub(crate) mcp_event_streams: McpEventStreams,
@@ -407,7 +404,6 @@ impl MessageProcessor {
                 restriction_product,
             ),
         );
-        let goal_service = Arc::new(GoalService::new());
         let turn_admission = TurnAdmission::default();
         let turn_start_admission: Arc<dyn TurnStartAdmission> = Arc::new(turn_admission.clone());
         let extension_event_sink =
@@ -451,10 +447,7 @@ impl MessageProcessor {
                         sample_responses: Arc::clone(&sample_responses),
                         event_sink: Arc::clone(&extension_event_sink),
                         auth_manager: auth_manager.clone(),
-                        state_db: state_db.clone(),
-                        analytics_events_client: analytics_events_client.clone(),
                         thread_manager: thread_manager.clone(),
-                        goal_service: Arc::clone(&goal_service),
                         environment_manager: Arc::clone(&environment_manager_for_extensions),
                         executor_skill_provider: Arc::clone(&executor_skill_provider),
                         cloud_skill_provider: cloud_skill_provider.clone(),
@@ -524,7 +517,6 @@ impl MessageProcessor {
         let app_list_shutdown_token = CancellationToken::new();
         let request_serialization_queues = RequestSerializationQueues::default();
         let config_processor = ConfigRequestProcessor::new(
-            outgoing.clone(),
             config_manager.clone(),
             thread_manager.clone(),
             Arc::clone(&model_catalog),
@@ -594,15 +586,6 @@ impl MessageProcessor {
         );
         let remote_control_processor = RemoteControlRequestProcessor::new(remote_control_handle);
         let search_processor = SearchRequestProcessor::new(outgoing.clone());
-        let thread_goal_processor = ThreadGoalRequestProcessor::new(
-            Arc::clone(&thread_manager),
-            outgoing.clone(),
-            Arc::clone(&config),
-            thread_state_manager.clone(),
-            state_db.clone(),
-            Arc::clone(&goal_service),
-            config_manager.clone(),
-        );
         let thread_queue_processor = ThreadQueueRequestProcessor::new(
             Arc::clone(&thread_manager),
             Arc::clone(&thread_store),
@@ -627,7 +610,6 @@ impl MessageProcessor {
             thread_state_manager.clone(),
             thread_watch_manager.clone(),
             Arc::clone(&thread_list_state_permit),
-            thread_goal_processor.clone(),
             state_db,
             log_db,
             Arc::clone(&skills_watcher),
@@ -642,7 +624,6 @@ impl MessageProcessor {
         );
         let _ = coordination.set(Arc::downgrade(&thread_coordination));
         let alarm_worker = alarm_worker.start();
-        let goal_box_threads = thread_state_manager.clone();
         let turn_processor = TurnRequestProcessor::new(
             Arc::clone(&thread_manager),
             Arc::clone(&thread_store),
@@ -656,15 +637,6 @@ impl MessageProcessor {
             Arc::clone(&skills_watcher),
             turn_cost_worker.as_ref().map(TurnCostWorker::handle),
         );
-        goal_service.install_goal_box_host(Arc::new(
-            crate::request_processors::AppServerGoalBoxHost::new(
-                Arc::downgrade(&thread_manager),
-                account_processor.quota_reader(),
-                turn_processor.openrouter_key_reader(),
-                outgoing.clone(),
-                goal_box_threads,
-            ),
-        ));
         if let Some(startup_config) = plugin_startup_tasks {
             let reload_config = match startup_config {
                 PluginStartupConfig::Current => {
@@ -736,7 +708,6 @@ impl MessageProcessor {
             project_processor,
             remote_control_processor,
             search_processor,
-            thread_goal_processor,
             thread_queue_processor,
             thread_processor: Arc::new(thread_processor),
             turn_processor,
@@ -1363,11 +1334,11 @@ impl MessageProcessor {
             ClientRequest::ConfigBatchWrite { params, .. } => {
                 self.config_processor.batch_write(params).await.map(Some)
             }
-            ClientRequest::ExperimentalFeatureEnablementSet { params, .. } => {
-                self.config_processor
-                    .experimental_feature_enablement_set(request_id.clone(), params)
-                    .await
-            }
+            ClientRequest::ExperimentalFeatureEnablementSet { params, .. } => self
+                .config_processor
+                .set_experimental_feature_enablement(params)
+                .await
+                .map(|response| Some(response.into())),
             ClientRequest::RemoteControlEnable { params, .. } => self
                 .remote_control_processor
                 .enable(
@@ -1616,29 +1587,6 @@ impl MessageProcessor {
             ClientRequest::ThreadSetName { params, .. } => {
                 self.thread_processor
                     .thread_set_name(request_id.clone(), params)
-                    .await
-            }
-            ClientRequest::ThreadGoalSet { params, .. } => {
-                self.thread_goal_processor
-                    .thread_goal_set(request_id.clone(), params)
-                    .await
-            }
-            ClientRequest::ThreadGoalGet { params, .. } => {
-                self.thread_goal_processor.thread_goal_get(params).await
-            }
-            ClientRequest::ThreadGoalClear { params, .. } => {
-                self.thread_goal_processor
-                    .thread_goal_clear(request_id.clone(), params)
-                    .await
-            }
-            ClientRequest::ThreadGoalBoxesRead { params, .. } => {
-                self.thread_goal_processor
-                    .thread_goal_boxes_read(params)
-                    .await
-            }
-            ClientRequest::ThreadGoalQuotaboxSet { params, .. } => {
-                self.thread_goal_processor
-                    .thread_goal_quotabox_set(params)
                     .await
             }
             ClientRequest::ThreadQueueAdd { params, .. } => self
@@ -1919,6 +1867,9 @@ impl MessageProcessor {
             ClientRequest::ThreadItemsRead { params, .. } => {
                 self.thread_processor.thread_items_read(params).await
             }
+            ClientRequest::ThreadImageRead { params, .. } => {
+                self.thread_processor.thread_image_read(params).await
+            }
             ClientRequest::ThreadShellCommand { params, .. } => {
                 self.thread_processor
                     .thread_shell_command(&request_id, params)
@@ -2064,7 +2015,9 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::TurnSteer { params, .. } => {
-                self.turn_processor.turn_steer(&request_id, params).await
+                self.turn_processor
+                    .turn_steer(&request_id, params, &self.thread_processor.background_tasks)
+                    .await
             }
             ClientRequest::TurnSteerReplace { params, .. } => {
                 self.turn_processor
@@ -2330,7 +2283,7 @@ impl MessageProcessor {
             }
             ClientRequest::FuzzyFileSearch { params, .. } => self
                 .search_processor
-                .fuzzy_file_search(params)
+                .fuzzy_file_search(params, &session.disconnect)
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::FuzzyFileSearchSessionStart { params, .. } => self

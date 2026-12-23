@@ -45,6 +45,7 @@ impl Diagnostics {
 
     pub(super) fn api_error(&self, error: &ApiError) -> Value {
         match error {
+            ApiError::StrongSessionRequired { .. } => json!({"kind":"strong_session_required"}),
             ApiError::Transport(TransportError::Http {
                 status,
                 headers,

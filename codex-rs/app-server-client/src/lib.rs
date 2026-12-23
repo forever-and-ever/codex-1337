@@ -45,13 +45,16 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result as JsonRpcResult;
 use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::ThreadSource;
 pub use codex_app_server_transport::app_server_control_socket_path;
 pub use codex_app_server_transport::verified_local_daemon_socket;
 pub use codex_core::otel_init::build_provider as build_otel_provider;
 pub use codex_core::thread_title;
 pub use codex_exec_server::EnvironmentManager;
 pub use codex_exec_server::ExecServerRuntimeOptions;
+use codex_features::Feature;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::SessionSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc;
@@ -181,6 +184,12 @@ impl InProcessAppServerClient {
     /// The returned client is ready for requests and ordered event consumption.
     /// Request queues remain bounded without blocking on unread notifications.
     pub async fn start(args: InProcessClientStartArgs) -> IoResult<Self> {
+        let prefer_search_mcp = args.experimental_api
+            && matches!(
+                args.session_source,
+                SessionSource::Cli | SessionSource::Exec
+            )
+            && args.config.features.enabled(Feature::PreferSearchMcp);
         let channel_capacity = args.channel_capacity.max(1);
         let mut handle = codex_app_server_embedding::start(args).await?;
         let request_sender = handle.connection();
@@ -198,7 +207,10 @@ impl InProcessAppServerClient {
                 tokio::select! {
                     command = command_rx.recv() => {
                         match command {
-                            Some(ClientCommand::Request { request, response_tx }) => {
+                            Some(ClientCommand::Request { mut request, response_tx }) => {
+                                if prefer_search_mcp {
+                                    apply_search_preference(&mut request);
+                                }
                                 let request_sender = request_sender.clone();
                                 // Request waits happen on a detached task so
                                 // this loop can keep draining runtime events
@@ -575,6 +587,28 @@ impl AppServerRequestHandle {
     }
 }
 
+// Apply once at dispatch so auxiliary CLI launches follow the same preference.
+fn apply_search_preference(request: &mut ClientRequest) {
+    let choice = match request {
+        ClientRequest::ThreadStart { params, .. } => {
+            // Temporary structured requests intentionally have no environments.
+            if matches!(params.thread_source, Some(ThreadSource::Feature(_)))
+                && params.environments.as_ref().is_some_and(Vec::is_empty)
+            {
+                return;
+            }
+            &mut params.use_search_mcp
+        }
+        ClientRequest::ThreadResume { params, .. } => &mut params.use_search_mcp,
+        // Prediction forks inherit the parent's config and reject launch overrides.
+        ClientRequest::ThreadFork { params, .. } if !params.experimental_prediction_mode => {
+            &mut params.use_search_mcp
+        }
+        _ => return,
+    };
+    choice.get_or_insert(true);
+}
+
 impl AppServerClient {
     /// Older remote servers omit the capability and are treated as unsupported.
     pub fn supports_thread_coordination(&self) -> bool {
@@ -678,6 +712,7 @@ impl AppServerClient {
 
 #[cfg(test)]
 mod tests {
+    mod cli_search_tests;
     #[path = "reply_tests.rs"]
     mod replies;
     use super::*;
@@ -770,12 +805,17 @@ mod tests {
         }
     }
 
-    async fn start_test_client_with_capacity(
+    async fn start_test_client_with_options(
         session_source: SessionSource,
         channel_capacity: usize,
+        enabled_features: &[Feature],
     ) -> TestClient {
         let codex_home = TempDir::new().expect("temp dir");
-        let config = Arc::new(build_test_config_for_codex_home(codex_home.path()).await);
+        let mut config = build_test_config_for_codex_home(codex_home.path()).await;
+        for &feature in enabled_features {
+            config.features.enable(feature).unwrap();
+        }
+        let config = Arc::new(config);
         let state_db = init_state_db(config.as_ref())
             .await
             .expect("state db should initialize for in-process test");
@@ -813,7 +853,8 @@ mod tests {
     }
 
     async fn start_test_client(session_source: SessionSource) -> TestClient {
-        start_test_client_with_capacity(session_source, DEFAULT_IN_PROCESS_CHANNEL_CAPACITY).await
+        start_test_client_with_options(session_source, DEFAULT_IN_PROCESS_CHANNEL_CAPACITY, &[])
+            .await
     }
 
     async fn start_test_remote_server<F, Fut>(handler: F) -> String
@@ -1167,7 +1208,7 @@ mod tests {
     #[tokio::test]
     async fn tiny_channel_capacity_still_supports_request_roundtrip() {
         let client =
-            start_test_client_with_capacity(SessionSource::Exec, /*channel_capacity*/ 1).await;
+            start_test_client_with_options(SessionSource::Exec, /*channel_capacity*/ 1, &[]).await;
         let _response: ConfigRequirementsReadResponse = client
             .request_typed(ClientRequest::ConfigRequirementsRead {
                 request_id: RequestId::Integer(1),
@@ -1181,7 +1222,7 @@ mod tests {
     #[tokio::test]
     async fn unread_lossless_notifications_do_not_block_in_process_requests() {
         let mut client =
-            start_test_client_with_capacity(SessionSource::Cli, /*channel_capacity*/ 1).await;
+            start_test_client_with_options(SessionSource::Cli, /*channel_capacity*/ 1, &[]).await;
         let thread: ThreadStartResponse = client
             .request_typed(ClientRequest::ThreadStart {
                 request_id: RequestId::Integer(1),

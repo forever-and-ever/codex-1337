@@ -6,8 +6,8 @@
 //! in interaction priority order, then paint the surviving labels in reading order.
 
 use super::*;
-use crate::bottom_pane::footer::goal_status_indicator_line;
 use crate::bottom_pane::footer::mode_indicator_line;
+use crate::bottom_pane::footer::persistent_indicator_line;
 use crate::line_truncation::line_width;
 use crate::style::secondary_text_style;
 use ratatui::style::Styled;
@@ -25,7 +25,7 @@ enum Kind {
     Shell,
     Vim,
     Plan,
-    Goal,
+    Persistent,
     Context,
     Warning,
 }
@@ -178,8 +178,8 @@ impl Hints {
             }
         }
         for kind in [
-            Action, Side, Shell, Vim, Plan, Interrupt, Goal, Warning, Context, SideNav, AgentName,
-            Agents, Shortcuts,
+            Action, Side, Shell, Vim, Plan, Interrupt, Persistent, Warning, Context, SideNav,
+            AgentName, Agents, Shortcuts,
         ] {
             if !overflow[kind.row(two)] {
                 continue;
@@ -288,14 +288,15 @@ impl ChatComposer {
                 );
             } else {
                 hints.add(
-                    Goal,
-                    goal_status_indicator_line(self.footer.goal_status_indicator.as_ref()),
+                    Persistent,
+                    persistent_indicator_line(self.footer.persistent_indicator.as_ref()),
                 );
             }
         }
         if mode == FooterMode::ComposerHasDraft
             && can_type
             && self.is_task_running
+            && !self.persistent_turn
             && let Some(key) = self.footer.queue_key
         {
             hints.add(
@@ -306,7 +307,7 @@ impl ChatComposer {
                 ],
             );
         }
-        if let Some(label) = &self.footer.side_conversation_context_label {
+        if let Some(label) = self.visible_side_conversation_context_label() {
             let kind = if self.side_conversation_active {
                 Side
             } else {

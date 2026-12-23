@@ -28,7 +28,7 @@ exec sleep 30
     std::fs::create_dir(&state)?;
     std::fs::write(state.join("app-server.stderr.log"), b"")?;
     Ok(Daemon {
-        log_diagnostics: false,
+        caller: crate::Caller::LifecycleCommand,
         socket_path: home.path().join("app-server-control/server.sock"),
         pid_file: state.join("app-server.pid"),
         update_pid_file: state.join("app-server-updater.pid"),

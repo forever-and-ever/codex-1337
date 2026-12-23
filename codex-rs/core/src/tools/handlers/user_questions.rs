@@ -116,7 +116,7 @@ pub(super) async fn ask(
     }
     if blocking {
         if let Some(message) = request_user_input_unavailable_message(
-            invocation.turn.collaboration_mode().mode,
+            invocation.step_context.turn.collaboration_mode().mode,
             &handler.available_modes,
         ) {
             return Err(FunctionCallError::RespondToModel(message));
@@ -180,11 +180,11 @@ pub(super) async fn ask(
     });
     invocation
         .session
-        .emit_turn_item_started(invocation.turn.as_ref(), &item)
+        .emit_turn_item_started(invocation.step_context.turn.as_ref(), &item)
         .await;
     invocation
         .session
-        .emit_turn_item_completed(invocation.turn.as_ref(), item)
+        .emit_turn_item_completed(invocation.step_context.turn.as_ref(), item)
         .await;
 
     Ok(boxed_tool_output(FunctionToolOutput::from_text(

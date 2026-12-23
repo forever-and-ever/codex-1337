@@ -11,7 +11,7 @@ async fn suppressed_interrupted_turn_notice_skips_history_warning() {
     chat.on_task_started();
     chat.on_agent_message_delta("partial output".to_string());
 
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     let inserted = drain_insert_history(&mut rx);
     assert!(
@@ -99,6 +99,8 @@ async fn slash_commands_without_side_flag_are_rejected_for_side_threads() {
     chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert_eq!(chat.bottom_pane.composer_text(), "/fork");
+    assert_eq!(chat.bottom_pane.remote_image_urls(), images);
+    chat.dispatch_command(SlashCommand::Persistent);
     assert_eq!(chat.bottom_pane.remote_image_urls(), images);
 }
 

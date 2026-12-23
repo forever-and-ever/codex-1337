@@ -2,7 +2,6 @@ use super::*;
 use crate::McpRefreshReason;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
-use crate::context::UserGoalUpdate;
 use crate::session::Submission;
 use crate::session::handlers::submission_loop;
 use crate::session::step_context::StepContext;
@@ -49,7 +48,6 @@ use codex_protocol::openai_models::ModelTokenBudgetConfig;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TurnAbortReason;
 use pretty_assertions::assert_eq;
@@ -424,9 +422,9 @@ impl ModelsManager for GatedModelsManager {
 }
 
 #[tokio::test]
-async fn thread_metadata_and_goal_recording_do_not_resolve_the_selected_model() {
+async fn thread_metadata_does_not_resolve_the_selected_model() {
     let (mut session, _) = make_session_and_context().await;
-    let (tx_event, rx_event) = async_channel::unbounded();
+    let (tx_event, _rx_event) = async_channel::unbounded();
     session.tx_event = tx_event;
     let (models, lookup) = GatedModelsManager::new(activation_models());
     session.services.models_manager = models;
@@ -463,29 +461,6 @@ async fn thread_metadata_and_goal_recording_do_not_resolve_the_selected_model() 
                 .collect(),
             session_source: local.session_source.clone(),
         },
-    );
-
-    let update = UserGoalUpdate::Set {
-        objective: Some("Keep the existing tests".into()),
-        status: None,
-    };
-    tokio::select! {
-        result = session.record_user_goal_update(update) => result.expect("record goal"),
-        _ = lookup.started.notified() => panic!("goal recording requested model info"),
-    }
-    let event = rx_event.try_recv().expect("goal event");
-    let EventMsg::RawResponseItem(raw) = event.msg else {
-        panic!("expected raw goal instruction");
-    };
-    assert_eq!(raw.item.turn_id(), Some(event.id.as_str()));
-    assert!(
-        UserGoalUpdate::message_text(&raw.item)
-            .unwrap()
-            .contains("Keep the existing tests")
-    );
-    assert_eq!(
-        session.clone_history().await.raw_items().last(),
-        Some(&raw.item)
     );
 
     lookup.release();
@@ -781,7 +756,7 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
     // Persisted context no longer carries the request's reasoning-summary setting.
     for step in [&before, &during, &after] {
         session
-            .record_context_updates_and_set_reference_context_item(step)
+            .record_step_context(step, /*with_input*/ false)
             .await
             .expect("record captured settings");
         assert_eq!(

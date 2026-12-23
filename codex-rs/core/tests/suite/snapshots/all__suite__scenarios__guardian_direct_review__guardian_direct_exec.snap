@@ -6,8 +6,8 @@ Scenario: Sequential direct Guardian reviews of recorded exec calls on the same 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a904137fa42b5801):
-        - namespace/functions; hash=97560a2db9b0a15b
+00:additional_tools/developer (1; hash=5b2aaf16ecc3f2e0):
+        - namespace/functions; hash=c026d54e85504286
           - custom/exec
           - function/wait
 01:message/developer:
@@ -74,8 +74,8 @@ Scenario: Sequential direct Guardian reviews of recorded exec calls on the same 
 
 ## Window 2 (after request 1: input diverged at item 04)
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=a904137fa42b5801):
-        - namespace/functions; hash=97560a2db9b0a15b
+00:additional_tools/developer (1; hash=5b2aaf16ecc3f2e0):
+        - namespace/functions; hash=c026d54e85504286
           - custom/exec
           - function/wait
 01:message/developer:

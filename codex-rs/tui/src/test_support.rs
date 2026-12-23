@@ -2,13 +2,13 @@
 
 #[path = "test_support/server_requests.rs"]
 mod server_requests;
-pub(crate) use server_requests::thread_goal_get;
-pub(crate) use server_requests::thread_goal_set;
 
 use std::sync::LazyLock;
 
 use codex_models_manager::bundled_models_response;
+use codex_protocol::openai_models::ModelAccessPrograms;
 use codex_protocol::openai_models::ModelPreset;
+use codex_protocol::turn_input::CyberAccessProgram;
 pub(crate) use codex_utils_absolute_path::test_support::PathBufExt;
 pub(crate) use codex_utils_absolute_path::test_support::test_path_buf;
 use serde::Serialize;
@@ -70,6 +70,18 @@ pub(crate) fn temp_runtime_dir() -> std::io::Result<tempfile::TempDir> {
         .prefix("tui-")
         .tempdir_in(codex_uds::prepare_shared_daemon_socket_directory()?)
 }
+pub(crate) const COMMAND_AUTH_PROXY: &str =
+    "name = 'Proxy'\ncapabilities.cyber_access_programs = true\nauth.command = 'proxy-token'\n";
+
+pub(crate) static DAYBREAK_PROGRAMS: LazyLock<ModelAccessPrograms> =
+    LazyLock::new(|| ModelAccessPrograms {
+        daybreak_availability: Default::default(),
+        cyber: vec![
+            CyberAccessProgram::Standard,
+            CyberAccessProgram::DaybreakBlue,
+        ],
+    });
+
 /// Read client preferences from the fixture's layers, ignoring its resolved session fields.
 pub(crate) fn client_settings(
     fixture: &crate::legacy_core::config::Config,

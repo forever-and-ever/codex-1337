@@ -13,6 +13,7 @@ pub use annotated_content::truncate_annotated_text;
 pub use fragment::AttributedFragment;
 pub use fragment::ContextualUserFragment;
 pub use fragment::RenderedFragment;
+pub use fragment::matches_marked_text;
 
 pub use recap_prompt::RecapPrompt;
 pub use side_conversation::SIDE_BOUNDARY_TITLE;

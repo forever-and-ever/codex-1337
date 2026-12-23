@@ -132,8 +132,8 @@ impl ChatComposer {
                         && self.append_recent_paste_separator('\n', now))
                         || self.handle_paste_tab(key, now);
                     if !paste_separator
-                        && !self.submit_keys.is_pressed(key)
-                        && !self.queue_keys.is_pressed(key)
+                        && !self.keymap.composer.submit.is_pressed(key)
+                        && !self.keymap.composer.queue.is_pressed(key)
                     {
                         self.edit_restricted_draft(key);
                     }
@@ -191,7 +191,7 @@ impl ChatComposer {
             && pending_pastes.is_empty()
             && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
             && matches!(self.popups.active, ActivePopup::Argument(_))
-            && !self.submit_keys.is_pressed(key)
+            && !self.keymap.composer.submit.is_pressed(key)
             && (matches!(
                 key.code,
                 KeyCode::Tab | KeyCode::Up | KeyCode::Down | KeyCode::Esc
@@ -213,7 +213,7 @@ impl ChatComposer {
             && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
             && let ActivePopup::Command(popup) = &self.popups.active
         {
-            let submit = self.submit_keys.is_pressed(key);
+            let submit = self.keymap.composer.submit.is_pressed(key);
             let selected = if submit {
                 popup.selected_item()
             } else if key.code == KeyCode::Tab {
@@ -279,7 +279,7 @@ impl ChatComposer {
         }
         if pending_pastes.is_empty()
             && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            && self.submit_keys.is_pressed(key)
+            && self.keymap.composer.submit.is_pressed(key)
         {
             let input = self.slash_input();
             let text = self.draft.textarea.text();

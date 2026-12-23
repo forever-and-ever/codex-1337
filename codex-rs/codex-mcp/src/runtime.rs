@@ -63,6 +63,7 @@ use crate::McpConfig;
 use crate::McpServerKey;
 use crate::McpServerSource;
 use crate::binding::McpBinding;
+use crate::binding::McpBindingCatalog;
 use crate::binding::PreparedMcpCall;
 use crate::client_tool_catalog::CodexAppsToolSnapshot;
 use crate::connection_manager::BindingCatalogRevision;
@@ -85,10 +86,14 @@ use crate::tools::ToolInfo;
 pub enum McpStartupPolicy {
     /// Start configured servers when their task's MCP runtime is published.
     Eager,
+    /// Start eagerly but leave retry decisions to the caller of a one-shot Apps refresh.
+    EagerWithoutAppsReconnect,
     /// Defer cached stdio servers unless startup requires their live connection.
     DeferCachedStdio,
     /// Allow cached tools to satisfy startup for any eligible transport, including required servers.
     DeferCachedServers,
+    /// Restart only transiently rejected HTTP handshakes on the current runtime.
+    RetryFailedHttp,
 }
 
 /// Startup behavior for a host-requested MCP tool call.
@@ -107,6 +112,7 @@ pub struct McpToolCallResult {
 }
 
 /// Configuration and owning-thread state needed to materialize an MCP runtime.
+#[derive(Clone)]
 pub struct McpRuntimeInput {
     /// Policy source captured with the configuration and connections in this publication.
     pub network_policy_metadata: Option<Arc<dyn crate::NetworkPolicyMetadataProvider>>,
@@ -202,6 +208,7 @@ struct EventStreamCancellation {
 }
 
 struct PublishedMcpRuntime {
+    startup_input: Option<Arc<McpRuntimeInput>>,
     connections: Arc<McpConnectionSet>,
     config: Option<Arc<McpConfig>>,
     auth: Option<CodexAuth>,
@@ -285,8 +292,10 @@ impl PublishedMcpRuntime {
 }
 
 struct CachedMcpBinding {
+    model: Option<String>,
     catalog_revisions: HashMap<McpServerKey, BindingCatalogRevision>,
-    // Reuse a frozen binding while a model step or caller still needs it.
+    // Keep descriptions between turns. Only live callers retain execution handles.
+    catalog: Arc<McpBindingCatalog>,
     binding: Weak<McpBinding>,
 }
 
@@ -355,6 +364,7 @@ impl McpRuntime {
     pub fn empty(prefix_mcp_tool_names: bool) -> Self {
         Self {
             current: ArcSwap::from_pointee(PublishedMcpRuntime {
+                startup_input: None,
                 connections: Arc::new(McpConnectionSet::empty(prefix_mcp_tool_names)),
                 config: None,
                 auth: None,
@@ -412,6 +422,7 @@ impl McpRuntime {
             }
             let binding = Self::binding_from_published_runtime(
                 Arc::clone(&current),
+                None,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
             )
@@ -557,6 +568,18 @@ impl McpRuntime {
         }
     }
 
+    /// Called under the host's refresh permit before the first model binding of a turn.
+    pub async fn retry_failed_http_startups(&self) {
+        let current = self.current.load_full();
+        if let Some(input) = &current.startup_input
+            && current.connections.has_due_http_retry()
+        {
+            let mut input = input.as_ref().clone();
+            input.startup_policy = McpStartupPolicy::RetryFailedHttp;
+            self.publish(input, /*reuse_previous*/ true).await;
+        }
+    }
+
     async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {
         // Also cover callers which replace the runtime without Core's dirty-state machinery.
         self.invalidate_apps_tool_refresh();
@@ -610,6 +633,11 @@ impl McpRuntime {
         let ready_selected_capability_roots = input.ready_selected_capability_roots.clone();
         let environment_selections = Arc::clone(&input.runtime_context.environment_selections);
         let ready_environments = input.runtime_context.ready_environments.clone();
+        let startup_input = if input.startup_policy == McpStartupPolicy::RetryFailedHttp {
+            current.startup_input.clone()
+        } else {
+            Some(Arc::new(input.clone()))
+        };
         // Keep MCP startup state out of the caller's nested session-initialization future.
         let connections = Arc::new(
             Box::pin(McpConnectionSet::new(
@@ -657,6 +685,7 @@ impl McpRuntime {
                 .revoke_retired_ema(&connections);
         }
         let publication = Arc::new(PublishedMcpRuntime {
+            startup_input,
             connections,
             config: Some(config),
             auth,
@@ -718,7 +747,7 @@ impl McpRuntime {
 
     /// Captures the latest published configuration and live client handles.
     pub async fn current_binding(&self) -> Option<Arc<McpBinding>> {
-        self.current_binding_with_requirements(&[], &[], &HashSet::new())
+        self.current_binding_with_requirements(/*model*/ None, &[], &[], &HashSet::new())
             .await
     }
 
@@ -728,6 +757,7 @@ impl McpRuntime {
     /// Plugin IDs are resolved by the captured connection set, even if a refresh publishes later.
     pub async fn current_binding_with_requirements(
         &self,
+        model: Option<&str>,
         required_server_names: &[String],
         required_server_keys: &[McpServerKey],
         required_plugins: &HashSet<String>,
@@ -744,16 +774,19 @@ impl McpRuntime {
             &required_servers,
             required_plugins,
         );
-        Self::binding_from_published_runtime(current, &required_servers, required_plugins).await
+        Self::binding_from_published_runtime(current, model, &required_servers, required_plugins)
+            .await
     }
 
     async fn binding_from_published_runtime(
         current: Arc<PublishedMcpRuntime>,
+        model: Option<&str>,
         required_servers: &[McpServerKey],
         required_plugins: &HashSet<String>,
     ) -> Option<Arc<McpBinding>> {
         catalog_boundary::binding_from_published_runtime(
             current,
+            model,
             required_servers,
             required_plugins,
             crate::client_tool_catalog::CatalogReadMode::Boundary,
@@ -826,6 +859,14 @@ impl McpRuntime {
         &self,
         advertised_tool: &ToolInfo,
     ) -> anyhow::Result<PreparedMcpCall> {
+        self.prepare_live_call(advertised_tool, None).await
+    }
+
+    pub(crate) async fn prepare_live_call(
+        &self,
+        advertised_tool: &ToolInfo,
+        issuing: Option<&McpBinding>,
+    ) -> anyhow::Result<PreparedMcpCall> {
         let current = self.current.load_full();
         let expected = {
             let leases = self
@@ -846,10 +887,18 @@ impl McpRuntime {
             .config
             .as_ref()
             .ok_or_else(|| advertised_tool.unavailable_to_model_error())?;
-        let call = current
-            .connections
-            .prepare_call_for_tool(Arc::clone(config), advertised_tool)
-            .await?;
+        let call = if let Some(binding) = issuing
+            && let Some(search) = binding
+                .issued_search(&current.connections, config, advertised_tool)
+                .await
+        {
+            search
+        } else {
+            current
+                .connections
+                .prepare_call_for_tool(Arc::clone(config), advertised_tool)
+                .await?
+        };
         if !guard.is_valid(advertised_tool.server_key()) {
             return Err(advertised_tool.unavailable_to_model_error());
         }
@@ -881,6 +930,7 @@ impl McpRuntime {
         }
         Self::binding_from_published_runtime(
             current,
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1249,6 +1299,8 @@ impl McpRuntime {
 /// environment registry, captured thread selections, and the host-local cwd used by MCP processes.
 #[derive(Clone)]
 pub struct McpRuntimeContext {
+    /// Hint for the initial hosted Apps listing. The sampling step can override it.
+    pub apps_discovery_model: Option<String>,
     pub(crate) connection_pool: Option<McpConnectionPool>,
     environment_manager: Arc<EnvironmentManager>,
     environment_selections: Arc<[TurnEnvironmentSelection]>,
@@ -1307,6 +1359,7 @@ impl McpRuntimeContext {
                 .with_tls_backend_fallback(),
         );
         Self {
+            apps_discovery_model: None,
             connection_pool: None,
             environment_manager,
             environment_selections: Arc::default(),
@@ -1479,6 +1532,7 @@ mod tests {
             tool_input_schema_max_bytes: None,
             omit_tools_from: None,
             disabled_reason: None,
+            upstream_url: None,
             startup_timeout_sec: None,
             tool_timeout_sec: None,
             default_tools_approval_mode: None,
@@ -1532,6 +1586,7 @@ mod tests {
             McpServerPermissions::Thread,
         );
         let published = Arc::new(PublishedMcpRuntime {
+            startup_input: None,
             connections: Arc::clone(&connections),
             config: Some(Arc::new(config)),
             auth: None,
@@ -1559,6 +1614,7 @@ mod tests {
         assert!(published.cached_binding.lock().unwrap().is_none());
         let before = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1566,6 +1622,7 @@ mod tests {
         .expect("initial binding");
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1577,6 +1634,7 @@ mod tests {
 
         let refreshed = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1602,6 +1660,7 @@ mod tests {
         );
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1609,11 +1668,47 @@ mod tests {
         .expect("cached refreshed binding");
         assert!(Arc::ptr_eq(&refreshed, &repeated));
         let released = Arc::downgrade(&refreshed);
+        let catalog = Arc::downgrade(&refreshed.catalog);
         drop(refreshed);
         drop(repeated);
         assert!(
             released.upgrade().is_none(),
             "the runtime cache must not pin an unused binding"
+        );
+        let rebound = McpRuntime::binding_from_published_runtime(
+            Arc::clone(&published),
+            /*model*/ None,
+            /*required_servers*/ &[],
+            /*required_plugins*/ &HashSet::new(),
+        )
+        .await
+        .expect("rebound catalog");
+        assert!(Arc::ptr_eq(
+            &catalog.upgrade().expect("retained descriptions"),
+            &rebound.catalog
+        ));
+        let call = rebound
+            .prepare_call(
+                &crate::McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+                "search",
+            )
+            .expect("rebound call");
+        call.call(
+            /*arguments*/ None, /*meta*/ None, /*timeout*/ None,
+        )
+        .await?;
+        let templates = rebound
+            .list_resource_templates(
+                &crate::McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
+                /*params*/ None,
+            )
+            .await?;
+        assert_eq!(
+            templates.resource_templates,
+            vec![rmcp::model::ResourceTemplate::new(
+                "test://{id}",
+                "test-template"
+            )]
         );
         Ok(())
     }
@@ -1621,6 +1716,7 @@ mod tests {
     #[tokio::test]
     async fn cached_bindings_are_scoped_to_the_published_runtime() {
         let published = Arc::new(PublishedMcpRuntime {
+            startup_input: None,
             connections: Arc::new(McpConnectionSet::empty(/*prefix_mcp_tool_names*/ true)),
             config: Some(Arc::new(crate::mcp::tests::test_mcp_config(
                 std::env::temp_dir(),
@@ -1638,6 +1734,7 @@ mod tests {
         });
         let first = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1645,6 +1742,7 @@ mod tests {
         .expect("first binding");
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1659,6 +1757,7 @@ mod tests {
         });
         let refreshed = McpRuntime::binding_from_published_runtime(
             republished,
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )

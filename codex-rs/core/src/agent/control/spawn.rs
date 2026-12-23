@@ -905,6 +905,11 @@ impl LocalAgentControl {
                         && options.cyber_access_program_source == SpawnProgramSource::ParentTurn
                     {
                         inherited_program_to_resolve = cyber_access_program;
+                        if let Some(program) =
+                            helper_daybreak::turn::InheritedProgram::from_turn(&turn)
+                        {
+                            start_options.thread_extension_init.insert(program);
+                        }
                     }
                     if let Some(intent) = helper_daybreak::spawning_intent(
                         &parent.session,
@@ -1088,7 +1093,6 @@ impl LocalAgentControl {
             cyber_access_program = helper_daybreak::turn::select_program(
                 &model,
                 codex_protocol::openai_models::SavedDaybreakChoice::On,
-                helper_daybreak::turn::SavedProgramContext::Helper,
             )
             .map_err(CodexErr::InvalidRequest)?
             .or(Some(inherited));

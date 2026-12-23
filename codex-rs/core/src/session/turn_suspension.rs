@@ -1,5 +1,7 @@
 use super::handlers;
+use super::input_queue::PendingInputInFlight;
 use super::session::Session;
+use crate::state::RunningTask;
 use crate::state::TaskKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
@@ -14,26 +16,40 @@ pub(super) async fn suspend_turn_and_shutdown(
     session: &Arc<Session>,
     submission_id: String,
 ) -> CodexResult<SuspendTurnOutcome> {
-    {
+    let runtime = &session.services.local_agent_runtime;
+    let hosted_root =
+        |task: &RunningTask| task.turn_context.config.multi_agent_v2.disable_native_tools;
+    let ready = |task: &RunningTask| {
+        if !hosted_root(task) {
+            return task.kind == TaskKind::Regular;
+        }
+        // A graceful handoff must also preserve mail the sampler took off the queue.
+        task.is_recovery_candidate()
+            && task
+                .turn_context
+                .extension_data
+                .get::<PendingInputInFlight>()
+                .is_none()
+    };
+    let hosted_context = {
         let active = session.active_turn.lock().await;
         let Some(task) = active.as_ref().and_then(|turn| turn.task.as_ref()) else {
             return Ok(SuspendTurnOutcome::NotActive);
         };
-        if task.kind != TaskKind::Regular {
+        if !ready(task) {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
-    }
-
-    let live_thread = session
-        .live_thread_for_persistence("suspend an unfinished root turn")
-        .map_err(|error| CodexErr::Fatal(error.to_string()))?;
+        hosted_root(task).then(|| Arc::clone(&task.turn_context))
+    };
+    let Some(live_thread) = session.live_thread() else {
+        return Ok(SuspendTurnOutcome::UnsupportedTask);
+    };
     // Flush before canceling execution so a persistence failure leaves the original turn running.
     live_thread.flush().await.map_err(|error| {
         CodexErr::Fatal(format!("flush before root turn suspension failed: {error}"))
     })?;
 
-    // The flush can yield while the active turn completes or changes. Recheck its
-    // kind under the same lock used to remove it.
+    // A replacement task has not passed the preflight flush, even if it reused the ID.
     let mut turn = {
         let mut active = session.active_turn.lock().await;
         let Some(active_turn) = active.as_ref() else {
@@ -42,7 +58,11 @@ pub(super) async fn suspend_turn_and_shutdown(
         let Some(task) = active_turn.task.as_ref() else {
             return Ok(SuspendTurnOutcome::NotActive);
         };
-        if task.kind != TaskKind::Regular {
+        if !ready(task)
+            || hosted_context
+                .as_ref()
+                .is_some_and(|context| !Arc::ptr_eq(&task.turn_context, context))
+        {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
         active.take().ok_or_else(|| {
@@ -90,13 +110,15 @@ pub(super) async fn suspend_turn_and_shutdown(
             /*abort_reason*/ None,
         )
         .await;
-    // Other pending input and interactive waiters remain best effort across handoff.
+    if let Some(context) = hosted_context {
+        session.record_pending_agent_mail(&context, &turn).await;
+    }
     session.input_queue.clear_pending(&turn).await;
 
     // The root task has stopped without a terminal event. Fence new starts and stop every
     // other local session, even if the suspension caller disconnects during cleanup.
     // The host owns the separate tree-cleanup wait and any persistence-writer fencing.
-    session.services.local_agent_runtime.request_shutdown();
+    runtime.request_shutdown();
 
     // Stop all producers before flushing their final history and closing its writer.
     // If either persistence step fails, do not report success: the current worker

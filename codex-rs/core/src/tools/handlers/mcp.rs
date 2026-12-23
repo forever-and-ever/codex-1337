@@ -236,6 +236,7 @@ impl McpHandler {
             McpToolContext::from_prepared_call(
                 call,
                 invocation
+                    .step_context
                     .turn
                     .config
                     .mcp_servers
@@ -412,7 +413,7 @@ impl CoreToolRuntime for McpHandler {
             .services
             .executed_tool_calls
             .record_accepted_result(&invocation.source, &invocation.call_id, result);
-        let evidence_mode = node_repl_review_evidence_mode(&invocation.turn);
+        let evidence_mode = node_repl_review_evidence_mode(&invocation.step_context.turn);
         let cell_id = match &invocation.source {
             ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id.as_str()),
             ToolCallSource::Direct if evidence_mode == NodeReplReviewEvidenceMode::Multimodal => {
@@ -480,7 +481,10 @@ impl CoreToolRuntime for McpHandler {
                 == Some(true)
         };
         let model_info = &invocation.step_context.settings.model_info;
-        let mode = ImagePreparationMode::for_model(&invocation.turn.config.features, model_info);
+        let mode = ImagePreparationMode::for_model(
+            &invocation.step_context.turn.config.features,
+            model_info,
+        );
         let mut captured_image_bytes = 0_usize;
         let mut items = content
             .iter()
@@ -770,6 +774,46 @@ mod tests {
     use tokio::sync::Mutex;
 
     #[tokio::test]
+    async fn mcp_pre_tool_use_payload_preserves_namespace_and_raw_args() {
+        let payload = ToolPayload::Function {
+            arguments: json!({
+                "entities": [{
+                    "name": "Ada",
+                    "entityType": "person"
+                }]
+            })
+            .to_string(),
+        };
+        let (session, turn) = make_session_and_context().await;
+        let turn = Arc::new(turn);
+        let handler = McpHandler::new(tool_info("memory", "memory", "create_entities"))
+            .expect("MCP tool spec should build");
+        assert_eq!(
+            handler.pre_tool_use_payload(&ToolInvocation {
+                session: session.into(),
+                step_context: StepContext::for_test(Arc::clone(&turn)),
+                cancellation_token: tokio_util::sync::CancellationToken::new(),
+                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
+                call_id: "call-mcp-pre".into(),
+                tool_name: codex_tools::ToolName::namespaced("memory", "create_entities"),
+                source: ToolCallSource::Direct,
+                payload,
+                native_call: None,
+                environments: Default::default(),
+            }),
+            Some(PreToolUsePayload {
+                tool_name: ToolName::namespaced("memory", "create_entities"),
+                tool_input: json!({
+                    "entities": [{
+                        "name": "Ada",
+                        "entityType": "person"
+                    }]
+                }),
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn mcp_pre_tool_use_payload_keeps_builtin_like_tool_names_namespaced() {
         let payload = ToolPayload::Function {
             arguments: json!({ "message": "hello" }).to_string(),
@@ -783,7 +827,6 @@ mod tests {
             handler.pre_tool_use_payload(&ToolInvocation {
                 session: session.into(),
                 step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-mcp-pre-builtin-like".into(),
@@ -815,7 +858,6 @@ mod tests {
                 &ToolInvocation {
                     session: session.into(),
                     step_context: StepContext::for_test(Arc::clone(&turn)),
-                    turn,
                     cancellation_token: tokio_util::sync::CancellationToken::new(),
                     tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                     call_id: "call-mcp-rewrite-builtin-like".into(),
@@ -878,7 +920,6 @@ mod tests {
         let invocation = ToolInvocation {
             session: session.into(),
             step_context: StepContext::for_test(Arc::clone(&turn)),
-            turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
             call_id: "call-mcp-post".into(),

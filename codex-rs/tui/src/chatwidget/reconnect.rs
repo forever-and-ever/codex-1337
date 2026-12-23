@@ -139,7 +139,7 @@ impl ChatWidget {
                 format!("Couldn't confirm whether “{preview}” was sent. It hasn't been resent.");
             self.add_info_message(notice, /*hint*/ None);
         }
-        self.turn_lifecycle.restore_running(running, Instant::now());
+        self.turn_lifecycle.restore_running(running);
         self.update_task_running_state();
     }
 
@@ -159,7 +159,7 @@ impl ChatWidget {
         if let Some(questions) = &mut self.bottom_pane.questions {
             questions.delivery_enabled = false;
         }
-        self.turn_lifecycle.restore_running(false, Instant::now());
+        self.turn_lifecycle.restore_running(false);
         self.review.is_review_mode = false;
         self.mcp_startup_status = None;
         self.reclaim_pending_prompt();

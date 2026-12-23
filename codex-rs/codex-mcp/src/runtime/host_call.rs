@@ -43,12 +43,12 @@ pub(super) async fn call_tool(
                 &current.connections,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
-                crate::client_tool_catalog::CatalogReadMode::Current,
             )
             .await
         {
             catalog_boundary::binding_from_published_runtime(
                 Arc::clone(&current),
+                None,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
                 crate::client_tool_catalog::CatalogReadMode::Current,
@@ -86,7 +86,6 @@ pub(super) async fn call_tool(
                 &current.connections,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
-                crate::client_tool_catalog::CatalogReadMode::Current,
             )
             .await
             .as_ref()

@@ -20,8 +20,9 @@ use rmcp::model::Tool;
 use tokio::sync::Notify;
 
 use super::McpBinding;
+use super::McpBindingCatalog;
+use super::McpCallSource;
 use super::McpPermissionSource;
-use super::PreparedMcpCall;
 use crate::McpServerPermissions;
 use crate::binding_clients::McpBindingClients;
 use crate::client_tool_catalog::ClientToolCatalog;
@@ -159,13 +160,9 @@ async fn test_step(
         .environment_use_mxc
         .insert(format!("{label}-environment"), label == "new");
     let config = Arc::new(config);
-    let prepared = PreparedMcpCall::new(
-        Arc::clone(&connections),
-        managed_client,
-        Arc::clone(&config),
-        tool_catalog.read(Arc::new).await,
-        tool.clone(),
-        McpServerMetadata {
+    let source = McpCallSource {
+        snapshot: tool_catalog.read(Arc::new).await,
+        metadata: McpServerMetadata {
             environment_id: format!("{label}-environment"),
             server_key: McpServerKey::unscoped(SERVER_NAME),
             pollutes_memory: label == "old",
@@ -176,14 +173,10 @@ async fn test_step(
             default_tools_approval_mode: Some(approval_mode),
             tool_approval_modes: HashMap::new(),
         },
-        Some(format!("{label}-plugin")),
-        label == "old",
-    )
-    .expect("test call should have a permission source");
-    let calls = HashMap::from([(
-        (McpServerKey::unscoped(SERVER_NAME), TOOL_NAME.to_string()),
-        prepared,
-    )]);
+        plugin_id: Some(format!("{label}-plugin")),
+        selected_plugin_server: label == "old",
+    };
+    let calls = HashMap::from([(TOOL_NAME.to_string(), tool.clone().into())]);
 
     TestStep {
         step: Arc::new(McpBinding::new(
@@ -191,8 +184,11 @@ async fn test_step(
             clients,
             config,
             /*plugins_available*/ false,
-            vec![tool],
-            calls,
+            Arc::new(McpBindingCatalog {
+                tools: Arc::new([tool]),
+                calls: HashMap::from([(McpServerKey::unscoped(SERVER_NAME), calls)]),
+            }),
+            HashMap::from([(McpServerKey::unscoped(SERVER_NAME), source)]),
         )),
         client,
         tool_catalog,

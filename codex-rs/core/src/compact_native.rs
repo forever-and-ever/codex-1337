@@ -22,7 +22,6 @@ use crate::compact::build_compacted_history_from_items;
 use crate::compact::build_compaction_replacement_history;
 use crate::compact_remote_history::trim_function_call_history_to_fit_context_window;
 use crate::compact_remote_v2::retained_client_items;
-use crate::context::UserGoalUpdate;
 use crate::context::world_state::WorldState;
 use crate::context_manager::estimate_item_token_count;
 use crate::responses_metadata::CompactionTurnMetadata;
@@ -434,9 +433,6 @@ async fn install_checkpoint(
         world_state_baseline,
         BTreeSet::default(),
         CompactedHistoryMetadata {
-            input_goal_ids: UserGoalUpdate::message_ids(
-                source.iter().map(|envelope| &envelope.item),
-            ),
             source_history: Some(source),
             message: String::new(),
             window: CompactionWindow::Advance,
@@ -492,9 +488,6 @@ async fn install_reset(
         world_state_baseline,
         BTreeSet::default(),
         CompactedHistoryMetadata {
-            input_goal_ids: UserGoalUpdate::message_ids(
-                source.iter().map(|envelope| &envelope.item),
-            ),
             source_history: Some(source),
             message: summary,
             window: CompactionWindow::Advance,

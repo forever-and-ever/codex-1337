@@ -343,6 +343,14 @@ class FetchCodexV8ArtifactsTest(unittest.TestCase):
                 )
                 fetch.assert_not_called()
 
+    def test_partial_override_or_skipped_archive_fails_before_build(self) -> None:
+        for key in (
+            "RUSTY_V8_ARCHIVE",
+            "RUSTY_V8_SRC_BINDING_PATH",
+            "RUSTY_V8_SKIP_DOWNLOAD",
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, key):
+                v8.needs_codex_v8_artifacts({key: "1"})
 
 if __name__ == "__main__":
     unittest.main()

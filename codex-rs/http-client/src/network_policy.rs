@@ -274,6 +274,10 @@ impl NetworkPolicy {
     /// Binds a content client to the current account so retained credentials cannot
     /// be used after another workspace's policy has been installed.
     pub fn for_current_account(mut self) -> Self {
+        // Capturing an already scoped client must not revive a revoked login.
+        if self.account.is_some() {
+            return self;
+        }
         self.account = match &self.account_scope {
             Some(scope) => Some(lock_state(scope).generation),
             None => self.state.as_ref().map(|state| lock_state(state).account),

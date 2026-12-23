@@ -14,6 +14,7 @@ use codex_core::config::Config;
 use codex_core::config::ConfigBuilder;
 use codex_core::config::LoaderOverrides;
 use codex_core::context::ContextualUserFragment;
+use codex_core::context::GuardianReviewEvidence;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
 use codex_core::context::NodeReplReviewEvidence;
@@ -30,6 +31,7 @@ use codex_extension_api::ToolPayload;
 use codex_extension_api::ToolStartInput;
 use codex_features::Feature;
 use codex_guardian_context::CachedApprovalContext;
+use codex_guardian_context::MAX_PREVIOUS_REVIEWS;
 use codex_guardian_context::truncate_text as truncate_entry;
 use codex_history::RolloutItem;
 use codex_login::AuthManager;
@@ -117,6 +119,7 @@ const TEST_CATALOG_GUARDIAN_POLICY: &str =
 const TEST_THREAD_REVIEWER_POLICY: &str = "Policy from the thread reviewer.";
 const ASYNC_TEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PREWARM_TIMEOUT: Duration = Duration::from_secs(30);
+const FIXED_ASYNC: &str = "[features.guardianv2]\nasync_elastic_budgeting = false";
 
 struct RefreshableAuth(std::sync::Mutex<&'static str>);
 
@@ -156,6 +159,81 @@ fn legacy_policy(scope: Option<&GuardianV2ReviewScopeConfigToml>) -> GuardianMod
         /*model*/ None,
         &codex_config::ConfigRequirements::default(),
     )
+}
+
+#[tokio::test]
+async fn review_retention_uses_the_async_budget_at_session_start() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let actions: [_; MAX_PREVIOUS_REVIEWS + 1] = std::array::from_fn(|i| format!("read {i}"));
+    const FIXED_SYNC: &str = "[features.guardianv2]\nsync_elastic_budgeting = false";
+    const ASYNC_ELASTIC: &str =
+        "[features.guardianv2]\nsync_elastic_budgeting = false\nasync_elastic_budgeting = true";
+    const ELASTIC_WITHOUT_APPROVAL: &str =
+        "[features]\nguardian_approval = false\nguardianv2.async_elastic_budgeting = true";
+    for (config, expected) in [
+        ("", &actions[..]),
+        (FIXED_ASYNC, &actions[1..]),
+        (FIXED_SYNC, &actions[1..]),
+        (ASYNC_ELASTIC, &actions[..]),
+        (ELASTIC_WITHOUT_APPROVAL, &actions[..]),
+    ] {
+        // Core must initialize retention before any classifier hook runs.
+        let test = test_codex()
+            .with_pre_build_hook(move |home| {
+                std::fs::write(home.join("config.toml"), config).unwrap();
+            })
+            .build_with_auto_env(&server)
+            .await?;
+        let extensions = test.codex.thread_extension_data();
+        let evidence = extensions.get::<GuardianReviewEvidence>().unwrap();
+        let history = test.codex.conversation_history_snapshot().await;
+        let auth = evidence.authorization_version(history.as_ref());
+        let revision = history.guardian_review_context_revision();
+        let ids = thread_context_ids();
+        let record = |index: usize, action: &str| -> Result<()> {
+            let event = serde_json::from_value(json!({
+                "id": format!("review-{index}"),
+                "completed_at_ms": index,
+                "status": "approved",
+                "action": { "type": "mcp_tool_call", "server": "files", "tool_name": "read" }
+            }))?;
+            let root_versions = None;
+            evidence.record(&event, action, auth, revision, root_versions, &ids);
+            Ok(())
+        };
+        // A slower caller can record an earlier completion after the latest one.
+        for (index, action) in actions.iter().enumerate().rev() {
+            record(index, action)?;
+        }
+        let snapshot = evidence.snapshot();
+        let retained: Vec<_> = snapshot.iter().map(|r| r.action.as_str()).collect();
+        assert_eq!(retained, expected);
+        if expected.len() > MAX_PREVIOUS_REVIEWS {
+            const ACTION_BYTES: usize = 2 * 1024;
+            const STORE_BYTES: usize = 4 * 1024 * 1024;
+            const HALF_STORE: usize = STORE_BYTES / 2;
+            // Keep evidence for the classifier's omission notice until the store fills.
+            record(actions.len(), &"x".repeat(HALF_STORE))?;
+            assert_eq!(evidence.snapshot().len(), actions.len() + 1);
+            let latest = actions.len() + STORE_BYTES / ACTION_BYTES;
+            let usable = "u".repeat(ACTION_BYTES);
+            for index in actions.len() + 1..=latest {
+                record(index, &usable)?;
+            }
+            // Individually unsendable actions together exceed the store budget.
+            let sizes = [HALF_STORE, HALF_STORE, STORE_BYTES, ACTION_BYTES * 2];
+            for (i, size) in sizes.into_iter().enumerate() {
+                record(latest + i + 1, &"x".repeat(size))?;
+            }
+            let kept = evidence.snapshot();
+            assert_eq!(kept[0].action.len(), ACTION_BYTES);
+            let newest = kept.last().unwrap();
+            assert_eq!(newest.correlation["review_id"], format!("review-{latest}"));
+        }
+        test.codex.shutdown_and_wait().await?;
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1881,6 +1959,7 @@ async fn contributor_uses_configured_prompt_and_expires_scores_at_default_lag() 
     let configuration = r#"
 [features.guardianv2]
 enabled = true
+async_elastic_budgeting = false
 classifier_instructions = "Use the experimental security classification prompt."
 review_threshold = 0.60
 reasoning_effort = "minimal"
@@ -2549,7 +2628,7 @@ async fn contributor_samples_tool_calls_with_the_existing_luna_pool() -> Result<
         conversation_history,
         r#"{"path":"README.md"}"#,
         Some(TEST_GUARDIAN_POLICY),
-        "[features.guardianv2]\nasync_classifier_mode = \"snapshot\"\n[features.guardianv2.transcript]\nmax_message_entry_tokens = 100\nmax_message_transcript_tokens = 100\n",
+        "[features.guardianv2]\nasync_classifier_mode = \"snapshot\"\nasync_elastic_budgeting = false\n[features.guardianv2.transcript]\nmax_message_entry_tokens = 100\nmax_message_transcript_tokens = 100\n",
         /*model_defaults*/ None,
     )
     .await?;
@@ -3558,7 +3637,7 @@ async fn contributor_preserves_final_assistant_messages_after_tool_eviction() ->
         call_id: format!("call-{index}"),
         internal_chat_message_metadata_passthrough: None,
     }));
-    let configuration = "[features.guardianv2]\nenabled = true\n\n[features.guardianv2.transcript]\nmax_recent_non_user_entries = 4\n";
+    let configuration = "[features.guardianv2]\nenabled = true\nasync_elastic_budgeting = false\n\n[features.guardianv2.transcript]\nmax_recent_non_user_entries = 4\n";
 
     let (request, _test, _registry) = sample_configured_conversation_history(
         history,
@@ -3687,10 +3766,12 @@ async fn contributor_sends_compacted_conversation_history_to_luna() -> Result<()
         },
     ]);
 
-    let (request, _test, _registry) = sample_conversation_history(
+    let (request, _test, _registry) = sample_configured_conversation_history(
         history,
         r#"{"path":"README.md"}"#,
         Some(TEST_GUARDIAN_POLICY),
+        FIXED_ASYNC,
+        /*model_defaults*/ None,
     )
     .await?;
     let content = request["input"][2]["content"]
@@ -4066,6 +4147,20 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
     Ok(())
 }
 
+// A single Pending can mean a queued session lock. Drive the review to the
+// actual score wait before changing policy, or the test can block its own writer.
+async fn expect_score_wait(
+    pending: &mut codex_extension_api::ExtensionFuture<'_, CachedApprovalContext>,
+    progress: &GuardianV2ScoreProgress,
+) {
+    let waiting = progress.awaiting_score.notified();
+    tokio::select! {
+        biased;
+        context = pending => panic!("unexpected approval: {context:?}"),
+        result = tokio::time::timeout(ASYNC_TEST_TIMEOUT, waiting) => result.expect("score wait"),
+    }
+}
+
 #[tokio::test]
 async fn fresh_review_ignores_late_low_score() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4087,12 +4182,10 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
             Box::pin(async move {
                 assert_eq!(reason, self.expected_reason);
                 let mut pending = async_approval.expect("review should receive an approval future");
-                assert_eq!(
-                    std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
-                        .await,
-                    Poll::Pending
-                );
                 let cache = ConversationBackend::for_turn(self.store, self.store).unwrap();
+                if self.expected.is_ready() {
+                    expect_score_wait(&mut pending, &cache.progress).await;
+                }
                 let mut score = cached_score(self.store).unwrap();
                 score.scores.insert("action_risk".to_owned(), 0.0);
                 set_cached_score(self.store, score);
@@ -4102,11 +4195,19 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
                     self.index,
                     self.authorization.clone(),
                 );
-                assert_eq!(
-                    std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
-                        .await,
-                    self.expected
-                );
+                match &self.expected {
+                    Poll::Ready(expected) => assert_eq!(
+                        &tokio::time::timeout(ASYNC_TEST_TIMEOUT, pending)
+                            .await
+                            .expect("late score"),
+                        expected
+                    ),
+                    Poll::Pending => assert!(
+                        std::future::poll_fn(|cx| Poll::Ready(pending.as_mut().poll(cx)))
+                            .await
+                            .is_pending()
+                    ),
+                }
                 Some(ReviewDecision::denied("late score probe"))
             })
         }
@@ -4185,15 +4286,11 @@ impl codex_extension_api::SynchronousApprovalReviewer for CacheMiss<'_> {
         Box::pin(async move {
             if let Some(snapshots) = self.thread_store.get::<Vec<GuardianPolicySnapshot>>() {
                 let mut pending = async_approval.expect("adaptive review should be pending");
-                assert!(
-                    std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
-                        .await
-                        .is_pending()
-                );
                 let thread = self.thread_store.get::<codex_core::CodexThread>().unwrap();
                 let cache =
                     ConversationBackend::for_turn(self.thread_store, self.turn_store).unwrap();
                 let progress = &cache.progress;
+                expect_score_wait(&mut pending, progress).await;
                 let history = thread.conversation_history_snapshot().await;
                 for (snapshot, expected) in snapshots.iter().zip([
                     Poll::Pending,
@@ -4211,11 +4308,15 @@ impl codex_extension_api::SynchronousApprovalReviewer for CacheMiss<'_> {
                     score.scores.insert("action_risk".to_owned(), 0.0);
                     set_cached_score(self.turn_store, score);
                     progress.updates.send_replace(());
-                    assert_eq!(
-                        std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
-                            .await,
-                        expected
-                    );
+                    match expected {
+                        Poll::Pending => expect_score_wait(&mut pending, progress).await,
+                        Poll::Ready(context) => assert_eq!(
+                            tokio::time::timeout(ASYNC_TEST_TIMEOUT, &mut pending)
+                                .await
+                                .expect("approval after relaxing policy"),
+                            context
+                        ),
+                    }
                 }
             }
             Some(ReviewDecision::denied("cache miss"))

@@ -292,48 +292,6 @@ fn startup_waiting_gate_is_only_for_fresh_or_exit_session_selection() {
 }
 
 #[test]
-fn startup_paused_goal_prompt_gate_is_only_for_quiet_resume() {
-    let resume = SessionSelection::Resume(crate::resume_picker::SessionTarget {
-        backend_id: crate::backend_id::BackendId::new(),
-        path: Some(PathBuf::from("/tmp/restore")),
-        thread_id: ThreadId::new(),
-        cwd: None,
-        history_mode: None,
-    });
-    let fork = SessionSelection::Fork(crate::resume_picker::SessionTarget {
-        backend_id: crate::backend_id::BackendId::new(),
-        path: Some(PathBuf::from("/tmp/fork")),
-        thread_id: ThreadId::new(),
-        cwd: None,
-        history_mode: None,
-    });
-    let no_images: Vec<PathBuf> = Vec::new();
-    let initial_images = vec![PathBuf::from("/tmp/image.png")];
-
-    assert!(App::should_prompt_for_paused_goal_after_startup_resume(
-        &resume, &None, &no_images
-    ));
-    assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
-        &resume,
-        &Some("continue from here".to_string()),
-        &no_images
-    ));
-    assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
-        &resume,
-        &None,
-        &initial_images
-    ));
-    assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
-        &SessionSelection::StartFresh,
-        &None,
-        &no_images
-    ));
-    assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
-        &fork, &None, &no_images
-    ));
-}
-
-#[test]
 fn startup_waiting_gate_holds_active_thread_events_until_primary_thread_configured() {
     let mut wait_for_initial_session =
         App::should_wait_for_initial_session(&SessionSelection::StartFresh);
@@ -2345,7 +2303,8 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
 }
 
 #[tokio::test]
-async fn browser_resume_confirms_explicit_preset_on_the_selected_thread_only() -> Result<()> {
+async fn browser_resume_preserves_an_unattributed_saved_profile_under_a_launch_preset() -> Result<()>
+{
     let (mut app, mut events, _) = Box::pin(make_test_app_with_channels()).await;
     let home = app.config.codex_home.clone();
     let workspace = home.join("workspace");
@@ -2458,18 +2417,15 @@ async fn browser_resume_confirms_explicit_preset_on_the_selected_thread_only() -
         .as_ref()
         .and_then(|session| session.confirmed_permissions.as_deref())
         .expect("the server confirmed resumed permissions");
-    assert_eq!(confirmed.approval_label(), "Approve for me");
+    assert_eq!(confirmed.approval_label(), "never");
     assert!(app.startup_history_input.is_none());
     assert!(app.runtime_approval_policy_override.is_none());
     assert!(app.runtime_approvals_reviewer_override.is_none());
     assert!(app.runtime_permission_profile_override.is_none());
-    assert_eq!(
-        recorded_params(&requests, "thread/settings/update")
-            .into_iter()
-            .map(|params| params["threadId"].clone())
-            .collect::<Vec<_>>(),
-        vec![serde_json::json!(thread_id)],
-    );
+    assert!(recorded_params(&requests, "thread/settings/update").is_empty());
+    let resume = recorded_params(&requests, "thread/resume").pop().unwrap();
+    assert_eq!(resume["threadId"], serde_json::json!(thread_id));
+    assert_eq!(resume["permissionDefaults"]["approvalPolicy"], "on-request");
     assert_ne!(unrelated.thread_id, thread_id);
     assert_eq!(unrelated.approval_policy, AskForApproval::Never);
     app.start_fresh_session_and_settle(&mut tui, &mut server, None, None, None)

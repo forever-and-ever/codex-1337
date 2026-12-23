@@ -45,7 +45,6 @@ impl ChatWidget {
         }
         match command {
             SlashCommand::Review
-            | SlashCommand::Goal
             | SlashCommand::Farm
             | SlashCommand::FarmFresh
             | SlashCommand::Btw => {}
@@ -195,7 +194,7 @@ impl ChatWidget {
         self.config.model_provider_id.clone_from(&target.provider);
         self.config.model_provider = provider;
         let catalog = Arc::make_mut(&mut self.model_catalog);
-        catalog.clear_models();
+        catalog.clear_models(None);
         catalog.select_provider(target.provider.clone());
         catalog.providers = listing.providers;
         catalog.set_models(listing.models);

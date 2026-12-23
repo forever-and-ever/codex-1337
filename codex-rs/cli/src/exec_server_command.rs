@@ -382,7 +382,7 @@ impl ExecServerCommand {
                 ParentLifetime::Independent,
                 exec_server_telemetry::ShutdownBehavior::Immediate,
             );
-            run.await.map_err(anyhow::Error::from_boxed)
+            Box::pin(run).await.map_err(anyhow::Error::from_boxed)
         }
     }
 

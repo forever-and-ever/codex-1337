@@ -16,6 +16,7 @@ use codex_terminal_detection::terminal_info;
 use std::io::IsTerminal;
 
 pub use codex_terminal_detection::StdoutColorLevel;
+pub(crate) use codex_terminal_detection::is_ssh_session;
 pub use codex_terminal_detection::stdout_color_level;
 pub(crate) use codex_terminal_detection::terminal_color_level;
 pub(crate) use resize_reflow_cap::resize_reflow_max_rows;
@@ -31,10 +32,6 @@ pub(crate) fn is_wsl_session() -> bool {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn is_wsl_session() -> bool {
     false
-}
-
-pub(crate) fn is_ssh_session() -> bool {
-    std::env::var_os("SSH_TTY").is_some() || std::env::var_os("SSH_CONNECTION").is_some()
 }
 
 pub(crate) fn is_tmux_session() -> bool {

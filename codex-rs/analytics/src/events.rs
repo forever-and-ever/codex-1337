@@ -6,7 +6,6 @@ use crate::facts::ArtifactOperation;
 use crate::facts::ArtifactOperationLifecycle;
 use crate::facts::CodexCompactionEvent;
 use crate::facts::CodexErrKind;
-use crate::facts::CodexGoalEvent;
 use crate::facts::CompactionImplementation;
 use crate::facts::CompactionPhase;
 use crate::facts::CompactionReason;
@@ -14,7 +13,6 @@ use crate::facts::CompactionStatus;
 use crate::facts::CompactionStrategy;
 use crate::facts::CompactionTrigger;
 use crate::facts::ElicitationType;
-use crate::facts::GoalEventKind;
 use crate::facts::HookRunFact;
 use crate::facts::ImagePreparationMetadata;
 use crate::facts::InvocationType;
@@ -81,7 +79,6 @@ pub(crate) enum TrackEventRequest {
     AppUsed(CodexAppUsedEventRequest),
     HookRun(CodexHookRunEventRequest),
     Compaction(Box<CodexCompactionEventRequest>),
-    Goal(Box<CodexGoalEventRequest>),
     ThreadHintStatus(Box<crate::thread_hint::ThreadHintStatusEventRequest>),
     McpRuntimeRefresh(Box<crate::mcp_runtime_refresh::McpRuntimeRefreshEventRequest>),
     TurnEvent(Box<CodexTurnEventRequest>),
@@ -1114,30 +1111,6 @@ pub(crate) struct CodexCompactionEventRequest {
 }
 
 #[derive(Serialize)]
-pub(crate) struct CodexGoalEventParams {
-    pub(crate) thread_id: String,
-    pub(crate) session_id: String,
-    pub(crate) turn_id: Option<String>,
-    pub(crate) app_server_client: CodexAppServerClientMetadata,
-    pub(crate) runtime: CodexRuntimeMetadata,
-    pub(crate) thread_source: Option<ThreadSource>,
-    pub(crate) subagent_source: Option<String>,
-    pub(crate) parent_thread_id: Option<String>,
-    pub(crate) goal_id: String,
-    pub(crate) event_kind: GoalEventKind,
-    pub(crate) goal_status: codex_state::ThreadGoalStatus,
-    pub(crate) has_token_budget: bool,
-    pub(crate) cumulative_tokens_accounted: Option<i64>,
-    pub(crate) cumulative_time_accounted_seconds: Option<i64>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexGoalEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexGoalEventParams,
-}
-
-#[derive(Serialize)]
 pub(crate) struct CodexTurnEventParams {
     #[serde(flatten)]
     pub(crate) critical_path: crate::turn_critical_path::CriticalPathEventParams,
@@ -1497,33 +1470,6 @@ pub(crate) fn codex_compaction_event_params(
         started_at: input.started_at,
         completed_at: input.completed_at,
         duration_ms: input.duration_ms,
-    }
-}
-
-pub(crate) fn codex_goal_event_params(
-    input: CodexGoalEvent,
-    session_id: String,
-    app_server_client: CodexAppServerClientMetadata,
-    runtime: CodexRuntimeMetadata,
-    thread_source: Option<ThreadSource>,
-    subagent_source: Option<String>,
-    parent_thread_id: Option<String>,
-) -> CodexGoalEventParams {
-    CodexGoalEventParams {
-        thread_id: input.thread_id,
-        session_id,
-        turn_id: input.turn_id,
-        app_server_client,
-        runtime,
-        thread_source,
-        subagent_source,
-        parent_thread_id,
-        goal_id: input.goal_id,
-        event_kind: input.event_kind,
-        goal_status: input.goal_status,
-        has_token_budget: input.has_token_budget,
-        cumulative_tokens_accounted: input.cumulative_tokens_accounted,
-        cumulative_time_accounted_seconds: input.cumulative_time_accounted_seconds,
     }
 }
 

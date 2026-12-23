@@ -87,12 +87,10 @@ corresponding resource flags: `--bwrap-bin` for Linux packages, and
 Windows packages. This keeps package archive creation as a pure staging step
 after signing instead of rebuilding resources.
 
-When the builder source-builds an entrypoint for a Darwin or Linux target, it
-downloads and verifies the matching Codex-built V8 release pair before invoking
-Cargo and sets `RUSTY_V8_ARCHIVE` plus `RUSTY_V8_SRC_BINDING_PATH` for that
-build. Windows targets keep Cargo's release-build MSVC artifact path. Explicit
-overrides remain authoritative when both variables are already set. Set
-`V8_FROM_SOURCE=1` to leave the build with the `v8` crate source-build path.
+When compiling the Code Mode host, the builder verifies the pinned V8
+archive and matching bindings before invoking Cargo. Supplying
+`--code-mode-host-bin` skips this step. To override the pair, set both
+`RUSTY_V8_ARCHIVE` and `RUSTY_V8_SRC_BINDING_PATH` or use `V8_FROM_SOURCE=1`.
 
 `rg` is not built from this repository, so the builder fetches it from the
 DotSlash manifest at `scripts/codex_package/rg`. Downloaded archives are cached

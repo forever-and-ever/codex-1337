@@ -52,7 +52,7 @@ where
         submission_pending: false,
         pending_model_slot: None,
         key_chord_matcher: Default::default(),
-        key_chords: crate::keymap::RuntimeKeymap::defaults().chords,
+        key_chords: crate::keymap::RuntimeKeymap::defaults().chords.clone(),
     }
 }
 

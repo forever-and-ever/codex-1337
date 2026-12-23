@@ -43,6 +43,7 @@ pub use capabilities::RemoteCompactionSupport;
 pub use gateway_oauth::GatewayOAuthConfig;
 pub use gateway_oauth::GatewayOAuthDelivery;
 pub use gateway_oauth::GatewayOAuthSettings;
+pub use gateway_oauth::OpenAiDelivery;
 pub use oauth_session::OAuthCredentialsStore;
 pub use oauth_session::OAuthSessionConfig;
 pub use search_route::SearchRoute;
@@ -320,16 +321,8 @@ impl ModelProviderInfo {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         if let Some(target) = &self.usage_url {
-            if self.adapter != ModelProviderAdapter::OpenaiCompatible
-                || self.requires_openai_auth
-                || !(self.auth.is_some()
-                    || self.gateway_oauth.is_some()
-                    || self.env_key.is_some()
-                    || self.experimental_bearer_token.is_some())
-            {
-                return Err(
-                    "usage_url requires a custom provider with its own authentication and explicit base_url".into(),
-                );
+            if self.adapter != ModelProviderAdapter::OpenaiCompatible || self.is_openai() {
+                return Err("usage_url requires a custom provider".into());
             }
             let target = codex_http_client::validate_endpoint_url(target, "usage_url")?;
             let base = self

@@ -550,9 +550,6 @@ impl ToolOutput for UnmatchedToolOutput {
 }
 
 #[test_case::test_case("functions.", "echo")]
-#[test_case::test_case("goals", "create_goal")]
-#[test_case::test_case("goals", "get_goal")]
-#[test_case::test_case("goals", "update_goal")]
 #[tokio::test]
 async fn function_tools_expose_default_hook_payloads_and_rewrites(
     namespace: &str,
@@ -1333,7 +1330,6 @@ pub(in crate::tools) fn test_invocation(
     ToolInvocation {
         session,
         step_context,
-        turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),

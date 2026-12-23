@@ -57,7 +57,7 @@ impl MutableCatalog {
             .await?;
         let (initial_tools, initial_meta) = list_tools_for_client_uncached(
             "docs",
-            /*is_codex_apps_mcp_server*/ false,
+            /*model*/ None,
             "test",
             &client,
             Some(Duration::from_secs(5)),

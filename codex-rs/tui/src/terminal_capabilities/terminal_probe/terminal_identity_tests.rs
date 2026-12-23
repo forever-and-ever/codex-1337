@@ -7,6 +7,9 @@ use pretty_assertions::assert_eq;
 fn distinguishes_the_native_terminal_replies() {
     for (primary, secondary, expected) in [
         ("1;2", "1;95;0", true),
+        ("61;1;21;22", "61;7600;1", true),
+        ("61;1;21;22", "61;7800;1", false),
+        ("1;2", "61;7600;1", false),
         ("62;22;52", "1;10;0", false),
         ("64;1;2;4;6;17;18;21;22;52", "64;2500;0", false),
         ("62;52;", "1;4000;46", false),

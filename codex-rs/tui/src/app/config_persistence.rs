@@ -67,26 +67,32 @@ pub(super) fn has_explicit_resume_permission_override(
 }
 
 impl App {
+    pub(super) fn validate_launch_permissions(&self, config: &Config) -> Result<()> {
+        if let Some(policy) = self.harness_overrides.approval_policy {
+            config
+                .permissions
+                .approval_policy
+                .can_set(&policy)
+                .wrap_err("Failed to carry forward approval policy override")?;
+        }
+        if let Some(reviewer) = self.harness_overrides.approvals_reviewer {
+            config
+                .config_layer_stack
+                .requirements()
+                .approvals_reviewer
+                .can_set(&reviewer)
+                .wrap_err("Failed to carry forward approvals reviewer")?;
+        }
+        Ok(())
+    }
     pub(super) fn resume_permission_overrides(
         &self,
         config: &Config,
     ) -> crate::resume_permissions::ResumePermissions {
-        let mut permission_overrides = crate::resume_permissions::ResumePermissions::from_overrides(
+        crate::resume_permissions::ResumePermissions::from_overrides(
             config,
             &self.harness_overrides,
-        );
-        permission_overrides.approvals_reviewer |=
-            self.runtime_approvals_reviewer_override.is_some();
-        permission_overrides.approval_policy |= matches!(
-            self.runtime_approval_policy_override,
-            Some(RuntimeApprovalPolicyOverride::Explicit(_))
-        );
-        if let Some(profile) = self.runtime_permission_profile_override.as_ref()
-            && profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-        {
-            permission_overrides.profile = true;
-        }
-        permission_overrides
+        )
     }
 
     pub(super) async fn rebuild_config_for_cwd(&self, cwd: PathBuf) -> Result<Config> {
@@ -283,13 +289,6 @@ impl App {
             && selection
                 .approvals_reviewer
                 .is_none_or(|reviewer| config.approvals_reviewer == reviewer);
-        if already_selected && selection.profile_id.starts_with(':') {
-            self.agents_overview
-                .selected_permission_profiles
-                .insert(thread_id, selection.profile_id);
-            self.chat_widget.submit_initial_user_message_if_pending();
-            return;
-        }
         let params = ThreadSettingsUpdateParams {
             thread_id: thread_id.to_string(),
             permissions: Some(selection.profile_id.clone()),
@@ -413,7 +412,12 @@ impl App {
                 .selected_permission_profiles
                 .insert(thread_id, active.id);
         }
-        self.adopt_server_permissions();
+        self.config.permissions = self.chat_widget.config_ref().permissions.clone();
+        self.config.approvals_reviewer = self.chat_widget.config_ref().approvals_reviewer;
+        self.runtime_permission_profile_override =
+            Some(RuntimePermissionProfileOverride::from_config(&self.config));
+        self.runtime_approval_policy_override = None;
+        self.runtime_approvals_reviewer_override = None;
     }
 
     pub(super) fn read_effective_config_after_overridden_write<A>(

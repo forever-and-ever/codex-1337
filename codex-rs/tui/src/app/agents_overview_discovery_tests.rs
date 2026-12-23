@@ -481,6 +481,68 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
     );
     assert!(app.agents_overview.threads.contains_key(&reopened_pin_id));
     assert!(app.agents_overview.threads.contains_key(&ids[23]));
+    std::fs::write(
+        &marks,
+        json!({
+            "q": {"host": "Local", "thread": ids[23]},
+            "a": {"host": "Local", "thread": reopened_pin_id},
+        })
+        .to_string(),
+    )?;
+    app.route_chat_mark(
+        &mut tui,
+        &mut session,
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT),
+    )
+    .await?;
+    app.render_owned_transcript(&mut tui, ratatui::layout::Size::new(80, 24))?;
+    let dialog = tui.shortcut_hud_area.expect("jump chooser");
+    assert_eq!(
+        (dialog.x, dialog.y),
+        ((80 - dialog.width) / 2, (24 - dialog.height) / 2)
+    );
+    let frame = tui.terminal.previous_buffer();
+    assert_eq!(frame[(dialog.x, dialog.y)].symbol(), "┌");
+    let names = (dialog.y..dialog.bottom())
+        .map(|y| {
+            (dialog.x..dialog.right())
+                .map(|x| frame[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        names
+            .windows(2)
+            .any(|lines| lines[0].contains("a · Pinned after reopen")
+                && lines[1].contains("q · Task 23")),
+        "{names:?}"
+    );
+    assert_eq!(
+        frame[(dialog.right() - 1, dialog.bottom() - 1)].symbol(),
+        "┘"
+    );
+    let compact = ratatui::layout::Size::new(60, 5);
+    let mut short = crate::tui::test_support::make_test_tui_with_size(compact)?;
+    short.pause_events();
+    for (key, expected) in [
+        (KeyCode::Up, "q · Task 23"),
+        (KeyCode::Down, "a · Pinned after reopen"),
+    ] {
+        app.route_chat_mark(
+            &mut short,
+            &mut session,
+            KeyEvent::new(key, KeyModifiers::NONE),
+        )
+        .await?;
+        app.render_owned_transcript(&mut short, compact)?;
+        let frame = short.terminal.previous_buffer();
+        let text = frame
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains(expected), "{text}");
+    }
     session.shutdown().await?;
     assert_eq!(
         server.await??,

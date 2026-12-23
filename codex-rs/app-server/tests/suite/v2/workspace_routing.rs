@@ -10,12 +10,13 @@ use app_test_support::write_models_cache;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::GetAccountParams;
+use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::LoginAccountResponse;
 use codex_app_server_protocol::LogoutAccountResponse;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartParams;
-use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
@@ -311,9 +312,9 @@ async fn reused_refresh_token_tells_the_user_to_sign_in_again() -> Result<()> {
         .start_thread(ThreadStartParams::default())
         .await?
         .thread;
-    let completed = timeout(
+    let request = timeout(
         READ_TIMEOUT,
-        server.start_turn_and_wait_for_completion(TurnStartParams {
+        server.send_turn_start_request(TurnStartParams {
             thread_id: thread.id,
             input: vec![UserInput::Text {
                 text: "hi".into(),
@@ -323,14 +324,34 @@ async fn reused_refresh_token_tells_the_user_to_sign_in_again() -> Result<()> {
         }),
     )
     .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Failed);
-    let error = completed.turn.error.expect("failed turn error");
-    assert_eq!(error.codex_error_info, Some(CodexErrorInfo::Unauthorized));
+    // Routing may discover the revoked token before or after turn admission.
+    let message = timeout(READ_TIMEOUT, async {
+        loop {
+            match server.read_next_message().await? {
+                JSONRPCMessage::Error(response) if response.id == RequestId::Integer(request) => {
+                    assert_eq!(
+                        response.error.data,
+                        Some(json!({"codexErrorInfo": CodexErrorInfo::Unauthorized}))
+                    );
+                    return Ok::<_, anyhow::Error>(response.error.message);
+                }
+                JSONRPCMessage::Notification(event) if event.method == "turn/completed" => {
+                    let completed: TurnCompletedNotification =
+                        serde_json::from_value(event.params.expect("turn"))?;
+                    let error = completed.turn.error.expect("failed turn error");
+                    assert_eq!(error.codex_error_info, Some(CodexErrorInfo::Unauthorized));
+                    return Ok(error.message);
+                }
+                _ => {}
+            }
+        }
+    })
+    .await??;
     assert!(
-        error.message.contains("refresh token was already used"),
-        "{error}"
+        message.contains("refresh token was already used"),
+        "{message}"
     );
-    assert!(error.message.contains("sign in again"), "{error}");
+    assert!(message.contains("sign in again"), "{message}");
     Ok(())
 }
 

@@ -38,7 +38,6 @@ const PREVIOUS_PROMPT: &str = "Establish context";
 const RETRY_PROMPT: &str = "Handle the safety-buffered request";
 const COMMITTED_STEER: &str = "Keep the accepted steer";
 const UNSENT_DRAFT: &str = "Keep this unsent draft";
-const RETRY_GOAL: &str = "Preserve this goal across the retry";
 const SAFETY_RETRY_THREAD_NAME: &str = "Safety retry source";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,7 +83,7 @@ fn gated_response_chunks(
     )
 }
 
-fn next_user_turn_event(
+pub(super) fn next_user_turn_event(
     app_event_rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
     expected_thread: ThreadId,
 ) -> AppCommand {
@@ -189,6 +188,9 @@ async fn safety_recourse_handles_a_policy_block() -> Result<()> {
     let model = responses::start_mock_server().await;
     app_test_support::MockResponsesConfig::new(&model.uri())
         .with_root_config("instructions = 'Help the user.'")
+        .with_provider_config("capabilities.cyber_access_programs = true")
+        .enable_feature(Feature::CliDaybreak)
+        .enable_feature(Feature::ApiKeyCyberAccessPrograms)
         .write(app.config.codex_home.as_path())?;
     app.config = app
         .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
@@ -854,14 +856,6 @@ async fn run_safety_retry(
     } else {
         response_sequences.push(response_chunks("retry-response"));
     }
-    response_sequences.push(vec![StreamingSseChunk {
-        gate: None,
-        body: responses::sse(vec![
-            ev_response_created("goal-continuation-response"),
-            ev_assistant_message("goal-continuation-message", "done"),
-            ev_completed_with_tokens("goal-continuation-response", /*total_tokens*/ 1_000),
-        ]),
-    }]);
     let expected_request_count = response_sequences.len();
     let (server, _completions) = start_streaming_sse_server(response_sequences).await;
 
@@ -907,7 +901,6 @@ request_max_retries = 0
 stream_max_retries = 0
 
 [features]
-goals = true
 {instant_interrupt_config}
 "#,
             server.uri()
@@ -937,10 +930,6 @@ goals = true
         stream_max_retries: Some(0),
         ..ModelProviderInfo::default()
     };
-    app.config
-        .features
-        .enable(Feature::Goals)
-        .expect("test config should allow goals");
 
     if scenario == SafetyRetryScenario::PendingPermissions {
         app.config
@@ -993,41 +982,6 @@ goals = true
             wait_for_turn_completed(&mut app, &mut app_server, source_thread_id).await;
         }
     }
-
-    let state_db = codex_state::StateRuntime::init(
-        app.config.sqlite.clone(),
-        app.config.model_provider_id.clone(),
-    )
-    .await
-    .expect("state db should initialize");
-    state_db
-        .thread_goals()
-        .replace_thread_goal(
-            source_thread_id,
-            RETRY_GOAL,
-            codex_state::ThreadGoalStatus::Active,
-            /*token_budget*/ Some(1_000),
-        )
-        .await
-        .expect("source goal should be stored");
-    let source_goal_id = state_db
-        .thread_goals()
-        .get_thread_goal(source_thread_id)
-        .await
-        .expect("source goal should be readable")
-        .expect("source goal")
-        .goal_id;
-    state_db
-        .thread_goals()
-        .account_thread_goal_usage(
-            source_thread_id,
-            /*time_delta_seconds*/ 12,
-            /*token_delta*/ 50,
-            codex_state::GoalAccountingMode::ActiveOrStopped,
-            Some(source_goal_id.as_str()),
-        )
-        .await
-        .expect("source goal usage should be recorded");
 
     submit_prompt(&mut app, RETRY_PROMPT);
     let mut active_turn = next_user_turn_event(&mut app_event_rx, source_thread_id);
@@ -1393,7 +1347,6 @@ goals = true
     }
 
     let retry_thread_id = app.chat_widget.thread_id().expect("retry thread id");
-    // Capture the completed retry before processing its automatic goal continuation.
     wait_for_turn_completed(&mut app, &mut app_server, retry_thread_id).await;
     if scenario == SafetyRetryScenario::PendingPermissions {
         assert_eq!(
@@ -1493,22 +1446,6 @@ goals = true
         assert_eq!(user_message_count(&retry, previous_prompt), 1);
     }
 
-    let source_goal = crate::test_support::thread_goal_get(&app_server, source_thread_id)
-        .await?
-        .goal
-        .expect("source goal");
-    let retry_goal = crate::test_support::thread_goal_get(&app_server, retry_thread_id)
-        .await?
-        .goal
-        .expect("retry goal");
-    let expected_source_tokens = if committed_steer.is_some() { 150 } else { 50 };
-    assert_eq!(source_goal.objective, RETRY_GOAL);
-    assert_eq!(source_goal.tokens_used, expected_source_tokens);
-    assert!(source_goal.time_used_seconds >= 12);
-    assert_eq!(retry_goal.objective, RETRY_GOAL);
-    assert!(retry_goal.tokens_used >= expected_source_tokens);
-    assert!(retry_goal.time_used_seconds >= source_goal.time_used_seconds);
-
     let request_bodies = server
         .requests()
         .await
@@ -1544,7 +1481,7 @@ goals = true
             "first-turn safety retry should not inherit an interruption marker"
         );
     }
-    let goal_continuation_request_index = if scenario == SafetyRetryScenario::RetryTwice {
+    if scenario == SafetyRetryScenario::RetryTwice {
         let second_retry_request = request_bodies
             .get(retry_request_index + 1)
             .expect("second retry should issue a Responses API request");
@@ -1560,27 +1497,7 @@ goals = true
                 .any(|text| text.contains("<turn_aborted>")),
             "second safety retry should not inherit an interruption marker"
         );
-        retry_request_index + 2
-    } else {
-        retry_request_index + 1
-    };
-    assert!(
-        request_bodies[goal_continuation_request_index]["input"]
-            .as_array()
-            .expect("goal continuation model input")
-            .iter()
-            .any(|item| {
-                item["type"] == "message"
-                    && item["role"] == "user"
-                    && item["content"].as_array().is_some_and(|content| {
-                        content.iter().any(|part| part["text"].as_str().is_some_and(|text| {
-                            text.contains(&format!("<external_goal_objective>{RETRY_GOAL}</external_goal_objective>"))
-                        }))
-                    })
-            }),
-        "inherited goal continuation should resume after the explicit retry: {}",
-        request_bodies[goal_continuation_request_index]
-    );
+    }
 
     if let Some(release_active_response) = release_active_response.take() {
         let _ = release_active_response.send(());

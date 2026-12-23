@@ -33,23 +33,28 @@ class SourceBinariesForTargetTest(unittest.TestCase):
             with (
                 patch(
                     "codex_package.cargo.resolve_codex_v8_cargo_env", return_value={}
-                ),
+                ) as resolve,
                 patch(
                     "codex_package.cargo.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 0, stdout=messages),
                 ),
             ):
-                outputs = build_source_binaries(
-                    TARGET_SPECS["x86_64-unknown-linux-gnu"],
-                    PACKAGE_VARIANTS["codex"],
+                spec = TARGET_SPECS["x86_64-unknown-linux-gnu"]
+                inputs = dict(
+                    spec=spec,
+                    variant=PACKAGE_VARIANTS["codex"],
                     cargo="cargo",
                     profile="release",
                     entrypoint_bin=None,
-                    code_mode_host_bin=None,
                     bwrap_bin=None,
                     codex_command_runner_bin=None,
                     codex_windows_sandbox_setup_bin=None,
                 )
+                outputs = build_source_binaries(**inputs, code_mode_host_bin=None)
+                resolve.assert_called_once_with(spec)
+                resolve.reset_mock()
+                build_source_binaries(**inputs, code_mode_host_bin=outputs.code_mode_host_bin)
+                resolve.assert_not_called()
             self.assertEqual(
                 (outputs.entrypoint_bin, outputs.code_mode_host_bin, outputs.bwrap_bin),
                 tuple(paths.values()),

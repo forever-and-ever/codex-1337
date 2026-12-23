@@ -4,6 +4,7 @@ use crate::MultitoolCli;
 use crate::Subcommand;
 use clap::CommandFactory;
 use clap::FromArgMatches;
+use codex_utils_cli::CliConfigOverrides;
 use codex_utils_cli::scoped_config_overrides;
 use std::ffi::OsString;
 
@@ -23,6 +24,30 @@ pub(super) fn try_parse_from(
     // Keep child copies: dispatch applies them after generated feature overrides.
     cli.config_overrides = scoped_config_overrides::<MultitoolCli>(&args)?;
     Ok(cli)
+}
+
+pub(super) fn validate_server_overrides(
+    server: &crate::AppServerCommand,
+    overrides: &CliConfigOverrides,
+) -> Result<(), String> {
+    // The PID manager replays persisted booleans after upgrades, including
+    // names no longer in the registry. Validate interactive overrides strictly.
+    let saved_settings = server.analytics_default_enabled
+        && server.subcommand.is_none()
+        && codex_app_server::AppServerTransport::from_listen_url("unix://")
+            .is_ok_and(|daemon| server.listen == daemon);
+    for (path, value) in overrides.parse_overrides()? {
+        if saved_settings && value.as_bool().is_some() {
+            continue;
+        }
+        if let Some(feature) = path
+            .strip_prefix("features.")
+            .and_then(|p| p.split('.').next())
+        {
+            crate::FeatureToggles::validate_feature(feature).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Before expansion, the root contains every explicit `-c` exactly once.

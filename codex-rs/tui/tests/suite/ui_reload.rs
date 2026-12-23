@@ -84,7 +84,6 @@ async fn live_reload_retains_steering_and_times_out_without_replaying_input() ->
                             "cwd": cwd, "approvalPolicy": "never", "approvalsReviewer": "user",
                             "sandbox": {"type": "readOnly"}, "reasoningEffort": null}),
                         "thread/read" => json!({"thread": thread}),
-                        "thread/goal/get" => json!({"goal": null}),
                         "turn/steer" => json!({"turnId": "running"}),
                         "skills/list" => json!({"data": []}),
                         _ => {

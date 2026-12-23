@@ -101,7 +101,8 @@ impl<'a> SlashInput<'a> {
             return None;
         }
         let command = self.command(name)?;
-        if command.supports_inline_args()
+        if (command.supports_inline_args()
+            || matches!(command, SlashCommandItem::Builtin(SlashCommand::Persistent)))
             && parse_slash_name(text).is_some_and(|(_, full_rest, _)| !full_rest.is_empty())
         {
             return None;
@@ -188,7 +189,7 @@ impl<'a> SlashInput<'a> {
                 token_activity_command_enabled: self.command_flags.token_activity_command_enabled,
                 service_tier_commands_enabled: self.command_flags.service_tier_commands_enabled,
                 daybreak_command_description: self.command_flags.daybreak_command_description,
-                goal_command_enabled: self.command_flags.goal_command_enabled,
+                persistent_command_description: self.command_flags.persistent_command_description,
                 voice_command_enabled: self.command_flags.voice_command_enabled,
                 windows_degraded_sandbox_active: self.command_flags.allow_elevate_sandbox,
                 side_conversation_active: self.command_flags.side_conversation_active,
@@ -203,22 +204,54 @@ impl<'a> SlashInput<'a> {
     pub(super) fn command(&self, name: &str) -> Option<SlashCommandItem> {
         find_slash_command(name, self.command_flags, self.service_tier_commands)
     }
-}
 
-pub(super) fn queued_input_action(
-    prepared_text: &str,
-    defer_slash_validation: bool,
-) -> QueuedInputAction {
-    if defer_slash_validation && prepared_text.starts_with('/') {
-        QueuedInputAction::ParseSlash
-    } else if prepared_text.starts_with('!') {
-        QueuedInputAction::RunShell
-    } else {
-        QueuedInputAction::Plain
+    pub(super) fn queued_input_action(
+        &self,
+        prepared_text: &str,
+        defer_slash_validation: bool,
+    ) -> QueuedInputAction {
+        if defer_slash_validation && prepared_text.starts_with('/') {
+            if let Some((name, args, _)) = parse_slash_name(prepared_text)
+                && !args.is_empty()
+                && self.command(name) == Some(SlashCommandItem::Builtin(SlashCommand::Persistent))
+            {
+                return QueuedInputAction::Literal;
+            }
+            QueuedInputAction::ParseSlash
+        } else if prepared_text.starts_with('!') {
+            QueuedInputAction::RunShell
+        } else {
+            QueuedInputAction::Plain
+        }
     }
 }
 
 impl ChatComposer {
+    pub(super) fn handle_queue_key(&mut self) -> (InputResult, bool) {
+        if self.persistent_turn && !self.queue_submissions {
+            // Steer ordinary prompts without turning Tab into a command execution key.
+            let text = self.draft.textarea.text();
+            let slash = self.slash_input();
+            if self.is_bang_shell_command()
+                || slash.bare_command(text).is_some()
+                || slash.inline_command(text).is_some()
+            {
+                return (InputResult::None, true);
+            }
+            return self.handle_submission(/*should_queue*/ false);
+        }
+        self.handle_submission(/*should_queue*/ true)
+    }
+
+    pub(super) fn slash_input(&self) -> SlashInput<'_> {
+        SlashInput::new(
+            self.slash_commands_enabled(),
+            self.draft.is_bash_mode,
+            self.builtin_command_flags(),
+            &self.service_tier_commands,
+        )
+    }
+
     pub(super) fn builtin_command_flags(&self) -> BuiltinCommandFlags {
         BuiltinCommandFlags {
             collaboration_modes_enabled: self.collaboration_modes_enabled,
@@ -227,7 +260,7 @@ impl ChatComposer {
             token_activity_command_enabled: self.token_activity_command_enabled,
             service_tier_commands_enabled: self.service_tier_commands_enabled,
             daybreak_command_description: self.popups.daybreak_command_description,
-            goal_command_enabled: self.goal_command_enabled,
+            persistent_command_description: self.persistent_command_description,
             voice_command_enabled: self.voice_command_enabled,
             allow_elevate_sandbox: self.windows_degraded_sandbox_active,
             side_conversation_active: self.side_conversation_active,
@@ -238,6 +271,29 @@ impl ChatComposer {
         self.update_slash_command_catalog(|composer| {
             composer.popups.daybreak_command_description = description
         });
+    }
+
+    pub(crate) fn set_persistent_command_description(&mut self, description: Option<&'static str>) {
+        if self.persistent_command_description != description {
+            self.rebuild_command_popup(|composer| {
+                composer.persistent_command_description = description
+            });
+        }
+    }
+
+    fn rebuild_command_popup(&mut self, update: impl FnOnce(&mut Self)) {
+        // An open command popup caches the catalog. Rebuild it without retargeting Enter.
+        let mut previous_selection = None;
+        if let ActivePopup::Command(popup) = &self.popups.active {
+            previous_selection = Some(popup.current_item());
+            self.popups.active = ActivePopup::None;
+        }
+        self.update_slash_command_catalog(update);
+        if let (Some(selected), ActivePopup::Command(popup)) =
+            (previous_selection, &mut self.popups.active)
+        {
+            popup.restore_selection(selected);
+        }
     }
 
     /// Handle key event when the slash-command popup is visible.
@@ -357,7 +413,7 @@ impl ChatComposer {
                     return (InputResult::None, true);
                 }
                 if self.is_task_running && mode == SlashPopupInputMode::Normal {
-                    return self.handle_submission(/*should_queue*/ true);
+                    return self.handle_queue_key();
                 }
                 (InputResult::None, true)
             }
@@ -428,6 +484,29 @@ impl ChatComposer {
                             return (InputResult::ParentOwnedInputBlocked, true);
                         }
                     }
+                    if self.persistent_command_description.is_some()
+                        && let CommandItem::Builtin(cmd @ SlashCommand::Persistent) = sel
+                    {
+                        let cursor = self.draft.textarea.cursor();
+                        let name_len = self.persistent_command_name_len(cmd);
+                        let text = self.draft.textarea.text();
+                        if let Some((prefix, _)) = command_under_cursor(text, cursor) {
+                            let end = 1 + name_len.unwrap_or(prefix.len());
+                            let tail = &text[end..];
+                            if !tail.trim().is_empty() {
+                                // Only an ASCII space escapes slash commands on dequeue.
+                                let escape = if !tail.starts_with(' ')
+                                    && tail.trim_start().starts_with('/')
+                                {
+                                    " "
+                                } else {
+                                    ""
+                                };
+                                self.draft.textarea.replace_range(0..end, escape);
+                                return (InputResult::Command(cmd), true);
+                            }
+                        }
+                    }
                     if self
                         .complete_selected_slash_command_preserving_existing_draft_tail_as_inline_args(
                             &sel,
@@ -463,6 +542,18 @@ impl ChatComposer {
         }
     }
 
+    // A complete command owns its whole name even when the cursor is inside it.
+    // For a prefix inserted before a draft, only consume what was typed.
+    fn persistent_command_name_len(&self, cmd: SlashCommand) -> Option<usize> {
+        if self.persistent_command_description.is_none() || !matches!(cmd, SlashCommand::Persistent)
+        {
+            return None;
+        }
+        let (name, _, _) = parse_slash_name(self.draft.textarea.text())?;
+        name.eq_ignore_ascii_case(cmd.command())
+            .then_some(name.len())
+    }
+
     fn complete_selected_slash_command_preserving_existing_draft_tail_as_inline_args(
         &mut self,
         selected_cmd: &CommandItem,
@@ -470,7 +561,7 @@ impl ChatComposer {
         let CommandItem::Builtin(cmd) = selected_cmd else {
             return false;
         };
-        if !cmd.supports_inline_args() {
+        if !cmd.supports_inline_args() && *cmd != SlashCommand::Persistent {
             return false;
         }
 
@@ -490,12 +581,14 @@ impl ChatComposer {
         if rest_after_token_is_empty && (cursor <= 1 || cursor >= command_token_end) {
             return false;
         }
-        let replace_end =
-            if cursor <= 1 || (typed_command_name == cmd.command() && rest_after_token_is_empty) {
-                command_token_end
-            } else {
-                cursor
-            };
+        let replace_end = if cursor <= 1
+            || self.persistent_command_name_len(*cmd).is_some()
+            || (typed_command_name == cmd.command() && rest_after_token_is_empty)
+        {
+            command_token_end
+        } else {
+            cursor
+        };
         let tail = &text[replace_end..];
         let tail_starts_with_whitespace = tail.chars().next().is_some_and(char::is_whitespace);
         let selected_command_text = format!("/{}", cmd.command());
@@ -844,6 +937,32 @@ mod tests {
             InputResult::CommandWithArgs(SlashCommand::Review, draft.to_string(), Vec::new())
         );
         assert_eq!(composer.draft.textarea.text(), expected_text);
+    }
+
+    #[test]
+    fn persistent_menu_selection_keeps_the_draft_for_the_next_turn() {
+        for (text, cursor, command) in [
+            ("/pers/clear", 5, SlashCommand::Persistent),
+            ("/persistent /clear", 5, SlashCommand::Persistent),
+            ("/PERSISTENT /clear", 5, SlashCommand::Persistent),
+            ("/persistent /clear", 0, SlashCommand::Persistent),
+        ] {
+            let mut composer = composer_with_text_at_cursor(text, cursor);
+            composer.set_persistent_command_description(Some("enable persistent mode"));
+            assert_eq!(
+                press(&mut composer, KeyCode::Enter),
+                InputResult::Command(command)
+            );
+            assert_eq!(composer.current_text(), " /clear");
+
+            let mut composer = composer_with_text_at_cursor(text, cursor);
+            composer.set_persistent_command_description(Some("enable persistent mode"));
+            assert_eq!(press(&mut composer, KeyCode::Tab), InputResult::None);
+            assert_eq!(
+                composer.current_text(),
+                format!("/{} /clear", command.command())
+            );
+        }
     }
 
     #[test]

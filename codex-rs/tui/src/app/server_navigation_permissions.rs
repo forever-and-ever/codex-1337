@@ -3,6 +3,9 @@ use super::AskForApproval;
 use super::Config;
 use super::PermissionProfileSelection;
 use super::RuntimePermissionProfileOverride;
+use crate::legacy_core::config::PermissionProfileSnapshot;
+use codex_protocol::models::ActivePermissionProfile;
+use codex_protocol::models::PermissionProfile;
 
 #[derive(Clone)]
 pub(super) enum PermissionAuthority {
@@ -15,6 +18,62 @@ pub(super) enum PermissionAuthority {
 }
 
 impl PermissionAuthority {
+    /// Saved history does not license a wider sandbox in a new directory.
+    pub(super) fn preserve_on_directory_fork(
+        &self,
+        config: &mut Config,
+        approval_selected: bool,
+    ) -> Result<(), String> {
+        let Self::Configured {
+            profile,
+            approval_policy,
+            approvals_reviewer,
+        } = self
+        else {
+            return Ok(());
+        };
+        let refused = || "Permission profile cannot be preserved by /cd.".to_string();
+        let source = profile.permission_profile.file_system_sandbox_policy();
+        if source.has_denied_read_restrictions() {
+            return Err(refused());
+        }
+        if !approval_selected && !config.active_project.is_untrusted() {
+            config
+                .permissions
+                .approval_policy
+                .set(approval_policy.to_core())
+                .map_err(|_| refused())?;
+        }
+        config
+            .config_layer_stack
+            .requirements()
+            .approvals_reviewer
+            .can_set(approvals_reviewer)
+            .map_err(|_| refused())?;
+        config.approvals_reviewer = *approvals_reviewer;
+        let read_only = ActivePermissionProfile::read_only();
+        if (profile.active_permission_profile.as_ref() == Some(&read_only)
+            || source == PermissionProfile::read_only().file_system_sandbox_policy())
+            && config.permissions.permission_profile() != &PermissionProfile::read_only()
+        {
+            if config
+                .permissions
+                .active_permission_profile()
+                .is_some_and(|p| !p.id.starts_with(':'))
+            {
+                return Err(refused());
+            }
+            config
+                .permissions
+                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::active(
+                    PermissionProfile::read_only(),
+                    read_only,
+                ))
+                .map_err(|_| refused())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn capture(config: &Config, selected: Option<PermissionProfileSelection>) -> Self {
         match selected {
             Some(selected) => Self::Selected(selected),

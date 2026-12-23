@@ -433,6 +433,7 @@ async fn restore_thread_input_state_restores_pending_steer_without_downgrading_t
             reconnect_pending: false,
             current_collaboration_mode: Some(chat.current_collaboration_mode.clone()),
             active_collaboration_mask: chat.active_collaboration_mask.clone(),
+            effort_before_persistent: chat.effort_before_persistent.clone(),
             plan_mode_reasoning_effort: chat.config.plan_mode_reasoning_effort.clone(),
             status_surface_overrides: StatusSurfaceOverrides::default(),
             task_running: false,
@@ -851,7 +852,7 @@ async fn manual_interrupt_restores_pending_steer_to_composer() {
     }
     assert!(drain_insert_history(&mut rx).is_empty());
 
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     assert!(chat.input_queue.pending_steer.is_none());
     assert_eq!(chat.bottom_pane.composer_text(), "queued while streaming");
@@ -911,7 +912,7 @@ async fn alt_i_sends_pending_steer_immediately_and_keeps_existing_draft() {
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::ALT));
     next_interrupt_op(&mut op_rx);
 
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     match next_submit_op(&mut op_rx) {
         Op::UserTurn { items, .. } => assert_eq!(
@@ -1006,7 +1007,7 @@ async fn ctrl_c_restores_pending_steer_mention_bindings_to_composer() {
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     next_interrupt_op(&mut op_rx);
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     assert_eq!(chat.bottom_pane.composer_text(), "please use $figma");
     assert_eq!(chat.bottom_pane.take_mention_bindings(), mention_bindings);
@@ -1060,7 +1061,7 @@ async fn ctrl_c_clears_draft_before_interrupting_and_restoring_pending_input() {
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     next_interrupt_op(&mut op_rx);
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
 
     assert!(chat.input_queue.pending_steer.is_none());
     assert!(chat.input_queue.queued_user_messages.is_empty());
@@ -1307,107 +1308,6 @@ async fn interrupted_turn_error_message_snapshot() {
     );
     let last = lines_to_single_string(last);
     assert_chatwidget_snapshot!("interrupted_turn_error_message", last);
-}
-
-#[tokio::test]
-async fn interrupted_turn_after_goal_budget_limited_uses_budget_message_snapshot() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
-
-    chat.handle_server_notification(
-        codex_app_server_protocol::ServerNotification::TurnStarted(
-            codex_app_server_protocol::TurnStartedNotification {
-                thread_id: "thread-1".to_string(),
-                turn: codex_app_server_protocol::Turn {
-                    id: "turn-1".to_string(),
-                    client_turn_id: None,
-                    root_turn_id: None,
-                    items_view: codex_app_server_protocol::TurnItemsView::Full,
-                    items: Vec::new(),
-                    status: codex_app_server_protocol::TurnStatus::InProgress,
-                    error: None,
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                },
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-    chat.handle_server_notification(
-        codex_app_server_protocol::ServerNotification::ThreadGoalUpdated(
-            codex_app_server_protocol::ThreadGoalUpdatedNotification {
-                thread_id: "thread-1".to_string(),
-                turn_id: Some("turn-1".to_string()),
-                goal: codex_app_server_protocol::ThreadGoal {
-                    thread_id: "thread-1".to_string(),
-                    objective: "Run until the token budget is limited".to_string(),
-                    status: codex_app_server_protocol::ThreadGoalStatus::BudgetLimited,
-                    token_budget: Some(10_000),
-                    tokens_used: 10_500,
-                    time_used_seconds: 0,
-                    created_at: 0,
-                    updated_at: 1,
-                },
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-    chat.handle_server_notification(
-        codex_app_server_protocol::ServerNotification::TurnCompleted(
-            codex_app_server_protocol::TurnCompletedNotification {
-                thread_id: "thread-1".to_string(),
-                turn: codex_app_server_protocol::Turn {
-                    id: "turn-1".to_string(),
-                    client_turn_id: None,
-                    root_turn_id: None,
-                    items_view: codex_app_server_protocol::TurnItemsView::Full,
-                    items: Vec::new(),
-                    status: codex_app_server_protocol::TurnStatus::Interrupted,
-                    error: None,
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                },
-            },
-        ),
-        /*replay_kind*/ None,
-    );
-
-    let cells = drain_insert_history(&mut rx);
-    let last = lines_to_single_string(cells.last().unwrap());
-    assert_chatwidget_snapshot!("interrupted_turn_goal_budget_limited_message", last);
-}
-
-#[tokio::test]
-async fn direct_budget_limited_turn_uses_budget_message_snapshot() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-
-    handle_turn_started(&mut chat, "turn-1");
-    handle_budget_limited_turn(&mut chat, "turn-1");
-
-    let cells = drain_insert_history(&mut rx);
-    let last = lines_to_single_string(cells.last().unwrap());
-    assert_chatwidget_snapshot!("direct_budget_limited_turn_message", last);
-}
-
-#[tokio::test]
-async fn budget_limited_turn_restores_queued_input_without_submitting() {
-    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.input_queue
-        .queued_user_messages
-        .push_back(UserMessage::from("follow-up after budget stop").into());
-    chat.refresh_pending_input_preview();
-
-    handle_turn_started(&mut chat, "turn-1");
-    handle_budget_limited_turn(&mut chat, "turn-1");
-
-    assert!(chat.input_queue.queued_user_messages.is_empty());
-    assert_eq!(
-        chat.bottom_pane.composer_text(),
-        "follow-up after budget stop"
-    );
-    assert_no_submit_op(&mut op_rx);
 }
 
 /// Opening custom prompt from the review popup, pressing Esc returns to the

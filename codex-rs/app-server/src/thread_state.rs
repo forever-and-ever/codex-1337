@@ -4,10 +4,10 @@ use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::ThreadScopedOutgoingMessageSender;
 use crate::subscription_lifetimes::SubscriptionLifetimes;
 use crate::thread_status::ThreadWatchActiveGuard;
+use codex_app_server_protocol::CompletedAgentMessageRetention;
+use codex_app_server_protocol::LiveThreadProjection;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ThreadGoal;
-use codex_app_server_protocol::ThreadHistoryBuilder;
-use codex_app_server_protocol::ThreadHistoryTurnMetadata;
+use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemEntry;
 use codex_app_server_protocol::ThreadSettings;
@@ -31,11 +31,9 @@ use codex_protocol::models::MessagePhase;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::RolloutItem;
-use codex_rollout::state_db::StateDbHandle;
 use codex_utils_path_uri::LegacyAppPathString;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::Weak;
@@ -66,8 +64,6 @@ pub(crate) struct PendingThreadResumeRequest {
     pub(crate) config_snapshot: ThreadConfigSnapshot,
     pub(crate) instruction_sources: Vec<LegacyAppPathString>,
     pub(crate) thread_summary: codex_app_server_protocol::Thread,
-    pub(crate) emit_thread_goal_update: bool,
-    pub(crate) thread_goal_state_db: Option<StateDbHandle>,
     pub(crate) include_turns: bool,
     pub(crate) initial_turns_page:
         Option<codex_app_server_protocol::ThreadResumeInitialTurnsPageParams>,
@@ -87,22 +83,11 @@ pub(crate) enum ThreadListenerCommand {
         request: Box<PendingThreadResumeRequest>,
         completion_tx: oneshot::Sender<()>,
     },
-    // EmitThreadGoalUpdated is used to order goal updates with running-thread resume responses and goal clears.
-    EmitThreadGoalUpdated {
-        turn_id: Option<String>,
-        goal: ThreadGoal,
-    },
     // EmitThreadQueueChanged orders durable queue updates with thread notifications.
     EmitThreadQueueChanged,
     // EmitWarning is used to order extension warnings with other thread notifications.
     EmitWarning {
         message: String,
-    },
-    // EmitThreadGoalCleared is used to order app-server goal clears with running-thread resume responses.
-    EmitThreadGoalCleared,
-    // EmitThreadGoalSnapshot is used to read and emit the latest goal state in the listener order.
-    EmitThreadGoalSnapshot {
-        state_db: StateDbHandle,
     },
     // ResolveServerRequest is used to notify the client that the request has been resolved.
     // It is executed in the thread listener's context to ensure that the resolved notification is ordered with regard to the request itself.
@@ -121,20 +106,18 @@ pub(crate) struct PendingNetworkApproval {
 /// Metadata accumulated for one turn until its terminal notification.
 #[derive(Default)]
 pub(crate) struct TurnSummary {
+    pub(crate) awaiting_review_delegate: bool,
     pub(crate) started_at: Option<i64>,
     pub(crate) command_execution_started: crate::command_lifecycle::CommandStarts,
     pub(crate) last_error: Option<TurnError>,
     pub(crate) last_agent_message: Option<ThreadItem>,
 }
 
-#[derive(Default)]
 pub(crate) struct ThreadState {
-    goal_resume_lock: Arc<Mutex<()>>,
+    runtime_change_lock: Arc<Mutex<()>>,
     pub(crate) pending_interrupts: PendingInterruptQueue,
     pub(crate) network_approvals: HashMap<uuid::Uuid, PendingNetworkApproval>,
     pub(crate) turn_summaries: HashMap<String, TurnSummary>,
-    // A background command can emit events even after its originating turn finishes.
-    pub(crate) command_start_times: HashMap<String, HashMap<String, i64>>,
     /// A terminal event can arrive after the listener has already started the next turn.
     pub(crate) last_started_turn_id: Option<String>,
     // A delegate may announce a different ID from the one on its terminal event.
@@ -151,17 +134,41 @@ pub(crate) struct ThreadState {
     pub(crate) listener_shutdown: bool,
     last_thread_settings: Option<ThreadSettings>,
     listener_command_tx: Option<mpsc::UnboundedSender<ThreadListenerCommand>>,
-    current_turn_history: ThreadHistoryBuilder,
-    history_mode: ThreadHistoryMode,
-    evict_superseded_agent_text: bool,
+    live_thread_projection: LiveThreadProjection,
     listener_thread: Option<Weak<CodexThread>>,
     watch_registration: WatchRegistration,
 }
 
+impl Default for ThreadState {
+    fn default() -> Self {
+        Self {
+            runtime_change_lock: Default::default(),
+            pending_interrupts: Default::default(),
+            network_approvals: HashMap::new(),
+            turn_summaries: HashMap::new(),
+            last_started_turn_id: None,
+            forwarded_turn_id: None,
+            last_terminal_turn_id: None,
+            shutdown_drain: None,
+            cancel_tx: None,
+            experimental_raw_events: false,
+            listener_generation: 0,
+            listener_shutdown: false,
+            last_thread_settings: None,
+            listener_command_tx: None,
+            live_thread_projection: LiveThreadProjection::all_items(),
+            listener_thread: None,
+            watch_registration: Default::default(),
+        }
+    }
+}
+
 impl ThreadState {
-    /// Serializes goal edits, cold resume, and terminal cleanup for this exact state.
-    pub(crate) async fn lock_goal_resume(state: &Mutex<Self>) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = Arc::clone(&state.lock().await.goal_resume_lock);
+    /// Serializes rewind, cold resume, and terminal cleanup for this exact state.
+    pub(crate) async fn lock_runtime_change(
+        state: &Mutex<Self>,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = Arc::clone(&state.lock().await.runtime_change_lock);
         lock.lock_owned().await
     }
 
@@ -194,14 +201,20 @@ impl ThreadState {
         }
         self.forwarded_turn_id = None;
         self.turn_summaries.clear();
-        self.command_start_times.clear();
         self.shutdown_drain = Some(shutdown_drain);
         self.listener_generation = self.listener_generation.wrapping_add(1);
         self.listener_shutdown = false;
         self.last_thread_settings = thread_settings_baseline;
-        self.history_mode = history_mode;
-        self.evict_superseded_agent_text =
-            history_mode == ThreadHistoryMode::Paginated && conversation.rollout_path().is_some();
+        self.live_thread_projection
+            .set_completed_agent_message_retention(
+                if history_mode == ThreadHistoryMode::Paginated
+                    && conversation.rollout_path().is_some()
+                {
+                    CompletedAgentMessageRetention::KeepLatestText
+                } else {
+                    CompletedAgentMessageRetention::KeepAll
+                },
+            );
         let (listener_command_tx, listener_command_rx) = mpsc::unbounded_channel();
         self.listener_command_tx = Some(listener_command_tx);
         self.listener_thread = Some(Arc::downgrade(conversation));
@@ -209,19 +222,18 @@ impl ThreadState {
         (listener_command_rx, self.listener_generation)
     }
 
-    pub(crate) fn clear_listener(&mut self) {
+    pub(crate) fn clear_listener(&mut self) -> WatchRegistration {
         if let Some(cancel_tx) = self.cancel_tx.take() {
             let _ = cancel_tx.send(());
         }
         self.shutdown_drain = None;
         self.listener_command_tx = None;
-        self.current_turn_history.reset();
+        self.live_thread_projection.reset();
         self.last_started_turn_id = None;
         self.forwarded_turn_id = None;
         self.turn_summaries.clear();
-        self.command_start_times.clear();
         self.listener_thread = None;
-        self.watch_registration = WatchRegistration::default();
+        std::mem::take(&mut self.watch_registration)
     }
 
     pub(crate) fn set_experimental_raw_events(&mut self, enabled: bool) {
@@ -235,62 +247,36 @@ impl ThreadState {
     }
 
     pub(crate) fn active_turn_snapshot(&self) -> Option<Turn> {
-        self.current_turn_history.active_turn_snapshot()
+        self.live_thread_projection
+            .current_turn_snapshot(TurnItemsView::Full)
     }
 
     pub(crate) fn release_saved_mcp_results(&mut self, entries: &[ThreadItemEntry]) {
-        self.current_turn_history.release_saved_mcp_results(entries);
+        self.live_thread_projection
+            .release_saved_mcp_results(entries);
     }
 
     /// Returns the same turn ID as `active_turn_snapshot` without cloning its items.
     pub(crate) fn active_turn_id(&self) -> Option<&str> {
-        self.current_turn_history.active_turn_id()
+        self.live_thread_projection.current_turn_id()
     }
 
-    pub(crate) fn active_turn_snapshot_with_items_view(
-        &self,
-        items_view: TurnItemsView,
-    ) -> Option<Turn> {
-        self.current_turn_history
-            .active_turn_snapshot_with_items_view(items_view)
+    pub(crate) fn live_thread_projection(&self) -> &LiveThreadProjection {
+        &self.live_thread_projection
     }
 
-    pub(crate) fn active_turn_metadata_snapshot(&self) -> Option<ThreadHistoryTurnMetadata> {
-        self.current_turn_history.active_turn_metadata_snapshot()
-    }
-
-    pub(crate) fn record_command_start(
-        &mut self,
-        turn_id: &str,
-        item_id: String,
-        started_at_ms: i64,
-    ) -> bool {
-        let starts = self
-            .command_start_times
-            .entry(turn_id.to_owned())
-            .or_default();
-        if let Entry::Vacant(entry) = starts.entry(item_id) {
-            entry.insert(started_at_ms);
-            true
+    pub(crate) fn observe_server_notification(&mut self, notification: &ServerNotification) {
+        if let ServerNotification::TurnStarted(start) = notification
+            && self.forwarded_turn_id.as_deref() == Some(start.turn.id.as_str())
+            && let Some(parent_id) = &self.last_started_turn_id
+        {
+            self.live_thread_projection.start_turn(start, parent_id);
         } else {
-            false
+            self.live_thread_projection.observe(notification);
         }
-    }
-
-    pub(crate) fn take_command_start(&mut self, turn_id: &str, item_id: &str) -> Option<i64> {
-        if let Some(summary) = self.turn_summaries.get_mut(turn_id) {
-            summary.command_execution_started.remove(item_id);
-        }
-        let starts = self.command_start_times.get_mut(turn_id)?;
-        let started_at = starts.remove(item_id);
-        if starts.is_empty() {
-            self.command_start_times.remove(turn_id);
-        }
-        started_at
     }
 
     pub(crate) fn take_turn_summary(&mut self, turn_id: &str) -> TurnSummary {
-        self.command_start_times.remove(turn_id);
         self.turn_summaries.remove(turn_id).unwrap_or_default()
     }
 
@@ -314,10 +300,12 @@ impl ThreadState {
         } else if let EventMsg::ItemStarted(payload) = event
             && matches!(payload.item, CoreTurnItem::EnteredReviewMode(_))
         {
-            // Inline reviews can finish before their delegate emits TurnStarted.
+            // Review entry is interruptible before the delegate starts. TurnStarted replaces
+            // this summary and a terminal event removes it, even if startup was cancelled.
             self.turn_summaries
                 .entry(event_turn_id.to_owned())
-                .or_default();
+                .or_default()
+                .awaiting_review_delegate = true;
         }
         if let EventMsg::ItemCompleted(payload) = native
             && let CoreTurnItem::AgentMessage(item) = &payload.item
@@ -329,17 +317,8 @@ impl ThreadState {
         {
             summary.last_agent_message = Some(ThreadItem::from(payload));
         }
-        if self.evict_superseded_agent_text {
-            self.current_turn_history.handle_live_paginated_event(event);
-        } else {
-            self.current_turn_history
-                .handle_event_for_history_mode(event, self.history_mode);
-        }
         if matches!(event, EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_)) {
             self.last_terminal_turn_id = Some(event_turn_id.to_string());
-            if !self.current_turn_history.has_active_turn() {
-                self.current_turn_history.reset();
-            }
         }
     }
 
@@ -411,6 +390,8 @@ mod tests {
     use codex_app_server_protocol::ApprovalsReviewer;
     use codex_app_server_protocol::AskForApproval;
     use codex_app_server_protocol::SandboxPolicy;
+    use codex_file_watcher::FileWatcher;
+    use codex_file_watcher::WatchPath;
     use codex_protocol::config_types::CollaborationMode;
     use codex_protocol::config_types::ModeKind;
     use codex_protocol::config_types::Settings;
@@ -421,6 +402,28 @@ mod tests {
         pub(crate) async fn block_connection_registration(&self) -> impl Drop + '_ {
             self.state.lock().await
         }
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_listeners_before_releasing_watches() {
+        let manager = ThreadStateManager::new();
+        let state = manager.thread_state(ThreadId::new()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let watcher = Arc::new(FileWatcher::new().unwrap());
+        let (subscriber, _events) = watcher.add_subscriber();
+        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        {
+            let mut state = state.lock().await;
+            state.cancel_tx = Some(cancel_tx);
+            state.watch_registration = subscriber.register_paths(vec![WatchPath {
+                path: dir.path().to_path_buf(),
+                recursive: true,
+            }]);
+        }
+
+        let registrations = manager.clear_all_listeners().await;
+        assert_eq!(cancel_rx.try_recv(), Ok(()));
+        assert!(registrations[0].registration_succeeded());
     }
 
     #[tokio::test]
@@ -639,14 +642,14 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
 }
 
 impl ThreadStateManager {
-    /// Coordinates goal edits with cold/path-based resume for just this thread.
-    pub(crate) async fn lock_goal_resume(
+    /// Coordinates rewind with cold/path-based resume for just this thread.
+    pub(crate) async fn lock_runtime_change(
         &self,
         thread_id: ThreadId,
     ) -> tokio::sync::OwnedMutexGuard<()> {
         loop {
             let thread_state = self.thread_state(thread_id).await;
-            let guard = ThreadState::lock_goal_resume(&thread_state).await;
+            let guard = ThreadState::lock_runtime_change(&thread_state).await;
             // Teardown may have replaced the entry while this caller waited for the lock.
             if self
                 .state
@@ -834,7 +837,7 @@ impl ThreadStateManager {
         true
     }
 
-    pub(crate) async fn clear_all_listeners(&self) {
+    pub(crate) async fn clear_all_listeners(&self) -> Vec<WatchRegistration> {
         let thread_states = {
             let state = self.state.lock().await;
             state
@@ -844,6 +847,7 @@ impl ThreadStateManager {
                 .collect::<Vec<_>>()
         };
 
+        let mut registrations = Vec::with_capacity(thread_states.len());
         for (thread_id, thread_state) in thread_states {
             self.unregister_listener_command_tx(thread_id);
             let mut thread_state = thread_state.lock().await;
@@ -854,8 +858,9 @@ impl ThreadStateManager {
                 had_active_turn = thread_state.active_turn_id().is_some(),
                 "clearing thread listener during app-server shutdown"
             );
-            thread_state.clear_listener();
+            registrations.push(thread_state.clear_listener());
         }
+        registrations
     }
 
     pub(crate) async fn begin_resume_replay(

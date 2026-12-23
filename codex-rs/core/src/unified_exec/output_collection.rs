@@ -8,6 +8,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::process::OutputHandles;
+pub(super) const POST_EXIT_CLOSE_WAIT_CAP: Duration = Duration::from_millis(50);
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 
 #[tracing::instrument(
@@ -27,8 +28,6 @@ pub(super) async fn collect<const MAX_BYTES: usize>(
     mut deadline: Instant,
     interjection: Option<&CancellationToken>,
 ) -> HeadTailBuffer<MAX_BYTES> {
-    const POST_EXIT_CLOSE_WAIT_CAP: Duration = Duration::from_millis(50);
-
     enum StopReason {
         OutputClosed,
         Deadline,

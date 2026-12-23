@@ -15,6 +15,7 @@ use crate::agent::host::InheritedSessionId;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
 use crate::config::ConstraintError;
+use crate::config::is_builtin_permission_profile_name;
 use crate::environment_selection::ThreadEnvironments;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::guardian_review::PreserveReviewWrites;
@@ -109,7 +110,7 @@ pub(crate) struct Session {
     /// The set of enabled features should be invariant for the lifetime of the
     /// session.
     pub(super) features: ManagedFeatures,
-    pub(super) isolation: codex_extension_api::SessionIsolation,
+    pub(crate) isolation: codex_extension_api::SessionIsolation,
     pub(super) skip_executor_capability_discovery: bool,
     pub(crate) tool_policy: Arc<codex_extension_api::ToolPolicy>,
     pub(crate) tool_policy_ceiling: Option<codex_protocol::tool_policy::ToolPolicyCeiling>,
@@ -153,6 +154,7 @@ pub(crate) struct Session {
 
 #[derive(Clone)]
 pub(crate) struct SessionConfiguration {
+    pub(super) permission_origin: codex_protocol::permission_origin::PermissionOrigin,
     pub(super) credentials: crate::StartCredentials,
     /// Runtime provider and its provider-specific execution policy.
     pub(super) provider: SharedModelProvider,
@@ -368,6 +370,7 @@ impl SessionConfiguration {
     ) -> ThreadSettingsSnapshot {
         let collaboration_mode = self.step_settings.mode_on_resume();
         ThreadSettingsSnapshot {
+            permission_origin: self.permission_origin,
             account_id: self
                 .account_selection
                 .get(&self.original_config_do_not_use.model_provider_id)
@@ -397,7 +400,14 @@ impl SessionConfiguration {
                 .original_config_do_not_use
                 .requested_approvals_reviewer,
             permission_profile: self.materialized_permission_profile(environment_selections),
-            active_permission_profile: self.active_permission_profile(),
+            // Resume must re-resolve a named fallback's read restrictions. Built-in
+            // fallbacks have no custom rules and can retain their saved policy.
+            active_permission_profile: self.active_permission_profile().or_else(|| {
+                self.permission_profile_state
+                    .constrained_profile()
+                    .filter(|profile| !is_builtin_permission_profile_name(&profile.id))
+                    .cloned()
+            }),
             cwd: self.legacy_fallback_cwd.clone(),
             runtime_workspace_roots: Some(self.runtime_workspace_roots.clone()),
             reasoning_effort: collaboration_mode.reasoning_effort(),
@@ -499,6 +509,10 @@ impl SessionConfiguration {
         current_environments: &[TurnEnvironmentSelection],
     ) -> ConstraintResult<Self> {
         let mut next_configuration = self.clone();
+        if updates.select_permissions {
+            next_configuration.permission_origin =
+                codex_protocol::permission_origin::PermissionOrigin::Explicit;
+        }
         if let Some(turn_extension_init) = &updates.turn_extension_init {
             next_configuration.turn_extension_init = turn_extension_init.clone();
         }
@@ -653,6 +667,7 @@ pub(crate) struct SessionSettingsCommit {
 
 #[derive(Default, Clone)]
 pub(crate) struct SessionSettingsUpdate {
+    pub(crate) select_permissions: bool,
     pub(crate) step_settings: StepSettingsUpdate,
     pub(crate) requested_approvals_reviewer: Option<ApprovalsReviewer>,
     /// Omission preserves the current data; an empty initializer clears it.
@@ -688,8 +703,11 @@ async fn warm_plugins_and_skills_for_session_init(
     extensions: &codex_extension_api::ExtensionRegistry<Config>,
     session_source: &SessionSource,
     ceiling: Option<codex_protocol::tool_policy::ToolPolicyCeiling>,
+    isolation: codex_extension_api::SessionIsolation,
 ) -> Vec<SkillError> {
-    if crate::tool_policy::untrusted_input(session_source, ceiling) {
+    if isolation == codex_extension_api::SessionIsolation::Explicit
+        || crate::tool_policy::untrusted_input(session_source, ceiling)
+    {
         return Vec::new();
     }
     let plugins_input = config.plugins_config_input();
@@ -1076,7 +1094,7 @@ impl Session {
             .map(|policy| *policy)
             .unwrap_or_default();
         if !session_configuration.session_source.is_non_root_agent()
-            && isolation != codex_extension_api::SessionIsolation::Isolated
+            && isolation == codex_extension_api::SessionIsolation::Inherit
         {
             instructions.thread_provider = agent_control
                 .runtime()
@@ -1298,7 +1316,9 @@ impl Session {
         {
             thread_extension_data.insert(crate::agent::helper_daybreak::Enrollment::Root);
         }
-        let guardian_evidence = Arc::new(crate::context::GuardianReviewEvidence::default());
+        let guardian_evidence = Arc::new(crate::context::GuardianReviewEvidence::new(
+            config.guardian_async_context_budgeting(),
+        ));
         thread_extension_data.insert_arc(Arc::clone(&guardian_evidence));
         // Kick off independent async setup tasks in parallel to reduce startup latency.
         //
@@ -1478,7 +1498,9 @@ impl Session {
         let mcp_disabled_plugin_ids = session_configuration.disabled_plugin_ids.clone();
         let auth_and_mcp_fut = async move {
             let auth = mcp_auth.await;
-            if config_for_mcp.features.plugin_recommendations_enabled() {
+            if isolation != codex_extension_api::SessionIsolation::Explicit
+                && config_for_mcp.features.plugin_recommendations_enabled()
+            {
                 let plugins_config = config_for_mcp.plugins_config_input();
                 let auth_for_prewarm = auth.clone();
                 // Fetch the catalog while MCP and plugin/skill initialization continue.
@@ -1749,6 +1771,7 @@ impl Session {
                 extensions.as_ref(),
                 &session_configuration.session_source,
                 tool_policy_ceiling,
+                isolation,
             ))
             .instrument(info_span!(
                 "session_init.plugin_skill_warmup",
@@ -1828,6 +1851,7 @@ impl Session {
             ));
             let hooks_config = build_hooks_config(
                 &config,
+                isolation,
                 plugins_manager.as_ref(),
                 resolved_environments.single_local_environment(),
                 &session_configuration.disabled_plugin_ids,
@@ -1838,11 +1862,21 @@ impl Session {
                 thread_id,
                 session: OnceLock::new(),
             });
+            if isolation == codex_extension_api::SessionIsolation::Explicit {
+                hooks_config.validate_explicit_enablement(config.features.required_value(Feature::CodexHooks))?;
+            }
             let (hooks, async_hook_results) = Hooks::new(
                 hooks_config,
                 thread_id,
                 hook_mcp_executor.clone(),
             )?;
+            if isolation == codex_extension_api::SessionIsolation::Explicit {
+                if tool_policy.dynamic_tools_only() {
+                    validate_hooks_for_fixed_tools(&hooks, &tool_policy, &session_configuration.dynamic_tools)?;
+                } else {
+                    hooks.validate_explicit_session(/*tool_names*/ None)?;
+                }
+            }
             for warning in hooks.startup_warnings() {
                 post_session_configured_events.push(Event {
                     id: INITIAL_SUBMIT_ID.to_owned(),
@@ -2024,7 +2058,8 @@ impl Session {
                 config.features.enabled(Feature::ContentItemKinds),
                 reasoning_effort_override_enabled,
                 config.features.enabled(Feature::EnableRequestCompression),
-                config.features.enabled(Feature::RuntimeMetrics),
+                config.features.enabled(Feature::RuntimeMetrics)
+                    || config.features.enabled(Feature::CriticalPathTiming),
                 Self::build_model_client_beta_features_header(config.as_ref()),
                 /*concurrent_reasoning_summaries_enabled*/
                 config

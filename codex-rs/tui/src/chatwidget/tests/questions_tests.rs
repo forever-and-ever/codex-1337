@@ -539,7 +539,7 @@ async fn queued_model_and_local_slash_commands_preserve_questions() {
     chat.thread_id = Some(ThreadId::new());
     chat.on_task_started();
     chat.add_async_questions("old", &questions());
-    for text in ["/model", "/goal clear"] {
+    for text in ["/model", "/model test"] {
         chat.handle_composer_input_result(
             InputResult::Queued {
                 text: text.into(),

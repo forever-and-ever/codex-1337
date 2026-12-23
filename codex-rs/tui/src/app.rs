@@ -325,7 +325,6 @@ pub(crate) mod thread_attachment;
 mod thread_delivery;
 mod thread_event_buffer;
 mod thread_events;
-mod thread_goal_actions;
 mod thread_metadata;
 pub(crate) mod thread_name;
 mod thread_routing;
@@ -952,6 +951,7 @@ impl App {
             )
         {
             if let TuiEvent::Key(key) = &event
+                && !self.chat_widget.consume_view_transition_key_event(*key)
                 && key.kind != KeyEventKind::Release
             {
                 self.chat_widget.suppress_current_view_key_until_release(
@@ -1629,6 +1629,8 @@ impl App {
                 if let Some((x, y)) = chat_widget.cursor_pos(area) {
                     frame.set_cursor_style(chat_widget.cursor_style(area));
                     frame.set_cursor_position((x, y));
+                } else {
+                    self.chat_widget.park_approval_cursor(frame, area);
                 }
             })?;
             Ok(rendered_area)

@@ -2,13 +2,12 @@ has pretty colors too in the working bar (try `/shimmer`)
 
 oh and supports Claude lmao
 
-## Beyond [stock Codex 0.177.4](https://github.com/openai/codex/tree/rust-v0.177.4)
+## Beyond [stock Codex 0.179.0](https://github.com/openai/codex/tree/rust-v0.179.0)
 
 - Claude subscriptions and OpenRouter, including endpoint selection and batch inference
 - [Per-chat accounts and model presets](docs/fork.md#new-chats-and-model-slots), [quota reserves](docs/fork.md#weekly-chatgpt-reserve) and [automatic resets](docs/fork.md#usage-resets)
 - [One browser](docs/fork.md#agents-and-saved-conversations) for running and stopped chats across [local and SSH backends](docs/fork.md#laptop-access-over-ssh), with automatic reconnect
 - Direct delegation across providers, persistent agent teams and live subagent transcripts
-- Quota limits on goals
 - [Branching prompt history](docs/fork.md#prompt-versions) (`Alt+Z`) and dialogue-only navigation (`Alt+W`)
 - Foldable tool calls, inline token counts, cache indicators and prompt inspection (`/context`)
 - [Plan diffs](docs/fork.md#review-a-proposed-plan) and passage annotations on plans and [responses](docs/fork.md#copy-or-annotate-a-response)
@@ -20,4 +19,4 @@ oh and supports Claude lmao
 
 [Build and install on Linux](docs/install.md)
 
-**Removed:** cloud tasks, managed worktrees, IDE capture, external-agent imports and feedback uploads.
+**Removed:** thread goals, cloud tasks, managed worktrees, IDE capture, external-agent imports and feedback uploads.

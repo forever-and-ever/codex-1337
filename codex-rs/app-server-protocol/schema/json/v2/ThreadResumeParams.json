@@ -1733,6 +1733,47 @@
       ],
       "type": "string"
     },
+    "ThreadPermissionDefaults": {
+      "properties": {
+        "approvalPolicy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AskForApproval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalsReviewer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApprovalsReviewer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SandboxMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ThreadResumeInitialTurnsPageParams": {
       "properties": {
         "itemsView": {
@@ -1878,6 +1919,17 @@
         "string",
         "null"
       ]
+    },
+    "permissionDefaults": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ThreadPermissionDefaults"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Launch choices for a chat that has never selected its own permissions."
     },
     "personality": {
       "anyOf": [

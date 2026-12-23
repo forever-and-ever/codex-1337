@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn; Before /compact) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python
@@ -126,8 +126,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 02)
 Settings: same as window 1
 -- request 3 (compaction; Repeated /compact after resume) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python
@@ -243,8 +243,8 @@ Settings: same as window 1
 ## Window 3 (after request 3: input diverged at item 05)
 Settings: same as window 1
 -- request 4 (turn; First turn after /compact) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python
@@ -375,8 +375,8 @@ Settings: same as window 1
 ## Window 4 (after request 4: input diverged at item 02)
 Settings: same as window 1
 -- request 5 (compaction; Compaction after mail was sampled) --
-00:additional_tools/developer (2; hash=2fdc9c5913ac3503):
-        - namespace/functions; hash=cc67829e14e4e6e3
+00:additional_tools/developer (2; hash=ad35c1ce96f0416a):
+        - namespace/functions; hash=1eee4dcd99481314
           - custom/exec
           - function/wait
           - custom/python

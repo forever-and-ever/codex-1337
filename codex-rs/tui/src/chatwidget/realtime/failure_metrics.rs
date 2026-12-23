@@ -61,7 +61,8 @@ impl From<codex_realtime_webrtc::ConnectionError> for RealtimeFailureCause {
             codex_realtime_webrtc::ConnectionError::Transport => Self::Transport,
             codex_realtime_webrtc::ConnectionError::AudioDevices => Self::AudioDevices,
             codex_realtime_webrtc::ConnectionError::AudioControls => Self::AudioControls,
-            codex_realtime_webrtc::ConnectionError::AudioSession => Self::AudioSession,
+            codex_realtime_webrtc::ConnectionError::VoiceInUse
+            | codex_realtime_webrtc::ConnectionError::AudioSession => Self::AudioSession,
             codex_realtime_webrtc::ConnectionError::Shutdown => Self::Shutdown,
         }
     }

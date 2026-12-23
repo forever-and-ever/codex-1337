@@ -144,6 +144,7 @@ async fn thread_shell_command_history_responses_exclude_persisted_command_execut
             .request(|request_id| ClientRequest::ThreadTurnsList {
                 request_id,
                 params: ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: thread.id.clone(),
                     cursor: None,
                     limit: None,

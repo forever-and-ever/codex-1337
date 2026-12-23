@@ -95,7 +95,28 @@ pub(crate) use chords::is_dispatch_token_event;
 /// duplicate-key validation already applied. If a caller keeps using an older
 /// snapshot after config changes, visible hints and active handlers can drift.
 #[derive(Clone, Debug)]
-pub(crate) struct RuntimeKeymap {
+pub(crate) struct RuntimeKeymap(Arc<RuntimeKeymapData>);
+
+impl std::ops::Deref for RuntimeKeymap {
+    type Target = RuntimeKeymapData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+// Test fixtures can edit bindings in isolation, even when starting from shared defaults.
+#[cfg(test)]
+impl std::ops::DerefMut for RuntimeKeymap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// Named binding groups owned during resolution, then shared as an immutable snapshot.
+#[derive(Debug)]
+#[cfg_attr(test, derive(Clone))]
+pub(crate) struct RuntimeKeymapData {
     pub(crate) app: AppKeymap,
     pub(crate) chords: Arc<RuntimeChordKeymap>,
     pub(crate) chat: ChatKeymap,
@@ -738,8 +759,16 @@ impl RuntimeKeymap {
         let contexts = contexts
             .with(KeymapContext::Global)
             .with(KeymapContext::Chat);
-        !self.has_single_binding(event, contexts)
-            && !self.chords.bindings.iter().any(|binding| {
+        !self.has_binding_or_prefix(event, contexts)
+    }
+
+    pub(crate) fn has_binding_or_prefix(
+        &self,
+        event: KeyEvent,
+        contexts: KeymapContextSet,
+    ) -> bool {
+        self.has_single_binding(event, contexts)
+            || self.chords.bindings.iter().any(|binding| {
                 contexts.contains_action(binding.action)
                     && chord_stroke_matches(binding.chord.prefix, event)
             })
@@ -766,6 +795,11 @@ impl RuntimeKeymap {
                 })
             })
             .clone()
+    }
+
+    /// Return an owned list keymap for views that only handle list actions.
+    pub(crate) fn default_list() -> ListKeymap {
+        Self::defaults().list.clone()
     }
 
     /// Resolve a runtime keymap from config, applying precedence and validation.
@@ -811,7 +845,7 @@ impl RuntimeKeymap {
             classic_keymap.global.focus_pane_right = None;
             &classic_keymap
         };
-        let defaults = Self::built_in_defaults();
+        let defaults = RuntimeKeymapData::built_in_defaults();
         let chords = Arc::new(RuntimeChordKeymap::from_config(keymap)?);
         let side_toggle_default_is_shadowed = keymap.global.toggle_side_conversation.is_none()
             && ["ctrl-/", "ctrl-7"].into_iter().any(|alias| {
@@ -1909,7 +1943,7 @@ impl RuntimeKeymap {
             }
         }
 
-        let mut resolved = Self {
+        let mut resolved = RuntimeKeymapData {
             app,
             chords,
             chat,
@@ -2008,7 +2042,18 @@ impl RuntimeKeymap {
         resolved.validate_conflicts()?;
         chords::validate_chord_conflicts(&resolved)?;
         chords::install_dispatch_bindings(&mut resolved)?;
-        Ok(resolved)
+        Ok(Self(Arc::new(resolved)))
+    }
+}
+
+impl RuntimeKeymapData {
+    pub(crate) fn agents_binding_matches(&self, key: KeyEvent) -> bool {
+        keymap_action_ids()
+            .filter(|id| id.context == KeymapContext::Agents)
+            .any(|id| {
+                bindings_for_action(self, id.context.config_name(), id.action)
+                    .is_some_and(|bindings| bindings.is_pressed(key))
+            })
     }
 
     /// Resolve the visible primary shortcut from configured declaration order.
@@ -3477,6 +3522,19 @@ mod tests {
     }
 
     #[test]
+    fn mutating_a_fixture_preserves_shared_defaults() {
+        let defaults = RuntimeKeymap::defaults();
+        let mut fixture = defaults.clone();
+        assert!(Arc::ptr_eq(&defaults.0, &fixture.0));
+
+        fixture.composer.submit.clear();
+
+        assert!(fixture.composer.submit.is_empty());
+        assert!(!defaults.composer.submit.is_empty());
+        assert!(Arc::ptr_eq(&defaults.0, &RuntimeKeymap::defaults().0));
+    }
+
+    #[test]
     fn parses_canonical_binding() {
         let binding = parse_keybinding("ctrl-alt-shift-super-a").expect("binding should parse");
         assert_eq!(binding.parts().0, KeyCode::Char('a'));
@@ -4408,6 +4466,7 @@ mod tests {
         keymap.agents.toggle_grouping = Some(one("f8"));
 
         let runtime = RuntimeKeymap::from_config(&keymap).expect("runtime keymap");
+        let runtime = (*runtime).clone();
         assert_eq!(
             (
                 runtime.app.open_agents,
@@ -4878,6 +4937,7 @@ mod tests {
         keymap.global.leader = Some(one("ctrl-r"));
         let runtime = RuntimeKeymap::from_config(&keymap)
             .expect("an unused leader must preserve single-key shortcuts");
+        let runtime = (*runtime).clone();
         assert_eq!(
             (
                 runtime.composer.history_search_previous,
@@ -4895,6 +4955,7 @@ mod tests {
             keymap.global.leader = Some(one(leader));
             let runtime = RuntimeKeymap::from_config(&keymap)
                 .expect("an unused leader must preserve transcript paging");
+            let runtime = (*runtime).clone();
             assert_eq!(
                 (
                     runtime.pager.page_up,

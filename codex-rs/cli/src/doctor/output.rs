@@ -721,7 +721,6 @@ fn state_summary(check: &DoctorCheck) -> String {
     let databases_ok = [
         "state DB integrity",
         "log DB integrity",
-        "goals DB integrity",
         "memories DB integrity",
     ]
     .into_iter()
@@ -1580,8 +1579,6 @@ Run codex doctor without --summary for detailed diagnostics.
                 .detail("state DB integrity: ok")
                 .detail("log DB: /tmp/logs.sqlite")
                 .detail("log DB integrity: ok")
-                .detail("goals DB: /tmp/goals.sqlite")
-                .detail("goals DB integrity: ok")
                 .detail("memories DB: /tmp/memories.sqlite")
                 .detail("memories DB integrity: ok"),
             ],
@@ -1791,7 +1788,7 @@ Run codex doctor without --summary for detailed diagnostics.
                     .detail("model: gpt-5.5")
                     .detail("model provider: openai")
                     .detail("feature flags enabled: 3")
-                    .detail("enabled feature flags: shell_tool, memories, goals")
+                    .detail("enabled feature flags: shell_tool, memories")
                     .detail("feature flag overrides: memories=true"),
             ],
         };
@@ -1805,7 +1802,7 @@ Run codex doctor without --summary for detailed diagnostics.
                 "feature flags            3 enabled · 1 overridden (full list with --all)"
             )
         );
-        assert!(expanded.contains("enabled flags            shell_tool, memories, goals"));
+        assert!(expanded.contains("enabled flags            shell_tool, memories"));
     }
 
     #[test]

@@ -34,7 +34,6 @@ use codex_app_server_protocol::PluginUninstallResponse;
 use codex_app_server_protocol::RequestId as AppServerRequestId;
 use codex_app_server_protocol::SkillsListResponse;
 use codex_app_server_protocol::Thread;
-use codex_app_server_protocol::ThreadGoalStatus;
 
 use codex_connectors::AppInfo;
 use codex_file_search::FileMatch;
@@ -60,7 +59,6 @@ use crate::chatwidget::ConnectorScopeGeneration;
 use crate::chatwidget::ThreadUsageOutcome;
 use crate::chatwidget::UserMessage;
 use crate::experimental_features::FeatureWriteResult;
-use crate::goal_files::GoalDraft;
 use codex_app_server_protocol::AskForApproval;
 use codex_config::types::ApprovalsReviewer;
 use codex_features::Feature;
@@ -90,18 +88,6 @@ pub(crate) enum VoiceControl {
 pub(crate) enum AgentsOverviewAction {
     Archive,
     Delete,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ThreadGoalSetMode {
-    ConfirmIfExists,
-    ReplaceExisting,
-    /// Give the unfinished goal a new objective in place, keeping its usage and boxes.
-    RewordExisting,
-    UpdateExisting {
-        status: ThreadGoalStatus,
-        token_budget: Option<i64>,
-    },
 }
 
 /// One absolute history offset returned by a batch lookup.
@@ -956,40 +942,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
     },
 
-    /// Open the current thread goal summary/action menu.
-    OpenThreadGoalMenu {
-        thread_id: ThreadId,
-    },
-
-    /// Open an editor for the current thread goal objective.
-    OpenThreadGoalEditor {
-        thread_id: Option<ThreadId>,
-    },
-
-    /// Materialize and set or replace the current thread goal objective.
-    SetThreadGoalDraft {
-        thread_id: ThreadId,
-        draft: GoalDraft,
-        mode: ThreadGoalSetMode,
-    },
-
-    /// Pause or resume the current thread goal.
-    SetThreadGoalStatus {
-        thread_id: ThreadId,
-        status: ThreadGoalStatus,
-    },
-
-    /// Clear the current thread goal.
-    ClearThreadGoal {
-        thread_id: ThreadId,
-    },
-
-    /// Show or set the current thread goal's boxes.
-    ThreadGoalBoxes {
-        thread_id: ThreadId,
-        command: crate::goal_boxes::GoalBoxCommand,
-    },
-
     /// Result of refreshing rate limits.
     RateLimitsLoaded {
         request_id: u64,
@@ -1149,6 +1101,16 @@ pub(crate) enum AppEvent {
     FetchInstalledConnectorMentions {
         force_refresh: bool,
         generation: ConnectorScopeGeneration,
+    },
+
+    /// Check the current chat's plugin setting before exposing cached actions.
+    CheckPlugins {
+        thread_id: ThreadId,
+        request_id: uuid::Uuid,
+    },
+    PluginsChecked {
+        request_id: uuid::Uuid,
+        enabled: Result<bool, String>,
     },
 
     /// Fetch plugin marketplace state for the provided working directory.
@@ -1345,6 +1307,16 @@ pub(crate) enum AppEvent {
     FetchMcpInventory {
         detail: McpServerStatusDetail,
         thread_id: Option<ThreadId>,
+    },
+
+    /// Load names only for the originating composer popup, without transcript output.
+    FetchMcpServerNames {
+        request_id: Uuid,
+        environment_id: Option<String>,
+    },
+    McpServerNamesLoaded {
+        request_id: Uuid,
+        names: Option<Vec<String>>,
     },
 
     StartMcpLogin {

@@ -133,6 +133,7 @@ impl ChatWidget {
             skills_initial_state: None,
             current_collaboration_mode,
             active_collaboration_mask,
+            effort_before_persistent: HashMap::new(),
             account,
             backend_authority,
             model_catalog,
@@ -202,6 +203,7 @@ impl ChatWidget {
             unified_exec_wait_streak: None,
             turn_lifecycle: TurnLifecycleState::new(prevent_idle_sleep),
             safety_recourse: None,
+            pending_safety_rewrite: None,
             realtime_conversation: RealtimeConversationUiState::default(),
             realtime_conversation_available_for_thread: false,
             safety_buffering: SafetyBufferingState::default(),
@@ -289,8 +291,7 @@ impl ChatWidget {
             status_line_workspace_headline_last_requested_at: None,
             status_line_workspace_messages_disabled: false,
             thread_usage: thread_usage::ThreadUsageState::default(),
-            current_goal_status_indicator: None,
-            current_goal_status: None,
+            current_persistent_indicator: None,
             current_work_status: None,
             prompt_cache: codex_app_server_protocol::PromptCacheEstimate::Cold,
             weekly_reset: None,
@@ -325,9 +326,8 @@ impl ChatWidget {
         widget
             .bottom_pane
             .set_collaboration_modes_enabled(/*enabled*/ true);
-        widget.sync_service_tier_commands();
+        widget.sync_model_commands();
         widget.sync_plugins_command_enabled();
-        widget.sync_goal_command_enabled();
         widget
             .bottom_pane
             .set_voice_command_enabled(/*enabled*/ false);

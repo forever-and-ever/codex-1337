@@ -94,6 +94,7 @@ async fn history_reads_omit_items_this_build_cannot_read() -> Result<()> {
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread.id.clone(),
                 cursor: None,
                 limit: None,
@@ -124,6 +125,7 @@ async fn newest_items(
     mcp.request(|request_id| ClientRequest::ThreadItemsList {
         request_id,
         params: ThreadItemsListParams {
+            defer_images: false,
             defer_output: None,
             thread_id: thread_id.to_string(),
             turn_id: None,

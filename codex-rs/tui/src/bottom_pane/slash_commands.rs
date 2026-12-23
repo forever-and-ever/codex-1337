@@ -52,7 +52,7 @@ pub(crate) struct BuiltinCommandFlags {
     pub(crate) token_activity_command_enabled: bool,
     pub(crate) service_tier_commands_enabled: bool,
     pub(crate) daybreak_command_description: Option<&'static str>,
-    pub(crate) goal_command_enabled: bool,
+    pub(crate) persistent_command_description: Option<&'static str>,
     pub(crate) voice_command_enabled: bool,
     pub(crate) allow_elevate_sandbox: bool,
     pub(crate) side_conversation_active: bool,
@@ -73,7 +73,9 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
                     SlashCommand::Usage | SlashCommand::AutoReset | SlashCommand::Reserve
                 )
         })
-        .filter(|(_, cmd)| flags.goal_command_enabled || *cmd != SlashCommand::Goal)
+        .filter(|(_, cmd)| {
+            flags.persistent_command_description.is_some() || *cmd != SlashCommand::Persistent
+        })
         .filter(|(_, cmd)| flags.voice_command_enabled || *cmd != SlashCommand::Voice)
         .filter(|(_, cmd)| {
             flags.daybreak_command_description.is_some() || *cmd != SlashCommand::Daybreak
@@ -193,7 +195,7 @@ mod tests {
             token_activity_command_enabled: true,
             service_tier_commands_enabled: true,
             daybreak_command_description: Some(""),
-            goal_command_enabled: true,
+            persistent_command_description: Some("enable persistent mode"),
             voice_command_enabled: true,
             allow_elevate_sandbox: true,
             side_conversation_active: false,
@@ -266,13 +268,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(inserted, expected);
-    }
-
-    #[test]
-    fn goal_command_is_hidden_when_disabled() {
-        let mut flags = all_enabled_flags();
-        flags.goal_command_enabled = false;
-        assert_eq!(find_builtin_command("goal", flags), None);
     }
 
     #[test]

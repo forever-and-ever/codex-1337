@@ -17,6 +17,7 @@ pub(crate) fn provider() -> ModelProviderInfo {
             external_web_access: Some(false),
             remote_compaction: Some(RemoteCompactionSupport::Unsupported),
             cyber_access_programs: None,
+            tool_search_fallback: false,
         }),
         ..Default::default()
     }

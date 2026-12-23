@@ -15,7 +15,9 @@ PROBE = """import json, os, signal, subprocess, sys, tomllib
 from pathlib import Path
 
 root = Path(os.environ['TMPDIR'])
-arena = root.parent / 'build "arena"'
+run_root = Path(os.environ['CODEX_TEST_RUN_ROOT'])
+assert root.parent == run_root
+arena = run_root.parent / 'build "arena"'
 if sys.argv[1] == 'build':
     for i, arg in enumerate(sys.argv):
         if arg == '--bin':
@@ -35,7 +37,7 @@ del sys.argv[index:index+2]
 leak = root / 'codex-state-runtime-test-leak'
 leak.mkdir()
 (leak / 'db.sqlite').write_bytes(b'fixture')
-(leak / 'outside').symlink_to(root.parent / 'not-test-scratch')
+(leak / 'outside').symlink_to(run_root.parent / 'not-test-scratch')
 leak.chmod(0o500)
 def stop(sig, _):
     # Cleanup must follow, not race, the test process shutting down.
@@ -143,7 +145,7 @@ class TestScratchLifecycle(unittest.TestCase):
                             action = "kill" if status == 137 else str(status)
                             _, errors = run.communicate(f"{action}\n", timeout=10)
                         self.assertEqual((run.returncode, errors), (status, ""))
-                        self.assertFalse(Path(scratch).exists())
+                        self.assertFalse(Path(scratch).parent.exists())
                         if orphan is not None:
                             with self.assertRaises(ProcessLookupError):
                                 os.kill(orphan, 0)

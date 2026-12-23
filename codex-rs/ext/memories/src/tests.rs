@@ -194,7 +194,11 @@ async fn prompt_contribution_uses_memory_summary_when_enabled() {
     });
 
     let fragments = extension
-        .contribute_thread_context(&ExtensionData::new("session"), &thread_store)
+        .contribute_thread_context(
+            &ExtensionData::new("session"),
+            &thread_store,
+            &ExtensionData::new("step"),
+        )
         .await;
 
     assert_eq!(fragments.len(), 1);

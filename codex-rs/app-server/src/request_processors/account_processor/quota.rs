@@ -17,10 +17,8 @@ use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_backend_client::Client;
 use codex_backend_client::RequestError;
-use codex_goal_extension::QuotaError;
 use codex_login::AuthManager;
 use codex_login::anthropic::AccountStore;
-use codex_protocol::goal_boxes::QuotaReading;
 use codex_protocol::protocol::RateLimitWindow;
 use http::HeaderMap;
 use std::sync::Arc;
@@ -346,37 +344,6 @@ impl QuotaReader {
             )
             .await
     }
-
-    /// The weekly window an `OpenAI` account has left: what a percent quotabox watches.
-    pub(crate) async fn openai_weekly(&self, id: String) -> Result<QuotaReading, QuotaError> {
-        weekly_reading(
-            self.read_openai(id, QuotaCapability::Passive, QuotaFreshness::Cached)
-                .await,
-        )
-    }
-
-    /// The weekly window a Claude subscription account has left.
-    pub(crate) async fn claude_weekly(&self, id: String) -> Result<QuotaReading, QuotaError> {
-        weekly_reading(self.read_claude(id, QuotaFreshness::Cached).await)
-    }
-}
-
-fn weekly_reading(read: std::io::Result<QuotaRead>) -> Result<QuotaReading, QuotaError> {
-    let read = read.map_err(|error| QuotaError::Unreadable(error.to_string()))?;
-    if let Some(window) = quota_windows(&read).1 {
-        return Ok(QuotaReading::WeeklyPercentLeft {
-            percent: quota_window(window).remaining_percent,
-        });
-    }
-    Err(match read.usage {
-        Some(_) => {
-            QuotaError::Unsupported("This account reports no weekly quota window.".to_string())
-        }
-        None => QuotaError::Unreadable(
-            read.error
-                .unwrap_or_else(|| "Quota unavailable".to_string()),
-        ),
-    })
 }
 
 /// An account's five-hour and seven-day windows, as its provider reports them.

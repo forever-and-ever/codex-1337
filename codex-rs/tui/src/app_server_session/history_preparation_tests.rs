@@ -50,6 +50,7 @@ async fn history_pages_keep_turn_scoped_ids_and_retry_after_partial_admission() 
     );
     let turn_page = |id, next: Option<&str>| {
         Ok(ThreadTurnsListResponse {
+            items_revision: None,
             data: vec![metadata(id).into()],
             next_cursor: next.map(str::to_owned),
             backwards_cursor: None,

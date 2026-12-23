@@ -26,7 +26,7 @@ pub(crate) async fn approve_extension_tool(
     call: &ToolInvocation,
     approval: ToolApproval,
 ) -> Result<(), FunctionCallError> {
-    let config = &call.turn.config;
+    let config = &call.step_context.turn.config;
     let tool = &call.tool_name.name;
     let arguments = match &call.payload {
         codex_tools::ToolPayload::Function { arguments } => serde_json::from_str(arguments)
@@ -231,7 +231,7 @@ pub(crate) async fn approve_extension_tool(
             };
             Box::pin(apply_mcp_tool_approval_decision(
                 &call.session,
-                &call.turn,
+                &call.step_context.turn,
                 &decision,
                 session_mcp_tool_approval_key(&server_key, &invocation, Some(&metadata), mode),
                 persistent_mcp_tool_approval_key(&invocation, Some(&metadata), mode),

@@ -162,9 +162,6 @@ mod file_change_view;
 mod file_search;
 mod get_git_diff;
 mod git_action_directives;
-mod goal_boxes;
-mod goal_display;
-mod goal_files;
 mod history_cell;
 mod hooks_rpc;
 mod inline_visualization;
@@ -1033,20 +1030,40 @@ pub async fn run_main(
     loader_overrides: LoaderOverrides,
     explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
 ) -> std::io::Result<AppExitInfo> {
+    #[cfg(not(target_os = "linux"))]
     system_motion::initialize().await;
     shimmers::engage_random().await;
     let _earplug = shimmers::Earplug;
     startup_recovery::scope(async move {
+        // The Linux portal can stall. Overlap its bounded lookup with validation and
+        // bootstrap loading, but join it before deriving any animation settings.
+        #[cfg(target_os = "linux")]
+        let mut motion = tokio::task::JoinSet::new();
+        #[cfg(target_os = "linux")]
+        motion.spawn(system_motion::initialize());
+        let motion_ready = async {
+            #[cfg(target_os = "linux")]
+            motion
+                .join_next()
+                .await
+                .transpose()
+                .map_err(std::io::Error::other)?;
+            Ok(system_motion::mode())
+        };
         // Startup retains a large future for the whole session. Keep it off callers' stacks,
         // which also need room to construct a replacement chat widget on `/new`.
-        match boxed_future!(startup_orchestration::run_main_inner(
+        let result = boxed_future!(startup_orchestration::run_main_inner(
             cli,
             arg0_paths,
             loader_overrides,
             explicit_remote_endpoint,
+            motion_ready,
         ))
-        .await
-        {
+        .await;
+        // An early return must cancel and drain the lookup without waiting for the portal.
+        #[cfg(target_os = "linux")]
+        motion.shutdown().await;
+        match result {
             Err(err) if startup_draft::StartupCancelled::matches(&err) => Ok(AppExitInfo {
                 token_usage: TokenUsage::default(),
                 thread_id: None,

@@ -25,10 +25,10 @@ impl<'a> ResumePermit<'a> {
         } else {
             None
         };
-        let shared = thread_id.is_some_and(|id| id.to_string() == params.thread_id);
+        let canonical = thread_id.filter(|id| id.to_string() == params.thread_id);
         let list = processor
             .thread_list_state_permit
-            .acquire_resume(shared)
+            .acquire_resume(canonical)
             .await?;
         Ok(Self { list, thread_id })
     }

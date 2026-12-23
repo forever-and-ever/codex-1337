@@ -20,8 +20,8 @@ Scenario: Inline and file-backed tool audio send the same tool-attributed transc
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=a904137fa42b5801):
-        - namespace/functions; hash=97560a2db9b0a15b
+00:additional_tools/developer (1; hash=5b2aaf16ecc3f2e0):
+        - namespace/functions; hash=c026d54e85504286
           - custom/exec
           - function/wait
 01:message/developer:

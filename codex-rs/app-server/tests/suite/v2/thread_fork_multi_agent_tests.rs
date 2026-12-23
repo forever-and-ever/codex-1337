@@ -110,7 +110,6 @@ async fn running_thread_fork_keeps_parent_approval(history_mode: ThreadHistoryMo
                 request_id,
                 params: ThreadForkParams {
                     thread_id: parent.id.clone(),
-                    defer_goal_continuation: true,
                     ..Default::default()
                 },
             })

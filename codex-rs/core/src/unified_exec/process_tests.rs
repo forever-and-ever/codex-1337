@@ -147,9 +147,45 @@ pub(super) async fn remote_process_with_cleanup(
         OutputDrainPolicy::WaitForOutputClosure,
         |_| {},
     )
+    .check_for_early_sandbox_denial()
     .await
     .expect("remote process should start");
     (process, observed)
+}
+
+#[tokio::test]
+async fn dropping_remote_start_during_exit_grace_abandons_it_once() {
+    let (started, mut observed) = remote_start(
+        WriteStatus::Accepted,
+        /*terminate_error*/ None,
+        /*sandbox_type*/ None,
+    );
+    let process = UnifiedExecProcess::from_exec_server_started(
+        started,
+        OutputDrainPolicy::WaitForOutputClosure,
+        |_| {},
+    );
+    let mut starting = Box::pin(process.check_for_early_sandbox_denial());
+    assert!(futures::poll!(&mut starting).is_pending());
+    drop(starting);
+
+    assert_eq!(observed.recv().await, Some(Cleanup::AbandonStart));
+    assert_eq!(observed.recv().await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_explicitly_abandoned_remote_start_does_not_clean_up_twice() {
+    let (process, mut observed) = remote_process_with_cleanup(
+        WriteStatus::Accepted,
+        /*terminate_error*/ None,
+        /*sandbox_type*/ None,
+    )
+    .await;
+    process.abandon_start();
+    assert_eq!(observed.try_recv(), Ok(Cleanup::AbandonStart));
+
+    drop(process);
+    assert_eq!(observed.recv().await, None);
 }
 
 #[tokio::test]
@@ -218,10 +254,14 @@ async fn fail_and_terminate_preserves_failure_message() {
     );
 }
 
-#[test_case::test_case(WriteStatus::UnknownProcess; "unknown_process")]
-#[test_case::test_case(WriteStatus::StdinClosed; "closed_stdin")]
+#[test_case::test_case(WriteStatus::UnknownProcess, 7; "unknown_process")]
+#[test_case::test_case(WriteStatus::StdinClosed, 7; "closed_stdin")]
+#[test_case::test_case(WriteStatus::StdinClosed, 0; "explicit_denial_with_zero_exit_code")]
 #[tokio::test(start_paused = true)]
-async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: WriteStatus) {
+async fn remote_lifecycle_updates_preserve_recovered_exit_state(
+    write_status: WriteStatus,
+    exit_code: i32,
+) {
     let (wake_tx, _wake_rx) = watch::channel(0);
     let process = UnifiedExecProcess::from_exec_server_started(
         StartedExecProcess {
@@ -234,7 +274,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
                     chunks: Vec::new(),
                     next_seq: 1,
                     exited: true,
-                    exit_code: Some(7),
+                    exit_code: Some(exit_code),
                     closed: true,
                     failure: None,
                     sandbox_denied: true,
@@ -248,6 +288,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
         OutputDrainPolicy::WaitForOutputClosure,
         |_| {},
     )
+    .check_for_early_sandbox_denial()
     .await
     .expect("remote process should start");
 
@@ -276,7 +317,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
             process.exit_code(),
             process.failure_message()
         ),
-        (true, Some(7), Some("network denied".to_string()))
+        (true, Some(exit_code), Some("network denied".to_string()))
     );
     assert!(matches!(
         process

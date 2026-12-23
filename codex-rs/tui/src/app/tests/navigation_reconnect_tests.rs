@@ -228,8 +228,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                         }
                         "turn/start" => {
                             let params = request.params.as_ref().unwrap();
-                            assert_eq!(params["approvalPolicy"], "on-request");
-                            assert_eq!(params["sandboxPolicy"]["type"], if changed_child_permissions { json!(null) } else { json!("readOnly") });
+                            assert_eq!(params["approvalPolicy"], if changed_child_permissions { "on-request" } else { "never" });
+                            assert!(params["sandboxPolicy"].is_null());
                             assert_eq!(params["input"][0]["text"], "latest draft!");
                             Some(json!({"result": {"turn": {"id": "fresh", "items": [], "status": "inProgress"}}}))
                         }
@@ -237,7 +237,6 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                         "thread/list" => Some(json!({"result": {"data": [], "nextCursor": null}})),
                         "thread/turns/list" if changed_child_permissions && child_opened && previous_thread.is_some_and(|id| request.params.as_ref().unwrap()["threadId"] == id.to_string()) => Some(json!({"result": {"data": [test_turn("saved", TurnStatus::InProgress, Vec::new())], "nextCursor": null}})),
                         "thread/turns/list" => Some(json!({"result": {"data": [], "nextCursor": null}})),
-                        "thread/goal/get" => Some(json!({"result": {"goal": null}})),
                         "thread/unsubscribe" => Some(json!({"result": {"status": "unsubscribed"}})),
                         "config/read" if request.params.as_ref().unwrap()["includeLayers"] == true => Some(json!({"result": {"config": {"projects": {"/tmp/project": {"trust_level": "trusted"}}}, "layers": []}})),
                         "config/read" => Some(json!({"error": {"code": -32601, "message": "unknown method config/read"}})),

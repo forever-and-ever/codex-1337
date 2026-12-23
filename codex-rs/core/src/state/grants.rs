@@ -1,9 +1,9 @@
 //! Installation of an already intersected, environment-specific profile.
 //! The review requirement and the grant are published under the same lock.
-use codex_protocol::request_permissions::PermissionGrantScope;
-use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
 use crate::key_view::key_view;
+use codex_protocol::request_permissions::PermissionGrantScope;
+use std::collections::HashMap;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -50,6 +50,14 @@ pub(crate) fn destination<'a, T>(
 }
 
 impl<P> Grants<P> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        requires self.valid(),
+        ensures out == (self.entries().len() == 0),
+    ))]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.profiles.is_empty()
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         requires self.valid(),
         ensures

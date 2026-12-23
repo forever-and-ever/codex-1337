@@ -269,7 +269,7 @@ async fn hidden_shell_paste_restored_by_interrupt_submits_literal_prompt() {
     let payload = paste_hidden_shell_payload(&mut chat);
 
     chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
-    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+    chat.on_interrupted_turn();
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
     assert_hidden_shell_payload_is_literal(op_rx.try_recv(), payload);
@@ -2394,6 +2394,7 @@ async fn restore_thread_input_state_applies_running_state_policy() {
         reconnect_pending: false,
         current_collaboration_mode: Some(chat.current_collaboration_mode.clone()),
         active_collaboration_mask: chat.active_collaboration_mask.clone(),
+        effort_before_persistent: chat.effort_before_persistent.clone(),
         plan_mode_reasoning_effort: chat.config.plan_mode_reasoning_effort.clone(),
         status_surface_overrides: StatusSurfaceOverrides::default(),
         task_running: true,
@@ -3457,7 +3458,7 @@ fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
                     chat.input_queue
                         .pending_steer
                         .set(Some(pending_steer("earlier")));
-                    chat.on_interrupted_turn(TurnAbortReason::Interrupted);
+                    chat.on_interrupted_turn();
                     assert_eq!(chat.bottom_pane.composer_text(), "earlier\ndescribe\nx");
                     chat.on_images_prepared(id);
                 } else if scenario == "disconnect" {

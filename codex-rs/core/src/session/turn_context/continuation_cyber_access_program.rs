@@ -44,7 +44,6 @@ pub(crate) fn record_prediction_source(session: &Session, turn: &TurnContext) {
         return;
     }
     // Explicit selections already carry the owner captured during turn preparation.
-    // Goals can resolve a saved choice afterwards; check its original owner after capture.
     let saved = turn.extension_data.get::<SavedProgramResolution>();
     let selection = if saved.is_some() {
         ContinuationCyberAccessProgram::capture(session, turn).map(Arc::new)

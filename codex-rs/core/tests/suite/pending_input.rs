@@ -464,17 +464,32 @@ impl codex_extension_api::ThreadLifecycleContributor<codex_core::config::Config>
     }
 }
 
-#[test_case(false, Some("automation"), None, false; "live_root")]
-#[test_case(true, Some("automation"), None, false; "reloaded_root")]
-#[test_case(true, Some("automation"), Some("original-parent"), false; "reloaded_delegated")]
-#[test_case(true, None, None, false; "reloaded_unknown")]
-#[test_case(false, Some("automation"), Some("original-parent"), true; "settings_while_asleep")]
+#[derive(Clone, Copy)]
+enum MailDelivery {
+    Native,
+    Injected,
+    HostedInjected,
+    HostedIdle,
+    Persisted,
+}
+
+#[test_case(false, Some("automation"), None, false, MailDelivery::Native; "live_root")]
+#[test_case(true, Some("automation"), None, false, MailDelivery::Native; "reloaded_root")]
+#[test_case(true, Some("automation"), Some("original-parent"), false, MailDelivery::Native; "reloaded_delegated")]
+#[test_case(true, None, None, false, MailDelivery::Native; "reloaded_unknown")]
+#[test_case(false, Some("automation"), Some("original-parent"), true, MailDelivery::Native; "settings_while_asleep")]
+#[test_case(false, Some("automation"), None, false, MailDelivery::Injected; "injected_live_root")]
+#[test_case(false, Some("automation"), None, false, MailDelivery::HostedInjected; "hosted_injected_live_root")]
+#[test_case(false, Some("automation"), None, false, MailDelivery::HostedIdle; "hosted_injected_idle_root")]
+#[test_case(true, Some("automation"), Some("original-parent"), false, MailDelivery::Injected; "injected_reloaded_root")]
+#[test_case(true, Some("automation"), Some("original-parent"), false, MailDelivery::Persisted; "persisted_reloaded_root")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queue_only_agent_mail_wakes_sleeping_root_with_previous_turn_context(
+async fn queue_only_agent_mail_wakes_root_with_previous_turn_context(
     reload: bool,
     trigger: Option<&str>,
     parent: Option<&str>,
     update_settings: bool,
+    delivery: MailDelivery,
 ) -> anyhow::Result<()> {
     const CHILD_MESSAGE: &str = "worker completed";
 
@@ -491,10 +506,33 @@ async fn queue_only_agent_mail_wakes_sleeping_root_with_previous_turn_context(
         .await;
         let mut extensions =
             codex_extension_api::ExtensionRegistryBuilder::<codex_core::config::Config>::new();
-        extensions.thread_lifecycle_contributor(Arc::new(SleepingRootExtension));
+        let wake_on_mail = matches!(delivery, MailDelivery::HostedIdle);
+        if !wake_on_mail {
+            extensions.thread_lifecycle_contributor(Arc::new(SleepingRootExtension));
+        }
+        let hosted = matches!(
+            delivery,
+            MailDelivery::HostedInjected | MailDelivery::HostedIdle
+        );
+        if hosted {
+            extensions.thread_lifecycle_contributor(Arc::new(super::agent_control::HostRuntime));
+        }
         let mut builder = test_codex()
             .with_model("gpt-5.4")
             .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+            .with_config(move |config| {
+                if !matches!(delivery, MailDelivery::Native) {
+                    config.multi_agent_v2.disable_native_tools = hosted;
+                    config
+                        .features
+                        .enable(Feature::MultiAgentV2)
+                        .expect("enable multi-agent V2");
+                    config
+                        .features
+                        .set_enabled(Feature::WakeOnAgentMessages, wake_on_mail)
+                        .expect("configure root wake");
+                }
+            })
             .with_extensions(Arc::new(extensions.build()));
         let mut test = builder.build_with_auto_env(&server).await?;
 
@@ -544,10 +582,42 @@ async fn queue_only_agent_mail_wakes_sleeping_root_with_previous_turn_context(
             )
             .await?;
         }
-        enqueue_queue_only_agent_mail(&test.codex, CHILD_MESSAGE).await;
+        if !matches!(delivery, MailDelivery::Native) {
+            let items = vec![
+                InterAgentCommunication::new(
+                    AgentPath::try_from("/root/worker").expect("worker path"),
+                    AgentPath::root(),
+                    Vec::new(),
+                    CHILD_MESSAGE.to_owned(),
+                    /*trigger_turn*/ false,
+                )
+                .to_model_input_item(),
+            ];
+            match delivery {
+                MailDelivery::Injected
+                | MailDelivery::HostedInjected
+                | MailDelivery::HostedIdle => test.codex.inject_response_items(items).await?,
+                MailDelivery::Persisted => {
+                    test.codex
+                        .inject_response_items_with_retention(items)
+                        .await?
+                }
+                MailDelivery::Native => unreachable!("native mail is enqueued below"),
+            }
+        } else {
+            enqueue_queue_only_agent_mail(&test.codex, CHILD_MESSAGE).await;
+        }
         wait_for_turn_complete(&test.codex).await;
 
         let captured = requests.requests();
+        assert_eq!(
+            captured
+                .last()
+                .expect("wake request")
+                .inputs_of_type("agent_message")
+                .len(),
+            1
+        );
         let metadata = captured
             .iter()
             .skip(1)
@@ -1710,7 +1780,7 @@ async fn steer_interrupts_and_drains_websocket(
                 .enable(Feature::InstantInterrupt)
                 .expect("enable InstantInterrupt feature");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let codex = &test.codex;
 
@@ -1823,7 +1893,7 @@ async fn turn_interrupt_stops_websocket_inference(
                 .enable(Feature::InstantInterrupt)
                 .expect("enable InstantInterrupt feature");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let codex = &test.codex;
     submit_user_input(codex, "first prompt").await;
@@ -2599,6 +2669,13 @@ async fn interrupt_if_no_pending_input_checks_turn_and_queue(
     let test = test_codex()
         .with_model("gpt-5.4")
         .with_config(move |config| {
+            // Keep the steer queued behind the gated response until the interrupt checks it.
+            if matches!(case, ConditionalInterruptCase::PendingUserInput) {
+                config
+                    .features
+                    .disable(Feature::InstantInterrupt)
+                    .expect("disable instant interruption for queued user input");
+            }
             config.model_provider.base_url = Some(base_url);
             let _ = config.features.disable(Feature::EnableRequestCompression);
         })

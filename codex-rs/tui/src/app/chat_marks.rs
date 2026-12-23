@@ -3,7 +3,9 @@ use super::App;
 use super::AppRunControl;
 use super::AppServerSession;
 use super::agents_overview_backends::AgentsOverviewThread;
+use super::agents_overview_backends::indexed_threads;
 use super::agents_overview_view::command_center::Mode;
+use super::agents_overview_view::display_title;
 use super::thread_browser::HistoryAction;
 use crate::AppServerTarget;
 use crate::backend_id::BackendId;
@@ -22,9 +24,13 @@ use crossterm::event::KeyModifiers;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::OnceLock;
+use tokio_util::task::AbortOnDropHandle;
 
 pub(crate) const JUMP: KeyBinding = crate::key_hint::alt(KeyCode::Char('j'));
 pub(crate) const MARK: KeyBinding = crate::key_hint::alt(KeyCode::Char('m'));
@@ -132,10 +138,17 @@ enum Chord {
     Jump,
 }
 
+struct Chooser {
+    chord: Chord,
+    page: isize,
+    labels: BTreeMap<char, (Option<AgentsOverviewThread>, Arc<OnceLock<String>>)>,
+    _reads: Vec<AbortOnDropHandle<()>>,
+}
+
 #[derive(Default)]
 pub(super) struct ChatMarks {
     slots: BTreeMap<char, Option<AgentsOverviewThread>>,
-    pending: Option<Chord>,
+    pending: Option<Chooser>,
 }
 
 impl ChatMarks {
@@ -162,23 +175,25 @@ impl ChatMarks {
     }
 
     pub(super) fn hud(&self) -> Option<ShortcutHud> {
-        let title = match self.pending? {
+        let pending = self.pending.as_ref()?;
+        let title = match pending.chord {
             Chord::Mark(_) => "Mark chat",
             Chord::Jump => "Jump to chat",
         };
-        let letters = self
-            .slots
-            .keys()
-            .map(char::to_string)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut entries = Vec::new();
-        if !letters.is_empty() {
-            entries.push(ShortcutHud::item(letters, "assigned".into()));
-        }
-        Some(ShortcutHud::new(
+        let entries = pending
+            .labels
+            .iter()
+            .map(|(letter, (_, label))| {
+                ShortcutHud::item(
+                    letter.to_string(),
+                    label.get().cloned().unwrap_or_else(|| "…".into()).into(),
+                )
+            })
+            .collect();
+        Some(ShortcutHud::dialog(
             title,
             entries,
+            pending.page,
             vec![
                 ShortcutHud::item("a–z", "choose letter".into()),
                 ShortcutHud::item("Esc", "cancel".into()),
@@ -292,13 +307,85 @@ impl App {
         }
     }
 
+    fn open_mark_chooser(&mut self, tui: &Tui, server: &AppServerSession, chord: Chord) -> Chooser {
+        let mut labels = BTreeMap::new();
+        let mut missing = BTreeMap::<BackendId, Vec<_>>::new();
+        for (&letter, &target) in &self.chat_marks.slots {
+            let label = Arc::new(OnceLock::new());
+            labels.insert(letter, (target, Arc::clone(&label)));
+            let Some(key) = target else {
+                let _ = label.set("Host unavailable".to_string());
+                continue;
+            };
+            let title = (key.backend == server.backend_id()
+                && self.current_displayed_thread_id() == Some(key.thread_id))
+            .then(|| self.chat_widget.thread_name())
+            .flatten()
+            .and_then(|name| name.trim().lines().next().map(str::to_owned))
+            .or_else(|| {
+                self.marked_thread(key)
+                    .map(|thread| display_title(thread).to_owned())
+            });
+            if let Some(title) = title {
+                let _ = label.set(title);
+            } else {
+                missing
+                    .entry(key.backend)
+                    .or_default()
+                    .push((key.thread_id, label));
+            }
+        }
+        // One indexed lookup per missing backend. A closed chooser owns neither
+        // a subscription nor a cache, and a late reply cannot relabel a new one.
+        let reads = missing
+            .into_iter()
+            .map(|(backend, slots)| {
+                let local = (backend == server.backend_id()).then(|| server.request_handle());
+                let remote = local
+                    .is_none()
+                    .then(|| self.agents_overview_observer(backend))
+                    .flatten();
+                let frames = tui.frame_requester();
+                AbortOnDropHandle::new(tokio::spawn(async move {
+                    let ids = slots
+                        .iter()
+                        .map(|(id, _)| id.to_string())
+                        .collect::<Vec<_>>();
+                    let mut titles = HashMap::new();
+                    let mut remember = |id, thread: codex_app_server_protocol::Thread, _| {
+                        titles.insert(id, display_title(&thread).to_owned());
+                    };
+                    if let Some(handle) = local {
+                        let _ = indexed_threads(&handle, &ids, &mut remember).await;
+                    } else if let Some(observer) = remote {
+                        let _ = observer
+                            .read(async |handle| indexed_threads(handle, &ids, &mut remember).await)
+                            .await;
+                    }
+                    for (id, label) in slots {
+                        let _ =
+                            label.set(titles.remove(&id).unwrap_or_else(|| "Unavailable".into()));
+                    }
+                    frames.schedule_frame();
+                }))
+            })
+            .collect();
+        Chooser {
+            chord,
+            page: 0,
+            labels,
+            _reads: reads,
+        }
+    }
+
     async fn jump_to_mark(
         &mut self,
         tui: &mut Tui,
         server: &mut AppServerSession,
         letter: char,
+        chooser: &Chooser,
     ) -> color_eyre::Result<AppRunControl> {
-        let Some(&target) = self.chat_marks.slots.get(&letter) else {
+        let Some(&(target, _)) = chooser.labels.get(&letter) else {
             self.add_agents_overview_error(format!("No chat marked [{letter}]."));
             return Ok(AppRunControl::Continue);
         };
@@ -327,7 +414,7 @@ impl App {
         if key.kind != KeyEventKind::Press {
             return Ok(self.chat_marks.pending().then_some(AppRunControl::Continue));
         }
-        if let Some(chord) = self.chat_marks.pending.take() {
+        if let Some(mut chooser) = self.chat_marks.pending.take() {
             tui.frame_requester().schedule_frame();
             if !self.marks_enabled()
                 || key
@@ -336,13 +423,28 @@ impl App {
             {
                 return Ok(None);
             }
+            let step = match key.code {
+                KeyCode::Up | KeyCode::PageUp => -1,
+                KeyCode::Down | KeyCode::PageDown => 1,
+                _ => 0,
+            };
+            if step != 0 {
+                chooser.page = chooser.page.saturating_add(step);
+                self.chat_marks.pending = Some(chooser);
+                return Ok(consumed);
+            }
             if let KeyCode::Char(letter) = key.code
                 && letter.is_ascii_alphabetic()
             {
                 let letter = letter.to_ascii_lowercase();
-                match chord {
+                match chooser.chord {
                     Chord::Mark(row) => self.mark_chat(server, row, letter),
-                    Chord::Jump => return self.jump_to_mark(tui, server, letter).await.map(Some),
+                    Chord::Jump => {
+                        return self
+                            .jump_to_mark(tui, server, letter, &chooser)
+                            .await
+                            .map(Some);
+                    }
                 }
             }
             return Ok(consumed);
@@ -371,7 +473,7 @@ impl App {
                 return Ok(consumed);
             }
         }
-        self.chat_marks.pending = if JUMP.is_press(key) {
+        let chord = if JUMP.is_press(key) {
             Some(Chord::Jump)
         } else if let Some(row) = self.mark_target() {
             Some(Chord::Mark(row))
@@ -379,6 +481,7 @@ impl App {
             self.add_agents_overview_error("Select a saved chat to mark.".into());
             None
         };
+        self.chat_marks.pending = chord.map(|chord| self.open_mark_chooser(tui, server, chord));
         tui.frame_requester().schedule_frame();
         Ok(consumed)
     }

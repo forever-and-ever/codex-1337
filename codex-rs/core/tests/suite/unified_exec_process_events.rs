@@ -26,6 +26,7 @@ use codex_protocol::permissions::project_roots_glob_pattern;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ExecCommandStatus;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadSettingsOverrides;
@@ -52,8 +53,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
 use std::time::Duration;
 use test_case::test_case;
 use tokio::net::TcpListener;
@@ -66,6 +66,7 @@ use tokio_tungstenite::tungstenite::Message;
 const CALL_ID: &str = "pushed-remote-process-events";
 const POLL_CALL_ID: &str = "poll-remote-process-events";
 const DRAIN_POLL_CALL_ID: &str = "poll-during-remote-drain";
+const DENIED_OUTPUT: &str = "private command output\nread-only file system";
 const COMPLETE_OUTPUT: &str = "pushed remote output\n";
 const RECOVERED_OUTPUT: &str = "recovered missing output\n";
 const RETAINED_OUTPUT: &str = "retained output\n";
@@ -263,7 +264,8 @@ async fn respond_environment_info(
 async fn serve_exec_with_pushed_events(
     listener: TcpListener,
     scenario: PushedExecScenario,
-    process_started: Arc<AtomicBool>,
+    process_start_ms: Arc<OnceLock<i64>>,
+    windows_backend: Option<&'static str>,
     output_ready: Arc<tokio::sync::Notify>,
     drain_read_ready: Arc<tokio::sync::Notify>,
 ) -> PushedExecServerResult {
@@ -280,7 +282,9 @@ async fn serve_exec_with_pushed_events(
         let request = read_exec_server_json(&mut websocket, STARTUP_TIMEOUT).await;
         match request["method"].as_str() {
             Some("process/start") => {
-                process_started.store(true, Ordering::SeqCst);
+                process_start_ms
+                    .set(chrono::Utc::now().timestamp_millis())
+                    .expect("first process/start");
                 break request;
             }
             Some("environment/info") => {
@@ -460,11 +464,24 @@ async fn serve_exec_with_pushed_events(
         .await;
     }
 
+    let mut result = json!({ "processId": &process_id });
+    if let Some(backend) = windows_backend {
+        result["sandboxType"] = json!(backend);
+        // A post-launch timestamp must be distinguishable even on fast loopback.
+        let received_at_ms = *process_start_ms.get().expect("process/start");
+        timeout(STARTUP_TIMEOUT, async {
+            while chrono::Utc::now().timestamp_millis() <= received_at_ms {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("clock should advance before the launch response");
+    }
     send_exec_server_json(
         &mut websocket,
         json!({
             "id": process_start["id"],
-            "result": { "processId": &process_id }
+            "result": result
         }),
     )
     .await;
@@ -624,12 +641,20 @@ async fn serve_exec_with_pushed_events(
         PushedExecScenario::DirectDenied { output_closed } => {
             send_exec_server_json(
                 &mut websocket,
+                json!({"method": "process/output", "params": {
+                    "processId": &process_id, "seq": 1, "stream": "stderr",
+                    "chunk": BASE64_STANDARD.encode(DENIED_OUTPUT),
+                }}),
+            )
+            .await;
+            send_exec_server_json(
+                &mut websocket,
                 json!({
                     "method": "process/exited",
                     "params": {
                         "processId": &process_id,
-                        "seq": 1,
-                        "exitCode": 1,
+                        "seq": 2,
+                        "exitCode": if output_closed { 0 } else { 1 },
                         "sandboxDenied": true,
                     }
                 }),
@@ -640,7 +665,7 @@ async fn serve_exec_with_pushed_events(
                     &mut websocket,
                     json!({
                         "method": "process/closed",
-                        "params": { "processId": &process_id, "seq": 2 }
+                        "params": { "processId": &process_id, "seq": 3 }
                     }),
                 )
                 .await;
@@ -761,9 +786,9 @@ async fn serve_exec_with_pushed_events(
                     }),
                     PushedExecScenario::DirectDenied { output_closed } => json!({
                         "chunks": [],
-                        "nextSeq": if output_closed { 3 } else { 2 },
+                        "nextSeq": if output_closed { 4 } else { 3 },
                         "exited": true,
-                        "exitCode": 1,
+                        "exitCode": if output_closed { 0 } else { 1 },
                         "closed": output_closed,
                         "failure": null,
                         "sandboxDenied": true,
@@ -983,6 +1008,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
                     PushedExecScenario::CodexPath
                     | PushedExecScenario::CodexPathDefaultFeature
                     | PushedExecScenario::CodexPathDisabledFeature => "sh -c 'command -v rg'".to_string(),
+                    PushedExecScenario::DirectDenied { .. } => "sh probe.sh --token private-value".to_string(),
                     _ => "pwd".to_string(),
                 },
                 "tty": output_after_yield,
@@ -1059,13 +1085,19 @@ async fn exec_command_consumes_pushed_remote_process_events(
     }
     let response_mock = mount_sse_sequence(&server, responses).await;
     let exec_server_url = format!("ws://{}", listener.local_addr()?);
-    let process_started = Arc::new(AtomicBool::new(false));
+    let process_start_ms = Arc::new(OnceLock::new());
+    let windows_backend = match (scenario, foreign_cwd) {
+        (PushedExecScenario::ElevatedPowerShell, true) => Some("windowsRestrictedToken"),
+        (PushedExecScenario::Complete, true) => Some("windowsMxc"),
+        _ => None,
+    };
     let output_ready = Arc::new(tokio::sync::Notify::new());
     let drain_read_ready = Arc::new(tokio::sync::Notify::new());
     let exec_server = tokio::spawn(serve_exec_with_pushed_events(
         listener,
         scenario,
-        Arc::clone(&process_started),
+        Arc::clone(&process_start_ms),
+        windows_backend,
         Arc::clone(&output_ready),
         Arc::clone(&drain_read_ready),
     ));
@@ -1261,6 +1293,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
         )
         .await?;
     let mut saw_exec_command_begin = false;
+    let mut item_started_at_ms = None;
     let mut exec_command_begin_command = None;
     let mut saw_patch_denial_approval = false;
     let mut command_end = None;
@@ -1286,7 +1319,16 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 .context("turn should complete")??
                 .msg;
             match event {
+                EventMsg::ItemStarted(event) if event.item.id() == CALL_ID => {
+                    item_started_at_ms = Some(event.started_at_ms);
+                }
                 EventMsg::ExecCommandBegin(event) if event.call_id == CALL_ID => {
+                    if windows_backend.is_some() {
+                        let received_at_ms = *process_start_ms.get().expect("process/start");
+                        let started_at_ms = item_started_at_ms.expect("command ItemStarted");
+                        assert!((1..=received_at_ms).contains(&started_at_ms));
+                        assert_eq!(event.started_at_ms, started_at_ms);
+                    }
                     saw_exec_command_begin = true;
                     exec_command_begin_command = Some(event.command);
                     if cancel_after_exit || output_after_yield || terminate_initial_collection {
@@ -1395,8 +1437,10 @@ async fn exec_command_consumes_pushed_remote_process_events(
     }
     if wait_for_end {
         assert_eq!(
-            command_end.map(|end| (end.exit_code, end.aggregated_output)),
-            Some((0, COMPLETE_OUTPUT.to_string()))
+            command_end
+                .as_ref()
+                .map(|end| (end.exit_code, end.aggregated_output.as_str())),
+            Some((0, COMPLETE_OUTPUT))
         );
         assert!(test.codex.list_background_terminals().await.is_empty());
     }
@@ -1414,7 +1458,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 .expect("upgrade rejection should include output")
                 .contains("upgrade the exec-server")
         );
-        assert!(!process_started.load(Ordering::SeqCst));
+        assert!(process_start_ms.get().is_none());
         exec_server.abort();
         return Ok(());
     }
@@ -1797,9 +1841,17 @@ async fn exec_command_consumes_pushed_remote_process_events(
         PushedExecScenario::RejectedLongWindowsDangerousCommand => {
             unreachable!("dangerous command returned early")
         }
-        PushedExecScenario::DirectDenied { .. } => {
-            assert!(!saw_exec_command_begin);
-            assert_eq!(output, "Exit 1");
+        PushedExecScenario::DirectDenied { output_closed } => {
+            let code = if output_closed { 0 } else { 1 };
+            let end = command_end.context("denied command was lost")?;
+            assert_eq!(end.command, ["/bin/zsh", "-lc", "[REDACTED_SECRET]"]);
+            assert_eq!(exec_command_begin_command.as_ref(), Some(&end.command));
+            assert_eq!(
+                (end.status, end.exit_code, end.aggregated_output.as_str()),
+                (ExecCommandStatus::Failed, code, "Command denied by sandbox")
+            );
+            assert!(output.contains(DENIED_OUTPUT));
+            assert_eq!(output.starts_with("Exit 1"), !output_closed, "{output}");
             assert_eq!(process_read_requests, 0, "unexpected compatibility read");
         }
         PushedExecScenario::SandboxedInterceptedPatch
@@ -1813,8 +1865,12 @@ async fn exec_command_consumes_pushed_remote_process_events(
             unreachable!("unsandboxed intercepted patch returned early")
         }
         PushedExecScenario::LegacyExit => {
-            assert!(!saw_exec_command_begin);
-            assert_eq!(output, "Exit 1");
+            assert!(saw_exec_command_begin);
+            assert_eq!(
+                command_end.map(|end| (end.status, end.exit_code)),
+                Some((ExecCommandStatus::Failed, 1))
+            );
+            assert!(output.starts_with("Exit 1"), "{output}");
             assert_eq!(process_read_requests, 1, "expected compatibility read");
         }
         PushedExecScenario::ReplayGap => {

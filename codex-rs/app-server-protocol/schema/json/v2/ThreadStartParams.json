@@ -338,6 +338,10 @@
     }
   },
   "properties": {
+    "ambientPermissions": {
+      "description": "The supplied permissions are resolved defaults, not an explicit user choice.",
+      "type": "boolean"
+    },
     "approvalPolicy": {
       "anyOf": [
         {

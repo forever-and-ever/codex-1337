@@ -89,6 +89,7 @@ mod legacy;
 mod mailbox;
 mod residency;
 pub use residency::ThreadEvictionOutcome;
+pub use residency::ThreadEvictionPolicy;
 mod resume;
 mod retirement;
 mod root_handoff;

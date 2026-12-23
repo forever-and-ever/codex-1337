@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 use std::path::Path;
 
@@ -553,9 +552,6 @@ pub struct ConfigToml {
     /// Agent-related settings (thread limits, etc.).
     pub agents: Option<AgentsToml>,
 
-    /// Goal-related settings.
-    pub goals: Option<GoalsToml>,
-
     /// Memories subsystem settings.
     pub memories: Option<MemoriesToml>,
 
@@ -876,13 +872,6 @@ where
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
-pub struct GoalsToml {
-    /// Maximum token budget allowed for a goal and default budget for new goals.
-    pub max_goal_token_budget: Option<NonZeroU64>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
-#[schemars(deny_unknown_fields)]
 pub struct AgentsToml {
     /// Whether multi-agent tools are enabled. Defaults to true.
     /// An enabled `features.multi_agent_v2` setting takes precedence.
@@ -1039,6 +1028,11 @@ impl ConfigToml {
     }
 }
 
+/// Whether this ID is reserved for a built-in provider, even when it allows some overrides.
+pub fn is_reserved_model_provider_id(provider_id: &str) -> bool {
+    RESERVED_MODEL_PROVIDER_IDS.contains(&provider_id)
+}
+
 pub fn validate_reserved_model_provider_ids(
     model_providers: &HashMap<String, ModelProviderInfo>,
 ) -> Result<(), String> {
@@ -1053,7 +1047,7 @@ pub fn validate_reserved_model_provider_ids(
                         ..Default::default()
                     };
             }
-            RESERVED_MODEL_PROVIDER_IDS.contains(&key.as_str())
+            is_reserved_model_provider_id(key)
         })
         .map(|key| format!("`{key}`"))
         .collect::<Vec<_>>();

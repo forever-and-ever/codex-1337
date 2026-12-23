@@ -15,7 +15,6 @@ use super::LocalAgentControl;
 use crate::codex_thread::GuardianRootMessage;
 use crate::codex_thread::GuardianRootSnapshot;
 use crate::compact::is_summary_message;
-use crate::context::ContextualUserFragment;
 use crate::context::UserGoalUpdate;
 use crate::context::is_contextual_user_fragment;
 use crate::context_manager::ContextManager;

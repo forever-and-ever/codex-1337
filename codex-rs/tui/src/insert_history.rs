@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn vt100_prompt_keeps_text_element_accent_without_a_terminal_palette() {
+    fn vt100_prompt_keeps_text_element_accent_with_known_or_missing_palette() {
         use crate::history_cell::HistoryCell;
         use crate::history_cell::new_user_prompt;
         use codex_protocol::user_input::TextElement;
@@ -1119,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn vt100_async_reply_keeps_inline_code_color_without_a_terminal_palette() {
+    fn vt100_async_reply_keeps_inline_code_color_with_known_or_missing_palette() {
         use crate::async_question_reply::AsyncQuestionReply;
         use crate::history_cell::HistoryCell;
         use crate::history_cell::new_user_prompt;
@@ -1164,10 +1164,16 @@ mod tests {
             StreamController::new(Some(usize::from(width) - 2), cwd, HistoryRenderMode::Rich);
         stream.push("افتح `--file.rs` ثم ش");
         stream.push("غل Codex 123 (مَرْحَبًا)");
-        let preview = stream.current_tail_lines();
-        let tail = StreamingAgentTailCell::new(preview, stream.tail_starts_stream());
-        let mut live = tail.display_hyperlink_lines(width);
-        bidi::paint_rows(&mut live, width.into());
+        let live_last_line = |stream: &StreamController| {
+            let preview = stream.current_tail_lines();
+            let tail = StreamingAgentTailCell::new(preview, stream.tail_starts_stream());
+            let mut live = tail.display_hyperlink_lines(width);
+            bidi::paint_rows(&mut live, width.into());
+            live.last().unwrap().line.to_string()
+        };
+        let live_paragraph = live_last_line(&stream);
+        stream.push("\n\n### اكتب شرح Google Gemini هنا");
+        let live_heading = live_last_line(&stream);
         let (committed, source) = stream.finalize();
         let finalized = AgentMarkdownCell::new(source.unwrap(), cwd);
         let question = "مرحبا https://example.org/?a=1&b=2#help";
@@ -1197,10 +1203,10 @@ mod tests {
             .rows(/*start*/ 0, width)
             .filter(|row| !row.trim().is_empty())
             .collect::<Vec<_>>();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1], rows[2]);
-        assert_eq!(live[0].line.to_string(), rows[1]);
-        insta::assert_snapshot!(rows[..2].join("\n"));
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1..3], rows[3..]);
+        assert_eq!([live_paragraph, live_heading], rows[1..3]);
+        insta::assert_snapshot!(rows[..3].join("\n"));
     }
 
     #[test]

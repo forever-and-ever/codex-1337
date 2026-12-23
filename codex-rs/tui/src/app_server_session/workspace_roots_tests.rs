@@ -118,7 +118,13 @@ stream_max_retries = 0
                     })
                     .build()
                     .await?;
+                let requirements = client_home.path().join("requirements.toml");
+                std::fs::write(&requirements, r#"auto_review.ignore_rules = ["gpt-5.2"]"#)?;
                 let client_config = ConfigBuilder::default()
+                    .loader_overrides(codex_config::LoaderOverrides {
+                        system_requirements_path: Some(requirements),
+                        ..codex_config::LoaderOverrides::without_managed_config_for_tests()
+                    })
                     .codex_home(client_home.path().to_path_buf())
                     .harness_overrides(ConfigOverrides {
                         cwd: Some(client_home.path().to_path_buf()),
@@ -223,12 +229,12 @@ stream_max_retries = 0
                         thread_id,
                         /*last_turn_id*/ None,
                         /*before_turn_id*/ None,
-                        ForkGoalContinuation::StartIfIdle,
                         /*selected_profile*/ None,
                         /*name*/ None,
                     )
                     .await?;
                 assert_eq!(forked.session.runtime_workspace_roots, expected_uris);
+                assert_eq!(forked.session.cwd, PathUri::from_abs_path(&remote_cwd));
                 let side = app_server
                     .fork_side_thread(
                         &local_settings,
@@ -240,6 +246,7 @@ stream_max_retries = 0
                     )
                     .await?;
                 assert_eq!(side.session.runtime_workspace_roots, expected_uris);
+                assert_eq!(side.session.cwd, PathUri::from_abs_path(&remote_cwd));
 
                 app_server.remote_cwd_override = None;
                 let started = app_server.start_thread(&client_config).await?;
@@ -258,17 +265,40 @@ stream_max_retries = 0
 }
 
 #[tokio::test]
-async fn embedded_lifecycle_requests_preserve_explicit_workspace_roots() -> Result<()> {
+async fn embedded_lifecycle_requests_preserve_constrained_profile_and_workspace_roots() -> Result<()>
+{
     let home = tempfile::tempdir()?;
+    let requirements = home.path().join("requirements.toml");
+    std::fs::write(
+        &requirements,
+        r#"allowed_sandbox_modes = ["read-only", "workspace-write"]"#,
+    )?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        r#"
+default_permissions = "dev"
+approval_policy = "on-request"
+[permissions.dev.filesystem]
+":root" = "write"
+":workspace_roots" = "deny"
+"#,
+    )?;
+    let overrides = ConfigOverrides {
+        default_permissions: Some("dev".into()),
+        additional_writable_roots: vec![home.path().to_path_buf()],
+        ..Default::default()
+    };
     let config = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            additional_writable_roots: vec![home.path().to_path_buf()],
-            ..Default::default()
+        .loader_overrides(codex_config::LoaderOverrides {
+            system_requirements_path: Some(requirements),
+            ..codex_config::LoaderOverrides::without_managed_config_for_tests()
         })
+        .harness_overrides(overrides.clone())
         .build()
         .await?;
     let expected = Some(LegacyAppPathString::from_abs_paths(&config.workspace_roots));
+    assert_eq!(config.permissions.active_permission_profile(), None);
     let thread_id = ThreadId::new();
     let start = thread_start_params_from_config(
         &config,
@@ -282,7 +312,7 @@ async fn embedded_lifecycle_requests_preserve_explicit_workspace_roots() -> Resu
         ThreadParamsMode::Embedded,
         /*remote_cwd_override*/ None,
         ResumeModelSettings::RestoreFromThread,
-        crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
+        crate::resume_permissions::ResumePermissions::from_overrides(&config, &overrides),
     );
     let fork = thread_fork_params_from_config(
         config,
@@ -291,12 +321,29 @@ async fn embedded_lifecycle_requests_preserve_explicit_workspace_roots() -> Resu
         /*remote_cwd_override*/ None,
     );
     assert_eq!(
+        (resume.sandbox, resume.permissions.as_deref()),
+        (None, None)
+    );
+    for (sandbox, permissions) in [
+        (start.sandbox, start.permissions),
+        (
+            resume.permission_defaults.as_ref().and_then(|p| p.sandbox),
+            resume
+                .permission_defaults
+                .as_ref()
+                .and_then(|p| p.permissions.clone()),
+        ),
+        (fork.sandbox, fork.permissions),
+    ] {
+        assert_eq!((sandbox, permissions.as_deref()), (None, Some("dev")));
+    }
+    assert_eq!(
         [
             start.runtime_workspace_roots,
             resume.runtime_workspace_roots,
             fork.runtime_workspace_roots
         ],
-        [expected.clone(), expected.clone(), expected]
+        [expected.clone(), None, expected]
     );
     Ok(())
 }

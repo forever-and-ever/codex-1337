@@ -39,6 +39,10 @@ struct AdmittedCatalog {
 #[derive(Default)]
 struct ReviewCatalogs(Mutex<Vec<Arc<AdmittedCatalog>>>);
 
+#[cfg(test)]
+#[path = "reviewer_config_tests.rs"]
+mod tests;
+
 async fn admitted_catalog(
     session: &Session,
     authority: &CapturedProvider,
@@ -83,6 +87,14 @@ pub(crate) async fn resolve_review_model(
     session: &Session,
     context: &GuardianReviewContext,
 ) -> anyhow::Result<(ReviewModel, Arc<CatalogModel>)> {
+    let (model, info, _) = resolve_with_catalog(session, context).await?;
+    Ok((model, info))
+}
+
+pub(super) async fn resolve_with_catalog(
+    session: &Session,
+    context: &GuardianReviewContext,
+) -> anyhow::Result<(ReviewModel, Arc<CatalogModel>, SharedModelsManager)> {
     let turn = context.turn();
     let authority = turn
         .extension_data
@@ -97,7 +109,7 @@ pub(crate) async fn resolve_review_model(
         .refresh
         .get()
         .is_some_and(|refresh| refresh.0.peek().is_some());
-    let resolved = resolve_review_model_from_catalog(&catalog.manager, context).await;
+    let mut resolved = resolve_review_model_from_catalog(&catalog.manager, context).await;
     let (review_model, _) = &resolved;
     if !refresh_completed
         && review_model.default_review_model_id == "codex-auto-review"
@@ -127,9 +139,9 @@ pub(crate) async fn resolve_review_model(
         });
         refresh.0.clone().await;
         adopt_publication(&catalog.manager, &session.services.models_manager).await;
-        return Ok(resolve_review_model_from_catalog(&catalog.manager, context).await);
+        resolved = resolve_review_model_from_catalog(&catalog.manager, context).await;
     }
-    Ok(resolved)
+    Ok((resolved.0, resolved.1, Arc::clone(&catalog.manager)))
 }
 
 async fn resolve_review_model_from_catalog(

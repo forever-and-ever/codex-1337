@@ -2,12 +2,27 @@
 //! Publish the final turn selection only after the caller has persisted the thread.
 
 use super::Session;
+use crate::state::RunningTask;
+use crate::state::TaskKind;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use std::sync::Arc;
 
-/// Turn input and turn-start injections have entered the rollout writer.
+/// The initial input and turn-start injections have entered the rollout writer.
 pub(super) struct RecordedTurnInput;
+
+impl RunningTask {
+    /// A flush can capture this turn's startup input even while later mail is in flight.
+    pub(super) fn is_recovery_candidate(&self) -> bool {
+        self.kind == TaskKind::Regular
+            && !self.cancellation_token.is_cancelled()
+            && self
+                .turn_context
+                .extension_data
+                .get::<RecordedTurnInput>()
+                .is_some()
+    }
+}
 
 impl Session {
     pub(crate) async fn recovered_turn_start_options(

@@ -1,4 +1,3 @@
-use super::super::ForkGoalContinuation;
 use super::super::ForkPermissionMode;
 use super::super::ResumeModelSettings;
 use super::super::ThreadParamsMode;
@@ -171,7 +170,6 @@ async fn resume_with_saved_server_profile() -> Result<()> {
             thread_id,
             /*last_turn_id*/ None,
             /*before_turn_id*/ None,
-            ForkGoalContinuation::StartIfIdle,
             /*current_permission_profile*/ None,
             /*name*/ None,
         )
@@ -256,16 +254,12 @@ async fn resume_with_saved_server_profile() -> Result<()> {
             permissions,
         )
         .await?;
-    assert_eq!(
-        resumed.session.runtime_workspace_roots,
-        config
-            .workspace_roots
-            .iter()
-            .map(codex_utils_path_uri::PathUri::from_abs_path)
-            .collect::<Vec<_>>()
+    let extra_uri = codex_utils_path_uri::PathUri::from_abs_path(
+        &codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(extra.path())?,
     );
+    assert!(!resumed.session.runtime_workspace_roots.contains(&extra_uri));
     assert!(
-        resumed
+        !resumed
             .session
             .permission_profile
             .file_system_sandbox_policy()

@@ -34,16 +34,27 @@ pub enum ThreadEvictionOutcome {
     NotCurrent,
 }
 
+/// Controls whether an idle child may discard state that cannot be restored from history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ThreadEvictionPolicy {
+    /// Existing explicit unload and capacity management behavior.
+    Standard,
+    /// Automatic observers are still attached and have not released this session.
+    PreserveSessionState,
+}
+
 impl ThreadManagerState {
     pub(crate) async fn try_evict_v2_thread(
         self: &Arc<Self>,
         thread: Arc<CodexThread>,
         membership: &AgentTreeMembership,
+        policy: ThreadEvictionPolicy,
     ) -> CodexResult<ThreadEvictionOutcome> {
         let Some(eligibility) = thread.idle_close_eligibility(std::time::Duration::ZERO) else {
             return Ok(ThreadEvictionOutcome::Busy);
         };
-        self.evict_idle_v2(thread, membership, eligibility).await
+        self.evict_idle_v2(thread, membership, eligibility, policy)
+            .await
     }
 }
 
@@ -262,7 +273,7 @@ impl V2Residency {
                 continue;
             }
             match manager
-                .try_evict_v2_thread(candidate_thread, membership)
+                .try_evict_v2_thread(candidate_thread, membership, ThreadEvictionPolicy::Standard)
                 .await
             {
                 Ok(ThreadEvictionOutcome::Evicted | ThreadEvictionOutcome::NotCurrent) => {

@@ -322,7 +322,7 @@ async fn host_restriction_survives_websocket_warmup() -> anyhow::Result<()> {
             allowed_tools: Some(vec![ToolName::namespaced("functions", "update_plan")]),
             ..Default::default()
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     fixture
         .codex
@@ -426,6 +426,7 @@ async fn startup_allowlist_controls_advertising_and_execution(
                 .insert(codex_protocol::tool_policy::ToolPolicyCeiling::NoTools);
         }
         options.thread_extension_init.insert(ToolPolicy {
+            sources: codex_extension_api::ToolSources::All,
             allowed_tools: Some(if tools.is_empty() {
                 vec![ToolName::plain("update_plan")]
             } else {

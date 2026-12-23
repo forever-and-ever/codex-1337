@@ -13,6 +13,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
+mod launch_flags;
 mod mcp_log_filter;
 mod web_search_only;
 
@@ -144,6 +145,7 @@ pub use exec_events::CollabToolCallStatus;
 pub use exec_events::CommandExecutionItem;
 pub use exec_events::CommandExecutionStatus;
 pub use exec_events::ErrorItem;
+pub use exec_events::ErrorSeverity;
 pub use exec_events::FileChangeItem;
 pub use exec_events::FileUpdateChange;
 pub use exec_events::ItemCompletedEvent;
@@ -156,6 +158,7 @@ pub use exec_events::McpToolCallStatus;
 pub use exec_events::PatchApplyStatus;
 pub use exec_events::PatchChangeKind;
 pub use exec_events::ReasoningItem;
+pub use exec_events::SubAgentActivityKind;
 pub use exec_events::ThreadErrorEvent;
 pub use exec_events::ThreadEvent;
 pub use exec_events::ThreadItem as ExecThreadItem;
@@ -274,7 +277,8 @@ fn exec_stderr_env_filter() -> (EnvFilter, Option<mcp_log_filter::McpWorkerFilte
     }
 }
 
-pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+    cli.apply_launch_flags()?;
     let cli = web_search_only::prepare(cli)?;
     if cli.trust && cli.ignore_user_config {
         anyhow::bail!(
@@ -286,6 +290,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     }
 
     let Cli {
+        launch_flags: _,
         command,
         strict_config,
         shared,
@@ -745,7 +750,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         state_db,
         command,
         config,
-        overrides,
+        mut overrides,
         daybreak_override,
         dangerously_bypass_approvals_and_sandbox,
         exec_span,
@@ -804,7 +809,15 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     }
 
     let default_cwd = config.cwd.to_path_buf();
-    let default_effort = config.model_reasoning_effort.clone();
+    // Match the TUI. Only explicit launch choices should displace saved settings.
+    if overrides.model.is_none() {
+        overrides.model = launch_value(&config, "model")
+            .and_then(|model| model.as_str())
+            .map(str::to_owned);
+    }
+    if overrides.model_provider.is_some() || launch_value(&config, "model_provider").is_some() {
+        overrides.model_provider = Some(config.model_provider_id.clone());
+    }
 
     let (initial_operation, prompt_summary) = match (&command, images) {
         (ExecCommand::Review(review_cli), _) => {
@@ -820,7 +833,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     None
                 }
             });
-            let prompt_text = resolve_prompt(prompt_arg);
+            let (prompt_text, text_elements) = resolve_root_prompt(prompt_arg);
             let mut items: Vec<UserInput> = imgs
                 .into_iter()
                 .chain(args.images.iter().cloned())
@@ -828,8 +841,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .collect();
             items.push(UserInput::Text {
                 text: prompt_text.clone(),
-                // CLI input doesn't track UI element ranges, so none are available here.
-                text_elements: Vec::new(),
+                text_elements,
             });
             let output_schema = load_output_schema(output_schema_path.clone());
             (
@@ -843,7 +855,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         (ExecCommand::Fork(args), imgs) => {
             let prompt_arg = args.prompt.clone();
             if let Some(prompt_arg) = prompt_arg {
-                let prompt_text = resolve_prompt(Some(prompt_arg));
+                let (prompt_text, text_elements) = resolve_root_prompt(Some(prompt_arg));
                 let mut items: Vec<UserInput> = imgs
                     .into_iter()
                     .chain(args.images.iter().cloned())
@@ -851,7 +863,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     .collect();
                 items.push(UserInput::Text {
                     text: prompt_text.clone(),
-                    text_elements: Vec::new(),
+                    text_elements,
                 });
                 let output_schema = load_output_schema(output_schema_path);
                 (
@@ -945,9 +957,24 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     }
 
     let mut daybreak_enabled = config.daybreak_enabled;
-    let mut resumed_workspace_roots = None;
     let mut first_turn_cwd = Some(default_cwd);
     let mut first_turn_workspace_roots = None;
+    let start_params = || ThreadStartParams {
+        model: overrides.model.clone(),
+        model_provider: overrides.model_provider.clone(),
+        experimental_raw_events: json_mode,
+        tool_policy: web_search_only::ceiling(&command),
+        ..thread_start_params_from_config(&config, &thread_source)
+    };
+    // Config can change while exec waits for stdin. Use the loaded thread's permissions.
+    let AppServerClient::InProcess(embedded_client) = &client else {
+        unreachable!("local exec uses an embedded app-server");
+    };
+    let read_permissions = async |thread: &AppServerThread| -> anyhow::Result<_> {
+        let id = ThreadId::from_string(&thread.id)?;
+        Ok(embedded_client.thread_permissions(id).await?)
+    };
+    let permissions;
     // Resolve resume and fork through existing app-server thread lifecycle APIs.
     let (history_mode, fallback_session_configured) = if let ExecCommand::Resume(args) = &command {
         if let Some(thread_id) =
@@ -963,18 +990,12 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             )
             .await
             .map_err(anyhow::Error::msg)?;
-            let AppServerClient::InProcess(embedded_client) = &client else {
-                unreachable!("local exec uses an embedded app-server");
-            };
-            let thread_id = ThreadId::from_string(&response.thread.id)
-                .map_err(|err| anyhow::anyhow!("invalid resumed thread id: {err}"))?;
-            let permissions = embedded_client.thread_permissions(thread_id).await?;
+            permissions = read_permissions(&response.thread).await?;
             let session_configured =
                 session_configured_from_thread_resume_response(&response, permissions.profile)
                     .map_err(anyhow::Error::msg)?;
             // Resume already chose the cwd and environments, including any explicit -C.
             first_turn_cwd = None;
-            resumed_workspace_roots = Some(permissions.workspace_roots);
             if !overrides.additional_writable_roots.is_empty() {
                 let mut roots = response
                     .runtime_workspace_roots
@@ -991,14 +1012,14 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .unwrap_or(false);
             (response.thread.history_mode, session_configured)
         } else {
-            let response =
-                start_thread(&client, &mut request_ids, &config, &thread_source, &command)
-                    .await
+            let response = start_thread(&client, &mut request_ids, start_params())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            permissions = read_permissions(&response.thread).await?;
+            let event =
+                session_configured_from_thread_start_response(&response, permissions.profile)
                     .map_err(anyhow::Error::msg)?;
-            let session_configured =
-                session_configured_from_thread_start_response(&response, &config)
-                    .map_err(anyhow::Error::msg)?;
-            (response.thread.history_mode, session_configured)
+            (response.thread.history_mode, event)
         }
     } else if let ExecCommand::Fork(args) = &command {
         let source_args = crate::cli::ResumeArgs {
@@ -1037,8 +1058,8 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 request_id: request_ids.next(),
                 params: ThreadForkParams {
                     thread_id: source_thread_id,
-                    model: config.model.clone(),
-                    model_provider: Some(config.model_provider_id.clone()),
+                    model: overrides.model.clone(),
+                    model_provider: overrides.model_provider.clone(),
                     cwd: Some(config.cwd.to_string_lossy().to_string()),
                     runtime_workspace_roots: Some(LegacyAppPathString::from_abs_paths(
                         &config.workspace_roots,
@@ -1051,7 +1072,6 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     ephemeral: config.ephemeral,
                     thread_source: Some(thread_source.clone()),
                     exclude_turns: true,
-                    defer_goal_continuation: !config.ephemeral,
                     ..ThreadForkParams::default()
                 },
             },
@@ -1059,6 +1079,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         )
         .await
         .map_err(anyhow::Error::msg)?;
+        permissions = read_permissions(&response.thread).await?;
         let session_configured = session_configured_from_thread_response(
             &response.thread.session_id,
             &response.thread.id,
@@ -1072,7 +1093,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             response.service_tier,
             response.approval_policy.to_core(),
             response.approvals_reviewer.to_core(),
-            config.permissions.effective_permission_profile(),
+            permissions.profile,
             response.active_permission_profile.map(Into::into),
             response.cwd,
             response.reasoning_effort,
@@ -1084,12 +1105,13 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             .unwrap_or(false);
         (response.thread.history_mode, session_configured)
     } else {
-        let response = start_thread(&client, &mut request_ids, &config, &thread_source, &command)
+        let response = start_thread(&client, &mut request_ids, start_params())
             .await
             .map_err(anyhow::Error::msg)?;
-        let session_configured = session_configured_from_thread_start_response(&response, &config)
+        permissions = read_permissions(&response.thread).await?;
+        let event = session_configured_from_thread_start_response(&response, permissions.profile)
             .map_err(anyhow::Error::msg)?;
-        (response.thread.history_mode, session_configured)
+        (response.thread.history_mode, event)
     };
 
     let primary_thread_id = fallback_session_configured.thread_id;
@@ -1113,13 +1135,11 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     // With --add-dir, report the host's effective grant after turn/start applies the additions.
     let summary_after_turn_start = !json_mode && first_turn_workspace_roots.is_some();
     if !summary_after_turn_start {
-        let workspace_roots =
-            resumed_workspace_roots.unwrap_or_else(|| config.effective_workspace_roots());
         event_processor.print_config_summary(
             &config,
             &prompt_summary,
             &session_configured,
-            &workspace_roots,
+            &permissions.workspace_roots,
         );
     }
     if !json_mode
@@ -1174,15 +1194,10 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 Some(program) => Some(program),
                 None if config.features.enabled(Feature::CliDaybreak) => {
                     daybreak::program_for_turn(
-                        &config.features,
+                        &config,
                         &client,
                         &mut request_ids,
-                        session_configured.thread_id,
-                        &session_configured.model,
-                        &session_configured.model_provider_id,
-                        config
-                            .model_providers
-                            .get(&session_configured.model_provider_id),
+                        &session_configured,
                         daybreak_enabled,
                     )
                     .await?
@@ -1215,7 +1230,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                         model: None,
                         service_tier: None,
                         service_tier_for_turn: None,
-                        effort: default_effort,
+                        effort: None,
                         summary: None,
                         personality: None,
                         output_schema,
@@ -1229,9 +1244,6 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             .await
             .map_err(anyhow::Error::msg)?;
             if summary_after_turn_start {
-                let AppServerClient::InProcess(embedded_client) = &client else {
-                    unreachable!("local exec uses an embedded app-server");
-                };
                 let permissions = embedded_client
                     .thread_permissions(primary_thread_id)
                     .await?;
@@ -1464,12 +1476,8 @@ async fn finish_turn(
 async fn start_thread(
     client: &AppServerClient,
     request_ids: &mut RequestIdSequencer,
-    config: &Config,
-    thread_source: &ThreadSource,
-    command: &ExecCommand,
+    mut params: ThreadStartParams,
 ) -> Result<ThreadStartResponse, String> {
-    let mut params = thread_start_params_from_config(config, thread_source);
-    params.tool_policy = web_search_only::ceiling(command);
     loop {
         match client
             .request_typed(ClientRequest::ThreadStart {
@@ -1505,8 +1513,6 @@ fn thread_start_params_from_config(
         )
     });
     ThreadStartParams {
-        model: config.model.clone(),
-        model_provider: Some(config.model_provider_id.clone()),
         runtime_workspace_roots: Some(LegacyAppPathString::from_abs_paths(&config.workspace_roots)),
         approval_policy: Some(config.permissions.approval_policy.value().into()),
         approvals_reviewer: Some(config.approvals_reviewer.into()),
@@ -1519,6 +1525,25 @@ fn thread_start_params_from_config(
         thread_source: Some(thread_source.clone()),
         ..ThreadStartParams::default()
     }
+}
+
+fn is_launch_source(source: &ConfigLayerSource) -> bool {
+    matches!(
+        source,
+        ConfigLayerSource::SessionFlags
+            | ConfigLayerSource::User {
+                profile: Some(_),
+                ..
+            }
+    )
+}
+
+fn launch_value<'a>(config: &'a Config, key: &str) -> Option<&'a codex_config::TomlValue> {
+    let layer = config
+        .config_layer_stack
+        .layers_high_to_low()
+        .find(|layer| layer.config.get(key).is_some())?;
+    is_launch_source(&layer.name).then(|| &layer.config[key])
 }
 
 struct InheritedThreadPermissions {
@@ -1553,16 +1578,7 @@ fn inherited_thread_permissions(
     for layer in config
         .config_layer_stack
         .layers_high_to_low()
-        .filter(|layer| {
-            matches!(
-                layer.name,
-                ConfigLayerSource::SessionFlags
-                    | ConfigLayerSource::User {
-                        profile: Some(_),
-                        ..
-                    }
-            )
-        })
+        .filter(|layer| is_launch_source(&layer.name))
     {
         explicit_approval_policy |= layer.config.get("approval_policy").is_some();
         explicit_reviewer |= layer.config.get("approvals_reviewer").is_some();
@@ -1632,8 +1648,8 @@ fn thread_resume_params_from_config(
     } = inherited_thread_permissions(config, overrides)?;
     Ok(ThreadResumeParams {
         thread_id,
-        model: config.model.clone(),
-        model_provider: Some(config.model_provider_id.clone()),
+        model: overrides.model.clone(),
+        model_provider: overrides.model_provider.clone(),
         cwd: (overrides.cwd.is_some() || runtime_workspace_roots.is_some())
             .then(|| config.cwd.to_string_lossy().into_owned()),
         runtime_workspace_roots,
@@ -1648,15 +1664,20 @@ fn thread_resume_params_from_config(
 }
 
 fn thread_config_overrides_from_config(config: &Config) -> Option<HashMap<String, Value>> {
-    config
-        .bypass_hook_trust
-        .then(|| HashMap::from([("bypass_hook_trust".to_string(), Value::Bool(true))]))
+    let mut overrides = HashMap::new();
+    if config.bypass_hook_trust {
+        overrides.insert("bypass_hook_trust".into(), Value::Bool(true));
+    }
+    if let Some(effort) = launch_value(config, "model_reasoning_effort") {
+        overrides.insert("model_reasoning_effort".into(), serde_json::json!(effort));
+    }
+    (!overrides.is_empty()).then_some(overrides)
 }
 
 fn permissions_selection_from_config(config: &Config) -> Option<String> {
     config
         .permissions
-        .active_permission_profile()
+        .permission_profile_for_launch()
         .map(permission_profile_id_from_active_profile)
 }
 
@@ -1708,7 +1729,7 @@ where
 
 fn session_configured_from_thread_start_response(
     response: &ThreadStartResponse,
-    config: &Config,
+    permission_profile: PermissionProfile,
 ) -> Result<SessionConfiguredEvent, String> {
     session_configured_from_thread_response(
         &response.thread.session_id,
@@ -1723,7 +1744,7 @@ fn session_configured_from_thread_start_response(
         response.service_tier.clone(),
         response.approval_policy.to_core(),
         response.approvals_reviewer.to_core(),
-        config.permissions.effective_permission_profile(),
+        permission_profile,
         response.active_permission_profile.clone().map(Into::into),
         response.cwd.clone(),
         response.reasoning_effort.clone(),
@@ -1862,6 +1883,9 @@ fn should_process_notification(
         ServerNotification::ItemStarted(notification) => {
             notification.thread_id == thread_id && notification.turn_id == turn_id
         }
+        ServerNotification::RawResponseItemCompleted(notification) => {
+            notification.thread_id == thread_id && notification.turn_id == turn_id
+        }
         ServerNotification::ModelRerouted(notification) => {
             notification.thread_id == thread_id && notification.turn_id == turn_id
         }
@@ -1915,6 +1939,7 @@ async fn maybe_backfill_turn_completed_items(
                     request_id: request_ids.next(),
                     params: ThreadItemsListParams {
                         thread_id: payload.thread_id.clone(),
+                        defer_images: false,
                         turn_id: Some(payload.turn.id.clone()),
                         cursor,
                         limit: None,
@@ -2548,7 +2573,7 @@ fn read_prompt_from_stdin(behavior: StdinPromptBehavior) -> Option<String> {
         StdinPromptBehavior::Forced => {}
         StdinPromptBehavior::OptionalAppend if stdin_is_terminal => return None,
         StdinPromptBehavior::OptionalAppend => {
-            eprintln!("Reading additional input from stdin...");
+            eprintln!("Reading additional input from stdin. Close stdin to start the turn.");
         }
     }
 

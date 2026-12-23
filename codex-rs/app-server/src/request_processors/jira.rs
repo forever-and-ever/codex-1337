@@ -14,8 +14,7 @@ impl ThreadRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let id = ThreadId::from_string(&params.thread_id)
             .map_err(|error| invalid_params(error.to_string()))?;
-        let thread = self
-            .read_thread_view(id, /*include_turns*/ false)
+        let thread = Box::pin(self.read_thread_view(id, /*include_turns*/ false))
             .await
             .map_err(super::thread_read_view_error)?;
         if !thread.cwd.as_path().is_absolute() {

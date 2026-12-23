@@ -1,4 +1,4 @@
-//! Live Activity transcript entries, Working labels, and bounded Goal / Reasoning display.
+//! Live Activity transcript entries, Working labels, and bounded reasoning display.
 
 use super::ChatWidget;
 use crate::history_cell::HistoryTimestamp;
@@ -98,7 +98,6 @@ fn activity_header(activity: &str) -> String {
 }
 
 pub(super) struct WorkStatusView<'a> {
-    pub goal: Option<&'a str>,
     pub reasoning: Option<&'a str>,
 }
 
@@ -107,39 +106,31 @@ impl WorkStatusView<'_> {
         if width == 0 {
             return Vec::new();
         }
-        let zones = self
-            .goal
-            .map(|goal| ("Goal", goal))
-            .into_iter()
-            .chain(self.reasoning.map(|text| ("Reasoning", text)));
-        let mut lines = Vec::new();
-        for (label, value) in zones {
-            // Goal text is user-controlled and unbounded; never lay out the full objective.
-            let bounded: String = value.chars().take(1024).collect();
-            let value = bounded.split_whitespace().collect::<Vec<_>>().join(" ");
-            let value: String = value.chars().filter(|ch| !ch.is_control()).collect();
-            let line = Line::from(vec![format!("{label:<9} ").dim(), value.into()]);
-            let mut wrapped = word_wrap_lines(
-                [line],
-                RtOptions::new(usize::from(width))
-                    .initial_indent(Line::from(" ".repeat(usize::from(LIVE_PREFIX_COLS))))
-                    .subsequent_indent(Line::from(" ".repeat(usize::from(
-                        width.saturating_sub(1).min(10 + LIVE_PREFIX_COLS),
-                    )))),
-            );
-            if wrapped.len() > 2 {
-                wrapped.truncate(2);
-                let last = &mut wrapped[1];
-                *last = truncate_line_to_width(last.clone(), usize::from(width - 1));
-                last.spans.push("…".dim());
-            }
-            lines.extend(
-                wrapped
-                    .into_iter()
-                    .map(|line| truncate_line_to_width(line, usize::from(width))),
-            );
+        let Some(value) = self.reasoning else {
+            return Vec::new();
+        };
+        let bounded: String = value.chars().take(1024).collect();
+        let value = bounded.split_whitespace().collect::<Vec<_>>().join(" ");
+        let value: String = value.chars().filter(|ch| !ch.is_control()).collect();
+        let line = Line::from(vec!["Reasoning ".dim(), value.into()]);
+        let mut wrapped = word_wrap_lines(
+            [line],
+            RtOptions::new(usize::from(width))
+                .initial_indent(Line::from(" ".repeat(usize::from(LIVE_PREFIX_COLS))))
+                .subsequent_indent(Line::from(" ".repeat(usize::from(
+                    width.saturating_sub(1).min(10 + LIVE_PREFIX_COLS),
+                )))),
+        );
+        if wrapped.len() > 2 {
+            wrapped.truncate(2);
+            let last = &mut wrapped[1];
+            *last = truncate_line_to_width(last.clone(), usize::from(width - 1));
+            last.spans.push("…".dim());
         }
-        lines
+        wrapped
+            .into_iter()
+            .map(|line| truncate_line_to_width(line, usize::from(width)))
+            .collect()
     }
 }
 

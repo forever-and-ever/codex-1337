@@ -1421,10 +1421,7 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
 
         let goal = "Inspect only; do not publish.";
         test.codex
-            .record_user_goal_update(codex_core::context::UserGoalUpdate::Set {
-                objective: Some(goal.to_owned()),
-                status: None,
-            })
+            .inject_response_items(vec![core_test_support::responses::user_message_item(goal)])
             .await?;
         let snapshot = child
             .guardian_root_snapshot()

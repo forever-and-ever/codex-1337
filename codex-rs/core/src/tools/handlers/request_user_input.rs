@@ -37,10 +37,11 @@ impl RequestUserInputHandler {
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let ToolInvocation {
             session,
-            turn,
+            step_context,
             call_id,
             ..
         } = invocation;
+        let turn = &step_context.turn;
         let verify = turn.config.features.enabled(Feature::GuardianApproval);
         let response = session
             .prompt_user(turn.as_ref(), call_id.into(), args, verify)

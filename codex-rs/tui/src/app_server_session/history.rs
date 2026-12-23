@@ -135,6 +135,7 @@ pub(crate) fn thread_items_page_params(
 ) -> ThreadItemsListParams {
     ThreadItemsListParams {
         thread_id: thread_id.to_string(),
+        defer_images: false,
         turn_id: turn_id.map(str::to_string),
         cursor: cursor.map(ThreadItemsListCursor::Opaque),
         limit: Some(limit),
@@ -218,6 +219,7 @@ impl HistoryCursor {
                 .request_typed(ClientRequest::ThreadTurnsList {
                     request_id,
                     params: ThreadTurnsListParams {
+                        defer_images: false,
                         thread_id: thread_id.to_string(),
                         cursor: Some(cursor.clone()),
                         limit: Some(limit),

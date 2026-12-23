@@ -12,6 +12,7 @@ use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ModelServiceTier;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::SPEED_TIER_FAST;
 
 pub(super) fn subscription_uses_standard_tier(config: &crate::legacy_core::config::Config) -> bool {
@@ -107,12 +108,22 @@ impl ChatWidget {
             && self.status_account_display() == Some(&StatusAccountDisplay::ApiKey)
     }
 
-    pub(crate) fn sync_service_tier_commands(&mut self) {
+    pub(crate) fn sync_model_commands(&mut self) {
+        self.bottom_pane
+            .set_persistent_command_description(self.persistent_command_description());
+        self.refresh_persistent_indicator_for_time_tick();
         let commands = self.current_model_service_tier_commands();
         self.bottom_pane
             .set_service_tier_commands_enabled(!commands.is_empty());
         let mut speeds = crate::slash_command_settings::ModelSpeeds::new();
-        let selected_model = self.selected_model();
+        let (selected_model, effort) = self.selected_model_and_effort();
+        // All selection paths, including shortcuts and staged Cloud choices, refresh here.
+        if let Some(effort) = effort
+            && effort != ReasoningEffort::Persistent
+        {
+            self.effort_before_persistent
+                .insert(self.active_mode_kind(), effort);
+        }
         for model in self.model_catalog.models() {
             let tiers: Vec<_> = self
                 .model_speed_tiers(model)
@@ -125,7 +136,12 @@ impl ChatWidget {
                 speeds.insert(Some(model.model.clone()), tiers);
             }
         }
-        self.bottom_pane.set_service_tier_commands(commands, speeds);
+        let description = (!selected_model.is_empty()).then(|| {
+            let model = self.model_display_name_for(&selected_model);
+            format!("{model} · choose model and reasoning effort")
+        });
+        self.bottom_pane
+            .set_model_commands(description, commands, speeds);
     }
 
     pub(super) fn available_model_service_tiers(&self) -> impl Iterator<Item = &ModelServiceTier> {
@@ -181,6 +197,13 @@ impl ChatWidget {
         self.current_model_service_tier_commands()
             .into_iter()
             .find(|tier| tier.name.eq_ignore_ascii_case(SPEED_TIER_FAST))
+    }
+
+    pub(super) fn selected_model_and_effort(&self) -> (String, Option<ReasoningEffort>) {
+        (
+            self.selected_model().to_owned(),
+            self.current_reasoning_effort(),
+        )
     }
 
     pub(super) fn selected_model(&self) -> &str {

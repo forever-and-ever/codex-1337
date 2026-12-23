@@ -301,6 +301,12 @@ async fn daemon_startup(command: &str) -> Result<()> {
             args.extend(["--search".into(), "--approve-for-me".into()]);
             steps.push_back(("GPT-5.6-Terra", b"/status\r"));
             "Server:Localbackgroundserver"
+        } else if command == "resume-fresh" {
+            args.extend(["--sandbox", "read-only", "resume", "--approve-for-me", "--add-dir", ".", "--strict-config"].map(String::from));
+            steps.push_back(("Nosessionsyet", b"\x1b"));
+            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back(("Sessionstatus", b"\x1b[C"));
+            "Approveforme"
         } else if custom_oss {
             args.extend(["--oss".into(), "-m".into(), "gpt-5.6-terra".into()]);
             if command == "oss-custom-cli" {

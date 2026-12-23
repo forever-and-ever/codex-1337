@@ -3,7 +3,6 @@
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::config::Constrained;
-use codex_core::context::UserGoalUpdate;
 use codex_protocol::AgentPath;
 use codex_protocol::approvals::GuardianAssessmentStatus;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -507,7 +506,7 @@ async fn guardian_stale_approval_replaces_review_and_preserves_earlier_context()
         ]))
         .await?;
 
-    // Update authorization through the public goal API while each allow is held in flight.
+    // Change user authorization while each approval is in flight.
     // The second invalidation must still preserve the checkpoint from the earlier action.
     let guidance = [
         "The pending marker should contain one line.",
@@ -520,12 +519,7 @@ async fn guardian_stale_approval_replaces_review_and_preserves_earlier_context()
         tokio::time::timeout(Duration::from_secs(20), model.wait_for_request_count(count))
             .await
             .context("wait for pending review")?;
-        test.codex
-            .record_user_goal_update(UserGoalUpdate::Set {
-                objective: Some(objective.to_owned()),
-                status: None,
-            })
-            .await?;
+        codex_core::test_support::record_test_delegation(&test.codex, objective).await?;
         release.send(()).expect("release stale approval");
     }
     wait_for_event(&test.codex, |event| {

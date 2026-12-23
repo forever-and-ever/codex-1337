@@ -1,8 +1,6 @@
 //! Agent-turn lifecycle state for `ChatWidget`.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
-use std::time::Instant;
 
 use codex_utils_sleep_inhibitor::SleepInhibitor;
 
@@ -11,6 +9,9 @@ pub(super) struct TurnLifecycleState {
     pub(super) sleep_inhibitor: SleepInhibitor,
     /// Tracks whether codex-core currently considers an agent turn to be in progress.
     pub(super) agent_turn_running: bool,
+    /// Pin the running turn's behavior even if the next turn's settings change.
+    pub(super) persistent_turn: bool,
+    pub(super) sleep_item_id: Option<String>,
     pub(super) running_from_history: bool,
     pub(super) elapsed_at_idle: Option<(String, std::time::Duration)>,
     pub(super) last_turn_id: Option<String>,
@@ -18,10 +19,8 @@ pub(super) struct TurnLifecycleState {
     pub(super) has_turn_history: bool,
     /// Server confirmed admission to a turn whose live start we have yet to process.
     pub(super) admitted_turn_id: Option<String>,
-    pub(super) budget_limited_turn_ids: HashSet<String>,
     /// False records an untimed turn boundary that may still receive a completion label.
     pub(super) rendered_completion_turn_ids: HashMap<String, bool>,
-    pub(super) goal_status_active_turn_started_at: Option<Instant>,
 }
 
 impl TurnLifecycleState {
@@ -29,39 +28,43 @@ impl TurnLifecycleState {
         Self {
             sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),
             agent_turn_running: false,
+            persistent_turn: false,
+            sleep_item_id: None,
             running_from_history: false,
             elapsed_at_idle: None,
             last_turn_id: None,
             has_turn_history: false,
             admitted_turn_id: None,
-            budget_limited_turn_ids: HashSet::new(),
             rendered_completion_turn_ids: HashMap::new(),
-            goal_status_active_turn_started_at: None,
         }
     }
 
-    pub(super) fn start(&mut self, now: Instant) {
+    pub(super) fn start(&mut self) {
         self.agent_turn_running = true;
+        self.sleep_item_id = None;
         self.running_from_history = false;
-        self.goal_status_active_turn_started_at = Some(now);
         self.sleep_inhibitor.set_turn_running(/*turn_running*/ true);
     }
 
     pub(super) fn finish(&mut self) {
         self.agent_turn_running = false;
+        self.persistent_turn = false;
+        self.sleep_item_id = None;
         self.running_from_history = false;
-        self.goal_status_active_turn_started_at = None;
         self.sleep_inhibitor
             .set_turn_running(/*turn_running*/ false);
+    }
+
+    pub(super) fn is_persistent_turn(&self) -> bool {
+        self.agent_turn_running && self.persistent_turn
     }
 
     pub(super) fn is_running_or_admitted(&self) -> bool {
         self.agent_turn_running || self.admitted_turn_id.is_some()
     }
 
-    pub(super) fn restore_running(&mut self, running: bool, now: Instant) {
+    pub(super) fn restore_running(&mut self, running: bool) {
         self.agent_turn_running = running;
-        self.goal_status_active_turn_started_at = running.then_some(now);
         self.sleep_inhibitor.set_turn_running(running);
     }
 
@@ -71,7 +74,6 @@ impl TurnLifecycleState {
         self.elapsed_at_idle = None;
         self.has_turn_history = false;
         self.admitted_turn_id = None;
-        self.budget_limited_turn_ids.clear();
         self.rendered_completion_turn_ids.clear();
     }
 
@@ -79,14 +81,6 @@ impl TurnLifecycleState {
         self.sleep_inhibitor = SleepInhibitor::new(enabled);
         self.sleep_inhibitor
             .set_turn_running(self.agent_turn_running);
-    }
-
-    pub(super) fn mark_budget_limited(&mut self, turn_id: String) {
-        self.budget_limited_turn_ids.insert(turn_id);
-    }
-
-    pub(super) fn take_budget_limited(&mut self, turn_id: &str) -> bool {
-        self.budget_limited_turn_ids.remove(turn_id)
     }
 }
 
@@ -98,24 +92,12 @@ mod tests {
     fn start_and_finish_update_running_state() {
         let mut state = TurnLifecycleState::new(/*prevent_idle_sleep*/ false);
 
-        state.start(Instant::now());
+        state.start();
         assert!(state.agent_turn_running);
-        assert!(state.goal_status_active_turn_started_at.is_some());
         assert!(state.sleep_inhibitor.is_turn_running());
 
         state.finish();
         assert!(!state.agent_turn_running);
-        assert!(state.goal_status_active_turn_started_at.is_none());
         assert!(!state.sleep_inhibitor.is_turn_running());
-    }
-
-    #[test]
-    fn budget_limited_turn_ids_are_consumed() {
-        let mut state = TurnLifecycleState::new(/*prevent_idle_sleep*/ false);
-
-        state.mark_budget_limited("turn-1".to_string());
-
-        assert!(state.take_budget_limited("turn-1"));
-        assert!(!state.take_budget_limited("turn-1"));
     }
 }

@@ -20,6 +20,7 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
+use core_test_support::wait_for_event_match;
 use http::Method;
 use http::StatusCode;
 use pretty_assertions::assert_eq;
@@ -40,8 +41,11 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
+use wiremock::matchers::method;
+use wiremock::matchers::path;
 
 const FIRST_RETRY_MIN_DELAY: Duration = Duration::from_millis(180);
 const FIRST_RETRY_MAX_DELAY: Duration = Duration::from_millis(220);
@@ -1343,7 +1347,7 @@ async fn websocket_provider_errors_are_terminal(
                 config.model_provider.request_max_retries = Some(2);
                 config.model_provider.stream_max_retries = Some(2);
             })
-            .build_with_websocket_server(&server)
+            .build_with_prewarmed_websocket(&server)
             .await?;
 
         submit_user_input(&test, "surface the provider error").await?;
@@ -1383,7 +1387,7 @@ async fn websocket_usage_limit_with_malformed_nested_headers_is_terminal() -> Re
             config.model_provider.request_max_retries = Some(2);
             config.model_provider.stream_max_retries = Some(2);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     submit_user_input(&test, "surface the usage limit").await?;
@@ -1605,24 +1609,222 @@ async fn websocket_backpressure_recovers(pushback: serde_json::Value, seconds: u
     wait_for_retry(&mut telemetry, &retry).await;
     wait_for_turn_completion(&test).await;
     let connections = server.connections();
-    assert_eq!(connections.iter().map(Vec::len).sum::<usize>(), 3);
-    assert_eq!(connections.len(), 2);
+    assert_eq!(
+        connections.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    assert_eq!(
+        telemetry.events.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    );
     server.shutdown().await;
 
     Ok(())
 }
 
-/// A long first overload or rate-limit wait must be visible and interruptible.
-#[test_case::test_case(503, "server_is_overloaded", CodexErrorInfo::ServerOverloaded; "overload")]
-#[test_case::test_case(429, "rate_limit_exceeded", CodexErrorInfo::RateLimitExceeded; "rate_limit")]
+/// Advised WebSocket failures reach HTTP after the existing retry budget. HTTP
+/// recovery uses its own retry budget and honors the preceding advice deadlines.
+#[tokio::test(flavor = "current_thread")]
+async fn websocket_upgrade_rejection_uses_retry_after() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let prewarm_rejection = Mock::given(method("GET"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(/*s*/ 503))
+        .up_to_n_times(/*n*/ 1)
+        .expect(/*r*/ 1)
+        .mount_as_scoped(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/responses"))
+        .respond_with(
+            ResponseTemplate::new(/*s*/ 500)
+                .insert_header("Retry-After", "1")
+                .set_body_json(json!({ "error": { "code": "server_error" } })),
+        )
+        .mount(&server)
+        .await;
+    let http_overload = ResponseTemplate::new(/*s*/ 500)
+        .insert_header("Retry-After", "0")
+        .set_body_json(json!({ "error": { "code": "server_error" } }));
+    let response_mock = responses::mount_response_sequence(
+        &server,
+        vec![
+            http_overload,
+            ResponseTemplate::new(/*s*/ 200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(responses::sse(vec![
+                    responses::ev_response_created("recovered"),
+                    responses::ev_completed("recovered"),
+                ])),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.model_catalog = Some(bundled_models_response().expect("bundled models"));
+            config.model_provider.supports_websockets = true;
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(1);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    // Prewarm is best effort; start the advised failures in the sampling retry loop.
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        prewarm_rejection.wait_until_satisfied(),
+    )
+    .await?;
+    drop(prewarm_rejection);
+    let start = Instant::now();
+    submit_user_input(&test, "retry the rejected websocket upgrade").await?;
+    wait_for_turn_completion(&test).await;
+
+    // Both WebSocket advice deadlines apply, including the one before transport fallback.
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    let requests = server.received_requests().await.unwrap_or_default();
+    let methods = requests
+        .iter()
+        .filter(|request| request.url.path() == "/v1/responses")
+        .map(|request| request.method.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(methods, vec!["GET", "GET", "GET", "POST", "POST"]);
+    assert_eq!(response_mock.requests().len(), 2);
+    Ok(())
+}
+
+/// Wrapped websocket rate limits honor nested advice.
+#[tokio::test(flavor = "current_thread")]
+async fn websocket_error_uses_nested_retry_after() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let mut telemetry = RetryTelemetryCapture::install();
+    let error = json!({
+        "type": "error",
+        "status": 429,
+        "headers": {"Retry-After": "5"},
+        "error": {
+            "type": "rate_limit_error",
+            "code": "rate_limit_exceeded",
+            "message": "Please wait.",
+            "headers": {"retry-after": 1}
+        }
+    });
+    let server = responses::start_websocket_server(vec![
+        vec![
+            vec![
+                responses::ev_response_created("prewarm"),
+                responses::ev_completed("prewarm"),
+            ],
+            vec![error],
+        ],
+        vec![vec![
+            responses::ev_response_created("recovered"),
+            responses::ev_completed("recovered"),
+        ]],
+    ])
+    .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.model_catalog = Some(bundled_models_response().expect("bundled models"));
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(1);
+        })
+        .build_with_websocket_server(&server)
+        .await?;
+
+    let warmup = server
+        .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)
+        .await;
+    assert_eq!(warmup.body_json()["generate"].as_bool(), Some(false));
+    submit_user_input(&test, "recover from the websocket error").await?;
+    let retry = telemetry.next_retry().await;
+    assert!(retry.delay <= Duration::from_secs(1));
+    assert_eq!(
+        (
+            retry.attempt,
+            retry.layer.as_str(),
+            retry.operation.as_str()
+        ),
+        (1, "stream", "sampling")
+    );
+    assert!(wait_for_retry(&mut telemetry, &retry).await >= Duration::from_secs(1));
+    wait_for_turn_completion(&test).await;
+    assert_eq!(
+        server
+            .connections()
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    assert_eq!(
+        telemetry.events.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    );
+    server.shutdown().await;
+
+    Ok(())
+}
+
 #[tokio::test]
-async fn websocket_reports_first_long_retry(
+async fn interactive_http_429_waits_even_without_retries() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(0);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    submit_user_input(&test, "surface the retry delay").await?;
+    let retry = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::StreamError(error) => Some(error.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        retry.codex_error_info,
+        Some(codex_protocol::protocol::CodexErrorInfo::RateLimitExceeded)
+    );
+    assert!(retry.message.contains("60s"), "{retry:?}");
+    test.codex.submit(Op::Interrupt).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnAborted(_))
+    })
+    .await;
+    Ok(())
+}
+
+/// Capacity waits, with or without server advice, must be visible and interruptible.
+#[test_case::test_case(503, "server_is_overloaded", Some("360"), CodexErrorInfo::ServerOverloaded; "overload")]
+#[test_case::test_case(429, "rate_limit_exceeded", Some("360"), CodexErrorInfo::RateLimitExceeded; "rate_limit")]
+#[test_case::test_case(429, "rate_limit_exceeded", None, CodexErrorInfo::RateLimitExceeded; "headerless_rate_limit")]
+#[tokio::test(flavor = "current_thread")]
+async fn websocket_reports_capacity_retry(
     status: u16,
     code: &str,
+    advice: Option<&str>,
     expected: CodexErrorInfo,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    let mut telemetry = RetryTelemetryCapture::install();
+    let mut error = json!({"code": code});
+    if let Some(seconds) = advice {
+        error["headers"] = json!({"Retry-After": seconds});
+    }
     let server = responses::start_websocket_server(vec![vec![
         vec![
             responses::ev_response_created("prewarm"),
@@ -1631,7 +1833,7 @@ async fn websocket_reports_first_long_retry(
         vec![json!({
             "type": "error",
             "status": status,
-            "error": {"code": code, "headers": {"Retry-After": "360"}}
+            "error": error
         })],
     ]])
     .await;
@@ -1644,18 +1846,29 @@ async fn websocket_reports_first_long_retry(
         })
         .build_with_websocket_server(&server)
         .await?;
-    server
+    let warmup = server
         .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)
         .await;
+    assert_eq!(warmup.body_json()["generate"].as_bool(), Some(false));
     submit_user_input(&test, "wait for capacity").await?;
 
-    let EventMsg::StreamError(error) =
-        wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::StreamError(_))).await
+    let EventMsg::StreamError(error) = wait_for_event(&test.codex, |ev| {
+        matches!(
+            ev,
+            EventMsg::StreamError(_) | EventMsg::Error(_) | EventMsg::TurnComplete(_)
+        )
+    })
+    .await
     else {
-        unreachable!()
+        panic!("a capacity error should wait for recovery");
     };
     assert!(error.message.contains("Retrying in"), "{error:?}");
     assert_eq!(error.codex_error_info, Some(expected));
+    let retry = telemetry.next_retry().await;
+    assert_eq!(retry.attempt, 1);
+    if advice.is_none() {
+        assert_eq!(retry.delay, Duration::from_secs(5));
+    }
 
     test.codex.submit(Op::Interrupt).await?;
     wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;

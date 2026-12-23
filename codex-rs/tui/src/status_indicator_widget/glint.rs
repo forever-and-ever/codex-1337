@@ -10,13 +10,12 @@ impl StatusIndicator<'_> {
     /// clock does.
     pub(super) fn schedule_glint(&self) {
         let row = self.row;
-        if !row.animations_enabled && self.timer.display_started_at.is_none() {
+        if !row.animations_enabled {
             return;
         }
-        let moving = row.animations_enabled
-            && (row.effects.progress
-                || (row.effects.shimmer
-                    && !crate::text_formatting::contains_rtl_or_arabic_number(row.header())));
+        let moving = row.effects.progress
+            || (row.effects.shimmer
+                && !crate::text_formatting::contains_rtl_or_arabic_number(row.header()));
         if moving {
             row.frame_requester.schedule_glint_in(Duration::ZERO);
         } else if let Some(after) = self.timer.next_tick_delay(Instant::now()) {

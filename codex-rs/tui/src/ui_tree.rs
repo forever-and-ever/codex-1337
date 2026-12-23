@@ -6,6 +6,8 @@ mod render;
 mod theme;
 
 pub(crate) use render::PreparedUiTree;
+#[cfg(test)]
+pub(crate) use render::counted_layout;
 use theme::Color;
 use theme::TextWeight;
 

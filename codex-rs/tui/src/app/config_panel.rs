@@ -156,8 +156,12 @@ impl App {
                 },
             )
             .await?;
-            LocalSettings::from_bootstrap(&bootstrap, self.local_settings.codex_home.clone())
-                .map_err(std::io::Error::other)
+            LocalSettings::from_bootstrap(
+                &bootstrap,
+                self.local_settings.codex_home.clone(),
+                crate::system_motion::mode(),
+            )
+            .map_err(std::io::Error::other)
         }
         .await
         .wrap_err_with(|| format!("Failed to rebuild config for cwd {}", config_cwd.display()))

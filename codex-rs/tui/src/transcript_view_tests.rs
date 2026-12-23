@@ -1547,14 +1547,23 @@ fn user_prompt_keeps_bracket_without_a_terminal_palette() {
 }
 
 #[test]
-fn spoken_prompt_selection_keeps_its_fallback_contrast() {
+fn spoken_prompt_selection_keeps_its_surface_contrast() {
     use crate::history_cell::new_spoken_user_prompt;
     use ratatui::style::Color;
     use ratatui::style::Modifier;
 
-    crate::terminal_palette::with_test_default_colors(
-        /*colors*/ None::<crate::terminal_probe::DefaultColors>,
-        || {
+    for colors in [
+        None,
+        Some(crate::terminal_probe::DefaultColors {
+            fg: (30, 30, 30),
+            bg: (255, 255, 255),
+        }),
+        Some(crate::terminal_probe::DefaultColors {
+            fg: (238, 238, 238),
+            bg: (16, 16, 16),
+        }),
+    ] {
+        crate::terminal_palette::with_test_default_colors(colors, || {
             let cells: Vec<Arc<dyn HistoryCell>> =
                 vec![Arc::new(new_spoken_user_prompt("one\nnext".into()))];
             let width = 32;
@@ -1589,6 +1598,6 @@ fn spoken_prompt_selection_keeps_its_fallback_contrast() {
                 assert_eq!((newline.fg, newline.bg), (Color::Reset, Color::Reset));
                 assert!(newline.modifier.contains(Modifier::REVERSED));
             }
-        },
-    );
+        });
+    }
 }

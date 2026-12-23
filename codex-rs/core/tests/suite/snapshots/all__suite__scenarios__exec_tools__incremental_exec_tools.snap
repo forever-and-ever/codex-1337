@@ -6,8 +6,8 @@ Scenario: A catalogue change amends the nested-tool roster in one developer mess
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=7abc235ead813cff):
-        - namespace/functions; hash=0a7ab62abecf3723
+00:additional_tools/developer (1; hash=fd0e889de7231ec8):
+        - namespace/functions; hash=6eb2c0a0b85da854
           - custom/exec
           - function/wait
           - custom/python
@@ -112,8 +112,8 @@ Scenario: A catalogue change amends the nested-tool roster in one developer mess
 
 ## Window 2 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=7abc235ead813cff):
-        - namespace/functions; hash=0a7ab62abecf3723
+00:additional_tools/developer (1; hash=fd0e889de7231ec8):
+        - namespace/functions; hash=6eb2c0a0b85da854
           - custom/exec
           - function/wait
           - custom/python
@@ -220,8 +220,8 @@ Scenario: A catalogue change amends the nested-tool roster in one developer mess
 
 ## Window 3 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=7abc235ead813cff):
-        - namespace/functions; hash=0a7ab62abecf3723
+00:additional_tools/developer (1; hash=fd0e889de7231ec8):
+        - namespace/functions; hash=6eb2c0a0b85da854
           - custom/exec
           - function/wait
           - custom/python
@@ -336,8 +336,8 @@ Scenario: A catalogue change amends the nested-tool roster in one developer mess
 
 ## Window 4 (after request 13: input diverged at item 00)
 -- request 14 (turn) --
-00:additional_tools/developer (1; hash=bc5184a13c37ce22):
-        - namespace/functions; hash=1ef5eb1407172b68
+00:additional_tools/developer (1; hash=1bf826f868a04aa3):
+        - namespace/functions; hash=d3fe35ab43fe8735
           - custom/exec
           - function/wait
           - custom/python

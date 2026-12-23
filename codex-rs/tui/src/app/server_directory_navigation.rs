@@ -541,6 +541,11 @@ impl App {
         {
             return Err("Requested permission policy cannot be preserved by /cd.".into());
         }
+        if matches!(input.history, DirectoryHistory::Fork) {
+            input
+                .permissions
+                .preserve_on_directory_fork(&mut config, approval.is_some())?;
+        }
         let local_settings = self.local_settings.reloaded(&config);
         let keymap = RuntimeKeymap::from_config(&local_settings.tui.keymap)?;
         config.service_tier = self.chat_widget.configured_service_tier();
@@ -690,7 +695,6 @@ impl App {
                 ready.context.input.thread_id(),
                 None,
                 None,
-                crate::app_server_session::ForkGoalContinuation::DeferUntilNextTurn,
                 ready.context.input.permissions.selection(),
                 None,
             )),

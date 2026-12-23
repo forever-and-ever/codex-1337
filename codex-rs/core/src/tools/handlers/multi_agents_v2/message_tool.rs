@@ -40,10 +40,11 @@ pub(super) async fn handle_agent_message_tool(
 ) -> Result<FunctionToolOutput, FunctionCallError> {
     let ToolInvocation {
         session,
-        turn,
+        step_context,
         call_id,
         ..
     } = invocation;
+    let turn = step_context.turn.clone();
     let receiver_thread_id = resolve_agent_target(&session, &turn, &target).await?;
     analytics.set_receiver(receiver_thread_id);
     let resume_config =

@@ -836,7 +836,7 @@ async fn guardian_cleanup_drops_stale_reviews_and_restores_mcp_status() {
 
     let rendered = render_bottom_popup(&chat, /*width*/ 72);
     assert_chatwidget_snapshot!(
-        "guardian_goal_continuation_drops_stale_reviews",
+        "guardian_continuation_drops_stale_reviews",
         normalize_snapshot_paths(rendered)
     );
 

@@ -31,16 +31,13 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
     )
     .await?;
     connections.list_all_tools().await;
-    let revision = crate::connection_manager::boundary::catalog_revisions(
-        &connections,
-        &[],
-        &HashSet::new(),
-        crate::connection_manager::boundary::CatalogReadMode::Current,
-    )
-    .await
-    .expect("Apps catalog is ready");
+    let revision =
+        crate::connection_manager::boundary::catalog_revisions(&connections, &[], &HashSet::new())
+            .await
+            .expect("Apps catalog is ready");
     let runtime = McpRuntime::empty(/*prefix_mcp_tool_names*/ true);
     runtime.current.store(Arc::new(PublishedMcpRuntime {
+        startup_input: None,
         connections: connections.clone(),
         config: Some(Arc::new(crate::mcp::tests::test_mcp_config(
             home.path().to_path_buf(),
@@ -94,14 +91,9 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
         "stale tools reached the shared cache"
     );
     assert!(
-        crate::connection_manager::boundary::catalog_revisions(
-            &connections,
-            &[],
-            &HashSet::new(),
-            crate::connection_manager::boundary::CatalogReadMode::Current
-        )
-        .await
-        .as_ref()
+        crate::connection_manager::boundary::catalog_revisions(&connections, &[], &HashSet::new(),)
+            .await
+            .as_ref()
             == Some(&revision),
         "a stale fetch invalidated the existing client catalog"
     );

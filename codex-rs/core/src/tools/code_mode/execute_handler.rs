@@ -117,9 +117,9 @@ impl CodeModeExecuteHandler {
                 call_id.as_str(),
                 args.code.as_str(),
             );
-        exec.session
-            .services
-            .code_mode_service
+        let code_mode = &exec.session.services.code_mode_service;
+        let starting = code_mode
+            .dispatch_broker
             .mark_cell_ready_for_dispatch(&cell_id, originating_call);
         let response = started_cell.initial_response().await.map_err(|error| {
             scope.finish(codex_protocol::code_mode::CodeModeStatus::Interrupted);
@@ -135,17 +135,11 @@ impl CodeModeExecuteHandler {
         // Yielded cells keep running, so terminal lifecycle is only emitted
         // here when the first response also ended the runtime.
         if matches!(response, codex_code_mode::RuntimeResponse::Yielded { .. }) {
-            telemetry.record_cell_timing(
-                &cell_id,
-                codex_extension_api::CodeModeCellTiming::ExecYielded,
-            );
+            starting.record_yield(&exec.session, &call_id);
         } else {
             scope.terminal_admitted().await;
             code_cell_trace.record_ended(&response);
-            exec.session
-                .services
-                .code_mode_service
-                .finish_cell_dispatch(&cell_id);
+            drop(starting);
             exec.session
                 .services
                 .analytics_events_client
@@ -198,7 +192,7 @@ impl CodeModeExecuteHandler {
         skip_all,
         fields(
             conversation.id = %invocation.session.thread_id,
-            turn_id = invocation.turn.sub_id.as_str(),
+            turn_id = invocation.step_context.turn.sub_id.as_str(),
             call_id = trace_id(&invocation.call_id),
             cell.id = tracing::field::Empty,
             outcome = "interrupted",
@@ -212,13 +206,13 @@ impl CodeModeExecuteHandler {
         let originating_call = invocation.originating_call().await;
         let ToolInvocation {
             session,
-            turn,
             step_context,
             call_id,
             tool_name,
             payload,
             ..
         } = invocation;
+        let turn = step_context.turn.clone();
 
         let mut telemetry = CodeModeToolCallGuard::new(
             &session,

@@ -5,7 +5,6 @@ mod project;
 mod queued_item;
 mod rollout_migration_state;
 mod thread_attachment;
-mod thread_goal;
 mod thread_metadata;
 mod thread_metadata_builder;
 
@@ -33,8 +32,6 @@ pub use thread_attachment::ThreadAttachmentArchiveFilter;
 pub use thread_attachment::ThreadAttachmentOwner;
 pub use thread_attachment::ThreadAttachmentOwnerPage;
 pub use thread_attachment::ThreadAttachmentPage;
-pub use thread_goal::ThreadGoal;
-pub use thread_goal::ThreadGoalStatus;
 pub use thread_metadata::Anchor;
 pub use thread_metadata::BackfillStats;
 pub use thread_metadata::ExtractionOutcome;
@@ -48,7 +45,6 @@ pub use thread_metadata::ThreadSectionsPage;
 pub use thread_metadata::ThreadsPage;
 pub use thread_metadata_builder::ThreadMetadataBuilder;
 
-pub(crate) use thread_goal::ThreadGoalRow;
 pub(crate) use thread_metadata::ThreadRow;
 pub(crate) use thread_metadata::anchor_from_item;
 pub(crate) use thread_metadata::datetime_to_epoch_millis;

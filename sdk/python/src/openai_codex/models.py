@@ -30,8 +30,6 @@ from .generated.v2_all import (
     ReasoningSummaryTextDeltaNotification as ReasoningSummaryTextDeltaNotification,
     ReasoningTextDeltaNotification as ReasoningTextDeltaNotification,
     TerminalInteractionNotification as TerminalInteractionNotification,
-    ThreadGoalClearedNotification as ThreadGoalClearedNotification,
-    ThreadGoalUpdatedNotification as ThreadGoalUpdatedNotification,
     ThreadNameUpdatedNotification as ThreadNameUpdatedNotification,
     ThreadStartedNotification as ThreadStartedNotification,
     ThreadTokenUsageUpdatedNotification as ThreadTokenUsageUpdatedNotification,

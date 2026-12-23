@@ -119,6 +119,7 @@ impl codex_extension_api::ContextContributor for GuardianMemoryContextProbe {
         &'a self,
         _session_store: &'a codex_extension_api::ExtensionData,
         thread_store: &'a codex_extension_api::ExtensionData,
+        _step_store: &'a codex_extension_api::ExtensionData,
     ) -> codex_extension_api::ExtensionFuture<'a, Vec<codex_extension_api::PromptFragment>> {
         Box::pin(async move {
             if thread_store
@@ -2092,7 +2093,6 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
             /*rejected_audio_file_ids*/ Default::default(),
             crate::compact::CompactedHistoryMetadata {
                 source_history: None,
-                input_goal_ids: Default::default(),
                 message: String::new(),
                 window: crate::compact::CompactionWindow::Existing {
                     number: window_number,
@@ -2683,7 +2683,6 @@ async fn guardian_review_retries_two_parse_failures_then_approves() -> anyhow::R
     let invocation = crate::tools::context::ToolInvocation {
         session: Arc::clone(&session),
         step_context: crate::session::step_context::StepContext::for_test(Arc::clone(&turn)),
-        turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
@@ -3285,7 +3284,6 @@ async fn guardian_ephemeral_retry_preserves_parallel_trunk_and_fork_history() ->
         )),
     }
 }
-
 #[tokio::test]
 async fn guardian_review_session_config_clears_context_overrides_for_distinct_effective_model() {
     let server = start_mock_server().await;
@@ -3397,6 +3395,7 @@ async fn guardian_review_session_config_isolates_parent_customizations() {
         ResolvedModelMessages::bundled(),
         /*deny_threshold_basis_points*/ None,
         ReviewRetrieval::ConversationHistory,
+        /*managed_reviewer*/ None,
     )
     .expect("guardian config");
 
@@ -3454,6 +3453,7 @@ async fn guardian_review_session_config_allows_pinned_disabled_feature() {
         ResolvedModelMessages::bundled(),
         /*deny_threshold_basis_points*/ None,
         ReviewRetrieval::ConversationHistory,
+        /*managed_reviewer*/ None,
     )
     .expect("guardian config should continue when a disabled feature is pinned on");
 
@@ -3520,6 +3520,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
         ResolvedModelMessages::from_model(&model),
         /*deny_threshold_basis_points*/ None,
         ReviewRetrieval::ConversationHistory,
+        /*managed_reviewer*/ None,
     )
     .expect("guardian config");
 

@@ -57,8 +57,10 @@ impl ToolExecutor<ToolInvocation> for WorkStatusHandler {
                     /*success*/ Some(true),
                 )))
             };
-            if invocation.turn.session_source.is_internal()
-                || crate::guardian::is_basic_session_source(&invocation.turn.session_source)
+            if invocation.step_context.turn.session_source.is_internal()
+                || crate::guardian::is_basic_session_source(
+                    &invocation.step_context.turn.session_source,
+                )
             {
                 return reply("Work status suppressed for this session.".into());
             }
@@ -75,7 +77,7 @@ impl ToolExecutor<ToolInvocation> for WorkStatusHandler {
             };
             let truncated = activity.chars().count() > WorkStatus::MAX_ACTIVITY_CHARS;
             let status = WorkStatus {
-                turn_id: invocation.turn.sub_id.clone(),
+                turn_id: invocation.step_context.turn.sub_id.clone(),
                 activity: activity
                     .chars()
                     .take(WorkStatus::MAX_ACTIVITY_CHARS)
@@ -84,7 +86,10 @@ impl ToolExecutor<ToolInvocation> for WorkStatusHandler {
             };
             invocation
                 .session
-                .send_event(&invocation.turn, EventMsg::WorkStatusUpdated(status))
+                .send_event(
+                    &invocation.step_context.turn,
+                    EventMsg::WorkStatusUpdated(status),
+                )
                 .await;
             reply(if truncated {
                 format!(

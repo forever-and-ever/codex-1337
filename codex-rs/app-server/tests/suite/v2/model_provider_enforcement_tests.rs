@@ -64,9 +64,7 @@ async fn provider_requirement_changes_reject_inputs_to_existing_threads(
     // Use a dedicated server because this test asserts that no traffic reaches it.
     let other = MockServer::builder().start().await;
     let home = TempDir::new()?;
-    MockResponsesConfig::new(gateway.uri())
-        .enable_feature(codex_features::Feature::Goals)
-        .write(home.path())?;
+    MockResponsesConfig::new(gateway.uri()).write(home.path())?;
     let requirements = format!(
         r#"
 model_provider = "gateway"
@@ -115,16 +113,6 @@ base_url = "{}/v1"
         })
         .await?;
 
-    let id = server
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({
-                "threadId": started.thread.id, "objective": "Original goal"
-            })),
-        )
-        .await?;
-    let _: codex_app_server_protocol::ThreadGoalSetResponse = server.read_response(id).await?;
-
     let updated = if required_selection == "other" {
         requirements.replace("model_provider = \"gateway\"", "model_provider = \"other\"")
     } else {
@@ -155,10 +143,6 @@ base_url = "{}/v1"
             }}),
         ),
         (
-            "thread/goal/set",
-            json!({"threadId": started.thread.id, "objective": "Blocked objective"}),
-        ),
-        (
             "turn/start",
             json!({ "threadId": started.thread.id, "input": input }),
         ),
@@ -178,28 +162,6 @@ base_url = "{}/v1"
         assert_eq!(error.error, expected_error);
     }
 
-    let id = server
-        .send_raw_request(
-            "thread/goal/get",
-            Some(json!({"threadId": started.thread.id})),
-        )
-        .await?;
-    let goal: codex_app_server_protocol::ThreadGoalGetResponse = server.read_response(id).await?;
-    assert_eq!(goal.goal.expect("existing goal").objective, "Original goal");
-    let id = server
-        .send_raw_request(
-            "thread/goal/set",
-            Some(json!({"threadId": started.thread.id, "status": "paused"})),
-        )
-        .await?;
-    let _: codex_app_server_protocol::ThreadGoalSetResponse = server.read_response(id).await?;
-    let id = server
-        .send_raw_request(
-            "thread/goal/clear",
-            Some(json!({"threadId": started.thread.id})),
-        )
-        .await?;
-    let _: codex_app_server_protocol::ThreadGoalClearResponse = server.read_response(id).await?;
     let id = server
         .send_raw_request(
             "thread/queue/start",
@@ -245,22 +207,13 @@ base_url = "{}/v1"
         server.read_stream_until_notification_message("turn/completed"),
     )
     .await??;
-    for (method, params) in [
-        (
-            "thread/compact/start",
-            json!({"threadId": started.thread.id}),
-        ),
-        (
-            "thread/goal/set",
-            json!({"threadId": started.thread.id, "objective": "Blocked new goal"}),
-        ),
-    ] {
-        let id = server.send_raw_request(method, Some(params)).await?;
-        let error = server
-            .read_stream_until_error_message(RequestId::Integer(id))
-            .await?;
-        assert_eq!(error.error, expected_error);
-    }
+    let method = "thread/compact/start";
+    let params = json!({"threadId": started.thread.id});
+    let id = server.send_raw_request(method, Some(params)).await?;
+    let error = server
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert_eq!(error.error, expected_error);
     assert_eq!(gateway.requests().await.len(), 1);
     let other_requests = other.received_requests().await.expect("recorded requests");
     assert!(

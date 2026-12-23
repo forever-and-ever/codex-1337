@@ -28,6 +28,11 @@ impl Session {
         &self,
         tools: Vec<codex_protocol::dynamic_tools::DynamicToolSpec>,
     ) -> CodexResult<()> {
+        if self.tool_policy.dynamic_tools_only() {
+            return Err(CodexErr::UnsupportedOperation(
+                "Dynamic tools are fixed by the startup tool policy.".into(),
+            ));
+        }
         let _settings_guard = acquire_persistence_lock(self).await;
         if let Some(live_thread) = self.live_thread() {
             let config = self.get_config().await;
@@ -84,6 +89,10 @@ pub(super) async fn update(
     let mut updates = prepare_update(overrides, &session.services.selected_capability_roots);
     updates.persist_effort = updates.step_settings.effort.is_some()
         || updates.step_settings.collaboration_mode.is_some();
+    updates.select_permissions = updates.step_settings.approval_policy.is_some()
+        || updates.step_settings.approvals_reviewer.is_some()
+        || updates.permission_profile.is_some()
+        || updates.sandbox_policy.is_some();
     updates.host_acceptance_in_reply = reply_requested;
     let commit = session.update_settings(updates).await?;
     let active_turn = session.active_turn.lock().await;
@@ -154,8 +163,7 @@ pub(super) fn prepare_update(
 }
 
 /// Acquires the shared permit before capturing or changing persistent settings.
-/// Nonreentrant: holders never reacquire it and materialize only through
-/// `Session::try_ensure_rollout_materialized_under`.
+/// Nonreentrant: do not materialize a rollout while holding it.
 pub(crate) async fn acquire_persistence_lock(session: &Session) -> SemaphorePermit<'_> {
     session
         .thread_settings_persistence

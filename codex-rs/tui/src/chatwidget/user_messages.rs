@@ -168,6 +168,7 @@ pub(crate) struct ThreadInputState {
     /// None for drafts recovered after their entire view was evicted.
     pub(super) current_collaboration_mode: Option<CollaborationMode>,
     pub(super) active_collaboration_mask: Option<CollaborationModeMask>,
+    pub(super) effort_before_persistent: HashMap<super::ModeKind, ReasoningEffortConfig>,
     pub(super) plan_mode_reasoning_effort: Option<ReasoningEffortConfig>,
     #[serde(default)]
     pub(super) status_surface_overrides: StatusSurfaceOverrides,
@@ -178,6 +179,16 @@ pub(crate) struct ThreadInputState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadInputStateRestoreMode {
     pub(crate) preserve_in_flight_turn: bool,
+}
+
+impl UserMessage {
+    pub(super) fn prepend_prefix(&mut self, prefix: &str) {
+        self.text.insert_str(0, prefix);
+        for element in &mut self.text_elements {
+            element.byte_range.start += prefix.len();
+            element.byte_range.end += prefix.len();
+        }
+    }
 }
 
 impl From<String> for UserMessage {
@@ -823,7 +834,7 @@ pub(super) fn recalled_mentions_display(
         .collect();
     (
         bindings,
-        ChatWidget::display_with_recalled_spans(items, spans),
+        ChatWidget::display_with_recalled_spans(items, spans, &HashSet::new()),
     )
 }
 
@@ -905,12 +916,13 @@ impl ChatWidget {
     }
 
     pub(crate) fn user_message_display_from_inputs(items: &[UserInput]) -> UserMessageDisplay {
-        Self::display_with_recalled_spans(items, Vec::new())
+        Self::display_with_recalled_spans(items, Vec::new(), &HashSet::new())
     }
 
     fn display_with_recalled_spans(
         items: &[UserInput],
         spans: Vec<TextElement>,
+        unassigned: &HashSet<usize>,
     ) -> UserMessageDisplay {
         if items
             .iter()
@@ -971,6 +983,7 @@ impl ChatWidget {
             }
         }
 
+        text_elements.retain(|element| !unassigned.contains(&element.byte_range.start));
         if !spans.is_empty() {
             text_elements.extend(spans);
             text_elements.sort_by_key(|element| element.byte_range.start);

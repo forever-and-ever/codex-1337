@@ -13,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CUT_PREFIXES = (
+    "codex-rs/ext/goal/",
+    "codex-rs/app-server/src/request_processors/thread_goal_processor",
+    "codex-rs/tui/src/chatwidget/goal_",
     "codex-rs/model-provider/src/gcp/",
     "codex-rs/app-server-protocol/src/protocol/v2/gcp.rs",
     "codex-rs/app-server/src/request_processors/account_processor/gcp_setup",
@@ -105,7 +108,8 @@ CUT_REFERENCES = re.compile(
     r"\b(?:ambient_pet|tui_pet|pet_picker|pet_selection)\w*|\btextarea_right_reserve\b"
     r"|\b(?:TuiPetAnchor|PetSelected|PetDisabled|PetPreview\w*|ConfiguredPetLoaded)\b"
     r"|\b(?:mod gcp|GcpModelProvider|GcpSetupParams|GcpSetupResponse|gcp_setup)\b"
-    r"|SlashCommand::(?:Pets|Ide|Import)\b|\b(?:mod pets|pets::)"
+    r"|\b(?:codex_goal_extension|ThreadGoalSetParams|ThreadGoalGetParams|ThreadGoalClearParams)\b"
+    r"|SlashCommand::(?:Goal|Pets|Ide|Import)\b|\b(?:mod pets|pets::)"
     r"|\b(?:IdeContextState|set_ide_context_active|maybe_apply_ide_context)\b"
     r"|(?:mod |crate::)ide_context\b"
     r"|\b(?:mod |pub use )external_agent_(?:config|migration)\w*"
@@ -191,6 +195,8 @@ def main() -> int:
         "ExternalAgentMemoryImport",
         "ExternalMigration",
         "GcpSetupWizard",
+        "Goals",
+        "DeferGoalTools",
         "LocalThreadStoreCompression",
     ):
         if not re.search(

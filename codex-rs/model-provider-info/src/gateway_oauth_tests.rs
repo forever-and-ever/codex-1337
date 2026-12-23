@@ -175,10 +175,10 @@ fn usage_url_follows_the_gateway_credential_origin_policy() {
 }
 
 #[test]
-fn usage_url_rejects_builtin_provider_credentials() {
+fn usage_url_rejects_builtin_providers() {
     for mut info in [
         ModelProviderInfo {
-            name: "Gateway".into(),
+            name: crate::OPENAI_PROVIDER_NAME.into(),
             requires_openai_auth: true,
             ..Default::default()
         },
@@ -192,7 +192,11 @@ fn usage_url_rejects_builtin_provider_credentials() {
         },
     ] {
         info.base_url = Some("https://gateway.example.test/v1".into());
-        info.usage_url = Some("https://usage.example.test/v1/usage/me".into());
-        assert!(info.validate().unwrap_err().contains("own authentication"));
+        info.usage_url = Some("https://gateway.example.test/v1/usage/me".into());
+        assert!(
+            info.validate()
+                .unwrap_err()
+                .contains("requires a custom provider")
+        );
     }
 }

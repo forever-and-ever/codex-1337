@@ -210,25 +210,6 @@ macro_rules! assert_chatwidget_snapshot {
     }};
 }
 
-fn next_goal_draft(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
-    expected_thread_id: ThreadId,
-) -> crate::goal_files::GoalDraft {
-    loop {
-        let event = rx.try_recv().expect("expected goal draft event");
-        if let AppEvent::SetThreadGoalDraft {
-            thread_id,
-            draft,
-            mode,
-        } = event
-        {
-            assert_eq!(thread_id, expected_thread_id);
-            assert_eq!(mode, crate::app_event::ThreadGoalSetMode::ConfirmIfExists);
-            return draft;
-        }
-    }
-}
-
 mod app_server;
 mod approval_requests;
 #[path = "tests/backend_banners_tests.rs"]
@@ -253,8 +234,6 @@ mod dynamic_activity_tests;
 mod exec_flow;
 #[path = "tests/farm_tests.rs"]
 mod farm_tests;
-mod goal_menu;
-mod goal_validation;
 mod guardian;
 pub(crate) mod helpers;
 #[path = "tests/history_projection.rs"]
