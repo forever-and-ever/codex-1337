@@ -669,8 +669,13 @@ pub(crate) fn assign_missing_item_id(
 }
 
 impl Session {
-    fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
+    fn compaction_resume_metadata(
+        &self,
+        state: &SessionState,
+        replacement: &[ResponseItemEnvelope],
+    ) -> CompactionResumeMetadata {
         CompactionResumeMetadata {
+            transcript_messages: Some(self.transcript.checkpoint(replacement)),
             next_item_ordinal: None,
             rejected_audio_file_ids: state.history.rejected_audio_file_ids(),
             spawn_environment_grant: state
@@ -5319,7 +5324,7 @@ impl Session {
                 .set_world_state_baseline(world_state_baseline.clone());
             let resume_metadata = CompactionResumeMetadata {
                 observation_clock_floor_ms,
-                ..self.compaction_resume_metadata(&state)
+                ..self.compaction_resume_metadata(&state, &replacement_history)
             };
             let compacted_item = CompactedItem {
                 message: metadata.message,

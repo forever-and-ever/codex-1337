@@ -124,7 +124,7 @@ impl PreambleCell {
         heading
     }
 
-    fn summary_lines(&self) -> Vec<Line<'static>> {
+    fn summary_lines(&self, reported_input: Option<u64>) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         for section in [
             PreambleSection::Instructions,
@@ -174,7 +174,7 @@ impl PreambleCell {
                 }
             }
         }
-        if let Some(reported) = self.reported_input_tokens {
+        if let Some(reported) = reported_input.or(self.reported_input_tokens) {
             lines.push(row(
                 CensusCount::Counted(reported),
                 /*depth*/ 0,
@@ -298,10 +298,24 @@ impl FeedEntry for PreambleCell {
         expanded: &FoldState,
         mode: super::output_provenance::OutputMode,
     ) -> ActivityParts {
+        self.body(expanded, mode, None)
+    }
+}
+
+impl PreambleCell {
+    pub(crate) fn body(
+        &self,
+        expanded: &FoldState,
+        mode: super::output_provenance::OutputMode,
+        reported_input: Option<u64>,
+    ) -> ActivityParts {
         use super::output_provenance::OutputProvenance;
         use super::output_provenance::mark_lines;
-        let mut lines: Vec<HyperlinkLine> =
-            self.summary_lines().into_iter().map(Into::into).collect();
+        let mut lines: Vec<HyperlinkLine> = self
+            .summary_lines(reported_input)
+            .into_iter()
+            .map(Into::into)
+            .collect();
         mark_lines(&mut lines, OutputProvenance::Client);
         let mut controls = Vec::new();
         if self.raw.is_some() || !self.sources.is_empty() {

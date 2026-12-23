@@ -13,15 +13,24 @@ enum CompactionMode {
     RemoteV2,
 }
 
-#[test_case(CompactionMode::Local; "local")]
-#[test_case(CompactionMode::RemoteV2; "remote v2")]
+#[test_case(CompactionMode::Local, true; "local")]
+#[test_case(CompactionMode::RemoteV2, true; "remote v2")]
+#[test_case(CompactionMode::Local, false; "opening without usage")]
 #[tokio::test]
-async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()> {
+async fn compaction_preserves_updated_summary(mode: CompactionMode, opening_usage: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
     let mut bodies = vec![
-        paused_response("pause", "pause-call"),
+        if opening_usage {
+            paused_response("pause", "pause-call")
+        } else {
+            sse(vec![
+                ev_response_created("pause"),
+                pause_call("pause-call"),
+                json!({"type": "response.completed", "response": {"id": "pause"}}),
+            ])
+        },
         sse(vec![
             ev_function_call(
                 "plan",
@@ -152,6 +161,22 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
         .collect::<Vec<_>>();
     assert_eq!(preambles.len(), 2);
     assert_ne!(preambles[0].window_id, preambles[1].window_id);
+    // Each opening request names its own census, even when a later step
+    // seals the first bill. A large intermediate step must not claim it.
+    let openings = items.iter().filter_map(|line| {
+        let RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. } = &line.item else {
+            return None;
+        };
+        let codex_protocol::items::TurnItem::StepAdmission(step) = &event.item else {
+            return None;
+        };
+        Some((step.response_id.as_str(), step.preamble_id.as_deref()?))
+    }).collect::<std::collections::BTreeSet<_>>();
+    let mut expected = std::collections::BTreeSet::from([("done", preambles[1].id.as_str())]);
+    if opening_usage {
+        expected.insert(("pause", preambles[0].id.as_str()));
+    }
+    assert_eq!(openings, expected);
     for preamble in &preambles {
         assert!(preamble.raw.is_none());
         assert!(preamble.sources.iter().any(|source| matches!(

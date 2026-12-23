@@ -45,6 +45,14 @@ the absence of a bill. A child must not borrow a parent's usage measurement.
 On the first side-chat request show both the developer policy and the
 inherited-history delimiter before the direct question.
 
+Compaction can retain a prompt but omit its transcript event from the
+resume suffix. Restoring that suffix must preserve the prompt's ownership.
+An identical second occurrence still needs its own witness.
+
+The expanded Preamble shows the provider's whole-request input count
+only for the request that opened it. A missing report stays absent; no
+later step can supply it. The local census is independent of this count.
+
 Disclosure is evidence of request preparation, not proof of delivery or a
 charge. It must survive a missing usage report, a new model, cancellation
 and an absent frontend. Recording the evidence must not change the request.

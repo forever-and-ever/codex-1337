@@ -494,6 +494,7 @@ fn thread_items_list_round_trips() {
             ThreadItemPayload::StepAdmission(StepAdmissionItem {
                 id: "item_1".into(),
                 response_id: "response-1".into(),
+                preamble_id: None,
                 read_tokens: 10,
                 thinking_tokens: None,
                 output_tokens: 2,

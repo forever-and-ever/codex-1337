@@ -223,7 +223,7 @@ async fn fork_context_excludes_items_after_frozen_cutoff() {
         .await
         .expect("read source metadata");
 
-    let context = load_for_fork(lineage, Some(history_base))
+    let context = load_for_fork(&store, lineage, Some(history_base))
         .await
         .expect("load frozen fork context");
 
@@ -280,6 +280,7 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
             unreachable!();
         };
         compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+            transcript_messages: None,
             next_item_ordinal: None,
             rejected_audio_file_ids: Default::default(),
             spawn_environment_grant: None,
@@ -305,7 +306,7 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
         // The usable compaction should stop the scan before it reaches this missing segment.
         std::fs::remove_file(root_path).expect("remove older segment after resolving lineage");
 
-        let context = load_for_fork(lineage, /*history_base*/ None)
+        let context = load_for_fork(&store, lineage, /*history_base*/ None)
             .await
             .expect("resolve version without reading older segments");
         source_meta.meta.multi_agent_version = stored_version.or(Some(MultiAgentVersion::V2));
@@ -358,7 +359,7 @@ async fn fork_version_respects_inherited_segment_cutoffs() {
         .await
         .expect("read child metadata");
 
-    let context = load_for_fork(lineage, /*history_base*/ None)
+    let context = load_for_fork(&store, lineage, /*history_base*/ None)
         .await
         .expect("recover version from inherited prefix");
     source_meta.meta.multi_agent_version = Some(MultiAgentVersion::V2);

@@ -88,12 +88,12 @@ impl Session {
         &self,
         turn_context: &TurnContext,
         input: &Submission<'_>,
-    ) {
+    ) -> Option<String> {
         let window_id = {
             let state = self.state.lock().await;
             let id = state.auto_compact_window_ids().window_id.clone();
             if state.preamble_window.as_ref() == Some(&id) {
-                return;
+                return None;
             }
             id
         };
@@ -109,8 +109,9 @@ impl Session {
         let response_id = format!("context:{window_id}");
         let turn_id = &turn_context.sub_id;
         let completed_at_ms = crate::turn_timing::now_unix_timestamp_ms();
+        let id = format!("preamble:{turn_id}:{response_id}");
         let preamble = PreambleItem {
-            id: format!("preamble:{turn_id}:{response_id}"),
+            id: id.clone(),
             response_id,
             window_id: Some(window_id.to_string()),
             parts,
@@ -132,6 +133,7 @@ impl Session {
         )
         .await;
         self.state.lock().await.preamble_window = Some(window_id);
+        Some(id)
     }
 }
 

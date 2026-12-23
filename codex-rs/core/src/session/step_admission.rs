@@ -10,6 +10,7 @@
 //! its request's prompt is gone.
 
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use codex_history::RolloutItem;
 use codex_protocol::items::TurnItem;
@@ -103,6 +104,7 @@ struct Admitted {
 /// Text-only admission evidence; request attachments are released before streaming.
 pub(super) struct PreparedStepAdmission {
     prompt_len: usize,
+    preamble_id: OnceLock<String>,
     previous: Option<allocation::Capture<Admitted>>,
 }
 
@@ -163,6 +165,7 @@ impl Session {
         };
         PreparedStepAdmission {
             prompt_len: prompt.input.len(),
+            preamble_id: OnceLock::new(),
             previous: previous.map(|(response_id, start)| allocation::Capture {
                 response_id,
                 admitted: admit(
@@ -198,6 +201,7 @@ impl Session {
                     reported_reasoning_tokens.filter(|thinking| *thinking <= output_tokens);
                 StepMark {
                     item: StepAdmissionItem {
+                        preamble_id: prompt.preamble_id.into_inner(),
                         id: format!("step:{response_id}"),
                         response_id: response_id.to_string(),
                         completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
@@ -280,7 +284,9 @@ impl Session {
         prepared: &PreparedStepAdmission,
         input: Submission<'_>,
     ) {
-        self.disclose_preamble(&step.turn, &input).await;
+        if let Some(id) = self.disclose_preamble(&step.turn, &input).await {
+            prepared.preamble_id.get_or_init(|| id);
+        }
         let items = input.items;
         let mut projection = self.transcript.projection();
         let Admitted {

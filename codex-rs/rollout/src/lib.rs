@@ -35,6 +35,8 @@ pub(crate) mod session_index;
 mod sqlite_metrics;
 pub mod state_db;
 pub mod test_support;
+mod transcript_stamp;
+pub use transcript_stamp::TranscriptStamp;
 mod writer_lock;
 
 pub use codex_history::CompactedItem;

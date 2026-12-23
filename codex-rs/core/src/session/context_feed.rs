@@ -8,6 +8,7 @@ use super::step_context::StepContext;
 use crate::client_common::Prompt;
 use codex_api::AnthropicRequest;
 use codex_api::ResponsesApiRequest;
+use codex_history::ResponseItemEnvelope;
 use codex_history::RolloutItem;
 use codex_protocol::ContextSource;
 use codex_protocol::items::AgentMessageContent;
@@ -19,51 +20,44 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::step_admission::ArrivalKind;
 use codex_protocol::step_admission::ArrivalSource;
-use codex_protocol::user_input::UserInput;
-use sha2::Digest;
-use sha2::Sha256;
+use codex_rollout::TranscriptStamp as Stamp;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-struct Stamp([u8; 32]);
-
-impl Stamp {
-    // Length framing distinguishes two adjacent blocks from their concatenation.
-    fn new<'a>(parts: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut digest = Sha256::new();
-        for part in parts {
-            digest.update(part.len().to_le_bytes());
-            digest.update(part.as_bytes());
-        }
-        Self(digest.finalize().into())
+fn input_stamp(role: &str, id: &str, content: &[ContentItem]) -> Stamp {
+    if role == "user" {
+        // The transcript represents an attachment once, not as text
+        // labels around a second copy of the media.
+        Stamp::message(
+            role,
+            id,
+            crate::event_mapping::user_input_parts(content).filter_map(|(_, part)| readable(part)),
+        )
+    } else {
+        Stamp::message(role, id, content.iter().filter_map(readable))
     }
+}
 
-    fn message<'a>(role: &'a str, id: &'a str, blocks: impl Iterator<Item = &'a str>) -> Self {
-        Self::new(["message", role, id].into_iter().chain(blocks))
-    }
+fn call_stamp(id: &str, namespace: Option<&str>, name: &str, payload: &str) -> Stamp {
+    Stamp::new(["call", id, namespace.unwrap_or_default(), name, payload])
+}
 
-    fn call(id: &str, namespace: Option<&str>, name: &str, payload: &str) -> Self {
-        Self::new(["call", id, namespace.unwrap_or_default(), name, payload])
-    }
-
-    fn arrival(kind: ArrivalKind, label: &str, source: &ArrivalSource) -> Self {
-        let class = match kind {
-            ArrivalKind::Injection => "injection",
-            ArrivalKind::InterAgent => "agent",
-            ArrivalKind::User => "user",
-        };
-        match source {
-            ArrivalSource::Captured { blocks } => Self::new(
-                [class, label]
-                    .into_iter()
-                    .chain(blocks.iter().map(String::as_str)),
-            ),
-            ArrivalSource::ToolDeclarations { text } => Self::new(["tools", text]),
-            ArrivalSource::Unavailable | ArrivalSource::Legacy => Self::new([class, label]),
-        }
+fn arrival_stamp(kind: ArrivalKind, label: &str, source: &ArrivalSource) -> Stamp {
+    let class = match kind {
+        ArrivalKind::Injection => "injection",
+        ArrivalKind::InterAgent => "agent",
+        ArrivalKind::User => "user",
+    };
+    match source {
+        ArrivalSource::Captured { blocks } => Stamp::new(
+            [class, label]
+                .into_iter()
+                .chain(blocks.iter().map(String::as_str)),
+        ),
+        ArrivalSource::ToolDeclarations { text } => Stamp::new(["tools", text]),
+        ArrivalSource::Unavailable | ArrivalSource::Legacy => Stamp::new([class, label]),
     }
 }
 
@@ -121,19 +115,7 @@ impl Projection {
     fn observe(&mut self, item: &TurnItem) {
         match item {
             TurnItem::UserMessage(user) => {
-                let id = user.source_response_item_id.as_deref().unwrap_or_default();
-                let key = Stamp::message(
-                    "user",
-                    id,
-                    user.content.iter().filter_map(|part| {
-                        if let UserInput::Text { text, .. } = part {
-                            Some(text.as_str())
-                        } else {
-                            None
-                        }
-                    }),
-                );
-                *self.messages.entry(key).or_default() += 1;
+                *self.messages.entry(Stamp::prompt(user)).or_default() += 1;
             }
             TurnItem::AgentMessage(reply) => {
                 let key = Stamp::message(
@@ -147,7 +129,7 @@ impl Projection {
                 *self.messages.entry(key).or_default() += 1;
             }
             TurnItem::ToolInput(input) => {
-                let key = Stamp::call(
+                let key = call_stamp(
                     &input.call_id,
                     input.name.namespace.as_deref(),
                     &input.name.name,
@@ -165,7 +147,7 @@ impl Projection {
             TurnItem::Arrival(row) => {
                 *self
                     .window
-                    .entry(Stamp::arrival(row.kind, &row.label, &row.source))
+                    .entry(arrival_stamp(row.kind, &row.label, &row.source))
                     .or_default() += 1;
             }
             _ => {}
@@ -202,8 +184,35 @@ impl Transcript {
         }
     }
 
+    /// The paginated reader can start at this checkpoint, with none of
+    /// the events that witnessed its retained input. Save the intersection,
+    /// not the entire ledger, and spend each occurrence at most once.
+    pub(super) fn checkpoint(&self, replacement: &[ResponseItemEnvelope]) -> Vec<String> {
+        let mut seen = self.projection();
+        replacement
+            .iter()
+            .filter_map(|entry| seen.claim_message(&entry.item))
+            .map(|(_, stamp)| stamp.encoded())
+            .collect()
+    }
+
     pub(super) fn restore(&self, items: &[RolloutItem]) {
         let mut receipts = Projection::default();
+        // A full replay already contains the events. Never spend the same
+        // prompt twice by counting a checkpoint as another publication.
+        let suffix = match items {
+            [RolloutItem::SessionMeta(_), tail @ ..] => tail,
+            _ => items,
+        };
+        if let [RolloutItem::Compacted(checkpoint), ..] = suffix
+            && let Some(replacement) = &checkpoint.replacement_history
+            && let Some(saved) = checkpoint
+                .resume_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.transcript_messages.as_deref())
+        {
+            receipts.restore_messages(saved, replacement);
+        }
         for item in items {
             match item {
                 RolloutItem::EventMsg { event, .. } => match event.native_event() {
@@ -245,8 +254,8 @@ impl Transcript {
     }
 }
 
-fn spend(receipts: &mut HashMap<Stamp, usize>, key: Stamp) -> bool {
-    if let Some(remaining) = receipts.get_mut(&key)
+fn spend(count: Option<&mut usize>) -> bool {
+    if let Some(remaining) = count
         && *remaining > 0
     {
         *remaining -= 1;
@@ -261,7 +270,36 @@ pub(super) enum MessageOwner {
 }
 
 impl Projection {
+    pub(super) fn restore_messages(
+        &mut self,
+        saved: &[String],
+        replacement: &[ResponseItemEnvelope],
+    ) {
+        // A fork can inherit a filtered checkpoint. Intersect again so a
+        // removed item cannot cover a new arrival with the same payload.
+        let mut recorded = HashMap::new();
+        for encoded in saved {
+            *recorded.entry(encoded.as_str()).or_default() += 1;
+        }
+        for entry in replacement {
+            if let ResponseItem::Message {
+                role, id, content, ..
+            } = &entry.item
+                && matches!(role.as_str(), "user" | "assistant")
+            {
+                let stamp = input_stamp(role, id.as_deref().unwrap_or_default(), content);
+                if spend(recorded.get_mut(stamp.encoded().as_str())) {
+                    *self.messages.entry(stamp).or_default() += 1;
+                }
+            }
+        }
+    }
+
     pub(super) fn take_message(&mut self, item: &ResponseItem) -> Option<MessageOwner> {
+        self.claim_message(item).map(|(owner, _)| owner)
+    }
+
+    fn claim_message(&mut self, item: &ResponseItem) -> Option<(MessageOwner, Stamp)> {
         let ResponseItem::Message {
             id, role, content, ..
         } = item
@@ -271,21 +309,20 @@ impl Projection {
         if !matches!(role.as_str(), "user" | "assistant") {
             return None;
         }
-        let key = |id: &str| Stamp::message(role, id, content.iter().filter_map(readable));
-        let alias = if let Some(id) = id
-            && spend(&mut self.messages, key(id))
-        {
-            Some(id.clone())
-        } else if spend(&mut self.messages, key("")) {
+        let stamp = input_stamp(role, id.as_deref().unwrap_or_default(), content);
+        let alias = if spend(self.messages.get_mut(&stamp)) {
+            id.clone()
+        } else if id.is_some() && spend(self.messages.get_mut(&input_stamp(role, "", content))) {
             None
         } else {
             return None;
         };
-        Some(if role == "user" {
+        let owner = if role == "user" {
             MessageOwner::Prompt(alias)
         } else {
             MessageOwner::Reply
-        })
+        };
+        Some((owner, stamp))
     }
 
     pub(super) fn has_call(
@@ -296,8 +333,8 @@ impl Projection {
         payload: &str,
     ) -> bool {
         spend(
-            &mut self.messages,
-            Stamp::call(id, namespace, name, payload),
+            self.messages
+                .get_mut(&call_stamp(id, namespace, name, payload)),
         )
     }
 
@@ -306,14 +343,15 @@ impl Projection {
         call_id: Option<&str>,
         output: &FunctionCallOutputBody,
     ) -> bool {
-        spend(
-            &mut self.messages,
-            Stamp::message("tool", call_id.unwrap_or_default(), output_text(output)),
-        )
+        spend(self.messages.get_mut(&Stamp::message(
+            "tool",
+            call_id.unwrap_or_default(),
+            output_text(output),
+        )))
     }
 
     pub(super) fn has_prefix(&mut self, role: &str, text: &str) -> bool {
-        spend(&mut self.window, Stamp::new(["prefix", role, text]))
+        spend(self.window.get_mut(&Stamp::new(["prefix", role, text])))
     }
 
     pub(super) fn has_arrival(
@@ -322,7 +360,7 @@ impl Projection {
         label: &str,
         source: &ArrivalSource,
     ) -> bool {
-        spend(&mut self.window, Stamp::arrival(kind, label, source))
+        spend(self.window.get_mut(&arrival_stamp(kind, label, source)))
     }
 }
 

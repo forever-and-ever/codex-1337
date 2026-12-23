@@ -5710,8 +5710,10 @@ async fn auto_compact_allows_multiple_attempts_when_interleaved_with_other_turn_
     );
 }
 
+#[test_case::test_case(false; "checkpoint witnesses")]
+#[test_case::test_case(true; "legacy prompt index")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
+async fn paginated_compaction_cold_resume_from_bounded_suffix(legacy: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
@@ -5829,6 +5831,13 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
             .remove_thread(&test.session_configured.thread_id)
             .await;
 
+        if legacy {
+            // Exercise the real reader with an older on-disk checkpoint.
+            let saved = codex_rollout::test_support::read_rollout(&path)?;
+            let legacy = saved.replace(r#""transcript_messages":"#, r#""unrecognized_field_":"#);
+            assert_ne!(legacy, saved);
+            codex_rollout::test_support::rewrite_rollout(&path, &legacy)?;
+        }
         let context = test
             .thread_store
             .load_latest_model_context(codex_thread_store::LoadThreadHistoryParams {
@@ -5845,7 +5854,8 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
             panic!("bounded resume should start with session metadata and the compaction");
         };
         assert_eq!(meta.meta.multi_agent_version, None);
-        assert!(compacted.resume_metadata.is_some());
+        let metadata = compacted.resume_metadata.as_ref().expect("resume metadata");
+        assert_eq!(metadata.transcript_messages.as_ref().map(Vec::len), Some(1));
         let replacement_len = compacted
             .replacement_history
             .as_ref()
@@ -5893,6 +5903,13 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
             codex_core::TurnInputSubmission::Started { .. }
         ));
         wait_for_event(&resumed.thread, |event| {
+            if let EventMsg::ItemCompleted(done) = event
+                && let codex_protocol::items::TurnItem::Arrival(row) = &done.item
+                && let codex_protocol::step_admission::ArrivalSource::Captured { blocks } = &row.source
+            {
+                assert!(!blocks.iter().any(|text| text == FUNCTION_CALL_LIMIT_MSG),
+                    "cold resume repeated a retained human prompt as an injection");
+            }
             matches!(event, EventMsg::TurnComplete(_))
         })
         .await;

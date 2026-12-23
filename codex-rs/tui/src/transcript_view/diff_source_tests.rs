@@ -231,6 +231,7 @@ fn grouped_file_disclosures_span_receipts_but_not_feed_items_or_ports() {
                 codex_app_server_protocol::StepAdmissionItem {
                     id: format!("step:{response}"),
                     response_id: response.into(),
+                    preamble_id: None,
                     read_tokens: 0,
                     thinking_tokens: None,
                     output_tokens: 0,

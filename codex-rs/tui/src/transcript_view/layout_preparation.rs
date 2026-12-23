@@ -467,6 +467,7 @@ impl TranscriptView {
                 .collect();
             let output_tokens = output_tokens.subset(&token_ids);
             let expanded_parts = expanded_parts.scoped(feed.fold_scope(index));
+            let preamble_input = feed::preamble_input(cell.as_ref(), bills);
             let render = move |invocations: &invocation::Invocations| {
                 crate::history_cell::prepare_links(cell.as_ref());
                 if cell
@@ -609,6 +610,7 @@ impl TranscriptView {
                                     content_width,
                                     &expanded_parts,
                                     output_mode,
+                                    preamble_input,
                                 )
                                 .expect("feed body requires a feed entry")
                             };

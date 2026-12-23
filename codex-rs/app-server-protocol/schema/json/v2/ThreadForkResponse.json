@@ -2757,6 +2757,13 @@
               "minimum": 0.0,
               "type": "integer"
             },
+            "preambleId": {
+              "description": "The Preamble opened by this request, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "readTokens": {
               "format": "uint64",
               "minimum": 0.0,
@@ -4127,6 +4134,13 @@
               "format": "uint64",
               "minimum": 0.0,
               "type": "integer"
+            },
+            "preambleId": {
+              "description": "The Preamble opened by this request, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "readTokens": {
               "format": "uint64",

@@ -48,8 +48,13 @@ fn admission_preserves_blocks_and_respects_missing_aliases() {
         completed_at_ms: 0,
     }));
     let request = [question("changed"), original.clone(), original];
-    for _ in 0..2 {
-        let receipt = admit(&request, &mut feed.projection(), Purpose::Feed);
+    let replacement = request.clone().map(codex_history::ResponseItemEnvelope::from);
+    let saved = feed.checkpoint(&replacement);
+    assert_eq!(saved.len(), 1);
+    let mut resumed = Projection::default();
+    resumed.restore_messages(&saved, &replacement);
+    for mut projection in [feed.projection(), feed.projection(), resumed] {
+        let receipt = admit(&request, &mut projection, Purpose::Feed);
         assert_eq!(receipt.prompts, [(1, Some(id.clone()))]);
         assert_eq!(
             receipt

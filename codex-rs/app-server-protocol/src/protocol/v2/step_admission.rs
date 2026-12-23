@@ -12,6 +12,10 @@ use serde::Serialize;
 pub struct StepAdmissionItem {
     pub id: String,
     pub response_id: String,
+    /// The Preamble opened by this request, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preamble_id: Option<String>,
     #[ts(type = "number")]
     pub read_tokens: u64,
     #[ts(type = "number | null")]
@@ -29,6 +33,7 @@ impl From<codex_protocol::step_admission::StepAdmissionItem> for StepAdmissionIt
         Self {
             id: item.id,
             response_id: item.response_id,
+            preamble_id: item.preamble_id,
             read_tokens: item.read_tokens,
             thinking_tokens: item.thinking_tokens,
             output_tokens: item.output_tokens,

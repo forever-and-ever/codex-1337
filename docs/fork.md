@@ -103,7 +103,9 @@ qualified forms.
 
 ## Model input
 
-Open Preamble for the initial instructions and tools. Open an Injection for
+Open Preamble for the initial instructions and tools. The local counts
+appear before the reply. When available, the provider's input total covers
+the whole opening request, including the conversation. Open an Injection for
 text added outside the conversation, including the two messages that start
 `/btw`. Both have a Raw view. `/context` shows retained material; a provider
 adapter can add text for a single request that won't appear there.

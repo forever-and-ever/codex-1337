@@ -16120,6 +16120,10 @@ class StepAdmissionThreadItem(BaseModel):
     id: str
     message_ids: Annotated[list[str] | None, Field(alias="messageIds")] = []
     output_tokens: Annotated[int, Field(alias="outputTokens", ge=0)]
+    preamble_id: Annotated[
+        str | None,
+        Field(alias="preambleId", description="The Preamble opened by this request, if any."),
+    ] = None
     read_tokens: Annotated[int, Field(alias="readTokens", ge=0)]
     response_id: Annotated[str, Field(alias="responseId")]
     started_at_ms: Annotated[
@@ -16270,6 +16274,10 @@ class StepAdmissionThreadItemPayload(BaseModel):
     id: str
     message_ids: Annotated[list[str] | None, Field(alias="messageIds")] = []
     output_tokens: Annotated[int, Field(alias="outputTokens", ge=0)]
+    preamble_id: Annotated[
+        str | None,
+        Field(alias="preambleId", description="The Preamble opened by this request, if any."),
+    ] = None
     read_tokens: Annotated[int, Field(alias="readTokens", ge=0)]
     response_id: Annotated[str, Field(alias="responseId")]
     thinking_tokens: Annotated[int | None, Field(alias="thinkingTokens", ge=0)] = None

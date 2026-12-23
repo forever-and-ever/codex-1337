@@ -25,6 +25,10 @@ use ts_rs::TS;
 pub struct StepAdmissionItem {
     pub id: String,
     pub response_id: String,
+    /// The Preamble opened by this request, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preamble_id: Option<String>,
     #[ts(type = "number")]
     pub completed_at_ms: i64,
     /// Provider-reported input the request read, cached or not.
