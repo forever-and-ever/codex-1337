@@ -141,6 +141,7 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 use test_case::test_case;
@@ -2790,7 +2791,7 @@ async fn thread_resume_redacts_payloads_for_chatgpt_remote_clients() -> Result<(
                 if matches!(
                     &item.image,
                     GeneratedImageRef::Inline { result }
-                        if result == "base64-image-result"
+                        if result.as_ref() == "base64-image-result"
                 )
                     && item.revised_prompt.as_deref() == Some("secret revised prompt")
         )),
@@ -2901,7 +2902,7 @@ fn append_resume_redaction_history(
             status: "completed".to_string(),
             revised_prompt: Some("secret revised prompt".to_string()),
             image: GeneratedImageRef::Inline {
-                result: "base64-image-result".to_string(),
+                result: Arc::from("base64-image-result"),
             },
             transparent_background: None,
             failure: None,
@@ -3498,6 +3499,7 @@ async fn thread_resume_token_usage_replay_ignores_stale_interrupted_tail_turn() 
             "timestamp": meta_rfc3339,
             "type": "event_msg",
             "payload": serde_json::to_value(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: "Still running".to_string(),
                 phase: None,
@@ -3590,6 +3592,7 @@ async fn thread_resume_token_usage_replay_can_belong_to_interrupted_turn() -> Re
             "timestamp": meta_rfc3339,
             "type": "event_msg",
             "payload": serde_json::to_value(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: "Interrupted after usage".to_string(),
                 phase: None,
@@ -3919,6 +3922,7 @@ async fn thread_resume_and_read_interrupt_incomplete_rollout_turn_when_thread_is
             "timestamp": meta_rfc3339,
             "type": "event_msg",
             "payload": serde_json::to_value(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: "Still running".to_string(),
                 phase: None,

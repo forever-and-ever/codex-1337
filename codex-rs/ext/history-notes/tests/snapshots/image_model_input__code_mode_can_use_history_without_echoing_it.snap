@@ -1,0 +1,89 @@
+---
+source: ext/history-notes/tests/image_model_input.rs
+expression: "context_snapshot::format_request_history_snapshot(\"Code Mode reads four history matches, catches a rejected note write, and saves the second match at the corrected path.\",\n&calls,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
+---
+Scenario: Code Mode reads four history matches, catches a rejected note write, and saves the second match at the corrected path.
+
+## Window 1
+Settings:
+  include: ["reasoning.encrypted_content"]
+  model: "gpt-5.5"
+  parallel_tool_calls: true
+  prompt_cache_key: "<PROMPT_CACHE_KEY 1>"
+  reasoning: {"effort":"medium"}
+  store: false
+  stream: true
+  text: {"verbosity":"low"}
+  tool_choice: "auto"
+  tools (15; hash=2c05263e52f12f19):
+    - custom/exec: Run JavaScript as one cell: a fresh V8 async module, without Node, a console or direct network ac...; hash=aa797e1656b97cd2
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. The output is only what the ...; args=[cell_id, max_tokens, terminate]; hash=a8edb1e34c9ff75d
+    - custom/python: Run raw python source (≤64 KiB) in a fresh python3 -u, using the environment's PATH, sandbox and ...; hash=aa2f390b32a100a3
+    - custom/bash: Run raw bash source (≤64 KiB) in a fresh bash, using the environment's PATH, sandbox and approval...; hash=162aa7571bb3ef3e
+    - function/exec_command: Call: await tools.exec_command(args). Parameters: object   cmd (required): string. Shell command ...; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=267fbbd566ee86e3
+    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=bf80c8a46f862d10
+    - function/update_work_status: Call: await tools.update_work_status(args). Parameters: object   activity (required): string. Wha...; args=[activity]; hash=670e774398fb0867
+    - function/request_user_input: Ask the user, then continue; replies arrive as user messages. Set blocking to true to wait and re...; args=[blocking, questions]; hash=7bd62adc0d25d0ee
+    - function/new_context: Start a new context window. Does not clear, reset, or otherwise affect environment state.; args=[]; hash=3de8f680e7545f1f
+    - function/get_context_remaining: Call: await tools.get_context_remaining(args). Parameters: object   Other fields forbidden. Retur...; args=[]; hash=a80e13cc8e4deaa7
+    - custom/apply_patch: Call: await tools.apply_patch(input). Input is a raw string, not a JSON envelope. Returns: no dec...; hash=565a9b607d3814b1
+    - function/view_image: Call: await tools.view_image(args). Parameters: object   path (required): string. Local filesyste...; args=[path]; hash=4deefd5c70133b2c
+    - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=400cd6ac61d524a9
+    - function/fence: Order dependent calls without another response: `exec` → `fence({})` → `wait_agent`. Calls within...; args=[]; hash=bf7b8d2eca8c72c5
+    - web_search; hash=f103e327c6870a46
+-- request 1 (turn) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+01:message/developer[3]:
+    [01] <context_window_guidance>
+        Save state before resetting context.
+        </context_window_guidance>
+    [02] <nested_tools>
+        Nested tools, each called inside `exec` by its `tools` member:
+        - history.list_items (tools.history__list_items): List history items with optional window, role, and tool filters.
+        - history.list_windows (tools.history__list_windows): List an agent's context windows as window ID and item-count pairs.
+        - history.read_item (tools.history__read_item): Read a bounded range from private model-only history.
+        - history.search_contents (tools.history__search_contents): Search private model-only history by literal substring.
+        - multi_agent_v1.close_agent (tools.multi_agent_v1__close_agent): Close an agent and any open descendant...gent's previous status before shutdown was requested. [hash=c5c2ae68cd1f7ce5]
+        - multi_agent_v1.resume_agent (tools.multi_agent_v1__resume_agent): Resume a previously closed agent by id so it can receive send_input and wait_agent calls.
+        - multi_agent_v1.send_input (tools.multi_agent_v1__send_input): Send a message to an existing agent.
+        - multi_agent_v1.spawn_agent (tools.multi_agent_v1__spawn_agent): Spawn a sub-agent for a well-scoped task.
+        - multi_agent_v1.wait_agent (tools.multi_agent_v1__wait_agent): Wait for agents to reach a final status.
+        - notes.append_to_file (tools.notes__append_to_file): Append text to private model-only notes.
+        - notes.list_files_by_prefix (tools.notes__list_files_by_prefix): List private model-only notes by path prefix.
+        - notes.read_file (tools.notes__read_file): Read all or a line range from private model-only notes.
+        - notes.search_contents (tools.notes__search_contents): Search private model-only note lines by literal substring.
+        - notes.write_file (tools.notes__write_file): Create or replace private model-only notes.
+        - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
+        - tools.list_pins: Read the current thread's text pins in display order.
+        - tools.set_pin: Set or delete a text pin displayed to the user in this thread.
+        </nested_tools>
+    [03] <PERMISSIONS_INSTRUCTIONS>
+02:function_call_output/agent.thread_hint:Agent name: /root
+    First context window id: <UUID 1>
+    Current context window id: <UUID 1>
+    recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-n...note-recent-note-recent-note-recent-note-recent-note- [hash=e56c7126d19bd2e5]
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/user:
+    Read the first four history matches and save the second to notes.
+-- request 2 (turn) --
+05:custom_tool_call/exec:
+    const query = "fixture";
+    const search = await tools.history__search_contents({query});
+    const items = [];
+    for (const {window_id, item_id} of search.results.slice(0, 4)) {
+        const item = await tools.history__read_item({window_id, item_id});
+        items.push(item.content);
+    }
+    try {
+        await tools.notes__write_file({path:"checkpoint/", text:items[1]});
+    } catch (error) {
+        text(String(error));
+    }
+    const saved = await tools.notes__write_file({path:"checkpoint", text:items[1]});
+    text("saved " + saved.new_line_count);
+
+06:custom_tool_call_output:Script completed
+    Output:
+     | Invalid path. Remove duplicate or trailing slashes. | saved 1

@@ -66,6 +66,7 @@ use codex_protocol::protocol::WebSearchBeginEvent;
 use codex_protocol::protocol::WebSearchEndEvent;
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -620,6 +621,7 @@ impl ThreadHistoryBuilder {
             memory_citation: payload.memory_citation.clone().map(Into::into),
             delivery: payload.delivery,
             questions: payload.questions.clone(),
+            file_environment: payload.file_environment.clone(),
         });
     }
 
@@ -1051,7 +1053,7 @@ impl ThreadHistoryBuilder {
             status: String::new(),
             revised_prompt: None,
             image: GeneratedImageRef::Inline {
-                result: String::new(),
+                result: Arc::default(),
             },
             transparent_background: None,
             failure: None,
@@ -1739,7 +1741,7 @@ impl ThreadHistoryBuilder {
 
     fn build_user_inputs(&self, payload: &UserMessageEvent) -> Vec<UserInput> {
         let mut content = Vec::new();
-        if !payload.message.trim().is_empty() {
+        if !payload.text_elements.is_empty() || !payload.message.trim().is_empty() {
             content.push(UserInput::Text {
                 text: payload.message.clone(),
                 text_elements: payload

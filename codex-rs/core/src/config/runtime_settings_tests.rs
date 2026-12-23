@@ -229,6 +229,31 @@ async fn load_config_resolves_experimental_request_user_input_enabled() -> std::
 }
 
 #[tokio::test]
+async fn load_config_resolves_image_generation_storage() -> std::io::Result<()> {
+    let home = tempdir()?;
+    for (toml, expected) in [
+        ("", ImageGenerationStorage::CodexHome),
+        (
+            "[tools.image_generation]",
+            ImageGenerationStorage::CodexHome,
+        ),
+        (
+            r#"tools.image_generation.storage = "codex_home""#,
+            ImageGenerationStorage::CodexHome,
+        ),
+        (
+            r#"tools.image_generation.storage = "workspace""#,
+            ImageGenerationStorage::Workspace,
+        ),
+    ] {
+        let config = load_base_toml(home.abs(), toml).await?;
+
+        assert_eq!(config.image_generation_storage, expected, "{toml}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn load_config_resolves_update_plan_enabled() -> std::io::Result<()> {
     let codex_home = tempdir()?;
     for (config_toml, expected_enabled) in [
@@ -934,6 +959,31 @@ async fn log_dir_routes_logs_without_moving_state() -> std::io::Result<()> {
             Some(diagnostics.as_path())
         ),
     );
+    let state = config.sqlite.state_db_path();
+    let db_dir = home.path().join("missing");
+    let name = state.file_name().unwrap();
+    #[cfg(unix)]
+    let alias = TempDir::new()?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.path(), alias.path().join("home"))?;
+    for path in [
+        db_dir.join(name),
+        db_dir.join(name).with_extension("sqlite-wal"),
+        #[cfg(unix)]
+        alias.path().join("home/missing").join(name),
+    ] {
+        std::fs::write(
+            home.path().join(CONFIG_TOML_FILE),
+            format!("sqlite_home = {db_dir:?}\nlog_dir = {path:?}\n"),
+        )?;
+        let error = ConfigBuilder::without_managed_config_for_tests()
+            .codex_home(home.path().to_path_buf())
+            .fallback_cwd(Some(home.path().to_path_buf()))
+            .build()
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
     Ok(())
 }
 

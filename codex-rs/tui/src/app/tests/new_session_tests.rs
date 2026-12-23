@@ -510,7 +510,7 @@ async fn replacement_uses_server_defaults_and_preserves_explicit_launch_settings
                     client_home.path().display().to_string()
                 } else {
                     server_config.cwd.display().to_string()
-                }, "includeLayers": true})
+                }, "includeLayers": true, "excludeOrigins": null})
             ],
         );
         if explicit == "saved" {
@@ -859,7 +859,7 @@ async fn replacement_preserves_remote_launch_paths_and_older_servers() -> Result
         .await;
         assert_eq!(
             recorded_params(&requests, "config/read"),
-            vec![serde_json::json!({"cwd": ".", "includeLayers": true}),]
+            vec![serde_json::json!({"cwd": ".", "includeLayers": true, "excludeOrigins": null}),]
         );
         Box::pin(app.attach_test_draft(&mut tui, &mut server)).await?;
         let starts = recorded_params(&requests, "thread/start");

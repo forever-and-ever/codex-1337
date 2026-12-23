@@ -371,7 +371,7 @@ pub(crate) struct NewTurnContextOptions {
     pub(crate) final_output_json_schema: Option<Value>,
     pub(crate) prompt_cache_ttl: Option<crate::PromptCacheTtl>,
     pub(crate) cyber_access_program: Option<CyberAccessProgram>,
-    pub(crate) helper_admission: Option<crate::agent::helper_daybreak::turn::HelperTurnAdmission>,
+    pub(crate) helper_admission: Option<crate::agent::helper_daybreak::turn::DaybreakTurnAdmission>,
 }
 
 /// Unrecorded input shared with cleanup, even after the active task is detached.
@@ -1509,9 +1509,17 @@ impl Session {
             )
             .await
         };
+        // Consecutive turns with unchanged metadata share a selection. A live switch
+        // creates a new selection even when returning to a previously used model.
+        let model_info = self
+            .services
+            .thread_extension_data
+            .get::<CatalogModel>()
+            .filter(|selected| **selected == model_info)
+            .unwrap_or_else(|| Arc::new(model_info));
         let step_settings = Arc::new(ResolvedStepSettings::new(
             Arc::clone(&session_configuration.step_settings),
-            Arc::new(model_info),
+            model_info,
             &self.features,
         ));
         let mut turn_context: TurnContext = self.make_turn_context(
@@ -1576,7 +1584,7 @@ impl Session {
         turn_context.prompt_cache_ttl = options.prompt_cache_ttl;
         // Preserve explicit consent through preparation; an incompatible route must reject it.
         turn_context.cyber_access_program = options.cyber_access_program;
-        if let Some(program) = ContinuationCyberAccessProgram::capture(self, &turn_context) {
+        if let Some(program) = ContinuationCyberAccessProgram::capture(&turn_context) {
             turn_context.extension_data.insert(program);
         }
         if let Some(admission) = options.helper_admission {

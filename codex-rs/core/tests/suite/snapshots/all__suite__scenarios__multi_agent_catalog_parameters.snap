@@ -114,7 +114,6 @@ Settings:
     </environment_context>
 06:message/user:
     Check which agents are working under /root before delegating more work.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:function_call/wrangler_agents.list_agents:{"path_prefix":"/root"}
-09:function_call_output:{"agents":[{"agent_name":"/root","agent_status":"running","service_tier":"model_default","effective_service_tier":null}]}
+07:function_call/wrangler_agents.list_agents:{"path_prefix":"/root"}
+08:function_call_output:{"agents":[{"agent_name":"/root","agent_status":"running","service_tier":"model_default","effective_service_tier":null}]}

@@ -77,6 +77,8 @@ use ratatui::text::Span;
 use ratatui::text::Text;
 use std::ops::Range;
 use std::path::Path;
+use unicode_bidi::Direction;
+use unicode_bidi::get_base_direction;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod inline_directives;
@@ -1609,7 +1611,24 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 end - TABLE_COLUMN_GAP / 2
             })
             .collect();
+        // Keep the grid in Markdown order. Only the terminal bidi pass needs
+        // its direction and the width of any omitted trailing cell padding.
+        let rtl = header
+            .iter()
+            .chain(rows.iter().flatten())
+            .flat_map(|cell| &cell.lines)
+            .filter_map(|line| line.source.as_ref())
+            .map(|source| get_base_direction(source.text.as_ref()))
+            .find(|direction| *direction != Direction::Mixed)
+            == Some(Direction::Rtl);
         for line in &mut out {
+            if rtl && line.source.is_none() {
+                // The rules between rows follow the same column order as the cells.
+                crate::markdown_copy::table::attach(
+                    line,
+                    Some(crate::markdown_copy::table::TableLine::empty(table)),
+                );
+            }
             if let Some(table) = line
                 .source
                 .as_mut()
@@ -1617,6 +1636,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 .and_then(|copy| std::sync::Arc::make_mut(copy).table.as_mut())
             {
                 table.grid_columns = Some(std::sync::Arc::clone(&edges));
+                table.rtl_width = rtl.then_some(end - TABLE_COLUMN_GAP);
             }
         }
         RenderedTableLines {

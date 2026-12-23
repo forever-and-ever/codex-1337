@@ -297,6 +297,7 @@ fn thread_event_store_restores_active_turn_from_snapshot_turns() {
             thread_id,
             "turn-2",
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 id: format!("message-{index}"),
                 text: "capture".to_owned(),
                 phase: None,

@@ -24,6 +24,14 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
     #[command(flatten)]
+    pub conversation: crate::ConversationOptions,
+    #[command(flatten)]
+    pub(crate) new_conversation: crate::conversation_options::NewConversationOptions,
+    #[command(flatten)]
+    pub(crate) memory: crate::conversation_options::MemoryOptions,
+    #[command(flatten)]
+    pub(crate) prompt_options: crate::launch_flags::PromptOptions,
+    #[command(flatten)]
     pub(crate) launch_flags: crate::launch_flags::ExecLaunchFlags,
 
     /// Error out when config.toml contains unrecognized fields.
@@ -107,6 +115,13 @@ pub enum Command {
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
+    #[command(flatten)]
+    pub(crate) new_conversation: crate::conversation_options::NewConversationOptions,
+    #[command(flatten)]
+    pub(crate) memory: crate::conversation_options::MemoryOptions,
+    #[command(flatten)]
+    pub(crate) prompt_options: crate::launch_flags::PromptOptions,
+
     /// Use only live hosted web search, with no local tools, MCP or agents.
     /// Requires --output-schema. Implies --ephemeral and ignores user and project config.
     #[arg(long)]

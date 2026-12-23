@@ -21,23 +21,21 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_utils_path_uri::PathUri;
-use serde::Serialize;
-use serde::Serializer;
 use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PendingSteerReplacement {
     pub(crate) client_user_message_id: String,
     pub(crate) input: Vec<UserInput>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingSteerCancelAction {
     Edit,
     Remove,
 }
 
-/// Keeps ICE credentials out of command diagnostics and session recordings.
+/// Keeps ICE credentials out of command diagnostics.
 /// Convert back to a string only at the media signaling boundary.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RealtimeOfferSdp(String);
@@ -60,16 +58,7 @@ impl fmt::Debug for RealtimeOfferSdp {
     }
 }
 
-impl Serialize for RealtimeOfferSdp {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str("<redacted>")
-    }
-}
-
-/// Keeps spoken answers out of command diagnostics and session recordings.
+/// Keeps spoken answers out of command diagnostics.
 /// Convert back to a string only at the app-server signaling boundary.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RealtimeSpeechText(String);
@@ -98,17 +87,9 @@ impl fmt::Debug for RealtimeSpeechText {
     }
 }
 
-impl Serialize for RealtimeSpeechText {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str("<redacted>")
-    }
-}
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AppCommand {
     Interrupt,
     CleanBackgroundTerminals,
@@ -209,18 +190,11 @@ pub(crate) enum AppCommand {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UserVerificationResponse {
-    Accept {
-        // AppCommand serialization is used by session recording, not the RPC wire response.
-        // The controller serializes the assertion only into McpServerElicitationRequestResponse.
-        #[serde(skip_serializing)]
-        proof: UserVerificationProof,
-    },
+    Accept { proof: UserVerificationProof },
     Cancel,
-    Failed {
-        error: UserVerificationErrorDetails,
-    },
+    Failed { error: UserVerificationErrorDetails },
 }
 
 /// Carries only a safe display message and the closed native error category.

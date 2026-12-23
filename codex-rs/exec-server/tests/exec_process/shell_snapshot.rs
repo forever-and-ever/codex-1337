@@ -116,6 +116,8 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
         eprintln!("skipping sandbox test: {warning}");
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    let helpers;
     let context = if sandbox_mode == SnapshotSandbox::WorkspaceWrite {
         let (exe, linux_sandbox) = current_test_binary_helper_paths()?;
         let environment = Environment::create(
@@ -129,8 +131,37 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
             backend: environment.get_exec_backend(),
             _server: None,
         }
+    } else if deny_fd_path {
+        #[cfg(target_os = "linux")]
+        {
+            // The fresh-procfs launcher rejects host procfs masks. Exercise
+            // the inherited-procfs launcher with /proc completely hidden.
+            helpers = TempDir::new()?;
+            let sandbox = helpers
+                .path()
+                .join(codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0);
+            std::os::unix::fs::symlink(std::env::current_exe()?, sandbox)?;
+            let launcher = helpers.path().join("no-proc");
+            codex_utils_cargo_bin::write_executable(
+                &launcher,
+                "#!/bin/sh\nexec \"${0%/*}/codex-linux-sandbox\" --no-proc \"$@\"\n",
+            )?;
+            let server = crate::common::exec_server::exec_server_with_env(
+                [("CODEX_EXEC_SERVER_TEST_LINUX_SANDBOX_EXE", launcher)],
+                &[],
+            )
+            .await?;
+            let environment =
+                Environment::create_for_tests(Some(server.websocket_url().to_string()))?;
+            ProcessContext {
+                backend: environment.get_exec_backend(),
+                _server: Some(server),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        create_process_context(/*use_remote*/ true).await?
     } else {
-        create_process_context(deny_fd_path).await?
+        create_process_context(/*use_remote*/ false).await?
     };
     let home = TempDir::new()?;
     let cwd = PathUri::from_host_native_path(home.path())?;
@@ -144,7 +175,7 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
         "${(%):-%x}"
     };
     let source_check = if deny_fd_path {
-        String::new()
+        format!("case \"{source}\" in /dev/fd/*) return 42 ;; esac; ")
     } else {
         format!("case \"{source}\" in /dev/fd/*) ;; *) return 42 ;; esac; ")
     };
@@ -182,15 +213,13 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
             FileSystemAccessMode::Write,
         ));
         if deny_fd_path {
-            // bwrap creates /dev/fd as a symlink; mask its procfs target rather
-            // than requesting a mount on that symlink (which bwrap rejects).
-            let descriptor_root = if cfg!(target_os = "linux") {
-                "/proc"
-            } else {
-                "/dev/fd"
-            };
             policy.entries.push(FileSystemSandboxEntry::new(
-                PathUri::from_host_native_path(descriptor_root)?.into(),
+                PathUri::from_host_native_path(if cfg!(target_os = "linux") {
+                    "/proc"
+                } else {
+                    "/dev/fd"
+                })?
+                .into(),
                 FileSystemAccessMode::Deny,
             ));
         } else {

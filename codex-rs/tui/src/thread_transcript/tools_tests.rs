@@ -458,6 +458,8 @@ fn agent_tool_fallbacks_preserve_status_without_duplicating_v2_activity() {
             CollabAgentToolCallStatus::InProgress,
         );
         let capture = ThreadItemPayload::FunctionCallOutput {
+            is_steer: false,
+            kind: None,
             id: "resume-result".into(),
             call_id: Some("resume-p".into()),
             name: "resume_agent".into(),

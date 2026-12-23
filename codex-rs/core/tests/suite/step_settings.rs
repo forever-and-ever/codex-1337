@@ -16,6 +16,9 @@ use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::PromptFragment;
 use codex_extension_api::ToolContributor;
+use codex_extension_api::ToolLifecycleContributor;
+use codex_extension_api::ToolLifecycleFuture;
+use codex_extension_api::ToolStartInput;
 use codex_extension_api::TurnContextContributionInput;
 use codex_features::Feature;
 use codex_history::RolloutItem;
@@ -368,7 +371,7 @@ async fn tool_result_history_keeps_originating_model_across_switch_and_replay() 
     let content_items = vec![
         DynamicToolCallOutputContentItem::InputText { text: text.clone() },
         DynamicToolCallOutputContentItem::InputImage {
-            image_url: data_url_from_bytes("image/png", &png.into_inner()),
+            image_url: Arc::from(data_url_from_bytes("image/png", &png.into_inner())),
         },
     ];
     let response = DynamicToolResponse {
@@ -1142,6 +1145,8 @@ async fn active_model_switch_updates_core_context_from_captured_settings(
                     (initial_model || destination_has_guidance).then(|| ModelTokenBudgetConfig {
                     enabled: false,
                     use_history_notes_extension: false,
+                    history_notes_tools_in_code_mode: false,
+                    history_notes_api_version: None,
                     reminder_threshold_tokens: if initial_model { 8_000 } else { 2_000 },
                     reminder_message_template: format!(
                         "Reminder for {slug}: {{n_remaining}} tokens remain."
@@ -3165,7 +3170,23 @@ async fn captured_step_controls_mcp_output_limit(supports_images: bool) -> Resul
 }
 
 #[derive(Clone)]
-struct SettingsEcho(Arc<Mutex<Option<ConversationHistory>>>);
+struct SettingsEcho {
+    history: Arc<Mutex<Option<ConversationHistory>>>,
+    sampling_model: Arc<Mutex<Option<String>>>,
+}
+
+impl ToolLifecycleContributor for SettingsEcho {
+    fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if input.tool_name.is_default_namespace()
+                && input.tool_name.name == "extension_settings"
+            {
+                *self.sampling_model.lock().expect("sampling model lock") =
+                    Some(input.sampling_model.slug.clone());
+            }
+        })
+    }
+}
 
 impl ToolContributor for SettingsEcho {
     fn tools(
@@ -3195,7 +3216,7 @@ impl ToolExecutor for SettingsEcho {
 
     fn handle<'a>(&'a self, call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
-            *self.0.lock().expect("history lock") = Some(call.conversation_history);
+            *self.history.lock().expect("history lock") = Some(call.conversation_history);
             let metadata: Value = serde_json::from_str(
                 call.codex_turn_metadata
                     .as_deref()
@@ -3204,6 +3225,7 @@ impl ToolExecutor for SettingsEcho {
             .expect("metadata JSON");
             Ok(Box::new(JsonToolOutput::new(json!({
                 "model": call.model,
+                "sampling_model": self.sampling_model.lock().expect("sampling model lock").clone(),
                 "metadata_model": metadata["model"],
                 "effort": metadata["reasoning_effort"],
                 "output_bytes": call.truncation_policy.byte_budget(),
@@ -3237,7 +3259,12 @@ async fn captured_step_settings_and_history_reach_extension_executor(
         .await;
         let history = Arc::default();
         let mut extensions = ExtensionRegistryBuilder::<Config>::new();
-        extensions.tool_contributor(Arc::new(SettingsEcho(Arc::clone(&history))));
+        let extension = Arc::new(SettingsEcho {
+            history: Arc::clone(&history),
+            sampling_model: Arc::default(),
+        });
+        extensions.tool_contributor(extension.clone());
+        extensions.tool_lifecycle_contributor(extension);
         let test = direct_tool_settings_test()
             .with_history_mode(history_mode)
             .with_extensions(Arc::new(extensions.build()))
@@ -3276,6 +3303,7 @@ async fn captured_step_settings_and_history_reach_extension_executor(
             serde_json::from_str::<Value>(&output)?,
             json!({
                 "model": MODEL_B,
+                "sampling_model": MODEL_B,
                 "metadata_model": MODEL_B,
                 "effort": "high",
                 "output_bytes": 512,

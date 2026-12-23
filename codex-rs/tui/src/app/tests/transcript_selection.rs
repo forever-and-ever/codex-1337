@@ -99,6 +99,8 @@ async fn displaced_tool_calls_complete_once_and_disclosure_navigation_rejoins_cu
         app.insert_retained_history_cell(&mut tui, batch);
     }
     let mut batch = reduce(ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: "batch".into(),
         call_id: Some("outer-exec".into()),
         name: "exec".into(),
@@ -305,7 +307,7 @@ async fn offline_selection_reserves_keys_and_preserves_draft_and_backtrack_state
         .restore_user_message_to_composer(UserMessage {
             text: "draft prompt".to_owned(),
             local_images: Vec::new(),
-            remote_image_urls: vec!["https://example.com/draft.png".to_owned()],
+            remote_image_urls: vec![Arc::from("https://example.com/draft.png")],
             text_elements: Vec::new(),
             mention_bindings: Vec::new(),
         });

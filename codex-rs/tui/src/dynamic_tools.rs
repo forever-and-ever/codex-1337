@@ -1,6 +1,7 @@
 //! Rendering compatibility for unsolicited server-owned task messages.
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
 use codex_app_server_protocol::DynamicToolCallResponse;
+use codex_app_server_protocol::FunctionCallOutputKind;
 pub(crate) use codex_app_server_protocol::delegation::DelegatedMessage;
 use codex_protocol::models::FunctionCallOutputBody;
 pub(crate) fn failure_response(message: impl Into<String>) -> DynamicToolCallResponse {
@@ -13,16 +14,17 @@ pub(crate) fn failure_response(message: impl Into<String>) -> DynamicToolCallRes
 }
 pub(crate) fn unsolicited_tool_output(
     call_id: Option<&str>,
+    kind: Option<FunctionCallOutputKind>,
     name: &str,
     namespace: Option<&str>,
     output: &FunctionCallOutputBody,
 ) -> Option<Box<dyn crate::history_cell::HistoryCell>> {
-    if let Some(message) = DelegatedMessage::from_tool_output(name, namespace, output) {
-        return Some(Box::new(crate::history_cell::DelegatedMessageCell::new(
-            message,
-        )));
+    if let Some(cell) =
+        crate::history_cell::DeliveredPromptCell::from_output(kind, name, namespace, output)
+    {
+        return Some(Box::new(cell));
     }
-    if call_id.is_none() {
+    if call_id.is_none() && matches!(kind, None | Some(FunctionCallOutputKind::Automation)) {
         codex_app_server_protocol::alarm_sounding::AlarmSounding::from_tool_output(
             name, namespace, output,
         )

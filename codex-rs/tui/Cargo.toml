@@ -21,6 +21,8 @@ workspace = true
 codex-build-info = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
+cap-fs-ext = "3.4.6"
+cap-std = "3.4.6"
 chrono = { workspace = true, features = ["serde"] }
 clap = { workspace = true, features = ["derive"] }
 codex-ansi-escape = { workspace = true }

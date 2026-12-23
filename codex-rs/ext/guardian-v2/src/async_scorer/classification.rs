@@ -41,6 +41,7 @@ use uuid::Uuid;
 
 use super::authorization::ScoreAuthorization;
 use super::config::GuardianV2Config;
+use super::conversation::ConversationBackend;
 use super::conversation::ConversationRequest;
 use super::conversation::Reservation;
 use super::metrics::record_classification;
@@ -48,7 +49,6 @@ use super::metrics::record_classification_risk;
 use super::metrics::sampler_failure_reason;
 use super::sampler::LunaSamplerError;
 use super::sampler::LunaSamplingRequest;
-use super::score::GuardianV2ScoreProgress;
 use super::score::PendingScore;
 use super::transcript::ContextInput;
 use super::truncation::ClassificationTruncations;
@@ -60,7 +60,8 @@ pub(super) struct Classification {
     pub(super) classification_started_at: Instant,
     pub(super) decisions_sampler: Option<Arc<super::decisions::DecisionsSampler>>,
     pub(super) guardian_config: GuardianV2Config,
-    pub(super) score_progress: Arc<GuardianV2ScoreProgress>,
+    // A delayed tool may have no other backend owner once another model owns the turn.
+    pub(super) conversation: Arc<ConversationBackend>,
     pub(super) parent_model: Option<Arc<ModelInfo>>,
     pub(super) captured_provider: Option<Arc<codex_core::CapturedProvider>>,
     pub(super) metrics: Option<Arc<dyn ExtensionMetrics>>,
@@ -115,7 +116,7 @@ impl Classification {
             classification_started_at,
             decisions_sampler,
             guardian_config,
-            score_progress,
+            conversation,
             parent_model,
             captured_provider,
             metrics,
@@ -145,10 +146,9 @@ impl Classification {
             score_authorization,
         } = self;
         let provider_account_id = thread.committed_provider_account_id();
-        let generation = reservation.generation.clone();
-        let active = reservation.active.clone();
+        let score_progress = &conversation.progress;
         let pending_score = PendingScore {
-            progress: Arc::clone(&score_progress),
+            progress: Arc::clone(score_progress),
             index: tool_call_index,
             max_lag: guardian_config.max_tool_call_lag,
         };
@@ -438,10 +438,7 @@ impl Classification {
                 sampled_at: Some(sampled_at.into()),
             };
             let current = score_authorization.is_current(&thread).await;
-            if !*active.borrow()
-                || generation.strong_count() == 0
-                || matches!(current, Ok(false))
-            {
+            if !conversation.is_active() || matches!(current, Ok(false)) {
                 return Ok(ClassificationOutcome::Superseded);
             }
             if current.is_err() {

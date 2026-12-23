@@ -301,6 +301,7 @@ async fn attempt(
     let tool_router = &step_context.tool_router;
     let prompt = Arc::new(Prompt {
         input: items,
+        saved_program: turn_context.extension_data.get(),
         tools: tool_router.model_visible_specs(),
         parallel_tool_calls: true,
         base_instructions,

@@ -1322,6 +1322,7 @@ async fn live_app_server_turn_completed_clears_working_status_after_answer_item(
     assert_eq!(status.header(), "Working");
 
     let item = AppServerThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "msg-1".to_string(),
         text: "Yes. What do you need?".to_string(),
@@ -2123,6 +2124,7 @@ async fn live_app_server_turn_completion_repairs_dropped_message_deltas() {
     );
     completed_turn.items_view = codex_app_server_protocol::TurnItemsView::Summary;
     completed_turn.items = vec![ThreadItem::untimed(AppServerThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "msg-1".to_string(),
         text: concat!(
@@ -2262,6 +2264,7 @@ async fn live_app_server_stream_recovery_restores_previous_status_header() {
             "thread-1".into(),
             "turn-1".into(),
             AppServerThreadItemPayload::AgentMessage {
+                file_environment: None,
                 id: id.into(),
                 text: String::new(),
                 phase: None,

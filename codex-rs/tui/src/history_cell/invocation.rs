@@ -547,7 +547,16 @@ impl Invocation<'_> {
                     .iter()
                     .any(|cell| super::has_running_tool_calls(*cell))
                 {
-                    title.push_span(" · running".dim());
+                    let progress = cells.iter().find_map(|cell| {
+                        cell.as_any()
+                            .downcast_ref::<super::McpToolCallCell>()
+                            .filter(|call| call.is_active())
+                            .and_then(|call| call.progress.as_deref())
+                    });
+                    title.push_span(match progress {
+                        Some(message) => format!(" · {message}").dim(),
+                        None => " · running".dim(),
+                    });
                 }
             }
             Source::Output => {}

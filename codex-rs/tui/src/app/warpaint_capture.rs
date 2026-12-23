@@ -386,6 +386,7 @@ fn script(thread: &str, cwd: &AbsolutePathBuf) -> Vec<ServerNotification> {
         completed(
             41,
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 id: "answer-1".to_string(),
                 text: ANSWER.to_string(),
                 phase: None,

@@ -96,7 +96,7 @@ fn activity_metadata_is_retained_without_including_outputs() -> anyhow::Result<(
                 "revisedPrompt": "a cat", "savedPath": null},
             {"type": "enteredReviewMode", "id": "review-1", "review": "review changes"},
             {"type": "functionCallOutput", "id": "delegation-1", "name": "send_message_to_thread",
-                "namespace": "codex_tui", "codexDelegation": {
+                "namespace": "codex_tui", "kind": null, "isSteer": false, "codexDelegation": {
                     "sourceThreadId": "source-2", "sourceThreadName": null, "sentAt": null, "input": "Follow <up> & report"
                 }}
         ])

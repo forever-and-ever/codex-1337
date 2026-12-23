@@ -93,13 +93,12 @@ Settings:
     </environment_context>
 03:message/user:
     List available MCP resources and templates.
-04:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-05:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
+04:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
     text(await tools.mcp_utils__list_mcp_resources({}));
     text(describe_tool("mcp_utils__list_mcp_resource_templates"));
     text(await tools.mcp_utils__list_mcp_resource_templates({}));
-06:custom_tool_call_output:Script completed
+05:custom_tool_call_output:Script completed
     Output:
      | Call: await tools.mcp_utils__list_mcp_resources(args).
     Parameters: object
@@ -121,10 +120,10 @@ Settings:
 
     Discover MCP resources and resource templates, and read resource contents. | {"resourceTemplates":[{"server":"known_resources","uriTemplate":"memo://codex/{slug}","name":"codex-memo...Type":"text/plain"}],"deferredServers":["resources"]} [hash=b1a9df9fa6b901b5]
 -- request 3 (turn) --
-07:message/user:
+06:message/user:
     Query the deferred server by name and read its example note.
 -- request 4 (turn) --
-08:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
+07:custom_tool_call/exec:text(describe_tool("mcp_utils__list_mcp_resources"));
     text(await tools.mcp_utils__list_mcp_resources({"server":"resources"}));
     text(describe_tool("mcp_utils__list_mcp_resource_templates"));
     text(await tools.mcp_utils__list_mcp_resource_templates({"server":"resources"}));
@@ -133,7 +132,7 @@ Settings:
     const resourceTools = ALL_TOOLS.filter(({ name }) =>
         name.startsWith("mcp_utils__list_mcp_resource") || name === "mcp_utils__read_mcp_resource");
     text(resourceTools);
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Output:
      | Call: await tools.mcp_utils__list_mcp_resources(args).
     Parameters: object

@@ -5,6 +5,7 @@ use codex_history::RolloutLine;
 use codex_protocol::ThreadId;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
+use codex_protocol::items::MessageFileEnvironment;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::protocol::ErrorEvent;
@@ -16,6 +17,7 @@ use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::security_risk::SecurityRiskScore;
 use codex_protocol::user_input::UserInput;
+use codex_utils_path_uri::LegacyAppPathString;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 
@@ -45,6 +47,8 @@ fn owned_capture_survives_live_history_and_independent_page_projection() {
         thread_id,
         "turn-1",
         TurnItem::FunctionCallOutput(FunctionCallOutputItem {
+            is_steer: false,
+            kind: None,
             id: "output-1".into(),
             call_id: Some("exec-1".into()),
             name: "exec".into(),
@@ -324,10 +328,20 @@ fn projects_completed_canonical_turn_items() {
         memory_citation: None,
         delivery: None,
         questions: None,
+        file_environment: Some(MessageFileEnvironment {
+            environment_id: String::from("remote"),
+            cwd: Some(LegacyAppPathString::from_string("/workspace/repo/src")),
+            workspace_roots: vec![LegacyAppPathString::from_string("/workspace")],
+        }),
     });
 
     let user_changes = project(item_completed(thread_id, "turn-1", user_item.clone()));
-    let agent_changes = project(item_completed(thread_id, "turn-1", agent_item.clone()));
+    let saved = serde_json::to_vec(&agent_item).unwrap();
+    let agent_changes = project(item_completed(
+        thread_id,
+        "turn-1",
+        serde_json::from_slice(&saved).unwrap(),
+    ));
 
     assert_eq!(
         user_changes.changed_items,

@@ -102,6 +102,7 @@ async fn history_pages_keep_turn_scoped_ids_and_retry_after_partial_admission() 
         batch
             .merge_items(older, &mut state, &mut fetch_turns, &mut admit)
             .await?;
+        assert!(batch.repeated_cursor);
     }
     assert_eq!(state.next_item_cursor, None);
     assert_eq!(state.next_turn_cursor, None);

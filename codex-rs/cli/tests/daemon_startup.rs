@@ -8,6 +8,40 @@ use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
+const LEGACY_RESUME_TOKEN: &str = "test-legacy-pane-token-0123456789";
+
+#[cfg(target_os = "linux")]
+fn check_terminal_resume_procfs(
+    pid: u32,
+    executable: &std::path::Path,
+    cwd: &std::path::Path,
+    token: &str,
+) -> Result<()> {
+    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+    assert_eq!(fs::read_link(proc.join("exe"))?, executable.canonicalize()?);
+    assert_eq!(fs::read_link(proc.join("cwd"))?, cwd.canonicalize()?);
+    let environment = fs::read(proc.join("environ"))?;
+    // Check the full mask, including the first and last bytes of each value.
+    // A similarly named variable must survive the exact-key match.
+    for (key, value) in [
+        ("OSC7577_TOKEN", "*".repeat(token.len())),
+        (
+            "PROGRAM_RESUME_TOKEN",
+            "*".repeat(LEGACY_RESUME_TOKEN.len()),
+        ),
+        ("OSC7577_TOKEN_CONTROL", "unchanged".to_string()),
+    ] {
+        let expected = format!("{key}={value}");
+        ensure!(
+            environment
+                .split(|byte| *byte == 0)
+                .any(|entry| entry == expected.as_bytes()),
+            "unexpected procfs value for {key}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn auto_daemon_start_attaches_to_shared_server() -> Result<()> {
@@ -145,6 +179,9 @@ async fn restrictive_launcher_uses_embedded_if_daemon_cannot_start() -> Result<(
 }
 
 async fn daemon_startup(command: &str) -> Result<()> {
+    // The terminal matcher strips whitespace from the rendered model name.
+    const MODEL_LABEL: &str = "GPT-5.6Terra";
+
     #[cfg(windows)]
     let elevated = codex_app_server_daemon::is_elevated()?;
     #[cfg(not(windows))]
@@ -299,12 +336,12 @@ async fn daemon_startup(command: &str) -> Result<()> {
         let mut restarted_thread = None;
         let expected = if command == "start" {
             args.extend(["--search".into(), "--approve-for-me".into()]);
-            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back((MODEL_LABEL, b"/status\r"));
             "Server:Localbackgroundserver"
         } else if command == "resume-fresh" {
             args.extend(["--sandbox", "read-only", "resume", "--approve-for-me", "--add-dir", ".", "--strict-config"].map(String::from));
             steps.push_back(("Nosessionsyet", b"\x1b"));
-            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back((MODEL_LABEL, b"/status\r"));
             steps.push_back(("Sessionstatus", b"\x1b[C"));
             "Approveforme"
         } else if custom_oss {
@@ -317,7 +354,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"\x0e"));
             steps.push_back(("Filterfoldersorenteranabsolutepath", b"\r"));
-            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back((MODEL_LABEL, b"/status\r"));
             // The fork reports the systemd-managed service, never replaces it from the TUI.
             "Server:Localbackgroundserver"
         } else if command == "agents-untrusted" {
@@ -329,7 +366,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             args.extend(["--disable".into(), "daemon_auto_start".into()]);
             // Naming alone keeps a draft. Run a local command to materialize a real
             // conversation without contacting a model.
-            steps.push_back(("GPT-5.6-Terra", b"/rename daemon-restart-test\r"));
+            steps.push_back((MODEL_LABEL, b"/rename daemon-restart-test\r"));
             steps.push_back(("·daemon-restart-test", b"!echo daemon-ready\r"));
             // Readiness-only barrier: the harness, never the TUI, restarts its private daemon.
             steps.push_back(("·daemon-restart-test", b""));
@@ -345,10 +382,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 args.push(action.into());
                 steps.push_back(("Notasksyet", b"\x1b"));
             }
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
+            steps.push_back((MODEL_LABEL, b"\x14"));
             "Runningasadministrator:sharedbackgroundserverdisabled."
         } else if command == "restrictive-job" {
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
+            steps.push_back((MODEL_LABEL, b"\x14"));
             "Runningwithoutthesharedbackgroundserver:thisWindowslauncher"
         } else if mismatch {
             args.extend(if disabling && !persisted {
@@ -368,7 +405,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 "--no-daemon"
             } else {
                 // Even a named draft can inspect its backend before creating a thread.
-                steps.push_back(("GPT-5.6-Terra", b"/rename daemon-mode-test\r"));
+                steps.push_back((MODEL_LABEL, b"/rename daemon-mode-test\r"));
                 steps.push_back(("·daemon-mode-test", b"/status\r"));
                 if restart { "Server:Localbackgroundserver" } else { "Model:" }
             }
@@ -408,12 +445,12 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 steps.push_back(("Notasksyet", b"\x1b"));
             }
             if elevated {
-                steps.push_back(("GPT-5.6-Terra", b"\x14"));
+                steps.push_back((MODEL_LABEL, b"\x14"));
                 "Runningasadministrator:sharedbackgroundserverdisabled."
             } else {
                 steps.push_back(("f2toview", b"\x1bOQ"));
                 steps.push_back(("Runningwithoutthesharedbackgroundserver:--strict-config", b"\x1b"));
-                steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+                steps.push_back((MODEL_LABEL, b"/status\r"));
                 "Tokenusage:"
             }
         };
@@ -659,7 +696,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     .find_map(|part| codex_protocol::ThreadId::from_string(part).ok());
                 let actual_name = contents
                     .lines()
-                    .find(|line| line.trim_start().starts_with("GPT-5.6-Terra"))
+                    .find(|line| line.trim_start().starts_with("GPT-5.6 Terra"))
                     .and_then(|line| line.split('·').nth(2))
                     .map(str::trim);
                 let actual_pid = fs::read(&pid_file).ok();

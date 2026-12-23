@@ -34,6 +34,17 @@ pub(super) fn start_options<'a>(
 }
 
 impl InputQueue {
+    /// Observe wake metadata without consuming controller mail. Only the
+    /// recipient's admitted delivery may drain that mailbox.
+    pub(crate) async fn pending_wake_options(&self) -> Option<TurnStartOptions> {
+        let pending = self.mailbox_pending_mails.lock().await;
+        let trigger = pending.ready.iter().find(|mail| mail.communication.trigger_turn)?;
+        let mut options = start_options(pending.ready.iter());
+        options.initiating_agent_path = Some(trigger.communication.author.clone());
+        Some(options)
+    }
+
+    #[cfg(test)]
     pub(crate) async fn pending_mailbox_snapshot(
         &self,
     ) -> (Vec<crate::PendingAgentMessage>, TurnStartOptions) {

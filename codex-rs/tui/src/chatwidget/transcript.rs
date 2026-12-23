@@ -95,8 +95,12 @@ impl TranscriptState {
 
     /// Remove the active cell and invalidate its layout before its address can be reused.
     pub(super) fn take_active_cell(&mut self) -> Option<Box<dyn HistoryCell>> {
-        let active_cell = self.active_cell.take();
-        if active_cell.is_some() {
+        let mut active_cell = self.active_cell.take();
+        if let Some(cell) = &mut active_cell {
+            // An emitted cell must not retain a transient status.
+            if let Some(call) = cell.as_any_mut().downcast_mut::<super::McpToolCallCell>() {
+                call.progress = None;
+            }
             self.active_cell_layout.set(None);
         }
         active_cell

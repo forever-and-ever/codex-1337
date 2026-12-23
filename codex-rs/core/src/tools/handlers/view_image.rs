@@ -17,6 +17,7 @@ use codex_utils_image::MAX_SANITIZED_IMAGE_BYTES;
 use codex_utils_image::PromptImageDecoder;
 use codex_utils_image::data_url_from_bytes;
 use serde::Deserialize;
+use std::sync::Arc;
 
 use crate::function_tool::FunctionCallError;
 use crate::image_preparation::ImagePreparationMode;
@@ -206,7 +207,7 @@ impl ViewImageHandler {
 
         // Return the original so history can resize it and report the change to the model.
         let mime = code_mode::media_type(&invocation.source, &file_bytes);
-        let image_url = data_url_from_bytes(mime, &file_bytes);
+        let image_url: Arc<str> = Arc::from(data_url_from_bytes(mime, &file_bytes));
         if sanitize {
             // Check the image now so view_image can report an error before returning it.
             resize_image(&image_url, &mut Some(image_detail), mode).map_err(|_| invalid_image())?;
@@ -241,7 +242,7 @@ impl CoreToolRuntime for ViewImageHandler {
 }
 
 pub struct ViewImageOutput {
-    image_url: String,
+    image_url: Arc<str>,
     image_detail: ImageDetail,
     unified_image_budget: bool,
 }
@@ -353,7 +354,7 @@ mod tests {
     #[test]
     fn log_preview_omits_image_data() {
         let output = ViewImageOutput {
-            image_url: "data:image/png;base64,AAA".to_string(),
+            image_url: Arc::from("data:image/png;base64,AAA"),
             image_detail: DEFAULT_IMAGE_DETAIL,
             unified_image_budget: false,
         };
@@ -364,7 +365,7 @@ mod tests {
     #[test]
     fn code_mode_result_returns_image_url_object() {
         let output = ViewImageOutput {
-            image_url: "data:image/png;base64,AAA".to_string(),
+            image_url: Arc::from("data:image/png;base64,AAA"),
             image_detail: DEFAULT_IMAGE_DETAIL,
             unified_image_budget: false,
         };

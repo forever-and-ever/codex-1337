@@ -26,8 +26,10 @@ use codex_utils_output_truncation::TruncationPolicy;
 use serde_json::json;
 
 use crate::CodexThread;
+use crate::config::Config;
 use crate::session::session::Session;
 use crate::tools::context::McpToolOutput;
+use crate::tools::context::mcp_output_mode;
 
 use super::app_tool_policy;
 use super::mcp_tool_metadata;
@@ -40,7 +42,8 @@ pub async fn conversation_history_tools(
     parent: &Arc<CodexThread>,
     max_output_tokens: usize,
 ) -> anyhow::Result<Vec<Arc<dyn ToolExecutor>>> {
-    let binding = history_binding(&parent.session).await?;
+    let config = parent.session.get_config().await;
+    let binding = history_binding(&parent.session, &config).await?;
     let mut tools = Vec::new();
     for name in ["search_messages", "read_messages"] {
         let raw_name = format!("user_message.{name}");
@@ -77,8 +80,10 @@ pub async fn conversation_history_tools(
     Ok(tools)
 }
 
-async fn history_binding(parent: &Arc<Session>) -> anyhow::Result<Arc<McpBinding>> {
-    let config = parent.get_config().await;
+async fn history_binding(
+    parent: &Arc<Session>,
+    config: &Config,
+) -> anyhow::Result<Arc<McpBinding>> {
     anyhow::ensure!(
         config.features.enabled(Feature::Apps)
             && config
@@ -126,6 +131,8 @@ impl ToolExecutor for HistoryTool {
         Box::pin(async move {
             let result: anyhow::Result<Box<dyn ToolOutput>> = async {
                 let parent = self.parent.upgrade().context("Parent thread has stopped")?;
+                let config = parent.get_config().await;
+                let binding = history_binding(&parent, &config).await?;
                 let raw_name = format!("user_message.{}", self.function.name);
                 crate::mcp_tool_exposure::gates::require_host_method(
                     &parent,
@@ -133,7 +140,6 @@ impl ToolExecutor for HistoryTool {
                     &raw_name,
                 )
                 .await?;
-                let binding = history_binding(&parent).await?;
                 let prepared = binding
                     .prepare_call(
                         &McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME),
@@ -185,6 +191,7 @@ impl ToolExecutor for HistoryTool {
                 let result = dispatch.await?;
                 Ok(Box::new(McpToolOutput {
                     result,
+                    output_mode: mcp_output_mode(&config.features),
                     tool_input: arguments,
                     result_metadata_capture_allowed: false,
                     wall_time: started.elapsed(),

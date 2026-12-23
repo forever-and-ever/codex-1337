@@ -5,6 +5,7 @@ use crate::session::InputOrigin;
 use crate::session::UserInputMetadata;
 use crate::session::tests::attach_thread_persistence;
 use crate::session::tests::make_session_and_context;
+use crate::session::turn_recording::record_pending_input;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::NativeRealtimeOrigin;
 use codex_extension_api::TurnItemContributor;
@@ -113,7 +114,7 @@ async fn failed_realtime_receipt_preserves_sibling_input_before_sampling() {
             ),
         ]),
         /*pending_input*/ &[],
-        PersistContext::TurnStart,
+        crate::session::turn_recording::Recording::Live(PersistContext::TurnStart),
     )
     .await
     .expect_err("an unconfirmed handoff must fail before sampling");

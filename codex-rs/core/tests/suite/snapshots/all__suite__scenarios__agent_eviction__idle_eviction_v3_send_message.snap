@@ -95,45 +95,30 @@ Scenario: An encrypted message wakes an evicted V3 worker, which reports to the 
 07:function_call/client_echo:{"message":"Mira owns the API migration."}
 08:function_call_output:Mira owns the API migration.
 09:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-10:additional_tools/developer (1; hash=0169789824a0d0f1):
-        - namespace/functions; hash=9541bbea520f02d7
-          - custom/exec
-11:message/developer:
     <nested_tools>
     Added or changed:
     - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
     </nested_tools>
-12:message/user:
+10:message/user:
     <ENVIRONMENT_CONTEXT>
 -- request 9 (turn) --
-13:message/assistant:
+11:message/assistant:
     Mira owns the API migration.
-14:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-15:additional_tools/developer (1; hash=c6a0b2287810744a):
-        - namespace/functions; hash=7bd4f917c8be35d2
-          - custom/exec
-16:message/developer:
+12:message/developer:
     <nested_tools>
     Removed:
     - tools.fs
     </nested_tools>
-17:message/user:
+13:message/user:
     <ENVIRONMENT_CONTEXT>
-18:agent_message
+14:agent_message
 -- request 10 (turn) --
-19:function_call/client_echo:{"message":"I will continue with Mira using the new API."}
-20:function_call_output:I will continue with Mira using the new API.
-21:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-22:additional_tools/developer (1; hash=0169789824a0d0f1):
-        - namespace/functions; hash=9541bbea520f02d7
-          - custom/exec
-23:message/developer:
+15:function_call/client_echo:{"message":"I will continue with Mira using the new API."}
+16:function_call_output:I will continue with Mira using the new API.
+17:message/developer:
     <nested_tools>
     Added or changed:
     - tools.fs: Filesystem transport for the fs.readFile/fs.writeFile JS helpers.
     </nested_tools>
-24:message/user:
+18:message/user:
     <ENVIRONMENT_CONTEXT>

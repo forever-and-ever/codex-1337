@@ -27,6 +27,8 @@ fn file_disclosures_are_independent_and_not_copied() {
     use codex_protocol::tool_input::ToolInputPayload;
     let source = "*** Begin Patch\n*** Add File: alpha.rs\n+alpha body\n*** Add File: beta.rs\n+beta body\n*** End Patch";
     let returned = ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: "batch".into(),
         call_id: Some("patch-call".into()),
         name: "apply_patch".into(),

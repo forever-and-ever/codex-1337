@@ -29,7 +29,6 @@ use codex_app_server_protocol::ThreadUnarchivedNotification;
 use codex_app_server_protocol::TurnToolOutput;
 use codex_app_server_protocol::TurnsPage;
 use codex_core::CodexThread;
-use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_protocol::ThreadId;
@@ -268,7 +267,7 @@ impl ThreadCoordinationService {
             .map_err(|err| super::config_load_error(&err))?;
         let submission = thread
             .start_or_steer_turn(
-                TurnInputRequest::new(TurnInput::ResponseItem(output.into_core()))
+                TurnInputRequest::new(super::turn_processor::named_tool_input(output)?)
                     .with_thread_settings(ThreadSettingsOverrides {
                         model,
                         ..Default::default()
@@ -303,16 +302,16 @@ impl ThreadCoordinationService {
             .thread_extension_data()
             .get::<TurnStartOptions>()
             .map_or_default(|options| options.as_ref().clone());
-        let item = TurnToolOutput {
+        let item = super::turn_processor::named_tool_input(TurnToolOutput {
+            kind: Some(codex_app_server_protocol::FunctionCallOutputKind::Automation),
             name: "set".into(),
             retain: false,
             namespace: Some("alarm".into()),
             output: FunctionCallOutputBody::Text(body),
-        }
-        .into_core();
+        }).map_err(|err| err.message)?;
         thread
             .start_or_steer_turn(
-                TurnInputRequest::new(TurnInput::ResponseItem(item)).on_start(TurnStartOptions {
+                TurnInputRequest::new(item).on_start(TurnStartOptions {
                     turn_trigger: Some("alarm".into()),
                     ..sticky
                 }),

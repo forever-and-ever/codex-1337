@@ -204,7 +204,39 @@ impl SqliteConfig {
         self.sqlite_home.as_path()
     }
 
-    /// Detects if the sqlite_home directory is under the NFS mount (once per the lifetime)
+    /// Reject directories that would prevent SQLite creating a database or its sidecars.
+    pub fn validate_log_dir(&self, log_dir: &Path) -> std::io::Result<()> {
+        // Resolve only matching parents. The SQLite home may not exist yet.
+        let physical_parent = |path: &Path| {
+            let parent = path.parent()?;
+            parent.ancestors().find_map(|prefix| {
+                Some(
+                    std::fs::canonicalize(prefix)
+                        .ok()?
+                        .join(parent.strip_prefix(prefix).ok()?),
+                )
+            })
+        };
+        if let Some(db) = self.runtime_db_paths().into_iter().find(|db| {
+            ["", "-wal", "-shm", "-journal"].into_iter().any(|suffix| {
+                let mut path = db.path.as_os_str().to_owned();
+                path.push(suffix);
+                let path = Path::new(&path);
+                log_dir.ancestors().any(|ancestor| {
+                    ancestor.file_name() == path.file_name()
+                        && (ancestor == path || physical_parent(ancestor) == physical_parent(path))
+                })
+            })
+        }) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("log_dir conflicts with database file {}", db.path.display()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Detect the filesystem once per SQLite home.
     pub async fn is_nfs(&self) -> anyhow::Result<bool> {
         probe_nfs(self.home(), &self.is_nfs).await
     }

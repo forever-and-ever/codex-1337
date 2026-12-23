@@ -89,7 +89,7 @@ async fn build_tool_call_retains_native_evidence_only_for_reviewed_mav2_tools() 
                     "encrypted_function_args": ["message"],
                 }))
                 .unwrap();
-                let call = router.build_tool_call(item.clone()).unwrap().unwrap();
+                let call = router.build_tool_call(&item).unwrap().unwrap();
                 assert_eq!(
                     call.native_call.as_deref(),
                     (review_enabled && mutating).then_some(&item),
@@ -153,7 +153,7 @@ fn tool_log_payload_redacts_plaintext_multi_agent_messages() {
             &[],
         );
         let error = router
-            .build_tool_call(ResponseItem::FunctionCall {
+        .build_tool_call(&ResponseItem::FunctionCall {
                 id: None,
                 status: None,
                 encrypted_content: None,
@@ -348,7 +348,7 @@ async fn build_tool_call_uses_namespace_for_registry_name() -> anyhow::Result<()
     };
     let call = step
         .tool_router
-        .build_tool_call(call_item)?
+        .build_tool_call(&call_item)?
         .expect("function_call should produce a tool call");
 
     assert_eq!(
@@ -386,7 +386,7 @@ async fn build_custom_tool_call_uses_namespace_for_registry_name() -> anyhow::Re
     };
     let call = step
         .tool_router
-        .build_tool_call(call_item)?
+        .build_tool_call(&call_item)?
         .expect("custom_tool_call should produce a tool call");
 
     assert_eq!(
@@ -423,7 +423,7 @@ async fn build_tool_call_normalizes_default_function_and_custom_namespaces() -> 
         };
         let function_call = step
             .tool_router
-            .build_tool_call(function_call_item)?
+            .build_tool_call(&function_call_item)?
             .expect("function_call should produce a tool call");
         let custom_call_item = ResponseItem::CustomToolCall {
             encrypted_content: None,
@@ -437,7 +437,7 @@ async fn build_tool_call_normalizes_default_function_and_custom_namespaces() -> 
         };
         let custom_call = step
             .tool_router
-            .build_tool_call(custom_call_item)?
+            .build_tool_call(&custom_call_item)?
             .expect("custom_tool_call should produce a tool call");
 
         assert_eq!(
@@ -481,7 +481,7 @@ fn build_tool_call_resolves_mcp_resource_namespace_after_model_switch() -> anyho
             &[],
         );
         let call = router
-            .build_tool_call(ResponseItem::FunctionCall {
+            .build_tool_call(&ResponseItem::FunctionCall {
                 status: None,
                 encrypted_content: None,
                 id: None,
@@ -797,7 +797,7 @@ async fn extension_tool_executors_are_model_visible_and_dispatchable() -> anyhow
         internal_chat_message_metadata_passthrough: None,
     };
     let call = router
-        .build_tool_call(call_item)?
+        .build_tool_call(&call_item)?
         .expect("function_call should produce a tool call");
     let result = router
         .dispatch_tool_call_with_code_mode_result(

@@ -641,6 +641,8 @@ async fn native_regular_replay_profiles(
                 codex_protocol::items::TurnItem::FunctionCallOutput(
                     codex_protocol::items::FunctionCallOutputItem {
                         id: "notification".into(),
+                        kind: None,
+                        is_steer: false,
                         call_id: None,
                         name: "notify".into(),
                         namespace: None,

@@ -58,39 +58,38 @@ Settings:
     <ENVIRONMENT_CONTEXT>
 06:message/user:
     List and call the tools provided by the environment MCP server.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn; turn 1: exec discovery and call results) --
-08:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
+07:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
     const results = [];
     for (const t of available) {
       const result = await tools[t.name]({});
       results.push({name: t.name, result: result.content[0].text});
     }
     text(JSON.stringify(results));
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Output:
      | []
 -- request 3 (turn; turn 2: register MCP with lookup; omit-all, direct-only and excluded) --
-10:message/developer:
+09:message/developer:
     <nested_tools>
     Added or changed:
     - mcp__environment.lookup (tools.mcp__environment__lookup): First environment tool.
     </nested_tools>
-11:message/user:
+10:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 4 (turn; turn 2: exec discovery and call results) --
-12:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
+11:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
     const results = [];
     for (const t of available) {
       const result = await tools[t.name]({});
       results.push({name: t.name, result: result.content[0].text});
     }
     text(JSON.stringify(results));
-13:custom_tool_call_output:Script completed
+12:custom_tool_call_output:Script completed
     Output:
      | [{"name":"mcp__environment__lookup","result":"called lookup for  at  with "}]
 -- request 5 (turn; turn 3: same MCP name, new endpoint; replace lookup with resolve and search) --
-14:message/developer:
+13:message/developer:
     <nested_tools>
     Added or changed:
     - mcp__environment.resolve (tools.mcp__environment__resolve): Additional tool from the refreshed environment.
@@ -98,36 +97,36 @@ Settings:
     Removed:
     - mcp__environment.lookup (tools.mcp__environment__lookup)
     </nested_tools>
-15:message/user:
+14:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 6 (turn; turn 3: exec discovery and call results) --
-16:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
+15:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
     const results = [];
     for (const t of available) {
       const result = await tools[t.name]({});
       results.push({name: t.name, result: result.content[0].text});
     }
     text(JSON.stringify(results));
-17:custom_tool_call_output:Script completed
+16:custom_tool_call_output:Script completed
     Output:
      | [{"name":"mcp__environment__resolve","result":"called resolve for  at  with "},{"name":"mcp__environment__search","result":"called search for  at  with "}]
 -- request 7 (turn; turn 4: remove MCP server from config) --
-18:message/developer:
+17:message/developer:
     <nested_tools>
     Removed:
     - mcp__environment.resolve (tools.mcp__environment__resolve)
     - mcp__environment.search (tools.mcp__environment__search)
     </nested_tools>
-19:message/user:
+18:message/user:
     List and call the tools provided by the environment MCP server.
 -- request 8 (turn; turn 4: exec discovery and call results) --
-20:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
+19:custom_tool_call/exec:const available = ALL_TOOLS.filter(t => t.name.startsWith("mcp__environment__")).sort((a, b) => a.name.localeCompare(b.name));
     const results = [];
     for (const t of available) {
       const result = await tools[t.name]({});
       results.push({name: t.name, result: result.content[0].text});
     }
     text(JSON.stringify(results));
-21:custom_tool_call_output:Script completed
+20:custom_tool_call_output:Script completed
     Output:
      | []

@@ -162,7 +162,10 @@ fn receipt_capture_is_private_and_rejection_does_not_change_tool_failure() {
         assert_eq!(captured.is_some(), receipt["version"] == 1);
         assert_eq!(result.meta, Some(json!({"other":"kept"})));
         assert_eq!(result.is_error, Some(true));
-        let projected = serde_json::to_string(&result.as_function_call_output_payload()).unwrap();
+        let projected = serde_json::to_string(
+            &result.as_function_call_output_payload(crate::models::McpOutputMode::default()),
+        )
+        .unwrap();
         assert!(!projected.contains("private source") && !projected.contains("unifiedDiff"));
         assert!(projected.contains("publication failed; do not retry"));
     }

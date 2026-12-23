@@ -17,6 +17,7 @@ use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::DeprecationNoticeNotification;
 use codex_app_server_protocol::DynamicToolFunctionSpec;
 use codex_app_server_protocol::DynamicToolSpec;
+use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCResponse;
@@ -58,6 +59,7 @@ use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
+use codex_app_server_protocol::TurnToolOutput;
 use codex_app_server_protocol::TurnsPage;
 use codex_app_server_protocol::UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
@@ -73,6 +75,7 @@ use codex_protocol::config_types::Settings;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::EventMsg;
@@ -613,6 +616,143 @@ async fn assert_thread_fork_preserves_persisted_approvals_reviewer(
         );
     }
 
+    Ok(())
+}
+
+const HEARTBEAT: &str = "<heartbeat>
+  <automation_id>daily</automation_id>
+  <current_time_iso>2026-12-14T12:00:00Z</current_time_iso>
+  <instructions>
+Check the build.
+  </instructions>
+</heartbeat>
+";
+
+#[test_case(FunctionCallOutputKind::Delegation, "Check the build.", Some("Check the build."); "delegation")]
+#[test_case(FunctionCallOutputKind::Automation, HEARTBEAT, Some("Check the build."); "heartbeat")]
+#[test_case(FunctionCallOutputKind::Automation, "Check the build.", None; "unrecognized automation")]
+#[test_case(FunctionCallOutputKind::ToolResult, HEARTBEAT, None; "tool result")]
+#[tokio::test]
+async fn paginated_thread_fork_previews_only_retained_prompts(
+    kind: FunctionCallOutputKind,
+    output: &str,
+    expected_preview: Option<&str>,
+) -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = mcp
+        .start_thread(ThreadStartParams {
+            history_mode: Some(ThreadHistoryMode::Paginated),
+            ..Default::default()
+        })
+        .await?;
+    let completed = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id.clone(),
+            disabled_plugin_ids: None,
+            client_user_message_id: None,
+            input: Vec::new(),
+            turn_trigger: None,
+            parent_turn_id: None,
+            root_turn_id: None,
+            tool_output: Some(Box::new(TurnToolOutput {
+                name: "assign".to_string(),
+                namespace: Some("tasks".to_string()),
+                output: FunctionCallOutputBody::Text(output.to_string()),
+                kind: Some(kind),
+                retain: true,
+            })),
+            responsesapi_client_metadata: None,
+            responsesapi_client_metadata_patch: None,
+            additional_context: None,
+            environments: None,
+            cwd: None,
+            runtime_workspace_roots: None,
+            approval_policy: None,
+            approvals_reviewer: None,
+            sandbox_policy: None,
+            permissions: None,
+            model: None,
+            service_tier: None,
+            service_tier_for_turn: None,
+            effort: None,
+            summary: None,
+            personality: None,
+            output_schema: None,
+            collaboration_mode: None,
+            multi_agent_mode: None,
+            cyber_access_program: None,
+        }),
+    )
+    .await??;
+
+    let fork_params = |last_turn_id, before_turn_id| ThreadForkParams {
+        use_search_mcp: None,
+        snapshot: Default::default(),
+        name: None,
+        notice: None,
+        conflict_thread_ids: None,
+        thread_id: thread.id.clone(),
+        experimental_prediction_mode: false,
+        experimental_disable_prediction_mcp: false,
+        last_turn_id,
+        before_turn_id,
+        path: None,
+        model: None,
+        model_provider: None,
+        service_tier: None,
+        cwd: None,
+        runtime_workspace_roots: None,
+        approval_policy: None,
+        approvals_reviewer: None,
+        sandbox: None,
+        permissions: None,
+        config: None,
+        base_instructions: None,
+        developer_instructions: None,
+        ephemeral: false,
+        attach_to_source: false,
+        thread_source: None,
+        exclude_turns: true,
+    };
+    let fork: ThreadForkResponse = mcp
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: fork_params(
+                Some(completed.turn.id.clone()),
+                /*before_turn_id*/ None,
+            ),
+        })
+        .await?;
+    assert_eq!(fork.thread.preview, expected_preview.unwrap_or_default());
+    let listed = list_threads(&mut mcp).await?;
+    let listed_preview = |id: &str| {
+        listed
+            .data
+            .iter()
+            .find(|thread| thread.id == id)
+            .map(|thread| thread.preview.as_str())
+    };
+    // A fork can be listed with an empty preview even when the source is omitted.
+    assert_eq!(listed_preview(&thread.id), expected_preview);
+    assert_eq!(
+        listed_preview(&fork.thread.id),
+        Some(fork.thread.preview.as_str())
+    );
+
+    let before: ThreadForkResponse = mcp
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: fork_params(/*last_turn_id*/ None, Some(completed.turn.id)),
+        })
+        .await?;
+    assert_eq!(before.thread.preview, "");
     Ok(())
 }
 

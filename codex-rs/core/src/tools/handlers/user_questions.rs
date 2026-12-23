@@ -169,6 +169,7 @@ pub(super) async fn ask(
         .collect::<Vec<_>>();
     let item = TurnItem::AgentMessage(AgentMessageItem {
         moderation: None,
+        file_environment: invocation.step_context.environments.message_file_environment(),
         id: invocation.call_id.into(),
         content: vec![AgentMessageContent::Text {
             text: messages.join("\n\n"),

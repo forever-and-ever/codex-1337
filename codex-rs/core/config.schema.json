@@ -1134,9 +1134,6 @@
             "incremental_tools_legacy": {
               "type": "boolean"
             },
-            "incremental_tools_legacy_gcp": {
-              "type": "boolean"
-            },
             "instant_interrupt": {
               "type": "boolean"
             },
@@ -1165,6 +1162,9 @@
               "type": "boolean"
             },
             "mcp_connection_sharing": {
+              "type": "boolean"
+            },
+            "mcp_direct_call_mixed_output": {
               "type": "boolean"
             },
             "mcp_lazy_stdio_startup": {
@@ -1717,9 +1717,46 @@
       ],
       "type": "object"
     },
-    "CredentialPermissionsToml": {
+    "CredentialFileRule": {
       "additionalProperties": false,
+      "properties": {
+        "extract": {
+          "description": "Mask capture group 1 of this regular expression, or the whole file if omitted.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute literal path to the credential file.",
+          "type": "string"
+        },
+        "url_prefixes": {
+          "description": "HTTPS destinations where the broker can restore the credential.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "url_prefixes"
+      ],
+      "type": "object"
+    },
+    "CredentialPermissionsToml": {
       "description": "In `requirements.toml`, `[permissions.credentials]` sets shared credential policy and `[permissions.<profile>.credentials]` sets policy for a named profile. Omit the shared table until it contains a supported policy setting. In `config.toml`, credentials use the named-profile form alongside filesystem and network.",
+      "properties": {
+        "files": {
+          "description": "File rules applied when file masking is enabled.",
+          "items": {
+            "$ref": "#/definitions/CredentialFileRule"
+          },
+          "type": "array"
+        },
+        "mask_files": {
+          "description": "Mask credential files for standalone Linux sandbox commands. Managed settings take precedence. Defaults to false.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "CredentialProviderConfig": {
@@ -3105,6 +3142,40 @@
             "$ref": "#/definitions/HookStateToml"
           },
           "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ImageGenerationStorage": {
+      "description": "Where the app server saves generated images when a write succeeds.",
+      "oneOf": [
+        {
+          "description": "Save on the app server under CODEX_HOME.",
+          "enum": [
+            "codex_home"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Save in the default executor's working directory using its filesystem permissions.",
+          "enum": [
+            "workspace"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ImageGenerationToolConfig": {
+      "additionalProperties": false,
+      "description": "Storage settings for the native image generation tool.",
+      "properties": {
+        "storage": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ImageGenerationStorage"
+            }
+          ],
+          "default": "codex_home"
         }
       },
       "type": "object"
@@ -5796,6 +5867,9 @@
       "properties": {
         "experimental_request_user_input": {
           "$ref": "#/definitions/ExperimentalRequestUserInput"
+        },
+        "image_generation": {
+          "$ref": "#/definitions/ImageGenerationToolConfig"
         },
         "thread_coordination": {
           "allOf": [
@@ -9131,9 +9205,6 @@
         "incremental_tools_legacy": {
           "type": "boolean"
         },
-        "incremental_tools_legacy_gcp": {
-          "type": "boolean"
-        },
         "instant_interrupt": {
           "type": "boolean"
         },
@@ -9162,6 +9233,9 @@
           "type": "boolean"
         },
         "mcp_connection_sharing": {
+          "type": "boolean"
+        },
+        "mcp_direct_call_mixed_output": {
           "type": "boolean"
         },
         "mcp_lazy_stdio_startup": {

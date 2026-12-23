@@ -66,6 +66,7 @@ fn paginated_session_meta_item(thread_id: ThreadId, cwd: &Path) -> RolloutItem {
 
 fn agent_message_item(message: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+        file_environment: None,
         moderation: None,
         message: message.to_string(),
         phase: None,
@@ -732,6 +733,7 @@ async fn recorder_materializes_on_flush_with_pending_items() -> std::io::Result<
     recorder
         .record_canonical_items(&[RolloutItem::EventMsg(EventMsg::AgentMessage(
             AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: "buffered-event".to_string(),
                 phase: None,
@@ -1005,6 +1007,7 @@ async fn persist_reports_filesystem_error_and_retries_buffered_items() -> std::i
     recorder
         .record_canonical_items(&[RolloutItem::EventMsg(EventMsg::AgentMessage(
             AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: "buffered-before-persist".to_string(),
                 phase: None,
@@ -1140,6 +1143,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
     };
     state.add_items(vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
         AgentMessageEvent {
+            file_environment: None,
             moderation: None,
             message: "queued-after-writer-error".to_string(),
             phase: None,

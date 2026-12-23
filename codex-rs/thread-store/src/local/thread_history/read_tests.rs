@@ -2321,6 +2321,7 @@ fn append_dialogue(
         collaboration_mode_kind: Default::default(),
     });
     let response = completed(TurnItem::AgentMessage(AgentMessageItem {
+        file_environment: None,
         moderation: None,
         id: format!("{turn_id}-agent"),
         content: vec![AgentMessageContent::Text {

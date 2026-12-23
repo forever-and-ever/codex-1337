@@ -48,18 +48,17 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     <ENVIRONMENT_CONTEXT>
 06:message/user:
     Start the command and print only its output.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+07:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
     const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7", login: false, background: true});
     text(result.output);
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Output:
 
-10:message/developer:
+09:message/developer:
     <command_sessions>running 1000</command_sessions>
 -- request 3 (turn) --
-11:message/user:
+10:message/user:
     Keep the command running.
 
 ## Window 2 (after request 3: settings changed (model))
@@ -106,43 +105,40 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     <ENVIRONMENT_CONTEXT>
 06:message/user:
     Start the command and print only its output.
-07:configuration_update:reasoning={"effort":"low"}
-08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+07:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
     const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7", login: false, background: true});
     text(result.output);
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Output:
 
-10:message/developer:
+09:message/developer:
     <command_sessions>running 1000</command_sessions>
-11:message/user:
+10:message/user:
     Keep the command running.
-12:message/developer:
+11:message/developer:
     <command_sessions>running 1000 | write_stdin unavailable</command_sessions>
-13:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-14:additional_tools/developer (1; hash=bc875b5c6536f959):
-        - namespace/functions; hash=943f078be7ad4023
-          - custom/exec
-15:message/developer:
+12:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.bash
     - functions.python
     - functions.write_stdin
-16:message/developer:
+13:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Tool: tools.exec_command
+14:message/developer:
     <model_instructions>
     The current model is no-command-polling.
     </model_instructions>
-17:message/developer:
+15:message/developer:
     <nested_tools>
     Removed:
     - tools.write_stdin
     </nested_tools>
-18:message/user:
+16:message/user:
     Check the command while polling is unavailable.
-19:configuration_update:reasoning={"effort":"low"}
+17:configuration_update:reasoning={"effort":"low"}
 -- request 5 (compaction) --
-20:compaction_trigger
+18:compaction_trigger
 
 ## Window 3 (after request 5: input diverged at item 00, settings changed (model))
 -- request 6 (turn) --
@@ -200,55 +196,72 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     <command_sessions>running 1000</command_sessions>
 12:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-13:additional_tools/developer (1; hash=513110e976862f9f):
-        - namespace/functions; hash=3713ce525c64c3ab
-          - custom/exec
+13:additional_tools/developer (1; hash=9a1530c63a1680e3):
+        - namespace/functions; hash=af2e000ae1e626f3
           - custom/python
           - custom/bash
           - function/write_stdin
 14:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### `exec_command`
+    Call: await tools.exec_command(args).
+    Parameters: object
+      background (optional): boolean. True starts the command and returns its session ID at once instead of waiting for it to exit.
+      cmd (required): string. Shell command to execute.
+    <OMITTED 9 LINES; ~223 TOKENS; hash=62d97ec415f9270f>
+      wall_time_seconds (required): number. Elapsed wall time spent waiting for output in seconds.
+      exit_code (optional): number. Process exit code when the command finished during this call.
+      session_id (optional): number. Session identifier to pass to write_stdin when the process is still running.
+      original_token_count (optional): number. Approximate token count before output truncation.
+      output (required): string. Command output text, possibly truncated.
+      Other fields forbidden.
+
+    Runs a command until it exits and returns its output. Set `background` only for servers or to do other w...din`. If you would wait next, stay in the foreground. [hash=52f265fc486eb2e6]
+15:message/developer:
     <model_instructions>
     The current model is gpt-6-astra.
     </model_instructions>
-15:message/developer:
+16:message/developer:
     <nested_tools>
     Added or changed:
     - tools.write_stdin: Writes characters to an existing unified exec session and returns recent output.
     </nested_tools>
-16:message/user:
+17:message/user:
     Check the command after compaction with polling restored.
 -- request 7 (turn) --
-17:message/developer:
+18:message/developer:
     <command_sessions>exited; poll to collect 1000</command_sessions>
-18:message/user:
+19:message/user:
     Check the command after it exits.
 -- request 8 (turn) --
-19:message/user:
+20:message/user:
     Collect the final command result.
 -- request 9 (turn) --
-20:custom_tool_call/exec:const result = await tools.write_stdin({session_id: 1000, chars: ""}); text({output: result.output, exit_code: result.exit_code});
-21:custom_tool_call_output:Script completed
+21:custom_tool_call/exec:const result = await tools.write_stdin({session_id: 1000, chars: ""}); text({output: result.output, exit_code: result.exit_code});
+22:custom_tool_call_output:Script completed
     Output:
      | {"output":"finished","exit_code":7}
-22:message/developer:
+23:message/developer:
     <command_sessions>none</command_sessions>
 -- request 10 (turn) --
-23:message/user:
+24:message/user:
     Start another command before restarting.
 -- request 11 (turn) --
-24:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+25:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
     const result = await tools.exec_command({cmd: "while [ ! -f release-second-command ]; do sleep 0.02; don... finished; exit 7", login: false, background: true}); [hash=d4a29c42cd0dcba5]
     text(result.output);
-25:custom_tool_call_output:Script completed
+26:custom_tool_call_output:Script completed
     Output:
 
-26:message/developer:
+27:message/developer:
     <command_sessions>running 1001</command_sessions>
 -- request 12 (turn) --
-27:message/user:
-    <ENVIRONMENT_CONTEXT>
 28:message/user:
+    <ENVIRONMENT_CONTEXT>
+29:message/user:
     Check command sessions after restarting.
-29:message/developer:
+30:message/developer:
     <command_sessions>none</command_sessions>
-30:configuration_update:reasoning={"effort":"low"}
+31:configuration_update:reasoning={"effort":"low"}

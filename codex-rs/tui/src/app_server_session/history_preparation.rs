@@ -132,6 +132,7 @@ struct HistoryBatch<'a> {
     turns: &'a mut Vec<Turn>,
     positions: HashMap<String, usize>,
     seen_items: HashMap<usize, HashSet<String>>,
+    repeated_cursor: bool,
 }
 
 impl<'a> HistoryBatch<'a> {
@@ -146,7 +147,21 @@ impl<'a> HistoryBatch<'a> {
             turns,
             positions,
             seen_items: HashMap::new(),
+            repeated_cursor: false,
         }
+    }
+
+    // A repeated cursor stops scrolling but is not evidence of a complete export.
+    fn next_cursor(
+        &mut self,
+        current: Option<&str>,
+        next: Option<String>,
+        seen: &mut HashSet<String>,
+    ) -> Option<String> {
+        let next = next?;
+        let advanced = advancing_cursor(current, Some(next), seen);
+        self.repeated_cursor |= advanced.is_none();
+        advanced
     }
 
     fn has_items_older_than(&self, turn_id: &str) -> bool {
@@ -165,7 +180,7 @@ impl<'a> HistoryBatch<'a> {
         mut admitted: impl FnMut(&Turn),
     ) {
         state.next_turn_cursor =
-            advancing_cursor(Some(cursor), page.next_cursor, &mut state.seen_turn_cursors);
+            self.next_cursor(Some(cursor), page.next_cursor, &mut state.seen_turn_cursors);
         let before_page = self.turns.len();
         for entry in page.data {
             let turn = entry.turn;
@@ -226,7 +241,7 @@ impl<'a> HistoryBatch<'a> {
             self.merge_item(index, entry, &mut admitted)?;
         }
         // Leave the item cursor retryable if a page only partially loads.
-        state.next_item_cursor = advancing_cursor(
+        state.next_item_cursor = self.next_cursor(
             state.next_item_cursor.as_deref(),
             page.next_cursor,
             &mut state.seen_item_cursors,
@@ -494,6 +509,12 @@ pub(in crate::app_server_session) async fn prepare_history_with_progress(
                 .rev()
                 .map(|entry| entry.turn)
                 .collect();
+            if page.next_cursor.is_some() && page.next_cursor == state.next_turn_cursor {
+                return Err(eyre!("the server repeated a conversation history cursor"));
+            }
+            if let Some(cursor) = state.next_turn_cursor.take() {
+                state.seen_turn_cursors.insert(cursor);
+            }
             state.next_turn_cursor = page.next_cursor;
         }
         let (width, height) = crossterm::terminal::size().unwrap_or(/*default*/ (80, 24));
@@ -544,7 +565,15 @@ pub(in crate::app_server_session) async fn prepare_history_with_progress(
             {
                 break;
             }
-            if empty_page || state.next_item_cursor.is_none() {
+            if state.next_item_cursor.is_none()
+                || empty_page
+                    && !matches!(
+                        scope,
+                        HistoryHydrationScope::Complete
+                            | HistoryHydrationScope::FullTranscript
+                            | HistoryHydrationScope::ThroughTurn(_)
+                    )
+            {
                 break;
             }
             if let Some((config, local_settings)) = render_budget {
@@ -578,6 +607,9 @@ pub(in crate::app_server_session) async fn prepare_history_with_progress(
                 .await?;
                 progress();
                 turns.merge_metadata(&cursor, page, &mut state, |_| {});
+            }
+            if turns.repeated_cursor {
+                return Err(eyre!("the server repeated a conversation history cursor"));
             }
         }
         drop(turns);

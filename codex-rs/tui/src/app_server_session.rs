@@ -1384,7 +1384,7 @@ pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
     ModelPreset {
         id: model.id,
         model: model.model,
-        display_name: model.display_name,
+        display_name: crate::model_catalog::format_model_display_name(&model.display_name),
         description: model.description,
         model_specialty: model.model_specialty,
         default_reasoning_effort: model.default_reasoning_effort,
@@ -4009,6 +4009,7 @@ mod tests {
                         ),
                         ThreadItem::untimed(
                             codex_app_server_protocol::ThreadItemPayload::AgentMessage {
+                                file_environment: None,
                                 moderation: None,
                                 id: "assistant-1".to_string(),
                                 text: "assistant reply".to_string(),

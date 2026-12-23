@@ -586,7 +586,6 @@ impl App {
             return Ok(());
         }
 
-        crate::session_log::log_outbound_op(&op);
 
         if self
             .try_resolve_app_server_request(app_server, thread_id, &op)

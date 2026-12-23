@@ -220,7 +220,7 @@ mod screen_reader;
 mod service_tier_resolution;
 mod session_archive_commands;
 mod session_lock;
-mod session_log;
+mod session_logs;
 mod session_queue_commands;
 mod session_resume;
 mod session_start;
@@ -433,7 +433,7 @@ async fn init_state_db_for_app_server_target(
             std::io::Error::other(LocalStateDbStartupError::new(database_path, err))
         }),
         AppServerTarget::LocalDaemon { .. } | AppServerTarget::Remote { .. } => {
-            Ok(state_db::get_state_db(config).await)
+            Ok(None)
         }
     }
 }
@@ -545,12 +545,20 @@ async fn start_app_server(
 pub(crate) async fn start_embedded_app_server_for_picker(
     config: &Config,
 ) -> color_eyre::Result<AppServerSession> {
+    start_embedded_app_server_for_test(config, Arg0DispatchPaths::default()).await
+}
+
+#[cfg(test)]
+async fn start_embedded_app_server_for_test(
+    config: &Config,
+    arg0_paths: Arg0DispatchPaths,
+) -> color_eyre::Result<AppServerSession> {
     let mut target = AppServerTarget::Embedded;
     let mut state_db = init_state_db_for_app_server_target(config, &target).await?;
     // Keep the shared test fixture's frame independent of embedded startup size.
     let app_server = Box::pin(start_app_server(
         &mut target,
-        Arg0DispatchPaths::default(),
+        arg0_paths,
         config.clone(),
         Vec::new(),
         LoaderOverrides::default(),
@@ -639,7 +647,6 @@ async fn shutdown_startup_session(
 ) {
     shutdown_app_server_if_present(app_server).await;
     terminal_restore_guard.restore_silently();
-    session_log::log_session_end();
 }
 
 fn session_target_from_app_server_thread(
@@ -1158,7 +1165,6 @@ async fn run_ratatui_app(
     }
 
     // Initialize high-fidelity session event logging if enabled.
-    session_log::maybe_init(&initial_config);
 
     let connect = async |target: &mut AppServerTarget,
                          config: &Config,
@@ -1204,12 +1210,10 @@ async fn run_ratatui_app(
         }
         Ok(Err(err)) => {
             terminal_restore_guard.restore_silently();
-            session_log::log_session_end();
             return Err(err);
         }
         Err(err) => {
             terminal_restore_guard.restore_silently();
-            session_log::log_session_end();
             return Err(err.into());
         }
     }
@@ -1401,7 +1405,6 @@ async fn run_ratatui_app(
          terminal_restore_guard: &mut TerminalRestoreGuard| {
             error!("Error finding conversation path: {id_str}");
             terminal_restore_guard.restore_silently();
-            session_log::log_session_end();
             let _ = tui.terminal.clear();
             Ok(AppExitInfo {
                 token_usage: crate::token_usage::TokenUsage::default(),
@@ -1592,7 +1595,6 @@ async fn run_ratatui_app(
         Ok(ResolveCwdOutcome::ContinueAfterPrompt(cwd)) => Some(cwd),
         Ok(ResolveCwdOutcome::Exit) => {
             terminal_restore_guard.restore_silently();
-            session_log::log_session_end();
             return Ok(AppExitInfo {
                 token_usage: crate::token_usage::TokenUsage::default(),
                 thread_id: None,
@@ -1604,7 +1606,6 @@ async fn run_ratatui_app(
         }
         Err(err) => {
             terminal_restore_guard.restore_silently();
-            session_log::log_session_end();
             return Err(err);
         }
     };
@@ -1673,12 +1674,10 @@ async fn run_ratatui_app(
             .with_remote_cwd_override(remote_cwd_override.clone()),
             Ok(Err(err)) => {
                 terminal_restore_guard.restore_silently();
-                session_log::log_session_end();
                 return Err(err);
             }
             Err(err) => {
                 terminal_restore_guard.restore_silently();
-                session_log::log_session_end();
                 return Err(err.into());
             }
         },
@@ -2054,8 +2053,6 @@ async fn run_ratatui_app(
     .await;
 
     terminal_restore_guard.restore_silently();
-    // Mark the end of the recorded session.
-    session_log::log_session_end();
     // ignore error when collecting usage – report underlying error instead
     app_result
 }

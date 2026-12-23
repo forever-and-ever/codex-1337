@@ -724,6 +724,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "commentary-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -739,6 +740,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "partial-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -754,6 +756,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "final-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -2003,7 +2006,7 @@ async fn thread_items_list_and_read_defer_requested_outputs_and_images() -> Resu
             client_id: Some("message".to_string()),
             content: vec![codex_protocol::user_input::UserInput::Image {
                 image: codex_protocol::models::ImageReference::Inline {
-                    image_url: url.to_string(),
+                    image_url: url.into(),
                 },
                 detail: None,
             }],
@@ -2344,6 +2347,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     thread_id,
                     "turn-1",
                     CoreTurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -2417,6 +2421,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 content: Vec::new(),
             },
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "agent-1".to_string(),
                 text: "first".to_string(),
@@ -2651,6 +2656,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     content: Vec::new(),
                 },
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "agent-1".to_string(),
                     text: "first".to_string(),
@@ -2904,6 +2910,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 output_deferred: false,
                 item: codex_app_server_protocol::ThreadItem {
                     payload: ThreadItemPayload::AgentMessage {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         text: "first".to_string(),
@@ -3181,6 +3188,7 @@ fn append_agent_message(path: &Path, timestamp: &str, text: &str) -> anyhow::Res
             "timestamp": timestamp,
             "type": "event_msg",
             "payload": serde_json::to_value(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 message: text.to_string(),
                 phase: None,

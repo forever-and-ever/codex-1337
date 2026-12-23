@@ -113,7 +113,7 @@ fn idle_focus_loss_does_not_keep_repainting_the_terminal() -> Result<()> {
     ];
     let mut terminal = PtyCodex::start(workspace.path(), codex_home, &args)?;
     terminal.wait_for_startup()?;
-    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    terminal.wait_for_screen("GPT-5.6 Terra")?;
     assert!(terminal.parser.screen().alternate_screen());
 
     let deadline = Instant::now() + STARTUP_TIMEOUT;
@@ -149,7 +149,7 @@ fn idle_focus_loss_does_not_keep_repainting_the_terminal() -> Result<()> {
         "focus loss did not settle after one frame"
     );
     assert!(terminal.parser.screen().alternate_screen());
-    assert!(terminal.screen_contains("GPT-5.6-Terra"));
+    assert!(terminal.screen_contains("GPT-5.6 Terra"));
 
     let focus_started = Instant::now();
     terminal.write_input(format!("\x1b[I{FOCUS_PROBE_INPUT}").as_bytes())?;
@@ -280,7 +280,7 @@ fn owned_screen_entry_paints_before_sync_ends_and_exit_restores_the_shell() -> R
         terminal.parser.screen().alternate_screen(),
         "owned screen did not open"
     );
-    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    terminal.wait_for_screen("GPT-5.6 Terra")?;
     ensure!(
         terminal.parser.screen().alternate_screen(),
         "fullscreen did not survive application startup"
@@ -342,7 +342,7 @@ fn quit_drains_mouse_reports_when_startup_da1_is_late() -> Result<()> {
     let mut terminal = PtyCodex::start(&repo_root, codex_home, &[])?;
     // Withhold the startup DA1 until the TUI has entered the alternate screen.
     terminal.keyboard_answered = true;
-    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    terminal.wait_for_screen("GPT-5.6 Terra")?;
     // The popup can show "exit Codex" after just /q. Paste the whole command as one
     // event so Enter cannot arrive while the remaining keys are buffered.
     terminal.write_input(b"\x1b[?1;2c\x1b[200~/quit\x1b[201~")?;
@@ -409,7 +409,7 @@ fn fullscreen_transcript_defaults_to_the_owned_screen() -> Result<()> {
         &["-c", "tui.fullscreen_transcript=false"],
     )?;
     terminal.wait_for_startup()?;
-    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    terminal.wait_for_screen("GPT-5.6 Terra")?;
     ensure!(
         terminal
             .output
@@ -735,7 +735,7 @@ impl PtyCodex {
         // The provisional composer can already paint its own animated Ready banner.
         self.wait_for_screen_matching("Ready status line", |screen| {
             screen.lines().any(|line| {
-                line.split('·').any(|item| item.trim() == "Ready") && line.contains("GPT-5.6-Terra")
+                line.split('·').any(|item| item.trim() == "Ready") && line.contains("GPT-5.6 Terra")
             })
         })
     }

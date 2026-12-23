@@ -4,7 +4,10 @@ use std::fmt;
 use std::fs;
 use std::fs::File;
 use std::fs::OpenOptions;
+use std::io;
 use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
@@ -632,6 +635,7 @@ fn run_bwrap_with_proc_fallback(
         options.mount_proc = false;
     }
 
+    options.register_targets = true;
     let mut replanned = false;
     let mut bwrap_args = loop {
         let mut bwrap_args = build_bwrap_argv(
@@ -649,8 +653,9 @@ fn run_bwrap_with_proc_fallback(
             // granted and there are no bridges to supervise.
             kill_on_parent_death(caller_pid);
         }
+        let registry = bwrap_args.registry.take();
         let targets = std::mem::take(&mut bwrap_args.synthetic_mount_targets);
-        if targets.is_empty() {
+        if targets.is_empty() && registry.is_none() {
             mountpoint_reaper::sweep_unregistered();
         }
         // Consume the original files once, after revalidation and before any marker or fork.
@@ -667,7 +672,12 @@ fn run_bwrap_with_proc_fallback(
         }
         // Register before either fork so markers name the PID the caller will reap.
         let mask = ForwardedSignalMask::block();
-        match register_after_validation(&targets, finalize) {
+        let registrations = if let Some(lock) = registry {
+            register_locked(&targets, finalize, lock)
+        } else {
+            register_after_validation(&targets, finalize)
+        };
+        match registrations {
             Ok(registrations) => {
                 break start_bwrap_supervisors(
                     bwrap_args,
@@ -1105,7 +1115,14 @@ fn register_after_validation(
         finalize();
         return Ok(Vec::new());
     }
-    with_synthetic_mount_registry_lock(|| {
+    register_locked(targets, finalize, lock_registry()?)
+}
+
+fn register_locked(
+    targets: &[crate::bwrap::SyntheticMountTarget],
+    finalize: impl FnOnce(),
+    _registry: File,
+) -> CodexResult<Vec<SyntheticMountTargetRegistration>> {
         mountpoint_reaper::sweep(&synthetic_mount_registry_root());
         // Cleanup may have unlinked a bind source since planning. Replan before
         // publishing any markers so the missing path gets a synthetic mask.
@@ -1164,7 +1181,6 @@ fn register_after_validation(
             })
             .collect();
         Ok(registrations)
-    })
 }
 
 fn synthetic_mount_marker_contents(target: &crate::bwrap::SyntheticMountTarget) -> &'static [u8] {
@@ -1312,47 +1328,87 @@ fn process_is_active(pid: libc::pid_t) -> bool {
     !matches!(err.raw_os_error(), Some(libc::ESRCH))
 }
 
-fn with_synthetic_mount_registry_lock<T>(f: impl FnOnce() -> T) -> T {
-    let registry_root = synthetic_mount_registry_root();
-    fs::create_dir_all(&registry_root).unwrap_or_else(|err| {
-        panic!(
-            "failed to create synthetic bubblewrap mount registry {}: {err}",
-            registry_root.display()
-        )
-    });
-    let lock_path = registry_root.join("lock");
-    let lock_file = OpenOptions::new()
+pub(crate) fn ensure_registry(path: &Path) -> io::Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let dir = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path)?;
+            let metadata = dir.metadata()?;
+            if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o002 != 0 {
+                return Err(io::Error::other("untrusted sandbox mount registry"));
+            }
+            // Older launchers used the process umask.
+            if metadata.mode() & 0o077 != 0 {
+                rustix::fs::fchmod(dir, rustix::fs::Mode::RWXU)?;
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn lock_registry() -> io::Result<File> {
+    let root = synthetic_mount_registry_root();
+    ensure_registry(&root)?;
+    let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&lock_path)
-        .unwrap_or_else(|err| {
-            panic!(
-                "failed to open synthetic bubblewrap mount registry lock {}: {err}",
-                lock_path.display()
-            )
-        });
-    if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX) } < 0 {
-        let err = std::io::Error::last_os_error();
-        panic!(
-            "failed to lock synthetic bubblewrap mount registry {}: {err}",
-            lock_path.display()
-        );
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("lock"))?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.nlink() != 1 {
+        return Err(io::Error::other("invalid sandbox registry lock"));
     }
-    let result = f();
-    if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN) } < 0 {
-        let err = std::io::Error::last_os_error();
-        panic!(
-            "failed to unlock synthetic bubblewrap mount registry {}: {err}",
-            lock_path.display()
-        );
-    }
-    result
+    file.lock()?;
+    Ok(file)
 }
 
+
+fn with_synthetic_mount_registry_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _lock = lock_registry().unwrap_or_else(|err| panic!("cannot lock sandbox registry: {err}"));
+    f()
+}
+
+/// A second bind (including a descendant) must keep a peer's placeholder alive.
+/// Use the same branded object evidence as cleanup, not a directory name alone.
+pub(crate) fn active_synthetic_target(path: &Path) -> Option<crate::bwrap::SyntheticMountTarget> {
+    use crate::bwrap::SyntheticMountTarget;
+    let registry = synthetic_mount_marker_dir(path);
+    if !registry.is_dir() {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(path).ok()?;
+    let target = if metadata.is_dir() {
+        SyntheticMountTarget::existing_empty_directory(path, &metadata)
+    } else if metadata.is_file() {
+        SyntheticMountTarget::existing_empty_file(path, &metadata)
+    } else {
+        return None;
+    };
+    (mountpoint_reaper::vouches(&target, &registry)
+        || synthetic_mount_marker_dir_has_active_synthetic_owner(&registry)).then_some(target)
+}
 fn synthetic_mount_marker_dir(path: &Path) -> PathBuf {
-    synthetic_mount_registry_root().join(format!("{:016x}", hash_path(path)))
+    let registry = synthetic_mount_registry_root();
+    let legacy = registry.join(format!("{:016x}", hash_path(path)));
+    // A workspace may move between launches. Key the shared placeholder by
+    // its directory entry, which exists as an address even before creation.
+    // Finish any registration started by a pre-upgrade launcher in place.
+    if !legacy.is_dir()
+        && let Some(name) = path.file_name()
+        && let Some(parent) = path.parent().and_then(|dir| dir.metadata().ok())
+    {
+        let dev = parent.dev();
+        let ino = parent.ino();
+        let entry = hash_path(Path::new(name));
+        return registry.join(format!("{dev:x}-{ino:x}-{entry:016x}"));
+    }
+    legacy
 }
 
 pub(crate) fn synthetic_mount_registry_root() -> PathBuf {

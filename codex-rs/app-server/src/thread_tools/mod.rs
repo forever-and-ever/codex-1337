@@ -364,6 +364,7 @@ async fn delegated_output(
         return Err("delegated prompt exceeds its envelope limit".into());
     }
     Ok(TurnToolOutput {
+        kind: Some(codex_app_server_protocol::FunctionCallOutputKind::Delegation),
         name: tool.to_owned(),
         retain: false,
         namespace: Some(POLICY_NAMESPACE.into()),

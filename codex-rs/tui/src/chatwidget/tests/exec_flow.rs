@@ -20,6 +20,35 @@ async fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
                 },
                 /*animations_enabled*/ true,
             )));
+            let thread_id = ThreadId::new();
+            chat.thread_id = Some(thread_id);
+            chat.turn_lifecycle.last_turn_id = Some("live".into());
+            let progress = |turn: &str, item: &str, text: &str| {
+                ServerNotification::McpToolCallProgress(
+                    codex_app_server_protocol::McpToolCallProgressNotification {
+                        thread_id: thread_id.to_string(),
+                        turn_id: turn.into(),
+                        item_id: item.into(),
+                        message: text.into(),
+                    },
+                )
+            };
+            for event in [
+                progress("live", "mcp-running", "halfway"),
+                progress("old", "mcp-running", "stale"),
+                progress("live", "other", "unrelated"),
+            ] {
+                chat.handle_server_notification(event, None);
+            }
+            let call = chat
+                .transcript
+                .active_cell
+                .as_ref()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<McpToolCallCell>()
+                .unwrap();
+            assert_eq!(call.progress.as_deref(), Some("halfway"));
         } else {
             begin_exec(&mut chat, "call-running", "sleep 5");
         }
@@ -103,8 +132,9 @@ async fn replayed_background_terminals_belong_to_the_displayed_thread() {
 async fn replayed_command_completion_preserves_tracking_without_duplicate_starts() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.on_task_started();
-    let mut item =
-        begin_unified_exec_startup(&mut chat, "call-replay", "process-replay", "cat replay");
+    let token = "eHh4".repeat(448);
+    let command = format!("printf '%s' '{token}' | base64 -d | git apply --whitespace=nowarn");
+    let mut item = begin_unified_exec_startup(&mut chat, "call-replay", "process-replay", &command);
     if let AppServerThreadItemPayload::CommandExecution { status, .. } = &mut item {
         *status = AppServerCommandExecutionStatus::Completed;
     }
@@ -122,13 +152,11 @@ async fn replayed_command_completion_preserves_tracking_without_duplicate_starts
 
     assert!(chat.running_commands.is_empty());
     assert!(chat.unified_exec_processes.is_empty());
-    let history = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>();
+    let history = drain_insert_history_with(&mut rx, |cell| cell.display_lines(u16::MAX));
+    assert_eq!(history.len(), 1);
     assert_eq!(
-        history,
-        vec!["• Command\n    Read replay (whole file)\n".to_string()]
+        lines_to_single_string(&history[0]),
+        format!("• Command {command}\n")
     );
 }
 

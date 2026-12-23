@@ -7,6 +7,7 @@ use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadQueueChangedNotification;
 use codex_app_server_protocol::WarningNotification;
+use codex_config::config_toml::ImageGenerationStorage;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_exec_server::EnvironmentManager;
@@ -105,7 +106,10 @@ pub(crate) fn thread_extensions(
     codex_mcp_extension::install_plugins(&mut builder, environment_manager);
     codex_web_search_extension::install(&mut builder, auth_manager.clone());
     codex_image_generation_extension::install(&mut builder, auth_manager, |config: &Config| {
-        Some(config.codex_home.clone())
+        match config.image_generation_storage {
+            ImageGenerationStorage::CodexHome => Some(config.codex_home.clone()),
+            ImageGenerationStorage::Workspace => None,
+        }
     });
     let mut skill_providers = codex_skills_extension::SkillProviders::new()
         .with_executor_provider(executor_skill_provider)

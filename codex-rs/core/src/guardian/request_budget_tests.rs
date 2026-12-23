@@ -36,8 +36,7 @@ async fn request_budget_marks_only_admitted_steps_across_retry_preparation(windo
         let mut prompt = crate::session::turn::build_prompt(
             input.clone(),
             &step,
-            session.get_prompt_base_instructions().await,
-            /*incremental_tools*/ false,
+            Some(session.get_prompt_base_instructions().await),
         );
         let metadata = session
             .responses_metadata(

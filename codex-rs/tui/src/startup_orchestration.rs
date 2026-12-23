@@ -853,7 +853,7 @@ pub(super) async fn run_main_inner(
 
     let (tui_file_layer, _tui_file_log_guard) = if config_toml_log_dir_configured {
         let log_dir = config.log_dir.clone();
-        std::fs::create_dir_all(&log_dir)?;
+        crate::session_logs::create_log_root(&log_dir)?;
         let mut log_file_opts = OpenOptions::new();
         log_file_opts.create(true).append(true);
 
@@ -932,14 +932,18 @@ pub(super) async fn run_main_inner(
         .as_ref()
         .and_then(codex_otel::OtelProvider::tracing_layer);
 
+    let (session_logs, _session_log_guard) = config_toml_log_dir_configured
+        .then(|| crate::session_logs::start(config.log_dir.clone()))
+        .unzip();
     let _ = tracing_subscriber::registry()
         .with(tui_file_layer)
+        .with(session_logs)
         .with(recorder.layer())
         .with(otel_logger_layer)
         .with(otel_tracing_layer)
         .with(tracing_subscriber::filter::filter_fn(safe_to_log))
         .try_init();
-    // Diagnostics stay in memory; they reach disk only on SIGUSR1 or a panic.
+    // The flight recorder reaches disk only on SIGUSR1 or a panic.
     let recorder_dumps = codex_flight_recorder::dump_dir(config.codex_home.as_path());
     codex_flight_recorder::install_panic_hook(
         recorder,

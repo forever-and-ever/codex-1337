@@ -35,6 +35,7 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_sandboxing::SandboxManager;
 use codex_sandboxing::SandboxSelection;
 use codex_sandboxing::SandboxType;
+use codex_sandboxing::SandboxablePreference;
 use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use codex_utils_path_uri::PathConvention;
 use retry::Allowed;
@@ -309,7 +310,7 @@ impl ToolOrchestrator {
         } else {
             turn_ctx.network_for(permission_profile).is_some()
         };
-        let sandbox_preference = tool.sandbox_preference();
+        let sandbox_preference = SandboxablePreference::Auto;
         let policy_requires_sandbox = sandbox_manager.should_sandbox(
             initial_permissions,
             sandbox_preference,
@@ -409,9 +410,7 @@ impl ToolOrchestrator {
                     }
                     Some(_) => Denial::Unresolved,
                 };
-                let allowed = if !tool.escalate_on_failure() {
-                    Allowed::Neither
-                } else if tool.wants_no_sandbox_approval(approval_policy) {
+                let allowed = if tool.wants_no_sandbox_approval(approval_policy) {
                     Allowed::Either
                 } else if matches!(approval_policy, AskForApproval::OnRequest)
                     && matches!(

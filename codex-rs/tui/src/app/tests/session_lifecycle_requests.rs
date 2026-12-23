@@ -1914,6 +1914,7 @@ async fn older_pagination_reconciles_review_prompts_across_page_boundaries() -> 
     ];
     items.extend((0..97).map(|index| {
         TurnItem::AgentMessage(AgentMessageItem {
+            file_environment: None,
             moderation: None,
             id: format!("review-output-{index}"),
             content: vec![AgentMessageContent::Text {
@@ -2127,6 +2128,7 @@ async fn transcript_alt_beginning_loads_every_older_history_page() -> Result<()>
             thread_id,
             turn_id: "multi-page-turn".to_string(),
             item: TurnItem::AgentMessage(AgentMessageItem {
+                file_environment: None,
                 moderation: None,
                 id: format!("history-item-{index}"),
                 content: vec![AgentMessageContent::Text {
@@ -2351,8 +2353,8 @@ async fn remote_legacy_history_start_negotiates_once_for_resume_and_fork() -> Re
         crate::history_cell::ImagePathOrigin::Remote,
     )
     .await
-    .map_err(|error| color_eyre::eyre::eyre!(error))?;
-    assert_eq!(exported[0].raw_lines()[0].to_string(), "visible");
+    .expect_err("a visible excerpt is not the full export");
+    assert_eq!(exported, "The server did not return the full conversation.");
     assert!(
         recorded_params(&requests, "thread/read")[initial_read_count..]
             .iter()
@@ -2547,6 +2549,7 @@ async fn paginated_resume_and_fork_survive_post_response_hydration_failure() -> 
                 thread_id: parent_thread_id,
                 turn_id: turn_id.clone(),
                 item: TurnItem::AgentMessage(AgentMessageItem {
+                    file_environment: None,
                     id: format!("history-item-{turn}-{item}"),
                     content: vec![AgentMessageContent::Text {
                         text: format!("saved output {turn}-{item}"),
@@ -2737,6 +2740,7 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
             thread_id,
             turn_id: "scrollback-pagination-turn".to_string(),
             item: TurnItem::AgentMessage(AgentMessageItem {
+                file_environment: None,
                 moderation: None,
                 id: format!("scrollback-item-{index}"),
                 content: vec![AgentMessageContent::Text {
@@ -4230,6 +4234,7 @@ async fn command_center_read_only_open_requests_and_failure_preservation() -> Re
                         thread_id,
                         turn_id: format!("saved-turn-{index}"),
                         item: TurnItem::AgentMessage(AgentMessageItem {
+                            file_environment: None,
                             moderation: None,
                             id: format!("saved-answer-{index}"),
                             content: vec![AgentMessageContent::Text {

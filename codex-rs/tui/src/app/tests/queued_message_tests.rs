@@ -26,6 +26,7 @@ async fn queued_edit_acknowledgement_preserves_the_original_threads_draft() -> R
         client_user_message_id: "incoming".into(),
         input: Vec::new(),
         tool_output: Some(Box::new(TurnToolOutput {
+            kind: None,
             retain: false,
             name: "message".into(),
             namespace: None,

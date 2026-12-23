@@ -312,7 +312,7 @@ async fn queued_persistent_command_keeps_draft_images() {
     set_test_model_catalog(&mut chat, vec![model]);
     chat.sync_model_commands();
     handle_turn_started(&mut chat, "turn-1");
-    let image = "https://example.com/draft.png".to_string();
+    let image = Arc::<str>::from("https://example.com/draft.png");
     chat.set_remote_image_urls(vec![image.clone()]);
     queue_composer_text_with_tab(&mut chat, "/persistent");
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
@@ -927,8 +927,8 @@ async fn persistent_toggle_restores_supported_effort() {
             let menu = normalize_snapshot_paths(render_bottom_popup(&chat, /*width*/ 80));
             assert_chatwidget_snapshot!("disable_persistent_command", menu);
         }
-        let image = "https://example.com/draft.png".to_string();
-        chat.set_remote_image_urls(vec![image.clone()]);
+        let image = Arc::from("https://example.com/draft.png");
+        chat.set_remote_image_urls(vec![Arc::clone(&image)]);
         chat.handle_key_event(KeyCode::Enter.into());
         assert_eq!(chat.remote_image_urls(), vec![image]);
         let selections: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
@@ -1511,6 +1511,7 @@ async fn slash_copy_picker_uses_completed_commentary_during_active_turn() {
             current_thread_id,
             "active".to_string(),
             AppServerThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "active-commentary".to_string(),
                 text: commentary.to_string(),

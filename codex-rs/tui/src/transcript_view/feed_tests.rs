@@ -114,6 +114,8 @@ fn script_block(exec: &str, command: Option<&str>, output: Option<&str>) -> Arc<
     }
     if let Some(output) = output {
         reduce(ThreadItemPayload::FunctionCallOutput {
+            is_steer: false,
+            kind: None,
             id: format!("{exec}-output"),
             call_id: Some(exec.into()),
             name: "exec".into(),
@@ -1073,7 +1075,7 @@ async fn grouped_folds_follow_history_arrivals_without_changing_other_kinds() {
     const MESSAGE: &str = "**body:second**\n\n- first item\n- second item\n\n[notes](/var/log/agent-notes.md)\n\n```rust\nfn report() {\n    println!(\"ready\");\n}\n```";
     let mut cells = vec![
         arrival("first", ArrivalKind::InterAgent),
-        Arc::new(crate::history_cell::DelegatedMessageCell::new(
+        Arc::new(crate::history_cell::DeliveredPromptCell::new(
             crate::dynamic_tools::DelegatedMessage {
                 source_thread_id: "sender-thread".into(),
                 source_thread_name: Some("TEST_AGENT".into()),

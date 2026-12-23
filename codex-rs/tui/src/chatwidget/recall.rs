@@ -17,7 +17,7 @@ pub(super) fn recall_entry(items: &[UserInput]) -> HistoryEntry {
     }
     let (mention_bindings, display) = recalled_mentions_display(items);
     HistoryEntry {
-        text: display.message,
+        text: display.editable_reply_text().unwrap_or(display.message),
         text_elements: display.text_elements,
         local_image_paths: display.local_images,
         remote_image_urls: display.remote_image_urls,

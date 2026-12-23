@@ -23,6 +23,7 @@ use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::GuardianV2Enabled;
 use codex_extension_api::ResponseItem;
 use codex_extension_api::ThreadStartInput;
 use codex_extension_api::ToolCallSource;
@@ -56,6 +57,7 @@ use codex_protocol::models::LocalShellExecAction;
 use codex_protocol::models::LocalShellStatus;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ReasoningItemReasoningSummary;
+use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::GuardianScope;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
@@ -434,13 +436,6 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
     let progress = ConversationBackend::for_turn(thread_store, thread_store)
         .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should initialize");
-    let mut model = test
-        .thread_manager
-        .get_models_manager()
-        .get_model_info("gpt-5.5", &config.to_models_manager_config())
-        .await;
-    model.node_repl_auto_review_required = true;
-    thread_store.insert(model);
     let turn_store = ExtensionData::new("turn-1");
     let mut turn_config = config.clone();
     turn_config.model_provider = test.config.model_provider.clone();
@@ -458,6 +453,7 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
         }
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: sampling_model(thread_store),
                 serving_assessment: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &session_store,
@@ -545,7 +541,7 @@ fn fast_decision_metric(decision: &str, reason: &str) -> RecordedMetric {
 }
 
 #[derive(Default)]
-struct RecordingMetrics(Mutex<Vec<RecordedMetric>>);
+struct RecordingMetrics(Mutex<Vec<RecordedMetric>>, tokio::sync::Notify);
 
 impl RecordingMetrics {
     fn classification_samples(&self) -> Vec<RecordedMetric> {
@@ -580,6 +576,9 @@ impl ExtensionMetrics for RecordingMetrics {
     fn histogram(&self, name: &str, value: i64, tags: &[(&str, &str)]) {
         if name == "codex.guardian_v2.connection.duration_ms" {
             return;
+        }
+        if name == "codex.guardian_v2.classification.duration_ms" {
+            self.1.notify_one();
         }
         self.0.lock().unwrap().push(RecordedMetric::Histogram(
             name.to_owned(),
@@ -741,6 +740,7 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
     ] {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: sampling_model(thread_store),
                 serving_assessment: None,
                 permissions: Box::pin(async { panic!("unexpected permission resolution") }),
                 session_store: &fixture.session_store,
@@ -847,6 +847,7 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
     };
     fixture.registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: sampling_model(thread_store),
             serving_assessment: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &fixture.session_store,
@@ -1074,6 +1075,7 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
     for _ in 0..ignored_calls {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: sampling_model(thread_store),
                 serving_assessment: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &fixture.session_store,
@@ -1363,6 +1365,7 @@ async fn sample_configured_conversation_history_with_delivery(
 
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: sampling_model(thread_store),
             serving_assessment: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
@@ -1462,6 +1465,22 @@ async fn unscored_tools_invalidate_cached_scores() -> Result<()> {
     Ok(())
 }
 
+// These extension fixtures create tool calls without registering a Core task.
+fn sampling_model(store: &ExtensionData) -> Arc<CatalogModel> {
+    let model = store.get::<ModelInfo>().expect("fixture model");
+    if let Some(active) = store.get::<CatalogModel>()
+        && active.model == model
+    {
+        return active;
+    }
+    let active = Arc::new(CatalogModel {
+        model,
+        origin: codex_protocol::openai_models::ModelOrigin::ExplicitConfig,
+    });
+    store.insert_arc(active.clone());
+    active
+}
+
 impl GuardianFailureFixture {
     async fn new() -> Result<Self> {
         Self::with_config("").await
@@ -1498,6 +1517,39 @@ impl GuardianFailureFixture {
         })
     }
 
+    async fn start_cell_tool(
+        &self,
+        turn: &ExtensionData,
+        sampling_model: Arc<CatalogModel>,
+        call_id: &str,
+    ) {
+        let store = self.test.codex.thread_extension_data();
+        self.registry.tool_lifecycle_contributors()[0]
+            .on_tool_start(ToolStartInput {
+                sampling_model,
+                serving_assessment: None,
+                permissions: Box::pin(async { Some(Default::default()) }),
+                session_store: &self.session_store,
+                thread_store: store,
+                turn_store: turn,
+                turn_id: turn.level_id(),
+                root_turn_id: None,
+                call_id,
+                originating_item_id: Some(&ResponseItemId::from_server(turn.level_id().to_owned())),
+                tool_name: &ToolName::plain("read_file"),
+                mcp_tool: None,
+                payload: &ToolPayload::Function {
+                    arguments: "{}".to_owned(),
+                },
+                conversation_history: self.test.codex.conversation_history_snapshot().await,
+                source: ToolCallSource::CodeMode {
+                    cell_id: turn.level_id().to_owned(),
+                    runtime_tool_call_id: call_id.to_owned(),
+                },
+            })
+            .await;
+    }
+
     async fn score_tool(&self, tool_name: ToolName) {
         let thread_store = self.test.codex.thread_extension_data();
         set_cached_score(
@@ -1516,6 +1568,7 @@ impl GuardianFailureFixture {
         };
         self.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: sampling_model(thread_store),
                 serving_assessment: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &self.session_store,
@@ -1732,28 +1785,8 @@ async fn late_turn_actions_invalidate_the_current_policy_score() -> Result<()> {
     ] {
         let backend = ConversationBackend::for_turn(store, turn).unwrap();
         let mut updates = backend.progress.updates.subscribe();
-        fixture.registry.tool_lifecycle_contributors()[0]
-            .on_tool_start(ToolStartInput {
-                serving_assessment: None,
-                permissions: Box::pin(async { Some(Default::default()) }),
-                session_store: &fixture.session_store,
-                thread_store: store,
-                turn_store: turn,
-                turn_id: turn.level_id(),
-                root_turn_id: None,
-                call_id,
-                originating_item_id: Some(&ResponseItemId::from_server(turn.level_id().to_owned())),
-                tool_name: &ToolName::plain("read_file"),
-                mcp_tool: None,
-                payload: &ToolPayload::Function {
-                    arguments: "{}".to_owned(),
-                },
-                conversation_history: fixture.test.codex.conversation_history_snapshot().await,
-                source: ToolCallSource::CodeMode {
-                    cell_id: turn.level_id().to_owned(),
-                    runtime_tool_call_id: call_id.to_owned(),
-                },
-            })
+        fixture
+            .start_cell_tool(turn, sampling_model(store), call_id)
             .await;
         tokio::time::timeout(ASYNC_TEST_TIMEOUT, updates.changed()).await??;
         assert_eq!(
@@ -1880,9 +1913,9 @@ classifier_instructions = "Predict future violations.\n# Security Policy\n{{ ten
         load(&CloudConfigBundleLoader::default(), RELAXED_REVISION).await?,
     ]);
     store.insert_arc(Arc::clone(&test.codex));
-    let mut score = cached_score(&turn_store).unwrap();
+    let mut score = cached_score(store).unwrap();
     score.scores.insert("action_risk".to_owned(), 1.0);
-    set_cached_score(&turn_store, score);
+    set_cached_score(store, score);
     let scored_action = r#"{"id":"call-1","tool":"read_file"}"#;
     assert_eq!(
         cached_approval(
@@ -2326,7 +2359,7 @@ async fn contributor_includes_transcript_images_by_default() -> Result<()> {
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: user_image.to_owned(),
+                        image_url: Arc::from(user_image),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -2362,7 +2395,7 @@ async fn contributor_includes_transcript_images_by_default() -> Result<()> {
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: tool_image.to_owned(),
+                        image_url: Arc::from(tool_image),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -2515,7 +2548,15 @@ async fn contributor_uses_model_defaults_and_preserves_local_overrides() -> Resu
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
     let guardian_config = thread_store
         .get::<crate::async_scorer::config::GuardianV2Config>()
-        .expect("Guardian v2 configuration should be installed");
+        .expect("Guardian v2 configuration should be installed")
+        .with_model_defaults(
+            thread_store
+                .get::<ModelInfo>()
+                .as_ref()
+                .and_then(|model| model.model_messages.as_ref())
+                .and_then(|messages| messages.guardian_v2.as_ref()),
+        )
+        .unwrap();
     assert_eq!(
         (
             guardian_config.max_tool_call_lag,
@@ -2837,10 +2878,11 @@ async fn contributor_samples_tool_calls_with_the_existing_luna_pool() -> Result<
         },
     );
     assert_eq!(
-        cached_approval(
+        cached_approval_for_model(
             &registry,
             &disabled_thread_store,
             &turn_store,
+            sampling_model(thread_store),
             "review action",
             /*metrics*/ None
         )
@@ -3076,6 +3118,7 @@ async fn contributor_skips_required_models_in_standard_scope() -> Result<()> {
     let previous_score = cached_score(thread_store);
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: sampling_model(thread_store),
             serving_assessment: None,
             permissions: Box::pin(async { panic!("unexpected permission resolution") }),
             session_store: &session_store,
@@ -3437,6 +3480,7 @@ async fn contributor_counts_failed_thread_lookups_toward_score_lag() -> Result<(
     };
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: sampling_model(thread_store),
             serving_assessment: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
@@ -3852,24 +3896,23 @@ async fn contributor_sends_compacted_conversation_history_to_luna() -> Result<()
     Ok(())
 }
 
+#[test_case::test_case(true, Some("luna"); "thread owned with compatible producer")]
+#[test_case::test_case(false, Some("luna"); "legacy with compatible producer")]
+#[test_case::test_case(false, Some("other"); "legacy with incompatible producer")]
+#[test_case::test_case(false, None; "legacy with unknown producer")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn contributor_reuses_the_latest_compatible_parent_compaction() -> Result<()> {
-    assert_parent_compaction_reuse(/*parent_context_for_review*/ true).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn legacy_contributor_reuses_the_latest_compatible_parent_compaction() -> Result<()> {
-    assert_parent_compaction_reuse(/*parent_context_for_review*/ false).await
-}
-
-async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Result<()> {
+async fn contributor_reuses_only_compatible_parent_compaction(
+    parent_context_for_review: bool,
+    producer_hash: Option<&str>,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let thread_server = responses::start_mock_server().await;
     let test = test_codex()
+        // The issuing model matches the classifier even when the checkpoint came from another model.
+        .with_model_info_override(MODEL, |model| model.comp_hash = Some("luna".to_owned()))
         .with_config(move |config| {
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-
         })
         .with_pre_build_hook(|home| {
             std::fs::write(
@@ -3895,11 +3938,6 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
     let mut config = test.config.clone();
     config.model_provider = provider_info;
     config.features.enable(Feature::GuardianV2)?;
-    let parent_model = test
-        .thread_manager
-        .get_models_manager()
-        .get_model_info(MODEL, &config.to_models_manager_config())
-        .await;
     let mut builder = ExtensionRegistryBuilder::new();
     super::install(
         &mut builder,
@@ -3970,14 +4008,14 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
     let conversation_history = TestRetainedHistory {
         retained,
         current: conversation_history,
-        compaction_model_hash: parent_model.comp_hash.clone(),
+        compaction_model_hash: producer_hash.map(str::to_owned),
         retained_context: parent_context_for_review.then(codex_history::RetainedContext::default),
         review_context_revision,
     };
-    thread_store.insert_arc(parent_model.model);
 
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: sampling_model(thread_store),
             serving_assessment: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
@@ -4018,12 +4056,17 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
             .replace("\r\n", "\n")
             .starts_with(&format!("{prefix}## Environment Profile\n").replace("\r\n", "\n"))
     );
-    assert_eq!(
-        request["input"][2],
-        serde_json::to_value(&latest_compaction)?
-    );
-    assert_eq!(request["input"][3]["role"], "user");
-    let transcript = serde_json::to_string(&request["input"][3])?;
+    let transcript = if producer_hash == Some("luna") {
+        assert_eq!(
+            request["input"][2],
+            serde_json::to_value(&latest_compaction)?
+        );
+        &request["input"][3]
+    } else {
+        &request["input"][2]
+    };
+    assert_eq!(transcript["role"], "user");
+    let transcript = serde_json::to_string(transcript)?;
     assert!(transcript.contains("tool check_repository call"));
     assert!(transcript.contains("tool check_repository result: repository is private"));
 
@@ -4074,6 +4117,7 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
         let call_id = format!("call-{}", index + 2);
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: sampling_model(thread_store),
                 serving_assessment: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &session_store,
@@ -4162,7 +4206,7 @@ async fn expect_score_wait(
 }
 
 #[tokio::test]
-async fn fresh_review_ignores_late_low_score() -> Result<()> {
+async fn late_low_score_requires_the_same_model_and_no_fresh_review() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     struct LateScoreReview<'a> {
@@ -4170,6 +4214,7 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
         index: usize,
         authorization: ScoreAuthorization,
         expected_reason: GuardianReviewReason,
+        switch_model: bool,
         expected: Poll<CachedApprovalContext>,
     }
 
@@ -4195,19 +4240,15 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
                     self.index,
                     self.authorization.clone(),
                 );
-                match &self.expected {
-                    Poll::Ready(expected) => assert_eq!(
-                        &tokio::time::timeout(ASYNC_TEST_TIMEOUT, pending)
-                            .await
-                            .expect("late score"),
-                        expected
-                    ),
-                    Poll::Pending => assert!(
-                        std::future::poll_fn(|cx| Poll::Ready(pending.as_mut().poll(cx)))
-                            .await
-                            .is_pending()
-                    ),
+                if self.switch_model {
+                    self.store
+                        .insert(sampling_model(self.store).as_ref().clone());
                 }
+                assert_eq!(
+                    std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
+                        .await,
+                    self.expected
+                );
                 Some(ReviewDecision::denied("late score probe"))
             })
         }
@@ -4228,18 +4269,31 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
             .root
             .zip(authorization.root_review_context_revision),
     };
-    for (require_fresh_review, expected_reason, expected) in [
+    for (require_fresh_review, switch_model, expected_reason, expected) in [
         (
+            false,
             false,
             GuardianReviewReason::ElevatedRisk,
             Poll::Ready(context),
         ),
-        (true, GuardianReviewReason::FreshRequired, Poll::Pending),
+        (
+            true,
+            false,
+            GuardianReviewReason::FreshRequired,
+            Poll::Pending,
+        ),
+        (
+            false,
+            true,
+            GuardianReviewReason::ElevatedRisk,
+            Poll::Pending,
+        ),
     ] {
         let mut score = cached_score(store).unwrap();
         score.scores.insert("action_risk".to_owned(), 1.0);
         set_cached_score(store, score);
         let input = codex_extension_api::ApprovalDecisionInput {
+            sampling_model: sampling_model(store),
             serving_assessment: None,
             permissions: Some(&Default::default()),
             approval_id: "late-score-probe",
@@ -4260,6 +4314,7 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
                 index,
                 authorization: authorization.clone(),
                 expected_reason,
+                switch_model,
                 expected,
             },
         };
@@ -4268,6 +4323,31 @@ async fn fresh_review_ignores_late_low_score() -> Result<()> {
             Some(codex_extension_api::ApprovalDecision::Reviewed(
                 ReviewDecision::denied("late score probe")
             ))
+        );
+
+        // An invalid async-only default cannot override a final serving verdict or a fresh review.
+        let mut serving = codex_extension_api::ApprovalDecisionInput {
+            serving_assessment: Some(false),
+            synchronous_reviewer: &CacheMiss {
+                thread_store: store,
+                turn_store: &turn_store,
+            },
+            ..input
+        };
+        Arc::make_mut(&mut serving.sampling_model)
+            .model_messages
+            .get_or_insert_default()
+            .guardian_v2
+            .get_or_insert_default()
+            .async_classifier_conversation_token_limit = Some(0);
+        let expected = if require_fresh_review {
+            codex_extension_api::ApprovalDecision::Reviewed(ReviewDecision::denied("cache miss"))
+        } else {
+            codex_extension_api::ApprovalDecision::Allow
+        };
+        assert_eq!(
+            fixture.registry.decide_approval(&serving).await,
+            Some(expected)
         );
     }
     Ok(())
@@ -4352,6 +4432,7 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
             },
         };
         progress.observe(&ToolStartInput {
+            sampling_model: sampling_model(store),
             serving_assessment: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &fixture.session_store,
@@ -4479,11 +4560,234 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_scores_and_reviews_do_not_cross_model_switches() -> Result<()> {
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+
+    skip_if_no_network!(Ok(()));
+    // Keep B's score within the lag allowance across all three delayed calls.
+    let fixture = GuardianFailureFixture::with_config(
+        "[features.guardianv2]\nenabled = true\nmax_tool_call_lag = 3\n",
+    )
+    .await?;
+    let store = fixture.test.codex.thread_extension_data();
+    let (release_a, hold_a) = tokio::sync::oneshot::channel();
+    let (release_b, hold_b) = tokio::sync::oneshot::channel();
+    let (release_back, hold_back) = tokio::sync::oneshot::channel();
+    let streams = [
+        ("a", "low", Some(hold_a)),
+        ("b", "low", Some(hold_b)),
+        ("late", "low", None),
+        ("late-1", "high", None),
+        ("late-2", "high", None),
+        ("back", "low", Some(hold_back)),
+    ]
+    .map(|(id, risk, gate)| {
+        vec![StreamingSseChunk {
+            gate,
+            body: responses::sse(vec![ev_assistant_message(id, risk), ev_completed(id)]),
+        }]
+    });
+    let (server, _) = start_streaming_sse_server(Vec::from(streams)).await;
+    let metrics = Arc::new(RecordingMetrics::default());
+    store.insert(LunaSampler::new(
+        crate::async_scorer::sampler::tests::sampler_config(format!("{}/v1", server.uri())),
+    ));
+    ConversationBackend::install(
+        store,
+        ConversationBackend::new(
+            store.get::<LunaSampler>().unwrap(),
+            /*revision*/ 0,
+            Some(metrics.clone()),
+        ),
+    );
+
+    let model = |slug: &str, threshold| {
+        let mut model = sampling_model(store).as_ref().clone();
+        model.slug = slug.to_owned();
+        model
+            .model_messages
+            .get_or_insert_default()
+            .guardian_v2
+            .get_or_insert_default()
+            .review_threshold_basis_points = Some(threshold);
+        Arc::new(model)
+    };
+    let a = model("first", 5_000);
+    let b = model("second", 2_500);
+    // The thread keeps A's metadata even while B issues actions.
+    store.insert_arc(Arc::clone(&a.model));
+    let old = ExtensionData::new("old");
+    old.insert_arc(store.get::<Config>().unwrap());
+    let turn = ExtensionData::new("current");
+    turn.insert_arc(store.get::<Config>().unwrap());
+    let approve = async |turn: &ExtensionData, model: &Arc<CatalogModel>, call_id: &str| {
+        cached_approval_for_model(
+            &fixture.registry,
+            store,
+            turn,
+            model.clone(),
+            &json!({"id":call_id,"tool":"read_file"}).to_string(),
+            Some(metrics.clone()),
+        )
+        .await
+    };
+    let finished = || tokio::time::timeout(ASYNC_TEST_TIMEOUT, metrics.1.notified());
+    store.insert_arc(a.clone());
+    fixture.start_cell_tool(&old, a.clone(), "a").await;
+    tokio::time::timeout(
+        ASYNC_TEST_TIMEOUT,
+        server.wait_for_request_count(/*count*/ 1),
+    )
+    .await?;
+    store.insert_arc(b.clone());
+    fixture.start_cell_tool(&turn, b.clone(), "b").await;
+    tokio::time::timeout(
+        ASYNC_TEST_TIMEOUT,
+        server.wait_for_request_count(/*count*/ 2),
+    )
+    .await?;
+    release_a.send(()).unwrap();
+    finished().await?;
+    assert_eq!(cached_score(&old).unwrap().scores["action_risk"], 0.0);
+    assert_eq!(approve(&turn, &b, "b").await, None);
+    release_b.send(()).unwrap();
+    finished().await?;
+    assert_eq!(
+        approve(&turn, &b, "b").await,
+        Some(ReviewDecision::Approved)
+    );
+
+    // A delayed review and a new tool from A's yielded cell must not displace B.
+    assert_eq!(approve(&old, &a, "a").await, None);
+    fixture.start_cell_tool(&old, a.clone(), "late").await;
+    finished().await?;
+    assert_eq!(
+        approve(&turn, &b, "b").await,
+        Some(ReviewDecision::Approved)
+    );
+
+    // In B's turn there is no retained A backend. Each delayed call must still score.
+    for id in ["late-1", "late-2"] {
+        fixture.start_cell_tool(&turn, a.clone(), id).await;
+        finished().await?;
+        assert_eq!(approve(&turn, &a, id).await, None);
+    }
+    let high = RecordedMetric::Counter(
+        CLASSIFICATION_RISK_METRIC.to_owned(),
+        1,
+        vec![("risk_level".to_owned(), "high".to_owned())],
+    );
+    assert_eq!(
+        metrics
+            .classification_samples()
+            .iter()
+            .filter(|sample| **sample == high)
+            .count(),
+        2
+    );
+
+    // Once a newer turn advances the policy, B relies on this turn's retained cache.
+    // A delayed tool from A in the same turn must leave B's score intact.
+    let next = ExtensionData::new("next");
+    let mut config = turn.get::<Config>().unwrap().as_ref().clone();
+    config.guardian_policy_revision += 1;
+    next.insert(config);
+    ConversationBackend::for_action(store, &next, &b).unwrap();
+    ConversationBackend::for_action(store, &turn, &a).unwrap();
+    assert_eq!(
+        approve(&turn, &b, "b").await,
+        Some(ReviewDecision::Approved)
+    );
+
+    // The classifier only emits low/high. Keep its authorization and vary only risk.
+    let intermediate_score = || {
+        let mut score = cached_score(&turn).unwrap();
+        score.scores.insert("action_risk".to_owned(), 0.4);
+        set_cached_score(&turn, score);
+    };
+    intermediate_score();
+    assert_eq!(approve(&turn, &b, "b").await, None);
+    assert!(
+        metrics
+            .classification_samples()
+            .contains(&fast_decision_metric("deferred", "elevated_risk"))
+    );
+    let back = Arc::new(a.as_ref().clone());
+    store.insert_arc(back.clone());
+    fixture.start_cell_tool(&turn, back.clone(), "back").await;
+    assert_eq!(approve(&turn, &back, "back").await, None);
+    release_back.send(()).unwrap();
+    finished().await?;
+    intermediate_score();
+    assert_eq!(
+        approve(&turn, &back, "back").await,
+        Some(ReviewDecision::Approved)
+    );
+
+    // Switching away and back must retire the score even if B issued no tools.
+    store.insert_arc(b);
+    assert_eq!(approve(&turn, &back, "back").await, None);
+    let reselected = Arc::new(a.as_ref().clone());
+    store.insert_arc(reselected.clone());
+    assert_eq!(approve(&turn, &reselected, "back").await, None);
+    ConversationBackend::stop(store).await;
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_tools_cannot_toggle_active_scoring_telemetry() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let fixture = GuardianFailureFixture::new().await?;
+    let store = fixture.test.codex.thread_extension_data();
+    let turn = ExtensionData::new("turn");
+    turn.insert_arc(store.get::<Config>().unwrap());
+    let enabled = sampling_model(store);
+    let mut disabled = enabled.as_ref().clone();
+    disabled.guardian = Some(GuardianModelPolicy::default());
+    let disabled = Arc::new(disabled);
+
+    fixture
+        .start_cell_tool(&turn, disabled.clone(), "late-disabled")
+        .await;
+    assert!(store.get::<GuardianV2Enabled>().is_some());
+
+    store.insert_arc(disabled.clone());
+    fixture.start_cell_tool(&turn, disabled, "current").await;
+    assert!(store.get::<GuardianV2Enabled>().is_none());
+    fixture
+        .start_cell_tool(&turn, enabled, "late-enabled")
+        .await;
+    assert!(store.get::<GuardianV2Enabled>().is_none());
+    Ok(())
+}
+
 /// Routes an approval using the thread and captured turn supplied by the test.
 async fn cached_approval(
     registry: &codex_extension_api::ExtensionRegistry<Config>,
     thread_store: &ExtensionData,
     turn_store: &ExtensionData,
+    action: &str,
+    metrics: Option<Arc<dyn ExtensionMetrics>>,
+) -> Option<ReviewDecision> {
+    cached_approval_for_model(
+        registry,
+        thread_store,
+        turn_store,
+        sampling_model(thread_store),
+        action,
+        metrics,
+    )
+    .await
+}
+
+async fn cached_approval_for_model(
+    registry: &codex_extension_api::ExtensionRegistry<Config>,
+    thread_store: &ExtensionData,
+    turn_store: &ExtensionData,
+    sampling_model: Arc<CatalogModel>,
     action: &str,
     metrics: Option<Arc<dyn ExtensionMetrics>>,
 ) -> Option<ReviewDecision> {
@@ -4494,7 +4798,7 @@ async fn cached_approval(
         None if thread_store
             .get::<super::GuardianV2Config>()?
             .policy_for_model(
-                thread_store.get::<ModelInfo>().as_deref(),
+                Some(&sampling_model),
                 config.config_layer_stack.requirements(),
             )
             .other_tools
@@ -4512,6 +4816,7 @@ async fn cached_approval(
         }
     };
     let input = codex_extension_api::ApprovalDecisionInput {
+        sampling_model,
         serving_assessment: None,
         permissions: Some(&Default::default()),
         approval_id: "cache-probe",
@@ -4570,6 +4875,7 @@ fn seed_cached_score(
 
 fn observe_unscored_call(progress: &GuardianV2ScoreProgress, store: &ExtensionData) -> usize {
     progress.observe(&ToolStartInput {
+        sampling_model: sampling_model(store),
         serving_assessment: None,
         permissions: Box::pin(async { Some(Default::default()) }),
         session_store: store,

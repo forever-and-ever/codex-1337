@@ -11,6 +11,7 @@ mod farm;
 #[path = "openrouter.rs"]
 pub(super) mod openrouter;
 use chrono::Utc;
+use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::ImageReference as V2ImageReference;
 use codex_app_server_protocol::ThreadEnvironmentAttachParams;
 use codex_app_server_protocol::ThreadEnvironmentAttachResponse;
@@ -72,7 +73,50 @@ fn pending_steer_mutation_applied(outcome: PendingSteerMutationOutcome) -> bool 
     }
 }
 
-pub(super) fn validate_response_item_image_urls(
+pub(super) fn parse_injected_items(
+    values: Vec<serde_json::Value>,
+) -> Result<Vec<InjectedResponseItem>, JSONRPCErrorError> {
+    let items = values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            serde_json::from_value::<InjectedResponseItem>(value)
+                .map_err(|err| format!("items[{index}] is not a valid response item: {err}"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(invalid_request)?;
+    for item in &items {
+        validate_response_item_image_urls(std::slice::from_ref(&item.item))?;
+    }
+    Ok(items)
+}
+
+pub(super) fn named_tool_input(
+    tool_output: codex_app_server_protocol::TurnToolOutput,
+) -> Result<TurnInput, JSONRPCErrorError> {
+    if tool_output.name.trim().is_empty() {
+        return Err(invalid_request("`toolOutput.name` must not be empty"));
+    }
+    if tool_output
+        .kind
+        .is_some_and(FunctionCallOutputKind::is_prompt)
+        && !matches!(tool_output.output, FunctionCallOutputBody::Text(_))
+    {
+        return Err(invalid_request(
+            "`toolOutput.output` must be a string when `toolOutput.kind` is `delegation` or `automation`",
+        ));
+    }
+    let annotations = ResponseItemAnnotations { retain: tool_output.retain, kind: tool_output.kind };
+    let item = tool_output.into_core();
+    validate_response_item_image_urls(std::slice::from_ref(&item))?;
+    Ok(if annotations == ResponseItemAnnotations::default() {
+        TurnInput::ResponseItem(item)
+    } else {
+        TurnInput::AnnotatedResponseItem(AnnotatedResponseItem { item, annotations })
+    })
+}
+
+fn validate_response_item_image_urls(
     items: &[ResponseItem],
 ) -> Result<(), JSONRPCErrorError> {
     if items.iter().any(|item| match item {
@@ -481,8 +525,8 @@ impl TurnRequestProcessor {
         &self,
         request_id: &ConnectionRequestId,
         params: ThreadRealtimeStartParams,
-        sideband_base_url: Option<String>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let sideband_base_url = None;
         self.thread_realtime_start_inner(request_id, params, sideband_base_url)
             .await
             .map(|response| response.map(Into::into))
@@ -749,15 +793,8 @@ impl TurnRequestProcessor {
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
-        if let Some(tool_output) = &params.tool_output {
-            if !params.input.is_empty() {
-                return Err(invalid_request(
-                    "`toolOutput` cannot be combined with nonempty `input`",
-                ));
-            }
-            if tool_output.name.is_empty() {
-                return Err(invalid_request("`toolOutput.name` must not be empty"));
-            }
+        if params.tool_output.is_some() && !params.input.is_empty() {
+            return Err(invalid_request("`toolOutput` cannot be combined with nonempty `input`"));
         }
         let actual_chars = params
             .input
@@ -823,17 +860,7 @@ impl TurnRequestProcessor {
 
         let turn_has_input = !params.input.is_empty();
         let input = if let Some(tool_output) = params.tool_output {
-            let retain = tool_output.retain;
-            let item = tool_output.into_core();
-            validate_response_item_image_urls(std::slice::from_ref(&item))?;
-            if retain {
-                TurnInput::AnnotatedResponseItem(AnnotatedResponseItem {
-                    item,
-                    annotations: ResponseItemAnnotations { retain: true },
-                })
-            } else {
-                TurnInput::ResponseItem(item)
-            }
+            named_tool_input(*tool_output)?
         } else {
             TurnInput::UserInput {
                 content: params
@@ -1389,19 +1416,7 @@ impl TurnRequestProcessor {
         self.ensure_direct_input_allowed(request_id, thread.as_ref())
             .await?;
 
-        let items = params
-            .items
-            .into_iter()
-            .enumerate()
-            .map(|(index, value)| {
-                serde_json::from_value::<InjectedResponseItem>(value)
-                    .map_err(|err| format!("items[{index}] is not a valid response item: {err}"))
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(invalid_request)?;
-        for item in &items {
-            validate_response_item_image_urls(std::slice::from_ref(&item.item))?;
-        }
+        let items = parse_injected_items(params.items)?;
 
         thread
             .inject_response_items_with_retention(items)

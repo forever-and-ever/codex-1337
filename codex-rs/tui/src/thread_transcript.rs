@@ -493,12 +493,15 @@ fn item_to_cells(
         ThreadItemPayload::FunctionCallOutput {
             id,
             call_id,
+            kind,
             name,
             namespace,
             output,
+            ..
         } => {
             if let Some(cell) = crate::dynamic_tools::unsolicited_tool_output(
                 call_id.as_deref(),
+                kind,
                 &name,
                 namespace.as_deref(),
                 &output,

@@ -94,6 +94,7 @@ fn exec_sections_split_the_rendered_nested_tools_losslessly() {
     )
     .unwrap();
     let prompt = crate::client_common::Prompt {
+        saved_program: None,
         input: vec![merged, amendment],
         tools: std::sync::Arc::from([]),
         parallel_tool_calls: false,

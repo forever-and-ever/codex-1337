@@ -2,7 +2,6 @@
 
 use super::TurnContext;
 use crate::CodexThread;
-use crate::agent::helper_daybreak::Enrollment;
 use crate::agent::helper_daybreak::turn::SavedProgramResolution;
 use crate::cyber_access_program;
 use crate::session::session::Session;
@@ -40,13 +39,18 @@ impl PredictionSource {
 
 pub(crate) fn record_prediction_source(session: &Session, turn: &TurnContext) {
     let data = &session.services.thread_extension_data;
-    if data.get::<Enrollment>().as_deref() != Some(&Enrollment::Root) {
+    if turn.session_source.is_non_root_agent()
+        || !turn
+            .config
+            .features
+            .enabled(Feature::DaybreakProgramPropagation)
+    {
         return;
     }
     // Explicit selections already carry the owner captured during turn preparation.
     let saved = turn.extension_data.get::<SavedProgramResolution>();
     let selection = if saved.is_some() {
-        ContinuationCyberAccessProgram::capture(session, turn).map(Arc::new)
+        ContinuationCyberAccessProgram::capture(turn).map(Arc::new)
     } else {
         turn.extension_data.get::<ContinuationCyberAccessProgram>()
     };
@@ -64,8 +68,7 @@ pub(crate) fn record_prediction_source(session: &Session, turn: &TurnContext) {
 }
 
 impl ContinuationCyberAccessProgram {
-    pub(super) fn capture(session: &Session, turn: &TurnContext) -> Option<Self> {
-        session.services.thread_extension_data.get::<Enrollment>()?;
+    pub(super) fn capture(turn: &TurnContext) -> Option<Self> {
         let program = turn.cyber_access_program?;
         if !turn
             .config
@@ -88,9 +91,6 @@ impl ContinuationCyberAccessProgram {
 
     /// Reuse the selection only while the current turn configuration still matches its source.
     pub async fn for_thread(&self, thread: &CodexThread) -> Option<CyberAccessProgram> {
-        if !thread.daybreak_program_propagation_enrolled() {
-            return None;
-        }
         let state = thread.session.state.lock().await;
         let current = &state.session_configuration;
         let config = &current.original_config_do_not_use;

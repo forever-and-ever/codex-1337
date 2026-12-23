@@ -35,14 +35,13 @@ async fn recall_across_pages(dialogue: bool, peer: HistoryCapabilities) -> Resul
         LoaderOverrides::without_managed_config_for_tests(),
     ))
     .await?;
-    let started = server
-        .resume_thread(
-            &app.local_settings,
-            app.config.clone(),
-            thread_id,
-            crate::app_server_session::ResumeModelSettings::RestoreFromThread,
-        )
-        .await?;
+    let started = Box::pin(server.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        thread_id,
+        crate::app_server_session::ResumeModelSettings::RestoreFromThread,
+    ))
+    .await?;
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
     app.scrollback_has_older_history = server.has_older_history(thread_id);

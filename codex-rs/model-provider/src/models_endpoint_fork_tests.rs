@@ -613,7 +613,7 @@ async fn explicit_catalog_reuses_auth_headers_and_query_parameters() {
         .with_provider_catalog();
         // SIWC does not require the API-key rollout flag.
         manager.set_api_key_model_discovery_enabled(
-            auth_manager.auth_mode() == Some(codex_protocol::auth::AuthMode::ApiKey),
+            auth_manager.auth_mode() == Some(AuthMode::ApiKey),
         );
         for _ in 0..2 {
             assert_eq!(

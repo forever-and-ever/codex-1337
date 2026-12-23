@@ -86,6 +86,37 @@ impl ChatWidget {
         );
     }
 
+    pub(super) fn on_mcp_progress(
+        &mut self,
+        notification: codex_app_server_protocol::McpToolCallProgressNotification,
+    ) {
+        if !self.turn_lifecycle.agent_turn_running
+            || self.last_turn_id() != Some(notification.turn_id.as_str())
+            || self
+                .thread_id()
+                .is_none_or(|id| id.to_string() != notification.thread_id)
+        {
+            return;
+        }
+        let Some(call) = self
+            .transcript
+            .active_cell
+            .as_mut()
+            .and_then(|cell| cell.as_any_mut().downcast_mut::<McpToolCallCell>())
+            .filter(|call| call.is_active() && call.call_id() == notification.item_id)
+        else {
+            return;
+        };
+        let message = history_cell::activity_preview::single_line(&notification.message);
+        let message = message.trim();
+        let progress = (!message.is_empty()).then_some(message);
+        if call.progress.as_deref() != progress {
+            call.progress = progress.map(str::to_owned);
+            self.bump_active_cell_revision();
+            self.request_redraw();
+        }
+    }
+
     pub(super) fn on_mcp_tool_call_completed(&mut self, item: ThreadItem) {
         self.defer_or_handle(
             item,

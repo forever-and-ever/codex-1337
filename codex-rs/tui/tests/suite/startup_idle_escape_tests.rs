@@ -66,7 +66,7 @@ async fn prepare_idle_escape() -> Result<(PtyCodex, PathBuf, Instant)> {
     terminal.cursor_answered = true;
     terminal.keyboard_answered = true;
     terminal.wait_for_screen("seed-")?;
-    terminal.wait_for_screen("GPT-5.6-Terra")?;
+    terminal.wait_for_screen("GPT-5.6 Terra")?;
     // Leave OSC 11 outstanding through the history search.
     terminal.write_input(b"\x12")?;
     terminal.wait_for_screen("reverse-i-search:")?;

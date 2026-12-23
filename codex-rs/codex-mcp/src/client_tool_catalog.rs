@@ -2,7 +2,7 @@
 //!
 //! Apps clients read the provider's current catalog without retaining old arrays.
 //! Only active readers, calls, and frozen model bindings pin earlier snapshots.
-//! Explicit refreshes publish after calls using this client's current revision finish.
+//! Explicit refreshes wait for tool calls to finish or hand off to a server task.
 //! Shared Apps updates can be adopted while calls run, including by nested calls.
 //! Equivalent shared publications preserve calls, but explicit refreshes invalidate them.
 //! Ordinary servers coalesce list-change notifications and publish only a stable listing.
@@ -20,6 +20,7 @@ use codex_rmcp_client::ToolListRevision;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
 use tokio::sync::Semaphore;
+use tokio::sync::SemaphorePermit;
 use tokio::sync::watch;
 use tracing::Instrument;
 
@@ -334,17 +335,19 @@ impl ClientToolCatalog {
         })
     }
 
-    /// Explicit refreshes drain calls. Apps broadcasts can be adopted by nested calls.
-    pub(crate) async fn run_with_snapshot<R, F, Fut>(
-        &self,
+    /// Reject stale calls before preparation. Explicit refreshes wait for the permit;
+    /// ordinary list-change notifications may publish while an admitted call runs.
+    /// The callback may make nested calls after a broadcast, but must not await its own hard refresh.
+    pub(crate) async fn run_with_snapshot<'a, R, F, Fut>(
+        &'a self,
         expected: &ToolCatalogSnapshot,
         run: F,
     ) -> Option<R>
     where
-        F: FnOnce(Option<u64>) -> Fut,
+        F: FnOnce((SemaphorePermit<'a>, Option<u64>)) -> Fut,
         Fut: Future<Output = R>,
     {
-        let _admission = self.calls.acquire().await.ok()?;
+        let admission = self.calls.acquire().await.ok()?;
         let tool_list_revision = {
             let (current, snapshot) = self.read_current().await;
             if current.last_refresh_revision > expected.revision
@@ -360,7 +363,7 @@ impl ClientToolCatalog {
                 CatalogSource::Live { .. } => None,
             }
         };
-        Some(run(tool_list_revision).await)
+        Some(run((admission, tool_list_revision)).await)
     }
 }
 

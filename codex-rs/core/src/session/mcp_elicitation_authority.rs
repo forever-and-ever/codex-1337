@@ -25,7 +25,7 @@ impl IssuingElicitationReviewer for GuardianMcpElicitationReviewer {
                 project_authority(&context.review, &context.config, &request.server_key);
             Ok(Some(codex_mcp::PreparedElicitationReview::Issued {
                 authority,
-                review: Box::pin(review_bound_elicitation(session, request, context)),
+                review: Box::pin(review_bound_elicitation(session, request, Some(context))),
             }))
         })
     }
@@ -154,13 +154,35 @@ pub(super) async fn review_guardian_mcp_elicitation(
     session: Arc<Session>,
     request: ElicitationReviewRequest,
 ) -> anyhow::Result<Option<ElicitationResponse>> {
-    let Some(context) = issuing_context(&session, &request).await? else {
-        return Ok(None);
-    };
+    let context = issuing_context(&session, &request).await?;
     review_bound_elicitation(session, request, context).await
 }
 
 async fn review_bound_elicitation(
+    session: Arc<Session>,
+    request: ElicitationReviewRequest,
+    context: Option<ElicitationReviewContext>,
+) -> anyhow::Result<Option<ElicitationResponse>> {
+    let deny_user_fallback = request.server_name == CODEX_APPS_MCP_SERVER_NAME
+        && session
+            .services
+            .thread_extension_data
+            .get::<crate::DenyUserReviewedAppActions>()
+            .is_some()
+        && request.elicitation.meta().is_some_and(|meta| {
+            metadata_str(meta, MCP_ELICITATION_APPROVAL_KIND_KEY)
+                == Some(MCP_ELICITATION_APPROVAL_KIND_MCP_TOOL_CALL)
+                && meta.get(MCP_ELICITATION_STRICT_AUTO_REVIEW_KEY) != Some(&Value::Bool(true))
+        });
+    let response = match context {
+        Some(context) => try_review_bound_elicitation(session, request, context).await?,
+        None => None,
+    };
+    // None delegates the decision to the user.
+    Ok(response.or_else(|| deny_user_fallback.then(mcp_elicitation_decline_without_message)))
+}
+
+async fn try_review_bound_elicitation(
     session: Arc<Session>,
     request: ElicitationReviewRequest,
     context: ElicitationReviewContext,

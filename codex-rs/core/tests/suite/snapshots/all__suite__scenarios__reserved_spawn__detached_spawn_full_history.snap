@@ -39,9 +39,8 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
     <ENVIRONMENT_CONTEXT>
 06:message/user:
     Remember PRIOR_CONTEXT_5241.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:message/user:
+07:message/user:
     Remember TRANSFERRED_CONTEXT_7391 and ask the host to start a worker.
 
 ## Window 2 (after request 2: input diverged at item 03)
@@ -75,14 +74,13 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
     <ENVIRONMENT_CONTEXT>
 04:message/user:
     Remember PRIOR_CONTEXT_5241.
-05:configuration_update:reasoning={"effort":"low"}
-06:message/user:
+05:message/user:
     Remember TRANSFERRED_CONTEXT_7391 and ask the host to start a worker.
-07:message/developer:
+06:message/developer:
     <MULTI_AGENT_ROLE>
-08:message/developer:
+07:message/developer:
     <MULTI_AGENT_MODE>
-09:message/user:
+08:message/user:
     <instruction_diff>
     Replace agents_md instructions in full:
     # AGENTS.md instructions for <TEMP_DIR>/<TEMP 1>
@@ -91,6 +89,5 @@ Scenario: A prepares a child. After A and its manager shut down, a second manage
     Run the destination repository checks.
     </INSTRUCTIONS>
     </instruction_diff>
-10:message/user:
+09:message/user:
     Report TRANSFERRED_TASK_8812 and the remembered context.
-11:configuration_update:reasoning={"effort":"low"}

@@ -95,6 +95,18 @@ impl GuardianV2Config {
         self.policy.resolve(model, requirements)
     }
 
+    pub(super) fn for_action_model(
+        &self,
+        model: &codex_protocol::openai_models::ModelInfo,
+    ) -> Result<Self, String> {
+        self.with_model_defaults(
+            model
+                .model_messages
+                .as_ref()
+                .and_then(|messages| messages.guardian_v2.as_ref()),
+        )
+    }
+
     pub(crate) fn with_model_defaults(
         &self,
         model_defaults: Option<&GuardianV2ModelConfig>,

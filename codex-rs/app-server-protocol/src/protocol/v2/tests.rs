@@ -61,6 +61,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn absolute_path_string(path: &str) -> String {
@@ -3401,6 +3402,29 @@ fn prompt_wellbeing_results_round_trip_with_or_without_display() {
 }
 
 #[test]
+fn agent_message_without_a_saved_cwd_preserves_its_workspace_roots() {
+    let message: ThreadItemPayload = serde_json::from_value(json!({
+        "type": "agentMessage", "id": "previous", "text": "Older reply",
+        "fileEnvironment": {"environmentId": "remote", "workspaceRoots": ["/repo"]}
+    }))
+    .unwrap();
+    let ThreadItemPayload::AgentMessage {
+        file_environment, ..
+    } = message
+    else {
+        panic!("expected an assistant message");
+    };
+    assert_eq!(
+        file_environment,
+        Some(MessageFileEnvironment {
+            environment_id: String::from("remote"),
+            cwd: None,
+            workspace_roots: vec![LegacyAppPathString::from_string("/repo")],
+        })
+    );
+}
+
+#[test]
 fn core_turn_item_into_thread_item_converts_supported_variants() {
     let user_item = TurnItem::UserMessage(UserMessageItem {
         source_response_item_id: None,
@@ -3413,7 +3437,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             },
             CoreUserInput::Image {
                 image: CoreImageReference::Inline {
-                    image_url: "https://example.com/image.png".to_string(),
+                    image_url: Arc::from("https://example.com/image.png"),
                 },
                 detail: Some(ImageDetail::Original),
             },
@@ -3458,7 +3482,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
                 },
                 UserInput::Image {
                     image: ImageReference::Inline {
-                        url: "https://example.com/image.png".to_string(),
+                        url: Arc::from("https://example.com/image.png"),
                     },
                     detail: Some(ImageDetail::Original),
                 },
@@ -3506,6 +3530,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         memory_citation: None,
         delivery: None,
         questions: None,
+        file_environment: None,
     });
 
     let agent_payload = ThreadItemPayload::from(agent_item);
@@ -3525,6 +3550,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             memory_citation: None,
             delivery: None,
             questions: None,
+            file_environment: None,
         }
     );
 
@@ -3550,6 +3576,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         }),
         delivery: None,
         questions: None,
+        file_environment: None,
     });
 
     assert_eq!(
@@ -3574,6 +3601,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             }),
             delivery: None,
             questions: None,
+            file_environment: None,
         }
     );
 
@@ -3590,14 +3618,29 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             title: "Which?".to_string(),
             options: None,
         }]),
+        file_environment: Some(MessageFileEnvironment {
+            environment_id: String::from("desktop"),
+            cwd: Some(LegacyAppPathString::from_string(r"C:\analysis\data")),
+            workspace_roots: vec![LegacyAppPathString::from_string(r"C:\analysis")],
+        }),
     }));
+    let wire_item = serde_json::to_value(&async_item).unwrap();
     assert_eq!(
-        serde_json::to_value(&async_item).unwrap(),
+        wire_item,
         json!({
             "type": "agentMessage", "id": "async-1", "text": "Which?", "phase": "final_answer",
             "moderation": null,
-            "memoryCitation": null, "delivery": "async", "questions": [{"title": "Which?", "options": null}]
+            "memoryCitation": null, "delivery": "async", "questions": [{"title": "Which?", "options": null}],
+            "fileEnvironment": {
+                "environmentId": "desktop",
+                "cwd": r"C:\analysis\data",
+                "workspaceRoots": [r"C:\analysis"]
+            }
         })
+    );
+    assert_eq!(
+        serde_json::from_value::<ThreadItemPayload>(wire_item).unwrap(),
+        async_item
     );
     let old_item: ThreadItemPayload = serde_json::from_value(json!({
         "type": "agentMessage", "id": "old-1", "text": "An old message"
@@ -3607,6 +3650,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         old_item,
         ThreadItemPayload::AgentMessage {
             questions: None,
+            file_environment: None,
             ..
         }
     ));
@@ -3690,7 +3734,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
                 text: "ok".to_string(),
             },
             codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem::InputImage {
-                image_url: "data:image/png;base64,AAA".to_string(),
+                image_url: Arc::from("data:image/png;base64,AAA"),
             },
             codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem::InputAudio {
                 audio_url: "data:audio/wav;base64,YXVkaW8=".to_string(),
@@ -3714,7 +3758,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
                     text: "ok".to_string(),
                 },
                 DynamicToolCallOutputContentItem::InputImage {
-                    image_url: "data:image/png;base64,AAA".to_string(),
+                    image_url: Arc::from("data:image/png;base64,AAA"),
                 },
                 DynamicToolCallOutputContentItem::InputAudio {
                     audio_url: "data:audio/wav;base64,YXVkaW8=".to_string(),
@@ -4119,7 +4163,7 @@ fn user_input_image_references_round_trip_with_stable_wire_shapes() {
         (
             UserInput::Image {
                 image: ImageReference::Inline {
-                    url: "data:image/png;base64,AAA".to_string(),
+                    url: Arc::from("data:image/png;base64,AAA"),
                 },
                 detail: Some(ImageDetail::High),
             },
@@ -4181,14 +4225,14 @@ fn user_input_into_core_preserves_media_fields() {
     assert_eq!(
         UserInput::Image {
             image: ImageReference::Inline {
-                url: "https://example.com/image.png".to_string(),
+                url: Arc::from("https://example.com/image.png"),
             },
             detail: Some(ImageDetail::Original),
         }
         .into_core(),
         CoreUserInput::Image {
             image: CoreImageReference::Inline {
-                image_url: "https://example.com/image.png".to_string(),
+                image_url: Arc::from("https://example.com/image.png"),
             },
             detail: Some(ImageDetail::Original),
         }
@@ -5389,7 +5433,7 @@ fn dynamic_tool_response_serializes_text_image_and_audio_content_items() {
                 text: "dynamic-ok".to_string(),
             },
             DynamicToolCallOutputContentItem::InputImage {
-                image_url: "data:image/png;base64,AAA".to_string(),
+                image_url: Arc::from("data:image/png;base64,AAA"),
             },
             DynamicToolCallOutputContentItem::InputAudio {
                 audio_url: "data:audio/wav;base64,YXVkaW8=".to_string(),

@@ -3,6 +3,9 @@
 use super::try_parse_from;
 use crate::Subcommand;
 use crate::mcp_cmd::McpSubcommand;
+use codex_config::LoaderOverrides;
+use codex_core::config::ConfigBuilder;
+use codex_protocol::config_types::ForcedLoginMethod;
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -64,4 +67,19 @@ fn preserves_scoped_overrides_and_forwarded_arguments() {
     exec.config_overrides
         .prepend_root_overrides(cli.config_overrides);
     assert_eq!(exec.config_overrides.raw_overrides, ["a=1", "b=2", "a=3"]);
+}
+
+#[test]
+fn conflicting_approvals_reviewer_choices_across_scopes() {
+    let error = try_parse_from([
+        "codex",
+        "--approve-for-me",
+        "exec",
+        "resume",
+        "--last",
+        "--approvals-reviewer",
+        "user",
+    ])
+    .unwrap_err();
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
 }

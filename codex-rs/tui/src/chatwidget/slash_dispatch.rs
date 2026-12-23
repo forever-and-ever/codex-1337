@@ -24,7 +24,7 @@ struct PreparedSlashCommandArgs {
     args: String,
     text_elements: Vec<TextElement>,
     local_images: Vec<LocalImageAttachment>,
-    remote_image_urls: Vec<String>,
+    remote_image_urls: Vec<Arc<str>>,
     mention_bindings: Vec<MentionBinding>,
     source: SlashCommandDispatchSource,
 }
@@ -851,7 +851,7 @@ impl ChatWidget {
         args: String,
         text_elements: Vec<TextElement>,
         mut local_images: Vec<LocalImageAttachment>,
-        mut remote_image_urls: Vec<String>,
+        mut remote_image_urls: Vec<Arc<str>>,
         mut mention_bindings: Vec<MentionBinding>,
         source: SlashCommandDispatchSource,
     ) -> UserMessage {

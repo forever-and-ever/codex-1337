@@ -98,9 +98,12 @@ pub(super) fn project_turn(turn: &Turn, outputs: Option<usize>, complete: bool) 
                 name,
                 namespace,
                 output,
+                kind,
+                is_steer,
             } => {
                 let mut item = json!({
-                    "type": "functionCallOutput", "id": id, "name": name, "namespace": namespace
+                    "type": "functionCallOutput", "id": id, "name": name, "namespace": namespace,
+                    "kind": kind, "isSteer": is_steer
                 });
                 if let Some(delegated) =
                     DelegatedMessage::from_tool_output(name, namespace.as_deref(), output)

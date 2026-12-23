@@ -188,7 +188,7 @@ fn blocking_answers_replay_as_dialogue_without_a_local_editor() {
             id: "input:call".into(), call_id:"call".into(), name:"request_user_input".into(),
             payload:ToolInputPayload::Json(r#"{"blocking":true,"questions":[{"title":"Which target?"},{"title":"Which color?"}]}"#.into()),
         }),
-        ThreadItemPayload::FunctionCallOutput { id:"result".into(), call_id:Some("call".into()), name:"request_user_input".into(), namespace:None,
+        ThreadItemPayload::FunctionCallOutput { is_steer: false, kind: None, id:"result".into(), call_id:Some("call".into()), name:"request_user_input".into(), namespace:None,
             output:FunctionCallOutputBody::Text(r#"{"answers":{"q2":{"answers":["blue"]},"q1":{"answers":["user_note: desktop"]}}}"#.into()) },
     ];
     let cells = crate::thread_transcript::thread_items_to_transcript_cells(

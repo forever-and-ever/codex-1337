@@ -271,6 +271,7 @@ pub(super) fn background_terminals_blocker(
                 "The local Codex service cannot check background terminals. Ask the service operator to update it.",
             )
         }
-        _ => Some("Active background terminals block /cd."),
+        Ok(_) => Some("Active background terminals block /cd."),
+        Err(_) => Some("Could not check background terminals. Retry /cd."),
     }
 }

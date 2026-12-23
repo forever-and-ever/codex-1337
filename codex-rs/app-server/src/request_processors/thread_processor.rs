@@ -109,8 +109,10 @@ use codex_extension_api::ToolPolicy;
 use codex_protocol::SanitizedGitUrl;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::items::TurnItem;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::plain_output_text;
+use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::LocalHistoryAccount;
 use codex_thread_store::PersistContext;
@@ -1581,7 +1583,7 @@ impl ThreadRequestProcessor {
             thread_source,
             project_id,
             daybreak_enabled,
-            daybreak_program_propagation_enrolled,
+            daybreak_program_propagation_enrolled: _,
             environments,
         } = params;
         if tool_policy.is_some() && ephemeral != Some(true) {
@@ -1654,6 +1656,15 @@ impl ThreadRequestProcessor {
         );
         typesafe_overrides.use_search_mcp = use_search_mcp;
         typesafe_overrides.ephemeral = ephemeral;
+        // Only a single implicit environment inherits the thread's roots for review.
+        typesafe_overrides.reviewer_workspace_roots = match environment_requests.as_deref() {
+            Some([only]) => Some(only.workspace_roots.clone()),
+            Some(_) => Some(Vec::new()),
+            None => {
+                let manager = self.thread_manager.environment_manager();
+                (manager.default_environment_ids().len() != 1).then(Vec::new)
+            }
+        };
         let listener_task_context = self.listener_task_context();
         let span = origin.span();
         let config_manager = self.config_manager.clone();
@@ -1681,7 +1692,6 @@ impl ThreadRequestProcessor {
                 thread_source.map(Into::into),
                 project_id,
                 daybreak_enabled,
-                daybreak_program_propagation_enrolled,
                 environment_requests,
                 service_name,
                 draft,
@@ -1771,7 +1781,6 @@ impl ThreadRequestProcessor {
         thread_source: Option<codex_protocol::protocol::ThreadSource>,
         project_id: Option<String>,
         daybreak_enabled: Option<bool>,
-        daybreak_program_propagation_enrolled: Option<bool>,
         environment_requests: Option<Vec<TurnEnvironmentRequest>>,
         service_name: Option<String>,
         draft: Option<codex_app_server_protocol::DraftBinding>,
@@ -1994,8 +2003,6 @@ impl ThreadRequestProcessor {
                 metrics_service_name: service_name,
                 parent_trace: origin.request_trace(),
                 environments: Some(environment_requests),
-                prevent_daybreak_program_propagation_enrollment:
-                    daybreak_program_propagation_enrolled == Some(false),
                 client_mcp_extensions,
                 ..start_options
             })
@@ -7368,13 +7375,21 @@ fn preview_from_rollout_items(items: &[RolloutItem]) -> String {
         .iter()
         .find_map(|item| match item {
             RolloutItem::ResponseItem(item) => match codex_core::parse_turn_item(&item.item) {
-                Some(codex_protocol::items::TurnItem::UserMessage(user)) => {
+                Some(TurnItem::UserMessage(user)) => {
                     codex_protocol::protocol::user_message_preview(
                         &user.as_legacy_user_message_event(),
                     )
                 }
                 _ => None,
             },
+            RolloutItem::EventMsg {
+                event:
+                    EventMsg::ItemCompleted(ItemCompletedEvent {
+                        item: TurnItem::FunctionCallOutput(output),
+                        ..
+                    }),
+                ..
+            } => codex_state::delivered_prompt_preview(output),
             _ => None,
         })
         .unwrap_or_default()
@@ -7434,7 +7449,7 @@ pub(super) fn build_thread_from_loaded_snapshot(
         comms: Default::default(),
         context_role: None,
         daybreak_program_propagation_enrolled: Some(
-            loaded_thread.daybreak_program_propagation_enrolled(),
+            loaded_thread.enabled(Feature::DaybreakProgramPropagation),
         ),
         turns: Vec::new(),
     })

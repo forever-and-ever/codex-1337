@@ -1180,6 +1180,7 @@ fn event_msg_preview(event: &EventMsg) -> Option<String> {
             TurnItem::UserMessage(user) => {
                 user_message_preview(&user.as_legacy_user_message_event())
             }
+            TurnItem::FunctionCallOutput(output) => codex_state::delivered_prompt_preview(output),
             _ => None,
         },
         EventMsg::ThreadGoalUpdated(event) => {

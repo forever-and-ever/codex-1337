@@ -204,6 +204,7 @@ mod tests {
     fn reference_uses_the_recorded_location_not_the_displayed_prose() -> color_eyre::Result<()> {
         let thread = ThreadId::new();
         let item = ThreadItemPayload::AgentMessage {
+            file_environment: None,
             id: "agent-reply".into(),
             text: "Private reply".into(),
             phase: None,

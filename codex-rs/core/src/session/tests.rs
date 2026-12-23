@@ -8,6 +8,9 @@ use codex_thread_store::ThreadPersistenceMetadata;
 #[path = "compaction_replay_tests.rs"]
 mod compaction_replay_tests;
 
+#[path = "host_admission_tests.rs"]
+mod host_admission_tests;
+
 #[path = "mailbox_prewarm_tests.rs"]
 mod mailbox_prewarm_tests;
 
@@ -1836,6 +1839,7 @@ async fn record_response_item_and_emit_turn_item_emits_hook_prompt_lifecycle() {
             &turn_context,
             turn_context.model_info(),
             response_item,
+            /*file_environment*/ None,
         )
         .await;
 
@@ -3095,13 +3099,13 @@ async fn prepares_image_failures_before_history_insertion() {
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,%%%".to_string(),
+                        image_url: Arc::from("data:image/png;base64,%%%"),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "https://example.com/image.png".to_string(),
+                        image_url: Arc::from("https://example.com/image.png"),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -3170,13 +3174,13 @@ async fn prepares_resumed_history_before_installing_it() {
         content: vec![
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "data:image/png;base64,%%%".to_string(),
+                    image_url: Arc::from("data:image/png;base64,%%%"),
                 },
                 detail: Some(ImageDetail::High),
             },
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "https://example.com/image.png".to_string(),
+                    image_url: Arc::from("https://example.com/image.png"),
                 },
                 detail: Some(ImageDetail::High),
             },
@@ -4752,10 +4756,9 @@ async fn set_rate_limits_updates_plan_type_when_present() {
 }
 
 #[test]
-fn prefers_structured_content_when_present() {
+fn structured_content_alone_remains_text() {
     let ctr = McpCallToolResult {
-        // Content present but should be ignored because structured_content is set.
-        content: vec![text_block("ignored")],
+        content: vec![],
         is_error: None,
         structured_content: Some(json!({
             "ok": true,
@@ -4925,19 +4928,25 @@ fn falls_back_to_content_when_structured_is_null() {
 }
 
 #[test]
-fn success_flag_reflects_is_error_true() {
+fn preserves_structured_error_and_explanation_on_failure() {
     let ctr = McpCallToolResult {
-        content: vec![text_block("unused")],
+        content: vec![text_block("execution_failed: file_not_found")],
         is_error: Some(true),
-        structured_content: Some(json!({ "message": "bad" })),
+        structured_content: Some(json!({"error_code": "INVALID_ARGUMENT"})),
         meta: None,
     };
 
-    let got = ctr.into_function_call_output_payload();
+    let got =
+        ctr.as_function_call_output_payload(codex_protocol::models::McpOutputMode::PreserveBoth);
     let expected = FunctionCallOutputPayload {
-        body: FunctionCallOutputBody::Text(
-            serde_json::to_string(&json!({ "message": "bad" })).unwrap(),
-        ),
+        body: FunctionCallOutputBody::ContentItems(vec![
+            FunctionCallOutputContentItem::InputText {
+                text: r#"{"error_code":"INVALID_ARGUMENT"}"#.into(),
+            },
+            FunctionCallOutputContentItem::InputText {
+                text: "execution_failed: file_not_found".into(),
+            },
+        ]),
         success: Some(false),
     };
 
@@ -7061,6 +7070,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         is_resumed: false,
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
+        shutting_down: CancellationToken::new(),
         outcome_reporting: None,
         approval_publications: tokio_util::task::TaskTracker::new(),
         preserve_review_writes: false,
@@ -9171,6 +9181,7 @@ where
         is_resumed: false,
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
+        shutting_down: CancellationToken::new(),
         outcome_reporting: None,
         approval_publications: tokio_util::task::TaskTracker::new(),
         preserve_review_writes: false,
@@ -11786,7 +11797,7 @@ impl SessionTask for CompletingTask {
     }
 
     async fn run(
-        self: Arc<Self>,
+        self,
         _session: Arc<Session>,
         _ctx: Arc<TurnContext>,
         _input: Vec<TurnInput>,
@@ -11925,9 +11936,18 @@ async fn recv_terminal_event(
 }
 
 #[derive(Clone, Copy)]
-struct NeverEndingTask {
-    kind: TaskKind,
-    listen_to_cancellation_token: bool,
+pub(super) struct NeverEndingTask {
+    pub(super) kind: TaskKind,
+    pub(super) listen_to_cancellation_token: bool,
+}
+
+impl NeverEndingTask {
+    pub(super) fn regular() -> Self {
+        Self {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: true,
+        }
+    }
 }
 
 impl SessionTask for NeverEndingTask {
@@ -11940,7 +11960,7 @@ impl SessionTask for NeverEndingTask {
     }
 
     async fn run(
-        self: Arc<Self>,
+        self,
         _session: Arc<Session>,
         _ctx: Arc<TurnContext>,
         _input: Vec<TurnInput>,
@@ -11969,7 +11989,7 @@ impl SessionTask for ExtensionInterruptedTask {
     }
 
     async fn run(
-        self: Arc<Self>,
+        self,
         session: Arc<Session>,
         ctx: Arc<TurnContext>,
         _input: Vec<TurnInput>,
@@ -12005,7 +12025,7 @@ impl SessionTask for HeldStepTask {
     }
 
     async fn run(
-        self: Arc<Self>,
+        self,
         _session: Arc<Session>,
         _turn: Arc<TurnContext>,
         _input: Vec<TurnInput>,
@@ -12508,9 +12528,10 @@ async fn turn_aborted_flushes_terminal_event_after_delivery() {
     assert_eq!(3, calls.flush_thread);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_log::test]
-async fn abort_regular_task_emits_marker_before_turn_aborted() {
+#[test_case(false; "forced")]
+#[test_case(true; "cooperative")]
+#[test_log::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn abort_regular_task_emits_marker_before_turn_aborted(listen_to_cancellation_token: bool) {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
     let input = vec![TurnInput::UserInput {
         metadata: Default::default(),
@@ -12522,15 +12543,20 @@ async fn abort_regular_task_emits_marker_before_turn_aborted() {
         input,
         NeverEndingTask {
             kind: TaskKind::Regular,
-            listen_to_cancellation_token: false,
+            listen_to_cancellation_token,
         },
     )
     .await
     .unwrap();
 
+    let started = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for turn start")
+        .expect("event");
+    assert!(matches!(started.msg, EventMsg::TurnStarted(_)));
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 
-    // Interrupts surface the model-visible `<turn_aborted>` marker before the abort event.
+    // The model-visible marker must precede the abort event.
     let marker_evt = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
         .await
         .expect("timeout waiting for marker event")
@@ -12549,44 +12575,37 @@ async fn abort_regular_task_emits_marker_before_turn_aborted() {
     assert!(rx.try_recv().is_err());
 }
 
-#[tokio::test]
-async fn abort_gracefully_emits_marker_before_turn_aborted() {
-    let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![TurnInput::UserInput {
-        metadata: Default::default(),
-        content: vec![ResolvedUserInput::text("hello".to_string())],
-        client_id: None,
-    }];
-    sess.spawn_task(
-        Arc::clone(&tc),
-        input,
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await
-    .unwrap();
+fn gate_host_admission(session: &mut Arc<Session>) -> async_channel::Receiver<oneshot::Sender<()>> {
+    use crate::AgentExecutionGuard;
+    use crate::AgentTurnAdmission;
+    use crate::AgentTurnAdmissionRequest;
+    use futures::future::BoxFuture;
 
-    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
-
-    // Gracefully cancelled tasks surface the model-visible marker before the abort event too.
-    let marker_evt = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-        .await
-        .expect("timeout waiting for marker event")
-        .expect("event");
-    assert!(matches!(marker_evt.msg, EventMsg::RawResponseItem(_)));
-
-    let evt = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-        .await
-        .expect("timeout waiting for event")
-        .expect("event");
-    match evt.msg {
-        EventMsg::TurnAborted(e) => assert_eq!(TurnAbortReason::Interrupted, e.reason),
-        other => panic!("unexpected event: {other:?}"),
+    struct Host(async_channel::Sender<oneshot::Sender<()>>);
+    impl AgentTurnAdmission for Host {
+        fn admit_turn(
+            &self,
+            _: AgentTurnAdmissionRequest,
+        ) -> BoxFuture<'_, CodexResult<AgentExecutionGuard>> {
+            Box::pin(async move {
+                let (grant, wait) = oneshot::channel();
+                self.0.try_send(grant).expect("host listening");
+                wait.await.expect("host decision");
+                Ok(AgentExecutionGuard::new(()))
+            })
+        }
     }
-    // No extra events should be emitted after an abort.
-    assert!(rx.try_recv().is_err());
+    let (tx, rx) = async_channel::unbounded();
+    let host: Arc<dyn AgentTurnAdmission> = Arc::new(Host(tx));
+    let data = &session.services.thread_extension_data;
+    data.insert(crate::AgentRuntimeOwnership::Host);
+    data.insert(host);
+    let runtime = crate::agent::host::AgentRuntimeServices::from_extensions(data)
+        .expect("host admission installed");
+    Arc::get_mut(session)
+        .expect("unshared session")
+        .agent_runtime = runtime;
+    rx
 }
 
 pub(super) async fn submit_steer_only(
@@ -12643,7 +12662,10 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
     .await
     .unwrap();
 
-    while rx.try_recv().is_ok() {}
+    assert!(matches!(
+        rx.recv().await.unwrap().msg,
+        EventMsg::TurnStarted(_)
+    ));
 
     let mut encoded = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(/*w*/ 8, /*h*/ 8)
@@ -12661,7 +12683,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
         },
         UserInput::Image {
             image: ImageReference::Inline {
-                image_url: image_url.clone(),
+                image_url: Arc::from(image_url.as_str()),
             },
             detail: Some(ImageDetail::High),
         },
@@ -12697,7 +12719,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
             },
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: image_url.clone(),
+                    image_url: Arc::from(image_url.as_str()),
                 },
                 detail: Some(ImageDetail::Original),
             },
@@ -12755,7 +12777,7 @@ async fn task_finish_emits_turn_item_lifecycle_for_leftover_pending_user_input()
             local_images,
             ..
         }) if message == "late pending input"
-            && images == Some(vec![image_url])
+            && images == Some(vec![Arc::from(image_url)])
             && text_elements == vec![text_element]
             && local_images.is_empty()
     ));
@@ -13252,12 +13274,9 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let input = vec![TurnInput::UserInput {
-        metadata: Default::default(),
-        content: vec![ResolvedUserInput::text("start review".to_string())],
-        client_id: None,
-    }];
-    sess.spawn_task(Arc::clone(&tc), input, ReviewTask::new())
+    sess.spawn_task(Arc::clone(&tc), Vec::new(), ReviewTask {
+        prompt: ResolvedUserInput::text("start review".to_string()),
+    })
         .await
         .unwrap();
 
@@ -13350,7 +13369,7 @@ async fn mismatched_tool_input_returns_recoverable_feedback() {
     };
 
     let call = router
-        .build_tool_call(item.clone())
+        .build_tool_call(&item)
         .expect("build tool call")
         .expect("tool call present");
     let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));

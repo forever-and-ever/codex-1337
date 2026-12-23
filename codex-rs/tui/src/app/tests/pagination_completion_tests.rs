@@ -85,6 +85,7 @@ async fn history_with_work(
                 }],
             }),
             TurnItem::AgentMessage(AgentMessageItem {
+                file_environment: None,
                 moderation: None,
                 id: format!("answer-{index}"),
                 content: vec![AgentMessageContent::Text {

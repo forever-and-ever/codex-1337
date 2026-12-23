@@ -244,7 +244,9 @@ pub(super) async fn load_export_thread(
             {
                 match crate::app_server_session::history_job::legacy(handle, thread_id).await {
                     Ok(legacy) if !legacy.turns.is_empty() => legacy,
-                    _ => return Ok(None),
+                    Ok(legacy) if legacy.ephemeral => return Ok(None),
+                    Ok(_) => return Err("The server did not return the full conversation.".into()),
+                    Err(error) => return Err(format!("Could not load conversation history: {error}")),
                 }
             } else {
                 return Err(format!("could not load conversation history: {error}"));

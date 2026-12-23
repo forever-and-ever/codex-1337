@@ -90,6 +90,16 @@ pub(crate) fn is_cloud_plugin_mention_path(path: &str) -> bool {
         .is_some_and(|id| is_valid_remote_plugin_id(id) || PluginId::parse(id).is_ok())
 }
 
+/// History replay visit links in byte order. A link from the
+/// question must never acquire a binding when a reply is recalled.
+fn mention_position(text: &str) -> impl FnMut(usize) -> bool + '_ {
+    let mut sections = codex_skills::mention_sections(text).peekable();
+    move |at| {
+        while sections.next_if(|section| section.end <= at).is_some() {}
+        sections.peek().is_some_and(|section| section.contains(&at))
+    }
+}
+
 /// Decodes task and plugin links that were written into a composer element.
 pub(crate) fn linked_mention_element(
     text: &str,
@@ -169,7 +179,7 @@ pub(crate) fn encode_history_mentions_at_elements(
         }
         HistoryMentionMode::Cloud => is_cloud_plugin_mention_path(path),
     };
-
+    let mut may_bind = mention_position(text);
     let mut mentions_by_token: HashMap<(char, &str), VecDeque<&str>> = HashMap::new();
     for mention in mentions {
         if !matches!(
@@ -192,7 +202,8 @@ pub(crate) fn encode_history_mentions_at_elements(
         if matches!(
             bytes[index],
             byte if byte == TOOL_MENTION_SIGIL as u8 || byte == PLUGIN_TEXT_MENTION_SIGIL as u8
-        ) {
+        ) && may_bind(index)
+        {
             let sigil = bytes[index] as char;
             if let Some(element) = elements
                 .iter()
@@ -276,7 +287,13 @@ pub(crate) fn decode_history_mentions_with_at_mentions(
     let mut linked_mention_ranges = Vec::new();
     let mut index = 0usize;
 
+    let mut may_bind = mention_position(text);
     while index < bytes.len() {
+        if bytes[index] == b'[' && !may_bind(index) {
+            out.push('[');
+            index += 1;
+            continue;
+        }
         if at_mentions_enabled
             && let Some((name, path, end_index)) =
                 crate::task_mentions::parse_task_link(text, index)
@@ -629,6 +646,23 @@ mod tests {
                 linked_mention_ranges: vec![range],
             }
         );
+    }
+
+    #[test]
+    fn recalled_question_links_stay_literal_and_do_not_take_the_answers_binding() {
+        let quote = "> Re: Try [@Site](plugin://sites@custom) or $route?\n\n";
+        let text = format!("{quote}$route");
+        let mention = LinkedMention {
+            sigil: '$',
+            mention: "route".into(),
+            path: "/tmp/route/SKILL.md".into(),
+        };
+        let saved = encode_history_mentions(&text, std::slice::from_ref(&mention));
+        assert_eq!(saved, format!("{quote}[$route](/tmp/route/SKILL.md)"));
+        let decoded =
+            decode_history_mentions_with_at_mentions(&saved, /*at_mentions_enabled*/ true);
+        assert_eq!(decoded.text, text);
+        assert_eq!(decoded.mentions, [mention]);
     }
 
     #[test]

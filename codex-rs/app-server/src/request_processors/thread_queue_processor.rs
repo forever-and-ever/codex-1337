@@ -50,7 +50,7 @@ use super::thread_input::DIRECT_INPUT_TO_MULTI_AGENT_V2_SUBAGENT_ERROR;
 use super::thread_input::can_accept_direct_input;
 use super::thread_processor::THREAD_LIST_DEFAULT_LIMIT;
 use super::thread_processor::THREAD_LIST_MAX_LIMIT;
-use super::turn_processor::validate_response_item_image_urls;
+use super::turn_processor::named_tool_input;
 use super::turn_processor::validate_user_input_image_urls;
 
 const DIRECT_INPUT_TO_UNLOADED_SUBAGENT_ERROR: &str =
@@ -97,16 +97,12 @@ impl ThreadQueueRequestProcessor {
             self.require_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(loaded_thread.as_deref(), &source)?;
         let input = match (params.input, params.tool_output) {
-            (None, Some(output)) if !output.name.trim().is_empty() => {
-                let item = output.into_core();
-                validate_response_item_image_urls(std::slice::from_ref(&item))?;
-                TurnInput::ResponseItem(item)
-            }
+            (None, Some(output)) => named_tool_input(*output)?,
             (Some(input), None) => {
                 validate_user_input_image_urls(&input)?;
                 submission_into_turn_input(input, Some(params.client_user_message_id), &cwd)?
             }
-            (Some(_), Some(_)) | (None, None) | (None, Some(_)) => {
+            (Some(_), Some(_)) | (None, None) => {
                 return Err(invalid_request(
                     "provide either input or named toolOutput, not both",
                 ));
@@ -413,7 +409,10 @@ pub(super) fn queue_error(error: QueueServiceError) -> JSONRPCErrorError {
 }
 
 fn api_queued_submission(value: QueuedItem) -> Result<QueuedSubmission, JSONRPCErrorError> {
-    let retain = matches!(&value.input, TurnInput::AnnotatedResponseItem(annotated) if annotated.annotations.retain);
+    let annotations = match &value.input {
+        TurnInput::AnnotatedResponseItem(input) => input.annotations.clone(),
+        _ => Default::default(),
+    };
     let (input, client_user_message_id, tool_output) = match value.input {
         TurnInput::UserInput { content, client_id } => (
             content.into_iter().map(Into::into).collect(),
@@ -444,7 +443,8 @@ fn api_queued_submission(value: QueuedItem) -> Result<QueuedSubmission, JSONRPCE
                 name,
                 namespace,
                 output: output.body,
-                retain,
+                retain: annotations.retain,
+                kind: annotations.kind,
             })),
         ),
         TurnInput::ResponseItem(_)

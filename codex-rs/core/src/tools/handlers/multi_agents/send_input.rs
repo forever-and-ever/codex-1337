@@ -2,6 +2,7 @@ use super::*;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::control::render_input_preview;
 use crate::agent::types::SpawnProgramSource;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::tools::handlers::multi_agents_spec::create_send_input_tool_v1;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::Op;
@@ -84,7 +85,7 @@ impl Handler {
             .await
             .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
         let cyber_access_program = SpawnProgramSource::ParentTurn
-            .for_recipient(thread.config().await.as_ref(), turn.cyber_access_program)
+            .for_recipient(thread.config().await.as_ref(), explicit_program_for_agent(&turn))
             .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
         if args.interrupt {
             local_agent_control

@@ -107,7 +107,7 @@ async fn older_tool_projection_matches_initial_replay() {
                 status: status.into(),
                 revised_prompt: Some("A diagram of the history pages".into()),
                 image: codex_app_server_protocol::GeneratedImageRef::Inline {
-                    result: String::new(),
+                    result: Arc::from(""),
                 },
                 input_images: Vec::new(),
                 transparent_background: None,

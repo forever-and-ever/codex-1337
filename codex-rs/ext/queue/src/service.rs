@@ -7,13 +7,16 @@ use std::time::Duration;
 
 use codex_core::CodexThread;
 use codex_core::NotSubmittedReason;
+use codex_core::QueuedDaybreak;
 use codex_core::StartIfIdleSubmission;
 use codex_core::ThreadManager;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
+use codex_core::WithTurnExtensionData;
 use codex_extension_api::ExtensionEventSink;
 use codex_extension_api::ExtensionFuture;
+use codex_extension_api::ExtensionWarning;
 use codex_extension_api::ThreadIdleCause;
 use codex_extension_api::ThreadIdleInput;
 use codex_extension_api::ThreadLifecycleContributor;
@@ -21,6 +24,7 @@ use codex_extension_api::ThreadResumeInput;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
@@ -84,6 +88,25 @@ pub struct QueuedItem {
     pub responsesapi_client_metadata: Option<HashMap<String, String>>,
     /// Opaque client ID for the turn this item starts.
     pub client_turn_id: Option<String>,
+    daybreak: Option<QueuedDaybreak>,
+}
+
+impl QueuedItem {
+    fn into_request(
+        self,
+        trace: Option<W3cTraceContext>,
+    ) -> WithTurnExtensionData<TurnInputRequest> {
+        let request = TurnInputRequest::new(self.input)
+            .from_direct_user(true)
+            .with_responses_metadata(self.responsesapi_client_metadata)
+            .with_trace(trace)
+            .on_start(TurnStartOptions {
+                client_turn_id: self.client_turn_id,
+                turn_trigger: Some("queue".to_string()),
+                ..Default::default()
+            });
+        QueuedDaybreak::attach(request, self.daybreak)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -109,6 +132,13 @@ pub enum QueueServiceError {
 enum QueuedItemDispatch {
     Routed(StartIfIdleSubmission),
     Reconciled(String),
+}
+
+/// The idle watcher retries a blocked head. Warn once per item and reason
+/// while this thread is loaded.
+struct BlockedQueueHead {
+    id: String,
+    reason: String,
 }
 
 #[derive(Clone)]
@@ -301,11 +331,21 @@ impl QueuedItemService {
             responsesapi_client_metadata,
             client_turn_id,
         } = request;
+        // Unloaded threads have no live account to bind. Never infer a choice at dispatch.
+        let daybreak = if matches!(input, TurnInput::UserInput { .. })
+            && let Some(manager) = self.thread_manager.upgrade()
+            && let Ok(thread) = manager.get_thread(thread_id).await
+        {
+            QueuedDaybreak::capture(&thread).await?
+        } else {
+            None
+        };
         let input = prepare_queued_input(input).await?;
         let payload = queued_input_payload(
             &input,
             responsesapi_client_metadata.as_ref(),
             client_turn_id.as_deref(),
+            daybreak.as_ref(),
         )?;
         let item = QueuedItem::try_from(self.queue.enqueue(thread_id, payload).await?)?;
         self.emit_changed(thread_id);
@@ -410,6 +450,7 @@ impl QueuedItemService {
                     &input,
                     metadata.as_ref(),
                     previous.client_turn_id.as_deref(),
+                    previous.daybreak.as_ref(),
                 )?;
                 let item = service
                     .queue
@@ -482,12 +523,7 @@ impl QueuedItemService {
     ) -> Result<QueuedItemDispatch, QueueServiceError> {
         let thread = dispatch.thread;
         let thread_id = thread.startup_metadata().thread_id;
-        let QueuedItem {
-            id,
-            input,
-            responsesapi_client_metadata,
-            client_turn_id,
-        } = item;
+        let id = item.id.clone();
         if let Some(turn_id) = thread.queued_input_turn_id(&id).await? {
             self.delete_locked(thread_id, id).await?;
             return Ok(QueuedItemDispatch::Reconciled(turn_id));
@@ -502,15 +538,7 @@ impl QueuedItemService {
         let gate = dispatch.gate();
         let service = self.clone();
         let submission = thread.start_queued_input_if_idle(
-                TurnInputRequest::new(input)
-                    .from_direct_user(true)
-                    .with_responses_metadata(responsesapi_client_metadata)
-                    .with_trace(trace)
-                    .on_start(TurnStartOptions {
-                        client_turn_id,
-                        turn_trigger: Some("queue".to_owned()),
-                        ..Default::default()
-                    }),
+                item.into_request(trace),
                 id.clone(),
                 move || async move {
                     let _guard = gate.lock().await;
@@ -578,6 +606,7 @@ impl QueuedItemService {
                 .into_iter()
                 .next()
             else {
+                thread.thread_extension_data().remove::<BlockedQueueHead>();
                 return Ok(());
             };
             let queued_item_id = record.id.clone();
@@ -596,6 +625,7 @@ impl QueuedItemService {
                 continue;
             }
 
+            let has_saved_choice = item.daybreak.is_some();
             match self.route(&mut dispatch, item, /*trace*/ None).await {
                 Ok(QueuedItemDispatch::Reconciled(_)) => continue,
                 Ok(QueuedItemDispatch::Routed(StartIfIdleSubmission::Started { .. })) => {
@@ -606,7 +636,33 @@ impl QueuedItemService {
                     return Ok(());
                 }
                 Err(error) => {
-                    tracing::warn!(%thread_id, %queued_item_id, %error, "core could not start queued input");
+                    if has_saved_choice
+                        && let QueueServiceError::CoreSubmissionError(core) = &error
+                        && let CodexErrorDetails::InvalidRequest(reason) = core.details()
+                        && thread.thread_extension_data().insert_if(
+                            BlockedQueueHead {
+                                id: queued_item_id.clone(),
+                                reason: reason.clone(),
+                            },
+                            |previous| {
+                                previous.is_none_or(|head| {
+                                    head.id != queued_item_id || head.reason != *reason
+                                })
+                            },
+                        )
+                    {
+                        self.event_sink.emit_warning(ExtensionWarning {
+                            thread_id: thread_id.to_string(),
+                            turn_id: None,
+                            message: format!("Queue paused at the first message. {reason}"),
+                        });
+                    }
+                    tracing::warn!(
+                        %thread_id,
+                        %queued_item_id,
+                        %error,
+                        "core could not start queued user input"
+                    );
                     return Ok(());
                 }
             }
@@ -635,7 +691,12 @@ impl QueuedItemService {
 }
 
 async fn prepare_queued_input(mut input: TurnInput) -> Result<TurnInput, QueueServiceError> {
-    if let TurnInput::ResponseItem(ResponseItem::FunctionCallOutput { output, .. }) = &input {
+    let item = match &input {
+        TurnInput::AnnotatedResponseItem(annotated) => Some(&annotated.item),
+        TurnInput::ResponseItem(item) => Some(item),
+        TurnInput::UserInput { .. } | TurnInput::InterAgentCommunication(_) => None,
+    };
+    if let Some(ResponseItem::FunctionCallOutput { output, .. }) = item {
         if !supported_queue_input(&input) {
             return Err(QueueServiceError::InvalidInput);
         }
@@ -738,9 +799,10 @@ fn queued_input_payload(
     input: &TurnInput,
     metadata: Option<&HashMap<String, String>>,
     client_turn_id: Option<&str>,
+    daybreak: Option<&QueuedDaybreak>,
 ) -> Result<String, QueueServiceError> {
     if !matches!(input, TurnInput::UserInput { .. })
-        || (metadata.is_none() && client_turn_id.is_none())
+        || (metadata.is_none() && client_turn_id.is_none() && daybreak.is_none())
     {
         return Ok(serde_json::to_string(input)?);
     }
@@ -752,6 +814,9 @@ fn queued_input_payload(
     if let Some(client_turn_id) = client_turn_id {
         payload["UserInput"]["client_turn_id"] = client_turn_id.into();
     }
+    if let Some(daybreak) = daybreak {
+        payload["UserInput"]["daybreak"] = serde_json::to_value(daybreak)?;
+    }
     Ok(serde_json::to_string(&payload)?)
 }
 
@@ -760,22 +825,24 @@ impl TryFrom<QueuedUserSubmissionRecord> for QueuedItem {
 
     fn try_from(record: QueuedUserSubmissionRecord) -> Result<Self, Self::Error> {
         let mut payload: serde_json::Value = serde_json::from_str(&record.payload)?;
-        let (metadata, client_turn_id) = if let Some(input) = payload
+        let (metadata, client_turn_id, daybreak) = if let Some(input) = payload
             .get_mut("UserInput")
             .and_then(serde_json::Value::as_object_mut)
         {
             (
                 input.remove("responsesapi_client_metadata"),
                 input.remove("client_turn_id"),
+                input.remove("daybreak"),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
         Ok(QueuedItem {
             id: record.id,
             input: serde_json::from_value(payload)?,
             responsesapi_client_metadata: metadata.map(serde_json::from_value).transpose()?,
             client_turn_id: client_turn_id.map(serde_json::from_value).transpose()?,
+            daybreak: daybreak.map(serde_json::from_value).transpose()?,
         })
     }
 }

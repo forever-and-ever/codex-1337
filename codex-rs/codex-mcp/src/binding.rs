@@ -12,6 +12,9 @@ use codex_config::AppToolApproval;
 use codex_exec_server::FileSystemSandboxContext;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::PermissionProfile;
+use codex_rmcp_client::TaskProgress;
+use codex_rmcp_client::ToolCallOptions;
+use codex_rmcp_client::ToolCallTimeout;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use rmcp::model::ListResourceTemplatesResult;
 use rmcp::model::ListResourcesResult;
@@ -567,14 +570,21 @@ impl PreparedMcpCall {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<(Option<JsonValue>, Option<JsonValue>)>>,
     {
-        self.call_with_admission(requested_timeout, || Ok(()), prepare)
-            .await
+        self.call_with_admission(
+            requested_timeout,
+            /*on_progress*/ None,
+            || Ok(()),
+            prepare,
+        )
+        .await
     }
 
-    /// Checks the issuing connection and owner's policy at the final handoff.
-    pub async fn call_with_admission<F, Fut>(
+    /// Checks admission on the negotiated session immediately before handing a tool request
+    /// to the peer. An in-flight request can complete even if new work is stopped.
+    pub async fn call_with_admission<'a, F, Fut>(
         &self,
         requested_timeout: Option<Duration>,
+        on_progress: Option<&'a TaskProgress<'a>>,
         admit: impl Fn() -> Result<()> + Send + Sync,
         prepare: F,
     ) -> Result<CallToolResult>
@@ -600,7 +610,7 @@ impl PreparedMcpCall {
             };
             let operation = self.client.tool_catalog.run_with_snapshot(
                 &self.catalog_snapshot,
-                |tool_list_revision| {
+                |(permit, tool_list_revision)| {
                     let tool_name = &tool_name;
                     let admit = &admit;
                     async move {
@@ -628,7 +638,7 @@ impl PreparedMcpCall {
                             }
                             None => add_trusted_access_context.await,
                         };
-                        let remaining_timeout = match effective_timeout.zip(timeout_deadline) {
+                        let timeout = match effective_timeout.zip(timeout_deadline) {
                             Some((timeout, deadline)) => {
                                 let remaining =
                                     deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -638,9 +648,13 @@ impl PreparedMcpCall {
                                         timeout,
                                     ));
                                 }
-                                Some(remaining)
+                                if requested_timeout.is_some() {
+                                    ToolCallTimeout::Overall(Some(remaining))
+                                } else {
+                                    ToolCallTimeout::PerRequest { initial: remaining, follow_up: timeout }
+                                }
                             }
-                            None => None,
+                            None => ToolCallTimeout::Overall(None),
                         };
                         // Preparation may await uploads or policy enrichment. Do not dispatch a
                         // definition invalidated during those waits; preparation is not replayed.
@@ -674,8 +688,10 @@ impl PreparedMcpCall {
                                     let meta = policy_meta(capabilities)?;
                                     Ok(meta)
                                 },
-                                remaining_timeout,
-                                || {
+                                ToolCallOptions { timeout, on_progress },
+                                move || {
+                                    // Polling by task ID no longer depends on this definition.
+                                    let _catalog_permit = &permit;
                                     self.check_tool_list_revision(tool_list_revision)?;
                                     if self
                                         .lease_guard

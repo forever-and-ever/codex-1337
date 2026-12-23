@@ -195,6 +195,23 @@ fn app_server_emits_json_info_events() -> Result<()> {
 }
 
 #[test]
+fn managed_daemon_rejects_the_server_login_method() -> Result<()> {
+    let home = TempDir::new()?;
+    codex_command(home.path())?
+        .args([
+            "app-server",
+            "--forced-login-method",
+            "api",
+            "daemon",
+            "version",
+        ])
+        .assert()
+        .failure()
+        .stderr(contains("server startup flags require a direct"));
+    Ok(())
+}
+
+#[test]
 fn print_startup_config_preserves_project_login_restrictions() -> Result<()> {
     let home = TempDir::new()?;
     let project = TempDir::new()?;

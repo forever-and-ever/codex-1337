@@ -9,6 +9,7 @@ use codex_protocol::turn_input::TurnInputSubmission;
 use crate::session::queued_input::QueuedInputAdmission;
 
 use super::CodexThread;
+use super::WithTurnExtensionData;
 use super::resolve_client_turn_input;
 
 impl CodexThread {
@@ -21,7 +22,7 @@ impl CodexThread {
     /// or an explicit prompt-hook veto; all earlier failures leave the queue row alone.
     pub async fn start_queued_input_if_idle<F>(
         &self,
-        request: TurnInputRequest,
+        request: impl Into<WithTurnExtensionData<TurnInputRequest>>,
         id: String,
         cleanup: impl FnOnce() -> F + Send + 'static,
     ) -> CodexResult<StartIfIdleSubmission>
@@ -34,7 +35,11 @@ impl CodexThread {
                 turn_id,
             });
         }
-        let request = resolve_client_turn_input(request).await?;
+        let WithTurnExtensionData { request, turn_extension_init } = request.into();
+        let request = WithTurnExtensionData {
+            request: resolve_client_turn_input(request).await?,
+            turn_extension_init,
+        };
         self.ensure_execution_capacity_for_turn_start(self.session.services.agent_control.as_ref())
             .await?;
         let admission = QueuedInputAdmission::new(id, cleanup);

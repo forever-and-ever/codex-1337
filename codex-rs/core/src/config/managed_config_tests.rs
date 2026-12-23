@@ -1070,6 +1070,7 @@ shell_tool = false
 
 #[test_case::test_case(Feature::Personality; "personality")]
 #[test_case::test_case(Feature::GuardianThreadContext; "guardian thread context")]
+#[test_case::test_case(Feature::AnalyticsPlanHistory; "analytics plan history")]
 #[test_case::test_case(Feature::Worktrees; "worktrees")]
 #[test_case::test_case(Feature::DeferEnvironmentContext; "defer environment context")]
 #[test_case::test_case(Feature::RealtimeConversation; "realtime conversation")]
@@ -1097,7 +1098,12 @@ fn retired_feature_requirements_do_not_pin_configured_values(
                 name: "enterprise".to_string(),
             },
         );
-        validate_feature_requirements_for_config_toml(&cfg, &cfg, Some(&requirement))?;
+        validate_feature_requirements_for_config_toml(
+            &cfg,
+            &cfg,
+            Some(&requirement),
+            FeaturePolicy::default(),
+        )?;
 
         let configured_features = Features::from_sources(
             FeatureConfigSource {
@@ -1125,7 +1131,10 @@ fn retired_feature_requirements_do_not_pin_configured_values(
                 usize::from(feature != Feature::Personality),
             ),
         );
-        if matches!(feature, Feature::Worktrees | Feature::RealtimeConversation) {
+        if matches!(
+            feature,
+            Feature::AnalyticsPlanHistory | Feature::Worktrees | Feature::RealtimeConversation
+        ) {
             assert!(
                 warnings[0].contains(&format!("Ignoring removed `features` requirement `{key}`"))
             );
@@ -1137,9 +1146,11 @@ fn retired_feature_requirements_do_not_pin_configured_values(
     Ok(())
 }
 
-#[test_case::test_case("", ApprovalsReviewer::User; "workspace")]
+#[test_case::test_case("", ApprovalsReviewer::AutoReview; "workspace")]
 #[test_case::test_case("approval_policy = 'never'", ApprovalsReviewer::User; "never")]
 #[test_case::test_case("model_provider = 'ollama'", ApprovalsReviewer::User; "other_provider")]
+#[test_case::test_case("openai_base_url = 'https://example.test/v1'", ApprovalsReviewer::User; "custom_endpoint")]
+#[test_case::test_case("openai_base_url = 'https://api.openai.com/v1'", ApprovalsReviewer::AutoReview; "openai_endpoint")]
 #[test_case::test_case("approvals_reviewer = 'user'", ApprovalsReviewer::User; "explicit_manual")]
 #[test_case::test_case("[features]\nguardian_approval = false", ApprovalsReviewer::User; "disabled")]
 #[tokio::test]
@@ -1185,7 +1196,7 @@ async fn approvals_reviewer_stays_manual_outside_workspace_write(
 
 #[test_case::test_case("default_permissions = ':workspace'", "allowed_approvals_reviewers = ['user']", ApprovalsReviewer::User; "require_manual")]
 #[test_case::test_case("default_permissions = ':read-only'", "allowed_approvals_reviewers = ['guardian_subagent']", ApprovalsReviewer::AutoReview; "require_auto_review")]
-#[test_case::test_case("default_permissions = ':workspace'\napproval_policy = 'never'", "allowed_approval_policies = ['on-request']", ApprovalsReviewer::User; "effective_approval_policy")]
+#[test_case::test_case("default_permissions = ':workspace'\napproval_policy = 'never'", "allowed_approval_policies = ['on-request']", ApprovalsReviewer::AutoReview; "effective_approval_policy")]
 #[tokio::test]
 async fn approvals_reviewer_defaults_follow_requirements(
     contents: &str,
@@ -1910,8 +1921,26 @@ extends = ":workspace"
     Ok(())
 }
 
+#[test]
+fn managed_credential_settings_reserve_the_profile_name() -> anyhow::Result<()> {
+    let user = toml::from_str("[build]\nextends = ':workspace'")?;
+    for settings in [
+        "files = [{ path = '/token', url_prefixes = ['https://api.example/'] }]",
+        "mask_files = false",
+    ] {
+        let managed = toml::from_str(&format!("[permissions.build.credentials]\n{settings}"))?;
+        let error = super::merge_managed_permission_profiles(Some(&user), &managed)
+            .expect_err("a user must not supply workspace writes for the managed build profile");
+        assert_eq!(
+            error.to_string(),
+            "requirements.toml permissions profile `build` conflicts with a config-defined profile of the same name"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
-async fn empty_managed_credentials_table_cannot_select_a_user_profile() -> anyhow::Result<()> {
+async fn reserved_managed_credentials_table_cannot_select_a_user_profile() -> anyhow::Result<()> {
     let home = tempdir()?;
     tokio::fs::write(
         home.path().join(CONFIG_TOML_FILE),
@@ -1921,6 +1950,7 @@ async fn empty_managed_credentials_table_cannot_select_a_user_profile() -> anyho
 
     for (selected, child) in [
         ("credentials", ""),
+        ("credentials", "[permissions.credentials.credentials]"),
         ("build", "[permissions.build]\nextends = 'credentials'"),
     ] {
         let requirements = format!(
@@ -1936,7 +1966,7 @@ default_permissions = "{selected}"
         );
         let err = load_with_enterprise_requirement(&home, requirements)
             .await
-            .expect_err("an empty managed profile must not bind to the writable user profile");
+            .expect_err("a managed profile must not bind to the writable user profile");
         assert!(
             err.to_string().contains("`permissions.credentials` in requirements.toml is reserved for shared credential policy; rename the managed profile"),
             "{selected}: {err}"

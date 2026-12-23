@@ -2,7 +2,7 @@ has pretty colors too in the working bar (try `/shimmer`)
 
 oh and supports Claude lmao
 
-## Beyond [stock Codex 0.179.0](https://github.com/openai/codex/tree/rust-v0.179.0)
+## Beyond [stock Codex 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0)
 
 - Claude subscriptions and OpenRouter, including endpoint selection and batch inference
 - [Per-chat accounts and model presets](docs/fork.md#new-chats-and-model-slots), [quota reserves](docs/fork.md#weekly-chatgpt-reserve) and [automatic resets](docs/fork.md#usage-resets)

@@ -15,7 +15,6 @@ use codex_core::context::GuardianContextMode;
 use codex_extension_api::ApprovalDecision;
 use codex_extension_api::ApprovalDecisionInput;
 use codex_extension_api::ApprovalReviewContributor;
-use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionMetrics;
 use codex_guardian_context::CachedApprovalContext;
@@ -71,24 +70,21 @@ impl GuardianApprovalReviewer {
         {
             return ApprovalDecision::AskUser;
         }
-        let model = input
-            .thread_store
-            .get::<codex_protocol::openai_models::ModelInfo>();
-        let guardian_config = input
-            .thread_store
-            .get::<GuardianV2Config>()
-            .map(|config| (*config).clone())
-            .map_or_else(|| GuardianV2Config::resolve(config), Ok)
-            .ok();
+        let model = &input.sampling_model.model;
+        let guardian_config = input.thread_store.get::<GuardianV2Config>().or_else(|| {
+            GuardianV2Config::resolve(config)
+                .ok()
+                .map(std::sync::Arc::new)
+        });
         let requirements = config.config_layer_stack.requirements();
         let mut policy = guardian_config.as_ref().map_or_else(
             || {
                 codex_config::GuardianPolicyLoader::new(Some(
                     &codex_features::FeatureToml::Enabled(true),
                 ))
-                .resolve(model.as_deref(), requirements)
+                .resolve(Some(model.as_ref()), requirements)
             },
-            |config| config.policy_for_model(model.as_deref(), requirements),
+            |config| config.policy_for_model(Some(model.as_ref()), requirements),
         );
         // Live mandatory restrictions may harden the turn's captured policy.
         thread
@@ -96,10 +92,7 @@ impl GuardianApprovalReviewer {
             .await
             .config_layer_stack
             .requirements()
-            .constrain_guardian_policy(
-                &mut policy,
-                model.as_ref().map(|model| model.slug.as_str()),
-            );
+            .constrain_guardian_policy(&mut policy, Some(model.slug.as_str()));
         let mode = policy.review_mode(input.category);
         if mode != GuardianReviewMode::Adaptive {
             record_fast_decision(input.metrics.as_deref(), "deferred", "out_of_scope");
@@ -111,6 +104,7 @@ impl GuardianApprovalReviewer {
         if adaptive && let Some(metrics) = input.metrics.as_deref() {
             metrics.counter("codex.guardian_v2.adaptive_review", /*inc*/ 1, &[]);
         }
+        let mut pending_score = None;
         let reason = if input.require_fresh_review {
             GuardianReviewReason::FreshRequired
         } else if !adaptive {
@@ -120,21 +114,27 @@ impl GuardianApprovalReviewer {
                 return ApprovalDecision::Allow;
             }
             GuardianReviewReason::ElevatedRisk
+        } else if let Some(base) = guardian_config.as_ref()
+            && let Ok(config) = base.for_action_model(model)
+        {
+            let cache = ConversationBackend::for_review(input);
+            let Err(reason) = cached_evidence(
+                thread,
+                input,
+                &config,
+                &policy,
+                cache.as_deref(),
+                input.metrics.as_deref(),
+            )
+            .await
+            else {
+                return ApprovalDecision::Allow;
+            };
+            pending_score = cache.map(|cache| (config, cache));
+            reason
         } else {
-            match guardian_config.as_ref() {
-                Some(config) => {
-                    match cached_evidence(thread, input, config, &policy, input.metrics.as_deref())
-                        .await
-                    {
-                        Ok(_) => return ApprovalDecision::Allow,
-                        Err(reason) => reason,
-                    }
-                }
-                None => {
-                    record_fast_decision(input.metrics.as_deref(), "deferred", "scoring_failure");
-                    GuardianReviewReason::ScoringFailure
-                }
-            }
+            record_fast_decision(input.metrics.as_deref(), "deferred", "scoring_failure");
+            GuardianReviewReason::ScoringFailure
         };
         tracing::debug!(
             decision_source = "synchronous_assessment",
@@ -142,17 +142,19 @@ impl GuardianApprovalReviewer {
             "reviewing approval"
         );
         let async_approval = async {
-            if mode == GuardianReviewMode::Adaptive
-                && !input.require_fresh_review
-                && let Some(config) = guardian_config.as_ref()
-                && let Some(cache) =
-                    ConversationBackend::for_turn(input.thread_store, input.turn_store)
-            {
+            if let Some((config, cache)) = pending_score {
                 // Subscribe before checking so a concurrently published score is not lost.
                 let mut updates = cache.progress.updates.subscribe();
                 loop {
-                    if let Ok(Some(scored)) =
-                        cached_evidence(thread, input, config, &policy, /*metrics*/ None).await
+                    if let Ok(Some(scored)) = cached_evidence(
+                        thread,
+                        input,
+                        &config,
+                        &policy,
+                        Some(&cache),
+                        /*metrics*/ None,
+                    )
+                    .await
                     {
                         return scored;
                     }
@@ -209,10 +211,11 @@ async fn cached_evidence(
     input: &ApprovalDecisionInput<'_>,
     config: &GuardianV2Config,
     policy: &GuardianModelPolicy,
+    cache: Option<&ConversationBackend>,
     metrics: Option<&dyn ExtensionMetrics>,
 ) -> Result<Option<CachedApprovalContext>, GuardianReviewReason> {
     let store = input.thread_store;
-    let Some(cache) = ConversationBackend::for_turn(store, input.turn_store) else {
+    let Some(cache) = cache else {
         if let Some(metrics) = metrics {
             metrics.counter(
                 "codex.guardian_v2.score_readiness",
@@ -223,14 +226,22 @@ async fn cached_evidence(
         record_fast_decision(metrics, "deferred", "missing_score");
         return Err(GuardianReviewReason::MissingScore);
     };
+    // A switch can happen while collecting evidence or waiting for a late score.
+    let inspect = || {
+        let cached = cache.progress.inspect(input.tool_call_id);
+        store
+            .is_current(&input.sampling_model)
+            .then_some(cached)
+            .ok_or(GuardianReviewReason::MissingScore)
+    };
     // Elicitations and intercepted execs can expand beyond the original scored action.
     let action = codex_guardian_context::action_for_review(input.action.clone());
     let max_action_bytes = TruncationPolicy::Tokens(config.max_action_tokens).byte_budget();
     let action_fits = serde_json::to_string_pretty(&action)
         .is_ok_and(|action| action.len().saturating_add(1) <= max_action_bytes);
     let history = thread.conversation_history_snapshot().await;
-    let permitted = constrained_live_policy(thread, store, policy).await;
-    let cached = cache.progress.inspect(input.tool_call_id);
+    let permitted = constrained_live_policy(thread, &input.sampling_model.slug, policy).await;
+    let cached = inspect()?;
     if let Some(metrics) = metrics {
         metrics.counter(
             "codex.guardian_v2.score_readiness",
@@ -254,15 +265,7 @@ async fn cached_evidence(
         let sampler = store
             .get::<LunaSampler>()
             .ok_or(GuardianReviewReason::MissingScore)?;
-        if select_parent_compaction(
-            context_mode,
-            config,
-            history.as_ref(),
-            &sampler,
-            /*legacy_model_hash*/ None,
-        )
-        .is_err()
-        {
+        if select_parent_compaction(context_mode, config, history.as_ref(), &sampler).is_err() {
             record_fast_decision(metrics, "deferred", "incompatible_compaction");
             return Err(GuardianReviewReason::IncompatibleCompaction);
         }
@@ -302,8 +305,8 @@ async fn cached_evidence(
         return Err(GuardianReviewReason::AuthorizationChanged);
     };
     // Classification may publish or fail while authorization and live policy are collected.
-    let permitted = constrained_live_policy(thread, store, policy).await;
-    let cached = cache.progress.inspect(input.tool_call_id);
+    let permitted = constrained_live_policy(thread, &input.sampling_model.slug, policy).await;
+    let cached = inspect()?;
     if let Some(metrics) = metrics
         && let Some(sampled_at) = cached.sampled_at
     {
@@ -395,7 +398,7 @@ async fn cached_evidence(
 
 async fn constrained_live_policy(
     thread: &CodexThread,
-    store: &ExtensionData,
+    model: &str,
     policy: &GuardianModelPolicy,
 ) -> GuardianModelPolicy {
     let mut permitted = policy.clone();
@@ -404,12 +407,6 @@ async fn constrained_live_policy(
         .await
         .config_layer_stack
         .requirements()
-        .constrain_guardian_policy(
-            &mut permitted,
-            store
-                .get::<codex_protocol::openai_models::ModelInfo>()
-                .as_ref()
-                .map(|model| model.slug.as_str()),
-        );
+        .constrain_guardian_policy(&mut permitted, Some(model));
     permitted
 }

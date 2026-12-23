@@ -17,6 +17,7 @@ pub(crate) async fn read_effective_config_typed(
             request_id: RequestId::String(format!("tui-config-read-{}", Uuid::new_v4())),
             params: ConfigReadParams {
                 include_layers: false,
+                exclude_origins: None,
                 cwd: Some(cwd),
             },
         })

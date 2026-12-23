@@ -8,6 +8,7 @@ use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::AsyncUserInputQuestion;
+use codex_protocol::items::MessageFileEnvironment;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -19,6 +20,7 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::user_input::UserInput;
 use core_test_support::mock_server;
+use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
@@ -30,12 +32,30 @@ use core_test_support::responses::namespace_child_tool;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
+
+fn expected_file_environment(test: &TestCodex) -> Option<MessageFileEnvironment> {
+    let executor = test.executor_environment();
+    executor.environment().is_remote().then(|| {
+        let selection = executor.selection();
+        MessageFileEnvironment {
+            environment_id: selection.environment_id.clone(),
+            cwd: Some(LegacyAppPathString::from(selection.cwd.clone())),
+            workspace_roots: selection
+                .workspace_roots
+                .iter()
+                .cloned()
+                .map(LegacyAppPathString::from)
+                .collect(),
+        }
+    })
+}
 
 enum ThreadKind {
     Root,
@@ -494,6 +514,7 @@ async fn freeform_async_message_emits_an_item_without_ending_the_turn(
     })
     .await;
     let expected = serde_json::to_value(TurnItem::AgentMessage(AgentMessageItem {
+        file_environment: expected_file_environment(&test),
         moderation: None,
         id: CALL_ID.to_string(),
         content: vec![AgentMessageContent::Text {
@@ -658,6 +679,7 @@ async fn request_user_input_emits_item_and_does_not_end_the_turn() -> Result<()>
     assert_eq!(
         serde_json::to_value(&started)?,
         serde_json::to_value(AgentMessageItem {
+            file_environment: expected_file_environment(&test),
             moderation: None,
             id: CALL_ID.to_string(),
             content: vec![AgentMessageContent::Text {

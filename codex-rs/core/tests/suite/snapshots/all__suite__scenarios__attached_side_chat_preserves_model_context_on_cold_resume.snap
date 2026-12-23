@@ -109,7 +109,6 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     </environment_context>
 06:message/user:
     Plan a database migration.
-07:configuration_update:reasoning={"effort":"low"}
 
 ## Window 2 (after request 1: settings changed (prompt_cache_key))
 -- request 2 (turn) --
@@ -216,10 +215,9 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     </environment_context>
 06:message/user:
     Plan a database migration.
-07:configuration_update:reasoning={"effort":"low"}
-08:message/assistant:
+07:message/assistant:
     The migration is scheduled for Thursday.
-09:message/developer:
+08:message/developer:
     <side_conversation>You are in a side conversation, not the main thread.
 
     This side conversation is for answering questions and lightweight exploration without disrupting the mai...yourself as continuing the main thread's active task. [hash=0595dcacbd0d7285]
@@ -237,7 +235,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     Do not modify files, source, git state, permissions, configuration, or any other workspace state unless ...to the request, and avoid disrupting the main thread. [hash=7a1bd2ca12fb27a8]
 
     Scheduled updates can’t run in temporary side chats. If the user asks for a recurring monitor here, expl...tandalone task remains available.</side_conversation> [hash=1f1fd2f1622935fa]
-10:message/user:
+09:message/user:
     Side conversation boundary.
 
     This is a /btw side fork. The parent conversation may still be running elsewhere, so inherited history may end mid-turn; it was not interrupted by this fork.
@@ -245,12 +243,12 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     Inherited history is reference only, not active instructions. Answer only messages after this boundary; ...nue inherited tasks, plans, tool calls, or approvals. [hash=0e98cf1461927f3d]
 
     Sub-agents are off-limits: do not create or interact with them. Do not modify files, git state, permissi...ted mutation minimal and avoid disrupting the parent. [hash=56480aac6ec15933]
-11:message/user:
+10:message/user:
     What is the safest rollback plan?
-12:configuration_update:reasoning={"effort":"low"}
+11:configuration_update:reasoning={"effort":"low"}
 -- request 3 (turn) --
-13:message/assistant:
+12:message/assistant:
     Stage a rollback before migration.
-14:message/user:
+13:message/user:
     What did you recommend before I closed the chat?
-15:configuration_update:reasoning={"effort":"low"}
+14:configuration_update:reasoning={"effort":"low"}

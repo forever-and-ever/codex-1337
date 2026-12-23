@@ -583,6 +583,7 @@ fn diff_buffers(a: &Buffer, b: &Buffer) -> Vec<DrawCommand> {
     let next_buffer = &b.content;
 
     let mut updates = vec![];
+    let mut cell_updates = Vec::new();
     let mut last_nonblank_columns = vec![0; a.area.height as usize];
     for y in 0..a.area.height {
         let row_start = y as usize * a.area.width as usize;
@@ -602,12 +603,29 @@ fn diff_buffers(a: &Buffer, b: &Buffer) -> Vec<DrawCommand> {
         while column < row.len() {
             let cell = &row[column];
             let width = usize::from(cell.cell_width());
+            // Ratatui can skip a VS16 emoji's overlay or its removal if either cell stays unchanged.
+            if width == 2 && column + 1 < row.len() && cell.symbol().contains('\u{fe0f}') {
+                let pair = &row[column..column + 2];
+                let old = &previous_row[column..column + 2];
+                if pair != old
+                    && (pair[1].symbol() != " " || old[1].symbol() != " ")
+                    && pair
+                        .iter()
+                        .all(|c| !is_skip(c) && c.diff_option == CellDiffOption::None)
+                {
+                    let (x, y) = a.pos_of(row_start + column);
+                    cell_updates.extend([(x, y, cell), (x + 1, y, &pair[1])]);
+                }
+            }
             // Keep AlwaysUpdate blanks in the drawable prefix; otherwise filtering the tail
             // would discard the repaint explicitly requested by Ratatui.
             if cell.symbol() != " "
                 || cell.bg != bg
                 || cell.modifier != Modifier::empty()
-                || cell.diff_option == CellDiffOption::AlwaysUpdate
+                || matches!(
+                    cell.diff_option,
+                    CellDiffOption::AlwaysUpdate | CellDiffOption::Skip
+                )
             {
                 last_nonblank_column = column + (width.saturating_sub(1));
             }
@@ -648,7 +666,6 @@ fn diff_buffers(a: &Buffer, b: &Buffer) -> Vec<DrawCommand> {
         |cell: &Cell| cell.bg != Color::Reset || cell.modifier.intersects(visible_on_blank);
 
     // Preserve Ratatui's native Skip, AlwaysUpdate, and multi-width diff semantics.
-    let mut cell_updates = Vec::new();
     for (x, y, cell) in a.diff_iter(b) {
         cell_updates.push((x, y, cell));
         let width = cell.cell_width();
@@ -698,6 +715,20 @@ fn diff_buffers(a: &Buffer, b: &Buffer) -> Vec<DrawCommand> {
     }
     cell_updates.sort_unstable_by_key(|(x, y, _)| (*y, *x));
     cell_updates.dedup_by_key(|(x, y, _)| (*y, *x));
+
+    // Paint covered spaces before their glyph, but leave visible overlays on top.
+    for i in 1..cell_updates.len() {
+        let (x, y, cell) = cell_updates[i - 1];
+        let (next_x, next_y, next) = cell_updates[i];
+        // Some terminals draw • across two columns. Paint its padding first so it
+        // cannot overwrite the message, even when only the prefix is redrawn.
+        if y == next_y
+            && next.symbol() == " "
+            && (next_x - x < cell.cell_width() || (cell.symbol() == "•" && next_x == x + 1))
+        {
+            cell_updates.swap(i - 1, i);
+        }
+    }
 
     for (x, y, cell) in cell_updates {
         let row = usize::from(y - a.area.y);
@@ -773,10 +804,14 @@ where
                 }
                 let symbol = hyperlink.map_or_else(|| cell.symbol(), |(_, visible)| visible);
                 queue!(writer, Print(symbol))?;
+                if cell.cell_width() > 1 {
+                    last_pos = None;
+                }
             }
             DrawCommand::ClearToEnd { bg: clear_bg, .. } => {
                 queue!(writer, SetAttribute(crossterm::style::Attribute::Reset))?;
                 modifier = Modifier::empty();
+                fg = Color::Reset;
                 underline = underline::UnderlineColor::default();
                 queue!(writer, SetBackgroundColor((*clear_bg).into_crossterm()))?;
                 bg = *clear_bg;

@@ -13,6 +13,7 @@ use crate::wrapping::url_preserving_wrap_options;
 use crate::wrapping::word_wrap_line_with_source;
 pub(crate) use codex_utils_cli::sanitize_terminal_text as sanitize_user_text;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(crate) struct UserHistoryCell {
@@ -20,7 +21,7 @@ pub(crate) struct UserHistoryCell {
     pub(crate) timestamp: Option<HistoryTimestamp>,
     pub text_elements: Vec<TextElement>,
     pub local_image_paths: Vec<PathBuf>,
-    pub remote_image_urls: Vec<String>,
+    pub remote_image_urls: Vec<Arc<str>>,
     pub(crate) prompt_identity: crate::prompt_order::UserPromptIdentity,
     pub(crate) presentation: UserMessagePresentation,
 }
@@ -660,7 +661,7 @@ pub(crate) fn new_user_prompt(
     message: String,
     text_elements: Vec<TextElement>,
     local_image_paths: Vec<PathBuf>,
-    remote_image_urls: Vec<String>,
+    remote_image_urls: Vec<Arc<str>>,
 ) -> UserHistoryCell {
     UserHistoryCell {
         message,

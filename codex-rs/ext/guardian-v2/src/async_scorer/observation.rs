@@ -61,12 +61,14 @@ impl GuardianV2Extension {
         let Some(guardian_config) = input.thread_store.get::<GuardianV2Config>() else {
             return;
         };
-        let Some(conversation) =
-            ConversationBackend::for_turn(input.thread_store, input.turn_store)
-        else {
+        let Some(conversation) = ConversationBackend::for_action(
+            input.thread_store,
+            input.turn_store,
+            &input.sampling_model,
+        ) else {
             return;
         };
-        let score_progress = Arc::clone(&conversation.progress);
+        let score_progress = &conversation.progress;
         let is_js_execution = input.mcp_tool.is_some_and(|tool| {
             let info = tool.tool_info();
             is_node_repl_backed_connector(info.server_name(), info.connector_id.as_deref())
@@ -96,13 +98,14 @@ impl GuardianV2Extension {
             score_progress.invalidate(index);
             return;
         }
-        let parent_model = input.thread_store.get::<ModelInfo>();
-        let policy = guardian_config.policy_for_model(
-            parent_model.as_deref(),
-            config.config_layer_stack.requirements(),
-        );
+        let parent_model = &input.sampling_model.model;
+        let policy = guardian_config
+            .policy_for_model(Some(parent_model), config.config_layer_stack.requirements());
         if !policy.scoring_enabled() {
-            input.thread_store.remove::<GuardianV2Enabled>();
+            input.thread_store.set_if_current(
+                &input.sampling_model,
+                /*value*/ None::<GuardianV2Enabled>,
+            );
         }
         let scope = input
             .mcp_tool
@@ -124,8 +127,8 @@ impl GuardianV2Extension {
         // Mandatory review constraints must not turn transparent catalog wrappers into actions.
         // The legacy all-tools policy still scores wrappers through `other_tools`.
         let wrapper_mode = parent_model
+            .guardian
             .as_ref()
-            .and_then(|model| model.guardian.as_ref())
             .map_or(policy.other_tools, |catalog| catalog.other_tools);
         if scope.is_none()
             && input.tool_name.is_default_namespace()
@@ -245,21 +248,16 @@ impl GuardianV2Extension {
             .await
             .config_layer_stack
             .requirements()
-            .constrain_guardian_policy(
-                &mut permitted,
-                parent_model.as_ref().map(|model| model.slug.as_str()),
-            );
+            .constrain_guardian_policy(&mut permitted, Some(parent_model.slug.as_str()));
         if !scores_tool(&permitted, input.tool_name, input.payload, scope) {
             score_progress.invalidate(tool_call_index);
             score_progress.clear_score();
             return;
         }
-        input.thread_store.insert(GuardianV2Enabled);
-        let model_defaults = parent_model
-            .as_ref()
-            .and_then(|model| model.model_messages.as_ref())
-            .and_then(|messages| messages.guardian_v2.as_ref());
-        let guardian_config = match guardian_config.with_model_defaults(model_defaults) {
+        input
+            .thread_store
+            .set_if_current(&input.sampling_model, Some(GuardianV2Enabled));
+        let guardian_config = match guardian_config.for_action_model(parent_model) {
             Ok(config) => config,
             Err(error) => {
                 score_progress.fail_closed(sampled_at, tool_call_index);
@@ -284,7 +282,6 @@ impl GuardianV2Extension {
                 .get_or_init(NodeReplReviewEvidence::default)
                 .enable_image_capture();
         }
-        input.thread_store.insert(guardian_config.clone());
         let guardian_evidence = input
             .thread_store
             .get_or_init(GuardianReviewEvidence::default);
@@ -293,9 +290,6 @@ impl GuardianV2Extension {
             &guardian_config,
             input.conversation_history.as_ref(),
             &sampler,
-            parent_model
-                .as_ref()
-                .and_then(|model| model.comp_hash.as_deref()),
         ) {
             Ok(compaction) => compaction,
             Err(error) => {
@@ -423,7 +417,9 @@ impl GuardianV2Extension {
             review_context_revision: history.guardian_review_context_revision(),
             root: None,
             root_review_context_revision: None,
-            model: parent_model.clone(),
+            // Live thread authorization is rechecked at publication and approval. The
+            // issuing model is bound separately by the conversation backend.
+            model: input.thread_store.get::<ModelInfo>(),
         };
         let classification = Classification {
             reservation,
@@ -432,8 +428,8 @@ impl GuardianV2Extension {
                 .thread_store
                 .get::<super::decisions::DecisionsSampler>(),
             guardian_config,
-            score_progress,
-            parent_model,
+            conversation,
+            parent_model: Some(Arc::clone(parent_model)),
             captured_provider: input.turn_store.get::<codex_core::CapturedProvider>(),
             metrics,
             analytics,

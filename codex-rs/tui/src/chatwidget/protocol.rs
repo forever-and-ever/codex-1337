@@ -402,6 +402,11 @@ impl ChatWidget {
                     self.request_redraw();
                 }
             }
+            ServerNotification::McpToolCallProgress(notification) => {
+                if !from_replay {
+                    self.on_mcp_progress(notification);
+                }
+            }
             ServerNotification::McpServerStatusUpdated(notification) => {
                 self.on_mcp_server_status_updated(notification)
             }
@@ -487,7 +492,6 @@ impl ChatWidget {
             | ServerNotification::ThreadSampleTextDelta(_)
             | ServerNotification::McpServerEventStream(_)
             | ServerNotification::FileChangePatchUpdated(_)
-            | ServerNotification::McpToolCallProgress(_)
             | ServerNotification::AppListUpdated(_)
             | ServerNotification::EnvironmentConnected(_)
             | ServerNotification::EnvironmentDisconnected(_)

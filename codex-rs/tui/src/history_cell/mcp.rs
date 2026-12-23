@@ -60,6 +60,7 @@ fn mcp_auth_status_label(status: McpAuthStatus) -> &'static str {
 pub(crate) struct McpToolCallCell {
     pub(crate) completed_at: Option<HistoryTimestamp>,
     call_id: String,
+    pub(crate) progress: Option<String>,
     invocation: McpInvocation,
     start_time: Instant,
     duration: Option<Duration>,
@@ -240,6 +241,7 @@ impl McpToolCallCell {
     ) -> Self {
         Self {
             call_id,
+            progress: None,
             completed_at: None,
             invocation,
             start_time: Instant::now(),
@@ -282,6 +284,7 @@ impl McpToolCallCell {
     }
 
     pub(crate) fn freeze_snapshot(&mut self) {
+        self.progress = None;
         self.animations_enabled = false;
     }
 

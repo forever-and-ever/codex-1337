@@ -1,3 +1,4 @@
+use crate::launch_flags::PromptOptions;
 use clap::Args;
 use clap::FromArgMatches;
 #[cfg(test)]
@@ -93,6 +94,12 @@ pub use crate::command_grammar::Command;
 
 #[derive(Args, Debug)]
 pub struct ForkArgs {
+    #[command(flatten)]
+    pub(crate) prompt_options: PromptOptions,
+
+    #[command(flatten)]
+    pub(crate) new_conversation: crate::conversation_options::NewConversationOptions,
+
     /// Conversation/session id (UUID) or thread name to fork.
     #[arg(value_name = "SESSION_ID")]
     pub session_id: String,
@@ -116,6 +123,9 @@ pub struct ForkArgs {
 
 #[derive(Args, Debug)]
 struct ResumeArgsRaw {
+    #[command(flatten)]
+    pub(crate) prompt_options: PromptOptions,
+
     // Note: This is the direct clap shape. We reinterpret the positional when --last is set
     // so "codex resume --last <prompt>" treats the positional as a prompt, not a session id.
     /// Conversation/session id (UUID) or thread name. UUIDs take precedence if it parses.
@@ -150,6 +160,8 @@ struct ResumeArgsRaw {
 
 #[derive(Debug)]
 pub struct ResumeArgs {
+    pub(crate) prompt_options: PromptOptions,
+
     /// Conversation/session id (UUID) or thread name. UUIDs take precedence if it parses.
     /// If omitted, use --last to pick the most recent recorded session.
     pub session_id: Option<String>,
@@ -180,6 +192,7 @@ impl From<ResumeArgsRaw> for ResumeArgs {
         };
         Self {
             session_id,
+            prompt_options: raw.prompt_options,
             last: raw.last,
             all: raw.all,
             images: raw.images,
@@ -211,6 +224,12 @@ impl FromArgMatches for ResumeArgs {
 
 #[derive(Args, Debug)]
 pub struct ReviewArgs {
+    #[command(flatten)]
+    pub(crate) memory: crate::conversation_options::MemoryOptions,
+
+    #[command(flatten)]
+    pub(crate) new_conversation: crate::conversation_options::NewConversationOptions,
+
     /// Review staged, unstaged, and untracked changes.
     #[arg(
         long = "uncommitted",

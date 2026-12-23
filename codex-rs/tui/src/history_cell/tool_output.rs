@@ -173,7 +173,7 @@ impl ToolOutputCell {
         if call_id.is_none()
             && name != "wait_agent"
             && match output {
-                FunctionCallOutputBody::Text(text) => text.is_empty(),
+                FunctionCallOutputBody::Text(text) => text.trim().is_empty(),
                 FunctionCallOutputBody::ContentItems(items) => items.is_empty(),
             }
         {

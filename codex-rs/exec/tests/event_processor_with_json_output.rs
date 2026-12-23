@@ -10,6 +10,7 @@ use codex_app_server_protocol::FileUpdateChange as ApiFileUpdateChange;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::McpToolCallError;
+use codex_app_server_protocol::McpToolCallProgressNotification;
 use codex_app_server_protocol::McpToolCallResult;
 use codex_app_server_protocol::McpToolCallStatus as ApiMcpToolCallStatus;
 use codex_app_server_protocol::PatchApplyStatus as ApiPatchApplyStatus;
@@ -368,6 +369,7 @@ fn unsupported_items_do_not_consume_synthetic_ids() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "message-1".to_string(),
                 text: "hello".to_string(),
@@ -643,6 +645,42 @@ fn mcp_tool_call_begin_and_end_emit_item_events() {
             /*started_at_ms*/ 0,
         ),
     ));
+    let progress = |item_id: &str, message: &str| {
+        ServerNotification::McpToolCallProgress(McpToolCallProgressNotification {
+            thread_id: "thread-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            item_id: item_id.to_string(),
+            message: message.to_string(),
+        })
+    };
+    for message in ["Queued", "Scanning 12 of 30 partitions"] {
+        let updates = processor.collect_thread_events(progress("mcp-1", message));
+        assert_eq!(updates.status, CodexStatus::Running);
+        assert_eq!(
+            json!(updates.events),
+            json!([{
+                "type": "item.updated",
+                "item": {
+                    "id": "item_0",
+                    "type": "mcp_tool_call",
+                    "server": "server_a",
+                    "tool": "tool_x",
+                    "arguments": { "key": "value" },
+                    "progress": message,
+                    "status": "in_progress",
+                    "result": null,
+                    "error": null
+                }
+            }])
+        );
+        for ignored in [
+            progress("mcp-1", message),
+            progress("mcp-1", " "),
+            progress("other", message),
+        ] {
+            assert!(processor.collect_thread_events(ignored).events.is_empty());
+        }
+    }
     let completed = processor.collect_thread_events(ServerNotification::ItemCompleted(
         ItemCompletedNotification::new(
             "thread-1".to_string(),
@@ -672,6 +710,16 @@ fn mcp_tool_call_begin_and_end_emit_item_events() {
         ),
     ));
 
+    assert!(
+        processor
+            .collect_thread_events(progress("mcp-1", "Late"))
+            .events
+            .is_empty()
+    );
+    for events in [&started.events, &completed.events] {
+        assert!(json!(events)[0]["item"].get("progress").is_none());
+    }
+
     assert_eq!(
         started,
         CollectedThreadEvents {
@@ -679,6 +727,7 @@ fn mcp_tool_call_begin_and_end_emit_item_events() {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::McpToolCall(McpToolCallItem {
+                        progress: None,
                         server: "server_a".to_string(),
                         tool: "tool_x".to_string(),
                         arguments: json!({ "key": "value" }),
@@ -698,14 +747,15 @@ fn mcp_tool_call_begin_and_end_emit_item_events() {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::McpToolCall(McpToolCallItem {
+                        progress: None,
                         server: "server_a".to_string(),
                         tool: "tool_x".to_string(),
                         arguments: json!({ "key": "value" }),
-                        result: Some(McpToolCallItemResult {
+                        result: Some(Box::new(McpToolCallItemResult {
                             content: Vec::new(),
                             meta: None,
                             structured_content: None,
-                        }),
+                        })),
                         error: None,
                         status: McpToolCallStatus::Completed,
                     }),
@@ -754,6 +804,7 @@ fn mcp_tool_call_failure_sets_failed_status() {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::McpToolCall(McpToolCallItem {
+                        progress: None,
                         server: "server_b".to_string(),
                         tool: "tool_y".to_string(),
                         arguments: json!({ "param": 42 }),
@@ -836,6 +887,7 @@ fn mcp_tool_call_defaults_arguments_and_preserves_structured_content() {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::McpToolCall(McpToolCallItem {
+                        progress: None,
                         server: "server_c".to_string(),
                         tool: "tool_z".to_string(),
                         arguments: serde_json::Value::Null,
@@ -855,17 +907,18 @@ fn mcp_tool_call_defaults_arguments_and_preserves_structured_content() {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::McpToolCall(McpToolCallItem {
+                        progress: None,
                         server: "server_c".to_string(),
                         tool: "tool_z".to_string(),
                         arguments: serde_json::Value::Null,
-                        result: Some(McpToolCallItemResult {
+                        result: Some(Box::new(McpToolCallItemResult {
                             content: vec![json!({
                                 "type": "text",
                                 "text": "done",
                             })],
                             meta: None,
                             structured_content: Some(json!({ "status": "ok" })),
-                        }),
+                        })),
                         error: None,
                         status: McpToolCallStatus::Completed,
                     }),
@@ -1125,6 +1178,7 @@ fn agent_message_item_preserves_phase_and_updates_final_message() {
                 "thread-1".to_string(),
                 "turn-1".to_string(),
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "msg-1".to_string(),
                     text: "hello".to_string(),
@@ -1160,6 +1214,7 @@ fn agent_message_item_started_is_ignored() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "msg-1".to_string(),
                 text: "hello".to_string(),
@@ -1554,6 +1609,7 @@ fn turn_completion_recovers_final_message_from_turn_items() {
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: vec![ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "msg-1".to_string(),
                     text: "final answer".to_string(),
@@ -1691,6 +1747,7 @@ fn turn_completion_overwrites_stale_final_message_from_turn_items() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "msg-stale".to_string(),
                 text: "stale answer".to_string(),
@@ -1713,6 +1770,7 @@ fn turn_completion_overwrites_stale_final_message_from_turn_items() {
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: vec![ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "msg-1".to_string(),
                     text: "final answer".to_string(),
@@ -1758,6 +1816,7 @@ fn check_streamed_final_message(items: Vec<ThreadItem>) {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "msg-streamed".to_string(),
                 text: "streamed answer".to_string(),
@@ -1810,6 +1869,7 @@ fn failed_turn_clears_stale_final_message() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "msg-1".to_string(),
                 text: "partial answer".to_string(),

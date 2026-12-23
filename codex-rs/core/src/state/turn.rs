@@ -24,7 +24,6 @@ use crate::session::command_approval::CommandApproval;
 use crate::session::prompts::Prompts;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
-use crate::tasks::AnySessionTask;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::TokenUsage;
 
@@ -104,7 +103,6 @@ pub(crate) struct RunningTask {
     pub(crate) span_link: Option<codex_otel::SpanLink>,
     pub(crate) done: Arc<Notify>,
     pub(crate) kind: TaskKind,
-    pub(crate) task: Arc<dyn AnySessionTask>,
     pub(crate) cancellation_token: CancellationToken,
     /// MCP reviews can span sampling attempts and must stop even while the sampler drains.
     pub(crate) mcp_elicitation_cancellation: CancellationToken,

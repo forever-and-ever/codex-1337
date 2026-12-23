@@ -41,9 +41,10 @@ pub(crate) mod invocation;
 pub(crate) mod output_provenance;
 use output_provenance::OutputMode;
 mod delegation;
+mod delivered_prompt;
 mod returned_output;
 pub(crate) use activity_group::ActivityGroup;
-pub(crate) use delegation::DelegatedMessageCell;
+pub(crate) use delivered_prompt::DeliveredPromptCell;
 
 use crate::diff_model::FileChange;
 use crate::exec_command::relativize_to_home;

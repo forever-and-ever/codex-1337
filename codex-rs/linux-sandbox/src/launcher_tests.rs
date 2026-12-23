@@ -100,6 +100,7 @@ fn translates_multiple_fd_mounts_for_legacy_system_bubblewrap() {
         "--ro-bind-fd".to_string(),
     ];
     let plan = crate::bwrap::BwrapArgs {
+        registry: None,
         args,
         mounts: vec![
             Op::Write(source()).at("/tmp/first"),

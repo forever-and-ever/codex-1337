@@ -29,6 +29,7 @@ import type { CommandExecutionStatus } from "./CommandExecutionStatus";
 import type { DynamicToolCallOutputContentItem } from "./DynamicToolCallOutputContentItem";
 import type { DynamicToolCallStatus } from "./DynamicToolCallStatus";
 import type { FileUpdateChange } from "./FileUpdateChange";
+import type { FunctionCallOutputKind } from "./FunctionCallOutputKind";
 import type { HookPromptFragment } from "./HookPromptFragment";
 import type { McpAppUi } from "./McpAppUi";
 import type { McpToolCallAppContext } from "./McpToolCallAppContext";
@@ -36,6 +37,7 @@ import type { McpToolCallError } from "./McpToolCallError";
 import type { McpToolCallResult } from "./McpToolCallResult";
 import type { McpToolCallStatus } from "./McpToolCallStatus";
 import type { MemoryCitation } from "./MemoryCitation";
+import type { MessageFileEnvironment } from "./MessageFileEnvironment";
 import type { PatchApplyStatus } from "./PatchApplyStatus";
 import type { StepAdmissionItem } from "./StepAdmissionItem";
 import type { SubAgentActivityKind } from "./SubAgentActivityKind";
@@ -54,11 +56,23 @@ startedAtMs?: number | null,
 /**
  * Unix timestamp in milliseconds when the item completed, if recorded.
  */
-completedAtMs?: number | null, } & ({ "type": "codeModeOwned" } & CodeModeOwned<ThreadItemPayload> | { "type": "codeMode" } & CodeModeItem | { "type": "toolInput" } & ToolInput | { "type": "stepAdmission" } & StepAdmissionItem | { "type": "arrival" } & ArrivalItem | { "type": "userMessage", id: string, clientId: string | null, sourceResponseItemId?: ResponseItemId, content: Array<UserInput>, } | { "type": "hookPrompt", id: string, fragments: Array<HookPromptFragment>, } | { "type": "agentMessage", moderation: AgentMessageModeration | null, id: string, text: string, phase: MessagePhase | null, memoryCitation: MemoryCitation | null, delivery: AgentMessageDelivery | null, questions: Array<AsyncUserInputQuestion> | null, } | { "type": "functionCallOutput", id: string,
+completedAtMs?: number | null, } & ({ "type": "codeModeOwned" } & CodeModeOwned<ThreadItemPayload> | { "type": "codeMode" } & CodeModeItem | { "type": "toolInput" } & ToolInput | { "type": "stepAdmission" } & StepAdmissionItem | { "type": "arrival" } & ArrivalItem | { "type": "userMessage", id: string, clientId: string | null, sourceResponseItemId?: ResponseItemId, content: Array<UserInput>, } | { "type": "hookPrompt", id: string, fragments: Array<HookPromptFragment>, } | { "type": "agentMessage", moderation: AgentMessageModeration | null, id: string, text: string, phase: MessagePhase | null, memoryCitation: MemoryCitation | null, delivery: AgentMessageDelivery | null, questions: Array<AsyncUserInputQuestion> | null,
+/**
+ * File location captured with this message. Older history may lack this information.
+ */
+fileEnvironment: MessageFileEnvironment | null, } | { "type": "functionCallOutput", id: string,
 /**
  * Enclosing invocation; absent in older persisted history.
  */
-callId: string | null, name: string, namespace: string | null, output: FunctionCallOutputBody, } | { "type": "toolOutputTokens", id: string, callId: string,
+callId: string | null, name: string, namespace: string | null,
+/**
+ * Sender-provided classification. Null for unclassified outputs.
+ */
+kind: FunctionCallOutputKind | null,
+/**
+ * A delivery to an active turn can be a prompt, but cannot open its summary.
+ */
+isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "toolOutputTokens", id: string, callId: string,
 /**
  * Approximate text tokens after truncation, measured with local o200k_base.
  */

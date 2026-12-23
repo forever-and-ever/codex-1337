@@ -147,6 +147,8 @@ impl Session {
                         turn_id: turn_id.clone(),
                         item: TurnItem::FunctionCallOutput(FunctionCallOutputItem {
                             id: output.id.clone(),
+                            kind: Some(codex_protocol::items::FunctionCallOutputKind::ToolResult),
+                            is_steer: false,
                             call_id: Some(output.call_id.clone()),
                             name: tool.name.clone(),
                             namespace: tool.namespace.clone(),

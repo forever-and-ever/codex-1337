@@ -8,6 +8,7 @@
 mod approval_warning;
 mod cli;
 mod command_grammar;
+mod conversation_options;
 mod daybreak;
 mod event_processor;
 mod event_processor_with_human_output;
@@ -20,6 +21,7 @@ mod web_search_only;
 pub use cli::Cli;
 pub use cli::Command;
 pub use cli::ReviewArgs;
+pub use conversation_options::ConversationOptions;
 use codex_app_server_client::AppServerClient;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_client::DEFAULT_IN_PROCESS_CHANNEL_CAPACITY;
@@ -236,6 +238,7 @@ impl RequestIdSequencer {
 }
 
 struct ExecRunArgs {
+    override_saved_summary: bool,
     in_process_start_args: InProcessClientStartArgs,
     state_db: Option<StateDbHandle>,
     command: ExecCommand,
@@ -279,6 +282,7 @@ fn exec_stderr_env_filter() -> (EnvFilter, Option<mcp_log_filter::McpWorkerFilte
 
 pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
     cli.apply_launch_flags()?;
+    let use_memories = cli.apply_conversation_options()?;
     let cli = web_search_only::prepare(cli)?;
     if cli.trust && cli.ignore_user_config {
         anyhow::bail!(
@@ -290,6 +294,8 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
     }
 
     let Cli {
+        memory: _,
+        new_conversation: _,
         launch_flags: _,
         command,
         strict_config,
@@ -306,6 +312,8 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         json: json_mode,
         output_schema: output_schema_path,
         mut config_overrides,
+        conversation,
+        prompt_options: _,
     } = cli;
     if output_schema_path.is_some() && matches!(command, ExecCommand::Review(_)) {
         anyhow::bail!(
@@ -391,6 +399,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         .as_ref()
         .map(|profile_v2| resolve_profile_v2_config_path(&codex_home, profile_v2));
     let loader_overrides = LoaderOverrides {
+        use_memories,
         user_config_path,
         user_config_profile: config_profile_v2,
         ignore_user_config,
@@ -504,6 +513,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         review_model: None,
         approval_policy: dangerously_bypass_approvals_and_sandbox.then_some(AskForApproval::Never),
         approvals_reviewer: None,
+        reviewer_workspace_roots: None,
         sandbox_mode,
         permission_profile: None,
         default_permissions: None,
@@ -681,6 +691,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         channel_capacity: DEFAULT_IN_PROCESS_CHANNEL_CAPACITY,
     };
     run_exec_session(ExecRunArgs {
+        override_saved_summary: conversation.reasoning_summary.is_some(),
         in_process_start_args,
         state_db,
         command,
@@ -746,6 +757,7 @@ async fn load_bootstrap_config_or_exit(
 
 async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     let ExecRunArgs {
+        override_saved_summary,
         in_process_start_args,
         state_db,
         command,
@@ -980,11 +992,19 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         if let Some(thread_id) =
             resolve_resume_thread_id(&client, &config, state_db.as_ref(), args).await?
         {
+            let mut params = thread_resume_params_from_config(&config, thread_id, &overrides)?;
+            // Saved summaries take precedence unless the resume request explicitly selects one.
+            if override_saved_summary && let Some(summary) = config.model_reasoning_summary {
+                params
+                    .config
+                    .get_or_insert_default()
+                    .insert("model_reasoning_summary".into(), summary.to_string().into());
+            }
             let response: ThreadResumeResponse = send_request_with_response(
                 &client,
                 ClientRequest::ThreadResume {
                     request_id: request_ids.next(),
-                    params: thread_resume_params_from_config(&config, thread_id, &overrides)?,
+                    params,
                 },
                 "thread/resume",
             )
@@ -1023,6 +1043,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         }
     } else if let ExecCommand::Fork(args) = &command {
         let source_args = crate::cli::ResumeArgs {
+            prompt_options: Default::default(),
             session_id: Some(args.session_id.clone()),
             last: false,
             all: true,
@@ -1884,6 +1905,9 @@ fn should_process_notification(
             notification.thread_id == thread_id && notification.turn_id == turn_id
         }
         ServerNotification::RawResponseItemCompleted(notification) => {
+            notification.thread_id == thread_id && notification.turn_id == turn_id
+        }
+        ServerNotification::McpToolCallProgress(notification) => {
             notification.thread_id == thread_id && notification.turn_id == turn_id
         }
         ServerNotification::ModelRerouted(notification) => {

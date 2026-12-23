@@ -2322,6 +2322,11 @@ async fn spawned_agent_uses_summary_support_for_final_model(
     Ok(())
 }
 
+fn enable_v2_spawn(config: &mut codex_core::config::Config) {
+    config.features.enable(Feature::Collab).expect("enable collab");
+    config.features.enable(Feature::MultiAgentV2).expect("enable V2 spawn");
+}
+
 async fn spawn_v2_child_and_capture_requests(
     builder: TestCodexBuilder,
 ) -> Result<(ResponsesRequest, ResponsesRequest)> {
@@ -2335,18 +2340,14 @@ async fn spawn_v2_child_with_fork_turns(
     let server = start_mock_server().await;
     mock_server::run(&[&server], async {
         let test = builder
-            .with_config(|config| {
-                config
-                    .features
-                    .enable(Feature::Collab)
-                    .expect("enable collab");
-                config
-                    .features
-                    .enable(Feature::MultiAgentV2)
-                    .expect("enable V2 spawn");
-            })
+            .with_config(enable_v2_spawn)
             .build_with_auto_env(&server)
             .await?;
+        spawn_v2_child(&server, &test, fork_turns).await
+    }).await
+}
+
+async fn spawn_v2_child(server: &wiremock::MockServer, test: &TestCodex, fork_turns: &str) -> Result<(ResponsesRequest, ResponsesRequest)> {
         let mut spawn = ev_function_call_with_namespace(
             SPAWN_CALL_ID,
             MULTI_AGENT_V2_NAMESPACE,
@@ -2364,7 +2365,7 @@ async fn spawn_v2_child_with_fork_turns(
             ])
         };
         let responses = mount_sse_sequence(
-            &server,
+            server,
             vec![
                 sse(vec![
                     ev_response_created("spawn"),
@@ -2392,8 +2393,6 @@ async fn spawn_v2_child_with_fork_turns(
             .find(|request| request.header("thread-id") == Some(child_id.to_string()))
             .expect("request from the spawned child");
         Ok((parent_request, child_request))
-    })
-    .await
 }
 
 #[test_case("all", 1; "forked history")]
@@ -2435,6 +2434,37 @@ async fn persistent_child_receives_budget_only_through_history(
     assert_eq!(parent_budget.len(), 1);
     assert_eq!(budgets(&child), parent_budget[..inherited_budgets]);
     Ok(())
+}
+
+#[test_case(None; "same effort")]
+#[test_case(Some(ReasoningEffort::High); "changed effort")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forked_child_only_appends_a_changed_reasoning_effort(
+    child_effort: Option<ReasoningEffort>,
+) -> Result<()> {
+    use super::reasoning_effort_override::effort_update;
+
+    skip_if_no_network!(Ok(()));
+    // HTTP leaves the child without a prewarmed request baseline.
+    let child_update = child_effort.clone().map(effort_update);
+    let builder = super::reasoning_effort_override::override_builder().with_config(move |config| {
+        config.agent_default_subagent_reasoning_effort = child_effort;
+    });
+    let server = start_mock_server().await;
+    mock_server::run(&[&server], async {
+    let test = super::reasoning_effort_override::thread_with_changed_effort(
+        &server,
+        builder.with_config(enable_v2_spawn),
+        ReasoningEffort::Medium,
+    )
+    .await?;
+    let (parent, child) = spawn_v2_child(&server, &test, "all").await?;
+    let mut expected = vec![effort_update(ReasoningEffort::Medium)];
+    assert_eq!(parent.inputs_of_type("configuration_update"), expected);
+    expected.extend(child_update);
+    assert_eq!(child.inputs_of_type("configuration_update"), expected);
+    Ok(())
+    }).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

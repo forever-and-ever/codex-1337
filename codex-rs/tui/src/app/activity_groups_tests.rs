@@ -108,6 +108,8 @@ async fn scoped_code_mode_admission_survives_interleaving_and_page_prefixes() {
         .with_code_mode_owner(owner)
     };
     let output = |id: &str, call: &str, text: &str| ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: id.into(),
         call_id: Some(call.into()),
         name: "exec".into(),
@@ -1305,6 +1307,8 @@ async fn metadata_only_receipt_keeps_block_disclosure_and_replay_without_a_token
     // A later model-visible return contributes one bill; receipt bytes and replay never do.
     app.chat_widget.replay_thread_item(
         ThreadItemPayload::FunctionCallOutput {
+            is_steer: false,
+            kind: None,
             id: "receipt-model-output".into(),
             call_id: Some("receipt-exec".into()),
             name: "exec".into(),
@@ -1351,6 +1355,8 @@ async fn interleaved_scripts_keep_exact_ownership_after_terminal_wait_and_replay
     let mut tui = crate::tui::test_support::make_test_tui().unwrap();
     tui.set_owned_screen(/*owned*/ true).unwrap();
     let output = |id: &str, call: &str, name: &str| ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: id.into(),
         call_id: Some(call.into()),
         name: name.into(),
@@ -1416,7 +1422,7 @@ async fn interleaved_scripts_keep_exact_ownership_after_terminal_wait_and_replay
             status: "completed".into(),
             revised_prompt: Some("A precise diagram".into()),
             image: codex_app_server_protocol::GeneratedImageRef::Inline {
-                result: String::new(),
+                result: Arc::from(""),
             },
             input_images: Vec::new(),
             transparent_background: None,
@@ -1668,6 +1674,8 @@ async fn returned_batches_keep_one_disclosure_and_bill_across_live_replay_and_pa
 
     let emitted = "  chosen porcelain:  exact\n{\"content\":[{\"type\":\"text\",\"text\":\"repeat\"}],\"structuredContent\":\"repeat\"}\n{\"content\":[{\"type\":\"text\",\"text\":\"repeat\"}],\"structuredContent\":\"repeat\"}\n";
     let output = |id: &str| ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: id.to_owned(),
         call_id: Some(if id == "b" { "a" } else { id }.to_owned()),
         name: "exec".into(),
@@ -1831,6 +1839,7 @@ async fn returned_batches_keep_one_disclosure_and_bill_across_live_replay_and_pa
             name,
             namespace,
             output,
+            ..
         } = output("a")
         {
             let batch = history_cell::ToolOutputCell::from_output(
@@ -2031,6 +2040,8 @@ async fn returned_batches_keep_one_disclosure_and_bill_across_live_replay_and_pa
     };
     let captured = r#"{"message":"Wait timed out.","timed_out":true}"#;
     let result = ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: "wait-output".into(),
         call_id: Some("wait-p".into()),
         name: "wait_agent".into(),
@@ -2057,6 +2068,8 @@ async fn returned_batches_keep_one_disclosure_and_bill_across_live_replay_and_pa
         &[
             scoped(wait(CollabAgentToolCallStatus::Completed)),
             scoped(ThreadItemPayload::FunctionCallOutput {
+                is_steer: false,
+                kind: None,
                 id: "outer-output".into(),
                 call_id: Some("outer-exec".into()),
                 name: "exec".into(),
@@ -2284,6 +2297,8 @@ async fn legacy_patch_files_keep_independent_outputs_across_live_replay_and_page
 
     // Legacy output without explicit script ownership must not inherit a neighboring patch.
     let output = |id: &str| ThreadItemPayload::FunctionCallOutput {
+        is_steer: false,
+        kind: None,
         id: id.into(),
         call_id: Some(id.into()),
         name: "exec".into(),
@@ -2339,6 +2354,8 @@ async fn legacy_patch_files_keep_independent_outputs_across_live_replay_and_page
                 *id = "other-patch".into();
             }
             let capture = ThreadItemPayload::FunctionCallOutput {
+                is_steer: false,
+                kind: None,
                 id: "patch-output".into(),
                 call_id: Some("patch".into()),
                 name: "apply_patch".into(),
@@ -2707,6 +2724,7 @@ async fn every_page_split_folds_reasoning_before_answer_and_completion_boundarie
             let mut items = vec![call("call", kind, "completed"), reasoning("detail")];
             if let Some(text) = answer {
                 items.push(ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "answer".to_owned(),
                     text: text.to_owned(),

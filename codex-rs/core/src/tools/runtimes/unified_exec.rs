@@ -28,7 +28,6 @@ use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::SandboxOverride;
-use crate::tools::sandboxing::Sandboxable;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
@@ -51,7 +50,6 @@ use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::WarningEvent;
 use codex_sandboxing::SandboxCommand;
-use codex_sandboxing::SandboxablePreference;
 use codex_sandboxing::policy_transforms::merge_permission_profiles;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_path_uri::PathUri;
@@ -128,16 +126,6 @@ impl<'a> UnifiedExecRuntime<'a> {
             manager,
             command_approval: CommandApproval::default(),
         }
-    }
-}
-
-impl Sandboxable for UnifiedExecRuntime<'_> {
-    fn sandbox_preference(&self) -> SandboxablePreference {
-        SandboxablePreference::Auto
-    }
-
-    fn escalate_on_failure(&self) -> bool {
-        true
     }
 }
 

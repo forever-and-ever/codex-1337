@@ -141,6 +141,30 @@ fn approve_for_me_flag_conflicts_with_other_sandbox_modes() {
     }
 }
 #[test]
+fn prompt_options_require_a_local_exec_prompt_resume_or_fork() {
+    let message = |flag: &'static str, value: &'static str| {
+        let mut cli = Cli::parse_from(["codex-exec", flag, value, "review", "--uncommitted"]);
+        cli.apply_launch_flags().unwrap_err().to_string()
+    };
+    insta::assert_snapshot!(message("--approvals-reviewer", "user"), @"--approvals-reviewer requires a local exec prompt, resume, or fork");
+    insta::assert_snapshot!(message("--web-search", "disabled"), @"--web-search requires a local exec prompt, resume, or fork");
+}
+
+#[test]
+fn reviewer_option_rejects_the_auto_review_preset() {
+    let mut cli = Cli::try_parse_from([
+        "codex-exec",
+        "--approve-for-me",
+        "fork",
+        "session-id",
+        "--approvals-reviewer",
+        "user",
+    ])
+    .unwrap();
+    assert!(cli.apply_launch_flags().is_err());
+}
+
+#[test]
 fn subagent_preference_follows_the_last_flag_on_local_prompts() {
     for (args, expected) in [
         (vec!["hello"], None),

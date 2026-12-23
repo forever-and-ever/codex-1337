@@ -1146,7 +1146,6 @@ pub(super) async fn drive(
                 && tui.presentation_mode() == tui::PresentationMode::Normal => {
                 drop(select_stage);
                 let _handler_stage = enter(Stage::Timer);
-                crate::session_log::log_commit_tick();
                 app.chat_widget.on_commit_tick();
                 AppRunControl::Continue
             }

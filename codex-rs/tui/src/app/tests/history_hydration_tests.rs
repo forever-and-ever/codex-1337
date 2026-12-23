@@ -514,7 +514,7 @@ async fn complete_transcript_includes_error_from_an_older_zero_item_turn() -> Re
                         None => json!({"data": [recent], "nextCursor": "overlap"}),
                         Some("overlap") => json!({"data": [recent], "nextCursor": "middle"}),
                         Some("middle") => json!({"data": [middle], "nextCursor": "older"}),
-                        Some("older") => json!({"data": [failed], "nextCursor": "older"}),
+                        Some("older") => json!({"data": [failed], "nextCursor": null}),
                         other => panic!("unexpected metadata cursor {other:?}"),
                     };
                     turn_pages.push((params.cursor, params.limit));
@@ -527,9 +527,12 @@ async fn complete_transcript_includes_error_from_an_older_zero_item_turn() -> Re
                         {"turnId": "recent", "item": answer}, {"turnId": "middle", "item": prior}
                     ], "nextCursor": "end"}),
                         Some(Opaque(cursor)) if cursor == "end" => {
+                            json!({"data": [], "nextCursor": "prior"})
+                        }
+                        Some(Opaque(cursor)) if cursor == "prior" => {
                             json!({"data": [{"turnId": "middle", "item": {
                             "type":"agentMessage", "id":"first", "text":"first answer"
-                        }}], "nextCursor": "end"})
+                        }}], "nextCursor": null})
                         }
                         other => panic!("unexpected item cursor {other:?}"),
                     }
@@ -586,8 +589,10 @@ async fn complete_transcript_includes_error_from_an_older_zero_item_turn() -> Re
         [
             None,
             Some(Opaque("end".into())),
+            Some(Opaque("prior".into())),
             None,
-            Some(Opaque("end".into()))
+            Some(Opaque("end".into())),
+            Some(Opaque("prior".into()))
         ]
     );
     assert_eq!(

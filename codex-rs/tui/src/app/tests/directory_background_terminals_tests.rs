@@ -48,14 +48,14 @@ fn old_local_daemon_directory_change_error_refers_to_service_operator() -> Resul
             missing_method(-32600, "Invalid request: unknown variant `another/method`"),
             &target,
         ),
-        Some("Active background terminals block /cd."),
+        Some("Could not check background terminals. Retry /cd."),
     );
     assert_eq!(
         working_directory::background_terminals_blocker(
             missing_method(-32601, "method not found"),
             &AppServerTarget::Embedded,
         ),
-        Some("Active background terminals block /cd."),
+        Some("Could not check background terminals. Retry /cd."),
     );
     assert_eq!(
         working_directory::background_terminals_blocker(

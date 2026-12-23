@@ -660,6 +660,13 @@
             "null"
           ]
         },
+        "excludeOrigins": {
+          "description": "Return an empty `origins` map when only the configuration values are needed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "includeLayers": {
           "type": "boolean"
         }
@@ -1131,6 +1138,13 @@
     },
     "ExperimentalFeatureListParams": {
       "properties": {
+        "compact": {
+          "description": "Return this page in `states` instead of `data`, keeping any display text.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [
@@ -1146,6 +1160,17 @@
             "integer",
             "null"
           ]
+        },
+        "names": {
+          "description": "Restrict the catalog to these names before pagination. Unknown names are ignored.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
         },
         "threadId": {
           "description": "Optional loaded thread id. Pass this when showing feature state for an existing thread so enablement is computed from that thread's refreshed config, including project-local config for the thread's cwd.",
@@ -1867,6 +1892,15 @@
           "type": "object"
         }
       ]
+    },
+    "FunctionCallOutputKind": {
+      "description": "How the sender classifies a tool output for display. This grants no authority.",
+      "enum": [
+        "toolResult",
+        "delegation",
+        "automation"
+      ],
+      "type": "string"
     },
     "FuzzyFileSearchParams": {
       "properties": {
@@ -7789,6 +7823,17 @@
     },
     "TurnToolOutput": {
       "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FunctionCallOutputKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Delegation and automation prompts require string output. Only an opening prompt can appear in a turn summary. Omit or pass null for legacy detection."
+        },
         "name": {
           "type": "string"
         },

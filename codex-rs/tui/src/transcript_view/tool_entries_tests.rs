@@ -1392,6 +1392,8 @@ fn waits_and_agent_events_preserve_captured_text_without_extra_gaps() {
             interrupted.clone(),
             agent_item(SubAgentActivityKind::Interacted, "message-q"),
             ThreadItemPayload::FunctionCallOutput {
+                is_steer: false,
+                kind: None,
                 id: "interrupt-result".into(),
                 call_id: Some("interrupt-p".into()),
                 name: "interrupt_agent".into(),

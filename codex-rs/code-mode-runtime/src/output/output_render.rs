@@ -2,15 +2,14 @@
 
 use codex_code_mode_protocol::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
 use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
-use codex_code_mode_protocol::ImageDetail;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::FunctionCallOutputContentItem;
-use codex_protocol::models::ImageDetail as ProtocolImageDetail;
 use codex_protocol::models::ImageReference;
 use codex_utils_audio::estimate_tool_audio_tokens_without_cache;
 use codex_utils_output_truncation::OutputBoundary;
 use codex_utils_output_truncation::formatted_output_at_token_boundaries;
 use codex_utils_output_truncation::mixed_output_at_token_boundaries;
+use std::sync::Arc;
 
 use crate::output::CollectedOutput;
 use crate::output::OutputGap;
@@ -50,6 +49,10 @@ pub(crate) fn render_output(
     }
     let mut boundaries: Vec<_> = gaps.iter().map(|gap| gap.boundary).collect();
     let mut content = Vec::with_capacity(items.len());
+    // The formatter preserves every image in order without inspecting its URL or
+    // detail. Pass markers so the transport strings never need to be copied into
+    // shared model-history strings and back.
+    let mut images = Vec::new();
     for item in items {
         match item {
             OutputItem::InputText { text, .. } => {
@@ -58,15 +61,13 @@ pub(crate) fn render_output(
             OutputItem::InputTextBatch { .. } => {
                 unreachable!("grouped emissions use their own budget path")
             }
-            OutputItem::InputImage { image_url, detail } => {
+            OutputItem::InputImage { .. } => {
+                images.push(item);
                 content.push(FunctionCallOutputContentItem::InputImage {
-                    image: ImageReference::Inline { image_url },
-                    detail: detail.map(|detail| match detail {
-                        ImageDetail::Auto => ProtocolImageDetail::Auto,
-                        ImageDetail::Low => ProtocolImageDetail::Low,
-                        ImageDetail::High => ProtocolImageDetail::High,
-                        ImageDetail::Original => ProtocolImageDetail::Original,
-                    }),
+                    image: ImageReference::Inline {
+                        image_url: Arc::default(),
+                    },
+                    detail: None,
                 });
             }
             OutputItem::InputAudio { audio_url } => {
@@ -95,6 +96,24 @@ pub(crate) fn render_output(
             &mut boundaries,
         )
     };
+    let mut images = images.into_iter();
+    let formatted = formatted
+        .into_iter()
+        .map(|item| match item {
+            FunctionCallOutputContentItem::InputText { text } => OutputItem::InputText { text, max_tokens: None },
+            FunctionCallOutputContentItem::InputImage { .. } => images
+                .next()
+                .unwrap_or_else(|| unreachable!("output truncation never adds images")),
+            FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::Inline { audio_url },
+            } => OutputItem::InputAudio { audio_url },
+            FunctionCallOutputContentItem::EncryptedContent { .. }
+            | FunctionCallOutputContentItem::InputAudio {
+                audio: AudioReference::File { .. },
+            } => unreachable!("output truncation must not introduce new content types"),
+        })
+        .collect();
+    debug_assert_eq!(images.len(), 0);
     insert_loss_notices(formatted, boundaries, gaps)
 }
 
@@ -251,22 +270,10 @@ fn render_grouped_output(
             };
         }
     }
-    insert_code_mode_loss_notices(rendered, boundaries, gaps)
+    insert_loss_notices(rendered, boundaries, gaps)
 }
 
 fn insert_loss_notices(
-    formatted: Vec<FunctionCallOutputContentItem>,
-    boundaries: Vec<OutputBoundary>,
-    gaps: Vec<OutputGap>,
-) -> Vec<OutputItem> {
-    insert_code_mode_loss_notices(
-        formatted.into_iter().map(into_code_mode_output).collect(),
-        boundaries,
-        gaps,
-    )
-}
-
-fn insert_code_mode_loss_notices(
     mut formatted: Vec<OutputItem>,
     boundaries: Vec<OutputBoundary>,
     gaps: Vec<OutputGap>,
@@ -348,40 +355,6 @@ fn insert_code_mode_loss_notices(
     reversed.extend(formatted.into_iter().rev());
     reversed.reverse();
     reversed
-}
-
-fn into_code_mode_output(item: FunctionCallOutputContentItem) -> OutputItem {
-    match item {
-        FunctionCallOutputContentItem::InputText { text } => OutputItem::InputText {
-            text,
-            max_tokens: None,
-        },
-        FunctionCallOutputContentItem::InputImage {
-            image: ImageReference::Inline { image_url },
-            detail,
-        } => OutputItem::InputImage {
-            image_url,
-            detail: detail.map(|detail| match detail {
-                ProtocolImageDetail::Auto => ImageDetail::Auto,
-                ProtocolImageDetail::Low => ImageDetail::Low,
-                ProtocolImageDetail::High => ImageDetail::High,
-                ProtocolImageDetail::Original => ImageDetail::Original,
-            }),
-        },
-        FunctionCallOutputContentItem::InputAudio {
-            audio: AudioReference::Inline { audio_url },
-        } => OutputItem::InputAudio { audio_url },
-        FunctionCallOutputContentItem::EncryptedContent { .. }
-        | FunctionCallOutputContentItem::InputAudio {
-            audio: AudioReference::File { .. },
-        }
-        | FunctionCallOutputContentItem::InputImage {
-            image: ImageReference::File { .. },
-            ..
-        } => {
-            unreachable!("output truncation must not introduce new content types")
-        }
-    }
 }
 
 #[cfg(test)]

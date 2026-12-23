@@ -493,17 +493,29 @@ pub(crate) fn mcp_approvals_reviewer_from_layers(
     link_id: Option<&str>,
     tool: Option<(&str, Option<&str>)>,
 ) -> ApprovalsReviewer {
+    resolve_mcp_approvals_reviewer(requirements, default_reviewer, model, || {
+        if server_name != CODEX_APPS_MCP_SERVER_NAME {
+            return None;
+        }
+        AppToolPolicyEvaluator::new(config_layer_stack).configured_reviewer(
+            connector_id,
+            link_id,
+            tool,
+        )
+    })
+}
+
+pub(crate) fn resolve_mcp_approvals_reviewer(
+    requirements: &ConfigRequirements,
+    default_reviewer: ApprovalsReviewer,
+    model: Option<&str>,
+    configured_reviewer: impl FnOnce() -> Option<ApprovalsReviewer>,
+) -> ApprovalsReviewer {
     if model.is_some_and(|model| requirements.auto_review_required_for_model(model)) {
         return ApprovalsReviewer::AutoReview;
     }
 
-    let app_reviewer = if server_name == CODEX_APPS_MCP_SERVER_NAME {
-        AppToolPolicyEvaluator::new(config_layer_stack).reviewer(connector_id, link_id, tool)
-    } else {
-        None
-    };
-
-    if let Some(reviewer) = app_reviewer
+    if let Some(reviewer) = configured_reviewer()
         && requirements.approvals_reviewer.can_set(&reviewer).is_ok()
     {
         return reviewer;

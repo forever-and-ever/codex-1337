@@ -27,6 +27,7 @@ codex-features = { workspace = true }
 codex-feedback = { workspace = true }
 codex-protocol = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
 color-eyre = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }

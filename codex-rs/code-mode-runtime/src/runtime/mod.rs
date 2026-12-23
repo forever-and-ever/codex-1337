@@ -4,7 +4,6 @@ mod discovery;
 mod encoding;
 mod event_channel;
 mod globals;
-mod json_equality;
 mod library;
 mod mcp_result;
 mod module_loader;

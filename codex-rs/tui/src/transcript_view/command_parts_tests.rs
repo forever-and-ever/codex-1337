@@ -50,6 +50,7 @@ fn delivered_async_message_renders_only_the_response() {
             std::path::Path::new("/workspace"),
             [
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: call.into(),
                     text: message.into(),
@@ -59,6 +60,8 @@ fn delivered_async_message_renders_only_the_response() {
                     questions: None,
                 },
                 ThreadItemPayload::FunctionCallOutput {
+                    is_steer: false,
+                    kind: None,
                     id: "receipt".into(),
                     call_id: Some(call.into()),
                     name: name.into(),
@@ -771,6 +774,8 @@ fn invocation_ports_preserve_sources_across_completion_and_reflow() {
         );
         code[0] = reduce(
             codex_app_server_protocol::ThreadItemPayload::FunctionCallOutput {
+                is_steer: false,
+                kind: None,
                 id: "code-output".into(),
                 call_id: Some("code".into()),
                 name: "exec".into(),

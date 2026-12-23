@@ -5716,6 +5716,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     .await?;
     assert!(!in_progress.contains("unfinished answer"), "{in_progress}");
     let answer = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "reply".into(),
         text: "unfinished answer".into(),
@@ -5906,6 +5907,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     assert_eq!(app.route_key_chord_event(&mut tui, upper_h), Some(upper_h));
     // Finish the earlier background item before starting a distinct parent response.
     let previous = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "reply".into(),
         text: "still working\n\n".repeat(40),
@@ -5974,6 +5976,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     .await?;
     assert!(!streaming.contains("Already visible"), "{streaming}");
     let item = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "parent-reply".into(),
         text: "Already visible while unfocused.".into(),
@@ -6119,6 +6122,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     let pending = side_frame(&mut app, &mut tui, size)?;
     assert!(!pending.contains("Command finished."), "{pending}");
     let answer = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "after-command".into(),
         text: "Command finished.".into(),
@@ -6635,6 +6639,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
     let hold = crate::streaming::completion::test_support::hold(parent_thread_id, held_item);
     let held_answer = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: held_item.into(),
         text: "Held completed answer.".into(),
@@ -8232,6 +8237,7 @@ async fn active_thread_file_change_approval_recovers_buffered_changes() {
                 thread_id.to_string(),
                 "turn-active-approval".to_string(),
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "agent-1".to_string(),
                     text: "streaming".to_string(),
@@ -11476,7 +11482,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
     let user_cell = |text: &str,
                      text_elements: Vec<TextElement>,
                      local_image_paths: Vec<PathBuf>,
-                     remote_image_urls: Vec<String>|
+                     remote_image_urls: Vec<Arc<str>>|
      -> Arc<dyn HistoryCell> {
         Arc::new(UserHistoryCell {
             timestamp: None,
@@ -11560,7 +11566,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             &edited_text,
             edited_text_elements.clone(),
             edited_local_image_paths.clone(),
-            vec!["https://example.com/backtrack.png".to_string()],
+            vec![Arc::from("https://example.com/backtrack.png")],
         ),
         agent_cell("answer edited"),
     ];
@@ -11619,7 +11625,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
                 placeholder: placeholder.to_string(),
                 path: edited_local_image_paths[0].clone(),
             }],
-            remote_image_urls: vec!["https://example.com/backtrack.png".to_string()],
+            remote_image_urls: vec![Arc::from("https://example.com/backtrack.png")],
             text_elements: edited_text_elements,
             mention_bindings: Vec::new(),
         },
@@ -12229,13 +12235,13 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
         (
             "turn-2",
             "selected prompt [Image #1]",
-            Some(vec!["https://example.com/backtrack.png".to_string()]),
+            Some(vec![Arc::from("https://example.com/backtrack.png")]),
             vec![PathBuf::from("/tmp/fake-image.png")],
         ),
         (
             "turn-3",
             "selected prompt [Image #1]",
-            Some(vec!["https://example.com/backtrack.png".to_string()]),
+            Some(vec![Arc::from("https://example.com/backtrack.png")]),
             vec![PathBuf::from("/tmp/fake-image.png")],
         ),
     ] {
@@ -12406,7 +12412,7 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
             placeholder: "[Image #1]".to_string(),
             path: PathBuf::from("/tmp/fake-image.png"),
         }],
-        remote_image_urls: vec!["https://example.com/backtrack.png".to_string()],
+        remote_image_urls: vec![Arc::from("https://example.com/backtrack.png")],
         text_elements: Vec::new(),
         mention_bindings: Vec::new(),
     };
@@ -12716,6 +12722,7 @@ async fn replay_thread_snapshot_replays_turn_history_in_order() {
                             }],
                         }),
                         ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+                            file_environment: None,
                             moderation: None,
                             id: "assistant-2".to_string(),
                             text: "done".to_string(),

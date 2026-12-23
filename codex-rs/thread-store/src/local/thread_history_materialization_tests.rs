@@ -17,6 +17,7 @@ use codex_protocol::items::CommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::ContextCompactionItem;
 use codex_protocol::items::FunctionCallOutputItem;
+use codex_protocol::items::FunctionCallOutputKind;
 use codex_protocol::items::McpToolCallItem;
 use codex_protocol::items::McpToolCallStatus;
 use codex_protocol::items::TurnItem;
@@ -249,6 +250,7 @@ async fn split_homes_support_backfill_listing_and_paginated_history() {
                     thread_id,
                     "turn-1",
                     TurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -345,6 +347,7 @@ async fn paginated_live_append_materializes_turn_items_and_state() {
                     thread_id,
                     "turn-1",
                     TurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -914,6 +917,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                     thread_id,
                     "turn-1",
                     TurnItem::AgentMessage(AgentMessageItem {
+                        file_environment: None,
                         moderation: None,
                         id: "agent-1".to_string(),
                         content: vec![AgentMessageContent::Text {
@@ -2424,13 +2428,15 @@ WHERE thread_id = ? AND turn_id = ?
         .await
         .expect("append delayed turn lifecycle");
     let (_, start) = projection_state(&pool, thread_id).await;
-    let output = |id: &str, text: &str| {
+    let output = |turn_id: &str, id: &str, text: &str, kind| {
         completed_item(
             thread_id,
-            "turn-2",
+            turn_id,
             TurnItem::FunctionCallOutput(FunctionCallOutputItem {
                 id: id.into(),
                 call_id: None,
+                kind: Some(kind),
+                is_steer: false,
                 namespace: Some("codex_app".into()),
                 name: "send_message_to_thread".into(),
                 output: FunctionCallOutputBody::Text(text.into()),
@@ -2443,8 +2449,13 @@ WHERE thread_id = ? AND turn_id = ?
             items: vec![
                 turn_started("turn-2"),
                 // Neither an ordinary receipt nor a later delivery opens the turn.
-                output("receipt", "Message delivered."),
-                output("later", "<codex_delegation><source_thread_id>source</source_thread_id><input>Hi</input></codex_delegation>"),
+                output(
+                    "turn-2",
+                    "receipt",
+                    "<codex_delegation><source_thread_id>source</source_thread_id><input>Message delivered.</input></codex_delegation>",
+                    FunctionCallOutputKind::ToolResult,
+                ),
+                output("turn-2", "later", "Hi", FunctionCallOutputKind::Delegation),
                 completed_item(
                     thread_id,
                     "turn-2",
@@ -2478,12 +2489,22 @@ WHERE thread_id = ? AND turn_id = ?
                     TurnItem::FunctionCallOutput(FunctionCallOutputItem {
                         id: "scheduled".into(),
                         call_id: None,
+                        kind: None,
+                        is_steer: false,
                         namespace: Some("agent".into()),
                         name: "automation_run".into(),
-                        output: FunctionCallOutputBody::Text("<heartbeat>Prepare Monday's report.</heartbeat>".into()),
+                        output: FunctionCallOutputBody::Text(
+                            "<heartbeat>Prepare Monday's report.</heartbeat>".into(),
+                        ),
                     }),
                 ),
                 turn_completed("turn-3"),
+                turn_started("turn-4"),
+                output("turn-4", "automation", "Run checks.", FunctionCallOutputKind::Automation),
+                turn_completed("turn-4"),
+                turn_started("turn-5"),
+                output("turn-5", "assignment", "Review results.", FunctionCallOutputKind::Delegation),
+                turn_completed("turn-5"),
             ],
         })
         .await
@@ -2503,7 +2524,7 @@ WHERE thread_id = ? AND turn_id = ?
             thread_id,
             include_archived: false,
             cursor: None,
-            page_size: 3,
+            page_size: 5,
             sort_direction: SortDirection::Asc,
             items_view: StoredTurnItemsView::Summary,
         })
@@ -2527,6 +2548,8 @@ WHERE thread_id = ? AND turn_id = ?
             ("turn-1", vec!["user-1", "final-1"]),
             ("turn-2", vec!["user-2"]),
             ("turn-3", vec!["scheduled"]),
+            ("turn-4", vec!["automation"]),
+            ("turn-5", vec!["assignment"]),
         ]
     );
 }
@@ -3812,6 +3835,7 @@ fn completed_item(thread_id: ThreadId, turn_id: &str, item: TurnItem) -> Rollout
 
 fn agent_message(id: &str, phase: MessagePhase) -> TurnItem {
     TurnItem::AgentMessage(AgentMessageItem {
+        file_environment: None,
         moderation: None,
         id: id.to_string(),
         content: vec![AgentMessageContent::Text {

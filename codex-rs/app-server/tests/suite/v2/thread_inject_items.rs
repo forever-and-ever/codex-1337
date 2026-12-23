@@ -4,6 +4,7 @@ use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use codex_app_server_protocol::AdditionalContextEntry;
 use codex_app_server_protocol::AdditionalContextKind;
+use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::RequestId;
@@ -419,6 +420,7 @@ async fn thread_inject_items_adds_raw_response_items_to_thread_history(
             input: Vec::new(),
             tool_output: Some(Box::new(TurnToolOutput {
                 retain: false,
+                kind: Some(FunctionCallOutputKind::Delegation),
                 name: "send_message_to_thread".to_string(),
                 namespace: Some("codex_app".to_string()),
                 output: FunctionCallOutputBody::Text("Start a delegated turn.".to_string()),
@@ -457,6 +459,7 @@ async fn thread_inject_items_adds_raw_response_items_to_thread_history(
         ThreadItemPayload::FunctionCallOutput {
             name,
             namespace,
+            kind: Some(FunctionCallOutputKind::Delegation),
             output: FunctionCallOutputBody::Text(output),
             ..
         } if name == "send_message_to_thread"
@@ -857,6 +860,7 @@ async fn turn_tool_output_retention_preserves_sender_metadata() -> Result<()> {
                 namespace: Some("codex_app".to_string()),
                 output: FunctionCallOutputBody::Text(output.clone()),
                 retain: true,
+                kind: Some(FunctionCallOutputKind::Delegation),
             })),
             ..Default::default()
         })

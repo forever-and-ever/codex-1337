@@ -597,6 +597,7 @@ fn answered_turn(id: &str, prompt: &str, reply: &str) -> codex_app_server_protoc
     turn.items
         .push(codex_app_server_protocol::ThreadItem::untimed(
             codex_app_server_protocol::ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 id: format!("answer-{id}"),
                 text: reply.into(),
                 phase: Some(codex_protocol::models::MessagePhase::FinalAnswer),

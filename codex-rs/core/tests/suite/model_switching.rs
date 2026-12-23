@@ -919,7 +919,7 @@ async fn model_change_projects_media_without_changing_live_or_replayed_history(
                 vec![
                     UserInput::Image {
                         image: ImageReference::Inline {
-                            image_url: image_url.clone(),
+                    image_url: image_url.clone().into(),
                         },
                         detail: None,
                     },

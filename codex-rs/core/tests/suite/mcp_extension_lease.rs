@@ -79,10 +79,12 @@ async fn extension_revocation_cancels_in_flight_call_without_stopping_thread() -
 
     // An ordinary MCP refresh must not strand a still-valid lease.
     assert_eq!(
-        fixture
-            .codex
-            .refresh_mcp_config(fixture.codex.config().await, fixture.config.clone())
-            .await,
+        Box::pin(
+            fixture
+                .codex
+                .refresh_mcp_config(fixture.codex.config().await, fixture.config.clone())
+        )
+        .await,
         codex_core::ConfigRefreshOutcome::Published
     );
     Box::pin(fixture.codex.call_mcp_tool(

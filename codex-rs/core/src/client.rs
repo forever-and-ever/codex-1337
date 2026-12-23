@@ -829,6 +829,21 @@ impl ModelClient {
         self
     }
 
+    fn request_access_programs(
+        &self,
+        prompt: &Prompt,
+        setup: &CurrentClientSetup,
+    ) -> Result<Option<codex_api::AccessPrograms>> {
+        if let Some(saved) = &prompt.saved_program
+            && setup.auth_owner.as_ref() != Some(saved.validate()?)
+        {
+            return Err(CodexErr::TurnAborted);
+        }
+        let programs = self.resolve_explicit_access_program(setup.auth.as_ref(), prompt.cyber_access_program)?;
+        self.validate_required_cyber_access_program(programs)?;
+        Ok(programs)
+    }
+
     pub(crate) fn validate_required_cyber_access_program(
         &self,
         programs: Option<codex_api::AccessPrograms>,
@@ -2473,10 +2488,7 @@ impl ResponsesHttpExecutor<'_> {
                     .extra_headers
                     .insert(X_CODEX_ROUTING_HINT_HEADER, header_value);
             }
-            request.access_programs = self.client.resolve_explicit_access_program(
-                client_setup.auth.as_ref(),
-                prompt.cyber_access_program,
-            )?;
+            request.access_programs = self.client.request_access_programs(prompt, &client_setup)?;
             let openrouter_projection = self
                 .client
                 .route_openrouter_request(&mut request, prompt)
@@ -2717,10 +2729,7 @@ impl ModelClientSession {
             if is_guardian_reviewer(&responses_headers) {
                 request.service_tier = None;
             }
-            request.access_programs = self.client.resolve_explicit_access_program(
-                client_setup.auth.as_ref(),
-                prompt.cyber_access_program,
-            )?;
+            request.access_programs = self.client.request_access_programs(prompt, &client_setup)?;
             self.client
                 .validate_required_cyber_access_program(request.access_programs)?;
             let (prompt, mut request) = dispatch.responses(request).await;

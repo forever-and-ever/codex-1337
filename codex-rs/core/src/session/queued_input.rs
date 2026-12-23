@@ -76,7 +76,7 @@ pub(crate) fn cancel_unrecorded_queued_input(turn: &TurnContext) {
 pub(crate) fn queued_input_id(input: &TurnInput) -> Option<&str> {
     match input {
         TurnInput::UserInput { metadata, .. } => metadata.queued_input_id.as_deref(),
-        TurnInput::FunctionCallOutput(envelope) => envelope
+        TurnInput::FunctionCallOutput { item: envelope, .. } => envelope
             .metadata
             .as_ref()?
             .queued_input

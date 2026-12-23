@@ -46,6 +46,7 @@ pub(crate) struct SkillCatalogRenderPolicy {
     omit_descriptions: bool,
     compress_host_paths: bool,
     pathless_host_skills: bool,
+    pub(crate) omit_package_paths: bool,
 }
 
 impl SkillCatalogRenderPolicy {
@@ -54,6 +55,7 @@ impl SkillCatalogRenderPolicy {
         omit_descriptions: false,
         compress_host_paths: false,
         pathless_host_skills: false,
+        omit_package_paths: false,
     };
     pub(crate) const EXTENSION_COMPATIBLE: Self = Self {
         style: SkillCatalogRenderStyle::ExtensionCompatible,
@@ -82,6 +84,16 @@ impl SkillCatalogRenderPolicy {
         Self {
             pathless_host_skills,
             ..self
+        }
+    }
+
+    fn omit_locator(self, entry: &SkillCatalogEntry) -> bool {
+        match entry.authority.kind {
+            SkillSourceKind::Host => self.pathless_host_skills,
+            SkillSourceKind::Cloud | SkillSourceKind::Executor => {
+                self.omit_package_paths && !entry.reserved_read_name()
+            }
+            SkillSourceKind::Custom(_) => false,
         }
     }
 
@@ -257,7 +269,7 @@ impl SkillMetadataBudget {
 enum SkillLineFormat {
     Locator(Option<&'static str>),
     HostRoot,
-    HostName,
+    Name,
 }
 
 struct SkillLine<'a> {
@@ -270,8 +282,12 @@ struct SkillLine<'a> {
 
 impl<'a> SkillLine<'a> {
     fn new(entry: &'a SkillCatalogEntry, policy: SkillCatalogRenderPolicy) -> Self {
-        let locator = entry.unaliased_locator();
-        Self::with_locator(entry, policy, locator.to_string())
+        let locator = if policy.omit_locator(entry) {
+            String::new()
+        } else {
+            entry.unaliased_locator().to_owned()
+        };
+        Self::with_locator(entry, policy, locator)
     }
 
     fn with_locator(
@@ -282,10 +298,7 @@ impl<'a> SkillLine<'a> {
         let description = policy.description(entry);
         let name = entry.prompt_name.as_deref().unwrap_or(&entry.name);
         let format = match &entry.authority.kind {
-            SkillSourceKind::Host if policy.pathless_host_skills => {
-                locator.clear();
-                SkillLineFormat::HostName
-            }
+            _ if policy.omit_locator(entry) => SkillLineFormat::Name,
             SkillSourceKind::Host
                 if policy.compress_host_paths
                     && locator != entry.unaliased_locator()
@@ -347,8 +360,8 @@ impl<'a> SkillLine<'a> {
         let name = self.name;
         let locator = self.locator.as_str();
         match self.format {
-            SkillLineFormat::HostName if description.is_empty() => format!("- {name}"),
-            SkillLineFormat::HostName => format!("- {name}: {description}"),
+            SkillLineFormat::Name if description.is_empty() => format!("- {name}"),
+            SkillLineFormat::Name => format!("- {name}: {description}"),
             SkillLineFormat::HostRoot if description.is_empty() => format!("- {name} [{locator}]"),
             SkillLineFormat::HostRoot => format!("- {name} [{locator}]: {description}"),
             SkillLineFormat::Locator(kind) => {
@@ -395,7 +408,7 @@ impl DescriptionBudgetLine {
         let mut prefix_bytes = 0usize;
         // A root-only or name-only row gains ": " before its description. Other rows already have the colon.
         let separator = match line.format {
-            SkillLineFormat::HostRoot | SkillLineFormat::HostName => 2,
+            SkillLineFormat::HostRoot | SkillLineFormat::Name => 2,
             SkillLineFormat::Locator(_) => 1,
         };
         for ch in line.description.chars() {
