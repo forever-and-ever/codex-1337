@@ -101,7 +101,7 @@ struct Anchor {
 enum Position {
     #[default]
     Latest,
-    PromptEnd(Anchor),
+    CenteredPrompt(Anchor),
     Reading(Anchor),
 }
 
@@ -678,13 +678,8 @@ impl TranscriptView {
         self.position = Position::Reading(self.jump_anchor(cells, index, false));
     }
 
-    pub(crate) fn jump_to_latest_prompt(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
-        self.position = Position::PromptEnd(self.jump_anchor(cells, index, true));
-    }
-
-    /// Rewind's version badge is in the heading, before the first byte of prompt content.
-    pub(crate) fn jump_to_prompt_heading(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
-        self.position = Position::Reading(self.jump_anchor(cells, index, true));
+    pub(crate) fn center_prompt(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
+        self.position = Position::CenteredPrompt(self.jump_anchor(cells, index, true));
     }
 
     fn jump_anchor(
@@ -738,7 +733,7 @@ impl TranscriptView {
 
     pub(crate) fn set_highlight(&mut self, index: Option<usize>) {
         if index.is_none()
-            && let Position::PromptEnd(anchor) = self.position
+            && let Position::CenteredPrompt(anchor) = self.position
         {
             self.position = Position::Reading(anchor);
         }
@@ -757,24 +752,19 @@ impl TranscriptView {
     fn start(&mut self, cells: &[Arc<dyn HistoryCell>]) -> (usize, usize) {
         match self.position {
             Position::Latest => self.bottom_start(cells),
-            Position::PromptEnd(anchor) => {
+            Position::CenteredPrompt(anchor) => {
                 let index = self.resolve(cells, anchor);
-                self.position = Position::PromptEnd(Anchor { index, ..anchor });
+                self.position = Position::CenteredPrompt(Anchor { index, ..anchor });
                 let Some(layout) = self.layout(cells, index) else {
                     return (index, 0);
                 };
                 // The preview has no viewport until paint. Reflow and older pages can
                 // change how much history fits above the prompt on later frames.
-                let height = usize::from(self.area.height);
-                if layout.row_count() > height {
-                    return (index, usize::from(layout.separated));
-                }
-                self.move_rows(
-                    cells,
-                    index,
-                    layout.row_count(),
-                    -(self.area.height as isize),
-                )
+                let heading = usize::from(layout.separated);
+                let prompt_height = layout.row_count().saturating_sub(heading);
+                let above = usize::from(self.area.height).saturating_sub(prompt_height) / 2;
+                self.move_rows(cells, index, heading, -(above as isize))
+                    .min(self.bottom_start(cells))
             }
             Position::Reading(anchor) => {
                 let index = self.resolve(cells, anchor);

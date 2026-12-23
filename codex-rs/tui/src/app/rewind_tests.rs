@@ -205,7 +205,14 @@ async fn rewind_branch_scenario() -> Result<()> {
                     ) {
                         ("leaf-b2", Some("b"), None) => {
                             assert_eq!(params.sort_direction, Some(SortDirection::Asc));
-                            page(vec![prompt_turn("b", "Beta")], Some("beta-next"))
+                            let mut result =
+                                page(vec![prompt_turn("b", "Beta")], Some("beta-next"));
+                            result.page.backwards_cursor = Some("beta-previous".into());
+                            result
+                        }
+                        ("leaf-b2", None, Some("beta-previous")) => {
+                            assert_eq!(params.sort_direction, Some(SortDirection::Desc));
+                            page(vec![prompt_turn("earlier", &"Earlier\n".repeat(20))], None)
                         }
                         ("leaf-b2", None, Some("beta-next")) => {
                             page(vec![prompt_turn("b2", "Beta nested two")], None)
@@ -398,7 +405,10 @@ async fn rewind_branch_scenario() -> Result<()> {
         assert_eq!(highlighted(&tui), ["▽  User (1/2)", "(   Alpha"]);
         let frame = buffer_text(last_rendered_buffer(&tui.terminal));
         assert!(
-            frame.contains("←→ version") && frame.contains("end last chat"),
+            frame.contains("Earlier")
+                && frame.contains("Alpha tail")
+                && frame.contains("←→ version")
+                && frame.contains("end last chat"),
             "{frame}"
         );
         // Reverse before the first response: a late right-hand read must not steal the view.
@@ -417,6 +427,7 @@ async fn rewind_branch_scenario() -> Result<()> {
         .await?;
         settle_rewind(&mut app, &mut tui, &mut server, &mut events).await?;
         assert_eq!(highlighted(&tui), ["▽  User (2/2)", "(   Beta"]);
+        assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Earlier"));
         // A single step crosses the page boundary and reaches the next prompt.
         press(
             &mut app,
