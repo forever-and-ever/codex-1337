@@ -7,8 +7,7 @@
 
 A file is fork-owned when the latest merged or incoming upstream release lacks its path;
 upstream files keep upstream's [workspace.lints]. Clippy runs with every lint capped at
-warn, so upstream code cannot stop the build. Any diagnostic whose primary span lies
-in a fork-owned file fails the gate.
+warn. Fork diagnostics and unreviewed model transports anywhere fail the gate.
 Exit status: 0 clean, 1 findings, 2 the build itself failed.
 """
 
@@ -129,9 +128,13 @@ def clippy(
             if not path.is_relative_to(ROOT):
                 continue
             relative = path.relative_to(ROOT).as_posix()
-            if not owner.claims(relative):
-                continue
             code = (message["code"] or {}).get("code", message["level"])
+            raw_transport = code == "clippy::disallowed_methods" and any(
+                child["message"].startswith("TELOS(context-feed)")
+                for child in message["children"]
+            )
+            if not (raw_transport or owner.claims(relative)):
+                continue
             finding = Finding(
                 relative,
                 span["line_start"],
@@ -174,7 +177,7 @@ def main() -> int:
     if found:
         files = {finding.path for finding in found}
         print(
-            f"check_fork_lints: {len(found)} findings in {len(files)} fork-owned files against {owner.tag}"
+            f"check_fork_lints: {len(found)} findings in {len(files)} files against {owner.tag}"
         )
         for code, count in Counter(finding.code for finding in found).most_common():
             print(f"{count:6} {code}")

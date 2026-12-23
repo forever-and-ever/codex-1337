@@ -6,7 +6,7 @@
 //! results and the arrivals after them added. Counts are gross: tokens that later leave the
 //! context, such as dropped earlier thinking, are reported where they leave.
 //!
-//! The next request announces each arrival as it reads it; the step's seal bills it by id.
+//! Announce uncovered input at dispatch, whether or not the step has a bill.
 
 #![expect(
     unused_qualifications,
@@ -115,16 +115,15 @@ pub struct ArrivalPlacement {
     pub side: ArrivalSide,
 }
 
-/// Context written after a step's results by neither the step nor its model, announced when
-/// the next request reads it. User input is not announced: it has its own item.
+/// Context disclosed at request preparation, outside the ordinary conversation items.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ArrivalItem {
     pub id: String,
-    /// The response whose step admits it.
+    /// The preceding response ID, or a standalone context ID when no step owns this arrival.
     pub response_id: String,
-    /// When the request that reads it was dispatched.
+    /// When the client prepared the input, not proof of delivery.
     #[ts(type = "number")]
     pub announced_at_ms: i64,
     pub kind: ArrivalKind,

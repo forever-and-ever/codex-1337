@@ -238,6 +238,16 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 
 ## Token visibility
 
+### context-feed
+
+- Telos: prompt inspection must not depend on the author of an injection remembering to add a UI event.
+- Holds: [Model input and the feed](../semantics.md#model-input-and-the-feed).
+- Owners: `codex-rs/core/src/session/context_feed.rs`, `step_admission.rs` and the provider adapters.
+- Tripwire: `temporary_side_chat_sends_policy_on_its_first_request` and `attached_side_chat_preserves_model_context_on_cold_resume` compare request text with live and saved arrivals. `openrouter_saved_model_routes_spend_and_key_quota` and `native_request_pins_recovery_then_switches_with_exact_custom_tool_replay_and_cache_warm` cover adapter additions and retries.
+- Gate: conversation sends require a session-bound `Dispatch`. `clippy.toml` denies raw sends even in inherited code. Use a narrow `#[expect]` with a reason naming the disclosure or the separate audience. Register new transport methods in the same gate.
+- Pressure: an adapter can add instructions after history capture; a new thread has no previous response to bill.
+- Evidence: inspection of the first side-chat request showed both policy and boundary without an Injection.
+
 ### token-bills
 
 - Telos: the human sees what consumes the context.
@@ -818,7 +828,7 @@ Upstream files, where merge conflicts arise:
 
 - `codex-rs/tui/src/markdown_render/local_links.rs`: literal-local-paths
 - `codex-rs/tui/src/markdown_render.rs`: literal-local-paths, warpaint
-- `codex-rs/clippy.toml`: fork-lint-posture
+- `codex-rs/clippy.toml`: fork-lint-posture, context-feed
 - `codex-rs/tui/src/app/transcript_export.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/thread_settings.rs`: fast-ui-thread
 - `codex-rs/tui/src/app/app_server_events.rs`: fast-ui-thread, durable-approvals-and-queues
@@ -859,14 +869,16 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/collaboration-mode-templates/templates/default.md`: standing-context-trims
 - `codex-rs/config/src/tui_keymap.rs`: key-doctrine
 - `codex-rs/core/src/agent/control.rs`: server-hosted-agents
+- `codex-rs/core/src/client.rs`: context-feed
 - `codex-rs/core/src/compact_model_fallback.rs`: compaction-stops-on-uncertainty
-- `codex-rs/core/src/compact_remote_v2.rs`: compaction-stops-on-uncertainty, compaction-is-not-input
+- `codex-rs/core/src/compact_remote_v2.rs`: compaction-stops-on-uncertainty, compaction-is-not-input, context-feed
 - `codex-rs/core/src/config/mod.rs`: adapter-not-transport
 - `codex-rs/core/src/context/world_state/mod.rs`: retained-goal-rules, mcp-roster
 - `codex-rs/core/src/mcp_tool_call.rs`: human-only-facts, catalog-at-model-boundaries
 - `codex-rs/core/src/responses_retry.rs`: backpressure-waits
 - `codex-rs/core/src/session/context_window.rs`: adapter-not-transport
-- `codex-rs/core/src/session/turn.rs`: native-robustness, response-order-fences, startup-tool-ceiling
+- `codex-rs/core/src/session/inject.rs`: recoverable-output, context-feed
+- `codex-rs/core/src/session/turn.rs`: native-robustness, response-order-fences, startup-tool-ceiling, context-feed
 - `codex-rs/core/src/stream_events_utils.rs`: native-robustness, response-order-fences
 - `codex-rs/core/src/tools/code_mode/delegate.rs`: response-order-fences
 - `codex-rs/core/src/tools/code_mode/execute_handler.rs`: compact-contracts, turn-economy
@@ -879,7 +891,8 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/tools/handlers/shell_spec.rs`: standing-context-trims, agent-bash
 - `codex-rs/shell-command/src/agent_shell.rs`: agent-bash
 - `codex-rs/code-mode-protocol/src/sh.rs`: agent-bash
-- `codex-rs/core/src/session/session.rs`: agent-bash, startup-tool-ceiling
+- `codex-rs/core/src/session/session.rs`: agent-bash, startup-tool-ceiling, context-feed
+- `codex-rs/core/src/state/session.rs`: interleaved-turn-accounting, context-feed
 - `codex-rs/exec-server-protocol/src/protocol.rs`: agent-bash
 - `codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs`: standing-context-trims, local-coprocessor
 - `codex-rs/core/src/tools/parallel.rs`: response-order-fences
@@ -931,7 +944,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/tools/registry.rs`: startup-tool-ceiling
 - `codex-rs/tui/src/temporary_structured_request.rs`: startup-tool-ceiling
 - `codex-rs/sandboxing/src/linux_pid_namespace.rs`: managed-process-visibility
-- `codex-rs/core/src/compact.rs`: compaction-is-not-input
+- `codex-rs/core/src/compact.rs`: compaction-is-not-input, context-feed
 - `codex-rs/thread-store/src/local/revert_thread.rs`: accepted-agent-mail
 - `codex-rs/core/src/session/handlers.rs`: accepted-agent-mail
 - `codex-rs/tui/src/bottom_pane/chat_composer.rs`: client-only-shell, warpaint
@@ -999,7 +1012,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`: recoverable-sign-in
 - `codex-rs/app-server/src/request_processors.rs`: goal-boxes, recoverable-sign-in
 - `codex-rs/app-server/src/request_processors/thread_processor.rs`: recoverable-sign-in, warpaint
-- `codex-rs/core/src/session/mod.rs`: server-owned-titles, recoverable-sign-in, recoverable-output, interleaved-turn-accounting, framed-rollouts
+- `codex-rs/core/src/session/mod.rs`: server-owned-titles, recoverable-sign-in, recoverable-output, interleaved-turn-accounting, framed-rollouts, context-feed
 - `codex-rs/ext/guardian-reviewer/src/retry.rs`: recoverable-sign-in
 - `codex-rs/model-provider/src/models_endpoint.rs`: recoverable-sign-in
 - `codex-rs/models-manager/src/manager.rs`: recoverable-sign-in
@@ -1143,17 +1156,17 @@ Fork-owned files, absent upstream:
 - `codex-rs/codex-api/src/anthropic/cache.rs`: prompt-cache-retention
 - `codex-rs/codex-api/src/anthropic/client.rs`: backpressure-waits
 - `codex-rs/codex-api/src/anthropic/decoder.rs`: native-robustness, backpressure-waits
-- `codex-rs/codex-api/src/anthropic/history.rs`: reminders-not-system, stable-native-identities, messages-from-canonical-history, claude-native-voice
+- `codex-rs/codex-api/src/anthropic/history.rs`: reminders-not-system, stable-native-identities, messages-from-canonical-history, claude-native-voice, context-feed
 - `codex-rs/codex-api/src/anthropic/limits.rs`: native-robustness
-- `codex-rs/codex-api/src/anthropic/mod.rs`: messages-from-canonical-history
-- `codex-rs/codex-api/src/anthropic/request.rs`: claude-native-voice, subscription-boundary
+- `codex-rs/codex-api/src/anthropic/mod.rs`: messages-from-canonical-history, context-feed
+- `codex-rs/codex-api/src/anthropic/request.rs`: claude-native-voice, subscription-boundary, context-feed
 - `codex-rs/codex-api/src/anthropic/salvage.rs`: messages-from-canonical-history
 - `codex-rs/codex-api/src/anthropic/tool_alias.rs`: stable-native-identities
 - `codex-rs/config/src/anthropic_prompt_cache.rs`: prompt-cache-retention
 - `codex-rs/core/src/agent/control/retirement.rs`: server-hosted-agents
 - `codex-rs/core/src/agent/model_catalog.rs`: bare-model-slugs
 - `codex-rs/core/src/backpressure.rs`: backpressure-waits
-- `codex-rs/core/src/client_anthropic.rs`: subscription-boundary
+- `codex-rs/core/src/client_anthropic.rs`: subscription-boundary, context-feed
 - `codex-rs/core/src/client_anthropic_tools.rs`: claude-native-voice, stable-native-identities
 - `codex-rs/core/src/compact_native.rs`: messages-from-canonical-history, compaction-is-not-input
 - `codex-rs/core/src/compact_native_request.rs`: messages-from-canonical-history, native-robustness
@@ -1170,10 +1183,11 @@ Fork-owned files, absent upstream:
 - `codex-rs/core/src/session/account.rs`: pinned-accounts
 - `codex-rs/core/src/session/input_queue/interjection.rs`: turn-economy
 - `codex-rs/core/src/session/response_thought.rs`: human-only-facts, token-bills
-- `codex-rs/core/src/session/preamble.rs`: token-bills
-- `codex-rs/core/src/session/context_inventory.rs`: token-bills
+- `codex-rs/core/src/session/context_feed.rs`: context-feed
+- `codex-rs/core/src/session/step_admission.rs`: context-feed, token-bills
+- `codex-rs/core/src/session/preamble.rs`: token-bills, context-feed
+- `codex-rs/core/src/session/context_inventory.rs`: token-bills, context-feed
 - `codex-rs/core/src/session/tool_output_tokens.rs`: token-bills
-- `codex-rs/core/src/session/inject.rs`: recoverable-output
 - `codex-rs/core/src/session/prepared_tool_budget.rs`: recoverable-output
 - `codex-rs/core/src/tools/code_mode/output_sections.rs`: recoverable-output
 - `codex-rs/core/src/tools/fence.rs`: response-order-fences
@@ -1321,7 +1335,6 @@ Fork-owned files, absent upstream:
 - `codex-rs/login/src/auth/manager/identity_persistence.rs`: pinned-accounts
 - `codex-rs/login/src/auth/manager/account_scope.rs`: pinned-accounts
 - `codex-rs/core/src/state/token_accounting.rs`: interleaved-turn-accounting
-- `codex-rs/core/src/state/session.rs`: interleaved-turn-accounting
 - `codex-rs/core/src/state/mod.rs`: interleaved-turn-accounting
 - `codex-rs/core/src/session/turn_context.rs`: interleaved-turn-accounting
 - `codex-rs/core/src/session/mcp_elicitation_authority.rs`: idle-mcp-human-consent

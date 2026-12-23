@@ -103,7 +103,15 @@ pub struct AnthropicTool {
 pub struct AnthropicRequest {
     body: Arc<RawValue>,
     tools: Arc<[AnthropicTool]>,
+    capture: Arc<TranscriptCapture>,
     required_betas: Arc<[&'static str]>,
+}
+
+#[derive(Default)]
+pub(super) struct TranscriptCapture {
+    preface: Vec<String>,
+    rendered: std::collections::BTreeMap<usize, Vec<String>>,
+    format: Option<Value>,
 }
 
 impl AnthropicRequest {
@@ -114,6 +122,7 @@ impl AnthropicRequest {
         body: &Value,
         tools: Arc<[AnthropicTool]>,
         required_betas: Arc<[&'static str]>,
+        capture: TranscriptCapture,
     ) -> Result<Self, ApiError> {
         let body =
             serde_json::value::to_raw_value(body).map_err(|err| ApiError::InvalidRequest {
@@ -129,6 +138,7 @@ impl AnthropicRequest {
         Ok(Self {
             body: Arc::from(body),
             tools,
+            capture: Arc::new(capture),
             required_betas,
         })
     }
@@ -139,6 +149,20 @@ impl AnthropicRequest {
 
     pub fn tools(&self) -> &[AnthropicTool] {
         &self.tools
+    }
+
+    /// Instructions inserted by the encoder, including paragraph separators.
+    pub fn preface(&self) -> &[String] {
+        &self.capture.preface
+    }
+
+    /// Client-added envelopes by canonical input position, after final formatting.
+    pub fn renderings(&self) -> &std::collections::BTreeMap<usize, Vec<String>> {
+        &self.capture.rendered
+    }
+
+    pub fn output_format(&self) -> Option<&Value> {
+        self.capture.format.as_ref()
     }
 
     pub(crate) fn required_betas(&self) -> &[&'static str] {

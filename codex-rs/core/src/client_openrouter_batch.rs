@@ -786,6 +786,10 @@ impl ModelClient {
         let (tx, rx) = tokio::sync::oneshot::channel();
         // The collector outlives transport cancellation. An abandoned turn can still incur a charge.
         tokio::spawn(async move {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Dispatch released this batch or waived its live compaction"
+            )]
             let result = async {
                 if new && let BatchDispatch::NecessaryLive(reason) = lease.journal.dispatch {
                     let settlement = client

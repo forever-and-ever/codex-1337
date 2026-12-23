@@ -134,6 +134,7 @@ async fn responses_stream_parses_items_and_completed_end_to_end() -> Result<()> 
     let transport = FixtureSseTransport::new(body);
     let client = ResponsesClient::new(transport, provider("openai"), Arc::new(NoAuth));
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client
         .stream(
             serde_json::json!({"echo": true}),
@@ -241,6 +242,7 @@ async fn responses_stream_delivers_guardian_assessments_before_tool_completion()
         provider("openai"),
         Arc::new(NoAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client
         .stream(
             json!({}),
@@ -342,6 +344,7 @@ async fn responses_stream_ignores_unusable_guardian_metadata() -> Result<()> {
         provider("openai"),
         Arc::new(NoAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client
         .stream(
             json!({}),
@@ -400,6 +403,7 @@ async fn responses_stream_dispatches_mixed_metadata_independently() -> Result<()
         provider("openai"),
         Arc::new(NoAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client
         .stream(
             json!({}),

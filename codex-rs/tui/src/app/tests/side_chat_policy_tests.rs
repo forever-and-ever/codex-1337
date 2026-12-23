@@ -7,8 +7,10 @@ use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::sidebar_chooser::side_chat_label;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
+use codex_protocol::step_admission::ArrivalSource;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 
@@ -18,7 +20,7 @@ pub(super) async fn ask(
     model: &wiremock::MockServer,
     thread: ThreadId,
     text: &str,
-) -> Result<responses::ResponsesRequest> {
+) -> Result<(responses::ResponsesRequest, Vec<ArrivalSource>)> {
     let response_id = uuid::Uuid::new_v4().to_string();
     let item_id = format!("reply-{response_id}");
     let mock = responses::mount_sse_once(
@@ -44,12 +46,22 @@ pub(super) async fn ask(
             },
         })
         .await?;
+    let mut arrivals = Vec::new();
     loop {
         let event = server.next_event().await.expect("connected app-server");
-        if let AppServerEvent::ServerNotification(n) = event.event
-            && matches!(n.as_ref(), ServerNotification::TurnCompleted(t) if t.thread_id == thread.to_string())
-        {
-            return Ok(mock.single_request());
+        let AppServerEvent::ServerNotification(n) = event.event else {
+            continue;
+        };
+        match n.as_ref() {
+            ServerNotification::ItemCompleted(done) if done.thread_id == thread.to_string() => {
+                if let ThreadItemPayload::Arrival(row) = &done.item.payload {
+                    arrivals.push(row.source.clone());
+                }
+            }
+            ServerNotification::TurnCompleted(t) if t.thread_id == thread.to_string() => {
+                return Ok((mock.single_request(), arrivals));
+            }
+            _ => {}
         }
     }
 }
@@ -89,7 +101,8 @@ async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
         .await;
     server.apply_session_observations(prepared.observations)?;
     let fork = prepared.result?;
-    let child = ask(&mut server, &model, fork.session.thread_id, "Side question").await?;
+    let (child, arrivals) =
+        ask(&mut server, &model, fork.session.thread_id, "Side question").await?;
     let policy = child
         .message_input_texts("developer")
         .into_iter()
@@ -106,12 +119,15 @@ async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
         });
     assert!(policy.contains("Scheduled updates"));
     assert!(policy.contains("main conversation without calling create_worktree"));
-    assert!(
-        child
-            .message_input_texts("user")
-            .iter()
-            .any(|text| text.starts_with("Side conversation boundary."))
-    );
+    let boundary = child
+        .message_input_texts("user")
+        .into_iter()
+        .find(|text| text.starts_with("Side conversation boundary."))
+        .expect("side-chat boundary");
+    let expected = ArrivalSource::Captured {
+        blocks: vec![policy, boundary],
+    };
+    assert_eq!(arrivals.iter().filter(|row| **row == expected).count(), 1);
     server.shutdown().await?;
     Ok(())
 }

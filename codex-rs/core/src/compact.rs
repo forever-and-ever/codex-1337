@@ -31,6 +31,8 @@ use crate::responses_retry::ResponsesStreamRetryState;
 use crate::responses_retry::handle_response_stream_error;
 use crate::session::FileAudioDurations;
 use crate::session::RequestEffortUsage;
+use crate::session::context_feed::Dispatch;
+use crate::session::context_feed::Waiver;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn::get_last_assistant_message_from_turn;
@@ -1002,7 +1004,7 @@ async fn drain_to_completed(
             &turn_context.model_info().slug,
             cancellation,
             client_session.open_model_response(
-                prompt,
+                Dispatch::exempt(prompt, Waiver::Compaction),
                 turn_context.model_info(),
                 &turn_context.session_telemetry,
                 SamplingOptions {

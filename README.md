@@ -10,7 +10,7 @@ oh and supports Claude lmao
 - Direct delegation across providers, persistent agent teams and live subagent transcripts
 - Quota limits on goals
 - [Branching prompt history](docs/fork.md#prompt-versions) (`Alt+Z`) and dialogue-only navigation (`Alt+W`)
-- Foldable tool calls, inline token counts, cache indicators and prompt inspection (`/context`)
+- Foldable tool calls, inline token counts, cache indicators and [inspectable model input](docs/fork.md#model-input)
 - [Plan diffs](docs/fork.md#review-a-proposed-plan) and passage annotations on plans and [responses](docs/fork.md#copy-or-annotate-a-response)
 - [Pinned Markdown notes](docs/fork.md#pinned-notes) and [questionnaires](docs/fork.md#collaboration-prompts) that leave the composer free
 - Python and Bash tools, reusable JavaScript functions and ordered tool batches

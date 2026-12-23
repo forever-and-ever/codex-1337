@@ -16139,7 +16139,10 @@ class ArrivalThreadItem(BaseModel):
     )
     announced_at_ms: Annotated[
         int,
-        Field(alias="announcedAtMs", description="When the request that reads it was dispatched."),
+        Field(
+            alias="announcedAtMs",
+            description="When the client prepared the input, not proof of delivery.",
+        ),
     ]
     completed_at_ms: Annotated[
         int | None,
@@ -16153,7 +16156,11 @@ class ArrivalThreadItem(BaseModel):
     label: str
     placement: ArrivalPlacement | None = None
     response_id: Annotated[
-        str, Field(alias="responseId", description="The response whose step admits it.")
+        str,
+        Field(
+            alias="responseId",
+            description="The preceding response ID, or a standalone context ID when no step owns this arrival.",
+        ),
     ]
     source: Annotated[ArrivalSource | None, Field(validate_default=True)] = {"kind": "legacy"}
     started_at_ms: Annotated[
@@ -16275,14 +16282,21 @@ class ArrivalThreadItemPayload(BaseModel):
     )
     announced_at_ms: Annotated[
         int,
-        Field(alias="announcedAtMs", description="When the request that reads it was dispatched."),
+        Field(
+            alias="announcedAtMs",
+            description="When the client prepared the input, not proof of delivery.",
+        ),
     ]
     id: str
     kind: ArrivalKind
     label: str
     placement: ArrivalPlacement | None = None
     response_id: Annotated[
-        str, Field(alias="responseId", description="The response whose step admits it.")
+        str,
+        Field(
+            alias="responseId",
+            description="The preceding response ID, or a standalone context ID when no step owns this arrival.",
+        ),
     ]
     source: Annotated[ArrivalSource | None, Field(validate_default=True)] = {"kind": "legacy"}
     text: Annotated[

@@ -28,6 +28,33 @@ its text and estimated cost like other injections. Reopening a fork never
 adds another notice. Side chats, retries and delegated work have their own
 boundaries.
 
+## Model input and the feed
+
+For each dispatch to the conversation model, every readable contribution
+has a transcript owner. A prompt, reply, tool exchange or agent message can
+own its own content. Preamble owns the opening instructions and declarations
+of a window. Everything else is an Injection. Neither a user role nor text
+which resembles a known fragment proves that a person supplied it.
+
+Show the actual text, including client additions made for a particular
+provider, and the declarations the client supplies. Preserve block boundaries.
+Replaying a covered prefix or retrying the same input needs no second copy.
+Two occurrences in one input require two witnesses. A changed payload is new
+even if an ID survives. Restoring a thread may reuse recorded evidence, never
+the absence of a bill. A child must not borrow a parent's usage measurement.
+On the first side-chat request show both the developer policy and the
+inherited-history delimiter before the direct question.
+
+Disclosure is evidence of request preparation, not proof of delivery or a
+charge. It must survive a missing usage report, a new model, cancellation
+and an absent frontend. Recording the evidence must not change the request.
+Only the client's readable contribution is observable: retain media as
+attachments, not terminal bytes; never print credentials, encrypted payloads
+or provider-private state. A provider's own hidden instructions and internal
+rendering are outside this contract. Connection setup and separate auxiliary
+requests (including titles, reviews, memory and compaction) require an
+explicit exemption. Text they add to the conversation is not exempt.
+
 ## Authority
 
 - For a trusted Git checkout, the branch owns its ordinary project files.

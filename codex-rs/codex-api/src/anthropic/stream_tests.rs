@@ -27,6 +27,7 @@ fn request() -> AnthropicRequest {
         &json!({"model":"synthetic","stream":true}),
         Arc::from([]),
         Arc::from([]),
+        crate::anthropic::TranscriptCapture::default(),
     )
     .unwrap()
 }
@@ -212,6 +213,7 @@ impl HttpTransport for UncertainTransport {
 }
 
 #[tokio::test]
+#[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
 async fn uncertain_post_attempts_once_despite_provider_retry_policy() {
     let count = Arc::new(AtomicUsize::new(0));
     let provider = Provider {
@@ -353,6 +355,7 @@ async fn stream_failures_stay_typed_for_retry() {
                         },
                     }]),
                     Arc::from([]),
+                    crate::anthropic::TranscriptCapture::default(),
                 ).unwrap();
                 let mut stream = spawn_stream(
                     body,

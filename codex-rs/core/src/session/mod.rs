@@ -292,6 +292,7 @@ mod input_queue;
 mod mcp;
 mod mcp_extension;
 pub(crate) use mcp_extension::CONNECTION_LEASE_SOURCE_ID;
+pub(crate) mod context_feed;
 mod context_inventory;
 mod mcp_prewarm;
 mod mcp_refresh;
@@ -2069,8 +2070,8 @@ impl Session {
             state.last_started_turn_id = last_started_turn_id;
             // TELOS(interleaved-turn-accounting): late old-turn usage must not hide the resumed turn's subtotal.
             crate::state::token_accounting::restore(&mut state, rollout_items);
-            (state.step_mark, state.pending_fork_notice) =
-                step_admission::StepMark::orphaned(rollout_items, self.thread_id);
+            state.step_mark = step_admission::StepMark::orphaned(rollout_items, self.thread_id);
+            self.transcript.restore(rollout_items);
             state.turn_attribution = turn_attribution;
             state.restored_turn_routing = restored_turn_routing;
             if let Some(mut world_state) = world_state_baseline {
@@ -2088,7 +2089,7 @@ impl Session {
                     window_id: window_id.clone(),
                 },
             );
-            state.preamble_window = preamble::PreambleMark::restore(rollout_items, window_id);
+            state.preamble_window = preamble::restored_window(rollout_items, window_id);
             state.set_previous_turn_settings(previous_turn_settings.clone());
         }
         let prefix_tokens = if matches!(
@@ -3120,6 +3121,7 @@ impl Session {
         if flush_guardian_completion && let Err(err) = self.flush_rollout().await {
             warn!("failed to flush completed Guardian review: {err}");
         }
+        self.transcript.observe(event.msg.native_event());
         // Freeze timing after awaited preparation. Host predicates and observers
         // run in the caller, outside both the history and timing locks.
         let captured = at_publication();

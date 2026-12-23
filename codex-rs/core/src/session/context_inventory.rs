@@ -4,12 +4,10 @@ use super::preamble::InjectedText;
 use super::preamble::PreambleTools;
 use super::preamble::census;
 use crate::context::BaseInstructionsFragment;
-use crate::context::is_contextual_user_fragment;
 use crate::context::world_state::PreviousSectionState;
 use crate::context::world_state::SectionTransition;
 use crate::context::world_state::WorldStateSection;
 use codex_protocol::ContextInventory;
-use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use serde::Deserialize;
 use serde::Serialize;
@@ -32,6 +30,7 @@ impl WorldStateSection for InspectionPrefix {
 
 impl Session {
     pub(crate) async fn context_inventory(&self) -> Result<ContextInventory, String> {
+        let mut projection = self.transcript.projection();
         let (prefix, items) = {
             let state = self.state.lock().await;
             let checkpoint = state
@@ -49,11 +48,7 @@ impl Session {
                     .raw_items()
                     .filter(|item| match item {
                         ResponseItem::AdditionalTools { .. } => true,
-                        ResponseItem::Message { role, content, .. } => {
-                            role == "developer"
-                                || role == "system"
-                                || content.iter().any(is_contextual_user_fragment)
-                        }
+                        ResponseItem::Message { .. } => projection.take_message(item).is_none(),
                         _ => false,
                     })
                     .cloned()
@@ -78,14 +73,10 @@ impl Session {
                     } => tools.extend(declarations.iter().cloned()),
                     ResponseItem::Message { role, content, .. } => {
                         for part in content {
-                            if (role == "developer"
-                                || role == "system"
-                                || is_contextual_user_fragment(&part))
-                                && let ContentItem::InputText { text } = part
-                            {
+                            if let Some(text) = super::context_feed::readable(&part) {
                                 context.push(InjectedText {
                                     role: role.clone(),
-                                    text,
+                                    text: text.to_owned(),
                                 });
                             }
                         }

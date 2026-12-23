@@ -284,6 +284,38 @@ async fn thread_inject_items_adds_raw_response_items_to_thread_history(
     else {
         panic!("expected resumed rollout history");
     };
+    // Neither an assistant role nor the absence of a corresponding command
+    // authorizes suppressing externally supplied text from the feed.
+    let disclosed = resumed_history
+        .history
+        .iter()
+        .filter_map(|item| match item {
+            RolloutItem::EventMsg {
+                event: codex_protocol::protocol::EventMsg::ItemCompleted(done),
+                ..
+            } => match &done.item {
+                codex_protocol::items::TurnItem::Arrival(row) => match &row.source {
+                    codex_protocol::step_admission::ArrivalSource::Captured { blocks } => {
+                        Some(blocks)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    for expected in [injected_text, named_tool_output["output"].as_str().unwrap()] {
+        assert_eq!(
+            disclosed
+                .iter()
+                .filter(|text| text.as_str() == expected)
+                .count(),
+            1,
+            "{expected}"
+        );
+    }
     let persisted_additional_context = resumed_history
         .history
         .iter()

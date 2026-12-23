@@ -498,6 +498,10 @@ impl ResponsesWebsocketConnection {
             .is_none_or(|stream| stream.pump_task.is_finished())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Delegates the same request to the observed transport"
+    )]
     pub async fn stream_request(
         &self,
         request: ResponsesWsRequest<'_>,

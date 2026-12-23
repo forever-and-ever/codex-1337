@@ -10,37 +10,64 @@ fn admission_preserves_blocks_and_respects_missing_aliases() {
         "role": "developer",
         "content": original.iter().map(|text| serde_json::json!({"type": "input_text", "text": text})).collect::<Vec<_>>(),
     })).unwrap();
-    let admitted = admit(&[item]);
+    let admitted = admit(
+        &[item],
+        &mut super::super::context_feed::Transcript::default().projection(),
+        Purpose::Feed,
+    );
     assert_eq!(admitted.arrivals.len(), 1);
     assert_eq!(
         admitted.arrivals[0].source,
-        codex_protocol::step_admission::ArrivalSource::Captured { blocks: original },
+        ArrivalSource::Captured { blocks: original },
     );
-    // Missing aliases on the nearest actual user cannot be crossed in either direction.
-    let user = |id: Option<&str>| {
+    // The same ID with a changed payload, and a duplicate occurrence of the
+    // original, must both be visible. A retry can reuse the original evidence.
+    let question = |text: &str| {
         serde_json::from_value::<ResponseItem>(serde_json::json!({
-            "type": "message", "id": id, "role": "user",
-            "content": [{"type": "input_text", "text": "question"}],
+            "type": "message", "id": "msg_q", "role": "user",
+            "content": [{"type": "input_text", "text": text}],
         }))
         .unwrap()
     };
-    let context = || {
-        serde_json::from_value::<ResponseItem>(serde_json::json!({
-            "type": "message", "role": "developer",
-            "content": [{"type": "input_text", "text": "context"}],
-        }))
-        .unwrap()
-    };
+    let original = question("question");
+    let id = original.id().cloned().unwrap();
+    let mut user = codex_protocol::items::UserMessageItem::new(&[
+        codex_protocol::user_input::UserInput::Text {
+            text: "question".into(),
+            text_elements: Vec::new(),
+        },
+    ]);
+    user.source_response_item_id = Some(id.clone());
+    let feed = super::super::context_feed::Transcript::default();
+    feed.observe(&EventMsg::ItemCompleted(ItemCompletedEvent {
+        thread_id: codex_protocol::ThreadId::new(),
+        turn_id: "test".to_owned(),
+        item: TurnItem::UserMessage(user),
+        started_at_ms: None,
+        content_token_count: None,
+        completed_at_ms: 0,
+    }));
+    let request = [question("changed"), original.clone(), original];
+    for _ in 0..2 {
+        let receipt = admit(&request, &mut feed.projection(), Purpose::Feed);
+        assert_eq!(receipt.prompts, [(1, Some(id.clone()))]);
+        assert_eq!(
+            receipt
+                .arrivals
+                .iter()
+                .map(|row| row.source_index)
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+    }
+    // No alias may be borrowed across an unaddressable human prompt.
     assert_eq!(
-        arrival_placement(&[context(), user(None), user(Some("farther"))], 0),
+        arrival_placement(&[(1, None), (2, Some(id.clone()))], 0),
         None
     );
     assert_eq!(
-        arrival_placement(&[user(Some("farther")), user(None), context()], 2),
+        arrival_placement(&[(0, Some(id.clone())), (1, None)], 2),
         None
     );
-    assert_eq!(
-        arrival_placement(&[user(Some("earlier")), context(), user(None)], 1),
-        None
-    );
+    assert_eq!(arrival_placement(&[(0, Some(id)), (2, None)], 1), None);
 }

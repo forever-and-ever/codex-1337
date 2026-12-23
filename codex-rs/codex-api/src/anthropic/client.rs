@@ -50,6 +50,10 @@ impl<T: HttpTransport> AnthropicClient<T> {
 
     #[tracing::instrument(name = "anthropic.stream_request", level = "info", skip_all,
         fields(transport = "anthropic_http", http.method = "POST", api.path = "/messages"))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Delegates the same request to the observed transport"
+    )]
     pub async fn stream_request(
         &self,
         request: AnthropicRequest,

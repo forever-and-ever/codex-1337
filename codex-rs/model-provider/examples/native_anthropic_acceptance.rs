@@ -163,6 +163,7 @@ impl Driver {
             "ttl":stage.ttl,"operation":format!("{:?}",stage.operation)}))?;
         let mut upstream_request_id = None;
         let attempt = tokio::time::timeout(Duration::from_mins(/*mins*/ 1), async {
+            #[expect(clippy::disallowed_methods, reason = "Standalone provider probe")]
             let mut stream = self
                 .client
                 .stream_request(request, AnthropicStreamOptions::default())

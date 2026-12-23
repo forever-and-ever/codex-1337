@@ -368,6 +368,10 @@ impl Transport {
             }
         }
         check_owner()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Private Guardian review; not a conversation turn"
+        )]
         let stream = if let Some((_, _, socket)) = &self.socket {
             socket
                 .stream_request(

@@ -65,8 +65,9 @@ async fn handshake_models_etag_is_delivered_once_per_connection(warmup: bool) {
 
     let mut etags_by_request = Vec::new();
     for request_index in 0..3 {
+        #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
         let mut stream = session
-            .stream(
+            .stream_auxiliary(
                 &prompt,
                 &harness.model_info,
                 &harness.session_telemetry,

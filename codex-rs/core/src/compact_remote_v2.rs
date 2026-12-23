@@ -40,6 +40,8 @@ use crate::responses_retry::ResponsesStreamRetryState;
 use crate::responses_retry::handle_response_stream_error;
 use crate::session::RequestEffortUsage;
 use crate::session::SamplingInterrupt;
+use crate::session::context_feed::Dispatch;
+use crate::session::context_feed::Waiver;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::step_settings::ResolvedStepSettings;
@@ -357,7 +359,7 @@ async fn run_remote_compaction_request_v2(
                 &turn_state,
                 auth_owner.clone(),
                 /*event_sender*/ None,
-                prompt,
+                Dispatch::exempt(prompt, Waiver::Compaction),
                 &settings.model_info,
                 &step_context.session_telemetry,
                 SamplingOptions {
@@ -398,7 +400,7 @@ async fn run_remote_compaction_request_v2(
         })?;
         let trace = InferenceTraceContext::disabled();
         let send = client_session.open_model_response(
-            prompt,
+            Dispatch::exempt(prompt, Waiver::Compaction),
             &settings.model_info,
             &turn_context.session_telemetry,
             SamplingOptions {

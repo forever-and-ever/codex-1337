@@ -11,6 +11,7 @@ use crate::agent::control::ProviderAccountSelection;
 use crate::client_common::Prompt;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
+use crate::session::context_feed::Dispatch;
 use codex_api::AnthropicCachePolicy;
 use codex_api::AnthropicClient;
 use codex_api::AnthropicOperation;
@@ -162,15 +163,20 @@ impl ModelClient {
 impl ModelClientSession {
     #[tracing::instrument(name = "model_client.stream_anthropic", level = "info", skip_all,
         fields(model = %model.slug, transport = "anthropic_http", api.path = "/messages"))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Dispatch covered the native request before authentication retries"
+    )]
     pub(super) async fn stream_anthropic(
         &self,
-        prompt: &Arc<Prompt>,
+        dispatch: Dispatch<'_>,
         model: &ModelInfo,
         telemetry: &SessionTelemetry,
         effort: Option<ReasoningEffort>,
         metadata: &CodexResponsesMetadata,
         trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
+        let prompt = dispatch.prompt();
         let mut captured = self.client.capture_anthropic_auth().await?;
         let operation = match metadata.request_kind {
             Some(CodexResponsesRequestKind::Compaction(compaction))
@@ -192,6 +198,7 @@ impl ModelClientSession {
         let request =
             self.client
                 .build_anthropic_request(prompt, model, effort.as_ref(), operation)?;
+        let (prompt, request) = dispatch.anthropic(request).await;
         let provider = self.client.state.provider.api_provider().await?;
         let mut client_metadata = None;
         let interceptors = crate::model_request::prepare(

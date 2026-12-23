@@ -12,7 +12,7 @@ qualified forms.
   provider or the machine that runs an individual tool.
 
 - Preamble: the initial instructions, tools and managed context of one context
-  window. Injections are subsequent arrivals, not refreshed preambles. Preamble
+  window. [Injections](#model-input) show additional context. Preamble
   starts collapsed and opens its client-only census before a separate source
   fold. Raw shows the retained capture; Fmt uses the terminal's default background
   for its structural or semantic projection, without changing context inclusion
@@ -100,6 +100,18 @@ qualified forms.
   server pauses the goal, asks the agent to stop gracefully and refuses to
   resume it. Rewording an unfinished goal (`/goal set`) keeps its usage and
   quotabox. Completing or clearing the goal removes the quotabox.
+
+## Model input
+
+Open Preamble for the initial instructions and tools. Open an Injection for
+text added outside the conversation, including the two messages that start
+`/btw`. Both have a Raw view. `/context` shows retained material; a provider
+adapter can add text for a single request that won't appear there.
+
+An entry means the client prepared that input, not that a provider received
+or billed it. Retrying an unchanged request doesn't print the prompt again.
+Separate calls for titles, reviews, memory or compaction don't appear as
+chat input. Material they put back into the chat does.
 
 ## Speaker-reactive shimmers
 
