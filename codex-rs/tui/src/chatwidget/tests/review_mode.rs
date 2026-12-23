@@ -873,6 +873,18 @@ async fn alt_i_sends_pending_steer_immediately_and_keeps_existing_draft() {
     chat.on_task_started();
     chat.on_agent_message_delta("Final answer line\n".to_string());
 
+    chat.add_async_questions(
+        "pending",
+        &[codex_protocol::items::AsyncUserInputQuestion {
+            title: "Which build?".into(),
+            options: None,
+        }],
+    );
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    chat.bottom_pane.handle_paste("partial answer".into());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+    let questions = chat.bottom_pane.question_editor().capture();
+
     chat.bottom_pane
         .set_composer_text("first pending steer".to_string(), Vec::new(), Vec::new());
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -927,6 +939,7 @@ async fn alt_i_sends_pending_steer_immediately_and_keeps_existing_draft() {
 
     assert!(chat.input_queue.pending_steer.is_none());
     assert_eq!(chat.bottom_pane.composer_text(), "still editing");
+    assert_eq!(chat.bottom_pane.question_editor().capture(), questions);
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
     assert_eq!(
         chat.input_queue.queued_user_messages.front().unwrap().text,
