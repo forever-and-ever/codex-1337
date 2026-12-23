@@ -347,6 +347,10 @@ async fn sample_chatgpt(
     }
     permit
         .run(async {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Title only; no conversation input"
+            )]
             let stream = Box::pin(client.stream_request(request, options))
                 .await
                 .ok()?;
@@ -401,6 +405,10 @@ async fn sample_claude(
         },
     )
     .ok()?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Title only; no conversation input"
+    )]
     let stream = client
         .stream_request(request, AnthropicStreamOptions::default())
         .await

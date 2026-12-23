@@ -4105,6 +4105,81 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
 
     let requests = mock.requests();
     assert_eq!(requests.len(), 3);
+    // The request is authoritative. The boundary has a user role but is not
+    // the user's question. Neither a missing bill nor a cold resume may hide
+    // it, duplicate it, or reclassify inherited conversation as an injection.
+    test.codex.flush_rollout().await?;
+    let history = test
+        .thread_store
+        .load_latest_model_context(LoadThreadHistoryParams {
+            thread_id: child.thread_id,
+            include_archived: false,
+        })
+        .await?;
+    let arrivals: Vec<_> = history
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => match &event.item {
+                TurnItem::Arrival(row) => Some(row),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let input = requests[1].input();
+    let question = input
+        .iter()
+        .position(|item| item["content"][0]["text"] == "What is the safest rollback plan?")
+        .expect("direct question");
+    let side: Vec<_> = arrivals
+        .iter()
+        .filter(|row| row.label == "Side conversation")
+        .collect();
+    assert_eq!(
+        side.len(),
+        1,
+        "arrival labels: {:?}",
+        arrivals.iter().map(|r| &r.label).collect::<Vec<_>>()
+    );
+    let row = side[0];
+    assert_eq!(
+        row.source,
+        codex_protocol::step_admission::ArrivalSource::Captured {
+            blocks: input[question - 2..question]
+                .iter()
+                .map(|part| part["content"][0]["text"].as_str().unwrap().to_owned())
+                .collect()
+        }
+    );
+    let at = row
+        .placement
+        .as_ref()
+        .expect("position relative to direct question");
+    assert_eq!(at.side, codex_protocol::step_admission::ArrivalSide::Before);
+    assert_eq!(
+        Some(at.user_response_item_id.as_str()),
+        input[question]["id"].as_str()
+    );
+    for row in arrivals {
+        if let codex_protocol::step_admission::ArrivalSource::Captured { blocks } = &row.source {
+            assert!(
+                !blocks.iter().any(|text| matches!(
+                    text.as_str(),
+                    "Plan a database migration."
+                        | "The migration is scheduled for Thursday."
+                        | "What is the safest rollback plan?"
+                        | "Stage a rollback before migration."
+                        | "What did you recommend before I closed the chat?"
+                )),
+                "repeated a conversation message in {}",
+                row.label
+            );
+        }
+    }
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
         "A side chat receives the parent turn as reference, adds its own turn, and resumes from disk with the policy and prior answer intact.",
         &requests,

@@ -274,9 +274,9 @@ async fn command_start_before_message_completion_does_not_duplicate_preamble() -
         insta::allow_duplicates! {
             insta::assert_snapshot!(transcript_snapshot, @r"
 
+            • Preamble
             • I’ll inspect the relevant streaming path first.
             • Command echo fixture-output
-            • Preamble
             • Finished.
               Worked for [duration] • [completion time]
             ");

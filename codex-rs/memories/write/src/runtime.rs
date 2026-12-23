@@ -296,8 +296,12 @@ impl MemoryStartupContext {
             responses_metadata.apply_memory_git_change_observation(&root, observed);
         }
         drop(git_probe);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Separate memory extraction request"
+        )]
         let mut stream = client_session
-            .stream(
+            .stream_auxiliary(
                 &Arc::new(prompt),
                 &context.model_info,
                 &context.session_telemetry,

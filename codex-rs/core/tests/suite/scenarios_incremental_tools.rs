@@ -547,9 +547,11 @@ let changed_tools = diff[0]["tools"].as_array().expect("namespace members");
         codex_protocol::items::TurnItem::Arrival(arrival) => Some(arrival),
         _ => None,
     }).collect::<Vec<_>>();
-    // No measured child step precedes this first request. The interruption stays in
-    // model history above, but must not borrow the parent's step for an Arrival.
-    assert!(arrivals.is_empty(), "a fresh child cannot emit parent-step arrivals: {arrivals:?}");
+    // A child has no preceding step, but the interruption is new model input.
+    // Disclose it without borrowing a parent bill or duplicating inherited chat.
+    assert!(arrivals.iter().any(|row| row.label == "turn_aborted"));
+    assert!(arrivals.iter().all(|row| row.response_id.starts_with("context:")));
+    assert!(!arrivals.iter().any(|row| row.label == "Begin work."));
 
     Ok(())
     })

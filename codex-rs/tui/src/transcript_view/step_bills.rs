@@ -28,6 +28,7 @@ pub(super) struct StepBills {
     by_response: HashMap<String, Bill>,
     response_by_call: HashMap<String, String>,
     response_by_message: HashMap<String, String>,
+    response_by_preamble: HashMap<String, String>,
     revision: u64,
 }
 
@@ -97,6 +98,11 @@ impl StepBills {
         self.response_by_message.get(message_id).map(String::as_str)
     }
 
+    pub(super) fn preamble_input(&self, preamble_id: &str) -> Option<u64> {
+        let response = self.response_by_preamble.get(preamble_id)?;
+        Some(self.step(response)?.read_tokens)
+    }
+
     pub(super) fn record(&mut self, timed: ThreadItem) -> bool {
         let ThreadItemPayload::StepAdmission(item) = timed.payload.into_native_item() else {
             return false;
@@ -137,6 +143,11 @@ impl StepBills {
             &mut self.response_by_message,
             prior.map_or(&[], |b| &b.item.message_ids),
             &item.message_ids,
+        );
+        replace(
+            &mut self.response_by_preamble,
+            prior.map_or(&[], |b| b.item.preamble_id.as_slice()),
+            item.preamble_id.as_slice(),
         );
         self.by_response.insert(item.response_id.clone(), bill);
         self.revision += 1;

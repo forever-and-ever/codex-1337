@@ -6212,6 +6212,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
             thread_id: session.thread_id(),
             environment_ids: Vec::new(),
         }),
+        transcript_messages: Some(Vec::new()),
         next_item_ordinal: None,
         rejected_audio_file_ids: Default::default(),
         dynamic_tools: Some(Box::new(DynamicToolsSnapshot {
@@ -7100,6 +7101,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         mcp_prewarm_task: std::sync::Mutex::new(None),
         conversation: Arc::new(RealtimeConversationManager::new()),
         realtime_history: None,
+        transcript: super::context_feed::Transcript::default(),
         active_turn: Mutex::new(None),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
@@ -9209,6 +9211,7 @@ where
         mcp_prewarm_task: std::sync::Mutex::new(None),
         conversation: Arc::new(RealtimeConversationManager::new()),
         realtime_history: None,
+        transcript: super::context_feed::Transcript::default(),
         active_turn: Mutex::new(None),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),

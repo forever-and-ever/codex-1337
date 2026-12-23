@@ -362,6 +362,7 @@ fn invocation_ports_preserve_sources_across_completion_and_reflow() {
             codex_app_server_protocol::StepAdmissionItem {
                 id: "step:batch".into(),
                 response_id: "batch".into(),
+                preamble_id: None,
                 read_tokens: 12,
                 thinking_tokens: Some(2),
                 output_tokens: 8,
@@ -490,6 +491,7 @@ fn invocation_ports_preserve_sources_across_completion_and_reflow() {
                 codex_app_server_protocol::StepAdmissionItem {
                     id: "step:code".into(),
                     response_id: "code-response".into(),
+                    preamble_id: None,
                     read_tokens: 0,
                     thinking_tokens: None,
                     output_tokens: 0,
@@ -1301,6 +1303,7 @@ fn grouped_invocation_ports_stay_within_their_feed_item() {
                 codex_app_server_protocol::StepAdmissionItem {
                     id: format!("step:{response}"),
                     response_id: response.into(),
+                    preamble_id: None,
                     read_tokens: 0,
                     thinking_tokens: None,
                     output_tokens: 0,

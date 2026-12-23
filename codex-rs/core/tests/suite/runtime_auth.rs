@@ -719,6 +719,7 @@ async fn exercise_provider_destinations(
             setup.api_provider,
             setup.api_auth,
         );
+        #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
         let _stream = client
             .stream(
                 json!({"model": "test", "input": []}),

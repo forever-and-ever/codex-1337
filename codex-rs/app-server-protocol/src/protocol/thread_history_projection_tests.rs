@@ -364,6 +364,7 @@ fn projects_optional_completed_item_lifecycle_timestamps() {
     let step = TurnItem::StepAdmission(codex_protocol::step_admission::StepAdmissionItem {
         id: "step-1".into(),
         response_id: "response-1".into(),
+        preamble_id: None,
         completed_at_ms: 42,
         read_tokens: 10,
         thinking_tokens: None,

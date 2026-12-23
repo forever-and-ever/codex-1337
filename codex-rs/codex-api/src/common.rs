@@ -232,7 +232,7 @@ impl From<VerbosityConfig> for OpenAiVerbosity {
 pub struct ResponsesApiTools(Arc<RawValue>);
 
 impl ResponsesApiTools {
-    pub(crate) fn as_raw_value(&self) -> &RawValue {
+    pub fn as_raw_value(&self) -> &RawValue {
         &self.0
     }
 }

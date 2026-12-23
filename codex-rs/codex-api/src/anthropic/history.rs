@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
@@ -34,6 +35,7 @@ pub(super) struct Message {
 pub(super) struct History {
     pub system: Vec<Value>,
     pub messages: Vec<Message>,
+    pub rendered: BTreeMap<usize, Vec<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,10 +84,53 @@ pub(super) fn encode_history(
     modalities: &[InputModality],
 ) -> Result<History, ApiError> {
     let mut encoder = Encoder::new(instructions, tools, modalities);
-    for item in input {
-        encoder.push(item)?;
+    // The encoder preserves the order of free user blocks, even across a
+    // tool batch. Carry their origins through coalescing so the transcript
+    // sees the final envelopes, escapes and paragraph separators.
+    let mut origins = Vec::new();
+    for (index, item) in input.iter().enumerate() {
+        let entry = encoder.entry(item)?;
+        if let Entry::Free {
+            role: USER,
+            content,
+        } = &entry
+        {
+            let generated = !matches!(item, ResponseItem::Message { role, .. } if role == USER);
+            origins.extend(
+                content
+                    .iter()
+                    .filter(|block| block["type"] == "text")
+                    .map(|_| generated.then_some(index)),
+            );
+        }
+        encoder.commit(entry)?;
     }
-    encoder.finish()
+    let mut history = encoder.finish()?;
+    let mut text = history
+        .messages
+        .iter()
+        .filter(|message| message.role == USER)
+        .flat_map(|message| &message.content)
+        .filter(|block| block["type"] == "text");
+    for origin in origins {
+        let body = text
+            .next()
+            .and_then(|block| block["text"].as_str())
+            .ok_or_else(|| invalid("missing Anthropic text block during input capture"))?;
+        if let Some(index) = origin {
+            history
+                .rendered
+                .entry(index)
+                .or_default()
+                .push(body.to_owned());
+        }
+    }
+    if text.next().is_some() {
+        return Err(invalid(
+            "unattributed Anthropic text block during input capture",
+        ));
+    }
+    Ok(history)
 }
 
 /// Incremental encoding: `push` either accepts an item or leaves the encoder unchanged.
@@ -124,6 +169,7 @@ impl<'a> Encoder<'a> {
             history: History {
                 system,
                 messages: Vec::new(),
+                rendered: BTreeMap::new(),
             },
             answered: HashSet::new(),
             pending: HashMap::new(),
@@ -164,7 +210,11 @@ impl<'a> Encoder<'a> {
     }
 
     pub(super) fn push(&mut self, item: &ResponseItem) -> Result<(), ApiError> {
-        match self.entry(item)? {
+        self.commit(self.entry(item)?)
+    }
+
+    fn commit(&mut self, entry: Entry) -> Result<(), ApiError> {
+        match entry {
             Entry::System(blocks) => self.history.system.extend(blocks),
             Entry::Free { content, .. } if content.is_empty() => {
                 return Err(invalid("empty Anthropic message"));

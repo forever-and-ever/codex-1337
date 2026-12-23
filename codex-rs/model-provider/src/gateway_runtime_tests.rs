@@ -237,6 +237,7 @@ async fn gateway_keeps_primary_and_gateway_auth_without_registration(mode: Runti
         prepared.api_provider.base_url = server.uri();
         let transport = prepared.http_transport("responses").unwrap();
         let client = ResponsesClient::new(transport, prepared.api_provider, prepared.api_auth);
+        #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
         let _stream = client
             .stream(
                 json!({"model": "test", "input": []}),

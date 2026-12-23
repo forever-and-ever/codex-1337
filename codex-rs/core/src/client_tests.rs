@@ -1385,8 +1385,9 @@ async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
         TestCodexResponsesRequestKind::Turn,
     );
     let mut session = client.new_session();
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &test_model_info(),
             &test_session_telemetry(),
@@ -2229,8 +2230,9 @@ async fn websocket_git_status_published_during_handshake(warmup: bool) -> anyhow
             )
             .await?;
     } else {
+        #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
         let mut stream = session
-            .stream(
+            .stream_auxiliary(
                 &prompt,
                 &model,
                 &telemetry,

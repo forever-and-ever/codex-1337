@@ -139,6 +139,7 @@ fn step(
         payload: ThreadItemPayload::StepAdmission(StepAdmissionItem {
             id: format!("step:{response}"),
             response_id: response.into(),
+            preamble_id: None,
             read_tokens: 20_000,
             thinking_tokens: Some(120),
             output_tokens: 34,
@@ -690,6 +691,45 @@ fn steps_fold_under_one_header_with_their_figures() {
     assert_eq!(view.disclosure.expanded, manual);
     assert!(!screen(&mut view, &cells, "search cancelled", 80).contains("<instructions>"));
     insta::assert_snapshot!("preamble_disclosure", snapshots.join("\n\n"));
+    // A bill can arrive after expansion or before pagination brings in
+    // its Preamble. Only the census it names acquires the reported total.
+    let mut bill = step("opening", &[], &[], Admission::Pending);
+    let ThreadItemPayload::StepAdmission(opening) = &mut bill.payload else {
+        unreachable!();
+    };
+    opening.preamble_id = Some("window-1".into());
+    opening.read_tokens = 31_208;
+    for live in [true, false] {
+        let mut view = TranscriptView::default();
+        if !live {
+            view.record_step_admission(bill.clone());
+        }
+        let render = |view: &mut TranscriptView| {
+            let buffer = crate::transcript_view::tests::render(view, &cells, 100, 32);
+            crate::transcript_view::tests::text(&buffer)
+        };
+        render(&mut view);
+        for index in 0..2 {
+            let target = view.current_layout(&cells, index).unwrap().fold_targets()[0].clone();
+            assert!(view.focus_fold(&cells, index, target));
+            view.handle_key(crossterm::event::KeyCode::Enter.into(), &cells);
+            render(&mut view);
+        }
+        if live {
+            assert!(!render(&mut view).contains("reported input"));
+            view.record_step_admission(bill.clone());
+        }
+        view.record_step_admission(step("later", &[], &[], Admission::Pending));
+        let rendered = render(&mut view);
+        assert_eq!(rendered.matches("reported input").count(), 1, "{rendered}");
+        assert!(
+            view.current_layout(&cells, 0)
+                .unwrap()
+                .text()
+                .contains("31,208"),
+            "{rendered}"
+        );
+    }
     // A Thought can host another member's header. Repairing a source-only Code Mode
     // header must not promote that host's independently closed reasoning body.
     let mut cells = vec![

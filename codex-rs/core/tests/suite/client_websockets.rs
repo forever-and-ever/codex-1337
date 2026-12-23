@@ -157,8 +157,9 @@ async fn responses_websocket_preserves_credit_usage_metadata() {
     let mut client_session = harness.client.new_session();
     let prompt = prompt_with_input(vec![message_item("hello")]);
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,
@@ -652,7 +653,8 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
     let prompt = prompt_with_input(vec![message_item("hello")]);
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
     let inference_trace = InferenceTraceContext::disabled();
-    let mut generation = Box::pin(client_session.stream(
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
+    let mut generation = Box::pin(client_session.stream_auxiliary(
         &prompt,
         &harness.model_info,
         &harness.session_telemetry,
@@ -857,8 +859,9 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
     );
 
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,
@@ -882,8 +885,9 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
         "type": "message", "role": "user", "content": [{"type": "input_text", "text": "follow up"}],
         "internal_chat_message_metadata_passthrough": {"content_item_metadata": attribution}
     })).unwrap());
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut next = client_session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,
@@ -1444,8 +1448,9 @@ async fn responses_websocket_emits_reasoning_included_event() {
     let prompt = prompt_with_input(vec![message_item("hello")]);
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,
@@ -1520,8 +1525,9 @@ async fn responses_websocket_emits_rate_limit_events() {
     let prompt = prompt_with_input(vec![message_item("hello")]);
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,
@@ -2258,8 +2264,9 @@ async fn responses_websocket_v2_after_error_uses_full_create_without_previous_re
     stream_until_complete(&mut session, &harness, &prompt_one).await;
 
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut second_stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt_two,
             &harness.model_info,
             &harness.session_telemetry,
@@ -2391,8 +2398,9 @@ async fn responses_websocket_v2_surfaces_terminal_error_without_close_handshake(
     stream_until_complete(&mut session, &harness, &prompt_one).await;
 
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut second_stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt_two,
             &harness.model_info,
             &harness.session_telemetry,
@@ -2808,8 +2816,9 @@ async fn stream_until_complete_with_model_info(
     expected_response_id: &str,
 ) {
     let responses_metadata = turn_metadata(harness, /*turn_id*/ None);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             prompt,
             model_info,
             &harness.session_telemetry,
@@ -2857,8 +2866,9 @@ async fn stream_until_complete_with_metadata(
     service_tier: Option<ServiceTier>,
     responses_metadata: &CodexResponsesMetadata,
 ) {
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             prompt,
             &harness.model_info,
             &harness.session_telemetry,

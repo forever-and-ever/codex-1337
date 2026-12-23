@@ -62,14 +62,14 @@ pub fn encode_anthropic_request(
         prompt.tools,
         &options.model.input_modalities,
     )?;
-    history.system.splice(
-        0..0,
-        [
-            SUBSCRIPTION_PREAMBLE.to_owned(),
-            subscription_harness(&options.model.slug),
-        ]
-        .map(|text| json!({"type":"text", "text":text})),
-    );
+    let preface = [
+        SUBSCRIPTION_PREAMBLE.to_owned(),
+        subscription_harness(&options.model.slug),
+    ];
+    let preface_len = preface.len();
+    history
+        .system
+        .splice(0..0, preface.map(|text| json!({"type":"text","text":text})));
     separate(&mut history.system);
     let mut tools = prompt
         .tools
@@ -158,5 +158,19 @@ pub fn encode_anthropic_request(
     if options.operation == AnthropicOperation::Compact {
         body["compaction"] = json!({"type":"summarize"});
     }
-    AnthropicRequest::from_body(&body, Arc::clone(prompt.tools), Arc::from(betas))
+    AnthropicRequest::from_body(
+        &body,
+        Arc::clone(prompt.tools),
+        Arc::from(betas),
+        super::TranscriptCapture {
+            preface: history
+                .system
+                .iter()
+                .take(preface_len)
+                .filter_map(|block| block["text"].as_str().map(str::to_owned))
+                .collect(),
+            rendered: history.rendered,
+            format: body["output_config"].get("format").cloned(),
+        },
+    )
 }

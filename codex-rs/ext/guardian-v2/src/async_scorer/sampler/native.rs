@@ -190,6 +190,10 @@ pub(super) async fn sample(
     })?;
     let transport = ReqwestTransport::from_http_client(http.without_request_logging());
     let client = AnthropicClient::new(transport.clone(), provider.clone(), captured.auth());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Private Guardian review; not a conversation turn"
+    )]
     let stream = match client
         .stream_request(request.clone(), AnthropicStreamOptions::default())
         .await

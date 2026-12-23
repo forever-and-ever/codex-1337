@@ -169,6 +169,8 @@ use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
 
 use crate::responses_metadata::subagent_header_value;
+use crate::session::context_feed::Dispatch;
+use crate::session::context_feed::Waiver;
 use crate::session::turn_context::TurnContext;
 use crate::util::emit_feedback_auth_recovery_tags;
 use codex_feedback::FeedbackRequestTags;
@@ -2379,13 +2381,14 @@ impl ResponsesHttpExecutor<'_> {
         turn_state: &mut ResponsesTurnState,
         expected_auth_owner: Option<AuthOwner>,
         event_sender: Option<&Sender<ProtocolEvent>>,
-        prompt: &Arc<Prompt>,
+        dispatch: Dispatch<'_>,
         model_info: &ModelInfo,
         session_telemetry: &SessionTelemetry,
         sampling: SamplingOptions,
         responses_metadata: &CodexResponsesMetadata,
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
+        let prompt = dispatch.prompt();
         let auth_manager = self.client.state.provider.auth_manager();
         let mut auth_recovery = auth_manager
             .as_ref()
@@ -2480,6 +2483,7 @@ impl ResponsesHttpExecutor<'_> {
                 .await?;
             self.client
                 .validate_required_cyber_access_program(request.access_programs)?;
+            let (prompt, mut request) = dispatch.responses(request).await;
             let history_ids = inference_trace.stripped_output_ids(&request.input);
             self.client
                 .prepare_response_items_for_request(&mut request.input);
@@ -2536,6 +2540,10 @@ impl ResponsesHttpExecutor<'_> {
             )
             .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
             let http_completed = turn_state.http.start_request();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Dispatch covered the complete HTTP or batch input"
+            )]
             let stream_result = if let Some(step) = &sampling.batch_step {
                 let (wire, stream) = Box::pin(self.client.open_batch_step(
                     step,
@@ -2646,7 +2654,7 @@ impl ModelClientSession {
     )]
     async fn stream_responses_websocket(
         &mut self,
-        prompt: &Arc<Prompt>,
+        dispatch: Dispatch<'_>,
         model_info: &ModelInfo,
         session_telemetry: &SessionTelemetry,
         sampling: SamplingOptions,
@@ -2655,6 +2663,7 @@ impl ModelClientSession {
         request_trace: Option<W3cTraceContext>,
         inference_trace: &InferenceTraceContext,
     ) -> Result<WebsocketStreamOutcome> {
+        let prompt = dispatch.prompt();
         let after_prewarm = !warmup && self.websocket_session.last_response_from_untraced_warmup;
         let provider = Arc::clone(&self.client.state.provider);
         let auth_manager = provider.auth_manager();
@@ -2714,6 +2723,7 @@ impl ModelClientSession {
             )?;
             self.client
                 .validate_required_cyber_access_program(request.access_programs)?;
+            let (prompt, mut request) = dispatch.responses(request).await;
             let mut websocket_metadata = responses_metadata.clone();
             websocket_metadata.routing_hint = self.client.build_routing_hint_header(
                 client_setup.auth.as_ref(),
@@ -2945,6 +2955,10 @@ impl ModelClientSession {
             let mut cache_report =
                 self.client
                     .cache_report(&responses_headers, responses_metadata, &request.input);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Dispatch covered the input before taking the WebSocket delta"
+            )]
             let stream_result = websocket_connection
                 .stream_request_with_observer(
                     ws_request,
@@ -3074,7 +3088,7 @@ impl ModelClientSession {
         let disabled_trace = InferenceTraceContext::disabled();
         match self
             .stream_responses_websocket(
-                prompt,
+                Dispatch::exempt(prompt, Waiver::ConnectionSetup),
                 model_info,
                 session_telemetry,
                 SamplingOptions {
@@ -3112,7 +3126,8 @@ impl ModelClientSession {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Streams a single model request within the current turn.
+    /// A standalone model call without a conversation feed (memory extraction).
+    /// Never use this waiver for a turn; those require a session-bound dispatch.
     ///
     /// The caller is responsible for passing per-turn settings explicitly (model selection,
     /// reasoning settings, telemetry context, and turn metadata). This method will prefer the
@@ -3120,7 +3135,7 @@ impl ModelClientSession {
     /// fall back to the HTTP Responses API transport otherwise. The trace context may be enabled or
     /// disabled, but is always explicit so transport paths do not need separate trace/no-trace
     /// branches.
-    pub async fn stream(
+    pub async fn stream_auxiliary(
         &mut self,
         prompt: &Arc<Prompt>,
         model_info: &ModelInfo,
@@ -3132,7 +3147,7 @@ impl ModelClientSession {
         inference_trace: &InferenceTraceContext,
     ) -> Result<ResponseStream> {
         self.open_model_response(
-            prompt,
+            Dispatch::exempt(prompt, Waiver::Auxiliary),
             model_info,
             session_telemetry,
             SamplingOptions {
@@ -3150,13 +3165,14 @@ impl ModelClientSession {
 
     pub(crate) async fn open_model_response(
         &mut self,
-        prompt: &Arc<Prompt>,
+        dispatch: Dispatch<'_>,
         model_info: &ModelInfo,
         session_telemetry: &SessionTelemetry,
         sampling: SamplingOptions,
         responses_metadata: &CodexResponsesMetadata,
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
+        let prompt = dispatch.prompt();
         if !self.client.uses_claude_subscription()
             && prompt.input.iter().any(|item| {
                 matches!(
@@ -3191,7 +3207,7 @@ impl ModelClientSession {
             }
             return self
                 .stream_anthropic(
-                    prompt,
+                    dispatch,
                     model_info,
                     session_telemetry,
                     sampling.reasoning_effort,
@@ -3228,7 +3244,7 @@ impl ModelClientSession {
                     let request_trace = current_span_w3c_trace_context();
                     match self
                         .stream_responses_websocket(
-                            prompt,
+                            dispatch,
                             model_info,
                             session_telemetry,
                             sampling.clone(),
@@ -3253,7 +3269,7 @@ impl ModelClientSession {
                         &mut self.turn_state,
                         /*expected_auth_owner*/ None,
                         self.client.event_sender.as_ref(),
-                        prompt,
+                        dispatch,
                         model_info,
                         session_telemetry,
                         sampling,

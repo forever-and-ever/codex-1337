@@ -1846,8 +1846,9 @@ async fn send_request_with_provider(provider: ModelProviderInfo) {
         internal_chat_message_metadata_passthrough: None,
     });
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &Arc::new(prompt),
             &model_info,
             &session_telemetry,
@@ -3657,8 +3658,9 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
         .expect("response item with an empty id should deserialize"),
     );
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &Arc::new(prompt),
             &model_info,
             &session_telemetry,

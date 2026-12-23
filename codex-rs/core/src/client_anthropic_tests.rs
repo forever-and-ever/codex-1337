@@ -287,8 +287,9 @@ async fn native_request_pins_recovery_then_switches_with_exact_custom_tool_repla
     );
     let trace = InferenceTraceContext::disabled();
     let telemetry = test_session_telemetry();
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &model,
             &telemetry,
@@ -339,8 +340,9 @@ async fn native_request_pins_recovery_then_switches_with_exact_custom_tool_repla
             output: FunctionCallOutputPayload::from_text("result λ".into()),
         },
     ));
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &model,
             &telemetry,
@@ -475,7 +477,7 @@ async fn native_regular_replay_profiles(
     home: &Path,
 ) -> anyhow::Result<()> {
     // The stream, item lifecycle, discard, retry and prompt all belong to the real
-    // RegularTask. No presentation or discard events are manufactured by this fixture.
+    // RegularTask. No stream or discard events are manufactured by this fixture.
     // Reasoning then text isolates custody; deltas never return to an older open
     // block, since interleaved delta attribution remains a separate limitation.
     let pending = |id: &str| {
@@ -625,6 +627,28 @@ async fn native_regular_replay_profiles(
         session
             .record_conversation_items(&turn, model, history)
             .await;
+        // The feed already owns the notification body, but not the native envelope.
+        let body = "New <note> & details";
+        let notification = serde_json::from_value(json!({
+            "type":"function_call_output","name":"notify","output":body
+        }))?;
+        session
+            .record_conversation_items(&turn, model, &[notification])
+            .await;
+        session
+            .emit_turn_item_completed(
+                &turn,
+                codex_protocol::items::TurnItem::FunctionCallOutput(
+                    codex_protocol::items::FunctionCallOutputItem {
+                        id: "notification".into(),
+                        call_id: None,
+                        name: "notify".into(),
+                        namespace: None,
+                        output: codex_protocol::models::FunctionCallOutputBody::Text(body.into()),
+                    },
+                ),
+            )
+            .await;
         while events.try_recv().is_ok() {}
         Box::pin(session.spawn_task(
             Arc::clone(&turn),
@@ -709,7 +733,55 @@ async fn native_regular_replay_profiles(
             .map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap())
             .collect::<Vec<_>>();
         let committed = matches!(profile, NativeReplayProfile::Committed);
+        // The adapter, not conversation history, contributes the subscription
+        // instructions. Observe them once across retries, even on terminal error.
+        let captures = observed
+            .iter()
+            .filter_map(|event| {
+                let EventMsg::ItemCompleted(completed) = event else {
+                    return None;
+                };
+                let codex_protocol::items::TurnItem::Arrival(row) = &completed.item else {
+                    return None;
+                };
+                let codex_protocol::step_admission::ArrivalSource::Captured { blocks } =
+                    &row.source
+                else {
+                    return None;
+                };
+                assert!(
+                    !blocks
+                        .iter()
+                        .any(|text| text.contains("retained-signature/=="))
+                );
+                Some((row.label.as_str(), blocks))
+            })
+            .collect::<Vec<_>>();
+        let mut prefaces = captures
+            .iter()
+            .filter_map(|(name, blocks)| (*name == "Claude subscription").then_some(*blocks));
+        let preface = prefaces.next().expect("subscription instructions");
+        assert_eq!(prefaces.next(), None);
+        assert_eq!(preface.len(), 2);
+        for (index, block) in preface.iter().enumerate() {
+            assert_eq!(bodies[0]["system"][index]["text"], block.as_str());
+        }
         let first = bodies[0]["messages"].as_array().unwrap();
+        let envelope = first
+            .iter()
+            .flat_map(|message| message["content"].as_array().unwrap())
+            .filter_map(|block| block["text"].as_str())
+            .find(|text| text.contains("<tool_notification"))
+            .expect("native notification");
+        assert_eq!(
+            captures
+                .iter()
+                .flat_map(|(_, blocks)| blocks.iter())
+                .filter(|text| text.as_str() == envelope)
+                .count(),
+            1,
+            "native notification markup must be disclosed exactly once"
+        );
         for (attempt, body) in bodies.iter().enumerate() {
             let messages = &body["messages"];
             let wire = messages.to_string();

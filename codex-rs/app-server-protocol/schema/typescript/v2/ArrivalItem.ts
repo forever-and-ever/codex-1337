@@ -6,16 +6,15 @@ import type { ArrivalPlacement } from "./ArrivalPlacement";
 import type { ArrivalSource } from "./ArrivalSource";
 
 /**
- * Context written after a step's results by neither the step nor its model, announced when
- * the next request reads it. User input is not announced: it has its own item.
+ * Context disclosed at request preparation, outside the ordinary conversation items.
  */
 export type ArrivalItem = { id: string,
 /**
- * The response whose step admits it.
+ * The preceding response ID, or a standalone context ID when no step owns this arrival.
  */
 responseId: string,
 /**
- * When the request that reads it was dispatched.
+ * When the client prepared the input, not proof of delivery.
  */
 announcedAtMs: number, kind: ArrivalKind, label: string,
 /**

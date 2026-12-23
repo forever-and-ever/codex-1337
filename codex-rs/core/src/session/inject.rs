@@ -65,12 +65,7 @@ impl crate::CodexThread {
         let mut item =
             crate::context::ContextualUserFragment::into(crate::context::ForkNotice(reason));
         super::assign_missing_item_id(&mut item, self.context_ids());
-        let id = item.id().cloned();
-        self.session
-            .record_inherited_items(vec![item.into()])
-            .await?;
-        self.session.state.lock().await.pending_fork_notice = id;
-        Ok(())
+        self.session.record_inherited_items(vec![item.into()]).await
     }
 }
 

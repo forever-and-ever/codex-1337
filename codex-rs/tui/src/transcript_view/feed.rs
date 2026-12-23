@@ -129,12 +129,21 @@ pub(super) fn feed_entry(cell: &dyn HistoryCell) -> Option<&dyn FeedEntry> {
         .map(|compaction| compaction as &dyn FeedEntry)
 }
 
+pub(super) fn preamble_input(cell: &dyn HistoryCell, bills: &StepBills) -> Option<u64> {
+    let preamble = cell.as_any().downcast_ref::<PreambleCell>()?;
+    bills.preamble_input(&preamble.feed_id())
+}
+
 pub(super) fn entry_body(
     cell: &dyn HistoryCell,
     width: u16,
     expanded: &FoldState,
     mode: OutputMode,
+    preamble_input: Option<u64>,
 ) -> Option<ActivityParts> {
+    if let Some(preamble) = cell.as_any().downcast_ref::<PreambleCell>() {
+        return Some(preamble.body(expanded, mode, preamble_input));
+    }
     feed_entry(cell).map(|entry| entry.feed_body(width, expanded, mode))
 }
 

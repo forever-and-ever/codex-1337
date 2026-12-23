@@ -176,8 +176,9 @@ async fn complete(
     harness: &WebsocketTestHarness,
 ) -> codex_protocol::error::Result<()> {
     let prompt = prompt_with_input(vec![message_item("hello")]);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = session
-        .stream(
+        .stream_auxiliary(
             &prompt,
             &harness.model_info,
             &harness.session_telemetry,

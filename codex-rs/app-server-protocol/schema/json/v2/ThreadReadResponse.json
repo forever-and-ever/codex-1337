@@ -2541,6 +2541,13 @@
               "minimum": 0.0,
               "type": "integer"
             },
+            "preambleId": {
+              "description": "The Preamble opened by this request, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "readTokens": {
               "format": "uint64",
               "minimum": 0.0,
@@ -2581,7 +2588,7 @@
           "description": "Human-only announcement of context a step admitted after its results.",
           "properties": {
             "announcedAtMs": {
-              "description": "When the request that reads it was dispatched.",
+              "description": "When the client prepared the input, not proof of delivery.",
               "format": "int64",
               "type": "integer"
             },
@@ -2605,7 +2612,7 @@
               ]
             },
             "responseId": {
-              "description": "The response whose step admits it.",
+              "description": "The preceding response ID, or a standalone context ID when no step owns this arrival.",
               "type": "string"
             },
             "source": {
@@ -3912,6 +3919,13 @@
               "minimum": 0.0,
               "type": "integer"
             },
+            "preambleId": {
+              "description": "The Preamble opened by this request, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "readTokens": {
               "format": "uint64",
               "minimum": 0.0,
@@ -3952,7 +3966,7 @@
           "description": "Human-only announcement of context a step admitted after its results.",
           "properties": {
             "announcedAtMs": {
-              "description": "When the request that reads it was dispatched.",
+              "description": "When the client prepared the input, not proof of delivery.",
               "format": "int64",
               "type": "integer"
             },
@@ -3976,7 +3990,7 @@
               ]
             },
             "responseId": {
-              "description": "The response whose step admits it.",
+              "description": "The preceding response ID, or a standalone context ID when no step owns this arrival.",
               "type": "string"
             },
             "source": {

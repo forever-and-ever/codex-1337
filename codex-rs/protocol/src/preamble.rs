@@ -6,7 +6,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// Initial instructions, tools and managed context of a context window.
-/// Completed with that window's first successful response; later arrivals are Injections.
+/// Published before dispatch; later arrivals are Injections.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, TS, JsonSchema)]
 pub struct PreambleItem {
     pub id: String,

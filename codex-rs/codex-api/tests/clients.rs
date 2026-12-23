@@ -289,6 +289,7 @@ async fn responses_client_uses_responses_path() -> Result<()> {
     let client = ResponsesClient::new(transport, provider("openai"), Arc::new(NoAuth));
 
     let body = serde_json::json!({ "echo": true });
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream(
             body,
@@ -312,6 +313,7 @@ async fn responses_client_sends_extra_headers() -> Result<()> {
         http::HeaderName::from_static("x-custom-request"),
         HeaderValue::from_static("example"),
     )]);
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream(
             serde_json::json!({ "echo": true }),
@@ -364,6 +366,7 @@ async fn responses_client_stream_request_preserves_item_ids() -> Result<()> {
     };
     let expected = serde_json::to_value(&request)?;
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream_request(request, ResponsesOptions::default())
         .await?;
@@ -423,6 +426,7 @@ async fn responses_client_stream_request_sends_routing_fields_ahead_of_large_inp
     };
     let expected = serde_json::to_value(&request)?;
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream_request(request, ResponsesOptions::default())
         .await?;
@@ -454,6 +458,7 @@ async fn streaming_client_adds_auth_headers() -> Result<()> {
     let client = ResponsesClient::new(transport, provider("openai"), auth);
 
     let body = serde_json::json!({ "model": "gpt-test" });
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream(
             body,
@@ -516,6 +521,7 @@ async fn streaming_client_retries_on_transport_error() -> Result<()> {
     };
     let client = ResponsesClient::new(transport.clone(), provider, Arc::new(NoAuth));
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream_request(
             request,
@@ -558,6 +564,7 @@ async fn streaming_client_retries_on_transient_auth_error() -> Result<()> {
 
     let client = ResponsesClient::new(transport, provider, Arc::new(auth.clone()));
     let body = serde_json::json!({ "model": "gpt-test" });
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream(
             body,
@@ -584,6 +591,7 @@ async fn streaming_client_does_not_retry_terminal_auth_errors() {
         let mut provider = provider("openai");
         provider.retry.max_attempts = 2;
         let client = ResponsesClient::new(transport, provider, Arc::new(auth.clone()));
+        #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
         let error = client
             .stream(
                 serde_json::json!({ "model": "gpt-test" }),
@@ -645,6 +653,7 @@ async fn azure_store_sends_ids_and_headers() -> Result<()> {
 
     let mut extra_headers = HeaderMap::new();
     extra_headers.insert("x-test-header", HeaderValue::from_static("present"));
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream_request(
             request,
@@ -721,6 +730,7 @@ async fn header_auth_error_prevents_sending_partial_authentication() {
         provider("openai"),
         Arc::new(RejectedHeaderAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let result = client
         .stream(
             serde_json::json!({"echo": true}),
@@ -766,6 +776,7 @@ async fn async_auth_provider_rejects_sync_resolution_and_authenticates_requests(
         provider("openai"),
         Arc::new(AsyncHeaderAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let _stream = client
         .stream(
             serde_json::json!({"echo": true}),

@@ -313,6 +313,15 @@ stream_max_retries = 2
         let requests = wire.requests();
         assert_eq!(requests.len(), 5);
         assert_eq!(std::fs::read_to_string(home.path().join("retry-effect"))?, "executed\n");
+        let codex_rollout::InitialHistory::Resumed(saved) = codex_core::RolloutRecorder::get_rollout_history(
+            started.thread.path.as_ref().expect("saved transcript"),
+        ).await? else { anyhow::bail!("missing transcript") };
+        let visible: Vec<_> = saved.history.iter().filter_map(|item| {
+            let codex_rollout::RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::ItemCompleted(done), .. } = item else { return None };
+            let codex_protocol::items::TurnItem::Arrival(row) = &done.item else { return None };
+            let codex_protocol::step_admission::ArrivalSource::Captured { blocks } = &row.source else { return None };
+            Some(blocks)
+        }).flatten().collect();
         // Recovery retains original assistant/reasoning items and adds exactly one
         // request-only harness notice. Repeated retries must not accumulate fake turns.
         for index in [1, 3, 4] {
@@ -322,6 +331,8 @@ stream_max_retries = 2
             assert_eq!(notice["role"], "user");
             let text = notice["content"][0]["text"].as_str().expect("notice text");
             assert!(text.starts_with("<harness_continuation>"));
+            assert_eq!(visible.iter().filter(|body| body.as_str() == text).count(), 1,
+                "the wire-only recovery instruction must have exactly one feed entry");
             // Recovery asks Google for a small next step without constraining other
             // hosts, normal requests, or the subsequent tool-result continuation.
             assert_eq!(text.contains("Keep the next tool input under 2000 characters"), model.starts_with("google/"));

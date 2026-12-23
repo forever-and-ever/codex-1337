@@ -53,6 +53,7 @@ use crate::session::InputQueueEntry;
 use crate::session::PreviousTurnSettings;
 use crate::session::SubmittedAdditionalContext;
 use crate::session::TurnInput;
+use crate::session::context_feed::Dispatch;
 use crate::session::daemon_recovery::RecordedTurnInput;
 use crate::session::input_queue::PendingInputInFlight;
 use crate::session::sampling_interrupt::SamplingInterrupt;
@@ -3556,9 +3557,6 @@ async fn try_run_sampling_request(
     let mut pending_assessment: Option<codex_api::GuardianAssessment> = None;
     let mut response_completed = false;
     sess.capture_mcp_declarations(&step_context.tool_router);
-    sess.announce_step_arrivals(&step_context, &prompt).await;
-    let mut preamble = sess.prepare_preamble(&prompt).await;
-    let mut prepared_admission = Some(sess.prepare_step_admission(&step_context, &prompt).await);
     let batch_step = crate::client::openrouter_batch::Step::capture(
         &sess,
         &step_context,
@@ -3584,9 +3582,11 @@ async fn try_run_sampling_request(
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
     let wait_for_output = audio_recovery.wait_for_output();
     let mut stream_request = async |prompt: Arc<Prompt>| {
+        let admission = sess.prepare_step_admission(&step_context, &prompt).await;
+        let dispatch = Dispatch::conversation(&sess, &step_context, &prompt, &admission);
         let send = client_session
             .open_model_response(
-                &prompt,
+                dispatch,
                 &step_context.settings.model_info,
                 &step_context.session_telemetry,
                 SamplingOptions {
@@ -3616,8 +3616,9 @@ async fn try_run_sampling_request(
                 send,
             )
             .await
+            .map(|stream| (stream, Some(admission)))
     };
-    let mut stream = match stream_request(prompt)
+    let (mut stream, mut prepared_admission) = match stream_request(prompt)
         .or_cancel(&cancellation_token)
         .await
         .map_err(CodexErr::from)?
@@ -4286,23 +4287,6 @@ async fn try_run_sampling_request(
                 if let Err(err) = budget_result {
                     break Err(err);
                 }
-                // Human-only token counting must not spend the interrupt grace period:
-                // cancellation still has to drain tools and emit the recorded usage.
-                if let Some(preamble) = preamble.take() {
-                    match preamble.or_cancel(&cancellation_token).await {
-                        Ok(Ok(preamble)) => {
-                            sess.record_preamble(
-                                &turn_context,
-                                preamble,
-                                &response_id,
-                                token_usage.as_ref(),
-                            )
-                            .await
-                        }
-                        Ok(Err(error)) => warn!(%error, "preamble census failed"),
-                        Err(_) => break Err(CodexErr::TurnAborted),
-                    }
-                }
                 if turn_context.provider.info().adapter
                     == codex_model_provider_info::ModelProviderAdapter::ClaudeSubscription
                     && usage_metadata
@@ -4340,8 +4324,6 @@ async fn try_run_sampling_request(
                     });
                 }
                 if let Some(prompt) = retry_prompt {
-                    prepared_admission =
-                        Some(sess.prepare_step_admission(&step_context, &prompt).await);
                     sampling_timing_guard.mark_resampled();
                     response_completed = false;
                     response_id_for_assessment = None;
@@ -4350,11 +4332,12 @@ async fn try_run_sampling_request(
                     }
                     pending_assessment = None;
                     includes_reasoning = step_context.settings.model_info.use_responses_lite;
-                    stream = match stream_request(prompt).or_cancel(&cancellation_token).await {
-                        Ok(Ok(stream)) => stream,
-                        Ok(Err(error)) => break Err(error),
-                        Err(error) => break Err(error.into()),
-                    };
+                    (stream, prepared_admission) =
+                        match stream_request(prompt).or_cancel(&cancellation_token).await {
+                            Ok(Ok(stream)) => stream,
+                            Ok(Err(error)) => break Err(error),
+                            Err(error) => break Err(error.into()),
+                        };
                     continue;
                 }
                 if let Some(false) = end_turn {

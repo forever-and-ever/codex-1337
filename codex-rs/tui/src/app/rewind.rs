@@ -143,6 +143,18 @@ impl Rewind {
         }
     }
 
+    fn selection_pending(&self) -> bool {
+        self.read.as_ref().is_some_and(|read| {
+            !matches!(
+                read.destination,
+                Destination::More {
+                    demand: PageDemand::Viewport,
+                    ..
+                }
+            )
+        })
+    }
+
     fn choices(&self) -> &[Arc<dyn HistoryCell>] {
         self.preview.as_ref().map_or(&[], |preview| &preview.picker)
     }
@@ -438,11 +450,7 @@ impl App {
         if let Some(rewind) = &mut self.rewind {
             let (view, cells) = rewind.viewport(&mut self.transcript_view);
             view.set_highlight(Some(index));
-            if last_prompt(cells) == Some(index) {
-                view.jump_to_latest_prompt(cells, index);
-            } else {
-                view.jump_to_prompt_heading(cells, index);
-            }
+            view.center_prompt(cells, index);
             let prompt = Arc::clone(&cells[index]);
             rewind.phase = Phase::Browsing(Some(prompt));
         }
@@ -473,7 +481,7 @@ impl App {
         };
         if let Some(index) = target {
             self.select_rewind_prompt(index);
-        } else if rewind.read.is_none() {
+        } else {
             self.request_rewind_page(server, direction, PageDemand::Prompt);
         }
     }
@@ -527,7 +535,7 @@ impl App {
         let Some(rewind) = &self.rewind else {
             return;
         };
-        if rewind.read.is_some() {
+        if rewind.selection_pending() {
             return;
         }
         let cells = rewind.choices();
@@ -615,7 +623,7 @@ impl App {
             SortDirection::Desc => view.needs_history(cells),
             SortDirection::Asc => view.is_following(),
         };
-        if at_edge && rewind.read.is_none() {
+        if at_edge {
             self.request_rewind_page(server, direction, PageDemand::Viewport);
         }
         self.request_owned_history(tui, server);
@@ -628,10 +636,24 @@ impl App {
         direction: SortDirection,
         demand: PageDemand,
     ) {
-        if self
-            .rewind
+        let Some(rewind) = &mut self.rewind else {
+            return;
+        };
+        if rewind.selection_pending() {
+            return;
+        }
+        if let Some(Destination::More {
+            direction: pending,
+            demand: current,
+        }) = rewind.read.as_mut().map(|read| &mut read.destination)
+            && *pending == direction
+        {
+            *current = demand;
+            return;
+        }
+        if rewind
+            .preview
             .as_ref()
-            .and_then(|rewind| rewind.preview.as_ref())
             .is_some_and(|preview| match direction {
                 SortDirection::Asc => preview.newer.is_some(),
                 SortDirection::Desc => preview.older.is_some(),
@@ -799,7 +821,7 @@ impl App {
                 handle,
                 destination,
             });
-            if !matches!(rewind.phase, Phase::Settled) {
+            if !matches!(rewind.phase, Phase::Settled) && rewind.selection_pending() {
                 self.chat_widget.set_rewind_status(RewindStatus::Loading);
             }
         }
@@ -875,7 +897,7 @@ impl App {
                 self.remember_rewind_route(metadata);
             }
             Ok(ReadResult::Window(window)) => {
-                self.install_rewind_window(*window, &read.destination);
+                self.install_rewind_window(server, *window, &read.destination);
             }
             Ok(ReadResult::More(page)) => {
                 if let Destination::More { direction, demand } = read.destination {
@@ -904,7 +926,12 @@ impl App {
         self.chat_widget.request_redraw();
     }
 
-    fn install_rewind_window(&mut self, window: BranchWindow, destination: &Destination) {
+    fn install_rewind_window(
+        &mut self,
+        server: &AppServerSession,
+        window: BranchWindow,
+        destination: &Destination,
+    ) {
         let Some(editable) = window.page.editable_prompts else {
             return;
         };
@@ -937,11 +964,7 @@ impl App {
         view.set_prompt_selection(&picker, true);
         view.set_highlight(index);
         if let Some(index) = index {
-            if matches!(destination, Destination::Sibling { .. }) {
-                view.jump_to_prompt_heading(&picker, index);
-            } else {
-                view.jump_to_latest_prompt(&picker, index);
-            }
+            view.center_prompt(&picker, index);
         }
         if let Some(rewind) = &mut self.rewind {
             if rewind.frames.prepares_in_background() {
@@ -958,6 +981,11 @@ impl App {
             });
         }
         self.remember_rewind_route(window.metadata);
+        // Sibling pages start at the selected prompt. Fill the space above it
+        // from the same branch without delaying its first paint.
+        if matches!(destination, Destination::Sibling { .. }) {
+            self.request_rewind_page(server, SortDirection::Desc, PageDemand::Viewport);
+        }
     }
 
     fn remember_rewind_route(&mut self, metadata: ThreadBranchesReadResponse) {

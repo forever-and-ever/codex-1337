@@ -57,6 +57,10 @@ impl<T: HttpTransport> ResponsesClient<T> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Delegates the same request to the observed transport"
+    )]
     pub async fn stream_request(
         &self,
         request: ResponsesApiRequest,

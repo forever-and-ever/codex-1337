@@ -14,6 +14,7 @@ use codex_rollout::ScanOutcome;
 use super::LocalThreadStore;
 use super::read_thread;
 use super::rollout_lineage::RolloutLineage;
+use super::thread_history::PromptCheckpoint;
 use super::thread_rollout_resolver;
 use crate::LoadThreadHistoryParams;
 use crate::StoredModelContext;
@@ -78,7 +79,9 @@ pub(super) async fn load_from_rollout_path(
             .resolve_rollout_lineage(thread_id, Some(path.to_path_buf()))
             .await?;
         let mut items = lineage
-            .read_with_fallback(store, scan_model_context_from_lineage)
+            .read_with_fallback(store, |lineage| {
+                scan_model_context_from_lineage(store, lineage)
+            })
             .await?;
         items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
         items
@@ -96,6 +99,7 @@ pub(super) async fn load_from_rollout_path(
 
 /// Loads startup context from a fork's frozen inherited prefix.
 pub(super) async fn load_for_fork(
+    store: &LocalThreadStore,
     lineage: RolloutLineage,
     history_base: Option<HistoryPosition>,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
@@ -155,7 +159,7 @@ pub(super) async fn load_for_fork(
     let mut items = match history_base {
         Some(history_base) => {
             let lineage = lineage.truncate_at(history_base).await?;
-            scan_model_context_from_lineage(lineage).await?
+            scan_model_context_from_lineage(store, lineage).await?
         }
         None => Vec::new(),
     };
@@ -164,31 +168,36 @@ pub(super) async fn load_for_fork(
 }
 
 async fn scan_model_context_from_lineage(
+    store: &LocalThreadStore,
     lineage: RolloutLineage,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
-    let scan = tokio::task::spawn_blocking(move || {
-        scan_model_context_from_lineage_blocking(&lineage, || stop.is_closed())
+    let (lineage, scan) = tokio::task::spawn_blocking(move || {
+        let scan = scan_model_context_from_lineage_blocking(&lineage, || stop.is_closed());
+        (lineage, scan)
     })
     .await
     .map_err(|err| ThreadStoreError::Internal {
         message: format!("failed to join model context scan: {err}"),
     })?;
     drop(keep_running);
-    match scan {
-        Ok(items) => Ok(items),
-        Err(err) => Err(ThreadStoreError::Internal {
-            message: format!("failed to scan paginated model context lineage: {err}"),
-        }),
+    let (mut items, checkpoint) = scan.map_err(|err| ThreadStoreError::Internal {
+        message: format!("failed to scan paginated model context lineage: {err}"),
+    })?;
+    if let Some(checkpoint) = checkpoint
+        && let Err(error) = checkpoint.recover(store, &lineage, &mut items).await
+    {
+        tracing::warn!(%error, "could not recover indexed prompt receipts");
     }
+    Ok(items)
 }
 
 fn scan_model_context_from_lineage_blocking(
     lineage: &RolloutLineage,
     is_cancelled: impl Fn() -> bool,
-) -> io::Result<Vec<RolloutItem>> {
+) -> io::Result<(Vec<RolloutItem>, Option<PromptCheckpoint>)> {
     let mut scan = ModelContextScan::default();
-    'segments: for segment in lineage.segments().iter().rev() {
+    for (index, segment) in lineage.segments().iter().enumerate().rev() {
         let file = lineage.reads.open(&segment.rollout_path, &is_cancelled)?;
         let mut scanner = match segment.end.map(|end| end.end_byte_offset) {
             Some(end_byte_offset) => ReverseJsonlScanner::new_at(file, end_byte_offset)?,
@@ -205,10 +214,16 @@ fn scan_model_context_from_lineage_blocking(
             }
             match scan.push(line.item) {
                 ModelContextScanProgress::Continue => {}
-                ModelContextScanProgress::Complete => break 'segments,
+                ModelContextScanProgress::Complete => {
+                    let checkpoint = line.ordinal.map(|ordinal| PromptCheckpoint {
+                        segment: index,
+                        ordinal,
+                    });
+                    return Ok((scan.finish(), checkpoint));
+                }
             }
         }
     }
 
-    Ok(scan.finish())
+    Ok((scan.finish(), None))
 }

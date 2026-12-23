@@ -231,6 +231,7 @@ async fn replay(case: &Case, request: &AnthropicRequest, chunks: Vec<Vec<u8>>) -
         },
         Arc::new(NoAuth),
     );
+    #[expect(clippy::disallowed_methods, reason = "Standalone provider probe")]
     let mut events = client
         .stream_request(request.clone(), AnthropicStreamOptions::default())
         .await?;

@@ -163,8 +163,9 @@ async fn responses_stream_includes_subagent_header_on_review() {
         internal_chat_message_metadata_passthrough: None,
     }];
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &Arc::new(prompt),
             &model_info,
             &session_telemetry,
@@ -311,8 +312,9 @@ async fn responses_stream_includes_subagent_header_on_other() {
         internal_chat_message_metadata_passthrough: None,
     }];
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &Arc::new(prompt),
             &model_info,
             &session_telemetry,
@@ -444,8 +446,9 @@ async fn responses_respects_model_info_overrides_from_config() {
         internal_chat_message_metadata_passthrough: None,
     }];
 
+    #[expect(clippy::disallowed_methods, reason = "Standalone transport test")]
     let mut stream = client_session
-        .stream(
+        .stream_auxiliary(
             &Arc::new(prompt),
             &model_info,
             &session_telemetry,

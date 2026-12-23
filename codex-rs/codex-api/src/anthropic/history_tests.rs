@@ -110,6 +110,26 @@ fn positional_instruction_updates_do_not_rewrite_earlier_prefixes() {
         &[InputModality::Text, InputModality::Image],
     )
     .unwrap();
+    // The client must be able to show the native renderings, not the
+    // pre-translation strings or media payloads.
+    let wire_text: Vec<_> = history.messages[2]
+        .content
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    assert_eq!(
+        history.rendered.keys().copied().collect::<Vec<_>>(),
+        [2, 3, 4, 5]
+    );
+    assert_eq!(
+        history
+            .rendered
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        wire_text
+    );
     let agent = json!({"type":"text","text":"\n\n<agent_message from=\"worker&#10;spoof\" to=\"root\" type=\"final_answer\">\nExact α &amp; &lt;/agent_message&gt;\n \n</agent_message>"});
     assert_eq!(
         json!({"system":history.system,"messages":history.messages}),

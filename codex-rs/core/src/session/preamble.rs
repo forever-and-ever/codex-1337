@@ -15,7 +15,6 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_protocol::protocol::TokenUsage;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::ToolSpec;
 use codex_utils_output_truncation::count_o200k_text;
@@ -24,10 +23,12 @@ use serde_json::Value;
 
 use super::Session;
 use super::TurnContext;
+use super::context_feed::Submission;
 use crate::client_common::Prompt;
 use crate::context::BaseInstructionsFragment;
 use crate::context::is_contextual_user_fragment;
-use tokio_util::task::AbortOnDropHandle;
+use codex_context_fragments::ContextualUserFragment as _;
+use codex_context_fragments::SideConversationPolicy;
 
 pub(super) struct InjectedText {
     pub(super) role: String,
@@ -49,48 +50,45 @@ impl PreambleTools<'_> {
     }
 }
 
-/// The initial context already reported for this window, not a rolling inventory.
-pub(crate) struct PreambleMark {
+/// A cold fork can acquire a fresh accounting ID without a new input
+/// window. Only a replacement history cuts off its inherited preamble.
+pub(super) fn restored_window(
+    rollout: &[codex_history::RolloutItem],
     window_id: codex_protocol::ContextWindowId,
-    parts: Vec<PreamblePart>,
-    sources: Vec<codex_protocol::ContextSource>,
-}
-
-impl PreambleMark {
-    pub(super) fn restore(
-        rollout: &[codex_history::RolloutItem],
-        window_id: codex_protocol::ContextWindowId,
-    ) -> Option<codex_protocol::ContextWindowId> {
-        let mut legacy_window = true;
-        for item in rollout.iter().rev() {
-            match item {
-                codex_history::RolloutItem::Compacted(_) => legacy_window = false,
-                codex_history::RolloutItem::EventMsg {
-                    event:
-                        EventMsg::ItemCompleted(ItemCompletedEvent {
-                            item: TurnItem::Preamble(item),
-                            ..
-                        }),
-                    ..
-                } if item
+) -> Option<codex_protocol::ContextWindowId> {
+    let mut current_segment = true;
+    for item in rollout.iter().rev() {
+        match item {
+            codex_history::RolloutItem::Compacted(_) => current_segment = false,
+            codex_history::RolloutItem::EventMsg {
+                event:
+                    EventMsg::ItemCompleted(ItemCompletedEvent {
+                        item: TurnItem::Preamble(item),
+                        ..
+                    }),
+                ..
+            } if current_segment
+                || item
                     .window_id
                     .as_deref()
-                    .map_or(legacy_window, |id| id == window_id.to_string()) =>
-                {
-                    return Some(window_id);
-                }
-                _ => {}
+                    .is_some_and(|id| id == window_id.to_string()) =>
+            {
+                return Some(window_id);
             }
+            _ => {}
         }
-        None
     }
+    None
 }
 
 impl Session {
-    pub(super) async fn prepare_preamble(
+    /// Publish the actual opening sources before dispatch. Cancellation
+    /// during the census cancels the request too, never just its evidence.
+    pub(super) async fn disclose_preamble(
         &self,
-        prompt: &Prompt,
-    ) -> Option<AbortOnDropHandle<PreambleMark>> {
+        turn_context: &TurnContext,
+        input: &Submission<'_>,
+    ) -> Option<String> {
         let window_id = {
             let state = self.state.lock().await;
             let id = state.auto_compact_window_ids().window_id.clone();
@@ -99,107 +97,28 @@ impl Session {
             }
             id
         };
-        // The first history declaration is the window's prefix. Later declarations
-        // are append-only changes, already billed as step admission arrivals.
-        let tools = if prompt.tools.is_empty() {
-            prompt
-                .input
-                .iter()
-                .find_map(|item| match item {
-                    ResponseItem::AdditionalTools { tools, .. } => {
-                        Some(PreambleTools::History(Cow::Borrowed(tools.as_ref())))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| PreambleTools::Direct(Arc::clone(&prompt.tools)))
-        } else {
-            PreambleTools::Direct(Arc::clone(&prompt.tools))
-        };
-        let base_part = prompt.input.iter().enumerate().find_map(|(index, item)| {
-            BaseInstructionsFragment::part_index(item).map(|part| (index, part))
-        });
-        let instructions = if prompt.base_instructions.text.is_empty() {
-            base_part
-                .and_then(|(index, _)| BaseInstructionsFragment::text(&prompt.input[index]))
-                .unwrap_or_default()
-        } else {
-            &prompt.base_instructions.text
-        };
-        let instructions = instructions.to_string();
-        let tools = tools.into_owned();
-        let context: Vec<InjectedText> = prompt
-            .input
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                let ResponseItem::Message { role, content, .. } = item else {
-                    return None;
-                };
-                Some((index, role, content))
-            })
-            .flat_map(|(index, role, content)| {
-                content
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(part, content)| {
-                        if base_part == Some((index, part)) {
-                            return None;
-                        }
-                        match content {
-                            ContentItem::InputText { text }
-                                if role == "developer"
-                                    || role == "system"
-                                    || is_contextual_user_fragment(content) =>
-                            {
-                                Some(InjectedText {
-                                    role: role.clone(),
-                                    text: text.clone(),
-                                })
-                            }
-                            _ => None,
-                        }
-                    })
-            })
-            .collect();
-        Some(AbortOnDropHandle::new(tokio::task::spawn_blocking(
-            move || {
-                let sources = context_sources(&instructions, &tools, &context);
-                let parts = census(&instructions, &tools, context);
-                PreambleMark {
-                    window_id,
-                    parts,
-                    sources,
-                }
-            },
-        )))
-    }
-
-    /// Emits the census as its own item, never part of the response's completion record:
-    /// each rollout line projects at most one item.
-    pub(super) async fn record_preamble(
-        &self,
-        turn_context: &TurnContext,
-        mark: PreambleMark,
-        response_id: &str,
-        usage: Option<&TokenUsage>,
-    ) {
-        let PreambleMark {
-            window_id,
-            parts,
-            sources,
-        } = mark;
-        self.state.lock().await.preamble_window = Some(window_id.clone());
+        let (instructions, tools, context) =
+            opening(input.prompt, input.declarations.as_deref(), input.native);
+        let sources = context_sources(&instructions, &tools, &context);
+        let parts = tokio::task::spawn_blocking(move || census(&instructions, &tools, context))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "preamble census failed");
+                Vec::new()
+            });
+        let response_id = format!("context:{window_id}");
         let turn_id = &turn_context.sub_id;
         let completed_at_ms = crate::turn_timing::now_unix_timestamp_ms();
+        let id = format!("preamble:{turn_id}:{response_id}");
         let preamble = PreambleItem {
-            id: format!("preamble:{turn_id}:{response_id}"),
-            response_id: response_id.to_string(),
+            id: id.clone(),
+            response_id,
             window_id: Some(window_id.to_string()),
             parts,
             raw: None,
             sources,
             change: None,
-            reported_input_tokens: usage.and_then(|usage| u64::try_from(usage.input_tokens).ok()),
+            reported_input_tokens: None,
         };
         self.send_event(
             turn_context,
@@ -213,7 +132,93 @@ impl Session {
             }),
         )
         .await;
+        self.state.lock().await.preamble_window = Some(window_id);
+        Some(id)
     }
+}
+
+fn opening(
+    prompt: &Prompt,
+    declarations: Option<&str>,
+    native: Option<&codex_api::AnthropicRequest>,
+) -> (String, PreambleTools<'static>, Vec<InjectedText>) {
+    // The first history declaration is the window's prefix. Later declarations
+    // are append-only changes, already billed as step admission arrivals.
+    let tools = if prompt.tools.is_empty() {
+        prompt
+            .input
+            .iter()
+            .find_map(|item| match item {
+                ResponseItem::AdditionalTools { tools, .. } => {
+                    Some(PreambleTools::History(Cow::Borrowed(tools.as_ref())))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| PreambleTools::Direct(Arc::clone(&prompt.tools)))
+    } else {
+        PreambleTools::Direct(Arc::clone(&prompt.tools))
+    };
+    // Native adapters can change names, flatten namespaces and rewrite
+    // schemas. The declarations are the provider's, not the router's.
+    let tools = match (&tools, declarations) {
+        (PreambleTools::Direct(_), Some(raw)) => serde_json::from_str::<Vec<Value>>(raw)
+            .map(|values| PreambleTools::History(Cow::Owned(values)))
+            .unwrap_or(tools),
+        _ => tools,
+    };
+    let base_part = prompt.input.iter().enumerate().find_map(|(index, item)| {
+        BaseInstructionsFragment::part_index(item).map(|part| (index, part))
+    });
+    let instructions = if prompt.base_instructions.text.is_empty() {
+        base_part
+            .and_then(|(index, _)| BaseInstructionsFragment::text(&prompt.input[index]))
+            .unwrap_or_default()
+    } else {
+        &prompt.base_instructions.text
+    };
+    let instructions = instructions.to_string();
+    let tools = tools.into_owned();
+    let context: Vec<InjectedText> = prompt
+        .input
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let ResponseItem::Message { role, content, .. } = item else {
+                return None;
+            };
+            if native.is_some_and(|request| request.renderings().contains_key(&index))
+                || crate::context::ForkNotice::is_notice(item)
+            {
+                return None;
+            }
+            Some((index, role, content))
+        })
+        .flat_map(|(index, role, content)| {
+            content
+                .iter()
+                .enumerate()
+                .filter_map(move |(part, content)| {
+                    if base_part == Some((index, part)) {
+                        return None;
+                    }
+                    match content {
+                        ContentItem::InputText { text }
+                            if role == "developer"
+                                && !SideConversationPolicy::matches_text(text)
+                                || role == "system"
+                                || role == "user" && is_contextual_user_fragment(content) =>
+                        {
+                            Some(InjectedText {
+                                role: role.clone(),
+                                text: text.clone(),
+                            })
+                        }
+                        _ => None,
+                    }
+                })
+        })
+        .collect();
+    (instructions, tools, context)
 }
 
 #[expect(

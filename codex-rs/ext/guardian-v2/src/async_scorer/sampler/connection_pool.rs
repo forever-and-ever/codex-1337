@@ -625,6 +625,10 @@ impl ConnectionPool {
 }
 
 impl ConnectionLease {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Private Guardian review; not a conversation turn"
+    )]
     pub(super) async fn stream_request(
         &self,
         request: &ResponsesApiRequest,

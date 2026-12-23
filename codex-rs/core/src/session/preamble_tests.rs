@@ -1,4 +1,6 @@
+use super::context_sources;
 use super::exec_sections;
+use super::opening;
 use crate::context::ContextualUserFragment;
 use codex_code_mode::CodeModeToolKind;
 use codex_code_mode::ImageDetailVisibility;
@@ -11,8 +13,8 @@ use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 
 /// The census parses headings that `build_exec_tool_description` renders in another crate.
-#[tokio::test]
-async fn exec_sections_split_the_rendered_nested_tools_losslessly() {
+#[test]
+fn exec_sections_split_the_rendered_nested_tools_losslessly() {
     let tool = |name: &str| ToolDefinition {
         summary: String::new(),
         name: name.to_string(),
@@ -47,7 +49,7 @@ async fn exec_sections_split_the_rendered_nested_tools_losslessly() {
     assert_eq!(rejoined, description);
     // Delimiter-looking user text must never acquire declaration provenance.
     let text = "α\n--- Tool declarations ---\n{\"not\":\"a schema\"}\n";
-    let sources = super::context_sources(
+    let sources = context_sources(
         text,
         &super::PreambleTools::History(std::borrow::Cow::Borrowed(&[])),
         &[super::InjectedText {
@@ -104,15 +106,9 @@ async fn exec_sections_split_the_rendered_nested_tools_losslessly() {
         output_schema_strict: false,
         cyber_access_program: None,
     };
-    let (session, _) = Box::pin(crate::session::tests::make_session_and_context()).await;
-    let mark = session
-        .prepare_preamble(&prompt)
-        .await
-        .unwrap()
-        .await
-        .unwrap();
+    let (instructions, tools, context) = opening(&prompt, None, None);
     assert_eq!(
-        mark.sources,
+        context_sources(&instructions, &tools, &context),
         vec![
             codex_protocol::ContextSource::Prompt {
                 label: "Base instructions".into(),

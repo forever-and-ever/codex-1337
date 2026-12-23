@@ -111,7 +111,7 @@ impl TranscriptView {
         }
         let searching = self.search.has_active_query();
         let reading = match self.position {
-            Position::Reading(anchor) | Position::PromptEnd(anchor) => Some(anchor.key),
+            Position::Reading(anchor) | Position::CenteredPrompt(anchor) => Some(anchor.key),
             Position::Latest => None,
         };
         let visible = self.visible.iter().any(|row| {

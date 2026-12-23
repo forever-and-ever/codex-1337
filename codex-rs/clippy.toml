@@ -7,6 +7,16 @@ await-holding-invalid-types = [
     "tokio::sync::RwLockWriteGuard",
 ]
 disallowed-methods = [
+    { path = "codex_model_provider::openrouter::Client::submit_batch", reason = "TELOS(context-feed): submit only the request released by Dispatch." },
+    { path = "codex_model_provider::openrouter::Client::necessary_live_response", reason = "TELOS(context-feed): the live fallback is only for waived compaction." },
+    { path = "codex_core::ModelClientSession::stream_auxiliary", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::ResponsesClient::stream", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::ResponsesClient::stream_request", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::ResponsesClient::stream_request_with_observer", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::ResponsesWebsocketConnection::stream_request", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::ResponsesWebsocketConnection::stream_request_with_observer", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::AnthropicClient::stream_request", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
+    { path = "codex_api::AnthropicClient::stream_request_with_body_observer", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },
     { path = "ratatui::style::Color::Rgb", reason = "Use ANSI colors, which work better in various terminal themes." },
     { path = "ratatui::style::Color::Indexed", reason = "Use ANSI colors, which work better in various terminal themes." },
     { path = "ratatui::style::Stylize::white", reason = "Avoid hardcoding white; prefer default fg or dim/bold. Exception: Disable this rule if rendering over a hardcoded ANSI background." },

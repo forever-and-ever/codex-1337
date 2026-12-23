@@ -15,6 +15,8 @@ use crate::responses_retry::ResponsesStreamRequest;
 use crate::responses_retry::ResponsesStreamRetryState;
 use crate::responses_retry::handle_response_stream_error;
 use crate::session::RequestEffortUsage;
+use crate::session::context_feed::Dispatch;
+use crate::session::context_feed::Waiver;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::step_settings::ResolvedStepSettings;
@@ -112,7 +114,7 @@ pub(super) async fn request(
                 .reasoning_effort_for_request(settings, RequestEffortUsage::Compaction)
                 .await;
             let send = client_session.open_model_response(
-                prompt,
+                Dispatch::exempt(prompt, Waiver::Compaction),
                 model_info,
                 &step_context.session_telemetry,
                 SamplingOptions {

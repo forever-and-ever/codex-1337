@@ -8,8 +8,10 @@ use crate::app_server_session::SideChatStorage;
 use crate::sidebar_chooser::side_chat_label;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
+use codex_protocol::step_admission::ArrivalSource;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -20,7 +22,7 @@ pub(super) async fn ask(
     model: &wiremock::MockServer,
     thread: ThreadId,
     text: &str,
-) -> Result<responses::ResponsesRequest> {
+) -> Result<(responses::ResponsesRequest, Vec<ArrivalSource>)> {
     let response_id = uuid::Uuid::new_v4().to_string();
     let item_id = format!("reply-{response_id}");
     let mock = responses::mount_sse_once(
@@ -46,12 +48,22 @@ pub(super) async fn ask(
             },
         })
         .await?;
+    let mut arrivals = Vec::new();
     loop {
         let event = server.next_event().await.expect("connected app-server");
-        if let AppServerEvent::ServerNotification(n) = event.event
-            && matches!(n.as_ref(), ServerNotification::TurnCompleted(t) if t.thread_id == thread.to_string())
-        {
-            return Ok(mock.single_request());
+        let AppServerEvent::ServerNotification(n) = event.event else {
+            continue;
+        };
+        match n.as_ref() {
+            ServerNotification::ItemCompleted(done) if done.thread_id == thread.to_string() => {
+                if let ThreadItemPayload::Arrival(row) = &done.item.payload {
+                    arrivals.push(row.source.clone());
+                }
+            }
+            ServerNotification::TurnCompleted(t) if t.thread_id == thread.to_string() => {
+                return Ok((mock.single_request(), arrivals));
+            }
+            _ => {}
         }
     }
 }
@@ -96,7 +108,7 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
         /*initial_user_message*/ None,
     )
     .await?;
-    let parent_request = ask(&mut server, &model, parent, "Parent question").await?;
+    let (parent_request, _) = ask(&mut server, &model, parent, "Parent question").await?;
     assert!(
         parent_request
             .message_input_texts("developer")
@@ -120,7 +132,8 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
     server.apply_session_observations(prepared.observations)?;
     let fork = prepared.result?;
     assert_eq!(fork.session.reasoning_effort, None);
-    let child = ask(&mut server, &model, fork.session.thread_id, "Side question").await?;
+    let (child, arrivals) =
+        ask(&mut server, &model, fork.session.thread_id, "Side question").await?;
     assert_eq!(child.body_json()["reasoning"]["effort"], "disabled");
     assert!(child.input().starts_with(&parent_request.input()));
     assert_eq!(
@@ -148,12 +161,15 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
         assert!(policy.contains("Scheduled updates"));
         assert!(policy.contains("main conversation without calling create_worktree"));
     }
-    assert!(
-        child
-            .message_input_texts("user")
-            .iter()
-            .any(|text| text.starts_with("Side conversation boundary."))
-    );
+    let boundary = child
+        .message_input_texts("user")
+        .into_iter()
+        .find(|text| text.starts_with("Side conversation boundary."))
+        .expect("side-chat boundary");
+    let expected = ArrivalSource::Captured {
+        blocks: vec![policy, boundary],
+    };
+    assert_eq!(arrivals.iter().filter(|row| **row == expected).count(), 1);
 
     // A resumed parent can have no saved effort even when config.toml selects Persistent.
     app.chat_widget.set_reasoning_effort(/*effort*/ None);
