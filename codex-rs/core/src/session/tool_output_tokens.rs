@@ -10,18 +10,23 @@ use codex_protocol::items::ToolOutputTokensItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
+use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_rollout::RolloutItem;
+use codex_utils_image::PromptImageDecoder;
+use codex_utils_image::PromptImageMode;
+use codex_utils_image::PromptImageResizeLimits;
+use std::sync::Arc;
 
 pub(super) struct CapturedOutput {
     id: String,
     call_id: String,
     body: FunctionCallOutputBody,
-    /// Whether the accepted body was pure text. `body` keeps only the text parts, so a
-    /// mixed-media body records no count instead of a misleading text subtotal.
+    /// A media attachment makes a text-only token subtotal misleading, even
+    /// when the transcript doesn't carry a preview.
     countable: bool,
     tool: Option<ToolName>,
     owner: Option<codex_protocol::code_mode::CodeModeOwner>,
@@ -78,7 +83,11 @@ pub(super) fn capture(history: &ContextManager, previous_len: usize) -> Vec<Capt
                         items
                             .iter()
                             .filter(|item| {
-                                matches!(item, FunctionCallOutputContentItem::InputText { .. })
+                                matches!(
+                                    item,
+                                    FunctionCallOutputContentItem::InputText { .. }
+                                        | FunctionCallOutputContentItem::InputImage { .. }
+                                )
                             })
                             .cloned()
                             .collect(),
@@ -105,6 +114,62 @@ pub(super) fn capture(history: &ContextManager, previous_len: usize) -> Vec<Capt
             })
         })
         .collect()
+}
+
+// The model's full result already lives in history. Bound the separate
+// transcript copy, retaining an image slot even when pixels are unavailable.
+// Run only after releasing the history lock. Never resolve URLs or file IDs.
+async fn project_images(body: &mut FunctionCallOutputBody) {
+    let FunctionCallOutputBody::ContentItems(items) = body else {
+        return;
+    };
+    let mut slots = 4_usize;
+    let mut budget = 512 * 1024;
+    for item in items {
+        let FunctionCallOutputContentItem::InputImage { image, .. } = item else {
+            continue;
+        };
+        let source = std::mem::replace(
+            image,
+            ImageReference::Inline {
+                image_url: Arc::default(),
+            },
+        );
+        let ImageReference::Inline { image_url } = source else {
+            continue;
+        };
+        if slots == 0
+            || budget == 0
+            || image_url.len() > 24 * 1024 * 1024
+            || codex_utils_image::parse_base64_image_data_url(&image_url).is_none()
+        {
+            continue;
+        }
+        slots -= 1;
+        let preview = if image_url.len() <= 96 * 1024 {
+            image_url
+        } else {
+            let Ok(Ok(resized)) = tokio::task::spawn_blocking(move || {
+                codex_utils_image::load_data_url_for_prompt_uncached(
+                    &image_url,
+                    PromptImageMode::ResizeWithLimits(PromptImageResizeLimits {
+                        max_dimension: 512,
+                        max_patches: 64,
+                    }),
+                    PromptImageDecoder::Sanitizer,
+                )
+            })
+            .await
+            else {
+                continue;
+            };
+            Arc::from(resized.into_data_url())
+        };
+        if preview.len() <= budget {
+            budget -= preview.len();
+            *image = ImageReference::Inline { image_url: preview };
+        }
+    }
 }
 
 impl Session {
@@ -136,10 +201,11 @@ impl Session {
         // Nested tool rows describe execution, not the text JavaScript chose to emit.
         // Publish that returned batch before asynchronous counting so its footer has
         // a stable transcript position even when counting finishes after the turn.
-        for output in &outputs {
+        for output in &mut outputs {
             if let Some(tool) = &output.tool {
-                // The audit surface observes text, not duplicate multi-megabyte media.
-                // Preserve captured text blocks and their IDs without reserializing results.
+                if !output.countable {
+                    project_images(&mut output.body).await;
+                }
                 self.send_event_with_owner(
                     turn,
                     EventMsg::ItemCompleted(ItemCompletedEvent {

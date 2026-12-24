@@ -509,13 +509,7 @@ impl ChatWidget {
                 self.on_view_image_tool_call(id, path, timestamp);
             }
             ThreadItemPayload::ImageGeneration(item) => {
-                self.on_image_generation_end(
-                    item.id,
-                    item.status,
-                    item.revised_prompt,
-                    item.saved_path,
-                    timestamp,
-                );
+                self.on_image_generation_end(item, timestamp);
             }
             ThreadItemPayload::EnteredReviewMode { review, .. } => {
                 if from_replay {

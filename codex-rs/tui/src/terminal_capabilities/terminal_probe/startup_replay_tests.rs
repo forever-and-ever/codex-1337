@@ -1,22 +1,31 @@
 use super::MAX_REPLAYED_OSC_BYTES;
 use super::parse_startup_input;
-
-#[test]
-fn startup_replay_recovers_bidi_report_without_consuming_typeahead() {
-    let input = b"left\x1b[8;2$yright";
-    let parsed = parse_startup_input(input, /*probe_bidi*/ true);
-    assert_eq!(parsed.replay, b"leftright");
-    assert_eq!(parsed.implicit_bidi, Some(false));
-    let unprobed = parse_startup_input(input, /*probe_bidi*/ false);
-    assert_eq!(unprobed.replay, input);
-    assert_eq!(unprobed.implicit_bidi, None);
-}
 #[cfg(unix)]
 use super::pending_color_replies;
 use pretty_assertions::assert_eq;
 
+#[test]
+fn startup_replay_recovers_direct_reports_without_consuming_typeahead() {
+    let input = b"left\x1b[8;2$y\x1b_Gi=31;OK\x1b\\right";
+    let parsed = parse_startup_input(input, /*probe_direct_modes*/ true);
+    assert_eq!(parsed.replay, b"leftright");
+    assert_eq!(parsed.implicit_bidi, Some(false));
+    assert!(parsed.kitty_graphics);
+    let paste = b"\x1b[200~\x1b_Gi=31;OK\x1b\\\x1b[201~";
+    let pasted = parse_startup_input(paste, true);
+    assert_eq!(pasted.replay, paste);
+    assert!(!pasted.kitty_graphics);
+    let unprobed = parse_startup_input(input, /*probe_direct_modes*/ false);
+    assert_eq!(unprobed.replay, input);
+    assert_eq!(unprobed.implicit_bidi, None);
+    assert!(!unprobed.kitty_graphics);
+    let rejected = parse_startup_input(b"\x1b_Gi=31;EINVAL:bad request\x1b\\typed", true);
+    assert!(!rejected.kitty_graphics);
+    assert_eq!(rejected.replay, b"typed");
+}
+
 fn startup_replay_input(input: &[u8]) -> Vec<u8> {
-    parse_startup_input(input, /*probe_bidi*/ false).replay
+    parse_startup_input(input, /*probe_direct_modes*/ false).replay
 }
 
 #[test]
@@ -53,19 +62,19 @@ fn startup_replay_omits_terminal_color_replies_interleaved_with_bracketed_paste(
     let input = b"prefix\x1b[?2004;1$y\x1b[200~hello\x1b]10;rgb:eeee/eeee/eeee\x07 \
         \x1b[?2004;3$y\x1b]11;rgb:1111/1111/1111\x1b\\world\x1b[201~suffix";
 
-    let parsed = parse_startup_input(input, /*probe_bidi*/ false);
+    let parsed = parse_startup_input(input, /*probe_direct_modes*/ false);
     assert_eq!(parsed.replay, b"prefix\x1b[200~hello world\x1b[201~suffix");
     assert!(!parsed.pending_color_replies.foreground);
     assert!(!parsed.pending_color_replies.background);
 
     let unfinished_paste = b"\x1b[200~hello\x1b]10;rgb:eeee/eeee/eeee\x07 world";
-    let parsed = parse_startup_input(unfinished_paste, /*probe_bidi*/ false);
+    let parsed = parse_startup_input(unfinished_paste, /*probe_direct_modes*/ false);
     assert_eq!(parsed.replay, b"\x1b[200~hello world");
     assert!(!parsed.pending_color_replies.foreground);
     assert!(parsed.pending_color_replies.background);
 
     let unrelated_osc = b"\x1b[200~\x1b]52;preserve me\x07\x1b[201~";
-    let parsed = parse_startup_input(unrelated_osc, /*probe_bidi*/ false);
+    let parsed = parse_startup_input(unrelated_osc, /*probe_direct_modes*/ false);
     assert_eq!(parsed.replay, unrelated_osc);
     assert!(parsed.pending_color_replies.foreground);
     assert!(parsed.pending_color_replies.background);
@@ -87,7 +96,7 @@ fn bidi_replies_interleaved_with_paste_are_consumed_only_when_queried() {
         (4, Some(false)),
     ] {
         let input = format!("typed\x1b[200~a\x1b[8;{mode}$yb\x1b[201~").into_bytes();
-        let parsed = parse_startup_input(&input, /*probe_bidi*/ true);
+        let parsed = parse_startup_input(&input, /*probe_direct_modes*/ true);
         assert_eq!(
             (parsed.replay, parsed.implicit_bidi),
             (b"typed\x1b[200~ab\x1b[201~".to_vec(), implicit)
@@ -133,6 +142,9 @@ fn pending_color_paste_and_interrupted_replies_stay_pending() {
 
 #[test]
 fn alternate_scroll_probe_response_is_not_replayed_as_input() {
-    let parsed = parse_startup_input(b"before\x1b[?1007;1$yafter", /*probe_bidi*/ false);
+    let parsed = parse_startup_input(
+        b"before\x1b[?1007;1$yafter",
+        /*probe_direct_modes*/ false,
+    );
     assert_eq!(parsed.replay, b"beforeafter");
 }

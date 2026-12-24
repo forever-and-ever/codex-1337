@@ -121,6 +121,7 @@ impl Invalidation {
 }
 
 struct Snapshot {
+    pictures: Vec<crate::inline_graphics::Placement>,
     buffer: Buffer,
     size: Size,
     cursor: Option<Position>,
@@ -141,6 +142,7 @@ enum Operation {
     Bytes(Vec<u8>),
     Frame(Snapshot),
     Patch(Patch),
+    RetirePictures,
 }
 
 struct FrameJob {
@@ -155,6 +157,7 @@ enum Job {
     /// A synchronized transaction without a replaceable buffer.
     Update(Vec<Operation>),
     Barrier,
+    RetirePictures,
     Stop,
 }
 
@@ -439,7 +442,9 @@ impl CaptureGuard {
             .iter()
             .enumerate()
             .rev()
-            .take_while(|(_, entry)| !matches!(entry.job, Job::Barrier | Job::Stop))
+            .take_while(|(_, entry)| {
+                !matches!(entry.job, Job::Barrier | Job::RetirePictures | Job::Stop)
+            })
             .find_map(|(index, entry)| matches!(entry.job, Job::Frame(_)).then_some(index));
         if let Some(index) = pending {
             let Envelope {
@@ -457,7 +462,7 @@ impl CaptureGuard {
             // A later paint may absorb the invalidation, not the terminal
             // transition. Preserve its transaction ahead of intervening controls.
             old.operations
-                .retain(|op| matches!(op, Operation::Bytes(_)));
+                .retain(|op| matches!(op, Operation::Bytes(_) | Operation::RetirePictures));
             if !old.operations.is_empty() {
                 state.queue.insert(
                     index,
@@ -507,12 +512,14 @@ pub(super) fn capture_frame(
     size: Size,
     cursor: Option<Position>,
     style: SetCursorStyle,
+    pictures: Vec<crate::inline_graphics::Placement>,
 ) -> bool {
     CAPTURE.with_borrow_mut(|capture| {
         let Some(capture) = capture else {
             return false;
         };
         capture.operations.push(Operation::Frame(Snapshot {
+            pictures,
             buffer: buffer.clone(),
             size,
             cursor,
@@ -696,6 +703,25 @@ pub(crate) fn prepare_panic() {
     }
 }
 
+/// Alternate and primary screens have independent image stores. Release only
+/// our own IDs, on the screen where they were installed, before leaving it.
+pub(crate) fn retire_pictures() -> io::Result<()> {
+    if CAPTURE.with_borrow_mut(|capture| {
+        if let Some(capture) = capture {
+            capture.operations.push(Operation::RetirePictures);
+            true
+        } else {
+            false
+        }
+    }) {
+        return Ok(());
+    }
+    if let Some(shared) = active() {
+        enqueue(&shared, Job::RetirePictures)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn restoration_barrier() -> io::Result<()> {
     // Editor handoff restores modes inside a synchronized frame. Its outer barrier
     // transfers ownership only after that whole update, not halfway through it.
@@ -737,6 +763,7 @@ pub(crate) fn barrier() -> io::Result<()> {
 fn write_snapshot<B: Backend<Error = io::Error> + Write>(
     terminal: &mut Terminal<B>,
     snapshot: Snapshot,
+    gallery: &mut crate::inline_graphics::Gallery,
 ) -> io::Result<[(Instant, Instant); 3]> {
     // Buffer::resize preserves flat cell indexes, not rows. Neither a moved
     // viewport nor a changed screen has a meaningful previous diff buffer.
@@ -755,6 +782,11 @@ fn write_snapshot<B: Backend<Error = io::Error> + Write>(
     let diff_end = Instant::now();
     let write_start = diff_end;
     terminal.present(updates, snapshot.cursor, snapshot.style)?;
+    gallery.present(
+        terminal.backend_mut(),
+        snapshot.pictures,
+        snapshot.invalidate || geometry_changed,
+    )?;
     terminal.swap_buffers();
     let write_end = Instant::now();
     Backend::flush(terminal.backend_mut())?;
@@ -783,6 +815,7 @@ fn write_patch<B: Backend<Error = io::Error> + Write>(
 fn write_update<B: Backend<Error = io::Error> + Write>(
     terminal: &mut Terminal<B>,
     operations: Vec<Operation>,
+    gallery: &mut crate::inline_graphics::Gallery,
 ) -> io::Result<Option<[(Instant, Instant); 3]>> {
     let mut phases = None;
     let written = terminal
@@ -793,9 +826,10 @@ fn write_update<B: Backend<Error = io::Error> + Write>(
                 match operation {
                     Operation::Bytes(bytes) => terminal.backend_mut().write_all(&bytes)?,
                     Operation::Frame(snapshot) => {
-                        phases = Some(write_snapshot(terminal, snapshot)?);
+                        phases = Some(write_snapshot(terminal, snapshot, gallery)?);
                     }
                     Operation::Patch(patch) => write_patch(terminal, &patch)?,
+                    Operation::RetirePictures => gallery.clear(terminal.backend_mut())?,
                 }
             }
             Ok(())
@@ -814,6 +848,7 @@ fn write_update<B: Backend<Error = io::Error> + Write>(
 )]
 fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Terminal<B>) {
     IS_WRITER.set(true);
+    let mut gallery = crate::inline_graphics::Gallery::default();
     loop {
         let envelope = {
             let mut state = shared
@@ -841,7 +876,7 @@ fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Ter
                 .and_then(|()| Write::flush(terminal.backend_mut())),
             Job::Frame(frame) => {
                 let started = Instant::now();
-                let written = write_update(&mut terminal, frame.operations);
+                let written = write_update(&mut terminal, frame.operations, &mut gallery);
                 let ended_at = Instant::now();
                 if let Ok(phases) = &written {
                     let mut phases = phases.unwrap_or([(started, started); 3]);
@@ -855,8 +890,13 @@ fn run<B: Backend<Error = io::Error> + Write>(shared: &Shared, mut terminal: Ter
                 }
                 written.map(|_| ())
             }
-            Job::Update(operations) => write_update(&mut terminal, operations).map(|_| ()),
-            Job::Barrier | Job::Stop => Write::flush(terminal.backend_mut()),
+            Job::Update(operations) => {
+                write_update(&mut terminal, operations, &mut gallery).map(|_| ())
+            }
+            Job::Barrier => Write::flush(terminal.backend_mut()),
+            Job::RetirePictures | Job::Stop => gallery
+                .clear(terminal.backend_mut())
+                .and_then(|()| Write::flush(terminal.backend_mut())),
         };
         let mut state = shared
             .state
@@ -895,6 +935,7 @@ where
         screen_size: Size,
         cursor_position: Option<Position>,
         cursor_style: SetCursorStyle,
+        pictures: Vec<crate::inline_graphics::Placement>,
     ) -> bool {
         let invalidate = self.output_invalidation.take();
         if capture_frame(
@@ -903,6 +944,7 @@ where
             screen_size,
             cursor_position,
             cursor_style,
+            pictures,
         ) {
             self.last_known_cursor_pos = cursor_position.unwrap_or(self.last_known_cursor_pos);
             self.hidden_cursor = cursor_position.is_none();
@@ -933,6 +975,7 @@ where
             screen_size,
             /*cursor_position*/ None,
             SetCursorStyle::DefaultUserShape,
+            Vec::new(),
         ) {
             return Ok(());
         }
@@ -1039,7 +1082,7 @@ mod tests {
                 .into_iter()
                 .filter_map(|operation| match operation {
                     Operation::Frame(frame) => Some(frame),
-                    Operation::Bytes(_) | Operation::Patch(_) => None,
+                    Operation::Bytes(_) | Operation::Patch(_) | Operation::RetirePictures => None,
                 });
             let snapshot = frames.next().expect("one frame");
             assert!(frames.next().is_none());
@@ -1129,7 +1172,8 @@ mod tests {
                     false,
                     size,
                     None,
-                    SetCursorStyle::DefaultUserShape
+                    SetCursorStyle::DefaultUserShape,
+                    Vec::new(),
                 ));
                 current_frame().expect("captured geometry")
             })
@@ -1290,7 +1334,12 @@ mod tests {
         let mut writer = Terminal::with_options(VT100Backend::new(120, 4))?;
         let mut initial = rule(Rect::new(0, 0, 120, 4));
         initial.set_string(0, 2, "old-width transcript rows", Style::default());
-        write_snapshot(&mut writer, capture(&mut ui, initial, screen)?)?;
+        let mut gallery = crate::inline_graphics::Gallery::default();
+        write_snapshot(
+            &mut writer,
+            capture(&mut ui, initial, screen)?,
+            &mut gallery,
+        )?;
 
         // Each geometry axis independently makes a diff invalid: width, viewport
         // origin, and screen size with an otherwise identical viewport.
@@ -1308,7 +1357,7 @@ mod tests {
                 !snapshot.invalidate,
                 "geometry is checked by the writer itself"
             );
-            write_snapshot(&mut writer, snapshot)?;
+            write_snapshot(&mut writer, snapshot, &mut gallery)?;
             assert_rule(&writer, viewport);
         }
 
@@ -1326,7 +1375,7 @@ mod tests {
                 .clear_region(ratatui::backend::ClearType::All)?;
             let snapshot = capture(&mut ui, rule(area), screen)?;
             assert!(snapshot.invalidate, "clear must survive capture");
-            write_snapshot(&mut writer, snapshot)?;
+            write_snapshot(&mut writer, snapshot, &mut gallery)?;
             assert_rule(&writer, area);
             assert!(
                 !capture(&mut ui, rule(area), screen)?.invalidate,

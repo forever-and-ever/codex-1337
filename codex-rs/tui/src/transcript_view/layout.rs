@@ -185,6 +185,7 @@ impl RenderState {
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
 pub(super) struct CellPresentation {
     bidi_layout: bool,
+    surface: Option<crate::inline_graphics::Surface>,
     separated: bool,
     turn_tip_space: bool,
     expanded: bool,

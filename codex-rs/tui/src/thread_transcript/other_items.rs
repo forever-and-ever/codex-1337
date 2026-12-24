@@ -70,11 +70,8 @@ pub(super) fn cells(
             history_cell::new_view_image_tool_call(path, image_origin),
         )),
         ThreadItemPayload::ImageGeneration(item) => {
-            cells.push(Arc::new(history_cell::new_image_generation_call(
-                item.id,
-                &item.status,
-                item.revised_prompt,
-                item.saved_path,
+            cells.push(Arc::new(history_cell::GeneratedImageCell::from_item(
+                item, None,
             )));
         }
         item @ ThreadItemPayload::CollabAgentToolCall { .. } => {

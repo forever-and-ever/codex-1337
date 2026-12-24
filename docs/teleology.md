@@ -524,7 +524,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### no-terminal-pets
 
 - Telos: terminal companions cost neither rendering complexity nor recurring merge work.
-- Holds: no pet picker, assets, animation, terminal-image rendering, settings or slash command remains. Old `[tui]` pet keys are ignored by serde, like other unknown preferences; the schema no longer advertises them.
+- Holds: no pet picker, assets, animation, pet renderer, settings or slash command remains. Old `[tui]` pet keys are ignored by serde, like other unknown preferences; the schema no longer advertises them.
 - Owners: none. Deleted prefixes: `codex-rs/tui/src/pets/`, `codex-rs/tui/src/app/pets.rs`, `codex-rs/tui/src/chatwidget/pets`; pet-only snapshots are deleted too. Resolve modify/delete conflicts with `git rm`.
 - Tripwire: `python scripts/check_removed_capabilities.py --check`; omit `--check` after a merge to re-delete restored capability files and report wiring that needs removal.
 - Pressure: nine release merges from `rust-v0.153.4` to `rust-v0.162.1`: estimated 0.6 modify/delete conflicts, 0.1 orphan files and 1.2 seam files per merge after this cut.
@@ -690,6 +690,15 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Tripwire: `dialogue_mode_keeps_prompts_and_replies` covers dialogue admission and stacking, loaded history, live work, unanswered replies and final-answer witnesses. `dialogue_pages_skip_work_and_rejoin_the_same_prompt` checks the sparse read and the return to work. Gutter: `token_gutter_rounding_color_and_reflow_preserve_source` (`codex-rs/tui/src/transcript_view/text_tests.rs`), `tool_output_disclosure_shows_fixed_token_column` (`codex-rs/tui/src/transcript_view/layout_tests.rs`). Headers and Code Mode blocks: noisy (`codex-rs/tui/src/**/snapshots/*.snap`). Splice-only replacement: none.
 - Pressure: 0.162 #50434 adds keyboard copy selection to the owned transcript; #50808 prunes TUI snapshots; #50109 bounds fullscreen prompts; 0.169 adds a default-off `collapse_turn_details` fold of each prompt's completed activity (`tui/src/transcript_view/turn_details.rs`, config panel, side panes), omitted by owner decision D6 (2026-11-14) because Feed Item folds and Ctrl-click disclosure own folding; `scripts/check_removed_capabilities.py` deletes `turn_details` and rejects the setting.
 - Evidence: 1cf770bb6b, b78ff3aff3, eaefb734ab, ae20fc5bef, cdc2ec4845; 16e9d63de2 omits `collapse_turn_details` (owner decision D6).
+
+### transcript-pictures
+
+- Telos: see attached images where they entered the conversation, without opening a link or changing model input.
+- Holds: a direct terminal must confirm Kitty graphics. A visible attachment can occupy rows but contributes no bytes to copy, search or export. Never fetch links, open remote workspace paths locally, or pass source bytes through as terminal commands. Only the writer can place pictures, and only for the frame it presents. Retire them on screen handoff.
+- Owners: `codex-rs/core/src/session/tool_output_tokens.rs` bounds the human-only copy of a tool result. `codex-rs/tui/src/inline_graphics.rs`, `transcript_view/pictures.rs` and `custom_terminal/output.rs` own rasterization, layout and placement.
+- Tripwire: `visible_slice_moves_without_retransmission_then_retires`, `startup_replay_recovers_direct_reports_without_consuming_typeahead`, `code_mode_can_use_view_image_result_with_image_helper`.
+- Pressure: upstream 0.180 couples its image path to the retired pet renderer. Keep the transcript independent.
+- Evidence: paired fullscreen terminal trial with a synthetic prompt, tool result and generated image, including cold resume.
 
 ### stable-feed-publication
 

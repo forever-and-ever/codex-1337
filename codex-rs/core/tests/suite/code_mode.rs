@@ -7940,6 +7940,30 @@ image(out);
         .and_then(Value::as_str)
         .expect("image helper should emit an input_image item with image_url");
     assert!(emitted_image_url.starts_with("data:image/png;base64,"));
+    // The disclosure belongs to the accepted output (not the nested call).
+    let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
+        test.session_configured
+            .rollout_path
+            .as_deref()
+            .expect("persisted rollout"),
+    )
+    .await?;
+    assert!(history.iter().any(|row| {
+        let codex_rollout::RolloutItem::EventMsg { event, .. } = row else {
+            return false;
+        };
+        let EventMsg::ItemCompleted(done) = event.native_event() else {
+            return false;
+        };
+        let codex_protocol::items::TurnItem::FunctionCallOutput(output) = &done.item else {
+            return false;
+        };
+        output.call_id.as_deref() == Some("call-1")
+            && matches!(&output.output, codex_protocol::models::FunctionCallOutputBody::ContentItems(parts)
+                if matches!(parts.last(), Some(codex_protocol::models::FunctionCallOutputContentItem::InputImage {
+                    image: ImageReference::Inline { image_url }, ..
+                }) if image_url.as_ref() == emitted_image_url))
+    }));
     let (_, emitted_image_base64) = emitted_image_url
         .split_once(',')
         .expect("emitted image should contain a data URL prefix");

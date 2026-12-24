@@ -72,6 +72,7 @@ pub(crate) struct TextLayout {
     text: String,
     rows: Vec<TextRow>,
     projection_bytes: usize,
+    pub(super) pictures: crate::inline_graphics::Strip,
     width: u16,
     preserve_indent: bool,
     pub(super) separated: bool,
@@ -806,7 +807,14 @@ impl TextLayout {
     }
 
     pub(crate) fn row_count(&self) -> usize {
-        self.rows.len()
+        self.rows.len() + self.pictures.rows
+    }
+
+    pub(super) fn picture_at(
+        &self,
+        row: usize,
+    ) -> Option<(&Arc<crate::inline_graphics::Picture>, u16)> {
+        self.pictures.at(row.checked_sub(self.rows.len())?)
     }
 
     #[cfg(test)]
@@ -1308,6 +1316,7 @@ impl TextLayout {
             text,
             rows,
             projection_bytes,
+            pictures: Default::default(),
             width,
             preserve_indent,
             separated: false,

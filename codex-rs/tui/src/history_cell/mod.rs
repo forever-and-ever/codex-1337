@@ -148,6 +148,7 @@ pub(crate) use responding::RespondingCell;
 pub(crate) use responding::streaming_item_id;
 
 mod image_generation;
+pub(crate) use image_generation::GeneratedImageCell;
 mod notices;
 pub(crate) mod notification;
 pub(crate) use notification::NotificationCell;

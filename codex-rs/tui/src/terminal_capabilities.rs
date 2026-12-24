@@ -70,7 +70,7 @@ fn direct_terminal_name() -> Option<TerminalName> {
 }
 
 #[cfg(unix)]
-fn should_probe_bidi() -> bool {
+fn should_probe_direct_modes() -> bool {
     direct_terminal_name().is_some()
 }
 

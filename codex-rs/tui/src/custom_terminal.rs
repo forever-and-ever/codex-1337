@@ -87,6 +87,7 @@ pub struct Frame<'a> {
 
     /// The buffer that is used to draw the current frame
     pub(crate) buffer: &'a mut Buffer,
+    pub(crate) pictures: Vec<crate::inline_graphics::Placement>,
 }
 
 impl Frame<'_> {
@@ -161,6 +162,7 @@ where
     /// Last known size of the terminal. Used to detect if the internal buffers have to be resized.
     pub last_known_screen_size: Size,
     pub(crate) bidi_layout: bool,
+    pub(crate) image_aspect: Option<crate::terminal_aspect::AspectCache>,
     /// Last known position of the cursor. Used to find the new area when the viewport is inlined
     /// and the terminal resized.
     pub last_known_cursor_pos: Position,
@@ -245,6 +247,7 @@ where
                 /*height*/ 0,
             ),
             bidi_layout: false,
+            image_aspect: None,
             last_known_screen_size: screen_size,
             last_known_cursor_pos: cursor_pos,
             visible_history_rows: 0,
@@ -274,6 +277,7 @@ where
             cursor_style: SetCursorStyle::DefaultUserShape,
             viewport_area: self.viewport_area,
             buffer: self.current_buffer_mut(),
+            pictures: Vec::new(),
         }
     }
 
@@ -390,10 +394,12 @@ where
         let cursor_position = frame.cursor_position;
         let hidden_cursor_position = frame.hidden_cursor_position;
         let cursor_style = frame.cursor_style;
+        let mut pictures = frame.pictures;
+        pictures.retain(|image| image.unobstructed(frame.buffer));
         // TELOS(warpaint): cells hold tokens; the frame binds to the pack worn before diffing.
         crate::warpaint::bind_frame(&mut self.buffers[self.current], &mut self.backend)?;
 
-        if self.capture_output_frame(screen_size, cursor_position, cursor_style) {
+        if self.capture_output_frame(screen_size, cursor_position, cursor_style, pictures) {
             return Ok(());
         }
         // Not every terminal or multiplexer hides intermediate cursor moves inside a

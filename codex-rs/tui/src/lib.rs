@@ -138,8 +138,8 @@ mod device_login;
 #[cfg(test)]
 mod embedded_runtime_for_tests;
 mod experimental_features;
-#[cfg(any(test, target_os = "macos"))]
 mod image_decode;
+mod inline_graphics;
 mod markdown_copy;
 mod openrouter;
 mod permission_discovery;

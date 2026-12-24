@@ -348,15 +348,19 @@ pub(crate) struct ViewImageHistoryCell {
 }
 
 impl ViewImageHistoryCell {
+    pub(crate) fn local_path(&self) -> Option<&std::path::Path> {
+        (self.origin == ImagePathOrigin::Local).then(|| std::path::Path::new(&self.path_label))
+    }
+
     /// Off-thread retained-layout preparation owns filesystem validation, never admission or paint.
     pub(crate) fn link_local_image(&self) {
-        if self.origin == ImagePathOrigin::Remote {
+        let Some(path) = self.local_path() else {
             return;
-        }
+        };
         self.link.get_or_init(|| {
             let start = "Viewed image ".len();
             let end = start + crate::width::display_width(&self.path_label);
-            AbsolutePathBuf::try_from(PathBuf::from(&self.path_label))
+            AbsolutePathBuf::try_from(path)
                 .ok()
                 .and_then(|path| TerminalHyperlink::viewed_image(start..end, path.as_path()))
         });

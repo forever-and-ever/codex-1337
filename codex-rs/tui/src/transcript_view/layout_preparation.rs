@@ -417,6 +417,13 @@ impl TranscriptView {
         let selected_plan_view = plan_base.and_then(|_| self.disclosure.plan_overrides.view(cell));
         let presentation = CellPresentation {
             bidi_layout: self.bidi_layout,
+            surface: self.surface.filter(|_| {
+                self.cache.frames.is_some()
+                    && !full_content
+                    && !detailed
+                    && mode == HistoryRenderMode::Rich
+                    && seat.content != Content::Hidden
+            }),
             separated,
             turn_tip_space: self.turn_tip_key == Some(EntryKey::cell(cell)),
             expanded,
@@ -570,6 +577,9 @@ impl TranscriptView {
                     }
                     lines
                 };
+                let mut thumbnails = presentation
+                    .surface
+                    .map(|surface| crate::inline_graphics::Thumbnails::new(surface, width));
                 let invocation =
                     (mode == HistoryRenderMode::Rich && !detailed && content != Content::Hidden)
                         .then(|| {
@@ -584,12 +594,16 @@ impl TranscriptView {
                                 &output_tokens,
                                 &expanded_parts,
                                 Vec::new(),
+                                thumbnails.as_mut(),
                             )
                         })
                         .flatten();
                 let mut layout = if let Some(layout) = invocation {
                     layout
                 } else {
+                    if let Some(thumbnails) = thumbnails.as_mut() {
+                        thumbnails.entry(cell.as_ref());
+                    }
                     match content {
                         Content::Hidden => terminal_layout(Vec::new(), width),
                         Content::Thought => terminal_layout(
@@ -734,6 +748,9 @@ impl TranscriptView {
                         full_content,
                         width,
                     ));
+                }
+                if let Some(thumbnails) = thumbnails {
+                    layout.pictures = thumbnails.finish();
                 }
                 layout.with_brackets(mode == HistoryRenderMode::Rich)
             };

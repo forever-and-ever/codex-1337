@@ -884,6 +884,7 @@ async fn alt_i_sends_pending_steer_immediately_and_keeps_existing_draft() {
     chat.bottom_pane.handle_paste("partial answer".into());
     chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
     let questions = chat.bottom_pane.question_editor().capture();
+    assert_eq!(questions.unanswered_count(), 1);
 
     chat.bottom_pane
         .set_composer_text("first pending steer".to_string(), Vec::new(), Vec::new());

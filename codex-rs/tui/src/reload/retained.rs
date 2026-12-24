@@ -69,6 +69,8 @@ pub(crate) struct TerminalHints {
     pub(crate) bracketed_paste: Option<bool>,
     #[serde(default)]
     pub(crate) implicit_bidi: Option<bool>,
+    #[serde(default)]
+    pub(crate) kitty_graphics: bool,
     pub(crate) alternate_scroll_enabled: Option<bool>,
 }
 

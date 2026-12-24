@@ -515,6 +515,11 @@ copyable and is never sent to a web browser.
 
 ## Pasted images
 
+On a terminal that answers the Kitty graphics probe, the transcript shows
+previews of submitted images and generated pictures. Open a tool’s `[out]`
+to see the images it returned. Each entry can show up to four previews.
+Terminals behind a multiplexer use text labels. Links never trigger downloads.
+
 Pasting an image file pins the local source immediately and copies it in the
 background. You can continue editing while it copies; a draft with that image
 can be sent only after the copy finishes. Under SSH, the terminal client keeps

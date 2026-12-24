@@ -100,6 +100,7 @@ mod imp {
         pub(crate) terminal_app_over_ssh: Option<bool>,
         pub(crate) bracketed_paste: Option<bool>,
         pub(crate) implicit_bidi: Option<bool>,
+        pub(crate) kitty_graphics: bool,
     }
 
     /// Whether the startup probe should query keyboard enhancement support.
@@ -300,10 +301,13 @@ mod imp {
         DA1_SUPPORTED.store(false, Ordering::Relaxed);
         let mut tty = Tty::open()?;
         let query_identity = super::super::should_probe_inline_screen();
-        let probe_bidi = super::super::should_probe_bidi();
+        let probe_direct_modes = super::super::should_probe_direct_modes();
         let mut query = super::bracketed_paste::QUERY.to_vec();
-        if probe_bidi {
+        if probe_direct_modes {
             query.extend_from_slice(b"\x1B[8$p");
+            // A direct RGB query, in the existing startup round trip. Do not
+            // wait for an answer from terminals that ignore graphics.
+            query.extend_from_slice(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
         }
         if keyboard_probe == StartupKeyboardEnhancementProbe::Query {
             query.extend_from_slice(b"\x1B[?u");
@@ -330,10 +334,12 @@ mod imp {
         let super::startup_replay::StartupInput {
             replay,
             implicit_bidi,
+            kitty_graphics,
             pending_color_replies,
-        } = parse_startup_input(&buffer, probe_bidi);
+        } = parse_startup_input(&buffer, probe_direct_modes);
         if let Ok(probe) = &mut result {
             probe.implicit_bidi = implicit_bidi;
+            probe.kitty_graphics = kitty_graphics;
             super::bracketed_paste::observe(probe.bracketed_paste);
         }
         #[cfg(target_os = "linux")]
@@ -717,6 +723,7 @@ mod imp {
                 terminal_app_over_ssh: Some(false),
                 bracketed_paste: None,
                 implicit_bidi: None,
+                kitty_graphics: false,
             };
             let mut saw_supported_keyboard = false;
             update_startup_probe(
@@ -739,6 +746,7 @@ mod imp {
                     terminal_app_over_ssh: Some(false),
                     bracketed_paste: None,
                     implicit_bidi: None,
+                    kitty_graphics: false,
                 }
             );
             assert!(startup_probe_complete(
@@ -757,6 +765,7 @@ mod imp {
                 terminal_app_over_ssh: None,
                 bracketed_paste: None,
                 implicit_bidi: None,
+                kitty_graphics: false,
             };
             let mut supported_keyboard = false;
             let input =
@@ -832,11 +841,12 @@ mod imp {
                     terminal_app_over_ssh: Some(false),
                     bracketed_paste: None,
                     implicit_bidi: None,
+                    kitty_graphics: false,
                 }
             );
             let mut expected_replay = vec![b'x'; 2_048];
             expected_replay.extend_from_slice(b"\x1B[20;10R\x1B[?64;1;2c\x1B[?7u");
-            let parsed = parse_startup_input(&buffer, /*probe_bidi*/ false);
+            let parsed = parse_startup_input(&buffer, /*probe_direct_modes*/ false);
             assert_eq!(
                 (parsed.replay, parsed.implicit_bidi),
                 (expected_replay, None)

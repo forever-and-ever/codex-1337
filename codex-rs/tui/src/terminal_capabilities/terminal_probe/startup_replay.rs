@@ -61,13 +61,14 @@ fn complete_color_frame_end(input: &[u8]) -> Option<usize> {
 pub(super) struct StartupInput {
     pub(super) replay: Vec<u8>,
     pub(super) implicit_bidi: Option<bool>,
+    pub(super) kitty_graphics: bool,
     pub(super) pending_color_replies: crossterm::event::PendingColorReplies,
 }
 
 /// Return typeahead, terminal capabilities, and the color replies still outstanding.
 ///
 /// Keep bounded incomplete OSC prefixes so unread continuations stay parser-framed.
-pub(super) fn parse_startup_input(input: &[u8], probe_bidi: bool) -> StartupInput {
+pub(super) fn parse_startup_input(input: &[u8], probe_direct_modes: bool) -> StartupInput {
     const PASTE_START: &[u8] = b"\x1b[200~";
     const PASTE_END: &[u8] = b"\x1b[201~";
 
@@ -76,6 +77,7 @@ pub(super) fn parse_startup_input(input: &[u8], probe_bidi: bool) -> StartupInpu
     let mut cursor = 0;
     let mut inside_paste = false;
     let mut implicit_bidi = None;
+    let mut kitty_graphics = false;
     while cursor < input.len() {
         if super::bracketed_paste::reply(&input[cursor..]).is_some() {
             cursor += super::bracketed_paste::REPLY_LEN;
@@ -88,7 +90,7 @@ pub(super) fn parse_startup_input(input: &[u8], probe_bidi: bool) -> StartupInpu
             cursor += 11;
             continue;
         }
-        if probe_bidi
+        if probe_direct_modes
             && let Some([0x1b, b'[', b'8', b';', mode @ b'0'..=b'4', b'$', b'y']) =
                 input.get(cursor..cursor + 7)
         {
@@ -129,6 +131,18 @@ pub(super) fn parse_startup_input(input: &[u8], probe_bidi: bool) -> StartupInpu
             continue;
         }
 
+        if probe_direct_modes
+            && let Some(payload) = input[cursor..].strip_prefix(b"\x1b_Gi=31;")
+            && let Some(end) = payload
+                .iter()
+                .take(192)
+                .position(|byte| !matches!(byte, 32..=126))
+            && payload[end..].starts_with(b"\x1b\\")
+        {
+            kitty_graphics |= &payload[..end] == b"OK";
+            cursor += b"\x1b_Gi=31;".len() + end + 2;
+            continue;
+        }
         if input[cursor..].starts_with(PASTE_START) {
             replay.extend_from_slice(PASTE_START);
             cursor += PASTE_START.len();
@@ -152,6 +166,7 @@ pub(super) fn parse_startup_input(input: &[u8], probe_bidi: bool) -> StartupInpu
     StartupInput {
         replay,
         implicit_bidi,
+        kitty_graphics,
         pending_color_replies,
     }
 }

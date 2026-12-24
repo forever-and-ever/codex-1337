@@ -480,12 +480,13 @@ impl Invocations {
         };
         Ports {
             input: available(preferred, formatted),
-            output: available(
-                self.choices
-                    .panel(call.id, item, Port::Output, Panel::Hidden(OutputMode::Fmt)),
-                formatted_output,
-            ),
+            output: available(self.output_panel(call.id, item), formatted_output),
         }
+    }
+
+    fn output_panel(&self, id: &str, item: Option<&str>) -> Panel {
+        self.choices
+            .panel(id, item, Port::Output, Panel::Hidden(OutputMode::Fmt))
     }
 
     pub(super) fn apply(&mut self, id: &str, action: Action) {
@@ -743,6 +744,7 @@ impl Invocations {
             tokens,
             expanded,
             auxiliary,
+            None,
         )
     }
 
@@ -762,6 +764,7 @@ impl Invocations {
         tokens: &super::tool_output_tokens::ToolOutputTokens,
         expanded: &FoldState,
         auxiliary: Vec<HyperlinkLine>,
+        mut thumbnails: Option<&mut crate::inline_graphics::Thumbnails>,
     ) -> Option<TextLayout> {
         let calls = collect(cell);
         if calls.is_empty() {
@@ -820,6 +823,9 @@ impl Invocations {
                 lines.extend(header.lines);
             }
             let body_indent = crate::transcript_geometry::ENTRY_INDENT;
+            if let Some(thumbnails) = thumbnails.as_deref_mut() {
+                thumbnails.invocation(call, self.output_panel(call.id, item).visible());
+            }
             let mut body = self.body(
                 call,
                 item,

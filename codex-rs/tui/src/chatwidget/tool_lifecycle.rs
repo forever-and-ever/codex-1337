@@ -52,20 +52,12 @@ impl ChatWidget {
 
     pub(super) fn on_image_generation_end(
         &mut self,
-        call_id: String,
-        status: String,
-        revised_prompt: Option<String>,
-        saved_path: Option<AbsolutePathBuf>,
+        item: codex_app_server_protocol::ImageGenerationItem,
         timestamp: Option<history_cell::HistoryTimestamp>,
     ) {
         self.flush_answer_stream_with_separator();
-        let mut cell = history_cell::new_image_generation_call(
-            call_id.clone(),
-            &status,
-            revised_prompt,
-            saved_path,
-        );
-        cell.timestamp = timestamp;
+        let call_id = item.id.clone();
+        let cell = history_cell::GeneratedImageCell::from_item(item, timestamp);
         self.add_to_history(history_cell::ToolItemCell::new(call_id, cell));
         self.request_redraw();
     }

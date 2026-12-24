@@ -15,6 +15,7 @@ impl TextLayout {
         size_of::<Self>()
             + self.text.capacity() * 4
             + self.projection_bytes
+            + self.pictures.bytes()
             + self.block_index_bytes()
             + self.logical.capacity() * size_of::<LogicalLine>()
             + self.rows.capacity()
@@ -24,6 +25,7 @@ impl TextLayout {
     pub(in crate::transcript_view) fn same_presentation(&self, other: &Self) -> bool {
         self.heading.bullet_sites == other.heading.bullet_sites
             && self.text == other.text
+            && self.pictures == other.pictures
             && self.width == other.width
             && self.separated == other.separated
             && self.disclosure == other.disclosure

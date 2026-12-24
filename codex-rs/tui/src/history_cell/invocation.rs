@@ -18,6 +18,7 @@ use crate::history_cell::activity_parts::FoldState;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
+use codex_protocol::models::ImageReference;
 use codex_protocol::tool_input::ToolInput;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -465,6 +466,19 @@ impl Invocation<'_> {
             .or_else(|| self.outputs.first().map(|output| output.name()))
     }
 
+    pub(crate) fn output_images(&self) -> impl Iterator<Item = &ImageReference> {
+        self.outputs.iter().flat_map(|output| {
+            let parts: &[_] = match output.captured_output() {
+                FunctionCallOutputBody::Text(_) => &[],
+                FunctionCallOutputBody::ContentItems(items) => items,
+            };
+            parts.iter().filter_map(|part| match part {
+                FunctionCallOutputContentItem::InputImage { image, .. } => Some(image),
+                _ => None,
+            })
+        })
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         match &self.source {
             Source::Code(block) => block.is_active(),
@@ -477,6 +491,15 @@ impl Invocation<'_> {
     }
 
     pub(crate) fn title(&self, input: Option<&ToolInput>) -> Line<'static> {
+        if let Source::Cells(cells) = &self.source
+            && let Some(heading) = cells.iter().find_map(|cell| {
+                cell.as_any()
+                    .downcast_ref::<super::GeneratedImageCell>()?
+                    .heading()
+            })
+        {
+            return heading;
+        }
         let title = if let Source::Code(block) = self.source {
             format!("Code Mode ({})", block.tetrad())
         } else if let Some(language) = self.script_language(input) {
@@ -568,6 +591,8 @@ impl Invocation<'_> {
                 .all(|output| output.is_empty_completed_return())
         {
             title.push_span(" · no output".dim());
+        } else if self.output_images().next().is_some() {
+            title.push_span(" · image".dim());
         }
         title
     }

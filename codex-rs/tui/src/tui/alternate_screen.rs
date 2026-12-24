@@ -201,6 +201,7 @@ impl AlternateScreen {
 
     /// Release input modes without changing the screen, so an editor can take it over.
     pub(super) fn release_input(&self, writer: &mut impl Write) -> Result<()> {
+        let pictures = crate::custom_terminal::output::retire_pictures();
         self.input_configured
             .store(/*val*/ false, Ordering::Relaxed);
         let mouse_result = self.disable_mouse(writer);
@@ -221,7 +222,10 @@ impl AlternateScreen {
             Ok(())
         };
         let scroll_result = self.restore_scroll(writer);
-        mouse_result.and(keyboard_result).and(scroll_result)
+        pictures
+            .and(mouse_result)
+            .and(keyboard_result)
+            .and(scroll_result)
     }
 
     fn restore_scroll(&self, writer: &mut impl Write) -> Result<()> {

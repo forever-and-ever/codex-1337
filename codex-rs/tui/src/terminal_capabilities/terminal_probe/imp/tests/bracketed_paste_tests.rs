@@ -19,6 +19,7 @@ pub(super) fn batched_terminal_responses() {
             terminal_app_over_ssh: Some(false),
             bracketed_paste: None,
             implicit_bidi: None,
+            kitty_graphics: false,
             alternate_scroll_enabled: None,
         };
         let mut saw_supported_keyboard = false;
@@ -42,6 +43,7 @@ pub(super) fn batched_terminal_responses() {
                 terminal_app_over_ssh: Some(false),
                 bracketed_paste,
                 implicit_bidi: None,
+                kitty_graphics: false,
                 alternate_scroll_enabled: None,
             }
         );
@@ -52,7 +54,7 @@ pub(super) fn batched_terminal_responses() {
         ));
         let typed = format!("before{reply}after");
         assert_eq!(
-            parse_startup_input(typed.as_bytes(), /*probe_bidi*/ false).replay,
+            parse_startup_input(typed.as_bytes(), /*probe_direct_modes*/ false).replay,
             b"beforeafter"
         );
     }

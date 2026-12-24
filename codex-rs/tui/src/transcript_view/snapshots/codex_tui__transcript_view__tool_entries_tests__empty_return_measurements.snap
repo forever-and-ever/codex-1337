@@ -36,6 +36,6 @@ failed
 media
             Command    [in [raw] [fmt]] [out]
               • Started `/root/worker`
-            Command (exec)                                 0
+            Command (exec) · image                         0
             [in]             [out]
               • Completed `/root/worker`

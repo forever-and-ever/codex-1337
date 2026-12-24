@@ -23,6 +23,7 @@ mod input;
 mod invocation;
 mod layout;
 mod live_preparation;
+mod pictures;
 pub(crate) use live_preparation::OwnedLiveTail;
 mod mutations;
 mod pagination;
@@ -117,6 +118,7 @@ struct VisibleRow {
 /// Shared scrolling and interaction state for compact and detailed transcript presentations.
 pub(crate) struct TranscriptView {
     pub(crate) bidi_layout: bool,
+    pub(crate) surface: Option<crate::inline_graphics::Surface>,
     pub(crate) mouse_scroll_speed: f64,
     wheel: wheel::WheelScroll,
     pub(crate) copy_on_select: bool,
@@ -176,6 +178,7 @@ impl Default for TranscriptView {
     fn default() -> Self {
         Self {
             bidi_layout: false,
+            surface: None,
             mouse_scroll_speed: 1.0,
             wheel: wheel::WheelScroll::default(),
             copy_on_select: false,

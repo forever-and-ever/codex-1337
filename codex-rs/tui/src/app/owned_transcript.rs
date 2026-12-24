@@ -307,6 +307,12 @@ impl App {
         tui: &mut tui::Tui,
         screen_size: Size,
     ) -> Result<Rect> {
+        self.transcript_view.surface = tui.terminal.image_aspect.as_mut().map(|aspect| {
+            crate::inline_graphics::Surface::new(
+                aspect.get(screen_size.into()),
+                self.app_server_target.uses_remote_workspace(),
+            )
+        });
         let dashboard_visible = self
             .chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -894,6 +900,7 @@ impl App {
             .borrow_mut()
             .render(frame.buffer);
         corral.record_targets(displayed, question_area, bottom_area);
+        view.place_pictures(&mut frame.pictures);
         view.capture_painted_frame();
         live_work.capture_painted_frame();
         let animating = view.is_following()
@@ -950,6 +957,7 @@ impl App {
         if self.conversation_frame.inset.is_some() && self.conversation_frame.sidebar.is_none() {
             self.conversation_frame.behind_dialog = Some(frame.buffer.clone());
         }
+        frame.pictures.clear();
         dialog.render(area, frame.buffer);
         frame.cursor_position = dialog.cursor_pos(area).map(Into::into);
         frame.set_cursor_style(dialog.cursor_style(area));

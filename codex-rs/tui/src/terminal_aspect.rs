@@ -2,7 +2,7 @@ use crossterm::terminal::window_size;
 use ratatui::layout::Rect;
 use ratatui::layout::Size;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct AspectCache {
     size: Size,
     aspect: Aspect,
@@ -24,7 +24,7 @@ impl AspectCache {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Aspect {
     pub(crate) width: u32,
     pub(crate) height: u32,

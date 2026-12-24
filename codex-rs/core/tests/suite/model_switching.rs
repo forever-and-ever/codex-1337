@@ -919,7 +919,7 @@ async fn model_change_projects_media_without_changing_live_or_replayed_history(
                 vec![
                     UserInput::Image {
                         image: ImageReference::Inline {
-                    image_url: image_url.clone().into(),
+                            image_url: image_url.clone().into(),
                         },
                         detail: None,
                     },
@@ -1120,6 +1120,12 @@ async fn generated_image_is_replayed_for_image_capable_models() -> Result<()> {
                 image_model_slug.to_string(),
             ))
             .await?;
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::ItemCompleted(event)
+                if matches!(&event.item, codex_protocol::items::TurnItem::ImageGeneration(item)
+                    if item.id == "ig_123" && item.result.as_ref() == "Zm9v"))
+        })
+        .await;
         wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
         test.codex

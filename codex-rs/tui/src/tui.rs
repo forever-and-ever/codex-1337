@@ -604,6 +604,10 @@ pub(crate) fn init() -> Result<InitializedTerminal> {
     #[cfg(not(unix))]
     let implicit_bidi = None;
     tui.bidi_layout = crate::terminal_capabilities::needs_bidi_layout(implicit_bidi);
+    #[cfg(unix)]
+    if startup_probe.kitty_graphics {
+        tui.image_aspect = Some(crate::terminal_aspect::AspectCache::default());
+    }
     let stderr_guard = terminal_stderr::TerminalStderrGuard::install()?;
     let initialized_terminal = InitializedTerminal {
         terminal: tui,
