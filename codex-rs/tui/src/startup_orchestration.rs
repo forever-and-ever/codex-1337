@@ -35,7 +35,7 @@ pub(super) async fn run_main_inner(
     mut explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
     motion_ready: impl std::future::Future<Output = std::io::Result<crate::motion::MotionMode>>,
 ) -> std::io::Result<AppExitInfo> {
-    if cli.no_daemon && std::env::var_os("CODEX_ALLOW_EMBEDDED_SERVER").is_none() {
+    if cli.no_daemon && !crate::shared_daemon::allow_embedded() {
         return Err(std::io::Error::other(
             "Codex 1337 requires the shared app-server; --no-daemon is only available with CODEX_ALLOW_EMBEDDED_SERVER=1",
         ));

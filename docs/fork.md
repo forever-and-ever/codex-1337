@@ -623,16 +623,10 @@ The production and staging managed app servers start with `--managed-daemon`
 for restart recovery and channel-owned alarms. Systemd supervision alone does
 not enable these facilities.
 
-They also start with `--linux-sandbox-pid-namespace inherit`: their local Linux
-tool sandboxes share the host PID namespace and `/proc`, including same-UID
-signaling authority.
-Filesystem, network, user-namespace and seccomp restrictions remain in force
-for directly executed tools; services launched through the host user manager
-are outside those tool sandboxes.
-Ordinary app-server startup defaults to `isolate`; this trusted startup setting
-is not a request permission or repository configuration, and does not change
-remote executors' own startup policy. Production adopts changed unit arguments
-on its next idle refresh; staging adopts them on its install-time restart.
+The units start inside [headless execution](#desktop-access). Their
+`--linux-sandbox-pid-namespace inherit` shares the server's private process
+view with local tools. Remote executors choose their own policy.
+Production adopts unit changes at idle; staging adopts them on restart.
 
 `scripts/install-local --staging` installs a trial build beside production: a bundle
 under `codex-1337/staging/distributions` whose `distribution` manifest carries
@@ -650,6 +644,36 @@ older build also drops model input it cannot parse. `scripts/uninstall-local
 
 After a user-requested staging trial reaches production, disable the staging service:
 `systemctl --user disable --now codex-app-server-staging.service`.
+
+## Desktop access
+
+The installed server and local `codex exec` run without the login desktop,
+even in Full Access. Clipboard and window actions stay with the terminal UI.
+Use a private Xvfb for graphical tests. Files under the executor's `/tmp`
+disappear with it; put shared results in the project.
+
+For desktop administration, start a private session from your terminal:
+
+```sh
+codex --host
+codex --host resume example
+```
+
+Approve the graphical password prompt. Over SSH, enable X11 forwarding.
+The **HOST** strip means the session can act as your desktop user. It
+still obeys the chat's tool permissions. Quit to end it. Resuming without
+`--host` uses the shared headless server again. Unload the chat first if
+another app already owns it. Shared queued work stays with the shared server.
+
+Host sessions require the optional `codex-sudo` helper with fresh
+`--authenticate-host` support at `~/.local/bin/codex-sudo`. Its separate
+approval socket can authorize a single command instead of a whole session.
+
+The launcher uses private process, device, runtime and temporary views plus
+Landlock's abstract socket scope. It assumes a local Unix X server. It keeps
+the network, development files and signing agents available. A filtered
+D-Bus connection exposes Secret Service for saved logins. This guards
+against accidental screen capture, not a hostile process with your UID.
 
 ## UI latency recorder
 

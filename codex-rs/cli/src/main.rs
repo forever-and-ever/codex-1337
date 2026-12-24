@@ -63,6 +63,9 @@ mod daemon_telemetry;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod desktop_app;
 mod doctor;
+#[cfg(target_os = "linux")]
+mod headless;
+mod host_session;
 #[cfg(test)]
 #[path = "exec_args_tests.rs"]
 mod exec_args_tests;
@@ -149,6 +152,10 @@ struct MultitoolCli {
 
     #[clap(flatten)]
     interactive: TuiCli,
+
+    /// Authenticate one private local desktop session (new or resume).
+    #[arg(long)]
+    host: bool,
 
     #[clap(subcommand)]
     subcommand: Option<Subcommand>,
@@ -992,7 +999,13 @@ async fn dispatch_cli(
         Ok(())
     };
     config_override_args::expand_flags(&mut cli)?;
+    #[cfg(target_os = "linux")]
+    headless::enforce(&cli)?;
+    if host_session::enter(&mut cli)?.is_break() {
+        return Ok(None);
+    }
     let MultitoolCli {
+        host: _,
         config_overrides: mut root_config_overrides,
         feature_toggles: _,
         remote,
@@ -2311,11 +2324,6 @@ async fn run_interactive_tui(
             "--no-daemon cannot be used with codex agents.",
         ));
     }
-    if interactive.no_daemon && remote.is_some() {
-        return Ok(AppExitInfo::fatal(
-            "--no-daemon cannot be used with --remote.",
-        ));
-    }
     codex_tui::apply_idle_restart_handoff(&mut interactive)?;
     if let Some(prompt) = interactive.prompt.take() {
         // Normalize CRLF/CR to LF so CLI-provided text can't leak `\r` into TUI state.
@@ -2658,6 +2666,7 @@ mod tests {
     fn finalize_resume_from_args(args: &[&str]) -> TuiCli {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
+            host: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,
@@ -2690,6 +2699,7 @@ mod tests {
     fn finalize_fork_from_args(args: &[&str]) -> TuiCli {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
+            host: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,
@@ -2729,6 +2739,7 @@ mod tests {
     fn finalize_archive_from_args(args: &[&str]) -> (String, TuiCli, InteractiveRemoteOptions) {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
+            host: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,

@@ -89,7 +89,10 @@ pub(crate) fn thread_extensions(
     if let Some(admission) = turn_start_admission {
         builder.turn_start_admission(admission);
     }
-    if let Some(queue_service) = queue_service {
+    // HOST may inspect saved submissions, but never dispatch shared work on resume or idle.
+    if let Some(queue_service) = queue_service
+        && !codex_install_context::host_session::active()
+    {
         codex_queue_extension::install(&mut builder, queue_service);
     }
     codex_history_notes_extension::install(&mut builder, auth_manager.clone());

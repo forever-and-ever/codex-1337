@@ -10,6 +10,11 @@ use codex_install_context::Distribution;
 use super::AbsolutePathBuf;
 use super::find_default_daemon_socket;
 
+pub(super) fn allow_embedded() -> bool {
+    codex_install_context::host_session::active()
+        || std::env::var_os("CODEX_ALLOW_EMBEDDED_SERVER").is_some()
+}
+
 pub(super) fn service_owned() -> bool {
     cfg!(target_os = "linux")
         && Distribution::running().is_some_and(|bundle| bundle.channel() == Channel::Production)

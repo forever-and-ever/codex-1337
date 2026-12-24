@@ -1,6 +1,7 @@
 """Own the local Codex daemon integration independently of any frontend."""
 
 import argparse
+import fcntl
 import os
 import shlex
 import shutil
@@ -252,7 +253,7 @@ def integrate_staging(action: str, install_root: Path) -> None:
     template = (Path(__file__).parent / "systemd" / STAGING_UNIT).read_text()
     contents = template.replace(
         "@CODEX@", unit_path(distributions / "current/bin/codex")
-    )
+    ).replace("@HEADLESS@", unit_path(distributions / "current/libexec/codex-headless"))
     write_unit(unit_dir, STAGING_UNIT, contents)
     systemctl("daemon-reload")
     systemctl("enable", STAGING_UNIT)
@@ -273,11 +274,45 @@ def install_clipboard_keeper(install_root: Path) -> None:
     write_unit(unit_dir, unit, template.replace("@KEEPER@", unit_path(keeper)))
 
 
+def service_units(install_root: Path) -> dict[str, str]:
+    templates = Path(__file__).parent / "systemd"
+    bundles = xdg("XDG_DATA_HOME", ".local/share") / "codex-1337/distributions"
+    return {
+        name: (templates / name)
+        .read_text()
+        .replace("@CODEX@", unit_path(install_root / "bin/codex"))
+        .replace("@CODEX_PATH@", str(install_root / "bin/codex").replace("%", "%%"))
+        .replace("@HEADLESS@", unit_path(bundles / "current/libexec/codex-headless"))
+        .replace(
+            "@INTEGRATION@", unit_path(bundles / "current/libexec/local_integration.py")
+        )
+        .replace("@DISTRIBUTIONS@", unit_path(bundles))
+        for name in UNITS
+    }
+
+
+def in_headless_domain() -> bool:
+    return (Path("/run/user") / str(os.getuid()) / ".headless-exec").is_dir()
+
+
 def integrate(action: str, install_root: Path) -> None:
     if not install_root.is_absolute() or any(c in str(install_root) for c in "\r\n"):
         raise ValueError("install_root must be absolute and contain no line breaks")
     unit_dir = xdg("XDG_CONFIG_HOME", ".config") / "systemd/user"
     data = xdg("XDG_DATA_HOME", ".local/share")
+    if action in ("install", "check-service"):
+        if in_headless_domain():
+            # The active .path unit observes the launcher's atomic replacement.
+            # Unit changes themselves need a real desktop administrator.
+            for name, contents in service_units(install_root).items():
+                path = unit_dir / name
+                if not path.is_file() or path.read_text() != contents:
+                    raise SystemExit(
+                        "Service definition changed. Run scripts/install-local from the host."
+                    )
+            return
+        if action == "check-service":
+            return
     legacy_unit = unit_dir / "codex-wrangler.service"
     if legacy_unit.exists():
         systemctl("disable", "--now", legacy_unit.name)
@@ -298,19 +333,13 @@ def integrate(action: str, install_root: Path) -> None:
         return
 
     unit_dir.mkdir(parents=True, exist_ok=True)
-    templates = Path(__file__).parent / "systemd"
-    for name in UNITS:
-        contents = (
-            (templates / name)
-            .read_text()
-            .replace("@CODEX@", unit_path(install_root / "bin/codex"))
-            .replace("@CODEX_PATH@", str(install_root / "bin/codex").replace("%", "%%"))
-        )
+    for name, contents in service_units(install_root).items():
         write_unit(unit_dir, name, contents)
     systemctl("daemon-reload")
     systemctl("enable", "--now", UNITS[0], UNITS[2])
     # Do not restart: adoption waits for idle without closing admission to new work.
-    systemctl("start", UNITS[1])
+    # Collection takes the publication lock once this installer exits.
+    systemctl("start", "--no-block", UNITS[1])
 
 
 if __name__ == "__main__":
@@ -319,6 +348,8 @@ if __name__ == "__main__":
         "action",
         choices=(
             "install",
+            "check-service",
+            "collect-release",
             "install-launcher",
             "check-launcher-ownership",
             "uninstall",
@@ -334,7 +365,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.install_root.is_absolute():
         parser.error("install_root must be absolute")
-    if args.action == "prune-distributions":
+    if args.action == "collect-release":
+        with (args.install_root / ".publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            previous = (args.install_root / ".previous").read_text().rstrip("\n")
+            prune_distributions(args.install_root, previous)
+    elif args.action == "prune-distributions":
         prune_distributions(args.install_root, args.previous)
     elif args.action in ("install-launcher", "check-launcher-ownership"):
         if args.launcher is None:

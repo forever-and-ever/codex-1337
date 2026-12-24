@@ -181,6 +181,7 @@ mod local_shell;
 mod rendered_selection;
 pub use live_wrap::RowBuilder;
 mod agent_status;
+mod host_session;
 mod idle_restart;
 mod reload;
 pub use reload::PROTOCOL as UI_RELOAD_PROTOCOL;
@@ -515,7 +516,7 @@ async fn start_app_server(
 ) -> color_eyre::Result<AppServerClient> {
     match target {
         #[cfg(not(test))]
-        AppServerTarget::Embedded if std::env::var_os("CODEX_ALLOW_EMBEDDED_SERVER").is_none() => {
+        AppServerTarget::Embedded if !shared_daemon::allow_embedded() => {
             Err(color_eyre::eyre::eyre!(
                 "the shared app-server is required; set CODEX_ALLOW_EMBEDDED_SERVER=1 to permit an embedded server"
             ))

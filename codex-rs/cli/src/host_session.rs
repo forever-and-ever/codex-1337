@@ -1,0 +1,93 @@
+//! A dedicated user service owns the TUI, its in-process server and its last descendant.
+use std::io::IsTerminal;
+use std::ops::ControlFlow;
+use std::process::Command;
+
+use crate::InteractiveRemoteOptions;
+use crate::MultitoolCli;
+use crate::Subcommand;
+use crate::TuiCli;
+
+pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
+    if !cli.host {
+        return Ok(ControlFlow::Continue(()));
+    }
+    check(&cli.interactive, &cli.remote)?;
+    match &cli.subcommand {
+        None => {}
+        Some(Subcommand::Resume(resume)) => check(&resume.config_overrides, &resume.remote)?,
+        _ => anyhow::bail!("Use codex --host or codex --host resume [SESSION_ID]."),
+    }
+    anyhow::ensure!(
+        codex_install_context::Channel::current() == codex_install_context::Channel::Production
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && std::io::stderr().is_terminal()
+            && std::fs::read_to_string("/proc/self/status")?
+                .lines()
+                .any(|line| line == "NoNewPrivs:\t0"),
+        "Start --host in your own Linux terminal."
+    );
+    // A unit name selects lifecycle management only. It never authenticates a user.
+    let in_unit = std::fs::read_to_string("/proc/self/cgroup")?
+        .lines()
+        .any(|line| {
+            line.starts_with("0::")
+                && line.rsplit('/').next().is_some_and(|unit| {
+                    unit.starts_with("codex-host-") && unit.ends_with(".service")
+                })
+        });
+    if !in_unit {
+        let mut service = Command::new("/usr/bin/systemd-run");
+        if std::env::var_os("SSH_CONNECTION").is_some() {
+            anyhow::ensure!(
+                std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty()),
+                "Reconnect with X11 forwarding to approve a HOST session over SSH."
+            );
+            service.args(["--setenv=DISPLAY", "--setenv=SSH_CONNECTION"]);
+            for name in ["XAUTHORITY", "SSH_TTY"] {
+                if std::env::var_os(name).is_some() {
+                    service.arg(format!("--setenv={name}"));
+                }
+            }
+        }
+        let status = service
+            .args([
+                "--user",
+                "--quiet",
+                "--wait",
+                "--collect",
+                "--pty",
+                "--same-dir",
+                "--service-type=exec",
+                "--property=KillMode=control-group",
+                "--property=TimeoutStopSec=5s",
+            ])
+            .arg(format!("--unit=codex-host-{}", std::process::id()))
+            .arg("--")
+            .arg(std::env::current_exe()?)
+            .args(std::env::args_os().skip(1))
+            .status()?;
+        anyhow::ensure!(status.success(), "HOST session ended with {status}");
+        return Ok(ControlFlow::Break(()));
+    }
+    codex_install_context::host_session::authorize()?;
+    cli.interactive.no_daemon = true;
+    Ok(ControlFlow::Continue(()))
+}
+
+fn check(cli: &TuiCli, remote: &InteractiveRemoteOptions) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        remote.remote.is_none()
+            && remote.remote_auth_token_env.is_none()
+            && std::env::var_os("CODEX_EXEC_SERVER_URL").is_none()
+            && std::env::var_os("CODEX_UI_HOST").is_none()
+            && std::env::var_os("CODEX_TUI_IDLE_RESTART").is_none(),
+        "--host requires a fresh local window."
+    );
+    anyhow::ensure!(
+        cli.prompt.is_none() && cli.images.is_empty(),
+        "Enter your prompt after approving the HOST session."
+    );
+    Ok(())
+}

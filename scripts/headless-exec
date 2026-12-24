@@ -1,0 +1,271 @@
+#!/usr/bin/python3 -ISB
+"""Run a networked Linux process tree without the login desktop."""
+
+import argparse
+import ctypes
+import os
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def checked(result: int) -> int:
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return result
+
+
+def scope_abstract_sockets() -> None:
+    # Linux UAPI on both distribution targets. Pathname sockets are a mount
+    # concern; claiming filesystem rights here would also change rename(2).
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64"):
+        raise SystemExit("headless-exec needs x86-64 or AArch64 Linux")
+    create_ruleset, restrict_self = 444, 446
+    version, scope_abstract_unix_socket = 1, 1
+    pr_set_no_new_privs = 38
+    libc = ctypes.CDLL(None, use_errno=True)
+    if checked(libc.syscall(create_ruleset, None, 0, version)) < 6:
+        raise SystemExit("headless-exec needs Landlock ABI 6 or later")
+    rules = (ctypes.c_uint64 * 3)(0, 0, scope_abstract_unix_socket)
+    fd = checked(
+        libc.syscall(create_ruleset, ctypes.byref(rules), ctypes.sizeof(rules), 0)
+    )
+    try:
+        checked(libc.prctl(pr_set_no_new_privs, 1, 0, 0, 0))
+        checked(libc.syscall(restrict_self, fd, 0))
+    finally:
+        os.close(fd)
+
+
+def environment(runtime: Path) -> dict[str, str]:
+    keep = {
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "PATH",
+        "SHELL",
+        "LANG",
+        "LANGUAGE",
+        "TZ",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIRS",
+        "SSH_AUTH_SOCK",
+        "GNUPGHOME",
+        "TERM",
+        "COLORTERM",
+        "NO_COLOR",
+        "RUST_LOG",
+        "RUST_BACKTRACE",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+    }
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in keep
+        or key.startswith(("LC_", "CODEX_", "OPENAI_", "ANTHROPIC_", "OPENROUTER_"))
+    } | {"XDG_RUNTIME_DIR": str(runtime)}
+
+
+def mounts(runtime: Path, shares: list[str]) -> list[str]:
+    flags = [
+        "--bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--perms",
+        "01777",
+        "--tmpfs",
+        "/tmp",
+        "--perms",
+        "01777",
+        "--dir",
+        "/tmp/.X11-unix",
+        "--perms",
+        "0700",
+        "--tmpfs",
+        str(runtime),
+        "--perms",
+        "0700",
+        "--dir",
+        str(runtime / ".headless-exec"),
+    ]
+    for name in shares:
+        if not name or name in (".", "..") or "/" in name:
+            raise ValueError("share a single runtime directory name")
+        folder = runtime / name
+        folder.mkdir(0o700, exist_ok=True)
+        metadata = folder.lstat()
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+        ):
+            raise ValueError(f"need a private, user-owned directory: {folder}")
+        flags.extend(("--bind", str(folder), str(folder)))
+    cookies = {Path.home() / ".Xauthority"}
+    if os.environ.get("XAUTHORITY"):
+        cookies.add(Path(os.environ["XAUTHORITY"]))
+    for cookie in {path.resolve() for path in cookies}:
+        if (
+            cookie.is_file()
+            and not cookie.is_relative_to(runtime)
+            and not cookie.is_relative_to("/tmp")
+        ):
+            flags.extend(("--ro-bind", "/dev/null", str(cookie)))
+    return flags
+
+
+# Bubblewrap owns PID 1. The process *after* its reaper sends a pidfd to
+# the service supervisor, so a reload reaches just the payload, not a build
+# or the whole cgroup. Never translate a namespace-local PID by number.
+HANDOFF = """\
+import os, socket, sys
+with socket.socket(fileno=int(sys.argv[1])) as channel:
+    fd = os.pidfd_open(os.getpid())
+    socket.send_fds(channel, [b'!'], [fd])
+    os.close(fd)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
+@contextmanager
+def secret_service(runtime: Path) -> Iterator[Path]:
+    # Flatpak's proxy implements D-Bus name ownership, unique names and
+    # activation filtering. Never mount the login bus into the payload.
+    ready, notify = socket.socketpair()
+    with ready, notify, tempfile.TemporaryDirectory(dir=runtime) as private:
+        endpoint = Path(private) / "secrets"
+        fd = notify.fileno()
+        with subprocess.Popen(
+            [
+                "/usr/bin/xdg-dbus-proxy",
+                f"--fd={fd}",
+                f"unix:path={runtime}/bus",
+                str(endpoint),
+                "--filter",
+                "--talk=org.freedesktop.secrets",
+            ],
+            pass_fds=(fd,),
+            stdin=subprocess.DEVNULL,
+        ) as proxy:
+            notify.close()
+            try:
+                ready.settimeout(5)
+                if not ready.recv(1) or not endpoint.is_socket():
+                    raise OSError("Secret Service proxy failed to start")
+                yield endpoint
+            finally:
+                ready.close()
+                try:
+                    proxy.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proxy.kill()
+
+
+def launch(command: list[str], shares: list[str], keyring: bool) -> int:
+    runtime = Path("/run/user") / str(os.getuid())
+    flags = mounts(runtime, shares)
+    env = environment(runtime)
+    scope_abstract_sockets()
+    if keyring and (runtime / "bus").is_socket():
+        with secret_service(runtime) as endpoint:
+            bus = runtime / "bus"
+            flags.extend(("--ro-bind", str(endpoint), str(bus)))
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+            return supervise(command, flags, env)
+    return supervise(command, flags, env)
+
+
+def supervise(command: list[str], flags: list[str], env: dict[str, str]) -> int:
+    pending: list[int] = []
+    target = None
+
+    def forward(number: int, _frame: object) -> None:
+        if target is None:
+            pending.append(number)
+            return
+        try:
+            signal.pidfd_send_signal(target, number)
+        except ProcessLookupError:
+            pass  # Bubblewrap is collecting the exit status.
+
+    for number in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, forward)
+    receive, send = socket.socketpair()
+    with receive, send:
+        fd = send.fileno()
+        with subprocess.Popen(
+            [
+                "/usr/bin/bwrap",
+                "--die-with-parent",
+                "--new-session",
+                "--unshare-pid",
+                "--unshare-ipc",
+                *flags,
+                "--",
+                "/usr/bin/python3",
+                "-ISB",
+                "-c",
+                HANDOFF,
+                str(fd),
+                *command,
+            ],
+            pass_fds=(fd,),
+            env=env,
+        ) as wrapper:
+            send.close()
+            _, descriptors, _, _ = socket.recv_fds(receive, 1, 1)
+            if not descriptors:
+                return wrapper.wait() or 1
+            (target,) = descriptors
+            try:
+                for number in pending:
+                    forward(number, None)
+                return wrapper.wait()
+            finally:
+                os.close(target)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--secret-service", action="store_true")
+    parser.add_argument("--share-runtime", action="append", default=[], metavar="NAME")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        parser.error("expected a command")
+    try:
+        return launch(command, args.share_runtime, args.secret_service)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"headless-exec: {error}") from error
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -145,6 +145,7 @@ class LocalInstallTest(unittest.TestCase):
                 "source_commit=reinstalled\ntui_revision=0\n",
             )
 
+    @patch.object(local_integration, "in_headless_domain", lambda: False)
     def test_daemon_lifecycle_preserves_data_and_drains_owned_services(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -179,7 +180,7 @@ class LocalInstallTest(unittest.TestCase):
                             "codex-app-server.service",
                             "codex-app-server-refresh.path",
                         ),
-                        ("start", "codex-app-server-refresh.service"),
+                        ("start", "--no-block", "codex-app-server-refresh.service"),
                     ],
                 )
                 self.assertFalse(binary.is_symlink())
@@ -194,6 +195,14 @@ class LocalInstallTest(unittest.TestCase):
                 )
                 # Systemd supervision does not enable the server's durable owners.
                 self.assertIn("--managed-daemon", production_unit)
+                self.assertIn("libexec/codex-headless", production_unit)
+                with patch.object(local_integration, "in_headless_domain", return_value=True):
+                    systemctl.reset_mock()
+                    local_integration.integrate("install", prefix)
+                    systemctl.assert_not_called()
+                    (units / local_integration.UNITS[0]).write_text("old unit")
+                    with self.assertRaises(SystemExit):
+                        local_integration.integrate("check-service", prefix)
                 systemctl.reset_mock()
                 local_integration.integrate("install", prefix)
                 self.assertEqual(systemctl.call_args_list[0].args, ("daemon-reload",))
@@ -209,6 +218,7 @@ class LocalInstallTest(unittest.TestCase):
                 )
                 staging_unit = (units / local_integration.STAGING_UNIT).read_text()
                 self.assertIn("--managed-daemon", staging_unit)
+                self.assertIn("libexec/codex-headless", staging_unit)
                 self.assertIn(
                     str(data / "codex-1337/staging/distributions/current/bin/codex"),
                     staging_unit,

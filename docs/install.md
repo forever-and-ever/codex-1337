@@ -5,7 +5,7 @@ For a source build, start with Git, [rustup](https://rustup.rs),
 [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer. On Ubuntu 24.04:
 
 ```sh
-sudo apt-get install bubblewrap build-essential clang cmake libcap-dev libdbus-1-dev libssl-dev mold pkg-config ripgrep rsync zsh
+sudo apt-get install bubblewrap build-essential clang cmake libcap-dev libdbus-1-dev libssl-dev mold pkg-config ripgrep rsync xdg-dbus-proxy zsh
 git clone https://github.com/forever-and-ever/codex-1337.git
 cd codex-1337
 (cd codex-rs && rustup show active-toolchain)
@@ -25,7 +25,10 @@ display or systemd session. The first build downloads [verified V8
 artifacts](fork.md#build-inputs).
 
 To install from a clean checkout, run `scripts/install-local` in a Linux
-user session with systemd and a private `/run/user/<uid>`. Put
+user session with systemd, a private `/run/user/<uid>`, unprivileged
+Bubblewrap and Landlock ABI 6 or newer (Linux 6.12+ with Landlock enabled).
+The installer checks [headless execution](fork.md#desktop-access) before
+switching releases. Put
 `~/.local/bin` first on `PATH`. This installs the client and managed server;
 [server updates wait for idle](fork.md#local-tui-releases).
 

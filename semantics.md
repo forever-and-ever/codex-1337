@@ -6,6 +6,28 @@ promises they serve. The [proof index](proofs/README.md) records evidence
 and assumptions, not a second definition of correctness. A path that skips
 a decision still owes its result.
 
+## Execution domains
+
+An execution domain belongs to one invocation, never to a conversation.
+The installed shared executor starts headless or does not start. Its
+descendants, including commands released from an inner sandbox, cannot
+use the login display's pathname or abstract X sockets, terminal devices
+or unfiltered session bus. A credential connection may reach Secret
+Service only. They can create displays and buses of their own. The
+desktop TUI retains its own display. This assumes local Unix X, trusted
+installation and same-user cooperation: it prevents accidental capture,
+not deliberate subversion via shared files, network or other services.
+
+Host execution requires both a direct interactive request and fresh
+operator authentication outside that domain. It grants the login user's
+authority to one private local session. No title, resume, permission
+preset, saved work or message to the shared server grants that authority.
+The private UI identifies itself throughout. Closing it ends the grant.
+
+An approved external command is a separate operation. The operator sees
+the exact request and approves once. Neither the credential nor a reusable
+grant travels back to the caller.
+
 ## Permission choices
 
 Permission precedence belongs to a thread, not a window or its place in

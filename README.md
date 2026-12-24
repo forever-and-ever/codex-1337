@@ -14,6 +14,7 @@ oh and supports Claude lmao
 - [Pinned Markdown notes](docs/fork.md#pinned-notes) and [questionnaires](docs/fork.md#collaboration-prompts) that leave the composer free
 - Python and Bash tools, reusable JavaScript functions and ordered tool batches
 - [Skill-gated tools](docs/fork.md#skill-gated-mcp-tools), compact tool output, [clone-local instructions](docs/agents_md.md#clone-local-instructions) and incremental instruction updates
+- [Headless execution](docs/fork.md#desktop-access) with explicit, session-only desktop access
 - [Encrypted workspace](docs/enclave.md) for local models, offline by default with optional reviewed web reads
 - [Live UI reloads and idle server updates](docs/fork.md#local-tui-releases)
 

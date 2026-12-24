@@ -23,6 +23,9 @@ struct SshTuiConfig {
 // The reload host must make the same authorization decision as its worker. Its
 // input is the base user file, not the effective project/profile/CLI config.
 pub(crate) fn user_ssh_aliases(codex_home: &Path) -> io::Result<Vec<SshAlias>> {
+    if codex_install_context::host_session::active() {
+        return Ok(Vec::new());
+    }
     let text = match std::fs::read_to_string(codex_home.join("config.toml")) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

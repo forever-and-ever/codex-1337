@@ -385,7 +385,7 @@ where
 
         {
             let _paint_stage = crate::ui_latency::enter(crate::ui_latency::Stage::FramePaint);
-            render_callback(&mut frame);
+            crate::host_session::present(&mut frame, render_callback);
         }
 
         // We can't change the cursor position right away because we have to flush the frame to

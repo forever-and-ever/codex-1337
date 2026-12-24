@@ -8,6 +8,7 @@ use semver::Version;
 use serde::Deserialize;
 
 pub mod daemon_paths;
+pub mod host_session;
 mod distribution;
 
 pub use distribution::Channel;

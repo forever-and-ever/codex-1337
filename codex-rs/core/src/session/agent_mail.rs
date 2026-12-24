@@ -234,6 +234,10 @@ impl Session {
         reason = "idle queue checks and enqueue must be atomic with projection marks and turn admission; mailbox operations only take their private queue lock and never acquire received or active_turn"
     )]
     pub(crate) async fn recover_accepted_agent_mail_locked(&self) -> CodexResult<bool> {
+        // Never promote work accepted in another process into a desktop session.
+        if codex_install_context::host_session::active() {
+            return Ok(true);
+        }
         self.check_agent_mail_health()?;
         let Some(db) = self.state_db() else {
             // No durable send can be accepted by this runtime.

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+exec "${0%/*}/headless-exec" --secret-service \
+    --share-runtime codex-1337 --share-runtime codex-approval \
+    --share-runtime gnupg --share-runtime gcr --share-runtime libmcp-snapshots -- "$@"

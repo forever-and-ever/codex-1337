@@ -308,12 +308,12 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 
 ### managed-process-visibility
 
-- Telos: the managed local server permits the owner's chosen host-process and user-service access without changing every execution request.
-- Holds: production and staging units explicitly select inherited Linux PID/proc visibility; ordinary app-server startup still defaults to isolation. The trusted startup choice reaches only the local executor, never remote executor policy or a repository/model permission override. Other directly executed sandbox restrictions remain unchanged. Same-UID signaling and host-user-manager escape from tool containment are intentional operator authority; see `docs/fork.md` Local TUI releases.
-- Owners: `codex-rs/app-server/src/local_exec.rs`, `codex-rs/sandboxing/src/linux_pid_namespace.rs`, `scripts/systemd/codex-app-server.service`, `scripts/systemd/codex-app-server-staging.service`.
-- Tripwire: existing app-server startup/config and installer-unit checks cover argument propagation; host D-Bus behavior has a recorded read-only A/B witness, not a portable unit-test claim.
-- Pressure: upstream sandbox defaults or daemon argument rebuilding must not erase the explicit managed-unit policy or silently apply it to standalone/remote executors.
-- Evidence: 649efc61dc.
+- Telos: keep the login display outside the managed executor, not behind a tool permission.
+- Holds: production and staging tools inherit the server's private PID view. The execution domains in `semantics.md` apply even to Full Access. Ordinary standalone sandbox startup still defaults to PID isolation; remote executors own their startup policy.
+- Owners: `scripts/headless-exec`, `scripts/systemd/`, `codex-rs/app-server/src/local_exec.rs`.
+- Tripwire: run the headless integration check against a disposable X server with valid credentials.
+- Pressure: preserve nested sandboxes, private GUI tests and idle rollover on launcher changes.
+- Evidence: 649efc61dc established inheritance; the outer domain narrows what is inherited.
 
 ### execution-review
 
@@ -371,8 +371,8 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 
 ### shared-daemon
 
-- Telos: one shared app server owns all conversations, and installing a release never interrupts work.
-- Holds: the installed Linux production TUI connects to the service socket and never prepares or restarts a standalone daemon, even while the socket is absent. The TUI refuses an embedded app server unless `CODEX_ALLOW_EMBEDDED_SERVER` is set; SIGHUP, which `codex-app-server-refresh.service` sends when the installed release changes, defers replacement until running turns and admission permits are idle while resumes and new work are still admitted; serialized requests take their permits only as execution begins. Draining rejects waiting starts before disconnecting clients. Review, shell and compaction RPCs pass a turn permit through Core’s queue until the turn finishes. Explicit shutdown stays forceable even after the listener closes, through final cleanup and transport joins; a repeated SIGHUP never forces exit; systemd kills surviving tool descendants once the daemon exits (`KillMode=mixed`).
+- Telos: one shared app server owns ordinary conversations, and installing a release never interrupts work.
+- Holds: the ordinary installed Linux production TUI connects to the service socket and never prepares or restarts a standalone daemon, even while the socket is absent. The TUI refuses an embedded app server unless an operator authenticated a private Host session or `CODEX_ALLOW_EMBEDDED_SERVER` is set; SIGHUP, which `codex-app-server-refresh.service` sends when the installed release changes, defers replacement until running turns and admission permits are idle while resumes and new work are still admitted; serialized requests take their permits only as execution begins. Draining rejects waiting starts before disconnecting clients. Review, shell and compaction RPCs pass a turn permit through Core’s queue until the turn finishes. Explicit shutdown stays forceable even after the listener closes, through final cleanup and transport joins; a repeated SIGHUP never forces exit; systemd kills surviving tool descendants once the daemon exits (`KillMode=mixed`).
 - Owners: `codex-rs/tui/src/lib.rs`, `codex-rs/tui/src/shared_daemon.rs`, `codex-rs/app-server/src/shutdown.rs` (`ShutdownState`), `codex-rs/app-server/src/turn_admission.rs`, `codex-rs/app-server/src/queued_starts.rs`, `codex-rs/core/src/codex_thread_host_starts.rs`, `scripts/systemd/codex-app-server.service`, `scripts/systemd/codex-app-server-refresh.path`, `scripts/systemd/codex-app-server-refresh.service`.
 - Tripwire: `shutdown_waits_for_admitted_requests_but_force_remains_available` and `pending_upgrade_keeps_admission_open_until_requests_and_turns_are_idle` (`codex-rs/app-server/src/shutdown_tests.rs`), `shutdown_of_live_gate_skips_already_queued_requests` (`codex-rs/app-server/src/request_serialization.rs`), `websocket_transport_pending_upgrade_allows_resume_and_new_turns_until_idle` (`codex-rs/app-server/tests/suite/v2/connection_handling_websocket_unix.rs`). The embedded-server refusal (compiled out of tests) and the unit files: none.
 - Pressure: 0.162 #50803 (managed daemon for remote-control launches) and #50913 edit `tui/src/lib.rs`, which takes 9 upstream commits; #51470 edits `app-server/src/lib.rs`.
