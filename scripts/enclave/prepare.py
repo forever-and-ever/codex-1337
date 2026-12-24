@@ -26,6 +26,7 @@ SOURCE = Path(__file__).resolve().parent
 def stage(profile: Path, client: Path, destination: Path) -> None:
     raw = tomllib.loads(profile.read_text())
     settings = Settings(**raw["chat"])
+    client = client.resolve(strict=True)
     identity = []
     names = set()
     for volume in raw["weights"]:
@@ -59,7 +60,6 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
         shutil.copyfile(asset["path"], target)
         if digest(target) != asset["sha256"]:
             raise ValueError(f"Review changed {key}")
-    client = client.resolve(strict=True)
     for name in CLIENTS:
         source = client if name == "codex" else client.with_name(name)
         shutil.copyfile(source, destination / name)

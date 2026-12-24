@@ -66,6 +66,10 @@ def revision(distribution: str) -> int:
     return int(match[2])
 
 
+class UpdateRequired(ValueError):
+    """Signed build needs a different administrator package."""
+
+
 @dataclass(frozen=True, slots=True)
 class Publisher:
     distributions: Path
@@ -217,13 +221,13 @@ def enroll(config: dict[str, str], client: Path, package: Path) -> None:
         digest(package / name) != record[name] for name in CLIENTS
     ):
         raise ValueError("Build and prepare the enclave from the same checkout")
+    (package / "distribution").write_text(record["distribution"])
     (package / FEED).write_text(
         json.dumps(
             {
                 "distributions": str(publisher.distributions),
                 "fingerprint": publisher.fingerprint,
                 "policy": record["policy"],
-                "installed": record["distribution"],
             }
         )
     )
@@ -245,8 +249,10 @@ def capture(root: Path, descriptors: tuple[int, ...]) -> None:
         bundle = Path(f"/proc/self/fd/{directory}")
         record = authenticate(bundle, root / KEYRING, feed["fingerprint"])
         if record["policy"] != feed["policy"]:
-            raise ValueError("Enclave package update required")
-        if revision(record["distribution"]) < revision(feed["installed"]):
+            raise UpdateRequired("Enclave package update required")
+        if revision(record["distribution"]) < revision(
+            (root / "distribution").read_text()
+        ):
             raise ValueError("Client older than enrolled release")
         for name, fd in zip(CLIENTS, descriptors[:-1], strict=True):
             with (
@@ -287,12 +293,14 @@ def select(root: Path, entry: pwd.struct_passwd) -> Snapshot | None:
     """Select at login. Maintenance calls verify directly to refuse a broken enrollment."""
     try:
         return verify(root, entry)
-    except (subprocess.SubprocessError, ValueError, OSError):
+    except UpdateRequired:
         print(
-            "Local update rejected. Using the installed client. Run admin.py status.",
+            "Using the installed client. Update the enclave administrator package.",
             flush=True,
         )
-        return None
+    except (subprocess.SubprocessError, ValueError, OSError):
+        print("Using the installed client. Check the signed local release.", flush=True)
+    return None
 
 
 def verify(root: Path, entry: pwd.struct_passwd) -> Snapshot | None:
@@ -303,7 +311,7 @@ def verify(root: Path, entry: pwd.struct_passwd) -> Snapshot | None:
     try:
         for name in (*CLIENTS, "distribution"):
             fds.append(os.memfd_create(name, os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC))
-        subprocess.run(
+        result = subprocess.run(
             [
                 "/usr/bin/python3",
                 "-ISB",
@@ -321,8 +329,11 @@ def verify(root: Path, entry: pwd.struct_passwd) -> Snapshot | None:
             env={},
             pass_fds=fds,
             timeout=20,
-            check=True,
+            check=False,
         )
+        if result.returncode == os.EX_CONFIG:
+            raise UpdateRequired("Enclave package update required")
+        result.check_returncode()
         if not all(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & SEALS == SEALS for fd in fds):
             raise ValueError("Unsealed client")
         return Snapshot(*fds)
@@ -339,6 +350,9 @@ if __name__ == "__main__":
         case ["publish", profile, bundle]:
             publish(Path(profile), Path(bundle))
         case ["capture", client, reader, distribution]:
-            capture(ROOT, (int(client), int(reader), int(distribution)))
+            try:
+                capture(ROOT, (int(client), int(reader), int(distribution)))
+            except UpdateRequired:
+                sys.exit(os.EX_CONFIG)
         case _:
             sys.exit("Expected publish or capture.")

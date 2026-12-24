@@ -214,13 +214,18 @@ def enclosure(
     args += ["--bind", str(home), "/box/home/guest", "--bind", str(work), "/lab/work"]
     # Give current_exe a fixed distribution, never the publisher's live symlink.
     executable = "/bin/codex"
-    if snapshot:
+    if snapshot or (root / "distribution").is_file():
         base = "/distributions/current"
         for directory in ("/distributions", base, base + "/bin"):
             args += ["--perms", "0755", "--dir", "/box" + directory]
         executable = base + "/bin/codex"
-        frozen(snapshot.client, "/box" + executable)
-        frozen(snapshot.distribution, "/box" + base + "/distribution", "0444")
+        label = "/box" + base + "/distribution"
+        if snapshot:
+            frozen(snapshot.client, "/box" + executable)
+            frozen(snapshot.distribution, label, "0444")
+        else:
+            bind(root / "codex", "/box" + executable)
+            bind(root / "distribution", label)
         args += ["--symlink", executable, "/box/bin/codex"]
     else:
         bind(root / "codex", "/box/bin/codex")

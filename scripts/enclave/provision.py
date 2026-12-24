@@ -21,7 +21,8 @@ from pathlib import Path
 DESTINATION = Path("/usr/local/libexec/codex-enclave")
 PENDING = DESTINATION.with_suffix(".pending")
 STORE = Path("/var/lib/codex-vault")
-ENROLLMENT = {"updates.json", "publisher.gpg"}
+PINS = {"updates.json", "publisher.gpg"}
+ENROLLMENT = PINS | {"distribution"}
 ADMIN = {"activate.py", "unlock.py", "admin.py", "provision.py"}
 EXECUTABLE = {"window.py", "login.py", "codex", "llama-server", "codex-web-reader"}
 PRIVATE = {
@@ -187,10 +188,9 @@ def main() -> None:
             verify_existing(root, sys.argv[3])
         if not entry.pw_uid or not entry.pw_gid or entry.pw_shell != str(shell):
             sys.exit("Unexpected login record")
-        for name in PRIVATE | ENROLLMENT:
+        private = PRIVATE | PINS if (stage / "updates.json").exists() else PRIVATE
+        for name in private:
             path = stage / name
-            if name in ENROLLMENT and not path.exists():
-                continue
             os.chown(path, 0, entry.pw_gid)
             path.chmod(0o550 if name in EXECUTABLE else 0o440)
         for name in ADMIN:

@@ -2,7 +2,6 @@
 """Administrator-only maintenance. This program is never a login shell."""
 
 import fcntl
-import hashlib
 import os
 import pwd
 import re
@@ -103,7 +102,14 @@ def status(store: Path, entry: pwd.struct_passwd) -> None:
         digest = release.digest(root / "manifest.json")
         verify_existing(root, digest)
         print(f"{root.name}: {digest}")
-        check_publisher(root, entry)
+        try:
+            check_publisher(root, entry)
+        except release.UpdateRequired:
+            print(
+                "Installed pair: update the administrator package to follow local builds."
+            )
+        except (subprocess.SubprocessError, ValueError, OSError):
+            print("Installed pair: check the signed local release.")
 
 
 def switch(
@@ -115,7 +121,7 @@ def switch(
         parent = live.parent
         previous = live.with_suffix(".previous")
         # A crash after exchange leaves the old release at .pending.
-        installed = hashlib.sha256((live / "manifest.json").read_bytes()).hexdigest()
+        installed = release.digest(live / "manifest.json")
         resumed = not rollback and current != incoming and installed == incoming
         verify_existing(live, incoming if resumed else current)
         verify_existing(other, current if resumed else incoming)
@@ -143,8 +149,9 @@ def switch(
         if not rollback:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 if previous.exists():
-                    record = (previous / "manifest.json").read_bytes()
-                    verify_existing(previous, hashlib.sha256(record).hexdigest())
+                    verify_existing(
+                        previous, release.digest(previous / "manifest.json")
+                    )
                     previous.rename(Path(tmp) / "retired")
                 other.rename(previous)
                 sync(parent)
@@ -273,7 +280,7 @@ def main() -> None:
         command == "update"
         and len(args) == 2
         and Path(__file__).resolve() == LIVE / "admin.py"
-        and hashlib.sha256((LIVE / "manifest.json").read_bytes()).hexdigest() == args[1]
+        and release.digest(LIVE / "manifest.json") == args[1]
     ):
         root = LIVE
     if Path(__file__).resolve() != root / "admin.py":
