@@ -220,7 +220,13 @@ def split(store: Path, entry: pwd.struct_passwd) -> None:
         unlock.run(
             "/usr/bin/mkfs.ext4", "-q", "-F", "-m", "0", "-E", "nodiscard", reserve
         )
-        sync(reserve)
+        # Formatting a regular file can punch holes even with nodiscard.
+        # Restore the full reservation before publishing it or moving any files.
+        with reserve.open("r+b") as out:
+            os.posix_fallocate(out.fileno(), 0, unlock.WORK_SIZE)
+            os.fsync(out.fileno())
+            if os.fstat(out.fileno()).st_blocks * 512 < unlock.WORK_SIZE:
+                raise ValueError("Incomplete workspace reservation")
         reserve.rename(image)
         sync(root)
     if not marker.read_bytes() and not (root / "previous-work").exists():
