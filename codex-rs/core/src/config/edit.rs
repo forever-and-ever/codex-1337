@@ -14,7 +14,6 @@ use codex_protocol::config_types::TrustLevel;
 use codex_protocol::openai_models::ReasoningEffort;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -180,27 +179,6 @@ pub fn keymap_binding_clear_edit(context: &str, action: &str) -> ConfigEdit {
             action.to_string(),
         ],
     }
-}
-
-pub fn model_availability_nux_count_edits(shown_count: &HashMap<String, u32>) -> Vec<ConfigEdit> {
-    let mut shown_count_entries: Vec<_> = shown_count.iter().collect();
-    shown_count_entries.sort_unstable_by_key(|(left, _)| *left);
-
-    let mut edits = vec![ConfigEdit::ClearPath {
-        segments: vec!["tui".to_string(), "model_availability_nux".to_string()],
-    }];
-    for (model_slug, count) in shown_count_entries {
-        edits.push(ConfigEdit::SetPath {
-            segments: vec![
-                "tui".to_string(),
-                "model_availability_nux".to_string(),
-                model_slug.clone(),
-            ],
-            value: value(i64::from(*count)),
-        });
-    }
-
-    edits
 }
 
 struct ConfigDocument {
@@ -904,12 +882,6 @@ impl ConfigEditsBuilder {
             from: from.to_string(),
             to: to.to_string(),
         });
-        self
-    }
-
-    pub fn set_model_availability_nux_count(mut self, shown_count: &HashMap<String, u32>) -> Self {
-        self.edits
-            .extend(model_availability_nux_count_edits(shown_count));
         self
     }
 

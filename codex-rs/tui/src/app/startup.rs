@@ -256,7 +256,6 @@ impl App {
         session_selection: SessionSelection,
         initial_resume_preset: Option<crate::resume_permissions::InitialResumePreset>,
         history_browser: Option<super::thread_browser::HistoryAction>,
-        is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
         base_app_server_target_on_reload: Option<AppServerTarget>,
@@ -318,7 +317,7 @@ impl App {
         }
         // Adopt actual launch ownership before constructing session-local preferences.
         startup_try!(tui.prepare_owned_screen(config.tui_fullscreen_transcript));
-        let mut local_settings = crate::local_settings::LocalSettings::for_tui(&config, tui);
+        let local_settings = crate::local_settings::LocalSettings::for_tui(&config, tui);
         let startup_started_at = Instant::now();
         if let SessionSelection::Resume(target) | SessionSelection::Fork(target) =
             &session_selection
@@ -632,27 +631,6 @@ impl App {
                         app_server.explicit_model_provider(&config),
                     );
                 }
-                // Count a startup tooltip once the initial chat widget can render it.
-                let startup_tooltip_override = if start_in_agents_overview {
-                    None
-                } else {
-                    match startup_draft
-                        .run_until(
-                            tui,
-                            prepare_startup_tooltip_override(
-                                &mut local_settings,
-                                &available_models,
-                                is_first_run,
-                            ),
-                        )
-                        .await
-                    {
-                        Ok(tooltip_override) => tooltip_override,
-                        Err(err) => {
-                            return shutdown_on_startup_error(app_server, err).await;
-                        }
-                    }
-                };
                 let init = crate::chatwidget::ChatWidgetInit {
                     local_settings: local_settings.clone(),
                     config: config.clone(),
@@ -669,9 +647,7 @@ impl App {
                     account: account.clone(),
                     backend_authority: app_server.backend_authority,
                     model_catalog: model_catalog.clone(),
-                    is_first_run,
                     model: model.clone(),
-                    startup_tooltip_override,
                     status_line_invalid_items_warned: status_line_invalid_items_warned.clone(),
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
@@ -843,9 +819,7 @@ impl App {
                     account: account.clone(),
                     backend_authority: app_server.backend_authority,
                     model_catalog: model_catalog.clone(),
-                    is_first_run,
                     model: config.model.clone(),
-                    startup_tooltip_override: None,
                     status_line_invalid_items_warned: status_line_invalid_items_warned.clone(),
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
@@ -965,9 +939,7 @@ impl App {
                     account: account.clone(),
                     backend_authority: app_server.backend_authority,
                     model_catalog: model_catalog.clone(),
-                    is_first_run,
                     model: config.model.clone(),
-                    startup_tooltip_override: None,
                     status_line_invalid_items_warned: status_line_invalid_items_warned.clone(),
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
@@ -1091,7 +1063,6 @@ See the Codex keymap documentation for supported actions and examples."
             code_mode_transcript: Default::default(),
             live_work: Default::default(),
             native_history: Default::default(),
-            turn_tips: Default::default(),
             transcript_view: {
                 let mut view = crate::transcript_view::TranscriptView::default();
                 view.bidi_layout = tui.terminal.bidi_layout;

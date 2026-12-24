@@ -425,7 +425,6 @@ impl TranscriptView {
                     && seat.content != Content::Hidden
             }),
             separated,
-            turn_tip_space: self.turn_tip_key == Some(EntryKey::cell(cell)),
             expanded,
             disclosure,
             continued_edit,

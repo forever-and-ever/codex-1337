@@ -3565,14 +3565,6 @@
       ],
       "description": "Selected microphone inputs. Scalars preserve existing single-channel configuration."
     },
-    "ModelAvailabilityNuxConfig": {
-      "additionalProperties": {
-        "format": "uint32",
-        "minimum": 0.0,
-        "type": "integer"
-      },
-      "type": "object"
-    },
     "ModelPrefix": {
       "minLength": 1,
       "type": "string"
@@ -6242,15 +6234,6 @@
           "minimum": 20.0,
           "type": "integer"
         },
-        "model_availability_nux": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelAvailabilityNuxConfig"
-            }
-          ],
-          "default": {},
-          "description": "Startup tooltip availability NUX state persisted by the TUI."
-        },
         "mouse_scroll_speed": {
           "default": null,
           "description": "Mouse wheel speed multiplier for transcript scrolling, based on one row per event. Defaults to `1.0`. Positive fractional values slow scrolling; values above `1.0` speed it up.",
@@ -6364,11 +6347,6 @@
         "show_server_version_notice": {
           "default": true,
           "description": "Show informational notices about connected app server version differences. Defaults to `true`; this does not control compatibility errors or version status.",
-          "type": "boolean"
-        },
-        "show_tooltips": {
-          "default": true,
-          "description": "Show startup tooltips in the TUI welcome screen. Defaults to `true`.",
           "type": "boolean"
         },
         "sidebar_width_percent": {

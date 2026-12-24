@@ -127,8 +127,7 @@ impl ChatWidget {
             ConfigToggle::AutomaticRecaps
             | ConfigToggle::SshStatus
             | ConfigToggle::Notifications
-            | ConfigToggle::StartInVimMode
-            | ConfigToggle::Tips => {}
+            | ConfigToggle::StartInVimMode => {}
         }
     }
 

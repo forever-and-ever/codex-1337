@@ -2796,14 +2796,9 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
     initial_cells.insert(
         /*index*/ 0,
         Arc::new(crate::history_cell::new_session_info(
-            &app.config,
-            &app.local_settings,
             started.session.model.as_str(),
             started.session.model.as_str(),
             &started.session,
-            /*is_first_event*/ false,
-            Some("This is a test announcement".to_string()),
-            /*auth_plan*/ None,
         )),
     );
     app.enqueue_primary_thread_session(started.session, started.turns)
@@ -2845,7 +2840,6 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
         let partial = render_overlay(overlay);
         assert!(partial.contains("Earlier messages available."));
         assert!(!partial.contains("OpenAI Codex"));
-        assert!(!partial.contains("This is a test announcement"));
         assert!(!partial.contains('%'));
 
         overlay.handle_event(

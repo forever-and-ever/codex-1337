@@ -28,7 +28,6 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
     config.tui_auto_recap = true;
     config.tui_effects.starfield = true;
     config.disable_paste_burst = false;
-    config.show_tooltips = true;
 
     for (alternate_screen, owned, expected_mode, expected_alt) in [
         (true, true, TranscriptMode::Owned, AltScreenMode::Auto),
@@ -55,7 +54,6 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
         reloaded_config.tui_auto_recap = false;
         reloaded_config.tui_effects.starfield = false;
         reloaded_config.disable_paste_burst = true;
-        reloaded_config.show_tooltips = false;
         let mut expected_reload = LocalSettings::from(&reloaded_config);
         expected_reload.transcript_mode = expected_mode;
         expected_reload.tui.alternate_screen = expected_alt;
@@ -63,7 +61,6 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
         expected_reload.tui.auto_recap = local.tui.auto_recap;
         expected_reload.tui.effects.starfield = local.tui.effects.starfield;
         expected_reload.tui.disable_paste_burst = local.tui.disable_paste_burst;
-        expected_reload.tui.show_tooltips = local.tui.show_tooltips;
         assert_eq!(local.reloaded(&reloaded_config), expected_reload);
 
         let mut expected_launch = LocalSettings::from(&reloaded_config);
@@ -127,7 +124,6 @@ async fn local_load_preserves_defaults_and_resolved_overrides() -> anyhow::Resul
 [tui]
 ssh_backends = ['home', 'home']
 animations = false
-show_tooltips = false
 show_server_version_notice = false
 auto_recap = false
 fullscreen_transcript = true

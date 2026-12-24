@@ -8,13 +8,10 @@ use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::line_truncation::line_width;
 use crate::render::highlight::MAX_HIGHLIGHT_LINE_BYTES;
-use crate::session_state::ThreadSessionState;
 use crate::wrapping::word_wrap_lines;
 use codex_app_server_protocol::AskForApproval;
 use codex_otel::RuntimeMetricTotals;
 use codex_otel::RuntimeMetricsSummary;
-use codex_protocol::ThreadId;
-use codex_protocol::account::PlanType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use dirs::home_dir;
 use pretty_assertions::assert_eq;
@@ -542,37 +539,6 @@ fn image_generation_call_renders_saved_path() {
     assert!(lines.iter().all(|line| line.hyperlinks.is_empty()));
 }
 
-fn session_configured_event(model: &str) -> ThreadSessionState {
-    ThreadSessionState {
-        openrouter_transport: Default::default(),
-        read_only_history: false,
-        thread_settings_confirmed: true,
-        confirmed_permissions: None,
-        primary_environment_cwd: None,
-        daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
-        thread_id: ThreadId::new(),
-        forked_from_id: None,
-        fork_parent_title: None,
-        thread_name: None,
-        model: model.to_string(),
-        model_provider_id: "test-provider".to_string(),
-        service_tier: None,
-        approval_policy: AskForApproval::Never,
-        approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer::User,
-        permission_profile: PermissionProfile::read_only(),
-        active_permission_profile: None,
-        cwd: codex_utils_path_uri::PathUri::parse("file:///tmp/project").unwrap(),
-        runtime_workspace_roots: Vec::new(),
-        instruction_source_paths: Vec::new(),
-        reasoning_effort: None,
-        collaboration_mode: None,
-        message_history: None,
-        network_proxy: None,
-        rollout_path: Some(PathBuf::new()),
-    }
-}
-
 #[test]
 fn unified_exec_interaction_cell_retains_detailed_input() {
     let input = (1..=16).map(|line| format!("line {line}\n")).collect();
@@ -672,120 +638,6 @@ fn final_message_separator_includes_worked_label_after_one_minute() {
 
     assert_eq!(rendered.len(), 1);
     assert!(rendered[0].contains("Worked for"));
-}
-
-#[tokio::test]
-async fn session_info_availability_nux_tooltip_snapshot() {
-    let config = test_config().await;
-    let cell = new_session_info(
-        &config,
-        &crate::test_support::client_settings(&config),
-        "gpt-5",
-        "gpt-5",
-        &session_configured_event("gpt-5"),
-        /*is_first_event*/ false,
-        Some("Model just became available".to_string()),
-        Some(PlanType::Free),
-    );
-
-    let rendered = render_transcript(&cell).join("\n");
-    insta::assert_snapshot!(rendered);
-}
-
-#[tokio::test]
-async fn session_info_preserves_styled_tooltip_links() {
-    let config = test_config().await;
-    let cell = new_session_info(
-        &config,
-        &crate::test_support::client_settings(&config),
-        "gpt-5",
-        "gpt-5",
-        &session_configured_event("gpt-5"),
-        /*is_first_event*/ false,
-        Some(
-            "Use **/copy** or `ctrl+y`; visit the [Codex community forum](https://example.com)."
-                .to_string(),
-        ),
-        Some(PlanType::Free),
-    );
-
-    let lines = cell.transcript_hyperlink_lines(/*width*/ 30);
-    assert_eq!(lines, cell.display_hyperlink_lines(/*width*/ 30));
-    assert_eq!(lines, cell.compact_hyperlink_lines(/*width*/ 30));
-    assert_eq!(
-        visible_lines(lines.clone()),
-        cell.transcript_lines(/*width*/ 30)
-    );
-    let tip_start = lines
-        .iter()
-        .position(|line| line.line.to_string().starts_with("  Tip:"))
-        .unwrap();
-    let tip_lines = &lines[tip_start..];
-    let command = tip_lines
-        .iter()
-        .flat_map(|line| &line.line.spans)
-        .find(|span| span.content == "/copy")
-        .unwrap();
-    assert!(command.style.add_modifier.contains(Modifier::BOLD));
-    let mut rendered = Vec::new();
-    for line in tip_lines {
-        let text = line.line.to_string();
-        rendered.push(text.clone());
-        for link in &line.hyperlinks {
-            // This ASCII fixture makes byte offsets equal to terminal columns.
-            rendered.push(format!(
-                "    link {:?}: {} -> {}",
-                link.columns,
-                &text[link.columns.clone()],
-                link.destination,
-            ));
-        }
-    }
-    insta::assert_snapshot!(rendered.join("\n"));
-}
-
-#[tokio::test]
-async fn session_info_first_event_respects_tooltip_preference() {
-    let config = test_config().await;
-    let mut local_settings = crate::test_support::client_settings(&config);
-    for show_tooltips in [true, false] {
-        local_settings.tui.show_tooltips = show_tooltips;
-        let cell = new_session_info(
-            &config,
-            &local_settings,
-            "requested-model",
-            "gpt-5",
-            &session_configured_event("gpt-5"),
-            /*is_first_event*/ true,
-            Some("Model just became available".to_string()),
-            Some(PlanType::Free),
-        );
-
-        let rendered = render_transcript(&cell).join("\n");
-        assert_eq!(rendered.contains("To get started"), show_tooltips);
-        assert!(!rendered.contains("Model just became available"));
-        assert!(!rendered.contains("model changed:"));
-    }
-}
-
-#[tokio::test]
-async fn session_info_hides_tooltips_when_disabled() {
-    let config = test_config().await;
-    let mut local_settings = crate::test_support::client_settings(&config);
-    local_settings.tui.show_tooltips = false;
-    let cell = new_session_info(
-        &config,
-        &local_settings,
-        "gpt-5",
-        "gpt-5",
-        &session_configured_event("gpt-5"),
-        /*is_first_event*/ false,
-        Some("Model just became available".to_string()),
-        Some(PlanType::Free),
-    );
-
-    let rendered = render_transcript(&cell).join("\n");
-    assert!(!rendered.contains("Model just became available"));
 }
 
 #[test]

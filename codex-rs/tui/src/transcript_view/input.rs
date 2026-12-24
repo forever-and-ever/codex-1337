@@ -384,21 +384,6 @@ impl TranscriptView {
             }
             return Some(ViewAction::Changed);
         }
-        if mode == MouseMode::Interactive
-            && event.kind == MouseEventKind::Down(MouseButton::Left)
-            && event
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
-            && let Some((area, tip)) = &self.composer_tip
-            && area.contains(point)
-        {
-            let column = usize::from(event.column - area.x);
-            let link = tip
-                .hyperlinks
-                .iter()
-                .find(|link| link.columns.contains(&column))?;
-            return ViewAction::open_link(link);
-        }
         let inside = self.area.contains(point);
         let dragging = self
             .selection

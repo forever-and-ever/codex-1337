@@ -267,13 +267,11 @@ mod thread_color;
 mod thread_transcript;
 mod token_usage;
 mod tool_output;
-mod tooltips;
 mod transcript_geometry;
 mod transcript_mode;
 mod transcript_reflow;
 mod transcript_view;
 mod tui;
-mod turn_tip;
 mod ui_consts;
 pub mod ui_latency;
 mod ui_tree;
@@ -1123,10 +1121,6 @@ async fn run_ratatui_app(
     let workload_identity_selected = is_workload_identity_selected();
     color_eyre::install()?;
 
-    if initial_config.show_tooltips {
-        tooltips::announcement::prewarm(initial_config.http_client_factory());
-    }
-
     // Forward panic reports through tracing so they appear in the UI status
     // line, but do not swallow the default/color-eyre panic handler.
     // Chain to the previous hook so users still get a rich panic report
@@ -1849,7 +1843,6 @@ async fn run_ratatui_app(
     }
 
     set_default_client_residency_requirement(config.enforce_residency.value());
-    let is_first_run = config.active_project.trust_level.is_none();
     #[cfg(target_os = "windows")]
     let should_prompt_windows_sandbox_nux_at_startup = trust_decision_was_made;
     #[cfg(not(target_os = "windows"))]
@@ -2038,7 +2031,6 @@ async fn run_ratatui_app(
         session_selection,
         initial_resume_preset,
         history_browser,
-        is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,
         app_server_target,
         base_app_server_target_on_reload,

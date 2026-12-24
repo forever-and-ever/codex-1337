@@ -1179,9 +1179,7 @@ fn set_test_initial_prompt(app: &mut App, initial_prompt: String) {
         ),
         enhanced_keys_supported: false,
         model_catalog: app.model_catalog.clone(),
-        is_first_run: false,
         model: Some(model),
-        startup_tooltip_override: None,
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
@@ -9955,7 +9953,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             /*is_first_line*/ true,
         )) as Arc<dyn HistoryCell>
     };
-    let make_header = |is_first| -> Arc<dyn HistoryCell> {
+    let make_header = || -> Arc<dyn HistoryCell> {
         let session = ThreadSessionState {
             openrouter_transport: Default::default(),
             read_only_history: false,
@@ -9985,21 +9983,16 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             rollout_path: Some(PathBuf::new()),
         };
         Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            &app.local_settings,
             app.chat_widget.current_model(),
             &session.model,
             &session,
-            is_first,
-            /*tooltip_override*/ None,
-            /*auth_plan*/ None,
         )) as Arc<dyn HistoryCell>
     };
 
     app.transcript_cells = vec![
-        make_header(true),
+        make_header(),
         Arc::new(crate::history_cell::new_info_event(
-            "startup tip that used to replay".to_string(),
+            "previous startup notice".to_string(),
             /*hint*/ None,
         )) as Arc<dyn HistoryCell>,
         user_cell("Tell me a long story about a town with a dark lighthouse."),
@@ -10024,7 +10017,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
         .join("\n");
 
     assert!(
-        !rendered.contains("startup tip that used to replay"),
+        !rendered.contains("previous startup notice"),
         "clear header should not replay startup notices"
     );
     assert!(
@@ -10228,7 +10221,6 @@ async fn make_test_app() -> Box<App> {
         code_mode_transcript: Default::default(),
         live_work: Default::default(),
         native_history: Default::default(),
-        turn_tips: Default::default(),
         transcript_view: Default::default(),
         pins: None,
         conversation_frame: Default::default(),
@@ -10371,7 +10363,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             code_mode_transcript: Default::default(),
             live_work: Default::default(),
             native_history: Default::default(),
-            turn_tips: Default::default(),
             transcript_view: Default::default(),
             pins: None,
             conversation_frame: Default::default(),
@@ -10619,7 +10610,6 @@ async fn owned_stream_reflows_at_allocated_width_without_reporting_activity() ->
 #[tokio::test]
 async fn app_server_thread_replacement_clears_previous_transcript_before_replay() -> Result<()> {
     let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
-    app.local_settings.tui.show_tooltips = false;
     let previous_thread_id = ThreadId::new();
     app.enqueue_primary_thread_session(
         test_thread_session(previous_thread_id, test_path_buf("/tmp/previous")),
@@ -11503,7 +11493,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
         )) as Arc<dyn HistoryCell>
     };
 
-    let make_header = |is_first| {
+    let make_header = || {
         let session = ThreadSessionState {
             openrouter_transport: Default::default(),
             read_only_history: false,
@@ -11533,14 +11523,9 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             rollout_path: Some(PathBuf::new()),
         };
         Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            &app.local_settings,
             app.chat_widget.current_model(),
             &session.model,
             &session,
-            is_first,
-            /*tooltip_override*/ None,
-            /*auth_plan*/ None,
         )) as Arc<dyn HistoryCell>
     };
 
@@ -11556,12 +11541,12 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
     // Simulate a transcript with duplicated history (e.g., from prior backtracks)
     // and an edited turn appended after a session header boundary.
     app.transcript_cells = vec![
-        make_header(true),
+        make_header(),
         user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer first"),
         user_cell("follow-up", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer follow-up"),
-        make_header(false),
+        make_header(),
         user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer first"),
         user_cell(
@@ -12796,9 +12781,7 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
         initial_user_message: None,
         enhanced_keys_supported: app.enhanced_keys_supported,
         model_catalog: app.model_catalog.clone(),
-        is_first_run: false,
         model: Some(app.chat_widget.current_model().to_string()),
-        startup_tooltip_override: None,
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),

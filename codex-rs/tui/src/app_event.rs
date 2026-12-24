@@ -1409,12 +1409,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         item_id: String,
     },
-    /// FIFO barrier after the completed turn's history insertions.
-    TurnTipReady {
-        thread_id: ThreadId,
-        turn_id: String,
-    },
-
     /// Move visible completed voice captions into history in one app event.
     CommitRealtimeTranscriptHistory,
 

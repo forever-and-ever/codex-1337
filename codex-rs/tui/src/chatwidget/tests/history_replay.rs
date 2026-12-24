@@ -92,8 +92,6 @@ async fn resumed_initial_messages_render_history() {
     // Session hydration can precede the account update on ChatGPT sign-in.
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
-    chat.show_welcome_banner = false;
-    chat.local_settings.tui.show_tooltips = false;
     chat.config.cwd = configured.cwd.to_abs_path().ok().unwrap();
     chat.transcript.active_cell = Some(ChatWidget::placeholder_session_header_cell(&chat.config));
     configured.thread_id = ThreadId::new();
@@ -1791,7 +1789,6 @@ async fn deferred_mcp_lifecycle_events_keep_fifo_after_stream_finishes() {
 #[tokio::test]
 async fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     chat.handle_server_notification(
         ServerNotification::TurnStarted(TurnStartedNotification {
@@ -1853,7 +1850,6 @@ async fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
 #[tokio::test]
 async fn live_reasoning_summary_drops_empty_parts_without_losing_content() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     chat.handle_server_notification(
         ServerNotification::TurnStarted(TurnStartedNotification {

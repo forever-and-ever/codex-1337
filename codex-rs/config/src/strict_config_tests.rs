@@ -120,11 +120,12 @@ bogus_key_xyz = 1"#;
 }
 
 #[test]
-fn strict_config_accepts_tui_notification_settings() {
+fn strict_config_accepts_known_and_retired_tui_keys() {
     let path = Path::new("/tmp/config.toml");
 
     for contents in [
         "[tui]\nnotifications = false\n",
+        "[tui]\nshow_tooltips = true\n[tui.model_availability_nux]\nexample = 1\n",
         "[tui]\nnotification_method = \"bel\"\n",
         "[tui]\nnotification_condition = \"always\"\n",
     ] {

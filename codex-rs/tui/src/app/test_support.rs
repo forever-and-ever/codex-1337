@@ -83,7 +83,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         code_mode_transcript: Default::default(),
         live_work: Default::default(),
         native_history: Default::default(),
-        turn_tips: Default::default(),
         transcript_view: Default::default(),
         pins: None,
         conversation_frame: Default::default(),

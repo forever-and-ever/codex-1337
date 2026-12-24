@@ -284,16 +284,6 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
         },
         ConfigSetting {
             section: ConfigSection::Appearance,
-            label: "Tips",
-            description: "Show helpful shortcuts and suggestions",
-            keywords: "welcome hints tooltips",
-            value: ConfigSettingValue::Toggle {
-                setting: ConfigToggle::Tips,
-                enabled: ConfigToggle::Tips.enabled(tui),
-            },
-        },
-        ConfigSetting {
-            section: ConfigSection::Appearance,
             label: "Status line colors",
             description: "Use theme colors for the model, branch, and other status line details",
             keywords: "statusline footer colour",

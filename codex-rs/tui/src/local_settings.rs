@@ -77,7 +77,6 @@ impl LocalSettings {
                 screen_reader_detection_done: None,
                 effects: config.tui_effects,
                 rendering: config.tui_rendering,
-                show_tooltips: config.show_tooltips,
                 show_server_version_notice: config.tui_show_server_version_notice,
                 auto_recap: config.tui_auto_recap,
                 disable_paste_burst: Some(config.disable_paste_burst),
@@ -108,7 +107,6 @@ impl LocalSettings {
                 resume_cwd: config.tui_resume_cwd,
                 keymap: config.tui_keymap.clone(),
                 quick_dials: config.tui_quick_dials.clone(),
-                model_availability_nux: config.model_availability_nux.clone(),
                 terminal_resize_reflow_max_rows: match config.terminal_resize_reflow.max_rows {
                     TerminalResizeReflowMaxRows::Auto => None,
                     TerminalResizeReflowMaxRows::Disabled => Some(0),
@@ -267,7 +265,6 @@ impl LocalSettings {
         settings.tui.effects.starfield = self.tui.effects.starfield;
         settings.tui.effects.ssh_status = self.tui.effects.ssh_status;
         settings.tui.disable_paste_burst = self.tui.disable_paste_burst;
-        settings.tui.show_tooltips = self.tui.show_tooltips;
         settings
     }
 

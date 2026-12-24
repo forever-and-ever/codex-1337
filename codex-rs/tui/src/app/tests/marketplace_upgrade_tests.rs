@@ -61,7 +61,6 @@ async fn automatic_marketplace_upgrade_failure_shows_warning() -> Result<()> {
         .build()
         .await?;
     app.local_settings.tui.animations = false;
-    app.local_settings.tui.show_tooltips = false;
     while events.try_recv().is_ok() {}
 
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;

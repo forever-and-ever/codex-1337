@@ -92,11 +92,7 @@ pub(super) fn configured_thread_session(
 #[tokio::test]
 async fn session_header_uses_catalog_display_name_without_changing_model() {
     let slug = "us.openai.gpt-5.6-luna";
-    for (name, first_event, display_name) in [
-        ("startup", true, Some("GPT-5.6 Luna")),
-        ("resume", false, Some("GPT-5.6 Luna")),
-        ("unknown_model", false, None),
-    ] {
+    for (name, display_name) in [("startup", Some("GPT-5.6 Luna")), ("unknown_model", None)] {
         let (mut chat, mut events, _ops) = make_chatwidget_manual(Some(slug)).await;
         let mut preset = get_available_model(&chat, "gpt-5.5");
         preset.model = slug.to_string();
@@ -105,8 +101,6 @@ async fn session_header_uses_catalog_display_name_without_changing_model() {
             &mut chat,
             display_name.map(|_| preset).into_iter().collect(),
         );
-        chat.show_welcome_banner = first_event;
-        chat.local_settings.tui.show_tooltips = false;
         let mut session = configured_thread_session(ThreadId::new());
         session.model = slug.to_string();
         session.reasoning_effort = Some(ReasoningEffortConfig::High);
@@ -1014,7 +1008,6 @@ async fn thread_settings_updated_during_replay_restores_effort_without_animating
     let mut session = configured_thread_session(thread_id);
     session.reasoning_effort = Some(ReasoningEffortConfig::Ultra);
     chat.handle_thread_session(session);
-    chat.show_welcome_banner = false;
 
     let settings = |effort| {
         let mut update = thread_settings_for_test("gpt-5.2", thread_id);

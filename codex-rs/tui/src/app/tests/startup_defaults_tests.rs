@@ -39,7 +39,6 @@ pub(super) async fn run_startup_for_test(
         selection,
         /*initial_resume_preset*/ None,
         /*history_browser*/ None,
-        /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,
         app_server_target,
         /*base_app_server_target_on_reload*/ None,
