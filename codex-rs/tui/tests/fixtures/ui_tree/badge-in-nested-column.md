@@ -17,7 +17,7 @@
 }
 ```
 
-# Render(13,4) @ 232a7f443adfcc3fa6d17c9b36ef9cfb4b77ecf5df5864d80773a465eddfbd33
+# Render(13,4) @ 51b0567aaf95857d7d592f1b641ce6e126ca3a0d1e6a120ab97d8b7cdb827a3b
 
 ```
 Inline column
@@ -29,11 +29,11 @@ Inline column
 
 ```
 [
-  {"at":[0,2],"text":" nested ","fg":"65","bg":"#222822"}
+  {"at":[0,2],"text":" nested ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(12,5) one-short @ 1c9dc3458bda0c4b2e23b57f84ec0c8cbb27143078fd66407e0f9c219317ce4d
+# Render(12,5) one-short @ 0bc31a16556e6889294df364f985a90d9728ccf482a129caf87725f5a14e055c
 
 ```
 Inline
@@ -46,6 +46,6 @@ column
 
 ```
 [
-  {"at":[0,3],"text":" nested ","fg":"65","bg":"#222822"}
+  {"at":[0,3],"text":" nested ","fg":"65","bg":"#2f2f2f"}
 ]
 ```

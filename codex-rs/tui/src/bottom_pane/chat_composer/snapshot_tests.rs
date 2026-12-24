@@ -47,11 +47,8 @@ fn painted_draft_preserves_text_cursor_and_element_styles() {
                 composer.draft.textarea.text().to_owned(),
                 composer.cursor_pos(area),
             );
-            let background = crate::style::user_message_style().bg.unwrap();
-            let foreground = crate::style::readable_color_on(
-                crate::terminal_palette::rgb_color(colors.fg),
-                Some(background),
-            );
+            let background = crate::warpaint::Ground::Prompt.color();
+            let foreground = crate::warpaint::Figure::Ink.color();
             for (mask, first, element, element_fg) in [
                 (None, "I", "[", Color::Cyan),
                 (Some('*'), "*", "*", foreground),

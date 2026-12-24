@@ -12,7 +12,7 @@
 }
 ```
 
-# Render(23,2) @ 6d90c0a135c76077434e65c39678030fee009b04c97d5464c2e34e009de25309
+# Render(23,2) @ 2c41dad0ee64014e0fd87d6d8ebd6b3a0e6e218a08246b3d46f971d1451ae066
 
 ```
  Info   Success   Warn
@@ -22,13 +22,13 @@
 
 ```
 [
-  {"at":[0,0],"text":" Info ","fg":"69","bg":"#22283a"},
+  {"at":[0,0],"text":" Info ","fg":"69","bg":"#3a2d1e"},
   {"at":[7,0],"text":" Success ","fg":"green"},
   {"at":[17,0],"text":" Warn ","fg":"yellow"}
 ]
 ```
 
-# Render(22,2) one-short @ 838fefef3c259fdd91615aa3d1e4a798880583a63ca599ee9b9db8f34dc017d9
+# Render(22,2) one-short @ 6a202f6108421ad3241d4e28222df4447727fe1fd7a7562b99a99fd96c644075
 
 ```
  Info   Success   Warn
@@ -38,7 +38,7 @@
 
 ```
 [
-  {"at":[0,0],"text":" Info ","fg":"69","bg":"#22283a"},
+  {"at":[0,0],"text":" Info ","fg":"69","bg":"#3a2d1e"},
   {"at":[7,0],"text":" Success ","fg":"green"},
   {"at":[17,0],"text":" Warn","fg":"yellow"}
 ]

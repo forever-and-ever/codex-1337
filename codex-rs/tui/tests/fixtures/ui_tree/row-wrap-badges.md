@@ -13,7 +13,7 @@
 }
 ```
 
-# Render(27,4) @ 89cef891a954b8ee2e6bb21a429795e73673323496ab63e4f6d6a1478f8e204f
+# Render(27,4) @ 8a6e4a36fc48d480aa24fd50f96d05c497223c3b194cac7c199b86a3955ecf57
 
 ```
  wrap-a   wrap-b   wrap-c
@@ -25,14 +25,14 @@
 
 ```
 [
-  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#222822"},
-  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#222822"},
-  {"at":[18,0],"text":" wrap-c ","fg":"65","bg":"#222822"},
-  {"at":[0,2],"text":" wrap-d ","fg":"65","bg":"#222822"}
+  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#2f2f2f"},
+  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#2f2f2f"},
+  {"at":[18,0],"text":" wrap-c ","fg":"65","bg":"#2f2f2f"},
+  {"at":[0,2],"text":" wrap-d ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(17,5) two-items-exact @ 6e47b95f332d2cf0cb060979a18e2ce7599a957c1d30837b17f82017de5d58af
+# Render(17,5) two-items-exact @ fe06d11b68db525b5a91aa75cb57a334b0dddffab83d8ad898c73a36dddcb89c
 
 ```
  wrap-a   wrap-b
@@ -44,14 +44,14 @@
 
 ```
 [
-  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#222822"},
-  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#222822"},
-  {"at":[0,2],"text":" wrap-c ","fg":"65","bg":"#222822"},
-  {"at":[9,2],"text":" wrap-d ","fg":"65","bg":"#222822"}
+  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#2f2f2f"},
+  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#2f2f2f"},
+  {"at":[0,2],"text":" wrap-c ","fg":"65","bg":"#2f2f2f"},
+  {"at":[9,2],"text":" wrap-d ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(16,7) two-items-one-short @ 45a1b54215c55fa22eb492c32fa3d87baf655c4701578bf5386cd50fe5231eff
+# Render(16,7) two-items-one-short @ 7a116ad4b6565b9ed7ff7eeeda1919625aa6954e79a99a0cbcfa7a2dd2daf322
 
 ```
  wrap-a
@@ -67,14 +67,14 @@
 
 ```
 [
-  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#222822"},
-  {"at":[0,2],"text":" wrap-b ","fg":"65","bg":"#222822"},
-  {"at":[0,4],"text":" wrap-c ","fg":"65","bg":"#222822"},
-  {"at":[0,6],"text":" wrap-d ","fg":"65","bg":"#222822"}
+  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#2f2f2f"},
+  {"at":[0,2],"text":" wrap-b ","fg":"65","bg":"#2f2f2f"},
+  {"at":[0,4],"text":" wrap-c ","fg":"65","bg":"#2f2f2f"},
+  {"at":[0,6],"text":" wrap-d ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(35,2) all-fit @ df27fa86a162b9b557712e94b282e16a43214e68916b5c985e174c4fdaf1f01b
+# Render(35,2) all-fit @ 6e64eb79234c80904836201073f51493ef78ef42939d8939f7bfb8495a3374fb
 
 ```
  wrap-a   wrap-b   wrap-c   wrap-d
@@ -84,9 +84,9 @@
 
 ```
 [
-  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#222822"},
-  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#222822"},
-  {"at":[18,0],"text":" wrap-c ","fg":"65","bg":"#222822"},
-  {"at":[27,0],"text":" wrap-d ","fg":"65","bg":"#222822"}
+  {"at":[0,0],"text":" wrap-a ","fg":"65","bg":"#2f2f2f"},
+  {"at":[9,0],"text":" wrap-b ","fg":"65","bg":"#2f2f2f"},
+  {"at":[18,0],"text":" wrap-c ","fg":"65","bg":"#2f2f2f"},
+  {"at":[27,0],"text":" wrap-d ","fg":"65","bg":"#2f2f2f"}
 ]
 ```

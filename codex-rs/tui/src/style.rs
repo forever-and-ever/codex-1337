@@ -205,6 +205,8 @@ pub(crate) fn background_rgb(background: Option<Color>) -> Option<(u8, u8, u8)> 
 pub(crate) fn explicit_rgb(color: Color) -> Option<(u8, u8, u8)> {
     match color {
         Color::Rgb(r, g, b) => Some((r, g, b)),
+        // TELOS(warpaint): a token names a pack color, not the xterm slot with the same number.
+        Color::Indexed(_) if crate::warpaint::is_token(color) => crate::warpaint::rgb(color),
         Color::Indexed(index) if index >= 16 => {
             Some(crate::terminal_palette::XTERM_COLORS[usize::from(index)])
         }
@@ -356,10 +358,9 @@ pub fn user_message_style_for(terminal_bg: Option<(u8, u8, u8)>) -> Style {
 /// Pair known text with its fill even when the terminal silently changes its defaults.
 fn painted_prompt_style(background: Color) -> Style {
     let style = Style::default().bg(background);
-    if background != Color::Reset
-        && let Some(foreground) = default_fg()
-    {
-        style.fg(readable_color_on(rgb_color(foreground), Some(background)))
+    // TELOS(warpaint): keep the pack's proven ink and prompt paired through theme changes.
+    if background == Ground::Prompt.color() {
+        style.fg(Figure::Ink.color())
     } else {
         style
     }

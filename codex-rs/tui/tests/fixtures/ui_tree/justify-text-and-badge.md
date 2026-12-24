@@ -11,7 +11,7 @@
 }
 ```
 
-# Render(28,2) @ 0b376a453fe9f46bddd597a9cc0c2e7630d0adbcdefe8a48ffab06d36baa86a1
+# Render(28,2) @ a565a0e8feb7c037fd18364569aee2e22073553cb48d69cb281c5e61c17f9a7a
 
 ```
 Dark row response      root
@@ -21,11 +21,11 @@ Dark row response      root
 
 ```
 [
-  {"at":[22,0],"text":" root ","fg":"65","bg":"#222822"}
+  {"at":[22,0],"text":" root ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(24,2) minimum-gap @ 9749744d53367be8dff08d296785627440185e85759e2fcc2eae95e14737fdbc
+# Render(24,2) minimum-gap @ aa5cd4c5b40811d2047cae47b1a83aa21685bc4ee9d00ea600bf029ba2aa0fda
 
 ```
 Dark row response  root
@@ -35,11 +35,11 @@ Dark row response  root
 
 ```
 [
-  {"at":[18,0],"text":" root ","fg":"65","bg":"#222822"}
+  {"at":[18,0],"text":" root ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(23,3) one-short @ ea862aa86587865c7a9f3c6e1aa8adf7f28cebb336d4298c3c817dde0fd33e2f
+# Render(23,3) one-short @ e369fec23258249243a145513576e485ec9a73c85296129fa5169a00b6de6d63
 
 ```
 Dark row          root
@@ -50,6 +50,6 @@ response
 
 ```
 [
-  {"at":[17,0],"text":" root ","fg":"65","bg":"#222822"}
+  {"at":[17,0],"text":" root ","fg":"65","bg":"#2f2f2f"}
 ]
 ```

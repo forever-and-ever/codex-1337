@@ -17,7 +17,7 @@
 }
 ```
 
-# Render(27,2) @ 5fb1761c9d1e030f9c64bf5d266dd3d72d13b6f599c17502a67c3f9d1df7647c
+# Render(27,2) @ 0f9ae851bb294bc41dcdc3e620eb4c841f82243734b2277d128cc5d39b0e8dd0
 
 ```
 Row direction       themed
@@ -27,11 +27,11 @@ Row direction       themed
 
 ```
 [
-  {"at":[19,0],"text":" themed ","fg":"65","bg":"#222822"}
+  {"at":[19,0],"text":" themed ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(22,2) minimum-gap @ 0d9cc33b2cb30e20838f93aa10bbb430094a1026466b589eaeac63a31ca0bf78
+# Render(22,2) minimum-gap @ f7107de502aecafe3a9300cee4d49d53ea407a6a483fdb565e5715a76d378947
 
 ```
 Row direction  themed
@@ -41,11 +41,11 @@ Row direction  themed
 
 ```
 [
-  {"at":[14,0],"text":" themed ","fg":"65","bg":"#222822"}
+  {"at":[14,0],"text":" themed ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
 
-# Render(21,3) one-short @ 16c45598276f0364c8aa3bbee5956829d5613afe8af219885780663df7a5afe9
+# Render(21,3) one-short @ 2139821b889ed8917d78c28cc9f6610e910046cffb4f398d37407721ec902bbe
 
 ```
 Row           themed
@@ -56,6 +56,6 @@ direction
 
 ```
 [
-  {"at":[13,0],"text":" themed ","fg":"65","bg":"#222822"}
+  {"at":[13,0],"text":" themed ","fg":"65","bg":"#2f2f2f"}
 ]
 ```
