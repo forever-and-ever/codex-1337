@@ -469,10 +469,13 @@ impl AccountRequestProcessor {
                 })?),
                 None => None,
             };
-            let provider = create_model_provider(
-                config.model_provider.clone(),
-                Some(Arc::clone(&credentials)),
-            );
+            // The server selects the discovery endpoint, not the chat or draft's provider.
+            let account_provider = self
+                .scoped_config
+                .as_ref()
+                .map_or(&config.model_provider, |scope| &scope.model_provider);
+            let provider =
+                create_model_provider(account_provider.clone(), Some(Arc::clone(&credentials)));
             let account_state = provider
                 .account_state()
                 .map_err(AccountReadError::InvalidAccount)?;

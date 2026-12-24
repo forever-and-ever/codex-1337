@@ -1272,6 +1272,7 @@ async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result
     let account = MockServer::start().await;
     let gateway = MockServer::start().await;
     write_chatgpt_base_url(home.path(), &account.uri())?;
+    app_test_support::mount_workspace_routing(&account).await;
     Mock::given(method("GET"))
         .and(path("/api/codex/usage"))
         .and(header("authorization", "Bearer chatgpt-token"))
@@ -1355,6 +1356,15 @@ async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result
         .await?
         .thread;
 
+    // /status checks account/read before it asks for quota. A provider without
+    // OpenAI auth must not inherit the server's ChatGPT identity.
+    let request = app
+        .send_request("account/read", Some(json!({"threadId": custom.id})))
+        .await?;
+    let identity: GetAccountResponse = app.read_response(request).await?;
+    assert!(!identity.requires_openai_auth);
+    assert!(identity.account.is_none());
+
     let method = "account/rateLimits/read";
     let request = app
         .send_request(
@@ -1413,6 +1423,24 @@ env_key = "GATEWAY_TEST_TOKEN"
         .await?;
     let from_first_party: GetAccountRateLimitsResponse = app.read_response(request).await?;
     assert_eq!(from_first_party, global);
+    for scope in [
+        json!({"threadId": first_party.id}),
+        json!({"newThread": {"modelProvider": "openai"}}),
+    ] {
+        let request = app.send_request("account/read", Some(scope)).await?;
+        let identity: GetAccountResponse = app.read_response(request).await?;
+        assert!(identity.requires_openai_auth);
+        assert_eq!(
+            identity
+                .workspace_routing
+                .map(|route| route.chatgpt_account_id),
+            from_first_party.account_id
+        );
+        assert!(matches!(
+            identity.account,
+            Some(codex_app_server_protocol::Account::Chatgpt { .. })
+        ));
+    }
     let request = app
         .send_request(
             method,

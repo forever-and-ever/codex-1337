@@ -126,10 +126,7 @@ pub(crate) struct AccountRequestProcessor {
 }
 
 impl AccountRequestProcessor {
-    /// Scopes account lookups to a specific thread's committed account, when that thread is
-    /// currently loaded. A valid but not-yet-loaded thread (e.g. a resume target during TUI
-    /// bootstrap, before `thread/resume` materializes it) falls back to the default scope rather
-    /// than failing: there is no committed account to prefer yet.
+    /// An explicit thread must be loaded. Never substitute the default payer before resume.
     pub(crate) async fn for_thread(
         &self,
         thread_id: Option<&str>,
