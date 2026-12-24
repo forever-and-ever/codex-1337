@@ -205,7 +205,7 @@ production builds, keep the profile at
 
 ```toml
 [updates]
-distributions = "/home/owner/.local/share/codex-1337/distributions"
+distributions = "/home/example/.local/share/codex-1337/distributions"
 signer = "/usr/bin/gpg"
 fingerprint = "FULL_40_HEX_SIGNING_KEY_FINGERPRINT"
 ```
