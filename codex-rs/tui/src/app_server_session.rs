@@ -54,6 +54,7 @@ pub(crate) use history::HistoryResponse;
 pub(crate) use history::INITIAL_HISTORY_TURN_LIMIT;
 pub(crate) use history::thread_items_page_params;
 pub(crate) use side_chat_history::SideChat;
+pub(crate) use side_chat_history::is_side_thread;
 pub(crate) use side_chat_history::side_chat_prompt_preview;
 pub(crate) use startup_launch::StartupLaunchChoices;
 

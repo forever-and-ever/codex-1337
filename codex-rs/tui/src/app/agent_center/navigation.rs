@@ -39,6 +39,10 @@ impl AgentsOverviewView {
                 entries.push(CenterRow::ShowMore);
                 continue;
             }
+            if self.rows[index].thread.attached_to_thread_id.is_some() {
+                entries.push(CenterRow::Task(index));
+                continue;
+            }
             if !state.browser.archived {
                 let boundary =
                     ranked && previous.is_none_or(|left| section(left) != section(index));

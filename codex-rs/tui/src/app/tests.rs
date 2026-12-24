@@ -4112,6 +4112,13 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     let (remote, _, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&config).await?;
     assert!(remote.task_tools_available(child));
+    let saved = remote.request_view().list_saved_side_chats(parent).await?;
+    assert_eq!(saved.len(), children.len());
+    assert!(
+        children
+            .iter()
+            .all(|id| saved.iter().any(|chat| chat.id == *id))
+    );
     let mut view = remote.attachment_view(child);
     let reopened = view
         .resume_thread(
@@ -4665,9 +4672,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     }
     let frame = side_frame(&mut app, &mut tui, size)?;
     assert!(frame.lines().next().unwrap().contains("Renamed"), "{frame}");
-    let saved = server
-        .list_saved_side_chats(parent, app.config.codex_home.as_path())
-        .await?;
+    let saved = server.list_saved_side_chats(parent).await?;
     assert_eq!(
         saved
             .iter()
@@ -4726,10 +4731,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
             side_chat_policy_tests::ask(&mut server, &model, child, "After failed archive").await?;
         }
     }
-    let saved = server
-        .request_view()
-        .list_saved_side_chats(parent, app.config.codex_home.as_path())
-        .await?;
+    let saved = server.request_view().list_saved_side_chats(parent).await?;
     for chats in [app.sidebar().unwrap().chat_tabs().choices, saved.as_slice()] {
         assert_eq!(
             chats.iter().map(|chat| chat.id).collect::<Vec<_>>(),
@@ -9142,7 +9144,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
         render_bottom_popup(&app.chat_widget, /*width*/ 120)
             .lines()
             .find_map(|line| {
-                line.find("Side from main thread")
+                line.find("Temporary side chat from main thread")
                     .map(|start| line[start..].trim().to_string())
             })
             .expect("side conversation footer should be rendered")
@@ -9252,9 +9254,9 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
     assert_snapshot!(
         format!("{input_footer}\n{approval_footer}\n{cleared_footer}"),
         @"
-    Side from main thread · main needs input · ⌃/ to switch · ⌃c to close
-    Side from main thread · main needs approval · ⌃/ to switch · ⌃c to close
-    Side from main thread · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · main needs input · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · main needs approval · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · ⌃/ to switch · ⌃c to close
     "
     );
 

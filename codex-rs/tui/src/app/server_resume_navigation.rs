@@ -648,7 +648,7 @@ impl App {
         let mut review_config = context.config.clone();
         if matches!(
             &context.purpose,
-            ResumePurpose::History(HistoryAction::Resume)
+            ResumePurpose::History(HistoryAction::Resume | HistoryAction::ResumeParentOf(_))
         ) && self.startup_history_input.is_some()
             && !matches!(self.app_server_target, AppServerTarget::Embedded)
         {
@@ -1020,7 +1020,26 @@ impl App {
                         return Ok(AppRunControl::Continue);
                     }
                 };
-                if action == HistoryAction::Resume
+                if action != HistoryAction::Fork && thread.attached_to_thread_id.is_some() {
+                    let Some(parent) = self
+                        .saved_side_parent(&thread, thread_id)
+                        .filter(|_| action == HistoryAction::Resume)
+                    else {
+                        self.add_agents_overview_error(
+                            "Open the parent conversation first.".into(),
+                        );
+                        return Ok(AppRunControl::Continue);
+                    };
+                    // Run normal launch checks on the parent before attaching the side.
+                    operation.intent = NavigationIntent::Resume(ResumeStage::HistoryMetadata {
+                        thread_id: parent,
+                        action: HistoryAction::ResumeParentOf(thread_id),
+                    });
+                    self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(parent));
+                    self.server_operations.navigation.current = Some(operation);
+                    return Ok(AppRunControl::Continue);
+                }
+                if action != HistoryAction::Fork
                     && codex_state::is_guardian_review_source(&thread.source.clone().into())
                 {
                     self.add_agents_overview_error(
@@ -1748,7 +1767,15 @@ impl App {
         operation.intent = NavigationIntent::Resume(ResumeStage::Following {
             thread_id,
             presentation: ready.presentation,
-            after: SelectionAfter::SelectOnly,
+            after: match ready.context.purpose {
+                ResumePurpose::History(HistoryAction::ResumeParentOf(child)) => {
+                    SelectionAfter::OpenSide {
+                        parent: thread_id,
+                        child,
+                    }
+                }
+                _ => SelectionAfter::SelectOnly,
+            },
         });
         self.spawn_resume_effect(
             &mut operation,
@@ -1785,7 +1812,7 @@ impl App {
 
 fn history_verb(action: HistoryAction) -> &'static str {
     match action {
-        HistoryAction::Resume => "resume",
+        HistoryAction::Resume | HistoryAction::ResumeParentOf(_) => "resume",
         HistoryAction::Fork => "fork",
     }
 }

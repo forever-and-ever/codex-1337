@@ -4,7 +4,7 @@ expression: "format!(\"Zoomed\\n{zoomed}\\nRestored\\n{restored}\\nEqualized\\n{
 ---
 Zoomed
  Side chat×                                                                                                                                                                                                                                                                                              +
-  Side from main thread · ⌃/ to switch · ⌃c to close
+  Temporary side chat from main thread · ⌃/ to switch · ⌃c to close
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
          ▽  Response
         [   unfinished answer
@@ -23,7 +23,7 @@ Zoomed
   GPT-6.3-Astra default · Agent
 Restored
               parent-24                                                                                                                                                                              │ Side chat×                                                                                        +
-                                                                                                                                                                                                     │  Side from main thread · ⌃/ to switch · ⌃c to close
+                                                                                                                                                                                                     │  Temporary side chat from main thread · ⌃/ to switch · ⌃c to close
               parent-25                                                                                                                                                                              │──────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                                                                                                                      │         ▽  Response
               parent-26                                                                                                                                                                              │        [   unfinished answer
@@ -42,7 +42,7 @@ Restored
                                                                                                                                                                                                      │  GPT-6.3-Astra default · Agent
 Equalized
               parent-24                                                                            │ Side chat×                                                                                      +
-                                                                                                   │  Side from main thread · ⌃/ to switch · ⌃c to close
+                                                                                                   │  Temporary side chat from main thread · ⌃/ to switch · ⌃c to close
               parent-25                                                                            │────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                    │         ▽  Response
               parent-26                                                                            │        [   unfinished answer

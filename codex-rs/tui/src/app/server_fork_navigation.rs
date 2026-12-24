@@ -640,21 +640,15 @@ impl App {
         operation: PendingNavigation,
         context: Box<ForkContext>,
     ) {
-        if let ForkPurpose::Side { scope, .. } = &context.input.purpose {
-            let plan = server
-                .prepare_side_thread(
-                    RequestPolicy::Interactive,
-                    &self.local_settings,
-                    context.config.clone(),
-                    context.workspace_roots.as_deref(),
-                    context.input.thread_id(),
-                    context.input.permissions.selection(),
-                )
-                .with_storage(if matches!(scope, SideForkScope::KeepRetainedSides(_)) {
-                    crate::app_server_session::SideChatStorage::Attached
-                } else {
-                    crate::app_server_session::SideChatStorage::Temporary
-                });
+        if let ForkPurpose::Side { .. } = &context.input.purpose {
+            let plan = server.prepare_side_thread(
+                RequestPolicy::Interactive,
+                &self.local_settings,
+                context.config.clone(),
+                context.workspace_roots.as_deref(),
+                context.input.thread_id(),
+                context.input.permissions.selection(),
+            );
             self.server_operations.navigation.current = Some(self.continue_fork_effect(
                 operation,
                 server.request_handle(),
@@ -759,13 +753,15 @@ impl App {
                 .await;
         }
         let target = ready.started.session.thread_id;
-        let scope = if matches!(
-            ready.context.input.purpose,
-            ForkPurpose::Side {
-                scope: SideForkScope::KeepRetainedSides(_),
-                ..
-            }
-        ) {
+        // A promotion retains its source just like an ordinary fork. Closing
+        // the source would interrupt its turn and revoke its own commit authority.
+        let input = &ready.context.input;
+        let retain_sides = match input.purpose {
+            ForkPurpose::Side { scope, .. } => matches!(scope, SideForkScope::KeepRetainedSides(_)),
+            ForkPurpose::Ordinary { .. } => self.side_threads.contains_key(&input.thread_id()),
+            ForkPurpose::Safety(_) | ForkPurpose::Recourse { .. } => false,
+        };
+        let scope = if retain_sides {
             DetachScope::NavigationKeepingRetainedSides {
                 destination: target,
             }
@@ -1053,8 +1049,11 @@ impl App {
                 }
                 let config = match input.purpose {
                     ForkPurpose::Ordinary { .. } => {
-                        let mut config = if self.chat_widget.is_parent_owned_thread() {
+                        let mut config = if self.chat_widget.is_parent_owned_thread()
+                            || self.active_side_parent_thread_id().is_some()
+                        {
                             let mut config = self.chat_widget.config_ref().clone();
+                            config.ephemeral = false;
                             config.service_tier =
                                 self.chat_widget.current_service_tier().map(str::to_string);
                             config

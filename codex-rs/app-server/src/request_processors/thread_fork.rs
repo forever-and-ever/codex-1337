@@ -21,12 +21,45 @@ pub(super) fn snapshot_from_request(
     }
 }
 
+impl ThreadRequestProcessor {
+    pub(super) async fn promote_side_history(
+        &self,
+        prepared: Option<codex_thread_store::PreparedFork>,
+    ) -> Result<Arc<Vec<codex_rollout::RolloutItem>>, JSONRPCErrorError> {
+        let store = self
+            .thread_store
+            .as_any()
+            .downcast_ref::<codex_thread_store::LocalThreadStore>()
+            .ok_or_else(|| super::invalid_request("side chat requires local storage"))?;
+        let fork = prepared.ok_or_else(|| super::invalid_request("missing saved side history"))?;
+        let mut items = store
+            .independent_fork_history(fork)
+            .await
+            .map_err(super::thread_store_resume_read_error)?;
+        codex_core::context::release_side_context(&mut items);
+        Ok(Arc::new(items))
+    }
+}
+
 pub(super) enum ThreadForkOrigin {
     Client(ConnectionRequestId),
     Coordination,
 }
 
 impl ThreadForkOrigin {
+    pub(super) fn promotes_side(
+        &self,
+        source: &super::StoredThread,
+        snapshot: codex_app_server_protocol::ThreadForkSnapshot,
+    ) -> bool {
+        matches!(self, Self::Client(_))
+            && snapshot == codex_app_server_protocol::ThreadForkSnapshot::Interrupted
+            && source.attached_to_thread_id.is_some()
+            && source.thread_source.as_ref().is_some_and(|kind| {
+                kind.as_str() == codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT
+            })
+    }
+
     pub(super) async fn warn_full_history(&self, processor: &ThreadRequestProcessor) {
         if let Self::Client(request_id) = self {
             processor

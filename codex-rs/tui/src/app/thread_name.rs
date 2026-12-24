@@ -186,6 +186,17 @@ impl App {
             return;
         }
 
+        if self
+            .current_displayed_thread_id()
+            .and_then(|id| self.side_threads.get(&id))
+            .is_some_and(|side| {
+                side.storage == crate::app_server_session::SideChatStorage::Temporary
+            })
+        {
+            self.chat_widget
+                .add_error_message("A temporary side chat has no saved history to fork.".into());
+            return;
+        }
         self.enqueue_ordinary_fork(app_server, argument, from_agents_overview);
         tui.frame_requester().schedule_frame();
     }

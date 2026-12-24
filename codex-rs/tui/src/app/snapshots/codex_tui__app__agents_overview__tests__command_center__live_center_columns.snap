@@ -23,4 +23,4 @@ expression: "screen(&view, 160, 22)"
                                                                                                                       │
                                                                                                                       │
                                                                                                                       │
-  ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃a/⌃e archive  ⌃w hide  del delete  ⌃t transcript
+  ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  p pin/unpin  ⌃a/⌃e archive  ⌃w hide  del delete  b side chats  ⌃t transcript

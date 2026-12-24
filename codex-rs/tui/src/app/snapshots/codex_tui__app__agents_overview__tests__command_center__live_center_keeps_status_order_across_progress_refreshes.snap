@@ -20,7 +20,7 @@ Initial display:
                                                           │ Prompt
                                                           │ Alpha
   ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  ⌃x stop
-  ⌃a/⌃e archive  ⌃w hide  del delete  ⌃t transcript
+  ⌃a/⌃e archive  ⌃w hide  del delete  b side chats  ⌃t transcript
 
 After subagents fail under Alpha and Ready task:
   Agent command center  Group: Status  ⌃s
@@ -40,4 +40,4 @@ After subagents fail under Alpha and Ready task:
                                                           │ Prompt
                                                           │ Progress update 3
   ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  p pin/unpin
-  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete  ⌃t transcript
+  ⌃x stop  ⌃a/⌃e archive  ⌃w hide  del delete  b side chats  ⌃t transcript

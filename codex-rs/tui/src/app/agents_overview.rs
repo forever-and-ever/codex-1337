@@ -390,7 +390,7 @@ impl App {
             }
             state.history.as_ref().map(|search| search.id)
         };
-        threads.retain(|thread| !thread.ephemeral);
+        threads.retain(|thread| !thread.ephemeral && thread.attached_to_thread_id.is_none());
         normalize_parents(threads.iter_mut());
         let children = overview_children(threads.iter());
 
@@ -454,6 +454,7 @@ impl App {
             AgentsOverviewRow::order_live(&mut rows);
         }
 
+        self.project_browser_sides(&mut rows);
         let mut view = AgentsOverviewView::new(
             rows,
             selection,

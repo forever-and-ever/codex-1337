@@ -69,9 +69,19 @@ impl SelectStage {
 pub(in crate::app) enum SelectionAfter {
     SelectOnly,
     Fork,
+    OpenSide {
+        parent: ThreadId,
+        child: ThreadId,
+    },
     DiscardSide(ThreadId),
+    CloseSide {
+        target: ThreadId,
+        action: crate::app_event::SideChatRemoval,
+    },
     SurfaceInactive,
-    HideSide { parent: ThreadId },
+    HideSide {
+        parent: ThreadId,
+    },
 }
 
 pub(super) struct SelectionContext {
@@ -720,6 +730,28 @@ impl App {
                 // The continuation lease ends here; admission installs the fork's lease.
                 self.chat_widget.fork_in_progress = false;
                 self.fork_current_thread(tui, server, None, true);
+            }
+            SelectionAfter::OpenSide { parent, child } => {
+                if self.current_displayed_thread_id() == Some(parent) {
+                    let target = crate::app::thread_attachment::Target {
+                        backend_id: server.backend_id(),
+                        parent,
+                        child,
+                        origin: crate::app::thread_attachment::OpeningOrigin::Agents(
+                            self.navigation_generation(),
+                        ),
+                    };
+                    Box::pin(self.open_saved_chat(tui, server, target)).await?;
+                }
+            }
+            SelectionAfter::CloseSide { target, action } => {
+                if action != crate::app_event::SideChatRemoval::CloseTab
+                    && let Some(parent) = self.active_thread_id
+                {
+                    self.focus_returned_parent_composer(parent).await?;
+                }
+                crate::app::sidebar_close::remove_unfocused(self, tui, server, target, action)
+                    .await?;
             }
             SelectionAfter::DiscardSide(thread_id) => {
                 self.discard_side_thread_in_background(server, thread_id)

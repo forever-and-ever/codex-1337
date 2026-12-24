@@ -7,6 +7,7 @@ mod delete_thread;
 mod helpers;
 mod history_pruning;
 mod history_revision;
+mod independent_fork;
 mod list_threads;
 mod live_writer;
 mod model_context;

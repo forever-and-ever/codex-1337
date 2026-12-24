@@ -90,7 +90,9 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
     app_test_support::MockResponsesConfig::new(&model.uri())
         .with_model("custom/mock-model")
         .with_provider_name("OpenAI")
-        .with_provider_config("supports_websockets = false")
+        .with_provider_config(
+            "supports_websockets = false\ncapabilities = { remote_compaction = 'unsupported' }",
+        )
         .with_root_config(&format!("model_catalog_json = {catalog:?}"))
         .with_root_config("model_reasoning_effort = 'persistent'")
         .write(&app.config.codex_home)?;
@@ -164,9 +166,129 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
         .find(|text| text.starts_with("Side conversation boundary."))
         .expect("side-chat boundary");
     let expected = ArrivalSource::Captured {
-        blocks: vec![policy, boundary],
+        blocks: vec![policy, boundary.clone()],
     };
     assert_eq!(arrivals.iter().filter(|row| **row == expected).count(), 1);
+
+    if storage == SideChatStorage::Attached {
+        ask(&mut server, &model, parent, "Later parent work").await?;
+        // The user may quote the exact delimiter. Only the original is local.
+        ask(&mut server, &model, fork.session.thread_id, &boundary).await?;
+        // Exercise an actual compaction: its replacement can retain the
+        // user-role boundary separately from the developer policy.
+        let summary = responses::mount_sse_once(
+            &model,
+            responses::sse(vec![
+                responses::ev_assistant_message("summary", "Compact summary"),
+                responses::ev_completed("compacted"),
+            ]),
+        )
+        .await;
+        let side_id = fork.session.thread_id.to_string();
+        let request_id = server.next_request_id();
+        let _: codex_app_server_protocol::ThreadCompactStartResponse = server
+            .request_handle()
+            .request_typed(ClientRequest::ThreadCompactStart {
+                request_id,
+                params: codex_app_server_protocol::ThreadCompactStartParams {
+                    thread_id: side_id.clone(),
+                },
+            })
+            .await?;
+        time::timeout(Duration::from_secs(12), async {
+            while let Some(event) = server.next_event().await {
+                if let AppServerEvent::ServerNotification(n) = event.event
+                    && let ServerNotification::TurnCompleted(turn) = n.as_ref()
+                    && turn.thread_id == side_id
+                {
+                    assert_eq!(
+                        turn.turn.status,
+                        codex_app_server_protocol::TurnStatus::Completed,
+                        "{:?}",
+                        turn.turn.error
+                    );
+                    break;
+                }
+            }
+        })
+        .await?;
+        assert_eq!(summary.requests().len(), 1);
+        let (follow_up, _) = ask(
+            &mut server,
+            &model,
+            fork.session.thread_id,
+            "Follow up on the aside",
+        )
+        .await?;
+        assert!(
+            follow_up
+                .message_input_texts("user")
+                .iter()
+                .any(|s| s.contains("Compact summary"))
+        );
+        let prepared = server
+            .prepare_fork_thread(
+                crate::app_server_session::session_preparation::RequestPolicy::Unbounded,
+                &app.local_settings,
+                app.config.clone(),
+                /*workspace_roots*/ None,
+                fork.session.thread_id,
+                /*last_turn_id*/ None,
+                /*before_turn_id*/ None,
+                /*selected_profile*/ None,
+                Some(crate::app_server_session::ForkArgument::Reason(
+                    "Continue here".into(),
+                )),
+            )
+            .run()
+            .await;
+        server.apply_session_observations(prepared.observations)?;
+        let promoted = prepared.result?.session;
+        assert_eq!(promoted.forked_from_id, Some(fork.session.thread_id));
+        let saved = server
+            .thread_read(promoted.thread_id, /*include_turns*/ false)
+            .await?;
+        assert!(!saved.ephemeral);
+        assert_eq!(saved.attached_to_thread_id, None);
+        for prompt in ["First independent prompt", "After reopening"] {
+            if prompt == "After reopening" {
+                server.thread_delete(fork.session.thread_id).await?;
+                server.shutdown().await?;
+                server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+                server
+                    .resume_thread(
+                        &app.local_settings,
+                        app.config.clone(),
+                        promoted.thread_id,
+                        crate::app_server_session::ResumeModelSettings::RestoreFromThread,
+                    )
+                    .await?;
+            }
+            let (request, _) = ask(&mut server, &model, promoted.thread_id, prompt).await?;
+            let users = request.message_input_texts("user");
+            assert!(users.iter().any(|s| s.contains("Compact summary")));
+            for expected in [
+                "Parent question",
+                "Side question",
+                "Follow up on the aside",
+                "Continue here",
+            ] {
+                assert_eq!(
+                    users.iter().filter(|text| text.contains(expected)).count(),
+                    1,
+                    "{users:?}"
+                );
+            }
+            assert!(!users.iter().any(|s| s.contains("Later parent work")));
+            assert_eq!(users.iter().filter(|s| **s == boundary).count(), 1);
+            assert!(
+                !request
+                    .message_input_texts("developer")
+                    .iter()
+                    .any(|s| s.contains("You are in a side conversation"))
+            );
+        }
+    }
 
     // A resumed parent can have no saved effort even when config.toml selects Persistent.
     app.chat_widget.set_reasoning_effort(/*effort*/ None);
@@ -197,12 +319,18 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
         remote_image_urls: vec![pixel.into()],
         .."".into()
     };
-    for (message, label) in [(question.into(), question), (image, "[Image]")] {
+    for (message, label, workspace) in
+        [(question.into(), question, false), (image, "[Image]", true)]
+    {
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         let model = responses::start_mock_server().await;
-        app_test_support::MockResponsesConfig::new(&model.uri())
-            .enable_feature(Feature::TuiWorkspace)
-            .write(&app.config.codex_home)?;
+        let settings = app_test_support::MockResponsesConfig::new(&model.uri());
+        if workspace {
+            settings.enable_feature(Feature::TuiWorkspace)
+        } else {
+            settings
+        }
+        .write(&app.config.codex_home)?;
         app.config = app
             .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
             .await?;
@@ -215,7 +343,9 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
             .await?;
         app.enqueue_primary_thread_session(started.session, started.turns)
             .await?;
-        enable_side_retention(&mut app)?;
+        if workspace {
+            enable_side_retention(&mut app)?;
+        }
         let mut tui = crate::tui::test_support::make_test_tui()?;
         tui.set_owned_screen(/*owned*/ true)?;
         let direct_turn = responses::mount_response_handler(&model, |_| {
@@ -262,9 +392,7 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
             Ok::<_, color_eyre::Report>(())
         })
         .await??;
-        let saved = server
-            .list_saved_side_chats(parent, app.config.codex_home.as_path())
-            .await?;
+        let saved = server.list_saved_side_chats(parent).await?;
         let [child] = saved.as_slice() else {
             panic!("expected one saved side chat")
         };
@@ -283,15 +411,144 @@ async fn saved_side_chat_keeps_its_name_and_uses_the_first_direct_input_for_its_
 
         app.rename_thread(&mut server, child_id, "Side follow-up".into(), Vec::new());
         Box::pin(app.settle_turn_submissions(&mut server)).await?;
-        let saved = server
-            .list_saved_side_chats(parent, app.config.codex_home.as_path())
-            .await?;
+        let saved = server.list_saved_side_chats(parent).await?;
         let [child] = saved.as_slice() else {
             panic!("expected one saved side chat")
         };
         assert_eq!(side_chat_label(child), Some("Side follow-up"));
-        let parent = server.thread_read(parent, /*include_turns*/ false).await?;
-        assert_eq!(parent.name.as_deref(), Some("Release plan"));
+        let root = server.thread_read(parent, /*include_turns*/ false).await?;
+        assert_eq!(root.name.as_deref(), Some("Release plan"));
+        if workspace {
+            app.drain_active_thread_events(&mut tui).await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            assert_eq!(app.chat_widget.thread_id(), Some(child_id));
+            app.chat_widget
+                .dispatch_command(crate::slash_command::SlashCommand::Fork);
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            app.settle_navigation(&mut tui, &mut server).await?;
+            let id = app
+                .current_displayed_thread_id()
+                .expect("new independent chat");
+            assert_ne!(id, child_id);
+            let independent = server.thread_read(id, /*include_turns*/ false).await?;
+            assert_eq!(independent.forked_from_id, Some(child_id.to_string()));
+            assert_eq!(independent.attached_to_thread_id, None);
+            assert_eq!(app.active_side_parent_thread_id(), None);
+            assert_eq!(server.list_saved_side_chats(parent).await?.len(), 1);
+        } else {
+            // Closing a fullscreen aside drops its live view only. Reopen it
+            // through the real Agents key path without a workspace or sidebar.
+            assert!(!app.side_retention_enabled(&tui));
+            app.select_agent_thread_and_discard_side(&mut tui, &mut server, parent)
+                .await?;
+            app.settle_navigation(&mut tui, &mut server).await?;
+            assert_eq!(app.current_displayed_thread_id(), Some(parent));
+            assert!(!app.side_threads.contains_key(&child_id));
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            // Exercise the startup picker's parent-resume path, not just the
+            // fast path where the right parent is already on screen.
+            server.shutdown().await?;
+            server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+            let config = app.config.clone();
+            let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+            app.config = config;
+            app.startup_history_input = Some(
+                crate::app::thread_browser::startup_input::StartupHistoryInput::new(
+                    None,
+                    Vec::new(),
+                    None,
+                    None,
+                ),
+            );
+            app.agents_overview.backends.active = Some(server.backend_id());
+            app.agents_overview.threads.insert(parent, Some(root));
+            app.open_agents_overview(&server);
+            assert_eq!(
+                app.browser_thread_selected().map(|key| key.thread_id),
+                Some(parent)
+            );
+            for expand in [true, false, true] {
+                app.chat_widget.handle_key_event(KeyCode::Char('b').into());
+                time::timeout(Duration::from_secs(5), async {
+                    while app.agents_overview.visible_thread_ids().contains(&child_id) != expand {
+                        let event = events.recv().await.expect("Agents event");
+                        boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+                    }
+                    Ok::<_, color_eyre::Report>(())
+                })
+                .await??;
+                assert_eq!(
+                    app.browser_thread_selected().map(|key| key.thread_id),
+                    Some(parent)
+                );
+                let frame = render_bottom_popup(&app.chat_widget, 100);
+                assert_eq!(frame.contains("↳ btw · Side follow-up"), expand, "{frame}");
+                if expand {
+                    app.chat_widget.handle_key_event(KeyCode::Down.into());
+                    assert_eq!(
+                        app.browser_thread_selected().map(|key| key.thread_id),
+                        Some(child_id)
+                    );
+                }
+            }
+            app.chat_widget.handle_key_event(KeyCode::Enter.into());
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            app.settle_navigation(&mut tui, &mut server).await?;
+            assert_eq!(
+                app.current_displayed_thread_id(),
+                Some(parent),
+                "{}",
+                render_bottom_popup(&app.chat_widget, 100)
+            );
+            assert!(app.startup_history_input.is_none());
+            time::timeout(Duration::from_secs(5), async {
+                while app.current_displayed_thread_id() != Some(child_id) {
+                    let event = app
+                        .saved_openings
+                        .next_event(&mut events)
+                        .await
+                        .expect("side attachment");
+                    boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+                }
+                Ok::<_, color_eyre::Report>(())
+            })
+            .await??;
+            assert_eq!(app.active_side_parent_thread_id(), Some(parent));
+            app.chat_widget
+                .dispatch_command(crate::slash_command::SlashCommand::Delete);
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            let confirmation = render_bottom_popup(&app.chat_widget, 100);
+            assert!(
+                confirmation.contains("Delete side chat and return to parent"),
+                "{confirmation}"
+            );
+            app.chat_widget.handle_key_event(KeyCode::Down.into());
+            app.chat_widget.handle_key_event(KeyCode::Enter.into());
+            time::timeout(Duration::from_secs(5), async {
+                while app.side_threads.contains_key(&child_id) {
+                    let event = events.recv().await.expect("side deletion");
+                    boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+                }
+                Ok::<_, color_eyre::Report>(())
+            })
+            .await??;
+            assert_eq!(app.current_displayed_thread_id(), Some(parent));
+            assert!(server.list_saved_side_chats(parent).await?.is_empty());
+            assert!(
+                server
+                    .thread_read(child_id, /*include_turns*/ false)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                server
+                    .thread_read(parent, /*include_turns*/ false)
+                    .await?
+                    .name
+                    .as_deref(),
+                Some("Release plan")
+            );
+        }
         assert_eq!(direct_turn.requests().len(), 1);
         server.shutdown().await?;
     }

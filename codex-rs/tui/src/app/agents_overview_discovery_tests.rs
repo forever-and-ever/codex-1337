@@ -218,6 +218,10 @@ async fn check_discovery(mixed_sources: bool) -> Result<()> {
             let result = match request.method.as_str() {
                 "initialize" => json!({"userAgent": "overview-test/1.0"}),
                 "thread/loaded/list" => json!({"data": [], "nextCursor": null}),
+                "thread/list" if params["attachedToThreadId"].is_string() => {
+                    assert_eq!(params["attachedToThreadId"], rows[23].id);
+                    json!({"data": [], "nextCursor": null})
+                }
                 "thread/list" if params["includedThreadIds"].is_array() => {
                     assert_eq!(params["includedThreadIds"], json!([rows[23].id]));
                     assert_eq!(params["currentAccountOnly"], true);

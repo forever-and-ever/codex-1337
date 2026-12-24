@@ -314,6 +314,8 @@ mod tests {
             vec![
                 SlashCommand::Rename,
                 SlashCommand::Archive,
+                SlashCommand::Delete,
+                SlashCommand::Fork,
                 SlashCommand::PlanReview,
                 SlashCommand::Pins,
                 SlashCommand::Agents,

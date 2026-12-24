@@ -62,6 +62,7 @@ async fn saved_chat_retry_and_supersession_with_pending_requests() -> Result<()>
         backend_id,
         parent,
         child,
+        origin: thread_attachment::OpeningOrigin::Sidebar,
     };
     // The first two reads can run. Only the most recent extra destination runs afterwards.
     app.open_saved_chat(&mut tui, &mut server, target(children[0]))

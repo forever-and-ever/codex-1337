@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::app_server_session::SideChatStorage;
+use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionViewParams;
 use crate::footer_hint;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Margin;
@@ -29,6 +31,7 @@ impl Confirmation {
         let accept = match self.action {
             Action::CloseTab => " Close ",
             Action::Archive => " Archive ",
+            Action::Delete => " Delete ",
         };
         if body.width < 10 + accept.len() as u16 || offset >= usize::from(area.height) {
             Line::from("Resize to review · Esc to cancel").render(body, buf);
@@ -79,6 +82,11 @@ pub(super) async fn request(
     if side.close_request.is_some() {
         return Ok(());
     }
+    let action = if side.storage == SideChatStorage::Temporary {
+        Action::CloseTab
+    } else {
+        action
+    };
     let displayed = app.current_displayed_thread_id() == Some(target);
     let mut losses = Vec::new();
     if app.active_turn_id_for_thread(target).await.is_some()
@@ -106,11 +114,47 @@ pub(super) async fn request(
     if side.storage == SideChatStorage::Temporary {
         losses.push("lose this temporary chat’s history");
     }
-    if action == Action::Archive {
-        losses.push("remove it from Side chats");
+    match action {
+        Action::CloseTab => {}
+        Action::Archive => losses.push("remove it from Side chats"),
+        Action::Delete => losses.push("permanently delete this side chat"),
     }
     if losses.is_empty() {
         return execute(app, tui, server, target, action).await;
+    }
+    let verb = match action {
+        Action::CloseTab => "Close",
+        Action::Archive => "Archive",
+        Action::Delete => "Delete",
+    };
+    if displayed && (action == Action::Delete || !app.side_retention_enabled(tui)) {
+        let title = app.chat_widget.thread_display_name().map_or_else(
+            || format!("{verb} this side chat?"),
+            |name| format!("{verb} “{name}”?"),
+        );
+        app.chat_widget.show_selection_view(SelectionViewParams {
+            title: Some(title),
+            subtitle: Some(format!("This will {}.", losses.join(" and "))),
+            items: vec![
+                SelectionItem {
+                    name: "Cancel".into(),
+                    dismiss_on_select: true,
+                    ..Default::default()
+                },
+                SelectionItem {
+                    name: format!("{verb} side chat and return to parent"),
+                    actions: vec![Box::new(move |tx| {
+                        tx.send(AppEvent::ConfirmedSideRemoval(target, action));
+                    })],
+                    require_explicit_confirmation: action == Action::Delete,
+                    dismiss_on_select: true,
+                    ..Default::default()
+                },
+            ],
+            ..SelectionViewParams::confirmation()
+        });
+        tui.frame_requester().schedule_frame();
+        return Ok(());
     }
     let Some(pane) = app.sidebar() else {
         return Ok(());
@@ -123,10 +167,6 @@ pub(super) async fn request(
         .map(str::to_owned)
         .unwrap_or_else(|| format!("Side chat {index}"));
     app.conversation_frame.close_buttons = Default::default();
-    let verb = match action {
-        Action::CloseTab => "Close",
-        Action::Archive => "Archive",
-    };
     app.sidebar_mut().close = Some(Confirmation {
         target,
         action,
@@ -210,7 +250,7 @@ pub(super) async fn handle(
     true
 }
 
-async fn execute(
+pub(super) async fn execute(
     app: &mut App,
     tui: &mut tui::Tui,
     server: &mut AppServerSession,
@@ -223,17 +263,28 @@ async fn execute(
     if app.current_displayed_thread_id() == Some(target) {
         let next = match action {
             Action::CloseTab => app.sidebar().and_then(|pane| pane.previous_chat(target)),
-            Action::Archive => None,
+            Action::Archive | Action::Delete => None,
         }
         .unwrap_or(side.parent_thread_id);
-        app.select_agent_thread(tui, server, next).await?;
-        if app.current_displayed_thread_id() != Some(next) {
-            return Ok(());
-        }
-        if action == Action::Archive {
-            app.focus_returned_parent_composer(next).await?;
-        }
+        return app
+            .select_agent_thread_after(
+                tui,
+                server,
+                next,
+                super::turn_submissions::SelectionAfter::CloseSide { target, action },
+            )
+            .await;
     }
+    remove_unfocused(app, tui, server, target, action).await
+}
+
+pub(super) async fn remove_unfocused(
+    app: &mut App,
+    tui: &mut tui::Tui,
+    server: &AppServerSession,
+    target: ThreadId,
+    action: Action,
+) -> Result<()> {
     let Some(side) = app.side_threads.get_mut(&target) else {
         return Ok(());
     };
@@ -252,6 +303,10 @@ async fn execute(
     let tx = app.app_event_tx.clone();
     tokio::spawn(async move {
         let result = match action {
+            Action::Delete => view
+                .thread_delete(target)
+                .await
+                .map_err(|err| format!("Failed to delete side conversation {target}: {err}")),
             Action::Archive => view
                 .thread_archive(target)
                 .await

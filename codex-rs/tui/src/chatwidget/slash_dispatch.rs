@@ -373,13 +373,18 @@ impl ChatWidget {
             SlashCommand::New => {
                 self.app_event_tx.send(AppEvent::NewSession { name: None });
             }
-            SlashCommand::Archive => {
-                if self.active_side_conversation {
-                    if let Some(target) = self.thread_id {
-                        self.app_event_tx.send(AppEvent::RequestSideArchive(target));
-                    }
-                    return;
+            SlashCommand::Archive | SlashCommand::Delete if self.active_side_conversation => {
+                if let Some(target) = self.thread_id {
+                    let action = if cmd == SlashCommand::Delete {
+                        crate::app_event::SideChatRemoval::Delete
+                    } else {
+                        crate::app_event::SideChatRemoval::Archive
+                    };
+                    self.app_event_tx
+                        .send(AppEvent::RequestSideRemoval(target, action));
                 }
+            }
+            SlashCommand::Archive => {
                 let warning = if self.bottom_pane.is_task_running() {
                     "This will stop the current turn and archive the session."
                 } else {

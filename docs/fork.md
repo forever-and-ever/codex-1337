@@ -304,6 +304,9 @@ directories. **Ctrl+S** changes grouping. Project groups the remaining conversat
 by directory, newest directory first. **Ctrl+T** previews the transcript.
 **Ctrl+U** opens the archive. Press **?** for all shortcuts.
 
+`b` shows or hides a conversation’s saved `/btw` chats. Select an
+indented chat and press **Enter** to reopen it.
+
 **Alt+M**, then a letter **a–z**, marks the open chat or the selected row.
 **Alt+J** lists marked chats by letter. Press the letter to jump to a chat.
 Repeat the mark to clear it.
@@ -475,6 +478,15 @@ For a separate conversation, use `/fork`. The child sees where the histories
 split. Add a reason with `/fork compare the two designs`; it appears under
 **Injection · Fork** when the model reads it. To name the chat instead, use
 `/fork --name Alternatives`.
+
+`/btw` switches to a side chat. `/btw <question>` starts a fresh one.
+Closing the view keeps the chat under its parent in [Agents](#agents-and-saved-conversations).
+Temporary chats are labelled and aren’t saved.
+
+Inside a side chat, `/fork` opens an independent chat. It keeps the
+discussion and the history you branched from, not later messages in the
+parent or the side chat’s restrictions. `/delete` asks for confirmation,
+then deletes just the side chat and returns to its parent.
 
 **Alt+Z** opens dialogue mode and temporarily folds Response blocks so the
 prompts are easy to scan. When you keep a branch or select a prompt to edit,

@@ -48,6 +48,7 @@ pub(super) enum Command {
     New,
     Scope,
     ArchiveList,
+    Sides,
     Transcript,
     Fork,
     Rename,
@@ -77,6 +78,7 @@ use Command::Rename;
 use Command::Scope;
 use Command::Search;
 use Command::Section;
+use Command::Sides;
 use Command::Stop;
 use Command::Transcript;
 use KeymapContext::Agents;
@@ -242,7 +244,8 @@ impl AgentsOverviewView {
     ) -> bool {
         let state = self.state();
         if kind != KeyEventKind::Press
-            && (state.browser.archived || matches!(command, Scope | Transcript | ArchiveList))
+            && (state.browser.archived
+                || matches!(command, Scope | Transcript | ArchiveList | Sides))
             && !matches!(command, Move(_) | Erase)
         {
             return true;
@@ -264,6 +267,7 @@ impl AgentsOverviewView {
             Group if state.browser.archived => BrowserCommand::ToggleSort,
             Scope => BrowserCommand::ToggleScope,
             ArchiveList => BrowserCommand::ToggleArchive,
+            Sides => BrowserCommand::Sides(key()),
             Transcript => BrowserCommand::Preview(key()),
             _ => return false,
         };
@@ -315,7 +319,7 @@ impl AgentsOverviewView {
             || state
                 .browser
                 .action
-                .is_some_and(|action| action.key() == row.key)
+                .is_some_and(|action| action.blocks(row.key))
             || row.stale
             || row.stop == StopAvailability::Pending
             || (owned
@@ -346,7 +350,9 @@ impl AgentsOverviewView {
                 .removal
                 .is_some_and(OverviewRemoval::blocks_navigation)
             && state.opening.is_none();
-        let manageable = selection.manageable();
+        let manageable = selection
+            .manageable()
+            .filter(|row| row.thread.attached_to_thread_id.is_none());
         let fork = state.browser.intent == HistoryAction::Fork;
         let accessible = matches!(
             selection,
@@ -430,6 +436,14 @@ impl AgentsOverviewView {
             Group if state.browser.archived => ("sort", "Change chronological order"),
             Group => ("group", "Change grouping"),
 
+            Sides
+                if accessible
+                    && !fork
+                    && mode == Mode::Browse
+                    && self.launch != Launch::WithPrompt =>
+            {
+                ("side chats", "Show or hide saved side chats")
+            }
             New if available && !fork && self.launch != Launch::WithPrompt => ("new", "New task"),
             Scope if state.browser.directory.is_some() => {
                 if state.browser.directory_only {
@@ -637,6 +651,7 @@ impl AgentsOverviewView {
             };
             match mode {
                 Mode::Browse | Mode::Archive => {
+                    fixed(Sides, key_hint::plain(KeyCode::Char('b')));
                     fixed(ArchiveList, key_hint::ctrl(KeyCode::Char('u')));
                     fixed(Transcript, key_hint::ctrl(KeyCode::Char('t')));
                 }

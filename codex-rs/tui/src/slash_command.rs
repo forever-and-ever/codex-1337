@@ -220,6 +220,8 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Copy
+                | SlashCommand::Fork
+                | SlashCommand::Delete
                 | SlashCommand::Archive
                 | SlashCommand::Agents
                 | SlashCommand::Export

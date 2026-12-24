@@ -12,7 +12,7 @@ use crate::app_event::SideStartMode;
 use crate::app_server_session::SideChatStorage;
 use crate::chatwidget::InterruptedTurnNoticeMode;
 
-const SIDE_RENAME_BLOCK_MESSAGE: &str = "Side conversations cannot be renamed.";
+const SIDE_RENAME_BLOCK_MESSAGE: &str = "Temporary side chats cannot be renamed.";
 const SIDE_MAIN_THREAD_UNAVAILABLE_MESSAGE: &str =
     "'/btw' is unavailable until the main thread is ready.";
 const SIDE_NO_STARTED_CONVERSATION_MESSAGE: &str = concat!(
@@ -289,8 +289,15 @@ impl App {
             "{} to {action}",
             crate::key_hint::ctrl(KeyCode::Char('c')).display_label()
         ));
+        let title = match storage {
+            SideChatStorage::Attached => "Side",
+            SideChatStorage::Temporary => "Temporary side chat",
+        };
         self.chat_widget
-            .set_side_conversation_context_label(Some(format!("Side {}", label_parts.join(" · "))));
+            .set_side_conversation_context_label(Some(format!(
+                "{title} {}",
+                label_parts.join(" · ")
+            )));
     }
 
     pub(super) fn active_side_parent_thread_id(&self) -> Option<ThreadId> {
@@ -655,7 +662,7 @@ impl App {
         mode: SideStartMode,
     ) -> Result<AppRunControl> {
         let workspace = self.side_retention_enabled(tui);
-        let existing = (mode == SideStartMode::Reuse || !workspace)
+        let existing = (mode == SideStartMode::Reuse)
             .then(|| self.side_thread_for_parent(parent_thread_id))
             .flatten();
         if let Some(pane) = self.sidebars.get_mut(&Some(parent_thread_id))

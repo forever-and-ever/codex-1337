@@ -25,4 +25,4 @@ expression: "render_bottom_popup(&app.chat_widget,\n96).replace(&format!(\"{proj
                                                       │ Prompt
                                                       │ Review parser
   ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  ⌃r rename  ⌃a/⌃e archive
-  ⌃w hide  del delete  ⌃t transcript
+  ⌃w hide  del delete  b side chats  ⌃t transcript

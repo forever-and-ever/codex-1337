@@ -43,6 +43,15 @@ its text and estimated cost like other injections. Reopening a fork never
 adds another notice. Side chats, retries and delegated work have their own
 boundaries.
 
+A side chat forks the history its parent had at the split. An ordinary
+fork of that chat inherits this prefix and the side conversation, never
+later work in the parent. Side-only instructions govern the side chat,
+not its independent descendants. Promotion neither sends a prompt nor
+transfers pending work. A saved side chat belongs to its parent whether
+or not the sidebar is displayed. Closing its view leaves the chat intact;
+the independent fork does not belong to that family. Temporary parents
+do not acquire durable side chats.
+
 ## Model input and the feed
 
 For each dispatch to the conversation model, every readable contribution

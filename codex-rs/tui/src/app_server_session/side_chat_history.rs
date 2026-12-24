@@ -1,66 +1,17 @@
-//! Discovers local side chats from their own rollouts and reads titles and prompts from child history.
+//! Side chats are discovered and validated on their owning backend.
 
 use super::*;
 use crate::chatwidget::ChatWidget;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListResponse;
-use codex_context_fragments::ContextualUserFragment;
-use codex_context_fragments::SIDE_BOUNDARY_TITLE;
-use codex_context_fragments::SideConversationPolicy;
-use codex_protocol::models::ContentItem;
-use codex_rollout::ResponseItemEnvelope;
-use codex_rollout::RolloutItem;
-use codex_rollout::read_session_meta_line;
 use futures::StreamExt;
 use itertools::Itertools;
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::io;
-use std::path::Path;
 
-pub(super) async fn side_context_checkpoint(path: Option<&Path>) -> io::Result<Option<String>> {
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    let mut reader = codex_rollout::open_rollout_line_reader(path).await?;
-    // The two bootstrap items are written before the first child turn. Inspect
-    // only the child's own records, even when its parent has side context.
-    let mut has_policy = false;
-    while let Some(line) = reader.next_line().await? {
-        let record = codex_rollout::parse_rollout_line(&line)?;
-        match record.item {
-            RolloutItem::SessionMeta(meta) if !meta.meta.attached_thread => return Ok(None),
-            RolloutItem::ResponseItem(ResponseItemEnvelope {
-                item: ResponseItem::Message { role, content, .. },
-                ..
-            }) => {
-                let [ContentItem::InputText { text }] = content.as_slice() else {
-                    continue;
-                };
-                match role.as_str() {
-                    "developer" => has_policy |= SideConversationPolicy::matches_text(text),
-                    "user" if has_policy && text.lines().next() == Some(SIDE_BOUNDARY_TITLE) => {
-                        return Ok(Some(record.timestamp));
-                    }
-                    _ => {}
-                }
-            }
-            RolloutItem::EventMsg {
-                event: codex_protocol::protocol::EventMsg::TurnStarted(_),
-                ..
-            } => break,
-            _ => {}
-        }
-    }
-    Ok(None)
-}
-
-fn name_written_before_boundary(written: &str, checkpoint: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(written)
-        .ok()
-        .zip(chrono::DateTime::parse_from_rfc3339(checkpoint).ok())
-        .is_some_and(|(written, opened)| written <= opened)
+pub(crate) fn is_side_thread(thread: &Thread) -> bool {
+    matches!(thread.thread_source.as_ref(), Some(ThreadSource::Feature(source)) if source == SIDE_CHAT_SOURCE)
 }
 
 #[derive(Debug)]
@@ -129,22 +80,15 @@ pub(super) fn is_attached_thread_store_unsupported(err: &color_eyre::Report) -> 
 
 impl AppServerSession {
     pub(crate) fn can_list_saved_side_chats(&self, parent: ThreadId) -> bool {
-        !self.uses_remote_workspace()
-            && self.history_support == ThreadHistorySupport::Paginated
+        self.history_support == ThreadHistorySupport::Paginated
             && self
                 .history_pagination
                 .get(&parent)
                 .is_none_or(|state| state.history_mode == ThreadHistoryMode::Paginated)
     }
 
-    pub(super) async fn attached_side_chat_query(
-        &mut self,
-        parent: ThreadId,
-    ) -> Result<Option<ThreadListParams>> {
-        if self.uses_remote_workspace() {
-            return Ok(None);
-        }
-        let query = ThreadListParams {
+    fn attached_side_chat_query(parent: ThreadId) -> ThreadListParams {
+        ThreadListParams {
             attached_to_thread_id: Some(parent.to_string()),
             include_attached_threads: false,
             current_account_only: true,
@@ -165,83 +109,48 @@ impl AppServerSession {
             originators: None,
             included_thread_ids: None,
             excluded_thread_ids: None,
-        };
-        if matches!(self.request_handle, AppServerRequestHandle::InProcess(_)) {
-            return Ok(Some(query));
         }
-        // Older local daemons can silently ignore unknown fields. Require the
-        // validation error for these incompatible filters before using them.
-        let probe = ThreadListParams {
-            parent_thread_id: query.attached_to_thread_id.clone(),
-            limit: Some(1),
-            ..query.clone()
-        };
-        let Err(err) = self.thread_list(probe).await else {
-            return Ok(None);
-        };
-        let Some(TypedRequestError::Server { source, .. }) = err.downcast_ref() else {
-            return Err(err);
-        };
-        Ok((source.code == JSONRPC_INVALID_REQUEST
-            && source.message
-                == "attachedToThreadId cannot be combined with parentThreadId or ancestorThreadId")
-            .then_some(query))
+    }
+
+    pub(crate) async fn saved_side_threads(&mut self, parent: ThreadId) -> Result<Vec<Thread>> {
+        let query = Self::attached_side_chat_query(parent);
+        let mut threads = self.list_attached_threads(query).await?;
+        let parent = parent.to_string();
+        threads.retain(|thread| {
+            thread.attached_to_thread_id.as_ref() == Some(&parent)
+                && thread.forked_from_id.as_ref() == Some(&parent)
+                && is_side_thread(thread)
+        });
+        let unnamed = threads
+            .iter()
+            .filter(|thread| thread.name.is_none())
+            .filter_map(|thread| ThreadId::from_string(&thread.id).ok())
+            .collect();
+        let mut previews = self.side_chat_prompts(unnamed, SortDirection::Asc).await;
+        for thread in &mut threads {
+            if let Some(preview) = previews.remove(&ThreadId::from_string(&thread.id)?) {
+                thread.preview = preview;
+            }
+        }
+        Ok(threads)
     }
 
     pub(crate) async fn list_saved_side_chats(
         &mut self,
         parent: ThreadId,
-        codex_home: &Path,
     ) -> Result<Vec<SideChat>> {
-        let Some(query) = self.attached_side_chat_query(parent).await? else {
-            return Ok(Vec::new());
-        };
-        let mut chats = Vec::new();
-        let threads = self.list_attached_threads(query).await?;
-        let named_ids = threads
-            .iter()
-            .filter(|thread| thread.name.is_some())
-            .filter_map(|thread| ThreadId::from_string(&thread.id).ok())
-            .collect();
-        let indexed_names = codex_rollout::find_thread_name_entries_by_ids(codex_home, &named_ids)
-            .await
-            .unwrap_or_else(|err| {
-                tracing::debug!(%err, "could not read side-chat name timestamps");
-                Default::default()
-            });
-        for thread in threads {
-            let Ok(id) = ThreadId::from_string(&thread.id) else {
-                continue;
-            };
-            let checkpoint = match side_context_checkpoint(thread.path.as_deref()).await {
-                Ok(Some(timestamp)) => timestamp,
-                Ok(None) => continue,
-                Err(error) => {
-                    tracing::warn!(%id, %error, "failed to read side chat context");
-                    continue;
-                }
-            };
-            // Older servers write the inherited name during fork, before the TUI installs the
-            // side-chat boundary. A later name write is an explicit rename, even to the same text.
-            let name = thread.name.filter(|name| {
-                !indexed_names.get(&id).is_some_and(|entry| {
-                    entry.thread_name == *name
-                        && name_written_before_boundary(&entry.updated_at, &checkpoint)
+        Ok(self
+            .saved_side_threads(parent)
+            .await?
+            .into_iter()
+            .filter_map(|thread| {
+                Some(SideChat {
+                    id: ThreadId::from_string(&thread.id).ok()?,
+                    name: thread.name,
+                    preview: thread.preview,
                 })
-            });
-            let preview = if name.is_none() {
-                self.side_chat_prompt(id, SortDirection::Asc)
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::debug!(%id, %error, "failed to load side-chat prompt");
-                        String::new()
-                    })
-            } else {
-                String::new()
-            };
-            chats.push(SideChat { id, name, preview });
-        }
-        Ok(chats)
+            })
+            .collect())
     }
 
     /// Validate every saved sidebar attachment before the first destructive request.
@@ -249,9 +158,8 @@ impl AppServerSession {
         &mut self,
         parent: ThreadId,
     ) -> Result<Vec<ThreadId>> {
-        if self.can_list_saved_side_chats(parent)
-            && let Some(mut query) = self.attached_side_chat_query(parent).await?
-        {
+        if self.can_list_saved_side_chats(parent) {
+            let mut query = Self::attached_side_chat_query(parent);
             // Parent lineage, not the mutable account picker, bounds deletion authority.
             query.current_account_only = false;
             // Resolve the complete list before deleting anything. Archived and partially
@@ -262,25 +170,11 @@ impl AppServerSession {
             let mut children = HashSet::new();
             for thread in attached {
                 let child = ThreadId::from_string(&thread.id)?;
-                let path = thread.path.as_deref().ok_or_else(|| {
-                    color_eyre::eyre::eyre!("No rollout found for attached thread {child}")
-                })?;
-                // The thread list omits fork origins. Verify the child's own metadata
-                // before passing its ID to the delete API.
-                let meta = read_session_meta_line(path)
-                    .await
-                    .wrap_err_with(|| format!("failed to verify attached thread {child}"))?
-                    .meta;
+                // The server checks the entire set, including source and owner, under
+                // its deletion reservation. A remote path must never be opened locally.
                 color_eyre::eyre::ensure!(
-                    meta.id == child
-                        && meta.attached_thread
-                        && meta.forked_from_id == Some(parent)
-                        && matches!(
-                            meta.thread_source.as_ref(),
-                            Some(codex_protocol::protocol::ThreadSource::Feature(source))
-                                if source == SIDE_CHAT_SOURCE
-                        ),
-                    "The conversation has an attachment outside the TUI sidebar. Remove it before deleting the conversation."
+                    thread.attached_to_thread_id == Some(parent.to_string()),
+                    "Attachment belongs to a different parent."
                 );
                 children.insert(child);
             }
@@ -318,12 +212,20 @@ impl AppServerSession {
         &self,
         ids: Vec<ThreadId>,
     ) -> HashMap<ThreadId, String> {
+        self.side_chat_prompts(ids, SortDirection::Desc).await
+    }
+
+    async fn side_chat_prompts(
+        &self,
+        ids: Vec<ThreadId>,
+        order: SortDirection,
+    ) -> HashMap<ThreadId, String> {
         // Bound the number of paginated reads in flight when a tall chooser shows many chats.
         futures::stream::iter(ids)
             .map(|id| async move {
                 let mut view = self.request_view();
                 let prompt = view
-                    .side_chat_prompt(id, SortDirection::Desc)
+                    .side_chat_prompt(id, order)
                     .await
                     .unwrap_or_else(|error| {
                         tracing::debug!(%id, %error, "failed to load side-chat prompt");

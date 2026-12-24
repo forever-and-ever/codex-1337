@@ -9,8 +9,8 @@ expression: "screen(&view, 40, 12)"
   › ■ Recent task  /tmp/project
     ■ Unloaded task  /tmp/project
 
-
   ? all shortcuts  ⌃f search  ⌃s group
   ⌃u archived  ⌃n new  f fork
   ⌃r rename  ⌃a/⌃e archive  ⌃w hide
-  del delete  ⌃t transcript
+  del delete  b side chats
+  ⌃t transcript

@@ -52,27 +52,39 @@ struct RestoreJob {
     pending_open: Option<Selection>,
 }
 
+#[path = "side_chats.rs"]
+mod side_chats;
+
 #[derive(Default)]
 pub(in crate::app) struct BrowserThreadActions {
+    sides: Option<side_chats::SideChats>,
     preview: Option<PreviewJob>,
     restore: Option<RestoreJob>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BrowserBusy {
+pub(crate) enum BrowserActivity {
+    Sides(AgentsOverviewThread),
+    NoSides(AgentsOverviewThread),
     Preview(AgentsOverviewThread),
     Restore(AgentsOverviewThread),
 }
 
-impl BrowserBusy {
+impl BrowserActivity {
     pub(crate) const fn key(self) -> AgentsOverviewThread {
         match self {
-            Self::Preview(key) | Self::Restore(key) => key,
+            Self::Sides(key) | Self::NoSides(key) | Self::Preview(key) | Self::Restore(key) => key,
         }
+    }
+
+    pub(in crate::app) fn blocks(self, key: AgentsOverviewThread) -> bool {
+        matches!(self, Self::Preview(target) | Self::Restore(target) if target == key)
     }
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
+            Self::Sides(_) => "Loading side chats…",
+            Self::NoSides(_) => "No saved side chats",
             Self::Preview(_) => "Loading transcript…",
             Self::Restore(_) => "Restoring…",
         }
@@ -81,6 +93,10 @@ impl BrowserBusy {
 
 #[derive(Debug)]
 pub(crate) enum Completion {
+    Sides {
+        id: Uuid,
+        result: Result<Vec<codex_app_server_protocol::Thread>, String>,
+    },
     Preview {
         id: Uuid,
         result: Result<BrowserPreview, String>,
@@ -178,7 +194,11 @@ impl App {
 
     pub(in crate::app) fn reconcile_browser_thread_action(&mut self) {
         let selected = self.browser_action_selection();
+        let present = self.agents_overview_present();
         let actions = &mut self.agents_overview.browser_actions;
+        if !present {
+            actions.sides = None;
+        }
         if actions
             .preview
             .as_ref()
@@ -311,6 +331,7 @@ impl App {
     ) {
         self.reconcile_browser_thread_action();
         match completion {
+            Completion::Sides { id, result } => self.finish_browser_sides(id, result),
             Completion::Preview { id, result } => {
                 let preview = &mut self.agents_overview.browser_actions.preview;
                 if preview.as_ref().is_none_or(|job| job.id != id) {
@@ -374,12 +395,24 @@ impl App {
         let busy = actions
             .preview
             .as_ref()
-            .map(|job| BrowserBusy::Preview(job.selection.key))
+            .map(|job| BrowserActivity::Preview(job.selection.key))
             .or_else(|| {
                 actions
                     .restore
                     .as_ref()
-                    .map(|job| BrowserBusy::Restore(job.key))
+                    .map(|job| BrowserActivity::Restore(job.key))
+            })
+            .or_else(|| {
+                let sides = actions.sides.as_ref()?;
+                match &sides.expansion {
+                    side_chats::Expansion::Loading { .. } => {
+                        Some(BrowserActivity::Sides(sides.parent))
+                    }
+                    side_chats::Expansion::Ready(rows) if rows.is_empty() => {
+                        Some(BrowserActivity::NoSides(sides.parent))
+                    }
+                    side_chats::Expansion::Ready(_) => None,
+                }
             });
         let previous = {
             let mut state = self
