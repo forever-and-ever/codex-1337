@@ -3,7 +3,6 @@
 
 import fcntl
 import hashlib
-import json
 import os
 import pwd
 import re
@@ -17,7 +16,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release
 import unlock
+from provision import verify_existing
 from settings import Settings
 
 LIVE = Path("/usr/local/libexec/codex-enclave")
@@ -76,29 +77,33 @@ def check_host(entry: pwd.struct_passwd) -> None:
             raise ValueError("Verify that SSH excludes the offline account")
 
 
-def verify(root: Path, expected: str) -> None:
-    info = root.lstat()
-    if info.st_uid or info.st_mode != stat.S_IFDIR | 0o755:
-        raise ValueError("Untrusted package directory")
-    for path in root.iterdir():
-        st = path.lstat()
-        if (
-            st.st_uid
-            or not stat.S_ISREG(st.st_mode)
-            or st.st_nlink != 1
-            or st.st_mode & 0o022
-        ):
-            raise ValueError("Untrusted package member")
-    raw = (root / "manifest.json").read_bytes()
-    if hashlib.sha256(raw).hexdigest() != expected:
-        raise ValueError("Unexpected package digest")
-    members = json.loads(raw)
-    if {p.name for p in root.iterdir()} != set(members) | {"manifest.json"}:
-        raise ValueError("Unexpected package contents")
-    for name, digest in members.items():
-        with (root / name).open("rb") as data:
-            if hashlib.file_digest(data, "sha256").hexdigest() != digest:
-                raise ValueError(f"Changed package member: {name}")
+def check_publisher(root: Path, entry: pwd.struct_passwd) -> None:
+    snapshot = release.verify(root, entry)
+    if snapshot is None:
+        print("Client updates: administrator only")
+        return
+    try:
+        label = os.pread(snapshot.distribution, 512, 0).decode("ascii")
+        print(f"Signed client and reader: tui-{release.revision(label)}")
+    finally:
+        snapshot.close()
+
+
+def status(store: Path, entry: pwd.struct_passwd) -> None:
+    marker = store / "layout"
+    print(
+        "Storage:",
+        "split"
+        if marker.is_file() and marker.read_bytes() == unlock.LAYOUT
+        else "migration required",
+    )
+    for root in (LIVE, PENDING):
+        if not os.path.lexists(root):
+            continue
+        digest = release.digest(root / "manifest.json")
+        verify_existing(root, digest)
+        print(f"{root.name}: {digest}")
+        check_publisher(root, entry)
 
 
 def switch(
@@ -112,19 +117,22 @@ def switch(
         # A crash after exchange leaves the old release at .pending.
         installed = hashlib.sha256((live / "manifest.json").read_bytes()).hexdigest()
         resumed = not rollback and current != incoming and installed == incoming
-        verify(live, incoming if resumed else current)
-        verify(other, current if resumed else incoming)
+        verify_existing(live, incoming if resumed else current)
+        verify_existing(other, current if resumed else incoming)
         if Settings.load(live).account != Settings.load(other).account:
             raise ValueError("Account changes require separate provisioning")
+        target = live if resumed else other
+        if not (resumed or rollback):
+            check_publisher(target, pwd.getpwnam(Settings.load(target).account))
         marker = store / "layout"
         if marker.exists():
             if (
                 marker.read_bytes() != unlock.LAYOUT
-                or not (other / "layout").is_file()
-                or (other / "layout").read_bytes() != unlock.LAYOUT
+                or not (target / "layout").is_file()
+                or (target / "layout").read_bytes() != unlock.LAYOUT
             ):
                 raise ValueError("Incompatible vault layout")
-        elif not rollback and (other / "layout").read_bytes() != unlock.LAYOUT:
+        elif not rollback and (target / "layout").read_bytes() != unlock.LAYOUT:
             raise ValueError("No migration for this layout")
         for path in other.iterdir():
             sync(path)
@@ -136,7 +144,7 @@ def switch(
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 if previous.exists():
                     record = (previous / "manifest.json").read_bytes()
-                    verify(previous, hashlib.sha256(record).hexdigest())
+                    verify_existing(previous, hashlib.sha256(record).hexdigest())
                     previous.rename(Path(tmp) / "retired")
                 other.rename(previous)
                 sync(parent)
@@ -255,7 +263,12 @@ def main() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ.clear()
     command, *args = sys.argv[1:] or [""]
-    root = PENDING if command == "update" else LIVE
+    root = (
+        PENDING
+        if command == "update"
+        or (command == "status" and Path(__file__).resolve().parent == PENDING)
+        else LIVE
+    )
     if (
         command == "update"
         and len(args) == 2
@@ -273,6 +286,9 @@ def main() -> None:
         else:
             entry = pwd.getpwnam(Settings.load(root).account)
             check_host(entry)
+            if command == "status" and not args:
+                status(store, entry)
+                return
             if command in ("update", "rollback") and len(args) == 2:
                 switch(
                     LIVE,
@@ -284,7 +300,7 @@ def main() -> None:
                 return
             if args or command not in ("mount", "migrate"):
                 sys.exit(
-                    "Expected update or rollback with both digests, migrate, mount or unmount."
+                    "Expected status, update or rollback with both digests, migrate, mount or unmount."
                 )
             if command == "migrate":
                 unlock.namespace()

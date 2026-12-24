@@ -104,6 +104,7 @@ def main() -> None:
     ):
         sys.exit("Expected a separate desktop user and offline login")
     admin.check_host(entry)
+    admin.check_publisher(PENDING, entry)
     lock = os.open(PENDING, os.O_DIRECTORY)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if os.path.lexists(unlock.STORE) or os.path.lexists(SUDOERS):

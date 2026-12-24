@@ -114,6 +114,10 @@ if [ ! -d "$payload" ]; then
     } >"$package/distribution"
     python3 "$root/scripts/tui_revision.py" "$package" "$state_home/codex-1337"
     if [ "$channel" = production ]; then
+        profile="$state_home/codex-enclave/host.toml"
+        if [ -f "$profile" ]; then
+            python3 -ISB "$root/scripts/enclave/release.py" publish "$profile" "$package"
+        fi
         (cd "$package"; export LC_ALL=C; sha256sum _codex bin/* distribution libexec/* licenses/* > SHA256SUMS)
     fi
 fi

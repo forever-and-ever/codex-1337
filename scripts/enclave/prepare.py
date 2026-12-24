@@ -16,30 +16,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from login import fingerprint
+from release import CLIENTS, SCRIPTS, digest, enroll
 from settings import Settings
 from unlock import LAYOUT
 
 SOURCE = Path(__file__).resolve().parent
-SCRIPTS = (
-    "login.py",
-    "unlock.py",
-    "admin.py",
-    "activate.py",
-    "workspace.py",
-    "window.py",
-    "settings.py",
-    "session.py",
-    "inference.py",
-    "screen.py",
-    "review.py",
-    "acquire.py",
-    "terminal.toml",
-)
-
-
-def digest(path: Path) -> str:
-    with path.open("rb") as data:
-        return hashlib.file_digest(data, "sha256").hexdigest()
 
 
 def stage(profile: Path, client: Path, destination: Path) -> None:
@@ -78,10 +59,12 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
         shutil.copyfile(asset["path"], target)
         if digest(target) != asset["sha256"]:
             raise ValueError(f"Review changed {key}")
-    shutil.copyfile(client, destination / "codex")
-    shutil.copyfile(
-        client.with_name("codex-web-reader"), destination / "codex-web-reader"
-    )
+    client = client.resolve(strict=True)
+    for name in CLIENTS:
+        source = client if name == "codex" else client.with_name(name)
+        shutil.copyfile(source, destination / name)
+    if "updates" in raw:
+        enroll(raw["updates"], client, destination)
     (destination / "settings.json").write_text(json.dumps(asdict(settings)))
     (destination / "volumes.json").write_text(json.dumps(identity))
 
@@ -91,8 +74,7 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
         files[path.name] = digest(path)
         path.chmod(
             0o555
-            if path.name
-            in ("codex", "codex-web-reader", "llama-server", "login.py", "window.py")
+            if path.name in (*CLIENTS, "llama-server", "login.py", "window.py")
             else 0o444
         )
     manifest = destination / "manifest.json"

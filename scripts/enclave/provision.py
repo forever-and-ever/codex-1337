@@ -5,6 +5,7 @@
 # ///
 """Stage a reviewed offline login. Never imports the package or handles a password."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -19,7 +20,9 @@ from pathlib import Path
 
 DESTINATION = Path("/usr/local/libexec/codex-enclave")
 PENDING = DESTINATION.with_suffix(".pending")
-ADMIN = {"activate.py", "unlock.py", "admin.py"}
+STORE = Path("/var/lib/codex-vault")
+ENROLLMENT = {"updates.json", "publisher.gpg"}
+ADMIN = {"activate.py", "unlock.py", "admin.py", "provision.py"}
 EXECUTABLE = {"window.py", "login.py", "codex", "llama-server", "codex-web-reader"}
 PRIVATE = {
     "workspace.py",
@@ -30,6 +33,7 @@ PRIVATE = {
     "screen.py",
     "review.py",
     "acquire.py",
+    "release.py",
 }
 FILES = (
     EXECUTABLE
@@ -52,9 +56,9 @@ def copy_verified(source: Path, destination: Path, expected: str) -> str:
     if hashlib.sha256(manifest).hexdigest() != expected:
         raise ValueError("Unexpected package manifest")
     content = json.loads(manifest)
-    if set(content) != FILES:
+    if not isinstance(content, dict) or set(content) not in (FILES, FILES | ENROLLMENT):
         raise ValueError("Unexpected package members")
-    for name in sorted(FILES):
+    for name in sorted(content):
         target = destination / name
         fd = os.open(source / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as src, target.open("xb") as out:
@@ -72,10 +76,54 @@ def copy_verified(source: Path, destination: Path, expected: str) -> str:
     return account
 
 
+def verify_existing(root: Path, digest: str) -> None:
+    """Check every package member without importing code from it."""
+    info = root.lstat()
+    if info.st_uid or info.st_mode != stat.S_IFDIR | 0o755:
+        raise ValueError("Unexpected package directory")
+    paths = set()
+    for path in root.iterdir():
+        info = path.lstat()
+        if (
+            info.st_uid
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_mode & 0o022
+            or info.st_nlink != 1
+        ):
+            raise ValueError("Untrusted package member")
+        paths.add(path.name)
+    raw = (root / "manifest.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Installed manifest changed")
+    members = json.loads(raw)
+    if paths != set(members) | {"manifest.json"}:
+        raise ValueError("Unexpected installed files")
+    for name, expected in members.items():
+        with (root / name).open("rb") as src:
+            if hashlib.file_digest(src, "sha256").hexdigest() != expected:
+                raise ValueError(f"Changed installed file: {name}")
+
+
+def supersede(stage: Path, digest: str) -> None:
+    """Exchange the reviewed pending package without discarding it."""
+    saved = PENDING.with_suffix(".superseded")
+    if os.path.lexists(saved):
+        raise ValueError("Review the previously superseded package first")
+    verify_existing(PENDING, digest)
+    stage.rename(saved)
+    subprocess.run(
+        ["/usr/bin/mv", "--exchange", "--no-copy", "-T", saved, PENDING],
+        check=True,
+        cwd="/",
+        env={},
+    )
+    print(f"Previous pending package retained at {saved}")
+
+
 def main() -> None:
-    if len(sys.argv) not in (3, 4) or os.getuid() != 0 or not sys.flags.isolated:
+    if len(sys.argv) not in (3, 4, 5) or os.getuid() != 0 or not sys.flags.isolated:
         sys.exit(
-            "Administrator: python3 -ISB provision.py BUNDLE MANIFEST_SHA256 [PREVIOUS_SHA256]"
+            "Administrator: python3 -ISB provision.py BUNDLE MANIFEST_SHA256 [PREVIOUS_SHA256 [PENDING_SHA256]]"
         )
     os.umask(0o077)
     root = DESTINATION
@@ -83,16 +131,24 @@ def main() -> None:
     if (
         root.is_symlink()
         or root.parent.resolve() != root.parent
-        or os.path.lexists(PENDING)
+        or os.path.lexists(PENDING) != (len(sys.argv) == 5)
     ):
         sys.exit("Unexpected installation path or pending upgrade")
     for parent in root.parents:
         info = parent.stat()
         if info.st_uid or info.st_mode & 0o022:
             sys.exit("Expected administrator-controlled installation directory")
-    vault = os.path.lexists("/var/lib/codex-vault")
-    if vault and (not root.is_dir() or len(sys.argv) != 4):
+    vault = os.path.lexists(STORE)
+    if vault and (not root.is_dir() or len(sys.argv) < 4):
         sys.exit("Expected an existing login and previous manifest digest")
+    if len(sys.argv) == 5:
+        if not vault or sys.argv[3] == sys.argv[4]:
+            sys.exit("Expected an existing vault and a distinct pending release")
+        # Hold the same lock as login and activation through the exchange.
+        lock = os.open(STORE, os.O_DIRECTORY | os.O_NOFOLLOW)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.path.lexists("/dev/mapper/codex-vault") or (STORE / "mnt").is_mount():
+            sys.exit("Close the open vault first.")
     if str(shell) in Path("/etc/shells").read_text().split():
         sys.exit("The restricted program must not be listed as a normal shell")
     with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
@@ -126,33 +182,24 @@ def main() -> None:
         else:
             if not root.is_dir() or entry.pw_dir != str(root):
                 sys.exit("Refusing to reuse another login")
-            previous = (root / "manifest.json").read_bytes()
-            if (
-                len(sys.argv) != 4
-                or hashlib.sha256(previous).hexdigest() != sys.argv[3]
-            ):
+            if len(sys.argv) < 4:
                 sys.exit("Upgrade requires the previous installation manifest digest")
-            for file, digest in json.loads(previous).items():
-                if Path(file).name != file:
-                    sys.exit("Invalid installed manifest")
-                with (root / file).open("rb") as src:
-                    info = os.fstat(src.fileno())
-                    if (
-                        info.st_uid
-                        or info.st_mode & 0o022
-                        or hashlib.file_digest(src, "sha256").hexdigest() != digest
-                    ):
-                        sys.exit("Installed files changed")
+            verify_existing(root, sys.argv[3])
         if not entry.pw_uid or not entry.pw_gid or entry.pw_shell != str(shell):
             sys.exit("Unexpected login record")
-        for name in PRIVATE:
+        for name in PRIVATE | ENROLLMENT:
             path = stage / name
+            if name in ENROLLMENT and not path.exists():
+                continue
             os.chown(path, 0, entry.pw_gid)
             path.chmod(0o550 if name in EXECUTABLE else 0o440)
         for name in ADMIN:
             (stage / name).chmod(0o500)
         stage.chmod(0o755)
-        stage.rename(PENDING)
+        if len(sys.argv) == 5:
+            supersede(stage, sys.argv[4])
+        else:
+            stage.rename(PENDING)
     if vault:
         print(
             f"Verified package ready: sudo {PENDING}/admin.py update {sys.argv[3]} {sys.argv[2]}"

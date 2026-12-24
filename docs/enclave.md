@@ -193,9 +193,45 @@ after copy verification. This does not erase older snapshots. Check the
 prompt if it describes the old tool restrictions.
 
 On a first install, set the account password with `sudo passwd offline-chat`
-after activation. Substitute the configured account name. The installation
-is independent of ordinary Codex upgrades. Lock the account to prevent new
-logins; closing the active window is a separate action.
+after activation. Substitute the configured account name. Lock the account
+to prevent new logins; closing the active window is a separate action.
+
+## Following local Codex releases
+
+By default the administrator updates the entire package. To follow local
+production builds, keep the profile at
+`$XDG_STATE_HOME/codex-enclave/host.toml` (normally
+`~/.local/state/codex-enclave/host.toml`) and add:
+
+```toml
+[updates]
+distributions = "/home/owner/.local/share/codex-1337/distributions"
+signer = "/usr/bin/gpg"
+fingerprint = "FULL_40_HEX_SIGNING_KEY_FINGERPRINT"
+```
+
+Use absolute paths and the exact signing key or subkey. The signer must
+support GnuPG batch signing and public-key export. **Anyone able to use
+that key can supply code that runs inside the enclave with access to chat
+history.** Pin a key you trust with that access.
+
+Publish a fresh build with `scripts/install-local`. Prepare the administrator
+package from that checkout and `distributions/current/bin/codex`. Review
+the exported public key, `updates.json` and manifest. The restricted
+account needs `gpgv` and read access to the published binaries and signed
+record, not to the profile or signing key.
+
+At login, before vault unlock, the restricted account verifies and freezes
+the signed client, reader and build label together. The reader runs only
+in a web session. An open session keeps its build. Staging is never signed.
+The installed revision is the lower bound, not a high-water mark: switching
+production back to a compatible signed release also rolls the client back.
+
+A missing, invalid or incompatible release prints a warning and falls back
+to the installed pair. Changes to the login, supervisor or transfer scripts
+require the package procedure below. Updating a model, host settings or
+the pinned key also requires that procedure. To stop following releases,
+remove `[updates]` and install a package prepared without it.
 
 ## Updating an existing vault installation
 
@@ -207,6 +243,15 @@ any external mount before switching. Neither step unlocks the vault.
 sudo /usr/bin/python3 -ISB scripts/enclave/provision.py /path/to/bundle NEW_SHA256 OLD_SHA256
 sudo /usr/local/libexec/codex-enclave.pending/admin.py update OLD_SHA256 NEW_SHA256
 ```
+
+To replace a pending package, append its reviewed digest to the provisioning
+command. The displaced package stays in `codex-enclave.superseded`. An
+existing backup there blocks replacement.
+
+With the vault closed, run `sudo /usr/local/libexec/codex-enclave/admin.py status`
+to check storage, package digests and signed client selection without
+unlocking. Use the pending package's `admin.py` if the live version predates
+this command.
 
 If interrupted after the exchange, finish with the same `update` arguments
 using the live `/usr/local/libexec/codex-enclave/admin.py`. To switch back

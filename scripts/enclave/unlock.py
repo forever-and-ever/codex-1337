@@ -13,6 +13,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from release import Snapshot
 
 ROOT = Path(__file__).resolve().parent
 STORE = Path("/var/lib/codex-vault")
@@ -177,7 +181,9 @@ def views(store: Path, entry: pwd.struct_passwd) -> None:
             raise ValueError("Incorrect vault ID mapping")
 
 
-def launch(entry: pwd.struct_passwd, unlocked: float) -> None:
+def launch(
+    entry: pwd.struct_passwd, unlocked: float, snapshot: "Snapshot | None"
+) -> None:
     import login
 
     os.setgroups([])
@@ -222,6 +228,7 @@ def launch(entry: pwd.struct_passwd, unlocked: float) -> None:
         STORE / "work",
         unlocked,
         web=web,
+        snapshot=snapshot,
     )
     os.execve(args[0], args, ENV)
 
@@ -274,6 +281,7 @@ def main() -> None:
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     sys.path.insert(0, str(ROOT))
+    import release
     from settings import Settings
 
     settings = Settings.load(ROOT)
@@ -312,11 +320,14 @@ def main() -> None:
             or (STORE / "layout").read_bytes() != LAYOUT
         ):
             sys.exit("Run the offline workspace migration first.")
+        snapshot = release.select(ROOT, entry)
+        if snapshot:
+            stack.callback(snapshot.close)
         namespace()
         unlocked = mount(STORE, NAME)
         attach_work(STORE / "mnt")
         views(STORE, entry)
-        launch(entry, unlocked)
+        launch(entry, unlocked, snapshot)
 
 
 if __name__ == "__main__":

@@ -432,6 +432,18 @@ layout compatibility. Splitting storage preserves the prompt byte for byte.
 Working files have a separate block and inode budget. Missing work storage
 is a startup failure, never permission to use the underlying directory.
 
+An administrator may enroll one local production publisher. At each login
+before unlocking the vault, select either the installed client pair or
+one signed, compatible pair from the publisher. The pair is the Codex
+client and the static reader. Both executables and the reported build
+must refer to one immutable observation, even across concurrent publication
+or removal. Only the installed pair is eligible without enrollment, or
+if verification fails. Report a failed update. Staging, a different signer,
+an older revision than the installed pair or a different set of supervisor
+scripts cannot supply a replacement. The publisher is trusted to supply
+those two confined programs, never login code, administrator code, model
+files, configuration, a network route or access to any open session.
+
 The command factory starts without the prompt. Only a fixed namespace
 construction step precedes the command handler's privilege drop; no command
 bytes are interpreted before it. No privileged operation resolves a worker

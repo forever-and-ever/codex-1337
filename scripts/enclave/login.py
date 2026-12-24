@@ -12,6 +12,10 @@ import resource
 import stat
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from release import Snapshot
 
 ROOT = Path(__file__).resolve().parent
 UNLOCK = ROOT / "unlock.py"
@@ -85,6 +89,7 @@ def enclosure(
     unlocked: float,
     *,
     web: bool = False,
+    snapshot: "Snapshot | None" = None,
 ) -> list[str]:
     args = [
         "/usr/bin/unshare",
@@ -108,6 +113,10 @@ def enclosure(
 
     def bind(source: str | Path, target: str) -> None:
         args.extend(("--ro-bind", str(source), target))
+
+    def frozen(fd: int, target: str, mode: str = "0555") -> None:
+        os.set_inheritable(fd, True)
+        args.extend(("--perms", mode, "--ro-bind-data", str(fd), target))
 
     # All ancestors of a read-only mount must be traversable after the UID drop.
     for directory in (
@@ -162,7 +171,10 @@ def enclosure(
             "usr/lib",
             "/reader/lib",
         ]
-        bind(root / "codex-web-reader", "/reader/reader")
+        if snapshot:
+            frozen(snapshot.reader, "/reader/reader")
+        else:
+            bind(root / "codex-web-reader", "/reader/reader")
     for path in ("/usr/bin/python3.14", "/usr/lib/python3.14"):
         for prefix in ("", "/lab"):
             bind(path, prefix + path)
@@ -200,9 +212,19 @@ def enclosure(
         args += ["--perms", "0755", "--dir", folder]
     args += ["--ro-bind-fd", str(prompt), "/prompt.md"]
     args += ["--bind", str(home), "/box/home/guest", "--bind", str(work), "/lab/work"]
-    bind(root / "codex", "/box/bin/codex")
-    # current_exe needs this link, not a mounted procfs.
-    args += ["--symlink", "/bin/codex", "/box/proc/self/exe"]
+    # Give current_exe a fixed distribution, never the publisher's live symlink.
+    executable = "/bin/codex"
+    if snapshot:
+        base = "/distributions/current"
+        for directory in ("/distributions", base, base + "/bin"):
+            args += ["--perms", "0755", "--dir", "/box" + directory]
+        executable = base + "/bin/codex"
+        frozen(snapshot.client, "/box" + executable)
+        frozen(snapshot.distribution, "/box" + base + "/distribution", "0444")
+        args += ["--symlink", executable, "/box/bin/codex"]
+    else:
+        bind(root / "codex", "/box/bin/codex")
+    args += ["--symlink", executable, "/box/proc/self/exe"]
     args += ["--dev-bind", "/dev/tty", "/box/dev/tty"]
     bind(root / "llama-server", "/engine/server")
     bind(root / "chat.jinja", "/engine/template")
