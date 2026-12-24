@@ -227,7 +227,9 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
         let client_home = tempdir()?;
         let server_home = tempdir()?;
         let launch = tempdir()?;
-        let destination = tempfile::Builder::new().prefix("new  task-").tempdir()?;
+        let destination = tempfile::Builder::new()
+            .prefix("new  task-")
+            .tempdir_in(launch.path())?;
         std::fs::write(
             client_home.path().join("config.toml"),
             format!(
@@ -391,7 +393,19 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             assert!(recorded_params(&requests, "thread/start").is_empty());
             app.chat_widget.handle_key_event(new_task);
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
-            if mode.starts_with("remote") {
+            if mode.starts_with("remote") && launch_override {
+                std::fs::write(launch.path().join("new  task-000"), "file")?;
+                app.chat_widget.handle_key_event(KeyCode::Tab.into());
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                app.settle_turn_submissions(&mut server).await?;
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                assert_eq!(
+                    recorded_params(&requests, "fs/readDirectory"),
+                    vec![serde_json::json!({"path": launch.path()})]
+                );
+                assert!(recorded_params(&requests, "fs/getMetadata").is_empty());
+                app.chat_widget.handle_paste("new  task-".into());
+            } else if mode.starts_with("remote") {
                 app.chat_widget
                     .handle_paste(destination.path().display().to_string());
             } else {

@@ -278,10 +278,12 @@ prints both full paths. An SSH connection does not by itself select
 a separate executor. A command's own `workdir` changes neither display.
 
 `Ctrl+N` opens a directory picker for the active connection (named in the
-picker). Choose a known directory or enter an absolute path; that backend
-checks it before starting the task. Highlighting a row on another host does
-not switch the active connection. Open a task on that host first to create
-another one there. Navigation shortcuts are listed under `?`.
+picker). Highlight a known directory or type an absolute path. `Tab` browses
+its folders, `../` goes up, and `Esc` returns to known directories.
+`Enter` selects a folder after the backend checks it. Highlighting a row
+on another host does not switch the active connection. Open a task on
+that host first to create another one there. Navigation shortcuts are
+listed under `?`.
 
 A draft in an existing conversation stays with that conversation. Send or clear
 a draft that has no thread yet before switching backends; there would otherwise

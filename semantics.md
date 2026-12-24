@@ -193,6 +193,11 @@ transport and payer. A model slot contains all but the payer. Changing
 the selection cannot move or consume input, create a thread or send work.
 Returning to a provider restores the payer selected for it in this draft.
 
+Browsing folders for a new task observes only the active backend's direct
+subdirectories. Browsing never selects a destination. Only an explicit
+choice checked on that same connection can open a draft there. A cancelled
+lookup or a response from a former connection cannot change the selection.
+
 Each backend remembers the setup of the last new interactive chat whose
 first submission it accepted, and a payer per provider. That acceptance
 updates both; explicit account selection updates only that provider's payer.
