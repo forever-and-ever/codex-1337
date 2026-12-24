@@ -7,15 +7,25 @@ use super::turn_submissions::ui_requests::UiRequestKind;
 use super::turn_submissions::ui_requests::UiRequestScope;
 use crate::app_event::AppEvent;
 use crate::backend_id::BackendId;
+use crate::bottom_pane::SelectionAction;
 use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionSecondaryAction;
 use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::TextArea;
+use crate::bottom_pane::popup_consts::picker_hint_line_for_keymap;
+use crate::key_hint;
+use crate::keymap::ListKeymap;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::FsGetMetadataParams;
 use codex_app_server_protocol::FsGetMetadataResponse;
+use codex_app_server_protocol::FsReadDirectoryParams;
+use codex_app_server_protocol::FsReadDirectoryResponse;
 use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use ratatui::style::Stylize;
 use std::collections::BTreeSet;
 use std::path::Path;
 use uuid::Uuid;
@@ -47,39 +57,123 @@ impl TaskCreationOrigin {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DirectoryAction {
+    Browse,
+    Choose,
+}
+
+enum DirectoryReply {
+    Contents(Vec<Folder>),
+    Metadata(FsGetMetadataResponse),
+}
+
+struct Folder {
+    name: String,
+    path: AbsolutePathBuf,
+    action: DirectoryAction,
+}
+
+impl Folder {
+    fn known(path: AbsolutePathBuf) -> Self {
+        Self {
+            name: path.display().to_string(),
+            path,
+            action: DirectoryAction::Choose,
+        }
+    }
+}
+
+fn contents(cwd: AbsolutePathBuf, response: FsReadDirectoryResponse) -> Vec<Folder> {
+    let mut children = response
+        .entries
+        .into_iter()
+        .filter_map(|entry| {
+            let name = entry.file_name;
+            let suffix = Path::new(&name);
+            if !entry.is_directory
+                || suffix.file_name()? != suffix.as_os_str()
+                || name.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some(Folder {
+                name: format!("{name}/"),
+                path: cwd.join_literal(suffix),
+                action: DirectoryAction::Choose,
+            })
+        })
+        .collect::<Vec<_>>();
+    children.sort_by_cached_key(|child| (child.name.starts_with('.'), child.name.to_lowercase()));
+    let parent = cwd.parent().map(|path| Folder {
+        name: "../  Parent folder".into(),
+        path,
+        action: DirectoryAction::Browse,
+    });
+    let here = Folder {
+        name: "./  This folder".into(),
+        path: cwd,
+        action: DirectoryAction::Choose,
+    };
+    std::iter::once(here)
+        .chain(parent)
+        .chain(children)
+        .collect()
+}
+
 fn directory_choices(
     origin: TaskCreationOrigin,
-    current: Option<AbsolutePathBuf>,
-    mut paths: BTreeSet<AbsolutePathBuf>,
-) -> impl Fn(&str) -> Vec<SelectionItem> {
-    if let Some(cwd) = &current {
-        paths.remove(cwd);
-    }
-    let choices = current
-        .iter()
-        .cloned()
-        .chain(paths)
-        .map(|path| (path.display().to_string().to_lowercase(), path))
+    folders: Vec<Folder>,
+    keymap: &ListKeymap,
+) -> impl Fn(&str) -> Vec<SelectionItem> + use<> {
+    let choices = folders
+        .into_iter()
+        .map(|folder| (folder.name.to_lowercase(), folder))
         .collect::<Vec<_>>();
+    let browse = [
+        key_hint::plain(KeyCode::Tab),
+        key_hint::ctrl(KeyCode::Char('o')),
+    ]
+    .into_iter()
+    .find(|key| {
+        let (code, modifiers) = key.parts();
+        keymap.action_for(KeyEvent::new(code, modifiers)).is_none()
+    });
+    let mut hint = picker_hint_line_for_keymap(keymap);
+    if let Some(key) = browse {
+        hint.push_span(" · ".dim());
+        hint.push_span(key);
+        hint.push_span(" browse".dim());
+    }
     move |query| {
-        let row = |path: &AbsolutePathBuf| {
-            let cwd = path.clone();
-            SelectionItem {
-                name: cwd.display().to_string(),
-                is_current: Some(path) == current.as_ref(),
-                actions: vec![Box::new(move |tx| {
-                    tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Choose(
+        let row = |folder: &Folder| {
+            let visit = |action| -> SelectionAction {
+                let path = folder.path.clone();
+                Box::new(move |tx| {
+                    tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Visit(
                         origin,
-                        cwd.clone(),
+                        action,
+                        path.clone(),
                     )));
-                })],
+                })
+            };
+            SelectionItem {
+                name: folder.name.clone(),
+                secondary_action: browse.map(|key| SelectionSecondaryAction {
+                    key,
+                    footer_hint: hint.clone(),
+                    action: visit(DirectoryAction::Browse),
+                }),
+                actions: vec![visit(folder.action)],
                 dismiss_on_select: true,
                 ..Default::default()
             }
         };
         // Never expand '~' against the frontend's home for a remote task.
         let typed = if Path::new(query).is_absolute() {
-            AbsolutePathBuf::from_absolute_path_checked(query).ok()
+            AbsolutePathBuf::from_absolute_path_checked(query)
+                .ok()
+                .map(Folder::known)
         } else {
             None
         };
@@ -90,18 +184,16 @@ fn directory_choices(
             .chain(
                 choices
                     .iter()
-                    .filter(|(key, path)| Some(path) != typed.as_ref() && key.contains(&filter))
-                    .map(|(_, path)| row(path)),
+                    .filter(|(key, folder)| {
+                        typed.as_ref().is_none_or(|typed| typed.path != folder.path)
+                            && key.contains(&filter)
+                    })
+                    .map(|(_, folder)| row(folder)),
             )
             .collect::<Vec<_>>();
         if items.is_empty() {
             items.push(SelectionItem {
-                name: if query.is_empty() {
-                    "Enter an absolute path"
-                } else {
-                    "No matches · enter an absolute path"
-                }
-                .into(),
+                name: "No matches · enter an absolute path".into(),
                 is_disabled: true,
                 ..Default::default()
             });
@@ -113,7 +205,7 @@ fn directory_choices(
 #[derive(Debug)]
 pub(crate) enum TaskDirectoryRequest {
     Open(BackendId),
-    Choose(TaskCreationOrigin, AbsolutePathBuf),
+    Visit(TaskCreationOrigin, DirectoryAction, AbsolutePathBuf),
 }
 
 impl App {
@@ -137,8 +229,8 @@ impl App {
             TaskDirectoryRequest::Open(backend) if backend == server.backend_id() => {
                 self.open_agents_task_directory(TaskCreationOrigin::capture(self, server), server);
             }
-            TaskDirectoryRequest::Choose(origin, cwd) if origin.matches(self, server) => {
-                self.check_agents_task_directory(server, origin, cwd);
+            TaskDirectoryRequest::Visit(origin, action, cwd) if origin.matches(self, server) => {
+                self.visit_task_directory(server, origin, action, cwd);
             }
             _ => {}
         }
@@ -166,7 +258,7 @@ impl App {
         } else {
             Some(self.config.cwd.clone())
         };
-        let known = self
+        let mut known: BTreeSet<_> = self
             .agents_overview
             .threads
             .iter()
@@ -175,6 +267,32 @@ impl App {
             .filter(|thread| thread.parent_thread_id.is_none() && !thread.ephemeral)
             .filter_map(|thread| thread.cwd.to_inferred_abs_path())
             .collect();
+        if let Some(path) = &current {
+            known.remove(path);
+        }
+        let mut folders = current
+            .into_iter()
+            .chain(known)
+            .map(Folder::known)
+            .collect::<Vec<_>>();
+        if folders.is_empty()
+            && let Ok(root) = AbsolutePathBuf::from_absolute_path_checked("/")
+        {
+            folders.push(Folder {
+                name: "Browse /".into(),
+                path: root,
+                action: DirectoryAction::Browse,
+            });
+        }
+        self.show_task_folders(origin, None, folders);
+    }
+
+    fn show_task_folders(
+        &mut self,
+        origin: TaskCreationOrigin,
+        directory: Option<String>,
+        folders: Vec<Folder>,
+    ) {
         let mut editor = TextArea::new_single_line();
         editor.set_keymap_bindings(&self.keymap);
         if self.chat_widget.composer_is_vim_enabled() {
@@ -184,35 +302,64 @@ impl App {
         self.chat_widget.show_selection_view(SelectionViewParams {
             view_id: Some(CHOOSE_DIRECTORY_VIEW),
             title: Some(self.task_directory_title(origin)),
+            on_cancel: if directory.is_some() {
+                Some(Box::new(move |tx| {
+                    tx.send(AppEvent::AgentsTaskDirectory(TaskDirectoryRequest::Open(
+                        origin.backend,
+                    )));
+                }))
+            } else {
+                None
+            },
+            subtitle: directory,
             search_placeholder: Some("Filter folders or enter an absolute path".into()),
             search_editor: Some(Box::new(editor)),
-            query_items: Some(Box::new(directory_choices(origin, current, known))),
+            query_items: Some(Box::new(directory_choices(
+                origin,
+                folders,
+                &self.keymap.list,
+            ))),
             is_searchable: true,
-            reserve_result_rows: true,
             ..SelectionViewParams::picker()
         });
     }
 
-    fn check_agents_task_directory(
+    fn visit_task_directory(
         &mut self,
         server: &AppServerSession,
         origin: TaskCreationOrigin,
+        action: DirectoryAction,
         cwd: AbsolutePathBuf,
     ) {
         let name = cwd.display().to_string();
         let path = cwd.clone();
+        let label = match action {
+            DirectoryAction::Choose => "Checking folder…",
+            DirectoryAction::Browse => "Opening folder…",
+        };
         let request = self.request_server(
             server,
             UiRequestScope::Connection,
             UiRequestKind::ReadOnly,
-            "Checking working directory",
+            label,
             move |handle| async move {
-                handle
-                    .request_typed::<FsGetMetadataResponse>(ClientRequest::FsGetMetadata {
-                        request_id: RequestId::String(Uuid::new_v4().to_string()),
-                        params: FsGetMetadataParams { path },
-                    })
-                    .await
+                let request_id = RequestId::String(Uuid::new_v4().to_string());
+                match action {
+                    DirectoryAction::Choose => handle
+                        .request_typed(ClientRequest::FsGetMetadata {
+                            request_id,
+                            params: FsGetMetadataParams { path },
+                        })
+                        .await
+                        .map(DirectoryReply::Metadata),
+                    DirectoryAction::Browse => handle
+                        .request_typed(ClientRequest::FsReadDirectory {
+                            request_id,
+                            params: FsReadDirectoryParams { path: path.clone() },
+                        })
+                        .await
+                        .map(|response| DirectoryReply::Contents(contents(path, response))),
+                }
             },
             move |app, server, result| {
                 if !origin.matches(app, server) {
@@ -225,13 +372,16 @@ impl App {
                     return Ok(());
                 }
                 match result {
-                    Ok(metadata) if metadata.is_directory => {
+                    Ok(DirectoryReply::Contents(folders)) => {
+                        app.show_task_folders(origin, Some(cwd.display().to_string()), folders);
+                    }
+                    Ok(DirectoryReply::Metadata(metadata)) if metadata.is_directory => {
                         app.app_event_tx.send(AppEvent::NewAgentsOverviewSession {
                             origin,
                             cwd: Some(cwd),
                         });
                     }
-                    Ok(_) => {
+                    Ok(DirectoryReply::Metadata(_)) => {
                         app.add_agents_overview_error(format!(
                             "{} is not a folder.",
                             cwd.display()
@@ -250,7 +400,7 @@ impl App {
         let cancel = request.clone();
         self.chat_widget.show_selection_view(SelectionViewParams {
             view_id: Some(CHECKING_DIRECTORY_VIEW),
-            title: Some("Checking folder…".into()),
+            title: Some(label.into()),
             subtitle: Some(name),
             items: vec![SelectionItem {
                 name: "Cancel".into(),

@@ -135,7 +135,6 @@ use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
 use codex_config::types::ApprovalsReviewer;
 use codex_config::types::MemoriesToml;
-use codex_config::types::ModelAvailabilityNuxConfig;
 use codex_exec_server::EnvironmentManager;
 use codex_features::Feature;
 use codex_features::FeaturesToml;
@@ -146,7 +145,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ModelAvailabilityNux;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ModelUpgrade;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
@@ -256,7 +254,6 @@ pub(crate) use turn_submissions::ui_requests::UiReply;
 mod navigation_config;
 mod new_session;
 mod quick_dials;
-mod turn_tips;
 mod ui_reload;
 pub(crate) use new_session::has_launch_setting;
 mod archived_thread;
@@ -625,7 +622,6 @@ pub(crate) struct App {
     code_mode_transcript: crate::code_mode_transcript::Reducers,
     live_work: live_work::LiveWorkState,
     native_history: native_history::NativeHistory,
-    turn_tips: turn_tips::TurnTips,
     pub(crate) transcript_view: crate::transcript_view::TranscriptView,
     pins: Option<pins::FocusedPins>,
     conversation_frame: owned_transcript::ConversationFrame,
@@ -870,9 +866,7 @@ impl App {
             account: self.chat_widget.provisional_account(),
             backend_authority: self.chat_widget.backend_authority(),
             model_catalog: self.model_catalog.clone(),
-            is_first_run: false,
             model: Some(self.chat_widget.current_model().to_string()),
-            startup_tooltip_override: None,
             status_line_invalid_items_warned: self.status_line_invalid_items_warned.clone(),
             terminal_title_invalid_items_warned: self.terminal_title_invalid_items_warned.clone(),
             session_telemetry: self.session_telemetry.clone(),

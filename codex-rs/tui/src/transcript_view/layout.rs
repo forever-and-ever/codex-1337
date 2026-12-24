@@ -187,7 +187,6 @@ pub(super) struct CellPresentation {
     bidi_layout: bool,
     surface: Option<crate::inline_graphics::Surface>,
     separated: bool,
-    turn_tip_space: bool,
     expanded: bool,
     disclosure: bool,
     continued_edit: bool,
@@ -200,9 +199,6 @@ impl CellPresentation {
     pub(super) fn decorate(self, mut layout: TextLayout) -> TextLayout {
         if self.separated {
             layout = layout.with_leading_separator();
-        }
-        if self.turn_tip_space {
-            layout = layout.with_leading_spacer();
         }
         layout.with_block_index()
     }

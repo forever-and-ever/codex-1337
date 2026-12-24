@@ -20,7 +20,6 @@ use codex_config::config_toml::ToolsToml;
 use codex_config::types::HistoryPersistence;
 use codex_config::types::MemoriesConfig;
 use codex_config::types::MemoriesToml;
-use codex_config::types::ModelAvailabilityNuxConfig;
 use codex_config::types::ResumeCwdMode;
 use codex_config::types::SessionPickerViewMode;
 use codex_config::types::ToolSuggestDisabledTool;
@@ -633,18 +632,6 @@ sleep_tool = true
         assert_eq!(config.current_time_reminder, Some(expected));
     }
     Ok(())
-}
-
-#[tokio::test]
-async fn runtime_config_defaults_model_availability_nux() {
-    let cfg = load_base_config(tempdir().expect("tempdir").abs(), ConfigToml::default())
-        .await
-        .expect("load config");
-
-    assert_eq!(
-        cfg.model_availability_nux,
-        ModelAvailabilityNuxConfig::default()
-    );
 }
 
 #[tokio::test]

@@ -435,12 +435,12 @@ fn resume_directory_disables_current_without_remote_cwd_override() {
 fn refresh_preserves_search_and_updates_visible_state() {
     let (mut panel, mut rx) = panel();
     panel.handle_key_event(KeyEvent::from(KeyCode::Char('/')));
-    assert!(panel.handle_paste("tips".to_string()));
+    assert!(panel.handle_paste("vim".to_string()));
     panel.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(matches!(
         rx.try_recv().expect("save toggle event"),
         AppEvent::SaveConfigPreference(ConfigPreference::Toggle {
-            setting: ConfigToggle::Tips,
+            setting: ConfigToggle::StartInVimMode,
             enabled: true,
         })
     ));
@@ -450,7 +450,7 @@ fn refresh_preserves_search_and_updates_visible_state() {
     keymap.move_right.clear();
     panel.update_config_panel(&ConfigPanelUpdate {
         tui: Tui {
-            show_tooltips: true,
+            vim_mode_default: true,
             ..Default::default()
         },
         keymap,
@@ -458,13 +458,13 @@ fn refresh_preserves_search_and_updates_visible_state() {
         notice: Some("Test sent · check terminal/system settings".to_string()),
     });
 
-    assert_eq!(panel.picker.search_query(), Some("tips"));
+    assert_eq!(panel.picker.search_query(), Some("vim"));
     assert!(!panel.saving);
     panel.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(matches!(
         rx.try_recv().expect("immediate second press saves again"),
         AppEvent::SaveConfigPreference(ConfigPreference::Toggle {
-            setting: ConfigToggle::Tips,
+            setting: ConfigToggle::StartInVimMode,
             enabled: false,
         })
     ));

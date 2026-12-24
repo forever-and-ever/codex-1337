@@ -117,7 +117,14 @@ impl App {
     pub(super) fn wants_saved_chat(&self, target: Target) -> bool {
         !self.reconnect.offline
             && self.current_displayed_thread_id() == Some(target.parent)
-            && self.chooser_focus() == Some(sidebar::PaneFocus::Sidebar)
+            && match target.origin {
+                thread_attachment::OpeningOrigin::Sidebar => {
+                    self.chooser_focus() == Some(sidebar::PaneFocus::Sidebar)
+                }
+                thread_attachment::OpeningOrigin::Agents(generation) => {
+                    self.navigation_generation() == generation && !self.agents_overview_present()
+                }
+            }
             && self
                 .sidebar()
                 .and_then(|pane| pane.opening.as_ref())
@@ -199,8 +206,14 @@ impl App {
         let child = target.child;
         let wants = server.backend_id() == target.backend_id
             && self.wants_saved_chat(target)
-            && self.conversation_focus_available(tui)
-            && self.sidebar_chooser_available()
+            && match target.origin {
+                thread_attachment::OpeningOrigin::Sidebar => {
+                    self.conversation_focus_available(tui) && self.sidebar_chooser_available()
+                }
+                thread_attachment::OpeningOrigin::Agents(_) => {
+                    self.overlay.is_none() && !self.chat_widget.has_active_modal()
+                }
+            }
             && self.can_select_thread();
         let Some(flight) = self
             .saved_openings
@@ -267,20 +280,28 @@ impl App {
         let release = incoming
             .discard(self, target, prepared.metadata.subscribed)
             .await;
+        if current
+            && matches!(target.origin, thread_attachment::OpeningOrigin::Agents(_))
+            && let Err(ref message) = prepared.result
+        {
+            self.chat_widget
+                .add_error_message(format!("Could not open side chat: {message}"));
+        }
         if let Some(pane) = self.sidebars.get_mut(&Some(target.parent))
             && pane
                 .opening
                 .as_ref()
                 .is_some_and(|o| o.target == target && matches!(o.state, OpenState::Loading(_)))
         {
-            pane.opening = if current {
-                prepared.result.err().map(|message| Opening {
-                    target,
-                    state: OpenState::Failed(message),
-                })
-            } else {
-                None
-            };
+            pane.opening =
+                if current && matches!(target.origin, thread_attachment::OpeningOrigin::Sidebar) {
+                    prepared.result.err().map(|message| Opening {
+                        target,
+                        state: OpenState::Failed(message),
+                    })
+                } else {
+                    None
+                };
         }
         if let Some(release) = release {
             let tx = self.saved_openings.tx.clone();

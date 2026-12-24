@@ -35,7 +35,6 @@ fn notify_mcp_status_error(chat: &mut ChatWidget, name: &str, error: &str) {
 #[tokio::test]
 async fn mcp_startup_ignores_status_for_other_thread() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     let parent_thread_id = ThreadId::new();
     let child_thread_id = ThreadId::new();
     chat.thread_id = Some(parent_thread_id);
@@ -102,7 +101,6 @@ async fn mcp_apps_readiness_retries_an_in_flight_installed_mention_lookup() {
 #[tokio::test]
 async fn mcp_startup_dedupes_same_round_duplicate_failure_warning() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     notify_mcp_status(&mut chat, "beta", McpServerStartupState::Starting);
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
@@ -138,7 +136,6 @@ async fn mcp_startup_dedupes_same_round_duplicate_failure_warning() {
 #[tokio::test]
 async fn mcp_startup_header_booting_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
 
@@ -224,7 +221,6 @@ async fn mcp_startup_complete_does_not_clear_running_task() {
 async fn review_opens_during_mcp_startup() {
     for dismiss_completion in [false, true] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-        chat.show_welcome_banner = false;
         notify_mcp_status(&mut chat, "slow", McpServerStartupState::Starting);
         chat.bottom_pane
             .set_composer_text("/review".to_string(), Vec::new(), Vec::new());
@@ -553,7 +549,6 @@ async fn turn_start_replaces_idle_completed_mcp_startup_header() {
 #[tokio::test]
 async fn app_server_mcp_startup_failure_renders_warning_history() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     let width: u16 = 120;
 
     for environment_id in ["env-a", "env-b"] {
@@ -658,7 +653,6 @@ async fn app_server_mcp_startup_failure_renders_warning_history() {
 #[tokio::test]
 async fn mcp_startup_failure_restores_running_status_header() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     handle_turn_started(&mut chat, "turn-1");
 
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
@@ -693,7 +687,6 @@ async fn mcp_startup_failure_restores_running_status_header() {
 #[tokio::test]
 async fn mcp_startup_complete_preserves_review_status() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     handle_turn_started(&mut chat, "turn-1");
 
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
@@ -743,7 +736,6 @@ async fn mcp_startup_complete_preserves_review_status() {
 #[tokio::test]
 async fn app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     notify_mcp_status(&mut chat, "beta", McpServerStartupState::Starting);
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
@@ -781,7 +773,6 @@ async fn app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts() {
 #[tokio::test]
 async fn app_server_mcp_startup_lag_reports_only_explicit_cancellations() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     notify_mcp_status(&mut chat, "beta", McpServerStartupState::Starting);
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
@@ -806,7 +797,6 @@ async fn app_server_mcp_startup_lag_reports_only_explicit_cancellations() {
 #[tokio::test]
 async fn app_server_mcp_startup_reports_failure_after_lag() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
 
     chat.finish_mcp_startup_after_lag();
@@ -843,7 +833,6 @@ async fn reported_mcp_startup_rechecks_an_identical_failure_after_lag() {
 #[tokio::test]
 async fn app_server_mcp_startup_reports_cancellation_after_lag() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
 
     chat.finish_mcp_startup_after_lag();
@@ -864,7 +853,6 @@ async fn app_server_mcp_startup_reports_cancellation_after_lag() {
 #[tokio::test]
 async fn app_server_mcp_startup_after_lag_can_settle_without_starting_updates() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     chat.finish_mcp_startup_after_lag();
 
@@ -895,7 +883,6 @@ async fn app_server_mcp_startup_after_lag_can_settle_without_starting_updates() 
 #[tokio::test]
 async fn app_server_mcp_startup_late_failure_does_not_reopen_the_next_round() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     notify_mcp_status(&mut chat, "alpha", McpServerStartupState::Starting);
     notify_mcp_status_error(
@@ -939,7 +926,6 @@ async fn app_server_mcp_startup_late_failure_does_not_reopen_the_next_round() {
 #[tokio::test]
 async fn app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_round() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
 
     chat.finish_mcp_startup_after_lag();
 
@@ -976,7 +962,6 @@ async fn app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_r
 #[tokio::test]
 async fn app_server_mcp_startup_next_reported_start_reactivates_progress() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     notify_mcp_status(&mut chat, "initial", McpServerStartupState::Starting);
     notify_mcp_status(&mut chat, "initial", McpServerStartupState::Ready);
 

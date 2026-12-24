@@ -29,7 +29,6 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
         (80, 6, true, false, 98),
     ] {
         let (mut app, mut events, _ops) = crate::app::tests::make_test_app_with_channels().await;
-        app.local_settings.tui.show_tooltips = !running;
         app.local_settings.tui.animations = false;
         app.transcript_cells
             .push(Arc::new(crate::history_cell::PlainHistoryCell::new(
@@ -129,14 +128,12 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
 #[tokio::test]
 async fn usage_notice_yields_to_interactions_and_blocking_banners() {
     let mut app = crate::app::test_support::make_test_app().await;
-    app.local_settings.tui.show_tooltips = true;
     let hint = app.composer_hint(/*width*/ 80);
     app.chat_widget
         .on_rate_limit_snapshot(Some(quota(/*used_percent*/ 92)));
     let notice = app.composer_hint(/*width*/ 80);
     assert!(notice.is_some());
     assert_ne!(notice, hint);
-    let notice_line = notice.as_ref().map(|notice| notice.line.clone());
     app.transcript_view.begin_search();
     assert_eq!(app.composer_hint(/*width*/ 80), None);
     app.transcript_view = Default::default();
@@ -161,7 +158,7 @@ async fn usage_notice_yields_to_interactions_and_blocking_banners() {
     }
     app.chat_widget
         .on_rate_limit_snapshot(Some(quota(/*used_percent*/ 92)));
-    assert_eq!(app.chat_widget.usage_notice(/*width*/ 78), notice_line);
+    assert_eq!(app.chat_widget.usage_notice(/*width*/ 78), notice);
     app.chat_widget.update_backend_banner(
         &serde_json::from_value(serde_json::json!({
             "rateLimits": quota(/*used_percent*/ 92),
@@ -174,7 +171,7 @@ async fn usage_notice_yields_to_interactions_and_blocking_banners() {
     );
     assert_eq!(app.chat_widget.usage_notice(/*width*/ 80), None);
     app.chat_widget.clear_backend_banner();
-    assert_eq!(app.chat_widget.usage_notice(/*width*/ 78), notice_line);
+    assert_eq!(app.chat_widget.usage_notice(/*width*/ 78), notice);
 }
 
 #[tokio::test]

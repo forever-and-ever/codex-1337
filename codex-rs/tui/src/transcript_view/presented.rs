@@ -5,7 +5,6 @@ use super::Buffer;
 use super::Clear;
 use super::EntryKey;
 use super::HistoryCell;
-use super::HyperlinkLine;
 use super::Position;
 use super::Rect;
 use super::TranscriptView;
@@ -48,7 +47,6 @@ struct RoutingFrame {
     suppressed_header: Option<prompt_header::SuppressedHeader>,
     cells: Option<Arc<[Arc<dyn HistoryCell>]>>,
     follow_area: Option<Rect>,
-    composer_tip: Option<(Rect, HyperlinkLine)>,
 }
 
 impl TranscriptView {
@@ -63,7 +61,6 @@ impl TranscriptView {
             suppressed_header: self.suppressed_prompt_header,
             cells: self.presented_cells.clone(),
             follow_area: self.follow_control.area,
-            composer_tip: self.composer_tip.clone(),
         };
         let presented = self.presented.get_or_insert_with(|| Presented {
             buffer: Buffer::empty(Rect::ZERO),
@@ -92,14 +89,12 @@ impl TranscriptView {
             self.suppressed_prompt_header = frame.suppressed_header;
             self.presented_cells = frame.cells.clone();
             self.follow_control.area = frame.follow_area;
-            self.composer_tip = frame.composer_tip.clone();
         } else {
             self.area.height = 0;
             self.visible.clear();
             self.tail_visible = false;
             self.presented_cells = None;
             self.follow_control.area = None;
-            self.composer_tip = None;
         }
     }
 

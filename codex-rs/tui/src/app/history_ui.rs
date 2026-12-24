@@ -388,7 +388,6 @@ impl App {
 
     fn reset_terminal_display_state(&mut self) {
         self.clear_overlay_for_replay();
-        self.turn_tips.dismiss();
         self.chat_widget.warning_display_state.dismissed.clear();
         self.chat_widget.warning_display_state.transcript = Arc::default();
         self.chat_widget.warning_display_state.synced_cells = None;

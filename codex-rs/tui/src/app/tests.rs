@@ -1179,9 +1179,7 @@ fn set_test_initial_prompt(app: &mut App, initial_prompt: String) {
         ),
         enhanced_keys_supported: false,
         model_catalog: app.model_catalog.clone(),
-        is_first_run: false,
         model: Some(model),
-        startup_tooltip_override: None,
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
@@ -4112,6 +4110,13 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     let (remote, _, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&config).await?;
     assert!(remote.task_tools_available(child));
+    let saved = remote.request_view().list_saved_side_chats(parent).await?;
+    assert_eq!(saved.len(), children.len());
+    assert!(
+        children
+            .iter()
+            .all(|id| saved.iter().any(|chat| chat.id == *id))
+    );
     let mut view = remote.attachment_view(child);
     let reopened = view
         .resume_thread(
@@ -4665,9 +4670,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     }
     let frame = side_frame(&mut app, &mut tui, size)?;
     assert!(frame.lines().next().unwrap().contains("Renamed"), "{frame}");
-    let saved = server
-        .list_saved_side_chats(parent, app.config.codex_home.as_path())
-        .await?;
+    let saved = server.list_saved_side_chats(parent).await?;
     assert_eq!(
         saved
             .iter()
@@ -4726,10 +4729,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
             side_chat_policy_tests::ask(&mut server, &model, child, "After failed archive").await?;
         }
     }
-    let saved = server
-        .request_view()
-        .list_saved_side_chats(parent, app.config.codex_home.as_path())
-        .await?;
+    let saved = server.request_view().list_saved_side_chats(parent).await?;
     for chats in [app.sidebar().unwrap().chat_tabs().choices, saved.as_slice()] {
         assert_eq!(
             chats.iter().map(|chat| chat.id).collect::<Vec<_>>(),
@@ -9142,7 +9142,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
         render_bottom_popup(&app.chat_widget, /*width*/ 120)
             .lines()
             .find_map(|line| {
-                line.find("Side from main thread")
+                line.find("Temporary side chat from main thread")
                     .map(|start| line[start..].trim().to_string())
             })
             .expect("side conversation footer should be rendered")
@@ -9252,9 +9252,9 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
     assert_snapshot!(
         format!("{input_footer}\n{approval_footer}\n{cleared_footer}"),
         @"
-    Side from main thread · main needs input · ⌃/ to switch · ⌃c to close
-    Side from main thread · main needs approval · ⌃/ to switch · ⌃c to close
-    Side from main thread · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · main needs input · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · main needs approval · ⌃/ to switch · ⌃c to close
+    Temporary side chat from main thread · ⌃/ to switch · ⌃c to close
     "
     );
 
@@ -9953,7 +9953,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             /*is_first_line*/ true,
         )) as Arc<dyn HistoryCell>
     };
-    let make_header = |is_first| -> Arc<dyn HistoryCell> {
+    let make_header = || -> Arc<dyn HistoryCell> {
         let session = ThreadSessionState {
             openrouter_transport: Default::default(),
             read_only_history: false,
@@ -9983,21 +9983,16 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             rollout_path: Some(PathBuf::new()),
         };
         Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            &app.local_settings,
             app.chat_widget.current_model(),
             &session.model,
             &session,
-            is_first,
-            /*tooltip_override*/ None,
-            /*auth_plan*/ None,
         )) as Arc<dyn HistoryCell>
     };
 
     app.transcript_cells = vec![
-        make_header(true),
+        make_header(),
         Arc::new(crate::history_cell::new_info_event(
-            "startup tip that used to replay".to_string(),
+            "previous startup notice".to_string(),
             /*hint*/ None,
         )) as Arc<dyn HistoryCell>,
         user_cell("Tell me a long story about a town with a dark lighthouse."),
@@ -10022,7 +10017,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
         .join("\n");
 
     assert!(
-        !rendered.contains("startup tip that used to replay"),
+        !rendered.contains("previous startup notice"),
         "clear header should not replay startup notices"
     );
     assert!(
@@ -10226,7 +10221,6 @@ async fn make_test_app() -> Box<App> {
         code_mode_transcript: Default::default(),
         live_work: Default::default(),
         native_history: Default::default(),
-        turn_tips: Default::default(),
         transcript_view: Default::default(),
         pins: None,
         conversation_frame: Default::default(),
@@ -10369,7 +10363,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             code_mode_transcript: Default::default(),
             live_work: Default::default(),
             native_history: Default::default(),
-            turn_tips: Default::default(),
             transcript_view: Default::default(),
             pins: None,
             conversation_frame: Default::default(),
@@ -10617,7 +10610,6 @@ async fn owned_stream_reflows_at_allocated_width_without_reporting_activity() ->
 #[tokio::test]
 async fn app_server_thread_replacement_clears_previous_transcript_before_replay() -> Result<()> {
     let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
-    app.local_settings.tui.show_tooltips = false;
     let previous_thread_id = ThreadId::new();
     app.enqueue_primary_thread_session(
         test_thread_session(previous_thread_id, test_path_buf("/tmp/previous")),
@@ -11501,7 +11493,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
         )) as Arc<dyn HistoryCell>
     };
 
-    let make_header = |is_first| {
+    let make_header = || {
         let session = ThreadSessionState {
             openrouter_transport: Default::default(),
             read_only_history: false,
@@ -11531,14 +11523,9 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             rollout_path: Some(PathBuf::new()),
         };
         Arc::new(new_session_info(
-            app.chat_widget.config_ref(),
-            &app.local_settings,
             app.chat_widget.current_model(),
             &session.model,
             &session,
-            is_first,
-            /*tooltip_override*/ None,
-            /*auth_plan*/ None,
         )) as Arc<dyn HistoryCell>
     };
 
@@ -11554,12 +11541,12 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
     // Simulate a transcript with duplicated history (e.g., from prior backtracks)
     // and an edited turn appended after a session header boundary.
     app.transcript_cells = vec![
-        make_header(true),
+        make_header(),
         user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer first"),
         user_cell("follow-up", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer follow-up"),
-        make_header(false),
+        make_header(),
         user_cell("first question", Vec::new(), Vec::new(), Vec::new()),
         agent_cell("answer first"),
         user_cell(
@@ -12794,9 +12781,7 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
         initial_user_message: None,
         enhanced_keys_supported: app.enhanced_keys_supported,
         model_catalog: app.model_catalog.clone(),
-        is_first_run: false,
         model: Some(app.chat_widget.current_model().to_string()),
-        startup_tooltip_override: None,
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),

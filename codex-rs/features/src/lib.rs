@@ -90,16 +90,6 @@ impl Stage {
             Stage::UnderDevelopment | Stage::Stable | Stage::Deprecated | Stage::Removed => None,
         }
     }
-
-    pub fn experimental_announcement(self) -> Option<&'static str> {
-        match self {
-            Stage::Experimental {
-                announcement: "", ..
-            } => None,
-            Stage::Experimental { announcement, .. } => Some(announcement),
-            Stage::UnderDevelopment | Stage::Stable | Stage::Deprecated | Stage::Removed => None,
-        }
-    }
 }
 
 /// Unique features toggled via configuration.

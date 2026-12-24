@@ -183,6 +183,7 @@ impl AgentsOverviewView {
                     .iter()
                     .filter(|&&candidate| {
                         candidate != usize::MAX
+                            && self.rows[candidate].thread.attached_to_thread_id.is_none()
                             && (!project_label
                                 || tasks.section(candidate, &self.rows[candidate])
                                     == super::super::browser_grouping::Section::Other)
@@ -286,6 +287,9 @@ impl AgentsOverviewView {
                 task_title.to_owned()
             };
             let mut title_parts = Vec::new();
+            if task.thread.attached_to_thread_id.is_some() {
+                title_parts.push(Span::styled("  ↳ btw · ", style.dim()));
+            }
             if let Some(letter) = task.mark {
                 title_parts.push(Span::styled(format!("[{letter}] "), title_style.bold()));
             }

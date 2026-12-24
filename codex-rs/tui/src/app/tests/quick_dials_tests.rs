@@ -11,7 +11,7 @@ async fn quick_dials_persist_save_replace_and_delete() -> Result<()> {
     let config_path = app.local_settings.user_config_path.clone();
     std::fs::write(
         config_path.as_path(),
-        "# Keep this setting.\n[tui]\nshow_tooltips = false\n",
+        "# Keep this setting.\n[tui]\nshow_server_version_notice = false\n",
     )?;
 
     let first = QuickDial {
@@ -43,7 +43,7 @@ async fn quick_dials_persist_save_replace_and_delete() -> Result<()> {
         .build()
         .await?;
     assert_eq!(reloaded.tui_quick_dials, [("3".into(), replacement)].into());
-    assert!(!reloaded.show_tooltips);
+    assert!(!reloaded.tui_show_server_version_notice);
 
     app.save_quick_dial(/*slot*/ 3, /*dial*/ None).await;
     let reloaded = ConfigBuilder::default()
@@ -54,7 +54,7 @@ async fn quick_dials_persist_save_replace_and_delete() -> Result<()> {
     assert!(reloaded.tui_quick_dials.is_empty());
     assert!(app.local_settings.tui.quick_dials.is_empty());
     assert!(app.chat_widget.local_settings.tui.quick_dials.is_empty());
-    assert!(!reloaded.show_tooltips);
+    assert!(!reloaded.tui_show_server_version_notice);
     Ok(())
 }
 

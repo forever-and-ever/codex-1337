@@ -263,7 +263,7 @@ impl AgentsOverviewView {
                 self.send_command(AgentsOverviewCommand::Confirm(task().key.thread_id, action));
             }
             Hide => self.send_command(AgentsOverviewCommand::Hide(task().key.thread_id)),
-            Scope | ArchiveList | Transcript => {
+            Scope | ArchiveList | Transcript | Sides => {
                 unreachable!("browser controls are routed before live commands")
             }
         }

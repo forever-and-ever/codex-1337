@@ -278,10 +278,12 @@ prints both full paths. An SSH connection does not by itself select
 a separate executor. A command's own `workdir` changes neither display.
 
 `Ctrl+N` opens a directory picker for the active connection (named in the
-picker). Choose a known directory or enter an absolute path; that backend
-checks it before starting the task. Highlighting a row on another host does
-not switch the active connection. Open a task on that host first to create
-another one there. Navigation shortcuts are listed under `?`.
+picker). Highlight a known directory or type an absolute path. `Tab` browses
+its folders, `../` goes up, and `Esc` returns to known directories.
+`Enter` selects a folder after the backend checks it. Highlighting a row
+on another host does not switch the active connection. Open a task on
+that host first to create another one there. Navigation shortcuts are
+listed under `?`.
 
 A draft in an existing conversation stays with that conversation. Send or clear
 a draft that has no thread yet before switching backends; there would otherwise
@@ -303,6 +305,9 @@ a turn counts as activity. Search and filters apply before the five are chosen.
 directories. **Ctrl+S** changes grouping. Project groups the remaining conversations
 by directory, newest directory first. **Ctrl+T** previews the transcript.
 **Ctrl+U** opens the archive. Press **?** for all shortcuts.
+
+`b` shows or hides a conversation’s saved `/btw` chats. Select an
+indented chat and press **Enter** to reopen it.
 
 **Alt+M**, then a letter **a–z**, marks the open chat or the selected row.
 **Alt+J** lists marked chats by letter. Press the letter to jump to a chat.
@@ -475,6 +480,15 @@ For a separate conversation, use `/fork`. The child sees where the histories
 split. Add a reason with `/fork compare the two designs`; it appears under
 **Injection · Fork** when the model reads it. To name the chat instead, use
 `/fork --name Alternatives`.
+
+`/btw` switches to a side chat. `/btw <question>` starts a fresh one.
+Closing the view keeps the chat under its parent in [Agents](#agents-and-saved-conversations).
+Temporary chats are labelled and aren’t saved.
+
+Inside a side chat, `/fork` opens an independent chat. It keeps the
+discussion and the history you branched from, not later messages in the
+parent or the side chat’s restrictions. `/delete` asks for confirmation,
+then deletes just the side chat and returns to its parent.
 
 **Alt+Z** opens dialogue mode and temporarily folds Response blocks so the
 prompts are easy to scan. When you keep a branch or select a prompt to edit,

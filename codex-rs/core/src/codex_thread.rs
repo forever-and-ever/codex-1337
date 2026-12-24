@@ -1367,10 +1367,14 @@ impl CodexThread {
             .iter()
             .all(|item| item.retention == ItemRetention::Unspecified)
             && plaintext_agent_messages(items.iter().map(|item| &item.item)).is_some();
+        let side_bootstrap = self.starts_saved_side(&items);
         let recorded_through = self.record_injected_items(items).await?;
         self.session
             .checkpoint_client_injection(agent_mail.then_some(recorded_through))
             .await?;
+        if side_bootstrap {
+            self.confirm_side_checkpoint().await?;
+        }
         Ok(())
     }
 

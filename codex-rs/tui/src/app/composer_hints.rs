@@ -1,10 +1,10 @@
 //! Usage warnings appear above the fullscreen composer when no interaction takes priority.
 
 use super::*;
-use crate::terminal_hyperlinks::HyperlinkLine;
+use ratatui::text::Line;
 
 impl App {
-    pub(super) fn composer_hint(&self, width: u16) -> Option<HyperlinkLine> {
+    pub(super) fn composer_hint(&self, width: u16) -> Option<Line<'static>> {
         if !self.chat_widget.no_modal_or_popup_active()
             || !self.transcript_view.is_following()
             || self.transcript_view.has_active_interaction()
@@ -17,7 +17,7 @@ impl App {
         if width == 0 {
             return None;
         }
-        self.chat_widget.usage_notice(width).map(HyperlinkLine::new)
+        self.chat_widget.usage_notice(width)
     }
 }
 

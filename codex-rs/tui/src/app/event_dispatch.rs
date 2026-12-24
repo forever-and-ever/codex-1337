@@ -572,11 +572,14 @@ impl App {
                     return self.resume_target_session(tui, app_server, target).await;
                 }
             }
-            AppEvent::RequestSideArchive(target) => {
+            AppEvent::RequestSideRemoval(target, action) => {
                 if self.current_displayed_thread_id() == Some(target) {
-                    super::sidebar_close::request(
-                        self, tui, app_server, target, super::sidebar_close::Action::Archive,
-                    ).await?;
+                    super::sidebar_close::request(self, tui, app_server, target, action).await?;
+                }
+            }
+            AppEvent::ConfirmedSideRemoval(target, action) => {
+                if self.current_displayed_thread_id() == Some(target) {
+                    super::sidebar_close::execute(self, tui, app_server, target, action).await?;
                 }
             }
             AppEvent::ArchiveCurrentThread => {
@@ -764,10 +767,6 @@ impl App {
                     self.seat_thought(tui, &response_id);
                     tui.frame_requester().schedule_frame();
                 }
-            }
-            AppEvent::TurnTipReady { thread_id, turn_id } => {
-                self.turn_tips.ready(thread_id, &turn_id, self.transcript_cells.last());
-                tui.frame_requester().schedule_frame();
             }
             AppEvent::EndInitialHistoryReplayBuffer => {
                 self.scrollback_has_older_history = self
@@ -2906,14 +2905,14 @@ impl App {
                 {
                     side.close_request = None;
                     match (action, result) {
-                        (sidebar_close::Action::Archive, Ok(())) => {
+                        (sidebar_close::Action::Archive | sidebar_close::Action::Delete, Ok(())) => {
                             sidebar_close::forget_archived(self, tui, app_server, target).await?;
                         }
                         (sidebar_close::Action::CloseTab, Ok(())) => {
                             self.discard_closed_side_thread(target).await;
                         }
                         (_, Err(message)) => {
-                            if action == sidebar_close::Action::Archive {
+                            if action != sidebar_close::Action::CloseTab {
                                 // The server may have stopped the writer before the file move failed.
                                 if let Some(channel) = self.thread_event_channels.get_mut(&target) {
                                     channel.mark_replay_only();

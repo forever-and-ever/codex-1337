@@ -2676,10 +2676,7 @@ impl BottomPane {
             if let Some(status) = self.status_widget() {
                 flex.push(
                     /*flex*/ 0,
-                    activity_inset::with_tip(
-                        status.with_timer(&self.status_timer),
-                        options.working_tip.filter(|_| !has_inline_previews),
-                    ),
+                    activity_inset::inset(status.with_timer(&self.status_timer)),
                 );
             } else if let Some(rest) = self.rest_row() {
                 flex.push(/*flex*/ 0, activity_inset::inset(rest));

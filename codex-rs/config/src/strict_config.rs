@@ -113,6 +113,8 @@ pub(crate) fn unknown_tui_toml_value_path(value: &TomlValue) -> Vec<Vec<String>>
 
     configured_tui
         .keys()
+        // Older clients wrote both settings. Leave them inert in existing files.
+        .filter(|key| !matches!(key.as_str(), "show_tooltips" | "model_availability_nux"))
         .filter(|key| !serialized_tui.contains_key(*key))
         .map(|key| vec!["tui".to_string(), key.clone()])
         .collect()

@@ -21,6 +21,7 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryAction {
     Resume,
+    ResumeParentOf(codex_protocol::ThreadId),
     Fork,
 }
 
@@ -33,6 +34,7 @@ pub(crate) enum BrowserCommand {
     More,
     Activate(AgentsOverviewThread),
     Fork(AgentsOverviewThread),
+    Sides(AgentsOverviewThread),
     Preview(AgentsOverviewThread),
     Restore(AgentsOverviewThread),
     StartFresh,
@@ -46,7 +48,7 @@ pub(crate) struct BrowserState {
     pub(crate) archived: bool,
     pub(crate) sort: ThreadSortKey,
     pub(crate) generation: Uuid,
-    pub(in crate::app) action: Option<actions::BrowserBusy>,
+    pub(in crate::app) action: Option<actions::BrowserActivity>,
 }
 
 impl Default for BrowserState {
@@ -150,6 +152,9 @@ impl App {
         }
         match command {
             BrowserCommand::More => self.refresh_browser_history(server, true),
+            BrowserCommand::Sides(key) if self.browser_thread_selected() == Some(key) => {
+                self.toggle_browser_sides(server, key);
+            }
             BrowserCommand::Preview(key) if self.browser_thread_selected() == Some(key) => {
                 self.preview_browser_thread(server, key);
             }
@@ -212,6 +217,7 @@ impl App {
             }
             BrowserCommand::Activate(_)
             | BrowserCommand::Fork(_)
+            | BrowserCommand::Sides(_)
             | BrowserCommand::Preview(_)
             | BrowserCommand::Restore(_) => {}
         }

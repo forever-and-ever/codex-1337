@@ -21,8 +21,8 @@ expression: "screen(&view, 40, 24)"
 
 
 
-
   ? all shortcuts  ⌃f search  ⌃s group
   ⌃u archived  ⌃n new  f fork
   ⌃r rename  ⌃a/⌃e archive  ⌃w hide
-  del delete  ⌃t transcript
+  del delete  b side chats
+  ⌃t transcript

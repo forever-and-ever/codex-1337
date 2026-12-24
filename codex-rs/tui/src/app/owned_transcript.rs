@@ -4,11 +4,10 @@
 //! Input follows completed frame geometry while worker preparation advances independently.
 //! TELOS(fullscreen-only): live Work and screen-top hints keep their owned surfaces.
 //! Slash suggestions overlay already-painted rows so opening or closing them leaves transcript
-//! geometry unchanged. Turn tips remain outside transcript history; their painted rows are selectable.
+//! geometry unchanged.
 //! Plain Enter returns an empty composer to latest after transcript interactions and prompt editing.
 
 use super::sidebar::PaneFocus;
-use super::turn_tips::TipSurface;
 use super::*;
 use crate::bottom_pane::CommandPopupPlacement;
 use crate::bottom_pane::ComposerRenderOptions;
@@ -22,11 +21,10 @@ use crate::keymap::keymap_action_ids;
 use crate::motion::MotionMode;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::sidebar_tab_strip::TabState;
-use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::transcript_view::ViewAction;
-use crate::turn_tip::TurnTip;
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEventKind;
+use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
 #[path = "pin_corral.rs"]
@@ -85,20 +83,17 @@ pub(super) struct PreparedConversation {
     area: Rect,
     transcript_width: u16,
     composer: Option<ComposerState>,
-    composer_hint: Option<HyperlinkLine>,
+    composer_hint: Option<Line<'static>>,
     latest_navigation: &'static str,
     motion: MotionMode,
     now: Instant,
-    turn_tip: Option<(TipSurface, TurnTip)>,
 }
 
 /// The composer bounds and follow-up work from a successful draw.
-/// Acknowledge a tip only if it was visible in the frame that was presented.
 #[derive(Default)]
 pub(super) struct PaintedConversation {
     glint: Option<crate::tui::glint::Offer>,
     bottom_area: Rect,
-    shown_tip: Option<TipSurface>,
     needs_redraw: bool,
     /// Delays requested by copy feedback, the empty-state animation, and the transcript.
     delayed_frames: [Option<Duration>; 4],
@@ -113,15 +108,10 @@ impl PreparedConversation {
         bottom: &dyn Renderable,
         bottom_area: Rect,
     ) {
-        {
-            let mut selection = chat_widget.rendered_selection.borrow_mut();
-            selection.register_layout(chat_widget.take_warning_body());
-            if let Some((_, tip)) = &self.turn_tip
-                && let Some(area) = tip.rendered.get()
-            {
-                selection.register(area, /*invalidate*/ false);
-            }
-        }
+        chat_widget
+            .rendered_selection
+            .borrow_mut()
+            .register_layout(chat_widget.take_warning_body());
         chat_widget.note_rendered_width(self.transcript_width);
         if let Some(position) = bottom.cursor_pos(bottom_area)
             && self.area.contains(position.into())
@@ -604,20 +594,11 @@ impl App {
             .view
             .has_active_interaction()
         {
-            Some(
-                ratatui::text::Line::from("Selecting text · esc cancel")
-                    .dim()
-                    .into(),
-            )
+            Some(Line::from("Selecting text · esc cancel").dim())
         } else {
             self.composer_hint(area.width.max(1))
         };
         let now = Instant::now();
-        let turn_tip = if self.is_rewind_preview_visible() || self.transcript_view.dialogue_only() {
-            None
-        } else {
-            self.turn_tip(transcript_width, now, frames)
-        };
         let (view, cells) = super::rewind::viewport(
             self.rewind.as_mut(),
             self.chat_widget.thread_id(),
@@ -638,7 +619,6 @@ impl App {
             latest_navigation,
             motion,
             now,
-            turn_tip,
         }
     }
 
@@ -660,11 +640,6 @@ impl App {
         let status_badge = self.chat_status_badge();
         let composer_width = area.width.max(1);
         let displayed = self.current_displayed_thread_id();
-        let (working_tip, completion_tip) = match prepared.turn_tip.as_ref() {
-            Some((TipSurface::Working, tip)) => (Some(tip), None),
-            Some((TipSurface::Completion, tip)) => (None, Some(tip)),
-            None => (None, None),
-        };
         let mut composer_gap = (!self.chat_widget.has_active_view()
             && !self.chat_widget.is_read_only_view())
         .then(crate::bottom_pane::ComposerGap::default);
@@ -722,7 +697,6 @@ impl App {
             } else {
                 CommandPopupPlacement::Overlay
             },
-            working_tip,
             ..Default::default()
         };
         let bottom = chat_widget.bottom_pane_renderable(ComposerRenderOptions {
@@ -769,11 +743,9 @@ impl App {
             .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
         let corral = &mut self.conversation_frame.pins;
         let (view_area, _) = corral.paint(transcript_area, transcript_width, frame.buffer);
-        let mut completion_tip_area =
-            view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
+        view.render(view_area, frame.buffer, cells);
         if let Some(gap) = composer_gap.as_mut() {
-            gap.needs_separator = (gap.live_height > 0
-                || available > header_height + 1 && prepared.turn_tip.is_none())
+            gap.needs_separator = (gap.live_height > 0 || available > header_height + 1)
                 && chat_widget.no_modal_or_popup_active()
                 && view.composer_gap_has_content(
                     composer_width,
@@ -816,8 +788,7 @@ impl App {
                 .as_ref()
                 .and_then(|card| card.paint_above_prompt(&mut transcript_area, frame.buffer));
             let (view_area, _) = corral.paint(transcript_area, transcript_width, frame.buffer);
-            completion_tip_area =
-                view.render_with_turn_tip_space(view_area, frame.buffer, cells, completion_tip);
+            view.render(view_area, frame.buffer, cells);
             needs_redraw = false;
         }
         if !needs_redraw {
@@ -843,9 +814,6 @@ impl App {
             }),
             frame.buffer,
         );
-        if let (Some(tip), Some(area)) = (completion_tip, completion_tip_area) {
-            tip.render(area, frame.buffer);
-        }
         let follow_area = if let Some(gap) = composer_gap.as_ref() {
             Some(Rect {
                 width: composer_width,
@@ -910,10 +878,6 @@ impl App {
         PaintedConversation {
             glint: None,
             bottom_area,
-            shown_tip: prepared
-                .turn_tip
-                .as_ref()
-                .and_then(|(surface, tip)| tip.rendered.get().map(|_| *surface)),
             needs_redraw,
             delayed_frames: [
                 feedback_tick,
@@ -934,9 +898,6 @@ impl App {
         painted: PaintedConversation,
     ) -> Result<Rect> {
         tui.offer_glint(painted.glint);
-        if let Some(surface) = painted.shown_tip {
-            self.turn_tips.acknowledge(surface);
-        }
         let frames = tui.frame_requester();
         if painted.needs_redraw {
             frames.schedule_frame();

@@ -52,46 +52,6 @@ pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
     ]
 }
 
-#[derive(Debug)]
-struct TooltipHistoryCell {
-    tip: String,
-    cwd: PathBuf,
-}
-
-impl TooltipHistoryCell {
-    fn new(tip: String, cwd: &Path) -> Self {
-        Self {
-            tip,
-            cwd: cwd.to_path_buf(),
-        }
-    }
-}
-
-impl HistoryCell for TooltipHistoryCell {
-    fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        visible_lines(self.display_hyperlink_lines(width))
-    }
-
-    fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let indent = "  ";
-        let indent_width = display_width(indent);
-        let wrap_width = usize::from(width.max(1))
-            .saturating_sub(indent_width)
-            .max(1);
-        let lines = crate::tooltips::render_tooltip_lines(&self.tip, wrap_width, &self.cwd);
-
-        prefix_hyperlink_lines(lines, indent.into(), indent.into())
-    }
-
-    fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.display_hyperlink_lines(width)
-    }
-
-    fn raw_lines(&self) -> Vec<Line<'static>> {
-        vec![Line::from(format!("Tip: {}", self.tip))]
-    }
-}
-
 /// Startup metadata, including prior-session summaries and available usage resets.
 #[derive(Debug)]
 pub(crate) struct SessionNoticeCell(pub(crate) NotificationCell);
@@ -133,7 +93,7 @@ pub(crate) fn set_fresh_session(cell: &mut dyn HistoryCell, fresh_session: &Arc<
         }
     }
 }
-/// Fullscreen transcript presentation omits tips; scrollback retains the original cells.
+
 pub(crate) fn fullscreen_session_lines(
     cell: &dyn HistoryCell,
     width: u16,
@@ -144,9 +104,6 @@ pub(crate) fn fullscreen_session_lines(
         let mut lines = Vec::new();
         let mut previous = None;
         for part in &info.0.parts {
-            if part.as_any().is::<TooltipHistoryCell>() {
-                continue;
-            }
             let part_lines = fullscreen_session_lines(part.as_ref(), width, detailed, mode);
             if !part_lines.is_empty() {
                 if crate::transcript_geometry::separated(
@@ -205,19 +162,10 @@ pub(crate) fn is_session_history_prefix_cell(cell: &dyn HistoryCell) -> bool {
         || cell.as_any().is::<ForkedThreadHistoryCell>()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keep local preferences separate while the legacy Config parameter is still required"
-)]
 pub(crate) fn new_session_info(
-    config: &Config,
-    local_settings: &crate::local_settings::LocalSettings,
     requested_model: &str,
     model_display_name: &str,
     session: &ThreadSessionState,
-    is_first_event: bool,
-    tooltip_override: Option<String>,
-    auth_plan: Option<PlanType>,
 ) -> SessionInfoCell {
     // Header rendered as history (so it appears at the very top).
     let header = SessionHeaderHistoryCell::new(
@@ -232,52 +180,13 @@ pub(crate) fn new_session_info(
     ));
     let mut parts: Vec<Box<dyn HistoryCell>> = vec![Box::new(header)];
 
-    if is_first_event && local_settings.tui.show_tooltips {
-        // Help lines below the header (new copy and list)
-        let help_lines: Vec<Line<'static>> = vec![
-            "  To get started, describe a task or try one of these commands:"
-                .dim()
-                .into(),
-            Line::from(""),
-            Line::from(vec![
-                "  ".into(),
-                "/status".into(),
-                " - show current session configuration".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/permissions".into(),
-                " - choose what Codex is allowed to do".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/model".into(),
-                " - choose what model and reasoning effort to use".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/review".into(),
-                " - review any changes and find issues".dim(),
-            ]),
+    if requested_model != session.model.as_str() {
+        let lines = vec![
+            "model changed:".magenta().bold().into(),
+            format!("requested: {requested_model}").into(),
+            format!("used: {}", session.model).into(),
         ];
-
-        parts.push(Box::new(PlainHistoryCell::new(help_lines)));
-    } else if !is_first_event {
-        if local_settings.tui.show_tooltips
-            && let Some(tooltips) = tooltip_override
-                .or_else(|| tooltips::get_tooltip(auth_plan, &local_settings.tui.keymap))
-                .map(|tip| TooltipHistoryCell::new(tip, &config.cwd))
-        {
-            parts.push(Box::new(tooltips));
-        }
-        if requested_model != session.model.as_str() {
-            let lines = vec![
-                "model changed:".magenta().bold().into(),
-                format!("requested: {requested_model}").into(),
-                format!("used: {}", session.model).into(),
-            ];
-            parts.push(Box::new(PlainHistoryCell::new(lines)));
-        }
+        parts.push(Box::new(PlainHistoryCell::new(lines)));
     }
 
     SessionInfoCell(CompositeHistoryCell::new(parts))

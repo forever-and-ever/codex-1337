@@ -128,6 +128,21 @@ impl AgentsOverviewView {
                 }
             }
         }
+        // Only one parent is expanded. Its children form a suffix of the
+        // backing vector, never participants in the root sort or filters.
+        if !state.browser.archived
+            && search.is_empty()
+            && let Some(last) = self.rows.last()
+            && let Some(parent) = &last.thread.attached_to_thread_id
+            && let Some(position) = indices.iter().position(|&i| {
+                self.rows[i].key.backend == last.key.backend && &self.rows[i].thread.id == parent
+            })
+        {
+            let first = self
+                .rows
+                .partition_point(|row| row.thread.attached_to_thread_id.is_none());
+            indices.splice(position + 1..position + 1, first..self.rows.len());
+        }
         TaskList {
             indices,
             recent_here,

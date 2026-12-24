@@ -14,5 +14,4 @@ expression: "render(&panel, 140)"
   Model providers        Choose ›             Choose the default provider for new chats on the connected server
   Reasoning summary      Auto (default) ›     Choose the reasoning summary style for new chats on the connected server
 
-
   left/right group · / search · enter toggle · esc clear search/close

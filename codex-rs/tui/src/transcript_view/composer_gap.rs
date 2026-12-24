@@ -1,11 +1,8 @@
-//! Share the composer gap between copy feedback, reading controls, and linked tips.
-//! Feedback wins while visible; controls and tips release their pointer targets when replaced.
+//! Copy feedback takes priority over navigation controls and usage notices.
 
 use super::*;
 use crate::clipboard_copy::CopyStatus;
 use crate::footer_hint::first_fitting_line;
-use crate::terminal_hyperlinks::HyperlinkParagraph;
-use ratatui::style::Style;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -19,7 +16,7 @@ impl TranscriptView {
     pub(crate) fn composer_gap_has_content(
         &self,
         width: u16,
-        hint: Option<&HyperlinkLine>,
+        hint: Option<&Line<'static>>,
         now: Instant,
     ) -> bool {
         if let Some(feedback) = self
@@ -36,8 +33,8 @@ impl TranscriptView {
     fn fitting_composer_hint<'a>(
         &self,
         width: u16,
-        hint: Option<&'a HyperlinkLine>,
-    ) -> Option<&'a HyperlinkLine> {
+        hint: Option<&'a Line<'static>>,
+    ) -> Option<&'a Line<'static>> {
         hint.filter(|hint| {
             self.is_following()
                 && !self.has_active_interaction()
@@ -70,11 +67,10 @@ impl TranscriptView {
     pub(crate) fn render_composer_gap(
         &mut self,
         area: Option<Rect>,
-        hint: Option<&HyperlinkLine>,
+        hint: Option<&Line<'static>>,
         buffer: &mut Buffer,
         now: Instant,
     ) -> Option<Duration> {
-        self.composer_tip = None;
         if self
             .copy_feedback
             .as_ref()
@@ -106,9 +102,7 @@ impl TranscriptView {
         if let Some(hint) = self.fitting_composer_hint(area.width, hint) {
             let width = hint.width() as u16;
             let target = Rect::new(area.right() - width - 1, area.y, width, /*height*/ 1);
-            HyperlinkParagraph::new(std::slice::from_ref(hint), Style::default())
-                .render(target, buffer);
-            self.composer_tip = Some((target, hint.clone()));
+            hint.render(target, buffer);
         }
         None
     }

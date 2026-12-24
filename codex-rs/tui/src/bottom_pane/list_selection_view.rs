@@ -1374,15 +1374,18 @@ impl BottomPaneView for ListSelectionView {
         // An active search reserves printable keys for the query. On-demand search leaves the
         // configured list bindings untouched until its shortcut is pressed.
         let search_field_visible = self.search_field_visible();
+        let secondary = self
+            .selected_actual_idx()
+            .and_then(|idx| self.active_items().get(idx))
+            .and_then(|item| item.secondary_action.as_ref())
+            .is_some_and(|action| action.key.is_press(key_event));
         if search_field_visible && let Some(editor) = &mut self.search_editor {
             let action = self.keymap.action_for(key_event);
             if is_plain_text_key_event(key_event)
                 || editor.should_handle_vim_insert_escape(key_event)
                 || editor.is_vim_operator_pending()
-                || matches!(
-                    action,
-                    None | Some(ListAction::MoveLeft | ListAction::MoveRight)
-                )
+                || matches!(action, Some(ListAction::MoveLeft | ListAction::MoveRight))
+                || (action.is_none() && !secondary)
                 || matches!(key_event.code, KeyCode::Home | KeyCode::End)
             {
                 editor.input(key_event);
@@ -1484,13 +1487,7 @@ impl BottomPaneView for ListSelectionView {
             _ if allow_plain_char_actions && self.keymap.accept.is_pressed(key_event) => {
                 self.accept(SelectionActionKind::Primary, key)
             }
-            _ if allow_plain_char_navigation
-                && self
-                    .selected_actual_idx()
-                    .and_then(|idx| self.active_items().get(idx))
-                    .and_then(|item| item.secondary_action.as_ref())
-                    .is_some_and(|action| action.key.is_press(key_event)) =>
-            {
+            _ if allow_plain_char_navigation && secondary => {
                 self.accept(SelectionActionKind::Secondary, key);
             }
             _ if self.is_searchable

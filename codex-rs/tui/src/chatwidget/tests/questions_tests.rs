@@ -719,7 +719,6 @@ async fn question_inputs_support_vim_editing_and_search() {
     for (name, options) in [("single", None), ("other", Some(vec!["Named".to_string()]))] {
         let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
-        chat.show_welcome_banner = false;
         chat.local_settings.tui.question_esc_back = false;
         chat.bottom_pane.set_vim_enabled(/*enabled*/ true);
         chat.add_async_questions("message", &[question("Which way?", options.clone())]);
@@ -844,7 +843,6 @@ async fn question_history_search_uses_updated_bindings() {
 #[tokio::test]
 async fn question_editor_keeps_working_status_and_queued_messages_visible() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     chat.bottom_pane.set_task_running(/*running*/ true);
     chat.bottom_pane
         .set_composer_text("main draft".into(), Vec::new(), Vec::new());

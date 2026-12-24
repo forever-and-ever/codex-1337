@@ -93,12 +93,12 @@ async fn slash_commands_without_side_flag_are_rejected_for_side_threads() {
     assert!(op_rx.try_recv().is_err(), "expected no review op");
 
     chat.bottom_pane
-        .set_composer_text("/fork".into(), Vec::new(), Vec::new());
+        .set_composer_text("/review".into(), Vec::new(), Vec::new());
     let images = vec![Arc::from("https://example.com/image.png")];
     chat.bottom_pane.set_remote_image_urls(images.clone());
     chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(chat.bottom_pane.composer_text(), "/fork");
+    assert_eq!(chat.bottom_pane.composer_text(), "/review");
     assert_eq!(chat.bottom_pane.remote_image_urls(), images);
     chat.dispatch_command(SlashCommand::Persistent);
     assert_eq!(chat.bottom_pane.remote_image_urls(), images);
@@ -262,7 +262,6 @@ async fn btw_requests_forked_questions_while_task_running() {
     chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
     chat.refresh_status_line();
     chat.on_task_started();
-    chat.show_welcome_banner = false;
     chat.bottom_pane
         .set_composer_text(input.to_string(), Vec::new(), Vec::new());
 
@@ -305,7 +304,6 @@ async fn btw_requests_forked_questions_while_task_running() {
 #[tokio::test]
 async fn side_context_label_preserves_status_line_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec!["model-name".to_string()]);
     chat.refresh_status_line();
     chat.set_side_conversation_active(/*active*/ true);
@@ -328,7 +326,6 @@ async fn side_context_label_preserves_status_line_snapshot() {
 #[tokio::test]
 async fn side_context_label_shows_parent_status_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     chat.set_side_conversation_active(/*active*/ true);
     chat.set_side_conversation_context_label(Some(
         "Side from main thread · main needs input · ctrl+/ to switch · ctrl+c to close".to_string(),
@@ -349,7 +346,6 @@ async fn side_context_label_shows_parent_status_snapshot() {
 #[tokio::test]
 async fn side_context_label_shows_hidden_side_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec!["model-name".to_string()]);
     chat.refresh_status_line();
     let label = "ctrl+/ for side";

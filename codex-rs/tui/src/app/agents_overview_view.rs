@@ -214,7 +214,9 @@ impl AgentsOverviewViewState {
     }
 
     fn in_scope(&self, row: &AgentsOverviewRow) -> bool {
-        self.current_row(row) && (!self.browser.directory_only || self.browser.in_directory(row))
+        row.thread.attached_to_thread_id.is_none()
+            && self.current_row(row)
+            && (!self.browser.directory_only || self.browser.in_directory(row))
     }
 
     fn more_available(&self) -> bool {

@@ -131,9 +131,7 @@ async fn experimental_mode_plan_is_ignored_on_startup() {
         initial_user_message: None,
         enhanced_keys_supported: false,
         model_catalog: test_model_catalog(&cfg),
-        is_first_run: true,
         model: Some(resolved_model.clone()),
-        startup_tooltip_override: None,
         status_line_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         terminal_title_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         session_telemetry,
@@ -4537,7 +4535,6 @@ async fn reasoning_up_shortcuts_reach_max_in_default_and_plan_modes() {
         ] {
             let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
             chat.thread_id = Some(ThreadId::new());
-            chat.show_welcome_banner = false;
             chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
             let mut preset = get_available_model(&chat, "gpt-5.5");
             preset

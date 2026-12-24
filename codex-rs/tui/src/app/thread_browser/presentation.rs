@@ -8,7 +8,7 @@ use super::history_timestamp;
 use super::render::center_inset;
 use super::render::line;
 use super::render::row;
-use crate::app::thread_browser::actions::BrowserBusy;
+use crate::app::thread_browser::actions::BrowserActivity;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadSortKey;
 use codex_config::types::SessionPickerViewMode;
@@ -72,7 +72,7 @@ pub(super) fn browser_action_label(
         .browser
         .action
         .filter(|action| action.key() == key)
-        .map(BrowserBusy::label)
+        .map(BrowserActivity::label)
 }
 
 impl AgentsOverviewView {

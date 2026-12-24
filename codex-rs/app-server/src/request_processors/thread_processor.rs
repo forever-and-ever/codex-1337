@@ -37,6 +37,9 @@ mod thread_start;
 #[path = "thread_resume.rs"]
 mod thread_resume;
 
+#[path = "side_chats.rs"]
+mod side_chats;
+
 #[path = "thread_fork.rs"]
 mod thread_fork;
 
@@ -3088,6 +3091,7 @@ impl ThreadRequestProcessor {
                 "includeAttachedThreads requires a non-empty searchTerm",
             ));
         }
+        let listing_attachments = attached_to_thread_id.is_some();
         let relation_filter = match (parent_thread_id, ancestor_thread_id, attached_to_thread_id) {
             (Some(_), Some(_), None) => {
                 return Err(invalid_request(
@@ -3189,6 +3193,9 @@ impl ThreadRequestProcessor {
             |thread| thread,
         )
         .await;
+        if listing_attachments {
+            self.describe_side_chats(&mut data).await;
+        }
         let read_states = super::thread_read_state::snapshots(self.state_db.as_ref(), &data).await;
         Ok(ThreadListResponse {
             data,
@@ -5958,6 +5965,8 @@ impl ThreadRequestProcessor {
                 "ephemeral forks cannot claim a conversation name",
             ));
         }
+        let promote_side =
+            !attach_to_source && !ephemeral && origin.promotes_side(&source_thread, snapshot);
         let mut prepared_fork = if paginated_source {
             let boundary = match (last_turn_id.as_deref(), before_turn_id.as_deref()) {
                 (Some(turn_id), None) => {
@@ -5990,7 +5999,9 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
-        let source_history_items = if let Some(prepared_fork) = prepared_fork.as_ref() {
+        let source_history_items = if promote_side {
+            self.promote_side_history(prepared_fork.take()).await?
+        } else if let Some(prepared_fork) = prepared_fork.as_ref() {
             Arc::clone(&prepared_fork.model_context)
         } else {
             let mut source_thread = self
@@ -6144,7 +6155,7 @@ impl ThreadRequestProcessor {
         let parent_trace = origin.request_trace(self).await;
         let thread_source = thread_source.map(Into::into);
 
-        let mut history_items = if prepared_fork.is_some() {
+        let mut history_items = if paginated_source {
             source_history_items
         } else {
             let source_history_items = Arc::unwrap_or_clone(source_history_items);

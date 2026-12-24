@@ -21,8 +21,8 @@ expression: "screen(&view, width, height)"
   end         Last                   ⌃a/⌃e   Archive
   ⌥j a–z      Jump to marked chat    ⌃w      Hide
                                      del     Delete
+                                     b       Show or hide saved side chats
                                      ⌃t      Read selected transcript
                                      ⌥m a–z  Set or clear mark
-
 
   ?/⌃c/esc back  ↑/⌃p/⌃k/k/↓/⌃n/⌃j/j scroll  pgup/⌃b/pgdn/⌃f page  home/end first/last

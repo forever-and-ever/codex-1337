@@ -311,7 +311,6 @@ async fn recap_spacing_belongs_to_the_transcript_tail() -> Result<()> {
     ] {
         let mut app = crate::app::test_support::make_test_app().await;
         attach_thread(&mut app, ThreadId::new());
-        app.local_settings.tui.show_tooltips = true;
         app.local_settings.tui.animations = false;
         app.transcript_cells = vec![
             Arc::new(crate::history_cell::PlainHistoryCell::new(
@@ -1960,7 +1959,7 @@ async fn clickable_transcript_foreground_follows_mouse_motion() -> Result<()> {
         &mut tui,
         Box::new(history_cell::new_warning_event("Example warning".into())),
     );
-    let mut status = HyperlinkLine::default();
+    let mut status = crate::terminal_hyperlinks::HyperlinkLine::default();
     status.push_span("PR #42".underlined(), Some("https://example.com/pull/42"));
     app.chat_widget.set_status_line(Some(status.into()));
     app.chat_widget

@@ -42,7 +42,6 @@ mod step_bills;
 mod surface;
 mod text;
 mod tool_output_tokens;
-mod turn_tip;
 mod wheel;
 
 use std::sync::Arc;
@@ -128,8 +127,6 @@ pub(crate) struct TranscriptView {
     follow_control: follow_control::FollowControl,
     pub(crate) show_follow_control: bool,
     copy_feedback: Option<composer_gap::CopyFeedback>,
-    composer_tip: Option<(Rect, HyperlinkLine)>,
-    turn_tip_key: Option<EntryKey>,
     cache: LayoutCache,
     presented: Option<presented::Presented>,
     presented_cells: Option<presented::Cells>,
@@ -188,8 +185,6 @@ impl Default for TranscriptView {
             follow_control: follow_control::FollowControl::default(),
             show_follow_control: true,
             copy_feedback: None,
-            composer_tip: None,
-            turn_tip_key: None,
             cache: LayoutCache::default(),
             presented: None,
             presented_cells: None,
@@ -250,7 +245,6 @@ impl TranscriptView {
     }
 
     fn render_prepared(&mut self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>]) {
-        self.composer_tip = None;
         self.prompt_header_target = None;
         self.cache.begin_frame();
         self.sync_history_tail(cells);

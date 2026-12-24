@@ -25,4 +25,4 @@ expression: "screen(&view, 100, 24)"
                                                           │
                                                           │
   ? all shortcuts  ⌃f search  ⌃s group  ⌃u archived  ⌃n new  f fork  z r rename  z p pin/unpin
-  ⌃w hide  del delete  ⌃t transcript
+  ⌃w hide  del delete  b side chats  ⌃t transcript

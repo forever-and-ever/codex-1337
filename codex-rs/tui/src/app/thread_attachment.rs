@@ -13,6 +13,13 @@ pub(crate) struct Target {
     pub(crate) backend_id: BackendId,
     pub(super) parent: ThreadId,
     pub(crate) child: ThreadId,
+    pub(super) origin: OpeningOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpeningOrigin {
+    Sidebar,
+    Agents(u64),
 }
 
 impl Target {

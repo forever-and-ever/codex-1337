@@ -643,7 +643,10 @@ impl App {
                 overview_children(observer.recent.rows.values().map(|(thread, _)| thread));
             let mut push = |(&thread_id, (thread, unread)): (&ThreadId, &(Thread, bool)),
                             search_id| {
-                if observer.hidden.contains(&thread_id) || thread.parent_thread_id.is_some() {
+                if observer.hidden.contains(&thread_id)
+                    || thread.parent_thread_id.is_some()
+                    || thread.attached_to_thread_id.is_some()
+                {
                     return;
                 }
                 let key = AgentsOverviewThread { backend, thread_id };

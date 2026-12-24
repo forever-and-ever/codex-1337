@@ -203,7 +203,6 @@ fn layouts_refresh_for_width_animation_and_mutable_frames() {
                     bidi_layout: false,
                     surface: None,
                     separated: false,
-                    turn_tip_space: false,
                     expanded: false,
                     disclosure: false,
                     continued_edit: false,

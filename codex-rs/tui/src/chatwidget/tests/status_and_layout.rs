@@ -3787,7 +3787,6 @@ async fn status_line_estimated_thread_cost_footer_snapshot() {
     chat.thread_id = Some(thread_id);
     chat.set_test_backend_auth(true);
     chat.test_account_mut().plan = Some(PlanType::Business);
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec![
         "model-with-reasoning".to_string(),
         "thread-credits".to_string(),
@@ -4243,7 +4242,6 @@ async fn status_line_fast_mode_footer_snapshot() {
 
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
     set_fast_mode_test_catalog(&mut chat);
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec![
         "model-with-reasoning".to_string(),
         "fast-mode".to_string(),
@@ -4373,7 +4371,6 @@ async fn status_line_model_with_reasoning_plan_mode_footer_snapshot() {
     use ratatui::backend::TestBackend;
 
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
-    chat.show_welcome_banner = false;
     chat.set_feature_enabled(Feature::CollaborationModes, /*enabled*/ true);
     chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
@@ -4400,7 +4397,6 @@ async fn renamed_thread_footer_title_snapshot() {
     use ratatui::backend::TestBackend;
 
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec![
         "model-with-reasoning".to_string(),
         "thread-title".to_string(),
@@ -4435,7 +4431,6 @@ async fn renamed_thread_footer_title_snapshot() {
 #[tokio::test]
 async fn status_line_model_with_reasoning_speed_footer_snapshots() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.4")).await;
-    chat.show_welcome_banner = false;
     chat.config.cwd = test_project_path().abs();
     chat.local_settings.tui.status_line = Some(vec![
         "model-with-reasoning".to_string(),
@@ -4513,7 +4508,6 @@ async fn status_line_model_with_reasoning_context_remaining_footer_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.4")).await;
     set_fast_mode_test_catalog(&mut chat);
     assert!(get_available_model(&chat, "gpt-5.4").supports_fast_mode());
-    chat.show_welcome_banner = false;
     chat.config.cwd = test_project_path().abs();
     chat.local_settings.tui.status_line = Some(vec![
         "model-with-reasoning".to_string(),

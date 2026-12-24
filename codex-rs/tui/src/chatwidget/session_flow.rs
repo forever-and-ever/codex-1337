@@ -312,18 +312,11 @@ impl ChatWidget {
         self.sync_model_commands();
         self.sync_plugins_command_enabled();
         self.refresh_plugin_mentions();
-        let model_for_header = self.current_model().to_string();
         if display == SessionConfiguredDisplay::Normal {
-            let startup_tooltip_override = self.startup_tooltip_override.take();
             let mut session_info_cell = history_cell::new_session_info(
-                &self.config,
-                &self.local_settings,
-                &model_for_header,
+                self.current_model(),
                 self.model_catalog.display_name(&session.model),
                 &session,
-                self.show_welcome_banner,
-                startup_tooltip_override,
-                self.current_plan_type(),
             );
             history_cell::set_fresh_session(
                 &mut session_info_cell,

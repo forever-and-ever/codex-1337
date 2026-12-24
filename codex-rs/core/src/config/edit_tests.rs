@@ -17,7 +17,6 @@ use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::MultiAgentVersion;
 use core_test_support::PathBufExt;
 use pretty_assertions::assert_eq;
-use std::collections::HashMap;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -362,24 +361,6 @@ submit = "shift-enter"
             submit = "shift-enter"
         })
     );
-}
-
-#[test]
-fn set_model_availability_nux_count_writes_shown_count() {
-    let tmp = tempdir().expect("tmpdir");
-    let codex_home = tmp.path();
-    let shown_count = HashMap::from([("gpt-foo".to_string(), 4)]);
-
-    ConfigEditsBuilder::new(codex_home)
-        .set_model_availability_nux_count(&shown_count)
-        .apply_blocking()
-        .expect("persist");
-
-    let contents = std::fs::read_to_string(codex_home.join(CONFIG_TOML_FILE)).expect("read config");
-    let expected = r#"[tui.model_availability_nux]
-gpt-foo = 4
-"#;
-    assert_eq!(contents, expected);
 }
 
 #[test]

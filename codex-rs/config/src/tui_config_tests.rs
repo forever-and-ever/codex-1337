@@ -4,7 +4,6 @@
 
 use crate::config_toml::ConfigToml;
 use crate::types::AltScreenMode;
-use crate::types::ModelAvailabilityNuxConfig;
 use crate::types::NotificationCondition;
 use crate::types::NotificationMethod;
 use crate::types::Notifications;
@@ -13,27 +12,6 @@ use crate::types::SessionPickerViewMode;
 use crate::types::Tui;
 use crate::types::TuiNotificationSettings;
 use pretty_assertions::assert_eq;
-use std::collections::HashMap;
-
-#[test]
-fn config_toml_deserializes_model_availability_nux() {
-    let toml = r#"
-[tui.model_availability_nux]
-"gpt-foo" = 2
-"gpt-bar" = 4
-"#;
-    let cfg: ConfigToml =
-        toml::from_str(toml).expect("TOML deserialization should succeed for TUI NUX");
-
-    assert_eq!(
-        cfg.tui
-            .expect("tui config should deserialize")
-            .model_availability_nux,
-        ModelAvailabilityNuxConfig {
-            shown_count: HashMap::from([("gpt-bar".to_string(), 4), ("gpt-foo".to_string(), 2)]),
-        }
-    );
-}
 
 #[test]
 fn config_toml_deserializes_status_line_use_colors_disabled() {
@@ -138,7 +116,6 @@ fn empty_tui_table_uses_config_defaults() {
                 command: None,
             },
             animations: true,
-            show_tooltips: true,
             show_server_version_notice: true,
             auto_recap: true,
             question_esc_back: true,

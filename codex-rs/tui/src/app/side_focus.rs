@@ -109,12 +109,11 @@ impl App {
             started: Instant::now(),
             retry: matches!(pane.discovery, Discovery::Failed(_)),
         });
-        let codex_home = self.config.codex_home.clone();
         let mut view = server.request_view();
         let tx = self.app_event_tx.clone();
         tokio::spawn(async move {
             let result = view
-                .list_saved_side_chats(parent, codex_home.as_path())
+                .list_saved_side_chats(parent)
                 .await
                 .map(crate::app_event::SavedSideChatData::Choices)
                 .map_err(|err| err.to_string());
@@ -410,6 +409,7 @@ impl App {
                         backend_id: server.backend_id(),
                         parent,
                         child: id,
+                        origin: super::thread_attachment::OpeningOrigin::Sidebar,
                     };
                     if let Err(err) = Box::pin(self.open_saved_chat(tui, server, target)).await {
                         self.chat_widget.add_error_message(err.to_string());

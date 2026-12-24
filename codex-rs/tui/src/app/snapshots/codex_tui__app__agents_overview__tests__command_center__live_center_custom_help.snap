@@ -21,8 +21,8 @@ expression: "screen(&view, 100, 24)"
   ⌥j a–z    Jump to marked chat    z p     Pin/unpin
                                    ⌃w      Hide
                                    del     Delete
+                                   b       Show or hide saved side chats
                                    ⌃t      Read selected transcript
                                    ⌥m a–z  Set or clear mark
-
 
   ?/⌃c/esc back  k/j/↓/↑ scroll  pgdn/⌃f page  f6/f7 first/last

@@ -813,8 +813,8 @@ pub(crate) enum AppEvent {
     /// Archive the current active main thread and return to the command center.
     ArchiveCurrentThread,
 
-    /// Request confirmation before archiving the displayed side chat.
-    RequestSideArchive(ThreadId),
+    RequestSideRemoval(ThreadId, SideChatRemoval),
+    ConfirmedSideRemoval(ThreadId, SideChatRemoval),
     /// Permanently delete the current active main thread and return to the command center.
     DeleteCurrentThread,
 
@@ -1409,12 +1409,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         item_id: String,
     },
-    /// FIFO barrier after the completed turn's history insertions.
-    TurnTipReady {
-        thread_id: ThreadId,
-        turn_id: String,
-    },
-
     /// Move visible completed voice captions into history in one app event.
     CommitRealtimeTranscriptHistory,
 
@@ -2079,9 +2073,10 @@ pub(crate) enum SideStartMode {
     New,
 }
 
-/// Whether a sidebar action closes a live tab or also archives its saved conversation.
+/// Only closing the view leaves the saved conversation in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SideChatRemoval {
     CloseTab,
     Archive,
+    Delete,
 }

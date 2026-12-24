@@ -85,7 +85,6 @@ async fn custom_model_display_name_in_status_line_and_fallback() {
     preset.display_name = "GPT-5.6 Luna".to_string();
     preset.show_in_picker = false;
     set_test_model_catalog(&mut chat, vec![preset]);
-    chat.show_welcome_banner = false;
     chat.local_settings.tui.status_line = Some(vec![
         "model-name".to_string(),
         "model-with-reasoning".to_string(),

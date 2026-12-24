@@ -347,6 +347,17 @@ async fn assert_compacted_fork_preview(
             .await
             .expect("prepare bounded fork");
         assert_eq!(fork.preview_before_compaction.as_deref(), expected);
+        // A standalone fork owns the exact transcript, not just this model window.
+        let copied = store
+            .independent_fork_history(fork)
+            .await
+            .expect("copy frozen prefix");
+        assert!(
+            matches!(copied.first(), Some(RolloutItem::EventMsg { event: EventMsg::TurnStarted(start), .. }) if start.turn_id == "scheduled")
+        );
+        assert!(
+            matches!(copied.last(), Some(RolloutItem::EventMsg { event: EventMsg::TurnComplete(end), .. }) if end.turn_id == last_turn)
+        );
     }
 }
 

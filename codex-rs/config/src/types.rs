@@ -894,14 +894,6 @@ pub struct TuiNotificationSettings {
     pub condition: NotificationCondition,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct ModelAvailabilityNuxConfig {
-    /// Number of times a startup availability NUX has been shown per model slug.
-    #[serde(default, flatten)]
-    pub shown_count: HashMap<String, u32>,
-}
-
 /// Fallback resize-reflow row cap when Codex cannot identify a terminal-specific scrollback size.
 pub const DEFAULT_TERMINAL_RESIZE_REFLOW_FALLBACK_MAX_ROWS: usize = 1_000;
 
@@ -998,11 +990,6 @@ pub struct Tui {
     /// Rich content rendering. Independent of animations and visual effects.
     #[serde(default)]
     pub rendering: TuiRendering,
-
-    /// Show startup tooltips in the TUI welcome screen.
-    /// Defaults to `true`.
-    #[serde(default = "default_true")]
-    pub show_tooltips: bool,
 
     /// Show informational notices about connected app server version differences.
     /// Defaults to `true`; this does not control compatibility errors or version status.
@@ -1148,10 +1135,6 @@ pub struct Tui {
     /// Saved inputs keyed by a single digit (`0` through `9`).
     #[serde(default, rename = "presets")]
     pub quick_dials: BTreeMap<String, QuickDial>,
-
-    /// Startup tooltip availability NUX state persisted by the TUI.
-    #[serde(default)]
-    pub model_availability_nux: ModelAvailabilityNuxConfig,
 
     /// Trim terminal resize-reflow replay to the most recent rendered terminal rows when the
     /// transcript exceeds this cap. Omit to use Codex's terminal-specific default. Set to `0` to

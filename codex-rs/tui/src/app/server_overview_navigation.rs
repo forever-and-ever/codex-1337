@@ -102,6 +102,28 @@ impl App {
         Ok(control)
     }
 
+    pub(super) fn saved_side_parent(
+        &self,
+        thread: &api::Thread,
+        child: ThreadId,
+    ) -> Option<ThreadId> {
+        let parent = thread.attached_to_thread_id.as_deref()?;
+        if !crate::app_server_session::is_side_thread(thread)
+            || thread
+                .forked_from_id
+                .as_deref()
+                .is_some_and(|id| id != parent)
+            || self.startup_history_has_prompt()
+            || self
+                .startup_history_input
+                .as_ref()
+                .is_some_and(|input| input.resume_preset.is_some())
+        {
+            return None;
+        }
+        ThreadId::from_string(parent).ok().filter(|id| *id != child)
+    }
+
     pub(super) async fn begin_overview_attachment(
         &mut self,
         tui: &mut tui::Tui,
@@ -117,6 +139,29 @@ impl App {
                     .into(),
             );
             return Ok(AppRunControl::Continue);
+        }
+        if thread.attached_to_thread_id.is_some() {
+            let Some(parent) = self
+                .saved_side_parent(&thread, thread_id)
+                .filter(|_| matches!(after, SelectionAfter::SelectOnly))
+            else {
+                self.add_agents_overview_error(
+                    "Cannot open this attachment as a side chat.".into(),
+                );
+                return Ok(AppRunControl::Continue);
+            };
+            // Selecting a saved side is one navigation: restore the parent
+            // first so a return always has a live destination on this backend.
+            return Box::pin(self.select_agents_overview_thread_after(
+                tui,
+                server,
+                parent,
+                SelectionAfter::OpenSide {
+                    parent,
+                    child: thread_id,
+                },
+            ))
+            .await;
         }
         let target = SessionTarget {
             backend_id: server.backend_id(),

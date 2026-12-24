@@ -80,7 +80,7 @@ impl AppServerSession {
             parent,
             None,
             None,
-            ForkPresentation::SideConversation(SideChatStorage::Temporary),
+            ForkPresentation::SideConversation(SideChatStorage::Attached),
             selected_profile,
             ForkPermissionMode::InheritSaved,
             ForkConfigSource::Session { workspace_roots },
@@ -246,6 +246,7 @@ impl AppServerSession {
 }
 
 impl ForkPreparation {
+    #[cfg(test)]
     pub(crate) fn with_storage(mut self, storage: SideChatStorage) -> Self {
         if matches!(self.presentation, ForkPresentation::SideConversation(_)) {
             self.presentation = ForkPresentation::SideConversation(storage);
@@ -285,12 +286,10 @@ impl ForkPreparation {
             let mut boundary_items = Vec::new();
             if let ForkPresentation::SideConversation(mut storage) = presentation {
                 if storage == SideChatStorage::Attached {
-                    let supported = if uses_remote_workspace { false } else {
-                        let mut view = AppServerSession::from_parts(crate::backend_id::BackendId::new(), None, handle.clone(), mode);
-                        view.attached_side_chat_query(parent).await?.is_some()
-                            && read_thread(policy, &handle, parent).await.is_ok_and(|thread| !thread.ephemeral && thread.history_mode == ThreadHistoryMode::Paginated)
-                    };
-                    if !supported { storage = SideChatStorage::Temporary; }
+                    let source = read_thread(policy, &handle, parent).await?;
+                    if source.ephemeral || source.history_mode != ThreadHistoryMode::Paginated {
+                        storage = SideChatStorage::Temporary;
+                    }
                 }
                 presentation = ForkPresentation::SideConversation(storage);
                 storage.configure_fork(&mut config);
@@ -311,7 +310,9 @@ impl ForkPreparation {
                     .as_ref()
                     .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Paginated)
                     || matches!(presentation, ForkPresentation::SideConversation(_)));
-            let child_parent = fork_parent.as_ref().filter(|thread| from_session && thread_blocks_direct_input(thread));
+            let child_parent = fork_parent.as_ref().filter(|thread| {
+                from_session && (thread_blocks_direct_input(thread) || super::is_side_thread(thread))
+            });
             let child_fork = child_parent.is_some();
             if let Some(parent) = child_parent {
                 params.cwd = Some(parent.cwd.as_str().to_owned());
@@ -427,18 +428,6 @@ impl ForkPreparation {
                         "side conversation boundary could not be confirmed",
                         error,
                     ));
-                }
-            }
-            if presentation == ForkPresentation::SideConversation(SideChatStorage::Attached) {
-                let child = ThreadId::from_string(&response.thread.id)?;
-                let checkpoint = super::side_chat_history::side_context_checkpoint(response.thread.path.as_deref()).await;
-                if !matches!(checkpoint, Ok(Some(_))) {
-                    let rollback = handle.request_typed::<codex_app_server_protocol::ThreadDeleteResponse>(ClientRequest::ThreadDelete {
-                        request_id: RequestId::String(format!("tui-side-rollback-{}", Uuid::new_v4())),
-                        params: codex_app_server_protocol::ThreadDeleteParams { thread_id: child.to_string(), saved_side_chat_ids: None },
-                    }).await;
-                    if rollback.is_ok() { custody = SubscriptionCustody::None; }
-                    color_eyre::eyre::bail!("Saved side conversation context was not confirmed; checkpoint={checkpoint:?}, rollback={rollback:?}");
                 }
             }
             let mut response = response;
