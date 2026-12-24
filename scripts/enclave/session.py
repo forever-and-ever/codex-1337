@@ -14,10 +14,12 @@ import sys
 import termios
 import time
 import tty
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, "/")
 import inference
+import review
 import screen
 import workspace
 from settings import Settings
@@ -328,6 +330,32 @@ def adapter(chat: inference.Chat) -> tuple[int, int]:
             os._exit(125)
 
 
+def reader(settings: Settings, control: socket.socket) -> tuple[int, review.Gate]:
+    path = "/box/run/web.sock"
+    requests, offers = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with offers, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        os.chown(path, UI, UI)
+        os.chmod(path, 0o600)
+        listener.listen(4)
+        pid = os.fork()
+        if pid:
+            return os.pidfd_open(pid), review.Gate(
+                requests, control, bool(settings.tor_port)
+            )
+        try:
+            os.dup2(listener.fileno(), 0)
+            os.dup2(offers.fileno(), 1)
+            os.dup2(os.open("/dev/null", os.O_WRONLY), 2)
+            os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+            os.chroot("/reader")
+            os.chdir("/")
+            assume(1005)
+            os.execve("/reader", ["reader"], {})
+        finally:
+            os._exit(125)
+
+
 def console(settings: Settings) -> tuple[int, int]:
     master, slave = os.openpty()
     termios.tcsetwinsize(slave, termios.tcgetwinsize(0))
@@ -364,6 +392,7 @@ def console(settings: Settings) -> tuple[int, int]:
                 "COLORTERM": "truecolor",
                 "CODEX_ALLOW_EMBEDDED_SERVER": "1",
                 "CODEX_OFFLINE_WORKSPACE": "1",
+                **({"CODEX_ENCLAVE_READER": "1"} if settings.web else {}),
                 "XDG_RUNTIME_DIR": "/run/user/1000",
             },
         )
@@ -379,6 +408,10 @@ def main() -> None:
     # As PID 1 we must opt in to signals. Exiting kills even unresponsive children.
     for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, stop)
+    control = None
+    if sys.argv[3:] == ["web"]:
+        control = socket.socket(fileno=os.dup(2))
+        os.dup2(1, 2)
     os.umask(0o077)
     lock = os.open("/session.py", os.O_RDONLY)
     try:
@@ -388,9 +421,16 @@ def main() -> None:
         time.sleep(2)
         return
     settings = Settings.load(Path("/"))
+    if control is not None and not settings.web:
+        raise RuntimeError("Web profile disabled")
+    settings = replace(settings, web=control is not None)
     deadline = float(sys.argv[2]) + 60 * settings.idle_minutes
     prepare()
-    runner = workspace.start(UI, limit_sockets)
+    services = [workspace.start(UI, limit_sockets)]
+    web_gate = None
+    if control is not None:
+        pid, web_gate = reader(settings, control)
+        services.append(pid)
     try:
         chat = inference.Chat.load(settings, Path("/prompt.md"))
     except (OSError, ValueError):
@@ -403,16 +443,17 @@ def main() -> None:
     try:
         model = worker(settings, sys.argv[1])
         relay, gate = adapter(chat)
-        if not wait_for_model([model, relay, runner], gate, deadline):
+        if not wait_for_model([model, relay, *services], gate, deadline):
             return
         termios.tcflush(0, termios.TCIFLUSH)
         terminal, client = console(settings)
         assume(SCREEN)
         screen.relay(
             terminal,
-            [model, relay, runner, client],
+            [model, relay, *services, client],
             60 * settings.idle_minutes,
             deadline,
+            web_gate,
         )
     finally:
         termios.tcsetattr(0, termios.TCSANOW, original)

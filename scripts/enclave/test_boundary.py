@@ -1,10 +1,14 @@
 """The terminal and model transports may split a message at any byte."""
 
 import os
+import socket
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
+import acquire
 from inference import (
     Allowance,
     Chat,
@@ -22,6 +26,36 @@ from settings import Settings
 
 
 class Boundary(unittest.TestCase):
+    def test_review_precedes_resolution_and_a_mixed_answer_cannot_dial(self) -> None:
+        # Choosing just the first address would let a later resolver or
+        # fallback decide whether the approved name reaches a private host.
+        with (
+            patch.object(socket, "getaddrinfo") as dns,
+            patch.object(socket, "socket") as dial,
+        ):
+            for url in (
+                "https://user@example.org/",
+                "file:///work/a",
+                "http://127.1/",
+                "http://[::1]/",
+                "http://example.org/%0a",
+                "https://example.org/%250d",
+                "http://example.org:8000/",
+                "http://" + "a" * 56 + ".onion/",
+            ):
+                with self.assertRaises(ValueError):
+                    acquire.parse(url, False)
+            public = acquire.parse("https://example.org/docs#intro", False)
+            self.assertEqual(public.url, "https://example.org/docs")
+            dns.assert_not_called()
+            dns.return_value = [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))
+                for address in ("1.1.1.1", "192.168.1.1")
+            ]
+            with self.assertRaises(acquire.Refused):
+                acquire.get(public, 0)
+            dial.assert_not_called()
+
     def test_terminal_commands_stay_local_across_split_writes(self) -> None:
         # An OSC may span reads, including between the two terminator bytes.
         block = (
@@ -113,6 +147,30 @@ class Boundary(unittest.TestCase):
                     int(projected.allowance),
                     0 if choice == "none" else 16 if parallel else 1,
                 )
+        # A login may add reading, not restore a tool excluded by this step.
+        read = {
+            "name": "web_read",
+            "type": "function",
+            "description": "Read",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["page"],
+                "properties": {
+                    k: {"type": "string"} for k in ("page", "find", "focus")
+                },
+            },
+        }
+        only_read = encode(dict(request, tools=[read]))
+        with self.assertRaises(ValueError):
+            project(only_read, chat)
+        reading = replace(chat, settings=replace(chat.settings, web=True))
+        self.assertEqual(project(only_read, reading).names, {"web_read"})
+        self.assertFalse(
+            project(
+                encode(dict(request, tools=[read], tool_choice="none")), reading
+            ).names
+        )
         call = {"type": "function_call", "name": "sample"}
         for change in ({"tools": [call]}, {"input": [prompt, call]}):
             with self.assertRaises(ValueError):
@@ -167,6 +225,16 @@ class Boundary(unittest.TestCase):
             frame(event("output_item.done", output_index=0, item=finish)),
         ]
         end = frame(event("completed", response=complete))
+        with self.assertRaises(ValueError):
+            list(
+                response_stream(
+                    [*head, end],
+                    profile,
+                    30,
+                    allowance=Allowance.SINGLE,
+                    names=frozenset({"web_read"}),
+                )
+            )
         for permitted, tail in (
             (False, [end]),
             (True, []),

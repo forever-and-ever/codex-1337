@@ -17,8 +17,16 @@ class Settings:
     reply: int
     memory_gib: int = 72
     tasks: int = 256
+    web: bool = False
+    tor_port: int = 0
 
     def __post_init__(self) -> None:
+        if (
+            type(self.web) is not bool
+            or type(self.tor_port) is not int
+            or not (0 <= self.tor_port <= 65535)
+        ):
+            raise ValueError("Invalid web profile")
         if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", self.account):
             raise ValueError("Invalid login")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", self.model):

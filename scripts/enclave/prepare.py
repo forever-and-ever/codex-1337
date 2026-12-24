@@ -31,6 +31,8 @@ SCRIPTS = (
     "session.py",
     "inference.py",
     "screen.py",
+    "review.py",
+    "acquire.py",
     "terminal.toml",
 )
 
@@ -77,6 +79,9 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
         if digest(target) != asset["sha256"]:
             raise ValueError(f"Review changed {key}")
     shutil.copyfile(client, destination / "codex")
+    shutil.copyfile(
+        client.with_name("codex-web-reader"), destination / "codex-web-reader"
+    )
     (destination / "settings.json").write_text(json.dumps(asdict(settings)))
     (destination / "volumes.json").write_text(json.dumps(identity))
 
@@ -86,7 +91,8 @@ def stage(profile: Path, client: Path, destination: Path) -> None:
         files[path.name] = digest(path)
         path.chmod(
             0o555
-            if path.name in ("codex", "llama-server", "login.py", "window.py")
+            if path.name
+            in ("codex", "codex-web-reader", "llama-server", "login.py", "window.py")
             else 0o444
         )
     manifest = destination / "manifest.json"

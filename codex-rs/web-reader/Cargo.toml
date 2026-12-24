@@ -1,0 +1,23 @@
+[package]
+name = "codex-web-reader"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-utils-string = { workspace = true }
+ego-tree = { workspace = true }
+encoding_rs = { workspace = true }
+rustix = { workspace = true, features = ["event"] }
+scraper = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[[bin]]
+name = "codex-web-reader"
+path = "src/main.rs"

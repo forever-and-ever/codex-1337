@@ -83,6 +83,8 @@ def enclosure(
     home: Path,
     work: Path,
     unlocked: float,
+    *,
+    web: bool = False,
 ) -> list[str]:
     args = [
         "/usr/bin/unshare",
@@ -147,6 +149,20 @@ def enclosure(
         if prefix:
             args.extend(("--dev-bind", "/dev/null", prefix + "/dev/null"))
             bind("/dev/urandom", prefix + "/dev/urandom")
+    if web:
+        for directory in ("/reader", "/reader/usr", "/reader/usr/lib"):
+            args += ["--perms", "0755", "--dir", directory]
+        for lib in ("ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1"):
+            bind("/usr/lib/" + lib, "/reader/usr/lib/" + lib)
+        args += [
+            "--symlink",
+            "usr/lib",
+            "/reader/lib64",
+            "--symlink",
+            "usr/lib",
+            "/reader/lib",
+        ]
+        bind(root / "codex-web-reader", "/reader/reader")
     for path in ("/usr/bin/python3.14", "/usr/lib/python3.14"):
         for prefix in ("", "/lab"):
             bind(path, prefix + path)
@@ -166,6 +182,8 @@ def enclosure(
         "session.py",
         "workspace.py",
         "screen.py",
+        "review.py",
+        "acquire.py",
         "inference.py",
         "settings.py",
         "settings.json",
@@ -198,6 +216,8 @@ def enclosure(
         weights[0][0],
         str(unlocked),
     ]
+    if web:
+        args.append("web")
     return args
 
 

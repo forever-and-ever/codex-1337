@@ -20,7 +20,7 @@ from pathlib import Path
 DESTINATION = Path("/usr/local/libexec/codex-enclave")
 PENDING = DESTINATION.with_suffix(".pending")
 ADMIN = {"activate.py", "unlock.py", "admin.py"}
-EXECUTABLE = {"window.py", "login.py", "codex", "llama-server"}
+EXECUTABLE = {"window.py", "login.py", "codex", "llama-server", "codex-web-reader"}
 PRIVATE = {
     "workspace.py",
     "volumes.json",
@@ -28,6 +28,8 @@ PRIVATE = {
     "session.py",
     "inference.py",
     "screen.py",
+    "review.py",
+    "acquire.py",
 }
 FILES = (
     EXECUTABLE

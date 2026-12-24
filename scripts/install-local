@@ -93,10 +93,10 @@ if [ ! -d "$payload" ]; then
     # Cargo trims Rust paths, not __FILE__ in bundled C sources.
     export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
     STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local \
-        --bin codex --bin codex-code-mode-host --bin codex-wrangler-bridge
+        --bin codex --bin codex-code-mode-host --bin codex-wrangler-bridge --bin codex-web-reader
 
     "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local"
-    for executable in codex codex-code-mode-host codex-wrangler-bridge; do
+    for executable in codex codex-code-mode-host codex-wrangler-bridge codex-web-reader; do
         install -Dm755 "$CARGO_TARGET_DIR/local/$executable" \
             "$package/bin/$executable"
     done

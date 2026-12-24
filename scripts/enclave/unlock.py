@@ -98,7 +98,7 @@ def subordinate(kind: str, entry: pwd.struct_passwd) -> int:
     if (
         start < 65536
         or end > 0xFFFFFFFF
-        or end - start < 1004
+        or end - start < 1005
         or any(start <= i < end for i in ids)
         or any(other != name and a < end and b > start for other, a, b in ranges)
     ):
@@ -183,9 +183,45 @@ def launch(entry: pwd.struct_passwd, unlocked: float) -> None:
     os.setgroups([])
     os.setresgid(entry.pw_gid, entry.pw_gid, entry.pw_gid)
     os.setresuid(entry.pw_uid, entry.pw_uid, entry.pw_uid)
+    import select
+    import socket
+
+    from settings import Settings
+
+    settings = Settings.load(ROOT)
+    web = False
+    if settings.web:
+        remaining = (
+            unlocked
+            + 60 * settings.idle_minutes
+            - time.clock_gettime(time.CLOCK_BOOTTIME)
+        )
+        print(
+            "Allow web requests for this session? Each GET needs review. [y/N] ",
+            end="",
+            flush=True,
+        )
+        if remaining <= 0 or not select.select([0], [], [], remaining)[0]:
+            return
+        web = os.read(0, 32).strip().lower() == b"y"
+    if web:
+        import acquire
+
+        outer, inner = socket.socketpair(type=socket.SOCK_SEQPACKET)
+        with outer, inner:
+            acquire.launch(ROOT, settings.tor_port, outer)
+            # Bubblewrap retains the standard descriptors only. PID 1 moves
+            # this private channel away from stderr before starting children.
+            os.dup2(inner.fileno(), 2)
     prompt = login.open_prompt(STORE / "prompt/prompt.md")
     args = login.enclosure(
-        ROOT, login.volumes(ROOT), prompt, STORE / "home", STORE / "work", unlocked
+        ROOT,
+        login.volumes(ROOT),
+        prompt,
+        STORE / "home",
+        STORE / "work",
+        unlocked,
+        web=web,
     )
     os.execve(args[0], args, ENV)
 

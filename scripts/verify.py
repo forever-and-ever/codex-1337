@@ -136,6 +136,10 @@ REQUIRED = {
         "slots::claim",
         "slots::park",
         "tool_policy::ToolPolicyCeiling::confirmed_by",
+        "web::issue",
+        "web::Permit::redeem",
+        "web::advance",
+        "web::resolve",
         "versions::ThreadBranchSplit::position",
         "versions::ThreadBranchSplit::relative",
         "visibility::project",
@@ -226,8 +230,11 @@ def check_build(modules: set[Path], directory: Path) -> None:
             if path.relative_to(ROOT / "codex-rs").as_posix().startswith(crates)
         }
 
+    web = {p for p in modules if p.is_relative_to(ROOT / "codex-rs/web-reader")}
+    strings = {p for p in modules if p.is_relative_to(ROOT / "codex-rs/utils/string")}
     for binary, required in (
-        ("codex", modules),
+        ("codex", modules - web),
+        ("codex-web-reader", web | strings),
         ("codex-wrangler-bridge", helper_inputs("app-server-protocol/", "history/")),
         ("codex-code-mode-host", helper_inputs("utils/output-truncation/")),
     ):

@@ -8,6 +8,8 @@ import select
 import termios
 import time
 
+import review
+
 # Text, cursor movement, erasure, SGR, scrolling, cursor shape and keyboard mode.
 # Never forward a string command (OSC, DCS, APC, etc.) or a window operation.
 PAINT = re.compile(
@@ -74,6 +76,7 @@ class Paint:
     def __init__(self) -> None:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pending = ""
+        self.tracking: set[str] = set()
 
     def render(self, data: bytes, output: bytearray, answers: bytearray) -> None:
         text = self.pending + self.decoder.decode(data)
@@ -102,6 +105,10 @@ class Paint:
                 start = at + 2
             escape = text[at:start]
             if PAINT.fullmatch(escape):
+                if re.fullmatch(r"\x1b\[\?100[0234][hl]", escape):
+                    self.tracking.discard(escape[:-1] + "h")
+                    if escape.endswith("h"):
+                        self.tracking.add(escape)
                 if TRACK.fullmatch(escape):
                     output.extend(b"\x1b[?1006h")
                 output.extend(escape.encode())
@@ -116,7 +123,13 @@ def now() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
-def relay(master: int, children: list[int], idle_seconds: int, deadline: float) -> None:
+def relay(
+    master: int,
+    children: list[int],
+    idle_seconds: int,
+    deadline: float,
+    gate: review.Gate | None = None,
+) -> None:
     """A stalled display or long prefill must not stall expiry or hangup."""
     for fd in (0, 1, master):
         os.set_blocking(fd, False)
@@ -125,16 +138,31 @@ def relay(master: int, children: list[int], idle_seconds: int, deadline: float) 
     size = termios.tcgetwinsize(0)
     keyboard = Keyboard()
     capacity = 1 << 18
+    restore = 0.0
     while (left := deadline - now()) > 0:
         read = children.copy()
+        if gate and not output and not restore:
+            read.append(gate.requests.fileno())
         if len(output) < capacity and len(keys) < capacity:
             read += [0, master]
         write = ([1] if output else []) + ([master] if keys else [])
-        ready, writable, _ = select.select(read, write, [], min(left, 0.5))
+        ready, writable, _ = select.select(
+            read, write, [], min(left, 0.1 if restore else 0.5)
+        )
         if now() >= deadline or any(fd in ready for fd in children):
             return
         current = termios.tcgetwinsize(0)
-        if current != size:
+        if gate and gate.requests.fileno() in ready:
+            gate.ask(children, deadline)
+            output.extend(
+                review.CLEAR + b"\x1b[?1006h" + "".join(sorted(paint.tracking)).encode()
+            )
+            # Invalidate the inner screen's diff buffer before restoring full size.
+            termios.tcsetwinsize(master, (max(1, current[0] - 1), current[1]))
+            restore = now() + 0.12
+            continue
+        if current != size or (restore and now() >= restore):
+            restore = 0.0
             termios.tcsetwinsize(master, current)
             size = current
         try:

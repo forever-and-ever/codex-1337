@@ -1,4 +1,4 @@
-"""Project one Responses exchange onto the offline model and its one tool."""
+"""Project one Responses exchange onto the local model and the tools declared for this step."""
 
 import contextlib
 import http.client
@@ -95,33 +95,65 @@ class Allowance(IntEnum):
 class Request:
     payload: bytes
     allowance: Allowance
+    names: frozenset[str]
+
+
+STRING = {"type": "string"}
+SCHEMAS = {
+    "workspace": ("command", {"command": STRING}),
+    "web_open": (
+        "targets",
+        {"targets": {"type": "array", "items": STRING}, "focus": STRING},
+    ),
+    "web_read": ("page", {"page": STRING, "find": STRING, "focus": STRING}),
+}
 
 
 def declaration(raw: object) -> Object:
     tool = obj(raw)
-    require(tool["type"] == "function" and tool["name"] == "workspace")
+    name = tool["name"]
+    require(tool["type"] == "function" and isinstance(name, str) and name in SCHEMAS)
+    required, properties = SCHEMAS[name]
     description = tool["description"]
     require(isinstance(description, str))
     schema = obj(tool["parameters"])
     require(
         schema["type"] == "object"
-        and schema["required"] == ["command"]
+        and schema["required"] == [required]
         and schema["additionalProperties"] is False
-        and obj(schema["properties"]) == {"command": {"type": "string"}}
+        and obj(schema["properties"]) == properties
     )
     return {
         "type": "function",
-        "name": "workspace",
+        "name": name,
         "description": description,
         "parameters": schema,
-        "strict": True,
+        "strict": name == "workspace",
     }
 
 
-def arguments(value: object) -> str:
+def arguments(name: str, value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("Missing arguments")
     fields = decode(value.encode())
+    if name != "workspace":
+        require(name in SCHEMAS)
+        required, allowed = SCHEMAS[name]
+        require(required in fields and fields.keys() <= allowed.keys())
+        for key, field_value in fields.items():
+            if key == "targets":
+                require(isinstance(field_value, list) and 1 <= len(field_value) <= 4)
+                require(
+                    all(
+                        isinstance(s, str) and 0 < len(s.encode()) <= 2048
+                        for s in field_value
+                    )
+                )
+            else:
+                require(
+                    isinstance(field_value, str) and len(field_value.encode()) <= 512
+                )
+        return value
     command = fields["command"]
     require(
         len(fields) == 1
@@ -139,9 +171,11 @@ def project(data: bytes, chat: Chat) -> Request:
     require(request["model"] == profile.model and request["stream"] is True)
     require(request.get("store", False) is False)
     tools = request.get("tools", [])
-    if not isinstance(tools, list) or len(tools) > 1:
+    if not isinstance(tools, list) or len(tools) > len(SCHEMAS):
         raise ValueError("Unexpected tool list")
     declared = [declaration(tool) for tool in tools]
+    names = frozenset(tool["name"] for tool in declared)
+    require(len(names) == len(tools) and (profile.web or names <= {"workspace"}))
     allowance = Allowance.resolve(request, bool(declared))
     messages: list[Object] = []
     items = request["input"]
@@ -153,13 +187,13 @@ def project(data: bytes, chat: Chat) -> Request:
             call = message.get("call_id")
             require(isinstance(call, str) and bool(call))
             if message["type"] == "function_call":
-                require(message["name"] == "workspace")
+                require(message["name"] in SCHEMAS)
                 messages.append(
                     {
                         "type": "function_call",
                         "call_id": call,
-                        "name": "workspace",
-                        "arguments": arguments(message["arguments"]),
+                        "name": message["name"],
+                        "arguments": arguments(message["name"], message["arguments"]),
                     }
                 )
             else:
@@ -207,7 +241,7 @@ def project(data: bytes, chat: Chat) -> Request:
         }
     )
     require(len(payload) <= MAX_REQUEST)
-    return Request(payload, allowance)
+    return Request(payload, allowance, names if allowance else frozenset())
 
 
 def read_request(client: socket.socket) -> bytes:
@@ -318,7 +352,12 @@ def ordered_output(stream: Iterator[Object], allowance: Allowance) -> Iterator[O
 
 
 def response_stream(
-    blocks: Iterable[bytes], profile: Settings, count: int, *, allowance: Allowance
+    blocks: Iterable[bytes],
+    profile: Settings,
+    count: int,
+    *,
+    allowance: Allowance,
+    names: frozenset[str] = frozenset({"workspace"}),
 ) -> Iterator[bytes]:
     """Text may stream. No executable item leaves until the entire response checks."""
     stream = ordered_output(packets(blocks), allowance)
@@ -361,11 +400,13 @@ def response_stream(
             "fc_[A-Za-z0-9]{32}", item_id
         ):
             raise ValueError("Invalid command ID")
+        name = obj(added["item"])["name"]
+        require(name in names)
         call: Object = {
             "id": item_id,
             "type": "function_call",
             "call_id": "call_" + item_id[3:],
-            "name": "workspace",
+            "name": name,
         }
         require(not any(item["id"] == item_id for item in output))
         opening = event(
@@ -391,7 +432,11 @@ def response_stream(
             )
             parts.append(delta)
             packet = read()
-        final = {**call, "arguments": arguments("".join(parts)), "status": "completed"}
+        final = {
+            **call,
+            "arguments": arguments(name, "".join(parts)),
+            "status": "completed",
+        }
         done = event("output_item.done", output_index=index, item=final)
         require(packet == done)
         output.append(final)
@@ -547,7 +592,11 @@ def exchange(client: socket.socket, chat: Chat) -> None:
                 b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
             for packet in response_stream(
-                chunks(reply.fp, MAX_STREAM), profile, count, allowance=route.allowance
+                chunks(reply.fp, MAX_STREAM),
+                profile,
+                count,
+                allowance=route.allowance,
+                names=route.names,
             ):
                 client.sendall(packet)
     except (

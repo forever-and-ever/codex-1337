@@ -409,10 +409,11 @@ A session can use one local text model and at most one workspace tool.
 The tool runs commands with read/write access to the working files, not
 the client home, login terminal, model or prompt. Its authority ends at
 completion, cancellation or timeout; prior writes are not rolled back.
-Client, tool and model have no route to outside networks, ordinary homes,
-desktop sockets, host accounts, other providers, MCP or a web broker.
-Compaction uses the same local route or fails. The terminal and an
-explicit external mount are the only intended ways to transfer documents.
+Client, tool and model have no direct route to outside networks, ordinary
+homes, desktop sockets, host accounts, other providers or MCP.
+Compaction uses the same local route or fails. The offline profile has
+no web broker. Only the explicitly provisioned reading profile may add
+the broker below. Neither profile exports files.
 
 Only a complete structured call to the advertised tool, with validated
 arguments, can authorize a command. Text never does. Output items open
@@ -450,3 +451,40 @@ machine, transport and terminal, including any recorder or multiplexer.
 Encryption covers the closed
 vault, not an external copy, memory, host swap or hibernation, screen
 capture, privileged observation, physical erasure or side channels.
+
+## Static web reading
+
+Only the broker's transfer worker has a network route. The main model
+can propose one to four explicit public HTTP(S) targets, including by
+following observed links. A proposal authorizes nothing. Before DNS
+or contact the trusted terminal displays the canonical GETs, their
+provenance, route and local focus. The operator can decline, select a
+subset or edit. Edits must be shown again. Each choice refers to one
+pending review and the exact displayed version. Losing the requester,
+expiry or denial before dispatch revokes the remaining choices. A dispatch
+consumes that target even on failure. Cancellation cannot unsend a request.
+No site data, tool reply, replay or synthetic key from the client is consent.
+
+Only the approved URL (without fragment) and fixed transport parameters
+leave. No ambient credentials, cookies, attestation, history, headers from
+the caller, automatic retries, script or resource loads. An HTTP redirect
+is a new link, never another automatic load. Ordinary destinations are
+checked at resolution and pinned at connection. Public onion names require
+a separately configured Tor route without local resolution or fallback.
+A GET discloses its target; it does not guarantee server-side harmlessness.
+The operator judges disclosure. Web text is untrusted even after extraction
+and can influence later commands within the existing workspace grant.
+
+One acquisition yields one immutable, bounded observation. An address
+names a session, observation and optionally a block, link or continuation.
+It cannot be rebound. Expiry is an error, not a fetch. Within an observation,
+normalization defines a finite ordered sequence of retained blocks and
+link occurrences. Omission from a view does not remove a block from literal
+search or sequential reading. A sequential window partitions the remaining
+sequence into a nonempty prefix and a strictly shorter suffix, except at
+end. A ranked view returns only valid addresses with source context.
+Under the same document, focus and budget the lexical selector is deterministic.
+Reading, finding, focusing and continuing never authorize a transfer.
+The presentation budget includes framing and continuation data. Report
+truncation separately from an empty result. Extraction fidelity relative
+to the website is an empirical property, not implied by these laws.
