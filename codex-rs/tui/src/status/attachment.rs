@@ -9,6 +9,12 @@ use std::sync::Arc;
 type Current = RefCell<Arc<StatusReport>>;
 pub(crate) type PanelReport = Rc<Current>;
 
+impl StatusReport {
+    pub(crate) fn build_label(&self) -> String {
+        crate::version::status_line_version(self.remote_connection.as_ref())
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct StatusLink(Weak<Current>);
 

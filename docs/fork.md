@@ -610,11 +610,11 @@ Install through `scripts/install-local`. Each new installed binary receives the 
 binary bytes reuses the number. The allocator is durable XDG state at
 `codex-1337/tui-builds.sqlite`, never Cargo scratch. Do not reset it during cleanup.
 The immutable bundle's `distribution` manifest carries `tui_revision`; preserve that
-manifest when copying a release. The status line pairs the connected server version
-with the running UI executable's revision, never the latest installation's revision.
-`/status` → Overview shows the UI build in the header and the connected server's own
-version and build in the Server row. Older servers or terminal hosts may not report a build.
-Uninstalled development binaries display `tui-dev`. In a managed install,
+manifest when copying a release. The status line and `/status` show the running
+builds: `daemon-41/tui-42` means the UI has updated while the daemon is still on
+build 41. A connection without a reported build shows `daemon-?`. Embedded
+sessions show only the UI build. Uninstalled development binaries display `tui-dev`.
+The Server row in `/status` also shows the upstream version. In a managed install,
 `check_for_update_on_startup` controls the upstream Codex release reminder.
 It links to upstream's release notes; it neither offers an upstream installer
 nor controls this fork's idle rollover.

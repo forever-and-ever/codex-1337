@@ -175,7 +175,7 @@ async fn status_surface_preview_lines_hardcoded_only_snapshot() {
     chat.remote_connection = Some(RemoteConnectionStatus {
         address: "unix:///test/codex.sock".into(),
         version: Some("v0.157.0".into()),
-        build_revision: None,
+        build_revision: Some(41),
         is_local_daemon: true,
         is_managed_daemon: false,
     });
@@ -194,6 +194,7 @@ async fn status_surface_preview_lines_hardcoded_only_snapshot() {
             TerminalTitleItem::Thread,
             TerminalTitleItem::GitBranch,
             TerminalTitleItem::TaskProgress,
+            TerminalTitleItem::CodexVersion,
         ],
     );
 

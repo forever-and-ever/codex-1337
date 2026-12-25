@@ -901,9 +901,9 @@ impl StatusReport {
                 remote_connection.version.as_deref(),
                 remote_connection.build_revision,
             ) {
-                (Some(version), Some(revision)) => format!(" ({version}, tui-{revision})"),
+                (Some(version), Some(revision)) => format!(" ({version}, daemon-{revision})"),
                 (Some(version), None) => format!(" ({version}, build not reported)"),
-                (None, Some(revision)) => format!(" (tui-{revision})"),
+                (None, Some(revision)) => format!(" (daemon-{revision})"),
                 (None, None) => " (version not reported)".to_string(),
             };
             let value = Line::from(vec![address.to_owned().into(), identity.dim()]);

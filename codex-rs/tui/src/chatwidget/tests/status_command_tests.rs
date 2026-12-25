@@ -651,11 +651,8 @@ async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
     chat.on_rolling_rate_limit_snapshot(snapshot(/*percent*/ 8.0));
     chat.insert_str("current draft");
     chat.dispatch_command(SlashCommand::Status);
-    let render = |chat: &ChatWidget, width| {
-        normalize_snapshot_paths(
-            render_bottom_popup(chat, width).replace(crate::version::CODEX_CLI_VERSION, "VERSION"),
-        )
-    };
+    let render =
+        |chat: &ChatWidget, width| normalize_snapshot_paths(render_bottom_popup(chat, width));
     let open = render(&chat, 80);
     chat.handle_key_event(KeyCode::Enter.into());
     assert!(events.try_recv().is_err());
@@ -778,8 +775,9 @@ async fn status_modal_fits_the_tallest_tab_and_scrolls_only_in_a_short_pane() {
     assert_eq!(short(&chat), bottom);
     assert_chatwidget_snapshot!(
         "status_modal_scrolled_narrow",
-        format!("Overview\n{overview}\n\nSession\n{tall}\n\nShort, top\n{top}\n\nPage down\n{middle}\n\nEnd\n{bottom}")
-            .replace(crate::version::CODEX_CLI_VERSION, "VERSION")
+        format!(
+            "Overview\n{overview}\n\nSession\n{tall}\n\nShort, top\n{top}\n\nPage down\n{middle}\n\nEnd\n{bottom}"
+        )
     );
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("› Collaboration mode"));
     assert_eq!(short(&chat), bottom);

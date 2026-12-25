@@ -897,9 +897,7 @@ impl ChatWidget {
                 self.status_line_limit_display(Some(window), &label)
             }
             StatusLineItem::CodexVersion => Some(crate::version::status_line_version(
-                self.remote_connection
-                    .as_ref()
-                    .and_then(|connection| connection.version.as_deref()),
+                self.remote_connection.as_ref(),
             )),
             StatusLineItem::ContextWindowSize => self
                 .status_line_context_window_size()

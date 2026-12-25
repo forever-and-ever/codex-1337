@@ -29,7 +29,6 @@ use crate::style::accent_color;
 use crate::style::selection_style;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
-use crate::version::status_line_version;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -219,8 +218,7 @@ impl StatusView {
         let title = Line::from(vec![">_ ".fg(accent_color()), "Session status".bold()]);
         let row = Rect { height: 1, ..area };
         let has_message = message.is_some();
-        let info = message
-            .unwrap_or_else(|| Line::from(format!("UI {}", status_line_version(None)).dim()));
+        let info = message.unwrap_or_else(|| Line::from(self.report.borrow().build_label().dim()));
         if title.width() + 2 + info.width() <= usize::from(area.width) {
             title.render(row, buf);
             info.right_aligned().render(row, buf);
