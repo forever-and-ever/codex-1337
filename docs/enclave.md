@@ -34,6 +34,9 @@ checked requests once. Esc declines. To toggle a row, enter its number.
 To change the first URL, enter `e1`, use Ctrl+U to clear it, type the new
 URL and press Enter. Review the changed list before sending.
 
+The review marks each GET `Direct` or `Tor`. Only v3 `.onion` addresses
+use Tor. A failed onion request never falls back to a direct connection.
+
 **Read the path and query, not just the hostname.** The model can put
 private text there. An approved request discloses the URL to the destination
 and direct connections expose the host's IP. Plain HTTP is visible in transit.
@@ -165,9 +168,13 @@ sha256 = "..."
 ```
 
 To offer reviewed GETs, set `web = true`. The transfer process needs the
-system resolver and CA bundle. To allow v3 onion names as well, set
-`tor_port` under `[chat]` to the port of an existing local Tor SOCKS5
-listener. Only onion names use it. If unset, those requests are refused.
+system resolver and CA bundle. To accept onion addresses, also set `tor`
+under `[chat]` to one local Tor SOCKS5 listener:
+
+- `tor = "tor.sock"` for a socket named `/run/tor.sock`. The restricted
+  account needs permission to connect. Only the transfer process gets
+  the socket, pinned at login. Log in again if the socket is replaced.
+- `tor = 9050` for TCP on `127.0.0.1:9050`.
 
 Run `python3 -m unittest discover -s scripts/enclave` to check the text and
 terminal boundaries. Run `scripts/enclave/check_reader.py /path/to/bin/codex-web-reader`

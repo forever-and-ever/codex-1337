@@ -25,7 +25,7 @@ SOURCE = Path(__file__).resolve().parent
 
 def stage(profile: Path, client: Path, destination: Path) -> None:
     raw = tomllib.loads(profile.read_text())
-    settings = Settings(**raw["chat"])
+    settings = Settings.parse(raw["chat"])
     client = client.resolve(strict=True)
     identity = []
     names = set()

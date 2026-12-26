@@ -215,7 +215,7 @@ def launch(
 
         outer, inner = socket.socketpair(type=socket.SOCK_SEQPACKET)
         with outer, inner:
-            acquire.launch(ROOT, settings.tor_port, outer)
+            acquire.launch(ROOT, settings.tor, outer)
             # Bubblewrap retains the standard descriptors only. PID 1 moves
             # this private channel away from stderr before starting children.
             os.dup2(inner.fileno(), 2)

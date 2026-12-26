@@ -48,14 +48,21 @@ pub(super) fn enforce(cli: &MultitoolCli) -> anyhow::Result<()> {
 }
 
 fn inside() -> std::io::Result<bool> {
-    // Never use a caller's environment as proof of isolation. This check only
-    // avoids nesting; the managed service always enters through the launcher.
-    let status = std::fs::read_to_string("/proc/self/status")?;
-    let uid = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .and_then(|fields| fields.split_whitespace().nth(1))
-        .ok_or_else(|| std::io::Error::other("missing process UID"))?;
-    Ok(status.lines().any(|line| line == "NoNewPrivs:\t1")
-        && std::path::Path::new(&format!("/run/user/{uid}/.headless-exec")).is_dir())
+    // Both launchers supply a private runtime. The enclave has no procfs.
+    // This only avoids nesting; the managed service always enters through its launcher.
+    // SAFETY: Neither query takes pointers. PR_GET_NO_NEW_PRIVS requires four zero words.
+    let (uid, restricted) = unsafe {
+        let zero: libc::c_ulong = 0;
+        (
+            libc::geteuid(),
+            libc::prctl(libc::PR_GET_NO_NEW_PRIVS, zero, zero, zero, zero),
+        )
+    };
+    if restricted < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(
+        restricted == 1
+            && std::path::Path::new(&format!("/run/user/{uid}/.headless-exec")).is_dir(),
+    )
 }

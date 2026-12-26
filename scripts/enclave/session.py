@@ -125,6 +125,7 @@ def prepare() -> None:
     os.mkdir("/box/run/user", 0o755)
     os.chmod("/box/run/user", 0o755)
     os.mkdir("/box/run/user/1000", 0o700)
+    os.mkdir("/box/run/user/1000/.headless-exec", 0o700)
     os.chown("/box/run/user/1000", UI, UI)
     for path in (Path("/engine/tmp"), Path("/engine/ipc")):
         private(path, MODEL)
@@ -341,7 +342,7 @@ def reader(settings: Settings, control: socket.socket) -> tuple[int, review.Gate
         pid = os.fork()
         if pid:
             return os.pidfd_open(pid), review.Gate(
-                requests, control, bool(settings.tor_port)
+                requests, control, settings.tor is not None
             )
         try:
             os.dup2(listener.fileno(), 0)

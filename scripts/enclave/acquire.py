@@ -9,6 +9,7 @@ import re
 import select
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ from typing import NamedTuple
 MAX_BODY = 4 << 20
 MAX_URL = 768
 DEADLINE = 20
+TOR_SOCKET = "/tor.sock"
 ONION = re.compile(r"(?:[a-z0-9-]+\.)*[a-z2-7]{56}\.onion")
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 ESCAPE = re.compile(r"%(?![A-Fa-f0-9]{2})")
@@ -124,17 +126,22 @@ def destination(target: Target) -> tuple[int, tuple]:
         proto=socket.IPPROTO_TCP,
         flags=socket.AI_ADDRCONFIG,
     )
-    if not answers or not all(public(row[4][0]) for row in answers):
+    if not answers or not all(
+        isinstance(host := row[4][0], str) and public(host) for row in answers
+    ):
         raise Refused("Destination is not public.")
     family, _, _, _, address = min(answers, key=lambda row: row[0] != socket.AF_INET)
     return family, address
 
 
 def exact(channel: socket.socket, length: int) -> bytes:
-    data = channel.recv(length, socket.MSG_WAITALL)
-    if len(data) != length:
-        raise OSError("Incomplete proxy reply")
-    return data
+    data = bytearray()
+    while len(data) < length:
+        part = channel.recv(length - len(data))
+        if not part:
+            raise OSError("Incomplete proxy reply")
+        data.extend(part)
+    return bytes(data)
 
 
 def tor_route(channel: socket.socket, target: Target) -> None:
@@ -153,18 +160,26 @@ def tor_route(channel: socket.socket, target: Target) -> None:
     exact(channel, length + 2)
 
 
-def get(target: Target, tor_port: int) -> tuple[dict, bytes]:
-    family, address = (
-        (socket.AF_INET, ("127.0.0.1", tor_port))
-        if target.onion
-        else destination(target)
-    )
+def get(target: Target, proxy: int | str | None) -> tuple[dict, bytes]:
+    if not target.onion:
+        family, address = destination(target)
+    elif proxy == TOR_SOCKET:
+        family, address = socket.AF_UNIX, TOR_SOCKET
+    elif isinstance(proxy, int) and proxy:
+        family, address = socket.AF_INET, ("127.0.0.1", proxy)
+    else:
+        raise Refused("Tor route unavailable.")
     with (
         socket.socket(family, socket.SOCK_STREAM) as conn,
         contextlib.ExitStack() as stack,
     ):
         conn.settimeout(12)
-        conn.connect(address)
+        try:
+            conn.connect(address)
+        except OSError:
+            if target.onion:
+                raise Refused("Tor proxy unavailable.") from None
+            raise
         if target.onion:
             tor_route(conn, target)
         channel = conn
@@ -218,14 +233,17 @@ def get(target: Target, tor_port: int) -> tuple[dict, bytes]:
             }, body
 
 
-def fetch(port: int) -> None:
+def fetch(route: str) -> None:
     import resource
 
     resource.setrlimit(resource.RLIMIT_AS, (192 << 20, 192 << 20))
     body = b""
     try:
-        target = parse(sys.stdin.buffer.read(MAX_URL + 1).decode("ascii"), bool(port))
-        header, body = get(target, port)
+        proxy = TOR_SOCKET if route == TOR_SOCKET else int(route) or None
+        target = parse(
+            sys.stdin.buffer.read(MAX_URL + 1).decode("ascii"), proxy is not None
+        )
+        header, body = get(target, proxy)
         header["length"] = len(body)
     except Refused as refusal:
         header = {"error": str(refusal)}
@@ -240,7 +258,7 @@ def fetch(port: int) -> None:
     sys.stdout.buffer.write(json.dumps(header).encode("ascii") + b"\n" + body)
 
 
-def serve(port: int) -> None:
+def serve(route: str) -> None:
     """Never parse a response here. Losing the per-target channel cancels the job."""
     with socket.socket(fileno=0) as control:
         while True:
@@ -262,9 +280,9 @@ def serve(port: int) -> None:
                     continue
                 peer.setblocking(True)
                 with subprocess.Popen(
-                    [sys.executable, "-ISB", "/acquire.py", "get", str(port)],
+                    [sys.executable, "-ISB", "/acquire.py", "get", route],
                     stdin=subprocess.PIPE,
-                    stdout=peer,
+                    stdout=peer.fileno(),
                     stderr=subprocess.DEVNULL,
                     env={},
                 ) as worker:
@@ -282,7 +300,9 @@ def serve(port: int) -> None:
                             worker.kill()
 
 
-def launch(root: Path, port: int, channel: socket.socket) -> subprocess.Popen:
+def launch(
+    root: Path, tor: int | str | None, channel: socket.socket
+) -> subprocess.Popen:
     """Start with the host route, but no terminal, vault, model files or host identity."""
     from login import SUPERVISOR
 
@@ -310,33 +330,48 @@ def launch(root: Path, port: int, channel: socket.socket) -> subprocess.Popen:
         *("/usr/lib/" + lib for lib in SUPERVISOR.split()),
     ):
         args += ["--ro-bind", path, path]
-    args += [
-        "--perms",
-        "0000",
-        "--tmpfs",
-        "/usr/lib/python3.14/site-packages",
-        "--ro-bind",
-        str(root / "acquire.py"),
-        "/acquire.py",
-        "--chdir",
-        "/",
-        "--remount-ro",
-        "/",
-        "/usr/bin/python3.14",
-        "-ISB",
-        "/acquire.py",
-        "serve",
-        str(port),
-    ]
-    return subprocess.Popen(
-        args,
-        stdin=channel,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd="/",
-        env={},
-    )
+    with contextlib.ExitStack() as stack:
+        fds = ()
+        if isinstance(tor, str):
+            # Pin one socket, not its directory. Opening the inode does not
+            # connect or activate the service before a reviewed GET.
+            route = TOR_SOCKET
+            with contextlib.suppress(FileNotFoundError):
+                fd = os.open(Path("/run") / tor, os.O_PATH | os.O_NOFOLLOW)
+                stack.callback(os.close, fd)
+                if stat.S_ISSOCK(os.fstat(fd).st_mode):
+                    args += ["--ro-bind-fd", str(fd), TOR_SOCKET]
+                    fds = (fd,)
+        else:
+            route = str(tor or 0)
+        args += [
+            "--perms",
+            "0000",
+            "--tmpfs",
+            "/usr/lib/python3.14/site-packages",
+            "--ro-bind",
+            str(root / "acquire.py"),
+            "/acquire.py",
+            "--chdir",
+            "/",
+            "--remount-ro",
+            "/",
+            "/usr/bin/python3.14",
+            "-ISB",
+            "/acquire.py",
+            "serve",
+            route,
+        ]
+        return subprocess.Popen(
+            args,
+            stdin=channel.fileno(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            pass_fds=fds,
+            cwd="/",
+            env={},
+        )
 
 
 if __name__ == "__main__":
-    (serve if sys.argv[1] == "serve" else fetch)(int(sys.argv[2]))
+    (serve if sys.argv[1] == "serve" else fetch)(sys.argv[2])

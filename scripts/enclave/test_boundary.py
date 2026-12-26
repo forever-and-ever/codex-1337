@@ -53,8 +53,18 @@ class Boundary(unittest.TestCase):
                 for address in ("1.1.1.1", "192.168.1.1")
             ]
             with self.assertRaises(acquire.Refused):
-                acquire.get(public, 0)
+                acquire.get(public, None)
             dial.assert_not_called()
+
+            # A dead onion route must not disclose the name to the resolver.
+            dns.reset_mock()
+            onion = acquire.parse("http://" + "a" * 56 + ".onion/", True)
+            channel = dial.return_value.__enter__.return_value
+            channel.connect.side_effect = ConnectionRefusedError
+            with self.assertRaises(acquire.Refused):
+                acquire.get(onion, acquire.TOR_SOCKET)
+            dns.assert_not_called()
+            dial.assert_called_once_with(socket.AF_UNIX, socket.SOCK_STREAM)
 
     def test_terminal_commands_stay_local_across_split_writes(self) -> None:
         # An OSC may span reads, including between the two terminator bytes.

@@ -18,15 +18,19 @@ class Settings:
     memory_gib: int = 72
     tasks: int = 256
     web: bool = False
-    tor_port: int = 0
+    tor: int | str | None = None
 
     def __post_init__(self) -> None:
-        if (
-            type(self.web) is not bool
-            or type(self.tor_port) is not int
-            or not (0 <= self.tor_port <= 65535)
-        ):
+        if type(self.web) is not bool:
             raise ValueError("Invalid web profile")
+        if self.tor is not None and not (
+            (type(self.tor) is int and 1 <= self.tor <= 65535)
+            or (
+                isinstance(self.tor, str)
+                and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,100}", self.tor, re.ASCII)
+            )
+        ):
+            raise ValueError("Expected a Tor port or a socket name under /run")
         if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", self.account):
             raise ValueError("Invalid login")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", self.model):
@@ -53,5 +57,16 @@ class Settings:
             raise ValueError("Invalid inference limits")
 
     @classmethod
+    def parse(cls, fields: dict) -> Self:
+        # Updates also load the previous package, which used zero for no route.
+        if "tor_port" in fields:
+            fields = fields.copy()
+            port = fields.pop("tor_port")
+            if type(port) is not int or "tor" in fields:
+                raise ValueError("Invalid or ambiguous Tor route")
+            fields["tor"] = port or None
+        return cls(**fields)
+
+    @classmethod
     def load(cls, directory: Path) -> Self:
-        return cls(**json.loads((directory / "settings.json").read_bytes()))
+        return cls.parse(json.loads((directory / "settings.json").read_bytes()))
