@@ -92,6 +92,14 @@ async fn managed_restart_resumes_loaded_threads_without_replaying_work() -> Resu
         request(&mut client, id, method, params).await?;
     }
     let idle = start_thread(&mut client, /*id*/ 7, json!({})).await?;
+    let cached = start_thread(&mut client, /*id*/ 8, json!({})).await?;
+    request(
+        &mut client,
+        /*id*/ 9,
+        "thread/unsubscribe",
+        json!({"threadId": cached.thread.id}),
+    )
+    .await?;
     start_turn(&mut client, /*id*/ 5, &thread.thread.id).await?;
     wait_for_requests(&mock, /*count*/ 1).await?;
     request_shutdown(&server, &socket_path).await?;

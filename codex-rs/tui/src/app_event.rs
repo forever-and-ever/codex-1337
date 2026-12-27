@@ -810,6 +810,7 @@ pub(crate) enum AppEvent {
         result: Result<(), String>,
     },
 
+    UnloadCurrentThread(ThreadId),
     /// Archive the current active main thread and return to the command center.
     ArchiveCurrentThread,
 

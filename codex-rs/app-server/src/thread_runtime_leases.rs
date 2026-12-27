@@ -6,6 +6,7 @@ use super::ThreadEntry;
 use super::ThreadStateManagerInner;
 use crate::outgoing_message::ConnectionId;
 use codex_core::CodexThread;
+use codex_core::IdleCloseEligibility;
 use codex_core::runtime_holds::RuntimeHold;
 use codex_core::runtime_holds::RuntimeHolds;
 use codex_protocol::ThreadId;
@@ -13,6 +14,7 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
+use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::watch;
 
@@ -42,18 +44,93 @@ impl SubscriberActivity {
     }
 }
 pub(crate) enum ListenerBinding<T> {
-    Installed {
-        listener: T,
-        has_subscribers: watch::Receiver<bool>,
-        attached: bool,
-    },
+    Installed { listener: T, attached: bool },
     Stale,
     Closing,
 }
 #[derive(Clone, Copy)]
-pub(crate) enum ListenerInstallMode {
+pub(crate) enum ListenerInstallMode<'a> {
     Live,
     Created,
+    Worker(&'a [ThreadId]),
+}
+
+#[derive(Default)]
+pub(super) struct Subscription {
+    pub(super) replay: Option<watch::Sender<()>>,
+    pub(super) view: View,
+}
+
+#[derive(Default)]
+pub(super) enum View {
+    #[default]
+    Explicit,
+    Progress(Vec<ThreadId>),
+}
+
+impl View {
+    fn retains(&self) -> bool {
+        match self {
+            Self::Explicit => true,
+            Self::Progress(owners) => !owners.is_empty(),
+        }
+    }
+}
+
+impl ThreadStateManagerInner {
+    /// A progress stream survives its owner's departure, but no longer
+    /// reserves a worker slot on that owner's behalf.
+    pub(super) fn release_view(&mut self, owner: ThreadId, connection: ConnectionId) {
+        let Some(ids) = self.thread_ids_by_connection.get(&connection) else {
+            return;
+        };
+        for id in ids {
+            if let Some(entry) = self.threads.get_mut(id)
+                && let Some(sub) = entry.subscriptions.get_mut(&connection)
+                && let View::Progress(owners) = &mut sub.view
+                && owners.contains(&owner)
+            {
+                owners.retain(|id| *id != owner);
+                entry.update_subscriber_activity();
+            }
+        }
+    }
+
+    pub(super) fn take_entry(
+        &mut self,
+        id: ThreadId,
+        lifetimes: &super::SubscriptionLifetimes,
+    ) -> Option<ThreadEntry> {
+        let entry = self.threads.remove(&id)?;
+        if !entry.subscriptions.is_empty() {
+            lifetimes.remove_thread(id, entry.subscriptions.keys().copied());
+        }
+        for (connection, sub) in &entry.subscriptions {
+            if let Some(ids) = self.thread_ids_by_connection.get_mut(connection) {
+                ids.remove(&id);
+                if ids.is_empty() {
+                    self.thread_ids_by_connection.remove(connection);
+                }
+            }
+            if matches!(sub.view, View::Explicit) {
+                self.release_view(id, *connection);
+            }
+        }
+        Some(entry)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Unload {
+    Idle(Duration),
+    Requested(ConnectionId),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum UnloadBlock {
+    Viewed,
+    Busy,
+    Contended,
 }
 #[derive(Debug)]
 struct RuntimeClosing;
@@ -215,7 +292,7 @@ impl codex_extension_api::ThreadLifecycleContributor<codex_core::config::Config>
             if let Some(entry) = state.threads.get_mut(&id) {
                 entry
                     .runtime_leases
-                    .bind(&runtime, !entry.subscriptions.is_empty())
+                    .bind(&runtime, entry.has_viewers())
                     .expect("new runtime must admit its pre-existing host custody");
             }
         })
@@ -223,8 +300,12 @@ impl codex_extension_api::ThreadLifecycleContributor<codex_core::config::Config>
 }
 
 impl ThreadEntry {
+    pub(super) fn has_viewers(&self) -> bool {
+        self.subscriptions.values().any(|sub| sub.view.retains())
+    }
+
     pub(super) fn update_subscriber_activity(&mut self) {
-        let viewed = !self.subscriptions.is_empty();
+        let viewed = self.has_viewers();
         // Admission precedes insertion; mutation sites only release obsolete custody.
         if !viewed {
             self.runtime_leases.viewers(false);
@@ -242,17 +323,36 @@ impl super::ThreadStateManager {
         builder.thread_lifecycle_contributor(Arc::new(RuntimeLeaseContributor(self.clone())));
     }
 
-    pub(crate) fn try_subscriber_activity(
+    /// Capture the viewer and the runtime revision in one critical section.
+    /// New subscriptions enter core admission before changing this set.
+    pub(crate) fn try_unload_ticket(
         &self,
-        thread_id: ThreadId,
-    ) -> Result<SubscriberActivity, tokio::sync::TryLockError> {
-        let state = self.state.try_lock()?;
-        Ok(state.threads.get(&thread_id).map_or(
-            SubscriberActivity::Detached {
-                since: Instant::now(),
-            },
-            |entry| *entry.subscriber_activity.borrow(),
-        ))
+        id: ThreadId,
+        thread: &CodexThread,
+        cause: Unload,
+    ) -> Result<IdleCloseEligibility, UnloadBlock> {
+        let state = self.state.try_lock().map_err(|_| UnloadBlock::Contended)?;
+        let entry = state.threads.get(&id).ok_or(UnloadBlock::Busy)?;
+        let ticket = match cause {
+            Unload::Idle(delay) => thread.idle_close_eligibility(delay),
+            Unload::Requested(caller) => {
+                if entry
+                    .subscriptions
+                    .iter()
+                    .any(|(&id, sub)| id != caller && sub.view.retains())
+                {
+                    return Err(UnloadBlock::Viewed);
+                }
+                match &entry.runtime_leases.binding {
+                    RuntimeBinding::Bound {
+                        viewer: Some(viewer),
+                        ..
+                    } => thread.release_eligibility(viewer),
+                    _ => thread.idle_close_eligibility(Duration::ZERO),
+                }
+            }
+        };
+        ticket.ok_or(UnloadBlock::Busy)
     }
 }
 
@@ -288,7 +388,7 @@ impl super::ThreadStateManager {
         candidate: &ListenerStateCandidate,
         runtime: &RuntimeHolds,
         connection_ids: &[ConnectionId],
-        mode: ListenerInstallMode,
+        mode: ListenerInstallMode<'_>,
         install: impl FnOnce(bool) -> Result<T, E>,
     ) -> Result<ListenerBinding<T>, E> {
         let mut state = self.state.lock().await;
@@ -297,30 +397,67 @@ impl super::ThreadStateManager {
             threads,
             thread_ids_by_connection,
         } = &mut *state;
+        let subscriptions = connection_ids
+            .iter()
+            .copied()
+            .filter(|id| live_connections.contains_key(id))
+            .map(|id| {
+                let view = match mode {
+                    ListenerInstallMode::Worker(ancestors) => View::Progress(
+                        ancestors
+                            .iter()
+                            .copied()
+                            .filter(|ancestor| {
+                                threads
+                                    .get(ancestor)
+                                    .and_then(|entry| entry.subscriptions.get(&id))
+                                    .is_some_and(|sub| matches!(sub.view, View::Explicit))
+                            })
+                            .collect(),
+                    ),
+                    ListenerInstallMode::Created | ListenerInstallMode::Live => View::Explicit,
+                };
+                (id, view)
+            })
+            .collect::<Vec<_>>();
         let slot = threads.entry(thread_id);
         match (&slot, candidate) {
             (Entry::Occupied(entry), _) if Arc::ptr_eq(&entry.get().state, candidate.state()) => {}
             (Entry::Vacant(_), ListenerStateCandidate::Unpublished(_)) => {}
             _ => return Ok(ListenerBinding::Stale),
         }
-        let attached = connection_ids
-            .iter()
-            .any(|connection_id| live_connections.contains_key(connection_id));
+        let attached = !subscriptions.is_empty();
         // Identity is not admission. Acquire custody before installing or
         // publishing any subscription, atomically against core's capacity seal.
         let admission = match RuntimeAdmission::bind(runtime) {
             Ok(admission) => ListenerAdmission::Live(admission),
-            Err(RuntimeClosing) if matches!(mode, ListenerInstallMode::Created) && !attached => {
+            Err(RuntimeClosing) if !matches!(mode, ListenerInstallMode::Live) && !attached => {
                 ListenerAdmission::StoppedDrain
             }
             Err(RuntimeClosing) => return Ok(ListenerBinding::Closing),
         };
         let installed = install(attached)?;
         let entry = slot.or_insert_with(|| ThreadEntry::new(Arc::clone(candidate.state())));
+        for (connection_id, view) in subscriptions {
+            thread_ids_by_connection
+                .entry(connection_id)
+                .or_default()
+                .insert(thread_id);
+            match entry.subscriptions.entry(connection_id) {
+                Entry::Vacant(slot) => {
+                    slot.insert(Subscription { view, replay: None });
+                }
+                Entry::Occupied(mut slot) if matches!(view, View::Explicit) => {
+                    slot.get_mut().view = View::Explicit;
+                }
+                Entry::Occupied(_) => {} // A late creation event cannot downgrade a resume.
+            }
+            self.subscription_lifetimes.insert(connection_id, thread_id);
+        }
         match admission {
-            ListenerAdmission::Live(admission) => entry
-                .runtime_leases
-                .commit(admission, attached || !entry.subscriptions.is_empty()),
+            ListenerAdmission::Live(admission) => {
+                entry.runtime_leases.commit(admission, entry.has_viewers());
+            }
             ListenerAdmission::StoppedDrain => {
                 // Existing viewers may retain a terminal relay, but Closing
                 // never grants a new subscription or runtime-use lease.
@@ -330,20 +467,9 @@ impl super::ThreadStateManager {
                 };
             }
         }
-        for &connection_id in connection_ids {
-            if live_connections.contains_key(&connection_id) {
-                thread_ids_by_connection
-                    .entry(connection_id)
-                    .or_default()
-                    .insert(thread_id);
-                entry.subscriptions.entry(connection_id).or_default();
-                self.subscription_lifetimes.insert(connection_id, thread_id);
-            }
-        }
         entry.update_has_connections();
         Ok(ListenerBinding::Installed {
             listener: installed,
-            has_subscribers: entry.has_connections_watcher.subscribe(),
             attached,
         })
     }

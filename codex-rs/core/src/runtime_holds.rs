@@ -14,7 +14,7 @@ pub(crate) enum IdleSeal {
     Contended,
 }
 
-pub(crate) const DEFAULT_THREAD_UNLOAD_DELAY_SECS: u64 = 1800;
+pub(crate) const DEFAULT_THREAD_UNLOAD_DELAY_SECS: u64 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeActivity {
@@ -34,7 +34,29 @@ pub enum RuntimeActivity {
     Closing,
 }
 
+struct Quiescence {
+    revision: u64,
+    viewers: usize,
+}
+
 impl RuntimeActivity {
+    /// Rewind can keep all views. Explicit release can surrender one; a
+    /// timer can surrender none. All three require zero non-viewer holds.
+    fn quiescent(self) -> Option<Quiescence> {
+        match self {
+            Self::Quiet { revision, .. } => Some(Quiescence {
+                revision,
+                viewers: 0,
+            }),
+            Self::Held {
+                count,
+                viewers,
+                revision,
+            } if count.get() == viewers => Some(Quiescence { revision, viewers }),
+            _ => None,
+        }
+    }
+
     fn next_revision(self) -> u64 {
         let revision = match self {
             Self::Held { revision, .. } | Self::Quiet { revision, .. } => revision,
@@ -140,24 +162,21 @@ impl RuntimeHolds {
     }
 
     pub(crate) fn rewind_revision(&self) -> Option<u64> {
-        match self.activity() {
-            RuntimeActivity::Quiet { revision, .. } => Some(revision),
-            RuntimeActivity::Held {
-                count,
-                viewers,
-                revision,
-            } if count.get() == viewers => Some(revision),
-            _ => None,
-        }
+        Some(self.activity().quiescent()?.revision)
     }
 
     pub(crate) fn close(&self) {
         self.0.send_replace(RuntimeActivity::Closing);
     }
 
+    /// The ticket was issued either while quiet or to the last viewer. Every
+    /// acquisition and release changes the revision, even a transient one.
     pub(crate) fn seal(&self, expected_revision: u64) -> bool {
         self.0.send_if_modified(|state| {
-            if matches!(*state, RuntimeActivity::Quiet { revision, .. } if revision == expected_revision) {
+            if let Some(idle) = state.quiescent()
+                && idle.viewers <= 1
+                && idle.revision == expected_revision
+            {
                 *state = RuntimeActivity::Closing;
                 true
             } else {
@@ -175,19 +194,13 @@ impl RuntimeHolds {
 
     pub(crate) fn reserve_rewind(&self, expected_revision: u64) -> bool {
         self.0.send_if_modified(|state| {
-            let viewers = match *state {
-                RuntimeActivity::Quiet { revision, .. } if revision == expected_revision => 0,
-                RuntimeActivity::Held {
-                    count,
-                    viewers,
-                    revision,
-                } if revision == expected_revision && count.get() == viewers => viewers,
-                _ => return false,
+            let Some(Quiescence { revision, viewers }) = state.quiescent() else {
+                return false;
             };
-            *state = RuntimeActivity::RewindReserved {
-                revision: expected_revision,
-                viewers,
-            };
+            if revision != expected_revision {
+                return false;
+            }
+            *state = RuntimeActivity::RewindReserved { revision, viewers };
             true
         })
     }
@@ -210,6 +223,14 @@ impl RuntimeHolds {
 }
 
 impl RuntimeHold {
+    pub(crate) fn sole_viewer_revision(&self, runtime: &RuntimeHolds) -> Option<u64> {
+        if !matches!(self.kind, HoldKind::Viewer) || !runtime.same_runtime(&self.runtime) {
+            return None;
+        }
+        let idle = runtime.activity().quiescent()?;
+        (idle.viewers == 1).then_some(idle.revision)
+    }
+
     /// Atomically transfer installation custody to a viewer.
     pub fn into_viewer(mut self) -> Self {
         if matches!(self.kind, HoldKind::Work) {

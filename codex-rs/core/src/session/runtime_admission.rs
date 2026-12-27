@@ -7,9 +7,11 @@
 use super::prompts::Prompts;
 use super::session::Session;
 use crate::CodexThread;
+use crate::runtime_holds::RuntimeActivity;
 use crate::runtime_holds::RuntimeHolds;
 use crate::state::ActiveTurn;
 use crate::state::TurnState;
+use codex_thread_store::ThreadStoreResult;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -20,7 +22,18 @@ pub(crate) enum IdleMailboxPolicy {
     Rewind,
 }
 
+/// Only successful shutdown of this runtime's writer issues a receipt.
+struct WriterReleased;
+
 impl Session {
+    pub(crate) async fn shutdown_persistence(&self) -> ThreadStoreResult<()> {
+        if let Some(live_thread) = self.live_thread() {
+            live_thread.shutdown().await?;
+            self.services.thread_extension_data.insert(WriterReleased);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn begin_explicit_close(&self) {
         self.state.lock().await.runtime_holds.close();
     }
@@ -109,6 +122,28 @@ impl Session {
 }
 
 impl CodexThread {
+    /// A shutdown snapshot should not reconstitute the warm cache. Inability
+    /// to prove a pending queue empty conservatively keeps the runtime.
+    pub fn needs_runtime_recovery(&self) -> bool {
+        !matches!(
+            self.session.runtime_holds.activity(),
+            RuntimeActivity::Quiet { .. }
+        ) || self.session.has_outstanding_durable_sleep()
+            || self.session.input_queue.can_prove_mailbox_empty() != Some(true)
+    }
+
+    /// A connection can outlive the runtime that authorized its extension.
+    /// Cancelling an individual lease must never stop the runtime.
+    pub fn extension_lease_token(&self) -> tokio_util::sync::CancellationToken {
+        self.session.shutting_down.child_token()
+    }
+
+    pub fn writer_released(&self) -> bool {
+        self.thread_extension_data()
+            .get::<WriterReleased>()
+            .is_some()
+    }
+
     /// The owner belongs to this runtime, never merely to its durable thread ID.
     pub fn runtime_holds(&self) -> RuntimeHolds {
         self.session.runtime_holds.clone()

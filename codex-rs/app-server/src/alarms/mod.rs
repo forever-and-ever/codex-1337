@@ -355,7 +355,7 @@ impl Alarms {
         self.0.store.is_some()
     }
 
-    fn held(&self, thread: ThreadId) -> bool {
+    pub(crate) fn held(&self, thread: ThreadId) -> bool {
         self.0.registry().alarms.values().any(|alarm| {
             alarm.thread_id == thread && matches!(alarm.state, ThreadAlarmState::Armed(_))
         })

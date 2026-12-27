@@ -1501,7 +1501,7 @@ impl ThreadRequestProcessor {
         Ok(())
     }
 
-    fn listener_task_context(&self) -> ListenerTaskContext {
+    pub(super) fn listener_task_context(&self) -> ListenerTaskContext {
         ListenerTaskContext {
             thread_manager: Arc::clone(&self.thread_manager),
             thread_store: Arc::clone(&self.thread_store),

@@ -384,6 +384,14 @@ impl ChatWidget {
                         .send(AppEvent::RequestSideRemoval(target, action));
                 }
             }
+            SlashCommand::Unload => {
+                if let Some(thread) = self.thread_id() {
+                    self.app_event_tx
+                        .send(AppEvent::UnloadCurrentThread(thread));
+                } else {
+                    self.add_error_message("/unload needs an existing conversation.".into());
+                }
+            }
             SlashCommand::Archive => {
                 let warning = if self.bottom_pane.is_task_running() {
                     "This will stop the current turn and archive the session."
@@ -1372,6 +1380,7 @@ impl ChatWidget {
             | SlashCommand::Export
             | SlashCommand::New
             | SlashCommand::Archive
+            | SlashCommand::Unload
             | SlashCommand::Delete
             | SlashCommand::Clear
             | SlashCommand::Resume

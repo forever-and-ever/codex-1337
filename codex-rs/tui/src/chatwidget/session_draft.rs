@@ -49,6 +49,7 @@ impl ChatWidget {
             | SlashCommand::FarmFresh
             | SlashCommand::Btw => {}
             SlashCommand::Archive
+            | SlashCommand::Unload
             | SlashCommand::Delete
             | SlashCommand::Fork
             | SlashCommand::Compact

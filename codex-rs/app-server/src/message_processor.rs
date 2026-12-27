@@ -1482,6 +1482,16 @@ impl MessageProcessor {
                     )
                     .await
             }
+            ClientRequest::ThreadUnload { params, .. } => {
+                let id = self
+                    .thread_processor
+                    .thread_unload(request_id.connection_id, &params.thread_id)
+                    .await?;
+                session.mcp_event_streams.stop_thread(id).await;
+                Ok(Some(
+                    codex_app_server_protocol::ThreadUnloadResponse {}.into(),
+                ))
+            }
             ClientRequest::ThreadUnsubscribe { params, .. } => {
                 let thread_id = params.thread_id.clone();
                 let response = self

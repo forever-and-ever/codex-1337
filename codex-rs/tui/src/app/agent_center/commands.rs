@@ -16,6 +16,7 @@ use crate::keymap::KeymapActionId;
 use crate::keymap::KeymapContext;
 use crate::keymap::KeymapContextSet;
 use crate::keymap::ListAction;
+use codex_app_server_protocol::ThreadStatus;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -54,6 +55,7 @@ pub(super) enum Command {
     Rename,
     Pin,
     Stop,
+    Unload,
     Archive,
     Hide,
     Delete,
@@ -81,6 +83,7 @@ use Command::Section;
 use Command::Sides;
 use Command::Stop;
 use Command::Transcript;
+use Command::Unload;
 use KeymapContext::Agents;
 use KeymapContext::List;
 use ListAction::JumpBottom;
@@ -245,7 +248,7 @@ impl AgentsOverviewView {
         let state = self.state();
         if kind != KeyEventKind::Press
             && (state.browser.archived
-                || matches!(command, Scope | Transcript | ArchiveList | Sides))
+                || matches!(command, Scope | Transcript | ArchiveList | Sides | Unload))
             && !matches!(command, Move(_) | Erase)
         {
             return true;
@@ -269,6 +272,7 @@ impl AgentsOverviewView {
             ArchiveList => BrowserCommand::ToggleArchive,
             Sides => BrowserCommand::Sides(key()),
             Transcript => BrowserCommand::Preview(key()),
+            Unload => BrowserCommand::Unload(key()),
             _ => return false,
         };
         self.send_browser(request);
@@ -475,6 +479,17 @@ impl AgentsOverviewView {
             {
                 ("stop", "Stop")
             }
+            Unload
+                if !fork
+                    && !state.browser.archived
+                    && accessible
+                    && matches!(selection, Selection::Task { row, .. } if !row.has_voice
+                    && !row.thread.ephemeral
+                    && row.thread.attached_to_thread_id.is_none()
+                    && matches!(row.thread.status, ThreadStatus::Idle | ThreadStatus::SystemError)) =>
+            {
+                ("unload", "Unload idle chat")
+            }
             Archive if accessible && state.browser.archived => ("restore", "Restore archived task"),
             Archive
                 if !state.browser.archived && manageable.is_some() && state.removal.is_none() =>
@@ -652,6 +667,7 @@ impl AgentsOverviewView {
             match mode {
                 Mode::Browse | Mode::Archive => {
                     fixed(Sides, key_hint::plain(KeyCode::Char('b')));
+                    fixed(Unload, key_hint::plain(KeyCode::Char('u')));
                     fixed(ArchiveList, key_hint::ctrl(KeyCode::Char('u')));
                     fixed(Transcript, key_hint::ctrl(KeyCode::Char('t')));
                 }

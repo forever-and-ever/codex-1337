@@ -17,7 +17,6 @@ use codex_core::ThreadRegistration;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::protocol::MultiAgentVersion;
-use codex_protocol::protocol::SessionSource;
 use thread_created_announcement::announce_created_thread;
 #[path = "thread_unload_policy.rs"]
 mod thread_unload_policy;
@@ -288,10 +287,7 @@ async fn start_listener(
             &environments,
         )
         .await;
-    let is_v2_child = conversation
-        .multi_agent_version()
-        .is_some_and(MultiAgentVersion::uses_v2_runtime)
-        && matches!(config_snapshot.session_source, SessionSource::SubAgent(_));
+    let is_v2_child = conversation.is_resident_worker();
     let thread_settings_baseline = thread_settings_from_config_snapshot(&config_snapshot).ok();
     let thread_state = Arc::clone(listener_state.state());
     let (mut listener_command_rx, listener_generation, mut unloading_state, attached) = {
@@ -309,6 +305,17 @@ async fn start_listener(
                 connection_ids,
                 raw_events_enabled,
             } => (true, *connection_ids, *raw_events_enabled),
+        };
+        let ancestors = if created && is_v2_child && !config_snapshot.ephemeral {
+            Some(
+                thread_unload_policy::ancestor_views(
+                    &conversation,
+                    config_snapshot.parent_thread_id,
+                )
+                .await,
+            )
+        } else {
+            None
         };
         // Publish the drain receiver before a cold resume can start a replacement.
         let _admission_guard = if created {
@@ -364,7 +371,11 @@ async fn start_listener(
                 &listener_state,
                 &conversation.runtime_holds(),
                 connection_ids,
-                if created { ListenerInstallMode::Created } else { ListenerInstallMode::Live },
+                match ancestors.as_deref() {
+                    Some(ids) => ListenerInstallMode::Worker(ids),
+                    None if created => ListenerInstallMode::Created,
+                    None => ListenerInstallMode::Live,
+                },
                 |attached| {
                     let listener_matches = state.listener_matches(&conversation);
                     if !created && conversation.has_shutdown_status() {
@@ -406,35 +417,32 @@ async fn start_listener(
                 },
             )
             .await;
-        let ((listener_command_rx, listener_generation), _has_subscribers_rx, attached) =
-            match installed {
-                Ok(ListenerBinding::Installed {
-                    listener: Some(listener),
-                    has_subscribers: has_subscribers_rx,
-                    attached,
-                }) => (listener, has_subscribers_rx, attached),
-                Ok(ListenerBinding::Installed {
-                    listener: None,
-                    attached,
-                    ..
-                }) => {
-                    drop(state);
-                    drop(pending);
-                    if created {
-                        announce_created_thread(
-                            &listener_task_context,
-                            conversation_id,
-                            &conversation,
-                            &config_snapshot,
-                        )
-                        .await;
-                    }
-                    return ListenerStartOutcome::Started { attached };
+        let ((listener_command_rx, listener_generation), attached) = match installed {
+            Ok(ListenerBinding::Installed {
+                listener: Some(listener),
+                attached,
+            }) => (listener, attached),
+            Ok(ListenerBinding::Installed {
+                listener: None,
+                attached,
+            }) => {
+                drop(state);
+                drop(pending);
+                if created {
+                    announce_created_thread(
+                        &listener_task_context,
+                        conversation_id,
+                        &conversation,
+                        &config_snapshot,
+                    )
+                    .await;
                 }
-                Ok(ListenerBinding::Stale) => return ListenerStartOutcome::Stale,
-                Ok(ListenerBinding::Closing) => return ListenerStartOutcome::Rejected,
-                Err(()) => return ListenerStartOutcome::Rejected,
-            };
+                return ListenerStartOutcome::Started { attached };
+            }
+            Ok(ListenerBinding::Stale) => return ListenerStartOutcome::Stale,
+            Ok(ListenerBinding::Closing) => return ListenerStartOutcome::Rejected,
+            Err(()) => return ListenerStartOutcome::Rejected,
+        };
         drop(pending);
         // A cold V2 resume can install the child's listener before its creation callback runs.
         if created || is_v2_child {
@@ -644,13 +652,9 @@ async fn start_listener(
                     if !unloading_state.should_unload_now() { continue; }
                     let outcome = begin_idle_unload(
                         &unload_context, conversation_id, Arc::clone(&conversation),
-                        Arc::clone(&thread_state), listener_generation, config.thread_unload_delay,
-                        idle_guard,
-                    ).await;
-                    let outcome = match outcome {
-                        Ok(receiver) => receiver.await.unwrap_or(ThreadEvictionOutcome::Busy),
-                        Err(outcome) => outcome,
-                    };
+                        Arc::clone(&thread_state), listener_generation,
+                        crate::thread_state::Unload::Idle(config.thread_unload_delay), idle_guard,
+                    ).await.unwrap_or_else(thread_unload_policy::idle_outcome);
                     match outcome {
                         ThreadEvictionOutcome::Evicted | ThreadEvictionOutcome::NotCurrent => return,
                         ThreadEvictionOutcome::Contended => unloading_state.defer_contention(),

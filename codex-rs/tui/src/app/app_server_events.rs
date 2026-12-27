@@ -212,6 +212,12 @@ impl App {
             && let Ok(thread_id) = ThreadId::from_string(&closed.thread_id)
             && self.current_displayed_thread_id() == Some(thread_id)
         {
+            // A requested release returns to Agents on its receipt. A generic
+            // close here would instead exit the UI and discard the draft.
+            if self.awaiting_unload(app_server_client, thread_id) {
+                self.track_agents_overview_notification(&notification);
+                return;
+            }
             self.verify_thread_closure(app_server_client, thread_id, notification);
             return;
         }

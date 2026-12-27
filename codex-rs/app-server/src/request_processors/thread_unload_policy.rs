@@ -1,7 +1,14 @@
-//! Timed close follows core custody; the independent cleanup owner fences attachment.
+//! Explicit release and timed eviction share one admission fence and teardown.
 use super::ListenerTaskContext;
+use super::ThreadRequestProcessor;
+use crate::error_code::internal_error;
+use crate::error_code::invalid_request;
+use crate::outgoing_message::ConnectionId;
 use crate::thread_state::SubscriberActivity;
 use crate::thread_state::ThreadState;
+use crate::thread_state::Unload;
+use crate::thread_state::UnloadBlock;
+use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadClosedNotification;
 use codex_app_server_protocol::ThreadStatus;
@@ -13,7 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::Mutex;
-use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tracing::warn;
 
@@ -113,36 +119,133 @@ impl UnloadingState {
     }
 }
 
+/// Registration can arrive out of order for nested workers. Resolve the
+/// path from core, then sample the connection's open views under one lock.
+pub(super) async fn ancestor_views(
+    thread: &CodexThread,
+    parent: Option<ThreadId>,
+) -> Vec<ThreadId> {
+    let mut ancestors = Vec::from_iter(parent);
+    if let Some(path) = thread.session_source().get_agent_path()
+        && let Some((mut ancestor, _)) = path.rsplit_once('/')
+    {
+        while let Some((next, _)) = ancestor.rsplit_once('/')
+            && !next.is_empty()
+        {
+            if let Ok(id) = thread.resolve_agent_reference(next).await {
+                ancestors.push(id);
+            }
+            ancestor = next;
+        }
+    }
+    ancestors
+}
+
+pub(super) fn idle_outcome(block: UnloadBlock) -> ThreadEvictionOutcome {
+    match block {
+        UnloadBlock::Contended => ThreadEvictionOutcome::Contended,
+        UnloadBlock::Viewed | UnloadBlock::Busy => ThreadEvictionOutcome::Busy,
+    }
+}
+
+impl ThreadRequestProcessor {
+    pub(crate) async fn thread_unload(
+        &self,
+        caller: ConnectionId,
+        id: &str,
+    ) -> Result<ThreadId, JSONRPCErrorError> {
+        let (thread_id, thread) = self.load_thread(id).await?;
+        let guard = self
+            .thread_state_manager
+            .lock_runtime_change(thread_id)
+            .await;
+        let state = self.thread_state_manager.thread_state(thread_id).await;
+        let generation = {
+            let state = state.lock().await;
+            if !state.listener_matches(&thread) {
+                return Err(invalid_request(
+                    "Chat changed while unloading. Refresh Agents and try again.",
+                ));
+            }
+            state.listener_generation
+        };
+        // Starting a thread reserves a path before there is a saved chat.
+        // Never materialize a blank chat just to produce a handoff receipt.
+        let Some(path) = thread.rollout_path() else {
+            return Err(invalid_request("Only saved chats can be unloaded."));
+        };
+        if codex_rollout::existing_rollout_path(&path).await.is_none() {
+            return Err(invalid_request("No saved chat to unload."));
+        }
+        let context = self.listener_task_context();
+        let result = begin_idle_unload(
+            &context,
+            thread_id,
+            Arc::clone(&thread),
+            state,
+            generation,
+            Unload::Requested(caller),
+            guard,
+        )
+        .await;
+        match result {
+            Ok(ThreadEvictionOutcome::Evicted) => {
+                if !thread.writer_released() {
+                    return Err(internal_error(
+                        "Chat stopped, but saving it could not be confirmed.",
+                    ));
+                }
+                Ok(thread_id)
+            }
+            Err(UnloadBlock::Viewed) => Err(invalid_request(
+                "Close this chat in the other window first.",
+            )),
+            Ok(ThreadEvictionOutcome::Contended) | Err(UnloadBlock::Contended) => Err(
+                invalid_request("Chat state is changing. Try unloading again."),
+            ),
+            Ok(ThreadEvictionOutcome::NotCurrent) => Err(invalid_request(
+                "Chat changed while unloading. Refresh Agents and try again.",
+            )),
+            Ok(ThreadEvictionOutcome::Busy) | Err(UnloadBlock::Busy) => {
+                let reason = if thread.has_active_turn().await {
+                    "Wait for the turn to finish or interrupt it before unloading."
+                } else if self.alarms.held(thread_id) {
+                    "Disarm this chat’s alarms before unloading."
+                } else if !thread.list_background_terminals().await.is_empty() {
+                    "Background terminals are running. Wait for them or use /stop before unloading."
+                } else {
+                    "This chat still has pending work. Try unloading again when it finishes."
+                };
+                Err(invalid_request(reason))
+            }
+        }
+    }
+}
+
 pub(super) async fn begin_idle_unload(
     context: &ListenerTaskContext,
     thread_id: ThreadId,
     thread: Arc<CodexThread>,
     state: Arc<Mutex<ThreadState>>,
     generation: u64,
-    delay: Duration,
+    cause: Unload,
     resume_guard: tokio::sync::OwnedMutexGuard<()>,
-) -> Result<oneshot::Receiver<ThreadEvictionOutcome>, ThreadEvictionOutcome> {
-    let eligibility = thread
-        .idle_close_eligibility(delay)
-        .ok_or(ThreadEvictionOutcome::Busy)?;
-    let mut pending = context.pending_thread_unloads.lock().await;
-    if pending.contains_key(&thread_id) {
-        return Err(ThreadEvictionOutcome::Busy);
-    }
-    match context
+) -> Result<ThreadEvictionOutcome, UnloadBlock> {
+    let eligibility = context
         .thread_state_manager
-        .try_subscriber_activity(thread_id)
-    {
-        Ok(SubscriberActivity::Detached { .. }) => {}
-        Ok(SubscriberActivity::Attached) => return Err(ThreadEvictionOutcome::Busy),
-        Err(_) => return Err(ThreadEvictionOutcome::Contended),
-    }
+        .try_unload_ticket(thread_id, &thread, cause)?;
     let marker = watch::channel(()).0;
-    pending.insert(thread_id, marker.clone());
+    {
+        let mut pending = context.pending_thread_unloads.lock().await;
+        if pending.contains_key(&thread_id) {
+            return Err(UnloadBlock::Busy);
+        }
+        pending.insert(thread_id, marker.clone());
+    }
     let context = context.clone();
-    let (result_tx, result_rx) = oneshot::channel();
-    // Publication and transfer have no intervening cancellation point.
-    tokio::spawn(async move {
+    // Publish and transfer ownership without a cancellation point. Dropping
+    // the RPC or listener detaches the task, never the runtime-change guard.
+    let cleanup = tokio::spawn(async move {
         let _resume_guard = resume_guard;
         let outcome = match context
             .thread_manager
@@ -159,6 +262,14 @@ pub(super) async fn begin_idle_unload(
             outcome,
             ThreadEvictionOutcome::Evicted | ThreadEvictionOutcome::NotCurrent
         ) {
+            if outcome == ThreadEvictionOutcome::Evicted
+                && let Unload::Requested(caller) = cause
+            {
+                context
+                    .thread_state_manager
+                    .unsubscribe_connection_from_thread(thread_id, caller)
+                    .await;
+            }
             let removed = context
                 .thread_state_manager
                 .remove_unsubscribed_listener(thread_id, &state, generation)
@@ -189,8 +300,7 @@ pub(super) async fn begin_idle_unload(
         {
             pending.remove(&thread_id);
         }
-        let _ = result_tx.send(outcome);
+        outcome
     });
-    drop(pending);
-    Ok(result_rx)
+    cleanup.await.map_err(|_| UnloadBlock::Busy)
 }

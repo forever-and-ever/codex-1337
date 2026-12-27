@@ -8615,6 +8615,19 @@ class ThreadUnarchivedNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class ThreadUnloadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadUnloadResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
 class ThreadStartThreadUnreadPosition(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9581,6 +9594,15 @@ class ThreadDeleteRequest(BaseModel):
     id: RequestId
     method: Annotated[Literal["thread/delete"], Field(title="Thread/deleteRequestMethod")]
     params: ThreadDeleteParams
+
+
+class ThreadUnloadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[Literal["thread/unload"], Field(title="Thread/unloadRequestMethod")]
+    params: ThreadUnloadParams
 
 
 class ThreadUnsubscribeRequest(BaseModel):
@@ -17386,6 +17408,7 @@ class ClientRequest(
         | ThreadArchiveRequest
         | ThreadRetireRequest
         | ThreadDeleteRequest
+        | ThreadUnloadRequest
         | ThreadUnsubscribeRequest
         | ThreadJiraRequest
         | ThreadFarmRequest
@@ -17523,6 +17546,7 @@ class ClientRequest(
         | ThreadArchiveRequest
         | ThreadRetireRequest
         | ThreadDeleteRequest
+        | ThreadUnloadRequest
         | ThreadUnsubscribeRequest
         | ThreadJiraRequest
         | ThreadFarmRequest

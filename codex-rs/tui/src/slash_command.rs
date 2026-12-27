@@ -32,6 +32,7 @@ pub enum SlashCommand {
     Review,
     Rename,
     New,
+    Unload,
     Archive,
     Delete,
     Resume,
@@ -103,6 +104,7 @@ impl SlashCommand {
             SlashCommand::Review => "review my current changes and find issues",
             SlashCommand::Rename => "rename the current thread",
             SlashCommand::Resume => "resume a saved chat",
+            SlashCommand::Unload => "release this idle chat for another server",
             SlashCommand::Archive => "archive this session",
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
@@ -311,6 +313,7 @@ impl SlashCommand {
             | SlashCommand::Fork
             | SlashCommand::Account
             | SlashCommand::Archive
+            | SlashCommand::Unload
             | SlashCommand::Resume
             | SlashCommand::Model
             | SlashCommand::Effort

@@ -642,6 +642,12 @@ Continue a thread only in a build at least as new as the last one that wrote it:
 older build also drops model input it cannot parse. `scripts/uninstall-local
 --staging` removes staging alone.
 
+To move a saved chat between channels, use `/unload` in its current window
+or press `u` on the idle chat in Agents, then resume it on the other channel.
+This releases the writer without archiving the chat or stopping its family.
+Otherwise an idle chat unloads after the last view and work have both been
+gone for `thread_unload_delay_secs` (default 60).
+
 After a user-requested staging trial reaches production, disable the staging service:
 `systemctl --user disable --now codex-app-server-staging.service`.
 

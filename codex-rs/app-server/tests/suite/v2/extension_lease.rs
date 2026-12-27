@@ -19,7 +19,7 @@ use tokio::time::timeout;
 #[tokio::test]
 async fn loaded_thread_extension_lease_is_idempotent_and_name_exclusive() -> Result<()> {
     skip_if_remote!(Ok(()), "the stdio MCP executable is host-local");
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
+    let server = app_test_support::create_mock_responses_server_repeating_assistant("Saved").await;
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
         .with_provider_config("supports_websockets = false")
@@ -33,6 +33,15 @@ async fn loaded_thread_extension_lease_is_idempotent_and_name_exclusive() -> Res
         .await?
         .thread
         .id;
+    app.start_turn_and_wait_for_completion(codex_app_server_protocol::TurnStartParams {
+        thread_id: thread_id.clone(),
+        input: vec![codex_app_server_protocol::UserInput::Text {
+            text: "Save one turn.".into(),
+            text_elements: vec![],
+        }],
+        ..Default::default()
+    })
+    .await?;
     let attach = json!({
         "threadId": thread_id,
         "serverName": "leased_mcp",
@@ -52,6 +61,20 @@ async fn loaded_thread_extension_lease_is_idempotent_and_name_exclusive() -> Res
         .await?;
     let repeated: ThreadExtensionAttachResponse = app.read_response(request).await?;
     assert_eq!(repeated, first);
+
+    // Unload keeps the connection and thread ID, not the runtime's extension.
+    // An identical attach must actually install it on the replacement runtime.
+    for method in ["thread/unload", "thread/resume"] {
+        let request = app
+            .send_raw_request(method, Some(json!({"threadId": thread_id})))
+            .await?;
+        let _: serde_json::Value = app.read_response(request).await?;
+    }
+    let request = app
+        .send_raw_request("thread/extensionAttach", Some(attach.clone()))
+        .await?;
+    let reopened: ThreadExtensionAttachResponse = app.read_response(request).await?;
+    assert_ne!(first.lease_id, reopened.lease_id);
 
     // Inventory must read the live thread overlay, not rebuild only persisted MCP config.
     let request = app
@@ -91,7 +114,7 @@ async fn loaded_thread_extension_lease_is_idempotent_and_name_exclusive() -> Res
     assert_eq!(error.error.code, -32600);
     assert_eq!(error.error.message, "extension lease conflict");
 
-    let detach = json!({"threadId": thread_id, "leaseId": first.lease_id});
+    let detach = json!({"threadId": thread_id, "leaseId": reopened.lease_id});
     let request = app
         .send_raw_request("thread/extensionDetach", Some(detach.clone()))
         .await?;

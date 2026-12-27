@@ -7480,6 +7480,18 @@
       ],
       "type": "object"
     },
+    "ThreadUnloadParams": {
+      "description": "Release the caller's view and unload an idle saved chat. A refusal keeps the view.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ThreadUnsubscribeParams": {
       "properties": {
         "threadId": {
@@ -8318,6 +8330,30 @@
         "params"
       ],
       "title": "Thread/deleteRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/unload"
+          ],
+          "title": "Thread/unloadRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadUnloadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/unloadRequest",
       "type": "object"
     },
     {

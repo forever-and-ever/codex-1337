@@ -36,6 +36,7 @@ pub(crate) enum BrowserCommand {
     Fork(AgentsOverviewThread),
     Sides(AgentsOverviewThread),
     Preview(AgentsOverviewThread),
+    Unload(AgentsOverviewThread),
     Restore(AgentsOverviewThread),
     StartFresh,
 }
@@ -158,6 +159,9 @@ impl App {
             BrowserCommand::Preview(key) if self.browser_thread_selected() == Some(key) => {
                 self.preview_browser_thread(server, key);
             }
+            BrowserCommand::Unload(key) if self.browser_thread_selected() == Some(key) => {
+                self.unload_browser_thread(server, key);
+            }
             BrowserCommand::Restore(key) if self.browser_thread_selected() == Some(key) => {
                 self.restore_browser_thread(server, key);
             }
@@ -219,6 +223,7 @@ impl App {
             | BrowserCommand::Fork(_)
             | BrowserCommand::Sides(_)
             | BrowserCommand::Preview(_)
+            | BrowserCommand::Unload(_)
             | BrowserCommand::Restore(_) => {}
         }
         Ok(AppRunControl::Continue)

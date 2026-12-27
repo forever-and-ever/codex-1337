@@ -37,10 +37,17 @@ impl SubscriptionLifetimes {
             .retain(|(owner, _)| *owner != connection_id);
     }
 
-    pub(crate) fn remove_thread(&self, thread_id: ThreadId) {
-        self.0
+    pub(crate) fn remove_thread(
+        &self,
+        thread_id: ThreadId,
+        connections: impl Iterator<Item = ConnectionId>,
+    ) {
+        let mut subscriptions = self
+            .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(_, subscribed_thread)| *subscribed_thread != thread_id);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for connection in connections {
+            subscriptions.remove(&(connection, thread_id));
+        }
     }
 }

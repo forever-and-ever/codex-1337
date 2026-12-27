@@ -12,6 +12,8 @@ use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::ThreadUnloadParams;
+use codex_app_server_protocol::ThreadUnloadResponse;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
 use codex_app_server_protocol::ThreadUnsubscribeStatus;
@@ -101,6 +103,34 @@ async fn idle_unload_finishes_while_writer_coordination_is_locked() -> Result<()
     // same thread can resume after the other process releases coordination.
     drop(coordination_lock);
     let resumed: ThreadResumeResponse = client
+        .request(|request_id| ClientRequest::ThreadResume {
+            request_id,
+            params: ThreadResumeParams {
+                thread_id: thread_id.clone(),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(
+        (resumed.thread.id, resumed.thread.turns.len()),
+        (thread_id.clone(), 1)
+    );
+
+    // Success is a handoff receipt: a different server can resume immediately,
+    // even while this connection and its daemon stay open.
+    let _: ThreadUnloadResponse = client
+        .request(|request_id| ClientRequest::ThreadUnload {
+            request_id,
+            params: ThreadUnloadParams {
+                thread_id: thread_id.clone(),
+            },
+        })
+        .await?;
+    let mut successor = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let resumed: ThreadResumeResponse = successor
         .request(|request_id| ClientRequest::ThreadResume {
             request_id,
             params: ThreadResumeParams {

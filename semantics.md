@@ -207,6 +207,31 @@ requires the active recipient capability.
   otherwise the attempt is unconfirmed. No per-credit receipt without
   both ID and expiry.
 
+### Runtime residency
+
+A subscription delivers events. An explicit view also keeps the runtime
+loaded. A saved worker's automatic progress subscription borrows that
+right from the views of its ancestors held by the same connection at
+creation. It loses the right when the last such view closes. Opening the
+worker itself gives it an independent view.
+
+Unload drops one runtime, not its history, queued input or family membership.
+Automatic unload requires continuous absence of views and work for the
+configured delay (default 60 seconds). Capacity pressure, reconfiguration
+and explicit unload can omit the delay. Explicit unload of a saved chat
+can release the requester's own view, never someone else's. A deferred
+empty chat is not saved for handoff. Refusal keeps the view.
+Admission and unload exclude one another on the same runtime:
+a stale observation cannot close a replacement or overtake new work.
+After commitment, cleanup owns the writer through shutdown even if the
+requester leaves. Report success only after release. An MCP extension
+lease ends with its connection, subscription or runtime, whichever ends
+first. Reopening the same ID never restores an old lease.
+
+Managed restart recovers viewers and outstanding obligations, including
+interrupted turns and paid work. A detached, quiescent cache entry alone
+is not a recovery obligation.
+
 ## New chats
 
 Before submission an interactive draft belongs to its window and backend,

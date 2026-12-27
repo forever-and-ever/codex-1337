@@ -498,7 +498,7 @@ impl App {
             AppEvent::OpenResumePicker => self.open_thread_browser(app_server, thread_browser::HistoryAction::Resume),
             AppEvent::ThreadBrowser(command) => return self.handle_browser_command(tui, app_server, command).await,
             AppEvent::BrowserThreadActionFinished(completion) => {
-                self.finish_browser_thread_action(tui, app_server, completion);
+                Box::pin(self.finish_browser_thread_action(tui, app_server, completion)).await?;
             }
             AppEvent::ResumeSessionByIdOrName(id_or_name) => {
                 match crate::lookup_session_target_with_app_server(
@@ -580,6 +580,13 @@ impl App {
             AppEvent::ConfirmedSideRemoval(target, action) => {
                 if self.current_displayed_thread_id() == Some(target) {
                     super::sidebar_close::execute(self, tui, app_server, target, action).await?;
+                }
+            }
+            AppEvent::UnloadCurrentThread(thread_id) => {
+                if self.current_displayed_thread_id() == Some(thread_id) {
+                    self.unload_browser_thread(app_server, super::agents_overview_backends::AgentsOverviewThread {
+                        backend: app_server.backend_id(), thread_id,
+                    });
                 }
             }
             AppEvent::ArchiveCurrentThread => {

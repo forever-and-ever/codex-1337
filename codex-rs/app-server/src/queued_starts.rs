@@ -38,6 +38,7 @@ impl QueuedInitializedRequest {
                 | ClientRequest::ThreadDelete { .. }
                 | ClientRequest::ThreadRetire { .. }
                 | ClientRequest::ThreadArchive { .. }
+                | ClientRequest::ThreadUnload { .. }
                 | ClientRequest::ThreadSample { .. }
                 | ClientRequest::ThreadSampleStart { .. }
                 | ClientRequest::ThreadGuardianReview { .. }

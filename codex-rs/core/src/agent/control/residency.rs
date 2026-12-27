@@ -170,7 +170,7 @@ impl LocalAgentRuntime {
 
     /// Pins and touches the registered runtime without waiting for unrelated eviction.
     pub(super) fn touch_v2_recipient(&self, thread: &CodexThread) {
-        if is_resident_candidate(thread) {
+        if thread.is_resident_worker() {
             self.residency.touch(thread.session.thread_id);
         }
     }
@@ -179,7 +179,7 @@ impl LocalAgentRuntime {
         &self,
         thread: &CodexThread,
     ) -> CodexResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
-        if !is_resident_candidate(thread) {
+        if !thread.is_resident_worker() {
             return Ok(None);
         }
         let guard = Arc::clone(&thread.residency_gate).read_owned().await;
@@ -255,7 +255,7 @@ impl V2Residency {
             let candidate_thread = {
                 let threads = manager.threads.read().await;
                 match threads.get(&candidate_thread_id) {
-                    Some(thread) if is_resident_candidate(thread) => Arc::clone(thread),
+                    Some(thread) if thread.is_resident_worker() => Arc::clone(thread),
                     Some(_) | None => {
                         // A reload cannot publish between the lookup and stale-entry removal.
                         self.remove(candidate_thread_id);
@@ -307,11 +307,13 @@ fn touch_resident(residents: &mut VecDeque<ThreadId>, thread_id: ThreadId) {
     residents.push_back(thread_id);
 }
 
-fn is_resident_candidate(thread: &CodexThread) -> bool {
-    thread
-        .multi_agent_version()
-        .is_some_and(MultiAgentVersion::uses_v2_runtime)
-        && is_v2_resident_session_source(&thread.session_source)
+impl CodexThread {
+    /// Timed unload and capacity eviction must retain the same worker state.
+    pub fn is_resident_worker(&self) -> bool {
+        self.multi_agent_version()
+            .is_some_and(MultiAgentVersion::uses_v2_runtime)
+            && is_v2_resident_session_source(&self.session_source)
+    }
 }
 
 pub(super) fn is_v2_resident_session_source(session_source: &SessionSource) -> bool {

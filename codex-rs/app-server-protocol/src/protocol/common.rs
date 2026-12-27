@@ -656,6 +656,11 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadDeleteResponse,
     },
+    ThreadUnload => "thread/unload" {
+        params: v2::ThreadUnloadParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadUnloadResponse,
+    },
     ThreadUnsubscribe => "thread/unsubscribe" {
         params: v2::ThreadUnsubscribeParams,
         serialization: thread_id(params.thread_id),

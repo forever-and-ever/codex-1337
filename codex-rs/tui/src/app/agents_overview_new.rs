@@ -136,6 +136,31 @@ impl App {
         }
     }
 
+    pub(in crate::app) async fn leave_overview_origin(
+        &mut self,
+        app_server: &AppServerSession,
+        released: Option<codex_protocol::ThreadId>,
+    ) {
+        self.retain_overview_origin().await;
+        if let Some(thread_id) = released {
+            self.agents_overview.dispatched_requests.remove(&thread_id);
+            self.agents_overview.blank_sessions.remove(&thread_id);
+        }
+        let detach = self
+            .thread_event_channels
+            .keys()
+            .copied()
+            .filter(|id| {
+                released != Some(*id)
+                    && self.voice_owner_thread_id() != Some(*id)
+                    && !self.side_threads.contains_key(id)
+                    && !self.agents_overview.dispatched_requests.contains_key(id)
+                    && !self.agents_overview.blank_sessions.contains_key(id)
+            })
+            .collect();
+        self.unsubscribe_overview_threads(app_server, detach);
+    }
+
     pub(in crate::app) async fn start_dashboard_with_config(
         &mut self,
         tui: &mut tui::Tui,
@@ -174,19 +199,7 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return Ok(AppRunControl::Continue);
         }
-        self.retain_overview_origin().await;
-        let detach = self
-            .thread_event_channels
-            .keys()
-            .copied()
-            .filter(|id| {
-                self.voice_owner_thread_id() != Some(*id)
-                    && !self.side_threads.contains_key(id)
-                    && !self.agents_overview.dispatched_requests.contains_key(id)
-                    && !self.agents_overview.blank_sessions.contains_key(id)
-            })
-            .collect();
-        self.unsubscribe_overview_threads(app_server, detach);
+        self.leave_overview_origin(app_server, None).await;
         self.enter_new_chat(
             tui,
             app_server,

@@ -52,6 +52,9 @@ struct RestoreJob {
     pending_open: Option<Selection>,
 }
 
+#[path = "unload.rs"]
+mod unload;
+
 #[path = "side_chats.rs"]
 mod side_chats;
 
@@ -60,6 +63,7 @@ pub(in crate::app) struct BrowserThreadActions {
     sides: Option<side_chats::SideChats>,
     preview: Option<PreviewJob>,
     restore: Option<RestoreJob>,
+    unload: Option<unload::UnloadJob>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,17 +72,22 @@ pub(crate) enum BrowserActivity {
     NoSides(AgentsOverviewThread),
     Preview(AgentsOverviewThread),
     Restore(AgentsOverviewThread),
+    Unload(AgentsOverviewThread),
 }
 
 impl BrowserActivity {
     pub(crate) const fn key(self) -> AgentsOverviewThread {
         match self {
-            Self::Sides(key) | Self::NoSides(key) | Self::Preview(key) | Self::Restore(key) => key,
+            Self::Sides(key)
+            | Self::NoSides(key)
+            | Self::Preview(key)
+            | Self::Restore(key)
+            | Self::Unload(key) => key,
         }
     }
 
     pub(in crate::app) fn blocks(self, key: AgentsOverviewThread) -> bool {
-        matches!(self, Self::Preview(target) | Self::Restore(target) if target == key)
+        matches!(self, Self::Preview(target) | Self::Restore(target) | Self::Unload(target) if target == key)
     }
 
     pub(crate) const fn label(self) -> &'static str {
@@ -87,6 +96,7 @@ impl BrowserActivity {
             Self::NoSides(_) => "No saved side chats",
             Self::Preview(_) => "Loading transcript…",
             Self::Restore(_) => "Restoring…",
+            Self::Unload(_) => "Unloading…",
         }
     }
 }
@@ -100,6 +110,10 @@ pub(crate) enum Completion {
     Preview {
         id: Uuid,
         result: Result<BrowserPreview, String>,
+    },
+    Unload {
+        id: Uuid,
+        result: Result<(), String>,
     },
     Restore {
         id: Uuid,
@@ -226,6 +240,7 @@ impl App {
             return;
         };
         if self.agents_overview.browser_actions.preview.is_some()
+            || self.agents_overview.browser_actions.unload.is_some()
             || self.browser_thread_restoring(key)
         {
             return;
@@ -294,6 +309,7 @@ impl App {
         };
         if !showing_archive
             || self.agents_overview.browser_actions.restore.is_some()
+            || self.agents_overview.browser_actions.unload.is_some()
             || self.browser_inventory_thread(key).is_none()
         {
             return;
@@ -323,19 +339,19 @@ impl App {
         });
     }
 
-    pub(in crate::app) fn finish_browser_thread_action(
+    pub(in crate::app) async fn finish_browser_thread_action(
         &mut self,
         tui: &mut Tui,
         server: &mut AppServerSession,
         completion: Completion,
-    ) {
+    ) -> Result<()> {
         self.reconcile_browser_thread_action();
         match completion {
             Completion::Sides { id, result } => self.finish_browser_sides(id, result),
             Completion::Preview { id, result } => {
                 let preview = &mut self.agents_overview.browser_actions.preview;
                 if preview.as_ref().is_none_or(|job| job.id != id) {
-                    return;
+                    return Ok(());
                 }
                 *preview = None;
                 self.publish_browser_thread_action();
@@ -354,10 +370,13 @@ impl App {
                     self.refresh_agents_overview_observer(key.backend);
                 }
             }
+            Completion::Unload { id, result } => {
+                self.finish_browser_unload(tui, server, id, result).await?;
+            }
             Completion::Restore { id, result } => {
                 let restore = &mut self.agents_overview.browser_actions.restore;
                 let Some(job) = restore.take_if(|job| job.id == id) else {
-                    return;
+                    return Ok(());
                 };
                 self.publish_browser_thread_action();
                 match result {
@@ -388,6 +407,7 @@ impl App {
             }
         }
         tui.frame_requester().schedule_frame();
+        Ok(())
     }
 
     fn publish_browser_thread_action(&mut self) {
@@ -401,6 +421,12 @@ impl App {
                     .restore
                     .as_ref()
                     .map(|job| BrowserActivity::Restore(job.key))
+            })
+            .or_else(|| {
+                actions
+                    .unload
+                    .as_ref()
+                    .map(|job| BrowserActivity::Unload(job.key))
             })
             .or_else(|| {
                 let sides = actions.sides.as_ref()?;

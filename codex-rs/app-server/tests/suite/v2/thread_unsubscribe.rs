@@ -163,6 +163,22 @@ async fn thread_unsubscribe_keeps_thread_loaded_until_idle_timeout(work: &str) -
                 .contains("Script running with cell ID")
         );
     }
+    if work != "ordinary" {
+        let id = mcp
+            .send_request("thread/unload", Some(json!({"threadId": thread_id})))
+            .await?;
+        let blocked = mcp
+            .read_stream_until_error_message(RequestId::Integer(id))
+            .await?;
+        assert!(
+            blocked.error.message.contains(if work == "process" {
+                "terminal"
+            } else {
+                "work"
+            }),
+            "{blocked:?}"
+        );
+    }
     let unsubscribe: ThreadUnsubscribeResponse = mcp
         .request(|request_id| ClientRequest::ThreadUnsubscribe {
             request_id,

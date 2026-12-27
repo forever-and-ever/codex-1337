@@ -6,13 +6,14 @@ use super::ThreadManagerState;
 use crate::CodexThread;
 use crate::ThreadEvictionOutcome;
 use crate::runtime_holds::RuntimeActivity;
+use crate::runtime_holds::RuntimeHold;
 use crate::runtime_holds::RuntimeHolds;
 use codex_protocol::error::Result as CodexResult;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
-/// A quiet snapshot belonging to one runtime. Sealing revalidates its revision.
+/// Admission ticket for one idle runtime. Sealing revalidates its revision.
 pub struct IdleCloseEligibility {
     runtime: RuntimeHolds,
     pub(super) revision: u64,
@@ -22,6 +23,14 @@ impl CodexThread {
     pub(super) fn rewind_eligibility(&self) -> Option<IdleCloseEligibility> {
         let runtime = self.runtime_holds();
         let revision = runtime.rewind_revision()?;
+        Some(IdleCloseEligibility { runtime, revision })
+    }
+
+    /// A caller surrendering the only viewer need not unsubscribe before it knows
+    /// the result. The viewer stays live on refusal.
+    pub fn release_eligibility(&self, viewer: &RuntimeHold) -> Option<IdleCloseEligibility> {
+        let runtime = self.runtime_holds();
+        let revision = viewer.sole_viewer_revision(&runtime)?;
         Some(IdleCloseEligibility { runtime, revision })
     }
 
@@ -48,12 +57,7 @@ impl ThreadManager {
         thread: Arc<CodexThread>,
         eligibility: IdleCloseEligibility,
     ) -> CodexResult<ThreadEvictionOutcome> {
-        if thread.multi_agent_version() == Some(codex_protocol::protocol::MultiAgentVersion::V2)
-            && matches!(
-                thread.session_source,
-                codex_protocol::protocol::SessionSource::SubAgent(_)
-            )
-        {
+        if thread.is_resident_worker() {
             if self.state.agent_control_factory.is_some() {
                 return Err(codex_protocol::error::CodexErr::InvalidRequest(
                     "idle eviction requires the local agent controller".to_owned(),

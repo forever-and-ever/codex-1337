@@ -545,10 +545,24 @@ async fn websocket_disconnect_keeps_last_subscribed_thread_loaded_until_idle_tim
     send_initialize_request(&mut ws2, /*id*/ 4, "ws_reconnect_client").await?;
     read_response_for_id(&mut ws2, /*id*/ 4).await?;
 
+    // A deferred, empty chat must not be materialized for handoff.
+    send_request(
+        &mut ws1,
+        "thread/unload",
+        /*id*/ 5,
+        Some(json!({"threadId":thread_id})),
+    )
+    .await?;
+    let blocked = read_error_for_id(&mut ws1, /*id*/ 5).await?;
+    assert!(
+        blocked.error.message.contains("No saved chat"),
+        "{blocked:?}"
+    );
+
     ws1.close(None).await.context("failed to close websocket")?;
     drop(ws1);
 
-    wait_for_loaded_threads(&mut ws2, /*first_id*/ 5, &[thread_id.as_str()]).await?;
+    wait_for_loaded_threads(&mut ws2, /*first_id*/ 6, &[thread_id.as_str()]).await?;
     wait_for_loaded_threads(&mut ws2, /*first_id*/ 100, &[]).await?;
 
     process
@@ -590,6 +604,9 @@ async fn idle_child_unloads_while_message_board_stays_connected() -> Result<()> 
     let mut board = connect_websocket(address).await?;
     send_initialize_request(&mut board, /*id*/ 1, MESSAGE_BOARD_CLIENT_NAME).await?;
     read_response_for_id(&mut board, /*id*/ 1).await?;
+    let mut observer = connect_websocket(address).await?;
+    send_initialize_request(&mut observer, /*id*/ 1, "ws_progress_observer").await?;
+    read_response_for_id(&mut observer, /*id*/ 1).await?;
 
     send_request(
         &mut owner,
@@ -608,6 +625,20 @@ async fn idle_child_unloads_while_message_board_stays_connected() -> Result<()> 
         }
     }
     let child = child.context("child turn must complete")?;
+    assert_loaded_threads(&mut observer, /*id*/ 2, &[&parent, &child]).await?;
+    // A progress-only observer cannot evict a chat another window owns.
+    send_request(
+        &mut observer,
+        "thread/unload",
+        /*id*/ 3,
+        Some(json!({"threadId": parent})),
+    )
+    .await?;
+    let blocked = read_error_for_id(&mut observer, /*id*/ 3).await?;
+    assert!(
+        blocked.error.message.contains("other window"),
+        "{blocked:?}"
+    );
     send_request(
         &mut owner,
         "thread/unsubscribe",
@@ -623,6 +654,7 @@ async fn idle_child_unloads_while_message_board_stays_connected() -> Result<()> 
     assert_eq!(closed.params, Some(json!({"threadId": child})));
     // Query over the original board socket to rule out a disconnect causing the unload.
     assert_loaded_threads(&mut board, /*id*/ 2, &[&parent]).await?;
+    assert_loaded_threads(&mut observer, /*id*/ 4, &[&parent]).await?;
     process.kill().await?;
     Ok(())
 }

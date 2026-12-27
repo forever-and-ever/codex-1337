@@ -119,6 +119,10 @@ impl ThreadRequestProcessor {
                 .get_thread(thread_id)
                 .await
                 .map_err(|_| invalid_request(format!("thread not loaded: {thread_id}")))?;
+            let _admission = thread
+                .runtime_holds()
+                .acquire()
+                .ok_or_else(|| invalid_request("thread is unloading"))?;
             let (lease_id, cancellation) = {
                 let mut leases = self.extension_leases.lock().await;
                 // An unsubscribe or disconnect that began after this attach has already scanned
@@ -149,7 +153,7 @@ impl ThreadRequestProcessor {
                     return Err(invalid_request("extension lease conflict"));
                 }
                 let lease_id = Uuid::now_v7().to_string();
-                let cancellation = Arc::new(CancellationToken::new());
+                let cancellation = Arc::new(thread.extension_lease_token());
                 leases.insert(
                     thread_id,
                     ExtensionLease {

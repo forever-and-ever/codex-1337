@@ -55,6 +55,8 @@ pub(crate) use runtime_leases::ListenerBinding;
 pub(crate) use runtime_leases::ListenerInstallMode;
 pub(crate) use runtime_leases::SubscriberActivity;
 pub(crate) use runtime_leases::ThreadRuntimeLease;
+pub(crate) use runtime_leases::Unload;
+pub(crate) use runtime_leases::UnloadBlock;
 
 pub(crate) struct PendingThreadResumeRequest {
     pub(crate) request_id: ConnectionRequestId,
@@ -553,7 +555,7 @@ async fn stop_replay(stop: Option<watch::Sender<()>>) {
 
 struct ThreadEntry {
     state: Arc<Mutex<ThreadState>>,
-    subscriptions: HashMap<ConnectionId, Option<watch::Sender<()>>>,
+    subscriptions: HashMap<ConnectionId, runtime_leases::Subscription>,
     has_connections_watcher: watch::Sender<bool>,
     subscriber_activity: watch::Sender<SubscriberActivity>,
     runtime_leases: runtime_leases::RuntimeLeases,
@@ -785,17 +787,10 @@ impl ThreadStateManager {
     pub(crate) async fn remove_thread_state(&self, thread_id: ThreadId) {
         let thread_state = {
             let mut state = self.state.lock().await;
-            self.subscription_lifetimes.remove_thread(thread_id);
             self.unregister_listener_command_tx(thread_id);
-            let thread_state = state
-                .threads
-                .remove(&thread_id)
-                .map(|thread_entry| thread_entry.state);
-            state.thread_ids_by_connection.retain(|_, thread_ids| {
-                thread_ids.remove(&thread_id);
-                !thread_ids.is_empty()
-            });
-            thread_state
+            state
+                .take_entry(thread_id, &self.subscription_lifetimes)
+                .map(|entry| entry.state)
         };
 
         if let Some(thread_state) = thread_state {
@@ -811,7 +806,7 @@ impl ThreadStateManager {
         }
     }
 
-    /// Removes an unsubscribed listener's entry without clearing a replacement's state.
+    /// Removes an unowned listener without clearing a replacement's state.
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "the listener generation must stay fixed while removing its map entry"
@@ -825,13 +820,14 @@ impl ThreadStateManager {
         let mut thread_state = expected.lock().await;
         let mut state = self.state.lock().await;
         if thread_state.listener_generation != generation
-            || !state.threads.get(&thread_id).is_some_and(|entry| {
-                Arc::ptr_eq(&entry.state, expected) && entry.subscriptions.is_empty()
-            })
+            || !state
+                .threads
+                .get(&thread_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.state, expected) && !entry.has_viewers())
         {
             return false;
         }
-        state.threads.remove(&thread_id);
+        state.take_entry(thread_id, &self.subscription_lifetimes);
         self.unregister_listener_command_tx(thread_id);
         thread_state.clear_listener();
         true
@@ -872,7 +868,11 @@ impl ThreadStateManager {
         let previous = {
             let mut state = self.state.lock().await;
             let entry = state.threads.get_mut(&thread_id)?;
-            entry.subscriptions.get_mut(&connection_id)?.replace(stop)
+            entry
+                .subscriptions
+                .get_mut(&connection_id)?
+                .replay
+                .replace(stop)
         };
         stop_replay(previous).await;
         Some(stopped)
@@ -900,11 +900,18 @@ impl ThreadStateManager {
                 }
             }
             self.subscription_lifetimes.remove(connection_id, thread_id);
-            state.threads.get_mut(&thread_id).and_then(|thread_entry| {
-                let stop = thread_entry.subscriptions.remove(&connection_id);
-                thread_entry.update_has_connections();
-                stop.flatten()
-            })
+            let sub = state.threads.get_mut(&thread_id).and_then(|entry| {
+                let sub = entry.subscriptions.remove(&connection_id);
+                entry.update_has_connections();
+                sub
+            });
+            if sub
+                .as_ref()
+                .is_some_and(|sub| matches!(sub.view, runtime_leases::View::Explicit))
+            {
+                state.release_view(thread_id, connection_id);
+            }
+            sub.and_then(|sub| sub.replay)
         };
         stop_replay(stop).await;
         true
@@ -943,7 +950,11 @@ impl ThreadStateManager {
             .or_default()
             .insert(thread_id);
         let thread_entry = state.threads.entry(thread_id).or_default();
-        thread_entry.subscriptions.entry(connection_id).or_default();
+        thread_entry
+            .subscriptions
+            .entry(connection_id)
+            .or_default()
+            .view = runtime_leases::View::Explicit;
         self.subscription_lifetimes.insert(connection_id, thread_id);
         thread_entry.update_has_connections();
         true

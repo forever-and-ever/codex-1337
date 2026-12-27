@@ -75,7 +75,7 @@ impl ThreadRequestProcessor {
                 }
                 Some(interrupted)
             };
-            if child && interrupted_turn().await.is_none() {
+            if (child || !thread.needs_runtime_recovery()) && interrupted_turn().await.is_none() {
                 continue;
             }
             if let Err(err) = self
@@ -88,10 +88,10 @@ impl ThreadRequestProcessor {
             }
             // Recheck the queue receipt and paid ownership after the storage barrier.
             let interrupted = interrupted_turn().await;
+            if interrupted.is_none() && (child || !thread.needs_runtime_recovery()) {
+                continue;
+            }
             if child {
-                if interrupted.is_none() {
-                    continue;
-                }
                 snapshot.paid_children.insert(thread_id.to_string());
             }
             snapshot.loaded.insert(thread_id.to_string());

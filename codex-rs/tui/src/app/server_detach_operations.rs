@@ -250,10 +250,6 @@ impl App {
         DetachPlan { targets, voice }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "The target channel was checked against the detach receipt before mutation."
-    )]
     pub(in crate::app) async fn finish_detach_plan(
         &mut self,
         plan: &DetachPlan,
@@ -285,7 +281,8 @@ impl App {
                     let drafts = self
                         .take_unsent_thread_operations(target.thread_id, &target.store)
                         .await;
-                    self.pause_detached_thread_input(target).await;
+                    self.pause_detached_thread_input(target.thread_id, &target.store)
+                        .await;
                     let parent = self
                         .side_threads
                         .get(&target.thread_id)
@@ -321,24 +318,8 @@ impl App {
                     ));
                 }
                 (DetachKind::Conversation, Ok(())) => {
-                    let thread_id = target.thread_id;
-                    let drafts = self
-                        .take_unsent_thread_operations(thread_id, &target.store)
+                    self.finish_conversation_detach(target.thread_id, &target.store)
                         .await;
-                    self.thread_event_channels
-                        .get_mut(&thread_id)
-                        .expect("matching detach target checked")
-                        .mark_replay_only();
-                    self.abort_thread_event_listener(thread_id);
-                    self.pending_server_profiles.remove(&thread_id);
-                    self.pause_detached_thread_input(target).await;
-                    self.restore_submission_drafts(
-                        thread_id,
-                        Some(&target.store),
-                        drafts,
-                        DraftDisposition::Edit,
-                    )
-                    .await;
                 }
                 (DetachKind::Conversation, Err(error)) => {
                     tracing::warn!(thread_id = %target.thread_id, %error, "unsubscribe not confirmed; local attachment retained");
@@ -347,15 +328,39 @@ impl App {
         }
     }
 
-    async fn pause_detached_thread_input(&mut self, target: &DetachTarget) {
-        let thread_id = target.thread_id;
+    pub(in crate::app) async fn finish_conversation_detach(
+        &mut self,
+        thread_id: ThreadId,
+        store: &Arc<Mutex<ThreadEventStore>>,
+    ) {
+        let Some(channel) = self
+            .thread_event_channels
+            .get_mut(&thread_id)
+            .filter(|channel| Arc::ptr_eq(&channel.store, store))
+        else {
+            return;
+        };
+        channel.mark_replay_only();
+        self.abort_thread_event_listener(thread_id);
+        self.pending_server_profiles.remove(&thread_id);
+        let drafts = self.take_unsent_thread_operations(thread_id, store).await;
+        self.pause_detached_thread_input(thread_id, store).await;
+        self.restore_submission_drafts(thread_id, Some(store), drafts, DraftDisposition::Edit)
+            .await;
+    }
+
+    async fn pause_detached_thread_input(
+        &mut self,
+        thread_id: ThreadId,
+        store: &Arc<Mutex<ThreadEventStore>>,
+    ) {
         if self.chat_widget.thread_id() == Some(thread_id) {
             self.chat_widget.pause_unavailable_thread();
         }
         if let Some(input) = self.agents_overview.input_states.get_mut(&thread_id) {
             input.pause_unavailable_thread();
         }
-        if let Some(input) = target.store.lock().await.input_state.as_mut() {
+        if let Some(input) = store.lock().await.input_state.as_mut() {
             input.pause_unavailable_thread();
         }
     }

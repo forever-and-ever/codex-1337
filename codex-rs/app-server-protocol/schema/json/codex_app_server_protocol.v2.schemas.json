@@ -3141,6 +3141,30 @@
             },
             "method": {
               "enum": [
+                "thread/unload"
+              ],
+              "title": "Thread/unloadRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadUnloadParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/unloadRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/unsubscribe"
               ],
               "title": "Thread/unsubscribeRequestMethod",
@@ -33556,6 +33580,25 @@
         "threadId"
       ],
       "title": "ThreadUnarchivedNotification",
+      "type": "object"
+    },
+    "ThreadUnloadParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Release the caller's view and unload an idle saved chat. A refusal keeps the view.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "title": "ThreadUnloadParams",
+      "type": "object"
+    },
+    "ThreadUnloadResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "ThreadUnloadResponse",
       "type": "object"
     },
     "ThreadUnreadPosition": {
