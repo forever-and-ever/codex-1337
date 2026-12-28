@@ -93,10 +93,10 @@ if [ ! -d "$payload" ]; then
     # Cargo trims Rust paths, not __FILE__ in bundled C sources.
     export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
     STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local \
-        --bin codex --bin codex-code-mode-host --bin codex-wrangler-bridge
+        --bin codex --bin codex-code-mode-host
 
     "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local"
-    for executable in codex codex-code-mode-host codex-wrangler-bridge; do
+    for executable in codex codex-code-mode-host; do
         install -Dm755 "$CARGO_TARGET_DIR/local/$executable" \
             "$package/bin/$executable"
     done
@@ -126,18 +126,20 @@ if [ -n "$stage" ] && [ ! -d "$payload" ]; then
     mv "$stage/package" "$payload"
 fi
 
-for executable in codex codex-code-mode-host codex-wrangler-bridge; do
-    [ -x "$payload/bin/$executable" ] || die "payload lacks $executable"
-done
 [ -f "$payload/distribution" ] || die 'payload provenance is absent'
-
 if [ "$check" = yes ]; then
     (cd "$payload"; sha256sum --quiet -c SHA256SUMS)
+fi
+for executable in codex codex-code-mode-host; do
+    [ -x "$payload/bin/$executable" ] || die "payload lacks $executable"
+    if [ "$check" = yes ]; then
+        "$payload/bin/$executable" --help >/dev/null
+    fi
+done
+
+if [ "$check" = yes ]; then
     version=$("$payload/bin/codex" --version)
     [ "$version" = "codex-cli $codex_version-1337" ] || die 'unexpected CLI version'
-    for executable in codex codex-code-mode-host codex-wrangler-bridge; do
-        "$payload/bin/$executable" --help >/dev/null
-    done
     printf 'verified %s\n' "$version"
     exit 0
 fi
@@ -165,29 +167,20 @@ mv -Tf "$next" "$distribution_root/current"
 
 if [ "$channel" = staging ]; then
     python3 "$root/scripts/local_integration.py" install-staging "$install_root"
+    python3 "$root/scripts/local_integration.py" prune-distributions \
+        "$distribution_root" --previous "$previous"
+    printf 'installed staging Codex %s-1337 from %s; run codex-staging\n' \
+        "$codex_version" "$short_revision"
 else
     python3 "$root/scripts/local_integration.py" install-launcher \
         "$distribution_root" "$install_root/bin/codex"
-    for executable in codex-code-mode-host codex-wrangler-bridge; do
-        next="$install_root/bin/.$executable.$$"
-        ln -s "$distribution_root/current/bin/$executable" "$next"
-        mv -Tf "$next" "$install_root/bin/$executable"
-    done
+    next="$install_root/bin/.codex-code-mode-host.$$"
+    ln -s "$distribution_root/current/bin/codex-code-mode-host" "$next"
+    mv -Tf "$next" "$install_root/bin/codex-code-mode-host"
     next="$install_root/share/zsh/site-functions/._codex.$$"
     ln -s "$distribution_root/current/_codex" "$next"
     mv -Tf "$next" "$install_root/share/zsh/site-functions/_codex"
 
     python3 "$root/scripts/local_integration.py" install "$install_root"
-fi
-
-if [ "$channel" = staging ]; then
-    python3 "$root/scripts/local_integration.py" prune-distributions \
-        "$distribution_root" --previous "$previous"
-fi
-
-if [ "$channel" = staging ]; then
-    printf 'installed staging Codex %s-1337 from %s; run codex-staging\n' \
-        "$codex_version" "$short_revision"
-else
     printf 'installed Codex %s-1337 from %s\n' "$codex_version" "$short_revision"
 fi

@@ -125,7 +125,6 @@ members = [
     "websocket-client",
     "windows-sandbox-rs/tests/support",
     "windows-sandbox-service",
-    "wrangler-bridge",
     "workload-identity",
     "utils/absolute-path",
     "utils/audio",

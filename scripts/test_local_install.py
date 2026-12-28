@@ -152,15 +152,10 @@ class LocalInstallTest(unittest.TestCase):
             config, data, prefix = (root / name for name in ("config", "data", "local"))
             units = config / "systemd/user"
             units.mkdir(parents=True)
-            (units / "codex-wrangler.service").touch()
-            roster = data / "codex-wrangler/roster.json"
-            roster.parent.mkdir(parents=True)
-            roster.write_text("preserve")
-            binary = prefix / "bin/codex-wrangler"
-            binary.parent.mkdir(parents=True)
-            binary.symlink_to(
-                data / "codex-1337/distributions/current/bin/codex-wrangler"
-            )
+            (prefix / "bin").mkdir(parents=True)
+            state = data / "codex-1337/state"
+            state.parent.mkdir(parents=True)
+            state.write_text("preserve")
             with (
                 patch.dict(
                     os.environ,
@@ -172,7 +167,6 @@ class LocalInstallTest(unittest.TestCase):
                 self.assertEqual(
                     [call.args for call in systemctl.call_args_list],
                     [
-                        ("disable", "--now", "codex-wrangler.service"),
                         ("daemon-reload",),
                         (
                             "enable",
@@ -183,7 +177,6 @@ class LocalInstallTest(unittest.TestCase):
                         ("start", "--no-block", "codex-app-server-refresh.service"),
                     ],
                 )
-                self.assertFalse(binary.is_symlink())
                 production_unit = (units / local_integration.UNITS[0]).read_text()
                 self.assertIn(
                     str(prefix / "bin/codex"),
@@ -262,7 +255,7 @@ class LocalInstallTest(unittest.TestCase):
                     [unit.name for unit in units.iterdir()],
                     ["codex-clipboard-keeper.service"],
                 )
-                self.assertEqual(roster.read_text(), "preserve")
+                self.assertEqual(state.read_text(), "preserve")
 
     def test_launcher_preserves_arguments_and_refuses_unowned_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

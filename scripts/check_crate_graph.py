@@ -34,7 +34,6 @@ BOUNDARIES = {
     "codex-app-server-client": {"codex-app-server", "codex-exec"},
     "codex-app-server-daemon": {"codex-core"},
     "codex-app-server-transport": {"codex-core"},
-    "codex-wrangler-bridge": BACKEND,
     "codex-protocol": BACKEND,
     "codex-app-server-protocol": BACKEND,
     "codex-app-server-remote-client": BACKEND,

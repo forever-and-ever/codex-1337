@@ -5301,24 +5301,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-wrangler-bridge"
-version = "0.180.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "codex-app-server-protocol",
- "codex-install-context",
- "codex-uds",
- "codex-utils-home-dir",
- "futures",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
 name = "color-eyre"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

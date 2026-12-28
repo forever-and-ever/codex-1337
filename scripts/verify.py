@@ -218,19 +218,13 @@ def check_paths(executable: Path, directory: Path) -> None:
 
 def check_build(modules: set[Path], directory: Path) -> None:
     # Keep the expected inputs independent of the binaries' actual depfiles.
-    def helper_inputs(*specific: str) -> set[Path]:
-        crates = ("protocol/", "utils/string/", *specific)
-        return {
-            path
-            for path in modules
-            if path.relative_to(ROOT / "codex-rs").as_posix().startswith(crates)
-        }
-
-    for binary, required in (
-        ("codex", modules),
-        ("codex-wrangler-bridge", helper_inputs("app-server-protocol/", "history/")),
-        ("codex-code-mode-host", helper_inputs("utils/output-truncation/")),
-    ):
+    host_crates = ("protocol/", "utils/string/", "utils/output-truncation/")
+    host = {
+        path
+        for path in modules
+        if path.relative_to(ROOT / "codex-rs").as_posix().startswith(host_crates)
+    }
+    for binary, required in (("codex", modules), ("codex-code-mode-host", host)):
         check_paths(directory / binary, directory)
         actual = dependencies(directory / f"{binary}.d") & modules
         if actual != required:

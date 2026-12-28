@@ -102,7 +102,7 @@ def verify(bundle: Path, identity: str, digest: str) -> str:
         or "channel" in fields
     ):
         raise ValueError("release provenance does not match its production identity")
-    for exe in ("codex", "codex-code-mode-host", "codex-wrangler-bridge", "codex-pull"):
+    for exe in ("codex", "codex-code-mode-host", "codex-pull"):
         if not os.access(bundle / "bin" / exe, os.X_OK):
             raise ValueError(f"release is missing executable {exe}")
     result = subprocess.check_output(

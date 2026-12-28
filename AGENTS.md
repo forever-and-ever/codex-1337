@@ -17,7 +17,6 @@ codex-1337: downstream fork of openai/codex; Linux and fullscreen TUI only
 - Fork features in fork files; upstream seams only: module, call, match arm, fork state field
 - Fork methods on upstream types in fork submodules; add fork traits, never extend upstream traits
 - Dropped capability: set `Stage::Removed`, delete all dedicated code and files; widespread upstream edits → one inert stub
-- Delete dead fork code
 - Conflicts: apply fork intent to new upstream code; no upstream deletions until tree compiles
 - Keep macOS and Windows code for merges; never validate or repair; delete only for another reason
 - Exclusive states: one enum; no flag or `Option` restates a fact another value owns

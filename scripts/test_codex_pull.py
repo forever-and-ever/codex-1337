@@ -50,8 +50,7 @@ class PullTest(unittest.TestCase):
                 binary = bundle / "bin/codex"
                 binary.write_text("#!/bin/sh\necho codex-cli 1.2.3-1337\n")
                 binary.chmod(0o755)
-                for helper in ("codex-code-mode-host", "codex-wrangler-bridge"):
-                    shutil.copy2(binary, bundle / "bin" / helper)
+                shutil.copy2(binary, bundle / "bin/codex-code-mode-host")
                 shutil.copy2(SCRIPTS / "codex-pull", bundle / "bin")
                 shutil.copy2(SCRIPTS / "local_integration.py", bundle / "libexec")
                 (bundle / "distribution").write_text(

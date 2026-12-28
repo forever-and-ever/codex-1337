@@ -27,7 +27,7 @@ if [ -f "$launcher" ] && [ ! -L "$launcher" ] \
     rm -f -- "$launcher"
 fi
 
-for executable in codex codex-code-mode-host codex-wrangler-bridge codex-wrangler; do
+for executable in codex codex-code-mode-host; do
     link="$install_root/bin/$executable"
     [ -L "$link" ] || continue
     [ "$(readlink "$link")" = "$distribution_root/current/bin/$executable" ] || continue

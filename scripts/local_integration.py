@@ -280,7 +280,6 @@ def integrate(action: str, install_root: Path) -> None:
     if not install_root.is_absolute() or any(c in str(install_root) for c in "\r\n"):
         raise ValueError("install_root must be absolute and contain no line breaks")
     unit_dir = xdg("XDG_CONFIG_HOME", ".config") / "systemd/user"
-    data = xdg("XDG_DATA_HOME", ".local/share")
     if action in ("install", "check-service"):
         if in_headless_domain():
             # The active .path unit observes the launcher's atomic replacement.
@@ -294,18 +293,6 @@ def integrate(action: str, install_root: Path) -> None:
             return
         if action == "check-service":
             return
-    legacy_unit = unit_dir / "codex-wrangler.service"
-    if legacy_unit.exists():
-        systemctl("disable", "--now", legacy_unit.name)
-        legacy_unit.unlink()
-    (unit_dir / "codex-wrangler.service.d/90-local.conf").unlink(missing_ok=True)
-    (data / "applications/codex-wrangler.desktop").unlink(missing_ok=True)
-    legacy_binary = install_root / "bin/codex-wrangler"
-    if legacy_binary.is_symlink() and legacy_binary.readlink() == (
-        data / "codex-1337/distributions/current/bin/codex-wrangler"
-    ):
-        legacy_binary.unlink()
-
     if action == "uninstall":
         systemctl("disable", "--now", UNITS[2], UNITS[0])
         for name in UNITS:
