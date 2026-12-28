@@ -422,9 +422,8 @@ impl EventProcessorWithJsonOutput {
             ResponseItem::ToolSearchCall { call_id, .. } => {
                 (call_id.map(RawCall::Search), "tool_search".into())
             }
-            // Native image responses have no live typed item. The image tool extension
-            // emits a typed item for a function call, which follows the keyed path above.
-            ResponseItem::ImageGenerationCall { .. } => (None, "image_generation".into()),
+            // Core emits a typed image item whenever the response has an ID.
+            ResponseItem::ImageGenerationCall { id: None, .. } => (None, "image_generation".into()),
             ResponseItem::LocalShellCall {
                 status: LocalShellStatus::Completed,
                 ..

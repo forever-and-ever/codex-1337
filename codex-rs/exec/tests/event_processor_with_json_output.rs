@@ -119,14 +119,18 @@ async fn json_reports_tool_attempts_without_thread_items() -> anyhow::Result<()>
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|event| event["item"]["type"] == "tool_call")
         .collect::<Vec<_>>();
-    let [image, start, end, missing] = events.as_slice() else {
+    let [image, generated_end, start, end, missing] = events.as_slice() else {
         panic!("unexpected tool events: {events:?}");
     };
     let generated =
         json!({"type": "tool_call", "tool": "image_generation", "id": image["item"]["id"]});
     let cell = json!({"type": "tool_call", "tool": "exec", "id": start["item"]["id"]});
     let unknown = json!({"type": "tool_call", "tool": "unknown_tool", "id": missing["item"]["id"]});
-    assert_eq!(*image, json!({"type": "item.completed", "item": generated}));
+    assert_eq!(*image, json!({"type": "item.started", "item": generated}));
+    assert_eq!(
+        *generated_end,
+        json!({"type": "item.completed", "item": generated})
+    );
     assert_eq!(*start, json!({"type": "item.started", "item": cell}));
     assert_eq!(*end, json!({"type": "item.completed", "item": cell}));
     assert_eq!(*missing, json!({"type": "item.completed", "item": unknown}));
