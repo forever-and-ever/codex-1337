@@ -160,7 +160,7 @@ async fn recover_farm(home: &TempDir, provider: &MockServer) -> Result<()> {
     )?;
     let child_id = child.as_str().context("child id")?;
     assert!(snapshot.paid_children.contains(child_id), "{snapshot:?}");
-    let turn = &snapshot.interrupted[child_id].turn_id;
+    let turn = &snapshot.turns[child_id].turn_id;
     restored.store(true, Ordering::Release);
     let log = home.path().join("successor.log");
     let mut successor =

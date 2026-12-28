@@ -315,6 +315,7 @@ mod retained_context;
 mod review;
 mod rollout_budget;
 mod rollout_reconstruction;
+mod rollover;
 mod sampling_interrupt;
 mod service_tier;
 mod worker_stop;

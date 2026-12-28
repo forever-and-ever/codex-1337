@@ -761,6 +761,7 @@ pub(crate) async fn run_turn(
             sess.record_reasoning_effort_override(step_context.as_ref())
                 .await;
 
+            sess.deliver_rollover_call(&turn_context).await;
             // Construct the input that we will send to the model.
             let sampling_request_input = SamplingInput::capture(&sess, &turn_context)
                 .instrument(trace_span!("run_turn.prepare_sampling_request_input"))
@@ -1013,6 +1014,9 @@ pub(crate) async fn run_turn(
                 }
 
                 if !needs_follow_up {
+                    if has_final_answer {
+                        turn_context.acknowledge_rollover(final_answer.as_deref());
+                    }
                     last_agent_message =
                         final_answer.or_else(|| completion_hooks.last_assistant_message.clone());
                     let stop_outcome = completion_hooks

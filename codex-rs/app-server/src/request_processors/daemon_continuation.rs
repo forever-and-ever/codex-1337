@@ -1,10 +1,12 @@
 //! Attempts one new continuation turn immediately after daemon thread restoration.
-//! Completed or superseded work is discarded; recovery never waits for a later idle event.
+//! Only an acknowledged rollover pause can continue a completed turn.
+//! Superseded work is discarded; recovery never waits for a later idle event.
 //! Permissions and the saved local executor selection must match the resumed runtime.
 
 use super::ThreadRequestProcessor;
 use codex_app_server_protocol::ThreadEnvironment;
-use codex_app_server_transport::daemon_recovery::InterruptedTurn;
+use codex_app_server_transport::daemon_recovery::RecoveryReason;
+use codex_app_server_transport::daemon_recovery::RecoveryTurn;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -20,7 +22,7 @@ use codex_protocol::protocol::TurnAbortedEvent;
 use codex_rollout::RolloutItem;
 
 impl ThreadRequestProcessor {
-    pub(crate) async fn continue_daemon_turn(&self, thread_id: &str, saved: InterruptedTurn) {
+    pub(crate) async fn continue_daemon_turn(&self, thread_id: &str, saved: RecoveryTurn) {
         let Ok(thread_id) = ThreadId::from_string(thread_id) else {
             return;
         };
@@ -33,7 +35,7 @@ impl ThreadRequestProcessor {
         let history = match codex_rollout::RolloutRecorder::load_rollout_items(&path).await {
             Ok((history, _, _)) => history,
             Err(err) => {
-                tracing::warn!(%thread_id, %err, "failed to read interrupted turn history");
+                tracing::warn!(%thread_id, %err, "failed to read daemon recovery history");
                 return;
             }
         };
@@ -52,15 +54,27 @@ impl ThreadRequestProcessor {
         };
         if !matches!(&history[start], RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
             if event.turn_id == saved.turn_id)
-            || history[start..].iter().any(|item| match item.event_msg() {
-                Some(EventMsg::TurnComplete(event)) => event.turn_id == saved.turn_id,
-                Some(EventMsg::TurnAborted(event)) => event
-                    .turn_id
-                    .as_ref()
-                    .is_none_or(|turn_id| turn_id == &saved.turn_id),
-                _ => false,
-            })
         {
+            return;
+        }
+        let mut completed = false;
+        for item in &history[start..] {
+            match item.event_msg() {
+                Some(EventMsg::TurnComplete(done)) if done.turn_id == saved.turn_id => {
+                    if saved.reason == RecoveryReason::Interrupted || done.error.is_some() {
+                        return;
+                    }
+                    completed = true;
+                }
+                Some(EventMsg::TurnAborted(event))
+                    if event.turn_id.as_ref().is_none_or(|id| id == &saved.turn_id) =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if saved.reason == RecoveryReason::RolloverPause && !completed {
             return;
         }
         let previous_context = history.iter().rev().find_map(|item| match item {
@@ -88,6 +102,7 @@ impl ThreadRequestProcessor {
             return;
         }
         match thread.has_paid_openrouter_step(&saved.turn_id).await {
+            Ok(true) if saved.reason == RecoveryReason::RolloverPause => return,
             Ok(true) => {
                 if let Err(error) = thread
                     .recover_openrouter_step(codex_protocol::turn_input::RecoverTurnRequest {
@@ -112,13 +127,24 @@ impl ThreadRequestProcessor {
         let Some(previous_context) = previous_context else {
             return;
         };
+        let (trigger, message) = match saved.reason {
+            RecoveryReason::Interrupted => (
+                "daemon_recovery",
+                "The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
+            ),
+            RecoveryReason::RolloverPause => (
+                "rollover_resume",
+                "The server rollover is complete. Please restart now. Continue from your checkpoint; check the current state before repeating any actions.",
+            ),
+        };
         let continuation = ContextualUserFragment::into(InternalModelContextFragment::new(
-            InternalContextSource::from_static("daemon_recovery"),
-            "The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
+            InternalContextSource::from_static(trigger),
+            message,
         ));
         let request = TurnInputRequest::new(TurnInput::ResponseItem(continuation)).on_start(
             TurnStartOptions {
-                turn_trigger: Some("daemon_recovery".to_string()),
+                turn_trigger: Some(trigger.to_string()),
+                prompt_cache_ttl: saved.prompt_cache_ttl,
                 final_output_json_schema: saved.output_schema,
                 service_tier: saved.service_tier,
                 cyber_access_program: saved.cyber_access_program,
@@ -126,21 +152,22 @@ impl ThreadRequestProcessor {
                 ..Default::default()
             },
         );
-        // Close the old turn in persisted history before exposing a new running turn.
-        if let Err(err) = thread
-            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::TurnAborted(
-                TurnAbortedEvent {
-                    root_turn_id: None,
-                    turn_id: Some(saved.turn_id.clone()),
-                    client_turn_id: saved.client_turn_id,
-                    reason: TurnAbortReason::Interrupted,
-                    error: None,
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                },
-            ))])
-            .await
+        // A cooperative pause already has a successful terminal record.
+        if saved.reason == RecoveryReason::Interrupted
+            && let Err(err) = thread
+                .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::TurnAborted(
+                    TurnAbortedEvent {
+                        root_turn_id: None,
+                        turn_id: Some(saved.turn_id.clone()),
+                        client_turn_id: saved.client_turn_id,
+                        reason: TurnAbortReason::Interrupted,
+                        error: None,
+                        started_at: None,
+                        completed_at: None,
+                        duration_ms: None,
+                    },
+                ))])
+                .await
         {
             tracing::warn!(%thread_id, %err, "failed to close interrupted turn history");
             return;
@@ -151,7 +178,11 @@ impl ThreadRequestProcessor {
                     &self.outgoing,
                     &self.thread_state_manager,
                     thread_id,
-                    "Resuming interrupted work".to_string(),
+                    match saved.reason {
+                        RecoveryReason::Interrupted => "Resuming interrupted work",
+                        RecoveryReason::RolloverPause => "Resuming after server rollover",
+                    }
+                    .to_string(),
                 )
                 .await;
             }

@@ -5355,6 +5355,9 @@
       ],
       "type": "object"
     },
+    "ServerRolloverCallParams": {
+      "type": "object"
+    },
     "SessionMigration": {
       "properties": {
         "cwd": {
@@ -8185,6 +8188,31 @@
         "params"
       ],
       "title": "InitializeRequest",
+      "type": "object"
+    },
+    {
+      "description": "Ask active independent chats to checkpoint for a pending managed upgrade.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "server/rolloverCall"
+          ],
+          "title": "Server/rolloverCallRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ServerRolloverCallParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Server/rolloverCallRequest",
       "type": "object"
     },
     {

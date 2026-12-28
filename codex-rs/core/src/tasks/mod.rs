@@ -1123,6 +1123,9 @@ impl Session {
         };
         let private_guardian_completion =
             matches!(event, EventMsg::TurnComplete(_)) && self.is_private_guardian_reviewer().await;
+        if !sampling_interrupted && stop_cause.is_none() {
+            self.park_rollover(&turn_context, &event);
+        }
         self.finish_turn_diff(&turn_context, &event).await;
         let cleared_active_turn = {
             let _publication;

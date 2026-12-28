@@ -36,6 +36,183 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::Message;
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Finish {
+    Pause,
+    Done,
+    Commentary,
+    Superseded,
+}
+
+// One chat can see the notice after a tool. The other's answer is already
+// in flight: even an exact match cannot acknowledge a request it never saw.
+#[cfg(unix)]
+#[test_case::test_case(Finish::Pause; "acknowledged")]
+#[test_case::test_case(Finish::Done; "completed_normally")]
+#[test_case::test_case(Finish::Commentary; "progress_is_not_an_answer")]
+#[test_case::test_case(Finish::Superseded; "new_work_wins")]
+#[tokio::test]
+async fn managed_rollover_call(finish: Finish) -> Result<()> {
+    use core_test_support::responses;
+
+    let home = TempDir::new()?;
+    let (release, gate) = oneshot::channel();
+    let (finish_other, other_gate) = oneshot::channel();
+    let pause = "Checkpoint saved.\nPaused for server rollover.";
+    let answer = if finish == Finish::Done {
+        "Finished."
+    } else {
+        pause
+    };
+    let mut reply = responses::ev_assistant_message("reply", answer);
+    if finish == Finish::Commentary {
+        reply["item"]["phase"] = json!("commentary");
+    }
+    let (mock, _completions) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            body: responses::sse(vec![
+                responses::ev_response_created("work"),
+                responses::ev_function_call("step", "list_mcp_resources", "{}"),
+                responses::ev_completed("work"),
+            ]),
+        }],
+        vec![stream_chunk(Some(other_gate), pause)?],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("answer"),
+                reply,
+                responses::ev_completed("answer"),
+            ]),
+        }],
+        vec![stream_chunk(None, "Continued.")?],
+    ])
+    .await;
+    create_config_toml(home.path(), mock.uri(), "never")?;
+    let socket = home.path().join("control/server.sock");
+    let mut server = spawn_server(home.path(), &socket)?;
+    let mut client = connect_default_daemon_client(&socket).await?;
+    let chat = start_thread(&mut client, 2, json!({})).await?.thread;
+    start_turn(&mut client, 3, &chat.id).await?;
+    wait_for_requests(&mock, 1).await?;
+    let (source, invited) = if finish == Finish::Done {
+        ("tui_side_chat", 1)
+    } else {
+        ("agent_created_thread", 2)
+    };
+    let other = start_thread(&mut client, 4, json!({"threadSource":source}))
+        .await?
+        .thread;
+    start_turn(&mut client, 5, &other.id).await?;
+    wait_for_requests(&mock, 2).await?;
+    let call = "server/rolloverCall";
+    assert_eq!(
+        request(&mut client, 6, call, json!({})).await?,
+        json!({"status":"notPending"})
+    );
+    super::connection_handling_websocket_unix::send_sighup(&server)?;
+    let notification = timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let result = request(&mut client, 7, call, json!({})).await?;
+            if result["status"] != "notPending" {
+                break Ok::<_, anyhow::Error>(result);
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    assert_eq!(notification, json!({"status":"pending","invited":invited}));
+    assert_eq!(
+        request(&mut client, 8, call, json!({})).await?,
+        json!({"status":"pending","invited":0})
+    );
+    release.send(()).expect("first step waiting");
+    if finish == Finish::Superseded {
+        wait_for_completion(&mut client).await?;
+        start_turn(&mut client, 9, &chat.id).await?;
+        wait_for_requests(&mock, 4).await?;
+    }
+    finish_other.send(()).expect("other chat waiting");
+    wait_success(&mut server).await?;
+    let requests = mock.requests().await;
+    assert_eq!(
+        requests.len(),
+        if finish == Finish::Superseded { 4 } else { 3 }
+    );
+    let step = std::str::from_utf8(&requests[2])?;
+    assert_eq!(
+        step.matches("The user requested a server rollover.")
+            .count(),
+        1
+    );
+    let saved = daemon_recovery::read_snapshot(&daemon_recovery_file_path(home.path()))?;
+    assert!(!saved.turns.contains_key(&other.id));
+    assert_eq!(
+        saved.turns.get(&chat.id).map(|s| s.reason),
+        (finish == Finish::Pause).then_some(daemon_recovery::RecoveryReason::RolloverPause)
+    );
+    if finish != Finish::Pause {
+        return Ok(());
+    }
+    let mut successor = spawn_server(home.path(), &socket)?;
+    wait_for_requests(&mock, 4).await?;
+    request_shutdown(&successor, &socket).await?;
+    wait_success(&mut successor).await?;
+    let requests = mock.requests().await;
+    assert_eq!(requests.len(), 4);
+    let continuation = std::str::from_utf8(&requests[3])?;
+    assert!(continuation.contains("Checkpoint saved."));
+    assert_eq!(continuation.matches("Please restart now.").count(), 1);
+    assert!(!continuation.contains("interrupted the previous turn"));
+    let (history, _, _) =
+        RolloutRecorder::load_rollout_items(&chat.path.context("rollout path")?).await?;
+    let mut notices = Vec::new();
+    for item in &history {
+        match item.event_msg() {
+            Some(EventMsg::TurnAborted(_)) => panic!("pause recorded as interruption"),
+            Some(EventMsg::ItemCompleted(event))
+                if let codex_protocol::items::TurnItem::Arrival(row) = &event.item
+                    && row.kind == codex_protocol::step_admission::ArrivalKind::Injection
+                    && let codex_protocol::step_admission::ArrivalSource::Captured { blocks } =
+                        &row.source =>
+            {
+                notices.extend(blocks);
+            }
+            _ => {}
+        }
+    }
+    for needle in [
+        "The user requested a server rollover.",
+        "Please restart now.",
+    ] {
+        assert_eq!(
+            notices.iter().filter(|s| s.contains(needle)).count(),
+            1,
+            "{needle}"
+        );
+    }
+    Ok(())
+}
+
+async fn wait_for_completion(client: &mut WebSocketStream<UnixStream>) -> Result<()> {
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let Message::Text(text) = client.next().await.context("socket closed")?? else {
+                continue;
+            };
+            if let JSONRPCMessage::Notification(notification) = serde_json::from_str(&text)?
+                && notification.method == "turn/completed"
+            {
+                break;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await?
+}
+
 #[tokio::test]
 async fn managed_restart_resumes_loaded_threads_without_replaying_work() -> Result<()> {
     let home = TempDir::new()?;
@@ -804,20 +981,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     match outcome {
         "completed" => {
             release.send(()).expect("original request is waiting");
-            timeout(DEFAULT_READ_TIMEOUT, async {
-                loop {
-                    let Message::Text(text) = client.next().await.context("socket closed")?? else {
-                        continue;
-                    };
-                    if let JSONRPCMessage::Notification(notification) = serde_json::from_str(&text)?
-                        && notification.method == "turn/completed"
-                    {
-                        break;
-                    }
-                }
-                Ok::<(), anyhow::Error>(())
-            })
-            .await??;
+            wait_for_completion(&mut client).await?;
         }
         "canceled" => {
             request(
@@ -858,7 +1022,8 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     let expected = if interrupted {
         [(
             id.clone(),
-            daemon_recovery::InterruptedTurn {
+            daemon_recovery::RecoveryTurn {
+                reason: daemon_recovery::RecoveryReason::Interrupted,
                 prompt_cache_ttl: None,
                 turn_id: turn["turn"]["id"].as_str().context("turn ID")?.to_string(),
                 client_turn_id: None,
@@ -877,7 +1042,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
         daemon_recovery::RecoverySnapshot {
             paid_children: Default::default(),
             loaded: [id.clone()].into(),
-            interrupted: expected,
+            turns: expected,
         }
     );
     // Existing binaries can still read the candidate array and ignore the metadata entry.
@@ -894,7 +1059,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     if outcome == "running" {
         let mut snapshot = daemon_recovery::read_snapshot(&path)?;
         snapshot
-            .interrupted
+            .turns
             .get_mut(&id)
             .context("interrupted turn")?
             .client_turn_id = Some(client_turn_id.to_owned());
@@ -922,10 +1087,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     }
     if matches!(outcome, "different_environment" | "legacy_snapshot") {
         let mut snapshot = daemon_recovery::read_snapshot(&path)?;
-        let saved = snapshot
-            .interrupted
-            .get_mut(&id)
-            .context("interrupted turn")?;
+        let saved = snapshot.turns.get_mut(&id).context("interrupted turn")?;
         if outcome == "legacy_snapshot" {
             saved.local_environment = None;
         } else {

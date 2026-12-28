@@ -249,6 +249,7 @@ mod loaded_threads;
 mod misalignment_policy;
 mod model_defaults;
 mod question_history;
+mod rollover_call;
 pub(crate) mod thread_link_handoff;
 pub(crate) use turn_submissions::ui_requests::UiReply;
 mod navigation_config;

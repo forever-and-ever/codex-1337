@@ -5938,6 +5938,38 @@ class ServerRequestResolvedNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class ServerRolloverCallParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+
+
+class NotPendingServerRolloverCallResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    status: Annotated[
+        Literal["notPending"], Field(title="NotPendingv2::ServerRolloverCallResponseStatus")
+    ]
+
+
+class PendingServerRolloverCallResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    invited: Annotated[int, Field(ge=0)]
+    status: Annotated[Literal["pending"], Field(title="PendingServerRolloverCallResponseStatus")]
+
+
+class ServerRolloverCallResponse(
+    RootModel[NotPendingServerRolloverCallResponse | PendingServerRolloverCallResponse]
+):
+    root: Annotated[
+        NotPendingServerRolloverCallResponse | PendingServerRolloverCallResponse,
+        Field(title="ServerRolloverCallResponse"),
+    ]
+
+
 class SessionMigration(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9558,6 +9590,17 @@ class InitializeRequest(BaseModel):
     id: RequestId
     method: Annotated[Literal["initialize"], Field(title="InitializeRequestMethod")]
     params: InitializeParams
+
+
+class ServerRolloverCallRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["server/rolloverCall"], Field(title="Server/rolloverCallRequestMethod")
+    ]
+    params: ServerRolloverCallParams
 
 
 class ThreadResumeRequest(BaseModel):
@@ -17402,6 +17445,7 @@ class ExternalAgentConfigImportRecordHistoryRequest(BaseModel):
 class ClientRequest(
     RootModel[
         InitializeRequest
+        | ServerRolloverCallRequest
         | ThreadStartRequest
         | ThreadResumeRequest
         | ThreadForkRequest
@@ -17540,6 +17584,7 @@ class ClientRequest(
 ):
     root: Annotated[
         InitializeRequest
+        | ServerRolloverCallRequest
         | ThreadStartRequest
         | ThreadResumeRequest
         | ThreadForkRequest

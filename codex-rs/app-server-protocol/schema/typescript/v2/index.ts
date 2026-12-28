@@ -578,6 +578,8 @@ export type { SendAddCreditsNudgeEmailResponse } from "./SendAddCreditsNudgeEmai
 export type { ServerDiagnosticsGauge } from "./ServerDiagnosticsGauge";
 export type { ServerDiagnosticsProcess } from "./ServerDiagnosticsProcess";
 export type { ServerRequestResolvedNotification } from "./ServerRequestResolvedNotification";
+export type { ServerRolloverCallParams } from "./ServerRolloverCallParams";
+export type { ServerRolloverCallResponse } from "./ServerRolloverCallResponse";
 export type { SessionMigration } from "./SessionMigration";
 export type { SessionSource } from "./SessionSource";
 export type { SetWeeklyResetParams } from "./SetWeeklyResetParams";

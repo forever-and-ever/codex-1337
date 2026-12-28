@@ -2,7 +2,7 @@ use super::ThreadRequestProcessor;
 use super::invalid_request;
 use crate::outgoing_message::ConnectionRequestId;
 use codex_app_server_protocol::JSONRPCErrorError;
-use codex_app_server_transport::daemon_recovery::InterruptedTurn;
+use codex_app_server_transport::daemon_recovery::RecoveryTurn;
 use codex_core::CodexThread;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::ThreadId;
@@ -17,7 +17,7 @@ pub(crate) enum ThreadResumeTarget {
 
 pub(crate) enum ServerResume {
     Coordination,
-    DaemonRecovery(Option<Box<InterruptedTurn>>),
+    DaemonRecovery(Option<Box<RecoveryTurn>>),
 }
 
 impl ServerResume {

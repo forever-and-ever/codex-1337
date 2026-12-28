@@ -16,11 +16,15 @@ pub struct RecoverySnapshot {
     pub paid_children: BTreeSet<String>,
     #[serde(skip)]
     pub loaded: BTreeSet<String>,
-    pub interrupted: BTreeMap<String, InterruptedTurn>,
+    #[serde(rename = "interrupted")]
+    pub turns: BTreeMap<String, RecoveryTurn>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct InterruptedTurn {
+pub struct RecoveryTurn {
+    /// Older snapshots contain only interrupted turns.
+    #[serde(default)]
+    pub reason: RecoveryReason,
     pub turn_id: String,
     #[serde(default)]
     pub prompt_cache_ttl: Option<codex_protocol::turn_input::PromptCacheTtl>,
@@ -33,6 +37,13 @@ pub struct InterruptedTurn {
     /// Only local execution with thread-owned configuration can continue automatically.
     /// Older snapshots without this identity are reloaded without continuation.
     pub local_environment: Option<codex_app_server_protocol::ThreadEnvironment>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum RecoveryReason {
+    #[default]
+    Interrupted,
+    RolloverPause,
 }
 
 // Old servers accept the array and skip this non-thread entry during best-effort
@@ -56,7 +67,7 @@ pub fn read_snapshot(path: &Path) -> io::Result<RecoverySnapshot> {
             true
         }
     });
-    snapshot.interrupted.retain(|id, _| loaded.contains(id));
+    snapshot.turns.retain(|id, _| loaded.contains(id));
     snapshot.loaded = loaded;
     Ok(snapshot)
 }
@@ -77,7 +88,7 @@ pub fn write_candidates(path: &Path, candidates: &BTreeSet<String>) -> io::Resul
 
 pub fn write_snapshot(path: &Path, snapshot: &RecoverySnapshot) -> io::Result<()> {
     let mut saved = snapshot.loaded.clone();
-    if !snapshot.interrupted.is_empty() {
+    if !snapshot.turns.is_empty() {
         saved.insert(format!(
             "{INTERRUPTION_PREFIX}{}",
             serde_json::to_string(snapshot).map_err(io::Error::other)?

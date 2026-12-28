@@ -151,6 +151,7 @@ mod plugin_config_reload;
 mod prompt_cache;
 mod request_processors;
 mod request_serialization;
+mod rollover_call;
 mod server_request_error;
 mod shutdown;
 mod skills_watcher;
@@ -1024,6 +1025,10 @@ pub async fn run_main_with_transport_options(
                         }
                         let running_turn_count = *running_turn_count_rx.borrow();
                         shutdown_state.on_signal(signal, connections.len(), running_turn_count, &processor.turn_admission);
+                        #[cfg(unix)]
+                        if managed_daemon && matches!(shutdown_state, ShutdownState::UpgradePending) {
+                            processor.enable_rollover_call();
+                        }
                     }
                     changed = running_turn_count_rx.changed(), if shutdown_state.requested() => {
                         if changed.is_err() {

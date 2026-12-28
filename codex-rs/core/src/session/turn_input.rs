@@ -1016,6 +1016,9 @@ impl Session {
         attribution: Option<codex_history::TurnAttribution>,
     ) {
         let mut state = self.state.lock().await;
+        self.services
+            .thread_extension_data
+            .remove::<super::rollover::Pause>();
         state.last_started_turn_id = Some(turn_id.to_owned());
         if let Some(attribution) = attribution {
             state.pending_recorded_mail_sequence = 0;

@@ -551,6 +551,12 @@ client_request_definitions! {
         response: v2::FlightRecorderReadResponse,
     },
 
+    /// Ask active independent chats to checkpoint for a pending managed upgrade.
+    ServerRolloverCall => "server/rolloverCall" {
+        params: v2::ServerRolloverCallParams,
+        serialization: None,
+        response: v2::ServerRolloverCallResponse,
+    },
     #[experimental("server/diagnostics")]
     /// Read content-free, process-local diagnostics.
     ServerDiagnostics => "server/diagnostics" {

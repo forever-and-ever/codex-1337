@@ -595,7 +595,7 @@ fn send_sigterm(process: &Child, _home: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn send_sighup(process: &Child) -> Result<()> {
+pub(super) fn send_sighup(process: &Child) -> Result<()> {
     send_signal(process, "-HUP")
 }
 

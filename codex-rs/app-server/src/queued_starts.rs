@@ -24,7 +24,8 @@ impl QueuedInitializedRequest {
     pub(crate) fn needs_admission(request: &ClientRequest) -> bool {
         matches!(
             request,
-            ClientRequest::ThreadStart { .. }
+            ClientRequest::ServerRolloverCall { .. }
+                | ClientRequest::ThreadStart { .. }
                 | ClientRequest::ThreadFarm { .. }
                 | ClientRequest::ThreadFork { .. }
                 | ClientRequest::ThreadResume { .. }

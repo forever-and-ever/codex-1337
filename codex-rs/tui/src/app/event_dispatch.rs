@@ -582,6 +582,7 @@ impl App {
                     super::sidebar_close::execute(self, tui, app_server, target, action).await?;
                 }
             }
+            AppEvent::RolloverCall => self.request_rollover_call(app_server),
             AppEvent::UnloadCurrentThread(thread_id) => {
                 if self.current_displayed_thread_id() == Some(thread_id) {
                     self.unload_browser_thread(app_server, super::agents_overview_backends::AgentsOverviewThread {

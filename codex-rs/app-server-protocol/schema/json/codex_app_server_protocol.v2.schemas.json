@@ -2990,6 +2990,31 @@
           "type": "object"
         },
         {
+          "description": "Ask active independent chats to checkpoint for a pending managed upgrade.",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
+                "server/rolloverCall"
+              ],
+              "title": "Server/rolloverCallRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ServerRolloverCallParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Server/rolloverCallRequest",
+          "type": "object"
+        },
+        {
           "description": "NEW APIs",
           "properties": {
             "id": {
@@ -23590,6 +23615,53 @@
       ],
       "title": "ServerRequestResolvedNotification",
       "type": "object"
+    },
+    "ServerRolloverCallParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "ServerRolloverCallParams",
+      "type": "object"
+    },
+    "ServerRolloverCallResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "notPending"
+              ],
+              "title": "NotPendingv2::ServerRolloverCallResponseStatus",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "title": "NotPendingv2::ServerRolloverCallResponse",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "invited": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "status": {
+              "enum": [
+                "pending"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "invited",
+            "status"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "ServerRolloverCallResponse"
     },
     "SessionMigration": {
       "properties": {

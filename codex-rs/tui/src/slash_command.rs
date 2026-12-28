@@ -33,6 +33,8 @@ pub enum SlashCommand {
     Rename,
     New,
     Unload,
+    #[strum(serialize = "rollover_call")]
+    RolloverCall,
     Archive,
     Delete,
     Resume,
@@ -105,6 +107,7 @@ impl SlashCommand {
             SlashCommand::Rename => "rename the current thread",
             SlashCommand::Resume => "resume a saved chat",
             SlashCommand::Unload => "release this idle chat for another server",
+            SlashCommand::RolloverCall => "ask running tasks to pause for a pending server update",
             SlashCommand::Archive => "archive this session",
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
@@ -278,6 +281,7 @@ impl SlashCommand {
                 | SlashCommand::Status
                 | SlashCommand::AutoReset
                 | SlashCommand::Reserve
+                | SlashCommand::RolloverCall
                 | SlashCommand::Warnings
                 | SlashCommand::DebugConfig
                 | SlashCommand::Pwd
@@ -314,6 +318,7 @@ impl SlashCommand {
             | SlashCommand::Account
             | SlashCommand::Archive
             | SlashCommand::Unload
+            | SlashCommand::RolloverCall
             | SlashCommand::Resume
             | SlashCommand::Model
             | SlashCommand::Effort

@@ -8,6 +8,18 @@ use serde::Serialize;
 #[ts(export_to = "v2/")]
 pub struct ServerDiagnosticsParams {}
 
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
+#[ts(export_to = "v2/")]
+pub struct ServerRolloverCallParams {}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "status", rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum ServerRolloverCallResponse {
+    NotPending,
+    Pending { invited: u32 },
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]

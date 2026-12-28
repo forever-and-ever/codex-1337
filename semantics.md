@@ -232,6 +232,26 @@ Managed restart recovers viewers and outstanding obligations, including
 interrupted turns and paid work. A detached, quiescent cache entry alone
 is not a recovery obligation.
 
+### Rollover call
+
+Only a managed daemon already waiting for an idle upgrade can call for a
+pause. Each call addresses the current regular turns of independent saved
+chats that can continue on this server. It neither closes admission nor
+starts, interrupts or waits for work. Each addressed turn receives at most
+one notice, at its next inference. The notice never moves to another turn.
+
+An orderly pause is a successful completion of that same turn after the
+notice, with the requested acknowledgment as its final line. Neither a
+normal finish, error, interruption nor matching text without the request
+authorizes a restart. The pause belongs to that turn until superseded or
+handed to the next daemon. It is not an aborted turn.
+
+The successor may start one continuation from that checkpoint only if it
+is still the latest turn, the thread is idle, and the recovery environment
+and permission checks pass. New work wins. As with interrupted work, the
+handoff is consumed before recovery; an uncertain start is never replayed.
+Both the call and the continuation are visible model input, not human text.
+
 ## New chats
 
 Before submission an interactive draft belongs to its window and backend,

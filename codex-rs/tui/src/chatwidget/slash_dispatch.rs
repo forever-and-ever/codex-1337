@@ -384,6 +384,7 @@ impl ChatWidget {
                         .send(AppEvent::RequestSideRemoval(target, action));
                 }
             }
+            SlashCommand::RolloverCall => self.app_event_tx.send(AppEvent::RolloverCall),
             SlashCommand::Unload => {
                 if let Some(thread) = self.thread_id() {
                     self.app_event_tx
@@ -1381,6 +1382,7 @@ impl ChatWidget {
             | SlashCommand::New
             | SlashCommand::Archive
             | SlashCommand::Unload
+            | SlashCommand::RolloverCall
             | SlashCommand::Delete
             | SlashCommand::Clear
             | SlashCommand::Resume

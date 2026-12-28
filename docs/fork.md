@@ -623,6 +623,13 @@ The production and staging managed app servers start with `--managed-daemon`
 for restart recovery and channel-owned alarms. Systemd supervision alone does
 not enable these facilities.
 
+When a server update is pending, `/rollover_call` asks running top-level
+chats on that server to wind down at their next model step. It does nothing
+otherwise. Tools keep running. Repeating the command skips turns already
+notified. A chat can leave a checkpoint and end its final answer with
+`Paused for server rollover.` Only those pauses get a continuation after
+the update. Starting a new turn cancels the pending continuation.
+
 The units start inside [headless execution](#desktop-access). Their
 `--linux-sandbox-pid-namespace inherit` shares the server's private process
 view with local tools. Remote executors choose their own policy.

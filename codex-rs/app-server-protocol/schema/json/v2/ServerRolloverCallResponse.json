@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "oneOf": [
+    {
+      "properties": {
+        "status": {
+          "enum": [
+            "notPending"
+          ],
+          "title": "NotPendingv2::ServerRolloverCallResponseStatus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "NotPendingv2::ServerRolloverCallResponse",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "invited": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "pending"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "invited",
+        "status"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ServerRolloverCallResponse"
+}

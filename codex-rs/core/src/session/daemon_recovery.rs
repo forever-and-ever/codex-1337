@@ -70,6 +70,13 @@ impl Session {
                 .ok()? => {}
             _ => return None,
         }
+        self.recovery_point(&context)
+    }
+
+    pub(super) fn recovery_point(
+        &self,
+        context: &super::turn_context::TurnContext,
+    ) -> Option<(String, crate::TurnStartOptions, TurnEnvironmentSelection)> {
         let settings = context.next_step_settings.load();
         let environments = self.services.turn_environments.snapshot_now();
         // Remote identities/configuration are not persisted across daemon restarts.

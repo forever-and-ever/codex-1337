@@ -166,6 +166,7 @@ pub(crate) struct MessageProcessor {
     // The registry retains only a weak reference; keep the service for this process.
     _thread_coordination: Arc<crate::request_processors::ThreadCoordinationService>,
     pub(crate) turn_admission: TurnAdmission,
+    pub(crate) rollover_call: crate::rollover_call::RolloverCall,
     user_verification: Arc<crate::user_verification::Service>,
     outgoing: Arc<OutgoingMessageSender>,
     startup_warnings: StartupWarnings,
@@ -679,6 +680,7 @@ impl MessageProcessor {
 
         Self {
             turn_admission,
+            rollover_call: Default::default(),
             alarms,
             _alarm_worker: alarm_worker,
             _thread_coordination: thread_coordination,
@@ -884,7 +886,7 @@ impl MessageProcessor {
                 .thread_processor
                 .thread_resume(
                     ThreadResumeTarget::Server(ServerResume::DaemonRecovery(
-                        snapshot.interrupted.remove(&thread_id).map(Box::new),
+                        snapshot.turns.remove(&thread_id).map(Box::new),
                     )),
                     codex_app_server_protocol::ThreadResumeParams {
                         thread_id: thread_id.clone(),
@@ -916,7 +918,7 @@ impl MessageProcessor {
                 tracing::warn!(%thread_id,%error,"cannot restore paid child through its owner");
                 continue;
             }
-            if let Some(saved) = snapshot.interrupted.remove(&child) {
+            if let Some(saved) = snapshot.turns.remove(&child) {
                 self.thread_processor
                     .continue_daemon_turn(&child, saved)
                     .await;
@@ -1307,6 +1309,9 @@ impl MessageProcessor {
                     Ok(())
                 })
                 .await;
+            }
+            ClientRequest::ServerRolloverCall { .. } => {
+                Ok(Some(self.call_for_rollover().await.into()))
             }
             ClientRequest::ServerDiagnostics { .. } => Ok(Some(read_server_diagnostics().into())),
             ClientRequest::FlightRecorderRead { params, .. } => {

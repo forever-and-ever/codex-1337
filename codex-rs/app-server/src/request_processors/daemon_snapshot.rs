@@ -2,8 +2,9 @@
 //! Only threads successfully persisted through the existing thread store become candidates.
 
 use super::ThreadRequestProcessor;
-use codex_app_server_transport::daemon_recovery::InterruptedTurn;
+use codex_app_server_transport::daemon_recovery::RecoveryReason;
 use codex_app_server_transport::daemon_recovery::RecoverySnapshot;
+use codex_app_server_transport::daemon_recovery::RecoveryTurn;
 use codex_thread_store::PersistContext;
 use tracing::warn;
 
@@ -18,26 +19,24 @@ impl ThreadRequestProcessor {
                     if thread != owner.root {
                         snapshot.paid_children.insert(id.clone());
                     }
-                    snapshot
-                        .interrupted
-                        .entry(id)
-                        .or_insert_with(|| InterruptedTurn {
-                            turn_id: turn,
-                            client_turn_id: None,
-                            prompt_cache_ttl: owner.prompt_cache_ttl,
-                            output_schema: None,
-                            service_tier: None,
-                            cyber_access_program: owner.cyber_access_program,
-                            local_environment: Some(codex_app_server_protocol::ThreadEnvironment {
-                                environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.into(),
-                                cwd: owner.cwd.into(),
-                                runtime_workspace_roots: owner
-                                    .workspace_roots
-                                    .into_iter()
-                                    .map(Into::into)
-                                    .collect(),
-                            }),
-                        });
+                    snapshot.turns.entry(id).or_insert_with(|| RecoveryTurn {
+                        reason: RecoveryReason::Interrupted,
+                        turn_id: turn,
+                        client_turn_id: None,
+                        prompt_cache_ttl: owner.prompt_cache_ttl,
+                        output_schema: None,
+                        service_tier: None,
+                        cyber_access_program: owner.cyber_access_program,
+                        local_environment: Some(codex_app_server_protocol::ThreadEnvironment {
+                            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.into(),
+                            cwd: owner.cwd.into(),
+                            runtime_workspace_roots: owner
+                                .workspace_roots
+                                .into_iter()
+                                .map(Into::into)
+                                .collect(),
+                        }),
+                    });
                 }
             }
             Err(error) => tracing::warn!(%error,"could not discover pending OpenRouter jobs"),
@@ -95,10 +94,18 @@ impl ThreadRequestProcessor {
                 snapshot.paid_children.insert(thread_id.to_string());
             }
             snapshot.loaded.insert(thread_id.to_string());
-            if let Some((turn_id, options, environment)) = interrupted {
-                snapshot.interrupted.insert(
+            let continuation = interrupted
+                .map(|turn| (RecoveryReason::Interrupted, turn))
+                .or_else(|| {
+                    thread
+                        .rollover_pause()
+                        .map(|turn| (RecoveryReason::RolloverPause, turn))
+                });
+            if let Some((reason, (turn_id, options, environment))) = continuation {
+                snapshot.turns.insert(
                     thread_id.to_string(),
-                    InterruptedTurn {
+                    RecoveryTurn {
+                        reason,
                         prompt_cache_ttl: options.prompt_cache_ttl,
                         turn_id,
                         client_turn_id: options.client_turn_id,
@@ -114,7 +121,10 @@ impl ThreadRequestProcessor {
     }
 
     pub(crate) async fn park_openrouter_steps(&self, snapshot: &RecoverySnapshot) {
-        for (id, saved) in &snapshot.interrupted {
+        for (id, saved) in &snapshot.turns {
+            if saved.reason != RecoveryReason::Interrupted {
+                continue;
+            }
             let Ok(thread_id) = codex_protocol::ThreadId::from_string(id) else {
                 continue;
             };
