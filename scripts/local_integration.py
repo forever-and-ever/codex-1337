@@ -177,26 +177,7 @@ def launcher_marker(channel: str) -> bytes:
 def launcher_contents(distributions: Path, channel: str) -> str:
     command = shlex.quote(str(distributions / "current/bin/codex"))
     marker = launcher_marker(channel).decode()
-    # Intercept before any ordinary client, provider or daemon sees a request.
-    # Staging never opens a host login.
-    gate = ""
-    if channel == "production":
-        gate = """\
-for arg do
-    [ "$arg" = --enclave ] || continue
-    if [ "$#" -ne 1 ]; then
-        echo 'Use codex --enclave alone. Enter your prompt after signing in.' >&2
-        exit 64
-    fi
-    if [ ! -x /usr/local/libexec/codex-enclave/window.py ]; then
-        echo 'Offline chat is not installed on this host. See docs/enclave.md.' >&2
-        exit 69
-    fi
-    exec /usr/local/libexec/codex-enclave/window.py
-    exit 69
-done
-"""
-    return f'#!/bin/sh\n{marker}{gate}exec {command} "$@"\n'
+    return f'#!/bin/sh\n{marker}exec {command} "$@"\n'
 
 
 def check_launcher_ownership(distributions: Path, launcher: Path, channel: str) -> None:

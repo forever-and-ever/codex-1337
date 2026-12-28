@@ -48,7 +48,6 @@ pub(super) fn enforce(cli: &MultitoolCli) -> anyhow::Result<()> {
 }
 
 fn inside() -> std::io::Result<bool> {
-    // Both launchers supply a private runtime. The enclave has no procfs.
     // This only avoids nesting; the managed service always enters through its launcher.
     // SAFETY: Neither query takes pointers. PR_GET_NO_NEW_PRIVS requires four zero words.
     let (uid, restricted) = unsafe {

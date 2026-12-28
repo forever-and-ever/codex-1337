@@ -801,10 +801,6 @@ The grant flows **downward** to existing and future subagents, farms and ordinar
 
 ## Provider data
 
-`codex --enclave` opens an [encrypted offline workspace](enclave.md) on a
-separately provisioned Linux desktop. The installed launcher intercepts it
-before starting an ordinary client. No hosted provider participates.
-
 For untrusted text that needs public research, use
 `codex exec run --web-search-only --output-schema verdict.json -`.
 This ephemeral run ignores user and project configuration and treats skill

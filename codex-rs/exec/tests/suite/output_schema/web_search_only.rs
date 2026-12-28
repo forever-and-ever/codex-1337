@@ -68,15 +68,6 @@ pub(super) async fn check() -> anyhow::Result<()> {
         cmd
     };
     command().env("CODEX_DISABLE_TOOLS", "1").assert().failure();
-    #[cfg(target_os = "linux")]
-    for reader in [false, true] {
-        let mut confined = command();
-        confined.env("CODEX_OFFLINE_WORKSPACE", "1");
-        if reader {
-            confined.env("CODEX_ENCLAVE_READER", "1");
-        }
-        confined.assert().failure();
-    }
     assert!(requests.requests().is_empty());
     command().assert().success();
 
