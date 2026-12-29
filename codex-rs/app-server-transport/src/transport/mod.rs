@@ -21,6 +21,8 @@ use tracing::warn;
 /// plenty for an interactive CLI.
 pub const CHANNEL_CAPACITY: usize = 128;
 
+#[cfg(target_os = "linux")]
+mod land;
 mod remote_control;
 mod stdio;
 mod unix_socket;
@@ -45,6 +47,8 @@ pub use unix_socket::DaemonSocketFileGuard;
 pub use unix_socket::acquire_app_server_startup_lock;
 pub use unix_socket::bind_private_daemon_socket;
 pub use unix_socket::start_control_socket_acceptor;
+#[cfg(target_os = "linux")]
+pub use unix_socket::start_land_acceptor;
 pub use unix_socket::verified_local_daemon_socket;
 pub use websocket::start_websocket_acceptor;
 
@@ -58,8 +62,14 @@ pub use codex_install_context::daemon_paths::daemon_recovery_file_path;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AppServerTransport {
     Stdio,
-    UnixSocket { socket_path: AbsolutePathBuf },
-    WebSocket { bind_address: SocketAddr },
+    #[cfg(target_os = "linux")]
+    Land(land::LandListener),
+    UnixSocket {
+        socket_path: AbsolutePathBuf,
+    },
+    WebSocket {
+        bind_address: SocketAddr,
+    },
     Off,
 }
 

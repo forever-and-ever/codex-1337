@@ -93,7 +93,7 @@ impl AuthModeWidget {
             drop(state);
             self.request_frame.schedule_frame();
             tokio::task::spawn_blocking(move || {
-                let _ = webbrowser::open(&auth_url);
+                let _ = crate::controller::open_browser(&auth_url);
             });
         }
     }

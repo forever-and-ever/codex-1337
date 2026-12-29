@@ -203,6 +203,7 @@
 //! - Preserves remote image URLs as separate attachments even when text is empty.
 //! - A pasted image path pins its open file and reserves a private attachment until the
 //!   copy publishes; submit or queue cannot consume the image while it is copying.
+//!   A land controller only snapshots files pasted from its read-only inbox.
 //!
 //! When these paths clear the visible textarea after a successful submit or slash-command
 //! dispatch, they intentionally preserve the textarea kill buffer. That lets users `Ctrl+K` part
@@ -2683,6 +2684,7 @@ impl ChatComposer {
         let started_edit = self.begin_direct_edit();
         let token_range = self.separate_completion_from_adjacent_element(token_range);
         if let Some(full_path) = local_path
+            && !crate::controller::active()
             && self.config.image_paste_enabled
             && Self::is_image_path(selected_path)
             && full_path.is_file()

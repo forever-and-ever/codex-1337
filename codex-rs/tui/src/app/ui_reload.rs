@@ -20,6 +20,11 @@ impl App {
         &mut self,
         idle_candidate: Option<PathBuf>,
     ) -> std::io::Result<()> {
+        if crate::controller::active() {
+            self.chat_widget
+                .add_error_message("Restart the land controller to update it.".to_string());
+            return Ok(());
+        }
         if self.local_shell.blocks_reload() {
             self.chat_widget.flash_local_shell_error(
                 "Stop the local shell or restore its retained command before reloading the UI"

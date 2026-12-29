@@ -11,6 +11,10 @@ qualified forms.
   a transport reconnect. The SSH badge names a configured backend, not a model
   provider or the machine that runs an individual tool.
 
+- [Land](lands.md): work that can share an OS identity and its data. The
+  offline controller addresses each installation by ID, not by its displayed
+  label.
+
 - Preamble: the initial instructions, tools and managed context of one context
   window. [Injections](#model-input) show additional context. Preamble
   starts collapsed and opens its client-only census before a separate source

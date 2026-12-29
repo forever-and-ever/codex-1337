@@ -37,6 +37,9 @@ impl Default for LocalShellAdmission {
 
 impl LocalShellAdmission {
     pub(crate) fn try_acquire(&self) -> Option<OwnedSemaphorePermit> {
+        if crate::controller::active() {
+            return None;
+        }
         self.0.clone().try_acquire_owned().ok()
     }
 

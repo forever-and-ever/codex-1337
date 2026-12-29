@@ -6,6 +6,10 @@ license.workspace = true
 autobins = false
 
 [[bin]]
+name = "codex-land"
+path = "src/bin/codex-land.rs"
+
+[[bin]]
 name = "md-events"
 path = "src/bin/md-events.rs"
 

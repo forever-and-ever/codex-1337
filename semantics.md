@@ -22,11 +22,42 @@ Host execution requires both a direct interactive request and fresh
 operator authentication outside that domain. It grants the login user's
 authority to one private local session. No title, resume, permission
 preset, saved work or message to the shared server grants that authority.
-The private UI identifies itself throughout. Closing it ends the grant.
+The private UI identifies itself throughout. Quitting stops the session,
+not the consequences of running code as the login user. Once admitted,
+Host is full trust. It can change the desktop and future launches.
 
 An approved external command is a separate operation. The operator sees
 the exact request and approves once. Neither the credential nor a reusable
 grant travels back to the caller.
+
+## Lands
+
+A land is one set of mutually visible work. Its backend, tools, children,
+files and accounts share one outside limit. Trust the administrator, OS,
+installed client, terminal and operator. Do not trust the backend or any
+land file to name an authority outside that limit. No separation between
+conversations or providers within the land is promised.
+
+The offline pilot has only its working set, fixed runtime, private temporary
+space and loopback. It can accept connections on the operator's inherited
+listener but cannot select or replace the public endpoint. It has no other
+ingress, personal login, host services, desktop, or outside network. Every
+descendant inherits the limit, even after approval or a permission change.
+
+A controller admits only configured installations, never local work. Each
+installation has one durable opaque address and a distinct authorization.
+Labels are for display. A controller chooses a destination before sending
+user data. A thread, draft, bookmark or unfinished operation cannot change
+destination on switch, retry, relabel, failure or replacement. Disconnect
+preserves a live draft and does not imply cancellation or authorize replay.
+A replacement closes old channels and retires the old authorization before
+accepting new work. It cannot inherit pending input. This depends on the
+operator never reassigning an installation identity or credential.
+
+Receiving data is not authority to execute, open a browser, read a desktop
+file, copy to the clipboard, change trusted UI or start an update. A transfer
+requires an operator action and belongs to the displayed destination. In the
+pilot, shell commands run only in the land and web addresses are text.
 
 ## Permission choices
 

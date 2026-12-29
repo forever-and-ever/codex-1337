@@ -1050,7 +1050,7 @@ impl AuthModeWidget {
                         &sign_in_state,
                         &request_frame,
                         ContinueInBrowserState { login_id, auth_url },
-                        webbrowser::open,
+                        crate::controller::open_browser,
                     );
                 }
                 Ok(other) => {

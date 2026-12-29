@@ -142,6 +142,9 @@ fn prepare_images(
     images
         .into_iter()
         .map(|image| {
+            if !crate::clipboard_paste::snapshot::can_upload(&image.path) {
+                return Err("Paste the image again from /inbox.".to_string());
+            }
             let mut input = CoreUserInput::LocalImage {
                 path: image.path.clone(),
                 // Preserve source pixels; core applies the model-specific resize policy.

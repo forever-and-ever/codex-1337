@@ -130,6 +130,7 @@ mod color;
 mod command_output;
 mod config_panel;
 mod config_update;
+mod controller;
 mod copy_input_guard;
 pub(crate) mod custom_terminal;
 mod daybreak;
@@ -514,6 +515,9 @@ async fn start_app_server(
     environment_manager: Arc<EnvironmentManager>,
     embedded_network_policy: codex_app_server_client::EmbeddedNetworkPolicy,
 ) -> color_eyre::Result<AppServerClient> {
+    if codex_app_server_client::land::active() && crate::ssh_backends::ssh_alias(target).is_none() {
+        color_eyre::eyre::bail!("controller cannot start a local server");
+    }
     match target {
         #[cfg(not(test))]
         AppServerTarget::Embedded if !shared_daemon::allow_embedded() => {

@@ -315,6 +315,13 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Pressure: preserve nested sandboxes, private GUI tests and idle rollover on launcher changes.
 - Evidence: 649efc61dc established inheritance; the outer domain narrows what is inherited.
 
+### land-controller
+
+- Telos: the terminal can direct an entire development environment without lending it the desktop.
+- Holds: the Lands laws in `semantics.md` apply to the dedicated pilot roles. A controller never hosts an executor. Server-side app pairing and control-plane changes are outside the land protocol.
+- Owners: `codex-rs/tui/src/bin/codex-land.rs`, `codex-rs/app-server/src/bin/codex-land-server.rs`, `scripts/lands/`.
+- Tripwire: exercise both roles with disposable identities, a real terminal and a synthetic provider.
+
 ### execution-review
 
 - Telos: an answer belongs to one request. A retry may reuse only authority intended to cover it.
@@ -649,7 +656,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### client-only-shell
 
 - Telos: a deliberate local terminal command need not enter the agent's conversation or wait for its server.
-- Holds: only visible composer `!!` intent admits host-local execution; hidden pasted prefixes and attachments cannot acquire it. One admission lease owns the command before the draft is cleared, then transfers to the process job or retained rejection. Host cwd, local process-group custody, bounded output and cancellation stay separate from agent shell policy and conversation cwd. Startup recovery never turns local intent into agent input; newer drafts are not overwritten by failure recovery.
+- Holds: the land controller refuses host-local execution. Elsewhere only visible composer `!!` intent admits it; hidden pasted prefixes and attachments cannot acquire it. One admission lease owns the command before the draft is cleared, then transfers to the process job or retained rejection. Host cwd, local process-group custody, bounded output and cancellation stay separate from agent shell policy and conversation cwd. Startup recovery never turns local intent into agent input; newer drafts are not overwritten by failure recovery.
 - Owners: `codex-rs/tui/src/local_shell.rs`, `codex-rs/tui/src/app/local_shell.rs`, `codex-rs/tui/src/bottom_pane/chat_composer/local_shell.rs`, `codex-rs/tui/src/chatwidget/local_shell.rs`.
 - Tripwire: `pasted_input_preserves_app_boundary_and_local_shell_authority` (`codex-rs/tui/src/app/tests.rs`).
 - Pressure: composer paste handling, submission/reconnect recovery and shell routing must preserve the explicit host-local authority boundary and single draft lease.

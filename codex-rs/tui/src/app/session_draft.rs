@@ -375,7 +375,8 @@ impl App {
     }
 
     pub(super) fn load_new_chat(&mut self, server: &AppServerSession, choice: Option<DraftModel>) {
-        self.chat_widget.session_draft = Some(SessionDraft::Editing);
+        self.chat_widget
+            .edit_session_draft(server.remote_cwd_override());
         if let Some(id) = self.chat_widget.begin_draft_lookup() {
             self.resolve_draft(server, id, choice);
         }

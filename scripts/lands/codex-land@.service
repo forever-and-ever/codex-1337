@@ -1,0 +1,36 @@
+[Unit]
+Description=Offline Codex land %i
+Requires=codex-land@%i.socket
+After=codex-land@%i.socket
+PartOf=codex-land@%i.socket
+RequiresMountsFor=/var/lib/codex-lands/%i
+AssertPathIsMountPoint=/var/lib/codex-lands/%i
+
+[Service]
+User=land-%i
+Group=land-%i
+ReadWritePaths=/var/lib/codex-lands/%i
+ExecStart=/opt/codex-lands/enter worker /var/lib/codex-lands/%i
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+KeyringMode=private
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+KillMode=control-group
+TimeoutStopSec=90
+TasksMax=1024
+MemoryMax=8G
+MemorySwapMax=0

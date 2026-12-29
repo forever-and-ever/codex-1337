@@ -53,6 +53,7 @@ pub(crate) fn available(
 enum Host {
     Local,
     Ssh(String),
+    Land(String),
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -63,8 +64,12 @@ struct Address {
 
 impl Address {
     fn for_row(row: AgentsOverviewThread, hosts: &SshBackends) -> Option<Self> {
-        let host = if let Some(alias) = hosts.name(row.backend) {
-            Host::Ssh(alias.to_owned())
+        let host = if let Some(alias) = hosts.address(row.backend) {
+            if codex_app_server_client::land::active() {
+                Host::Land(alias.as_str().to_owned())
+            } else {
+                Host::Ssh(alias.as_str().to_owned())
+            }
         } else {
             match hosts.target(row.backend)? {
                 AppServerTarget::Embedded | AppServerTarget::LocalDaemon { .. } => Host::Local,
@@ -86,8 +91,15 @@ impl Address {
                 }
                 primary
             }
-            Host::Ssh(name) if hosts.name(primary) == Some(name.as_str()) => primary,
-            Host::Ssh(name) => hosts.iter().find(|(_, alias)| alias.as_str() == name)?.0,
+            Host::Land(_) if !codex_app_server_client::land::active() => return None,
+            Host::Ssh(_) if codex_app_server_client::land::active() => return None,
+            Host::Land(id) | Host::Ssh(id) => std::iter::once(primary)
+                .chain(hosts.iter().map(|(backend, _)| backend))
+                .find(|backend| {
+                    hosts
+                        .address(*backend)
+                        .is_some_and(|alias| alias.as_str() == id)
+                })?,
         };
         Some(AgentsOverviewThread {
             backend,

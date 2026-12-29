@@ -43,6 +43,23 @@ pub enum DaemonShutdownAccess {
     Managed,
 }
 
+#[cfg(target_os = "linux")]
+pub fn start_land_acceptor(
+    socket: &super::land::LandListener,
+    transport_event_tx: mpsc::Sender<TransportEvent>,
+    shutdown_token: CancellationToken,
+    compression: WebSocketCompression,
+) -> IoResult<JoinHandle<()>> {
+    Ok(tokio::spawn(run_control_socket_acceptor(
+        socket.listener()?,
+        transport_event_tx,
+        shutdown_token,
+        None,
+        DaemonShutdownAccess::Disabled,
+        compression,
+    )))
+}
+
 pub async fn start_control_socket_acceptor(
     socket_path: AbsolutePathBuf,
     transport_event_tx: mpsc::Sender<TransportEvent>,
@@ -60,7 +77,7 @@ pub async fn start_control_socket_acceptor(
         listener,
         transport_event_tx,
         shutdown_token,
-        socket_guard,
+        Some(socket_guard),
         daemon_shutdown_access,
         compression,
     )))
@@ -149,7 +166,7 @@ async fn run_control_socket_acceptor(
     mut listener: UnixListener,
     transport_event_tx: mpsc::Sender<TransportEvent>,
     shutdown_token: CancellationToken,
-    socket_guard: DaemonSocketFileGuard,
+    socket_guard: Option<DaemonSocketFileGuard>,
     daemon_shutdown_access: DaemonShutdownAccess,
     compression: WebSocketCompression,
 ) {

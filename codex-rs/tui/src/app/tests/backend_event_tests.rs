@@ -263,8 +263,25 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
         !app.pending_app_server_requests
             .contains_server_request(&request)
     );
-    app.enqueue_primary_thread_session(test_thread_session(id, cwd.clone()), Vec::new())
-        .await?;
+    // A backend connection alone has no input owner. Complete the same
+    // widget replacement as commit_overview_attachment before editing.
+    let destination = || crate::app_server_session::AppServerStartedThread {
+        session: test_thread_session(id, cwd.clone()),
+        turns: Vec::new(),
+        blocks_direct_input: false,
+        can_accept_text_input: true,
+        task_tools_available: false,
+        history_notice: None,
+    };
+    assert!(app.backend_open_is_visible());
+    app.replace_chat_widget_with_app_server_thread(
+        &mut tui,
+        destination(),
+        super::super::session_lifecycle::ThreadAttachPresentation::SessionLineage,
+        None,
+    )
+    .await?;
+    assert!(!app.backend_open_is_visible());
     assert!(!app.chat_widget.has_queued_follow_up_messages());
     assert!(app.chat_widget.composer_text_with_pending().is_empty());
     assert_eq!(backend.owner(), home_id);
@@ -309,8 +326,15 @@ async fn handoff_keeps_draft_and_approval_on_their_backend_during_other_backend_
     );
     assert!(!app.backend_handoffs.can_reuse(home_id));
 
-    app.enqueue_primary_thread_session(test_thread_session(id, cwd), Vec::new())
-        .await?;
+    assert!(app.backend_open_is_visible());
+    app.replace_chat_widget_with_app_server_thread(
+        &mut tui,
+        destination(),
+        super::super::session_lifecycle::ThreadAttachPresentation::SessionLineage,
+        None,
+    )
+    .await?;
+    assert!(!app.backend_open_is_visible());
     app.chat_widget.restore_thread_input_state(
         input,
         crate::chatwidget::ThreadInputStateRestoreMode {

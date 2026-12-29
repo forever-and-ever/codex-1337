@@ -115,22 +115,8 @@ impl App {
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
         self.refresh_agents_overview_observers(app_server);
-        self.agents_overview
-            .view_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .combined = self.has_agents_overview_observers();
-        let threads = self
-            .agents_overview
-            .threads
-            .values()
-            .flatten()
-            .cloned()
-            .collect();
         let selection = self.agents_overview.selection_after_removal.take();
-        let view = self.agents_overview_with_selection(threads, selection);
-        self.agents_overview.visible_threads = view.thread_keys();
-        self.chat_widget.show_bottom_pane_view(Box::new(view));
+        self.show_cached_overview(selection);
         self.resolve_runtime_theme();
         self.sync_frontend_requests();
         if self.reconnect.offline {
@@ -145,6 +131,24 @@ impl App {
         } else {
             self.refresh_agents_overview_threads(app_server);
         }
+    }
+
+    pub(super) fn show_cached_overview(&mut self, selection: Option<AgentsOverviewThread>) {
+        self.agents_overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .combined = self.has_agents_overview_observers();
+        let threads = self
+            .agents_overview
+            .threads
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
+        let view = self.agents_overview_with_selection(threads, selection);
+        self.agents_overview.visible_threads = view.thread_keys();
+        self.chat_widget.show_bottom_pane_view(Box::new(view));
     }
 
     pub(super) fn apply_agents_overview_thread_refresh(

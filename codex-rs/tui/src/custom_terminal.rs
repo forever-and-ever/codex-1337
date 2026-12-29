@@ -754,6 +754,7 @@ where
     I: Iterator<Item = DrawCommand>,
 {
     // Disabled crossterm colors emit an empty SGR that also resets non-color attributes.
+    let controller = crate::controller::active();
     let color_enabled = !Colored::ansi_color_disabled_memoized();
     let mut fg = Color::Reset;
     let mut bg = Color::Reset;
@@ -770,7 +771,9 @@ where
             DrawCommand::Put { cell, .. } => osc8_hyperlink_parts(cell.symbol()),
             DrawCommand::ClearToEnd { .. } => None,
         };
-        let destination = hyperlink.map(|(destination, _)| destination);
+        let destination = hyperlink
+            .filter(|_| !controller)
+            .map(|(destination, _)| destination);
         let hyperlink_changed = active_hyperlink.as_deref() != destination;
         if hyperlink_changed && active_hyperlink.is_some() {
             queue!(writer, Print("\x1b]8;;\x07"))?;
@@ -809,6 +812,11 @@ where
                     queue!(writer, Print(format!("\x1b]8;;{destination}\x07")))?;
                 }
                 let symbol = hyperlink.map_or_else(|| cell.symbol(), |(_, visible)| visible);
+                let symbol = if controller {
+                    crate::controller::visible(symbol)
+                } else {
+                    symbol
+                };
                 queue!(writer, Print(symbol))?;
                 if cell.cell_width() > 1 {
                     last_pos = None;

@@ -192,6 +192,7 @@ impl DirectoryTrustPreparation {
                 restricted: project.trust_level == Some(TrustLevel::Untrusted),
                 existing_task: connected && self.resumed_thread.is_some(),
                 cancel: self.cancel.unwrap_or(TrustCancelAction::AgentsOverview),
+                host: crate::ssh_backends::ssh_alias(&self.target).cloned(),
                 cwd: project.cwd,
                 trust_target: project.trust_target,
                 show_windows_create_sandbox_hint: false,

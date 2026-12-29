@@ -1141,7 +1141,9 @@ impl Tui {
     /// Returns true if a notification was posted.
     pub fn notify(&mut self, message: impl AsRef<str>) -> bool {
         let terminal_focused = self.is_terminal_focused();
-        if !should_emit_notification(self.notification_condition, terminal_focused) {
+        if crate::controller::active()
+            || !should_emit_notification(self.notification_condition, terminal_focused)
+        {
             return false;
         }
 

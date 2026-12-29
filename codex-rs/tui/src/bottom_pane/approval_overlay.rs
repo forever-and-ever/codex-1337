@@ -738,7 +738,7 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             }
             if let Some(environment_id) = &request.environment_id {
                 header.push(Line::from(vec![
-                    "Environment: ".into(),
+                    crate::controller::environment_label().into(),
                     environment_id.clone().bold(),
                 ]));
                 header.push(Line::from(""));
@@ -782,7 +782,7 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             }
             if let Some(environment_id) = &request.environment_id {
                 header.push(Line::from(vec![
-                    "Environment: ".into(),
+                    crate::controller::environment_label().into(),
                     environment_id.clone().bold(),
                 ]));
                 header.push(Line::from(""));

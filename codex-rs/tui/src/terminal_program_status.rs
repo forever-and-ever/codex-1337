@@ -20,6 +20,12 @@ static SESSION_STATUS_STATE: SessionStatusState = SessionStatusState::new();
 static TERMINAL_PROGRAM_STATUS_SUPPORT: OnceLock<TerminalProgramStatusSupport> = OnceLock::new();
 
 fn current_terminal_program_status_support() -> TerminalProgramStatusSupport {
+    if crate::controller::active() {
+        return TerminalProgramStatusSupport {
+            osc_7501: false,
+            osc_21337: false,
+        };
+    }
     *TERMINAL_PROGRAM_STATUS_SUPPORT.get_or_init(detect_terminal_program_status_support)
 }
 

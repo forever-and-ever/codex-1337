@@ -33,6 +33,7 @@ pub(crate) struct TrustDirectoryWidget {
     pub cancel: TrustCancelAction,
     pub cwd: PathBuf,
     pub trust_target: PathBuf,
+    pub host: Option<codex_app_server_client::SshAlias>,
     pub show_windows_create_sandbox_hint: bool,
     pub should_quit: bool,
     pub selection: Option<TrustDirectorySelection>,
@@ -188,11 +189,15 @@ impl WidgetRef for &TrustDirectoryWidget {
             }
         };
 
+        let title = match &self.host {
+            Some(host) => format!("  @{host} · Folder access"),
+            None => "  Folder access".to_owned(),
+        };
         let mut column = FlexRenderable::new();
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));
         column.push(
             /*flex*/ 0,
-            RenderableItem::Owned(Box::new(Line::from("  Folder access".bold()))),
+            RenderableItem::Owned(Box::new(Line::from(title.bold()))),
         );
         if cwd_height > 0 {
             column.push(/*flex*/ 0, path(&self.cwd, cwd_height));
@@ -291,6 +296,7 @@ mod tests {
 
     fn widget(error: Option<String>) -> TrustDirectoryWidget {
         TrustDirectoryWidget {
+            host: None,
             restricted: false,
             existing_task: false,
             cancel: TrustCancelAction::Quit,
@@ -307,6 +313,7 @@ mod tests {
     #[test]
     fn release_event_does_not_change_selection() {
         let mut widget = TrustDirectoryWidget {
+            host: None,
             restricted: false,
             existing_task: false,
             cancel: TrustCancelAction::Quit,
@@ -407,6 +414,7 @@ mod tests {
     #[test]
     fn renders_snapshot_for_remote_git_subdirectory() {
         let widget = TrustDirectoryWidget {
+            host: None,
             restricted: false,
             existing_task: false,
             cancel: TrustCancelAction::StartupOverview,
@@ -436,6 +444,7 @@ mod tests {
     fn renders_restricted_folder() {
         for existing_task in [false, true] {
             let widget = TrustDirectoryWidget {
+                host: None,
                 restricted: true,
                 existing_task,
                 cancel: TrustCancelAction::AgentsOverview,
@@ -473,6 +482,7 @@ mod tests {
     #[test]
     fn picker_wraps_paths_and_restricted_actions() {
         let widget = TrustDirectoryWidget {
+            host: None,
             restricted: true,
             cancel: TrustCancelAction::AgentsOverview,
             cwd: PathBuf::from("/workspace/project/long-nested-folder"),

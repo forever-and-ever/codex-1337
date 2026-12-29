@@ -24,6 +24,16 @@ const STAGING_PREFIX: &str = ".stage-";
 const PREFIX: &str = "codex-pasted-image-";
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_PENDING: usize = 4;
+const CONTROLLER_UPLOADS: &str = "/operator/uploads/clipboard/pasted";
+
+/// The controller's private mount is fresh for each invocation. Neither a
+/// server path in restored history nor an inbox name is a published upload.
+pub(crate) fn can_upload(path: &Path) -> bool {
+    !crate::controller::active()
+        || (path.parent() == Some(Path::new(CONTROLLER_UPLOADS))
+            && id(path).is_some()
+            && std::fs::symlink_metadata(path).is_ok_and(|file| file.is_file()))
+}
 
 static PENDING: Mutex<Vec<Uuid>> = Mutex::new(Vec::new());
 
@@ -31,14 +41,22 @@ fn open_regular_file(path: &Path) -> Option<(File, Metadata)> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
-    if !path.is_file() {
+    if crate::controller::active() {
+        if path.parent() != Some(Path::new("/inbox")) {
+            return None;
+        }
+    } else if !path.is_file() {
         return None;
     }
     let mut options = File::options();
     options.read(true);
     // A FIFO swapped in after the metadata check must not block terminal input.
     #[cfg(unix)]
-    options.custom_flags(libc::O_NONBLOCK);
+    options.custom_flags(if crate::controller::active() {
+        libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY
+    } else {
+        libc::O_NONBLOCK
+    });
     let file = options.open(path).ok()?;
     let metadata = file.metadata().ok()?;
     metadata.is_file().then_some((file, metadata))
@@ -131,7 +149,11 @@ impl Source {
 }
 
 fn attachment_dir(codex_home: &Path) -> PathBuf {
-    codex_home.join(DIRECTORY).join(SNAPSHOTS)
+    if crate::controller::active() {
+        PathBuf::from(CONTROLLER_UPLOADS)
+    } else {
+        codex_home.join(DIRECTORY).join(SNAPSHOTS)
+    }
 }
 
 fn ensure_private_directory(directory: &Path) -> io::Result<()> {

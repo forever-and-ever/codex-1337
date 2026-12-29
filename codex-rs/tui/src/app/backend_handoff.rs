@@ -588,6 +588,9 @@ impl App {
         widget.windows_sandbox_local_server = self.chat_widget.windows_sandbox_local_server;
         self.chat_widget = widget;
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
+        // The connection is ready, but no thread owns input yet. Never show a
+        // provisional composer whose contents attachment would throw away.
+        self.show_cached_overview(Some(selection));
         self.enqueue_overview_attachment(
             backend.session(),
             selection.thread_id,

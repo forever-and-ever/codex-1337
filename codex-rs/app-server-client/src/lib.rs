@@ -25,6 +25,7 @@
 mod path;
 use codex_app_server_remote_client as remote;
 use codex_app_server_remote_client::event_queue;
+pub use codex_app_server_remote_client::land;
 mod remote_addr;
 mod server_request;
 pub use server_request::AppServerReplyHandle;

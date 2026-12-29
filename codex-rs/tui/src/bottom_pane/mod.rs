@@ -2641,6 +2641,9 @@ impl BottomPane {
             } else {
                 RenderableItem::Borrowed(view.as_ref())
             };
+            if crate::controller::active() && view.program_status_blocked_kind().is_some() {
+                return crate::controller::operator_prompt(panel, options.status_badge);
+            }
             if let Some(status) = self.status_widget()
                 && view.view_id() == Some(STATUS_VIEW_ID)
             {

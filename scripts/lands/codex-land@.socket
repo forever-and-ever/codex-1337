@@ -1,0 +1,14 @@
+[Unit]
+Description=Operator socket for land %i
+
+[Socket]
+ListenStream=/run/codex-lands/gate-%i.sock
+SocketUser=root
+SocketGroup=gate-%i
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

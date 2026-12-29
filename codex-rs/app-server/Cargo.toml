@@ -13,6 +13,10 @@ name = "codex-app-server-test-notify-capture"
 path = "src/bin/notify_capture.rs"
 
 [[bin]]
+name = "codex-land-server"
+path = "src/bin/codex-land-server.rs"
+
+[[bin]]
 name = "exec-server"
 path = "src/bin/exec_server.rs"
 

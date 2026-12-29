@@ -608,7 +608,7 @@ impl TranscriptOverlay {
             match action {
                 ViewAction::OpenThreadLink(thread_id) => self.pending_thread_link = Some(thread_id),
                 ViewAction::OpenLink(url) => {
-                    if let Err(error) = webbrowser::open(&url) {
+                    if let Err(error) = crate::controller::open_browser(&url) {
                         self.notice = Some(format!("Could not open link: {error}"));
                     }
                 }

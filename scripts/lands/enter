@@ -1,0 +1,65 @@
+#!/usr/bin/bash -p
+# Both roles start with an empty mount view. Only the controller keeps a route to SSH.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+runtime=/run/user/$UID
+box=(
+    /usr/bin/bwrap --unshare-all --cap-drop ALL --die-with-parent --clearenv
+    --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib
+    --symlink usr/bin /bin --symlink usr/bin /sbin
+    --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink lib /usr/lib64
+    --ro-bind-try /usr/share/terminfo /usr/share/terminfo
+    --ro-bind-try /usr/share/zoneinfo /usr/share/zoneinfo
+    --dev /dev --proc /proc
+    --size 67108864 --tmpfs /run --perms 0700 --dir "$runtime"
+    --size 536870912 --tmpfs /tmp --symlink /tmp /var/tmp
+    --setenv XDG_RUNTIME_DIR "$runtime"
+    --setenv LANG C.UTF-8 --setenv SHELL /bin/sh
+    --setenv PATH /opt/bin:/usr/bin
+    --ro-bind-data 7 /etc/hosts
+)
+case "$1" in
+    worker)
+        [[ $# == 2 && $2 == /* && $2 != / && $UID != 0 && -d $2 && ! -L $2 ]]
+        [[ $(stat -c %u:%a -- "$2") == "$UID:700" ]]
+        home=/land
+        actor=worker
+        box+=(
+            --new-session --hostname land --bind "$2" /land
+            --ro-bind "$here/bin" /opt/bin
+            --ro-bind-try /usr/include /usr/include
+            --ro-bind-try /usr/share/git-core /usr/share/git-core
+            --setenv CODEX_HOME /land/.codex
+            --setenv TMPDIR /tmp
+        )
+        # Resolve paths below the writable root only inside the private view.
+        set -- /usr/bin/sh -ec 'mkdir -p /land/work; cd /land/work; exec /opt/bin/codex-land-server'
+        ;;
+    controller)
+        shift
+        home=/operator
+        actor=operator
+        config=$HOME/.config/codex-lands
+        state=$HOME/.local/state/codex-lands
+        mkdir -p -- "$state/profile" "$state/inbox"
+        box+=(
+            --share-net --hostname controller
+            --ro-bind "$config" /etc/codex-lands
+            --bind "$state/profile" /operator/profile
+            --ro-bind "$state/inbox" /inbox
+            --size 134217728 --perms 0700 --tmpfs /operator/uploads
+            --ro-bind "$here/bin/codex-land" /opt/bin/codex-land
+            --setenv CODEX_HOME /operator/profile
+            --setenv TERM "$TERM" --setenv COLORTERM truecolor
+        )
+        set -- /opt/bin/codex-land "$@"
+        ;;
+    *) exit 64 ;;
+esac
+exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$home" \
+    --ro-bind-data 8 /etc/passwd --ro-bind-data 9 /etc/group --remount-ro / \
+    -- "$@" 7<<<'127.0.0.1 localhost' \
+    8<<<"$actor:x:$UID:$(id -g):$actor:$home:/bin/sh" \
+    9<<<"$actor:x:$(id -g):"

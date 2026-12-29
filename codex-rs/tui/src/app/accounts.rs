@@ -856,7 +856,7 @@ impl App {
                     return;
                 }
                 self.account_ui.early_login_completions.clear();
-                if let Err(error) = webbrowser::open(&auth_url) {
+                if let Err(error) = crate::controller::open_browser(&auth_url) {
                     self.chat_widget.add_error_message(format!(
                         "Cannot open browser: {error}. Open this URL to sign in: {auth_url}"
                     ));

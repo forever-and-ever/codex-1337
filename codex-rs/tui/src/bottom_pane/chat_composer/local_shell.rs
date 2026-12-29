@@ -17,6 +17,13 @@ impl ChatComposer {
         if !self.is_local_shell_input() {
             return None;
         }
+        if crate::controller::active() {
+            self.show_footer_flash(
+                Line::from("Local shell disabled in the land controller").red(),
+                Duration::from_secs(5),
+            );
+            return Some(InputResult::None);
+        }
         if !self.attachments.is_empty() {
             self.show_footer_flash(
                 Line::from("Local shell does not accept attachments").red(),

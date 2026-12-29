@@ -85,7 +85,7 @@ impl SshAlias {
 
 impl fmt::Display for SshAlias {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(self.label())
     }
 }
 
@@ -195,8 +195,8 @@ fn ssh_error(
     )
 }
 
-fn ssh_command(alias: &SshAlias) -> Command {
-    let mut command = Command::new("ssh");
+fn ssh_command(alias: &SshAlias) -> io::Result<Command> {
+    let mut command = crate::land::ssh(alias)?;
     command
         .env("LC_ALL", "C")
         .env("SSH_ASKPASS_REQUIRE", "never")
@@ -225,11 +225,15 @@ fn ssh_command(alias: &SshAlias) -> Command {
             "-oServerAliveCountMax=2",
             "--",
             alias.as_str(),
-            "codex",
-            "app-server",
-            "proxy",
         ]);
-    command
+    if crate::land::active() {
+        // Only a server-forced command can reach a land. An ordinary login
+        // must not connect to its default daemon if provisioning is incomplete.
+        command.arg("/usr/bin/false");
+    } else {
+        command.args(["codex", "app-server", "proxy"]);
+    }
+    Ok(command)
 }
 
 impl RemoteAppServerClient {
@@ -238,7 +242,7 @@ impl RemoteAppServerClient {
         alias: SshAlias,
         initialize_params: InitializeParams,
     ) -> io::Result<Self> {
-        let command = ssh_command(&alias);
+        let command = ssh_command(&alias)?;
         Self::connect_ssh_with_command(channel_capacity, alias, initialize_params, command).await
     }
 

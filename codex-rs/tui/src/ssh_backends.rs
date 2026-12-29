@@ -23,6 +23,9 @@ struct SshTuiConfig {
 // The reload host must make the same authorization decision as its worker. Its
 // input is the base user file, not the effective project/profile/CLI config.
 pub(crate) fn user_ssh_aliases(codex_home: &Path) -> io::Result<Vec<SshAlias>> {
+    if let Some(aliases) = codex_app_server_client::land::roster() {
+        return Ok(aliases);
+    }
     if codex_install_context::host_session::active() {
         return Ok(Vec::new());
     }
@@ -66,15 +69,14 @@ pub(crate) struct SshBackends {
 
 impl SshBackends {
     pub(crate) fn new(primary: BackendId, target: AppServerTarget, aliases: Vec<SshAlias>) -> Self {
-        // An explicit --remote remains authoritative. The combined list is the local launch.
-        let peers = if matches!(target, AppServerTarget::Remote { .. }) {
-            Vec::new()
-        } else {
-            aliases
-                .into_iter()
-                .map(|alias| (BackendId::new(), alias))
-                .collect()
-        };
+        // --remote is exclusive. A land controller starts with a remote primary.
+        let combined = !matches!(target, AppServerTarget::Remote { .. })
+            || codex_app_server_client::land::active();
+        let peers = aliases
+            .into_iter()
+            .filter(|alias| combined && Some(alias) != ssh_alias(&target))
+            .map(|alias| (BackendId::new(), alias))
+            .collect();
         Self {
             primary: (primary, target),
             peers,
@@ -124,16 +126,20 @@ impl SshBackends {
     }
 
     pub(crate) fn name(&self, backend: BackendId) -> Option<&str> {
+        self.address(backend).map(SshAlias::label)
+    }
+
+    pub(crate) fn address(&self, backend: BackendId) -> Option<&SshAlias> {
         if backend == self.primary.0
             && let AppServerTarget::Remote {
                 endpoint: RemoteAppServerEndpoint::Ssh { alias },
             } = &self.primary.1
         {
-            return Some(alias.as_str());
+            return Some(alias);
         }
         self.iter()
             .find(|(id, _)| *id == backend)
-            .map(|(_, alias)| alias.as_str())
+            .map(|(_, alias)| alias)
     }
 
     pub(crate) fn target(&self, backend: BackendId) -> Option<AppServerTarget> {

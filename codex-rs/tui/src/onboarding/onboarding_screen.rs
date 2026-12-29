@@ -138,6 +138,7 @@ impl OnboardingScreen {
             local_settings,
         } = args;
         let cwd = config.cwd.to_path_buf();
+        let host = crate::ssh_backends::ssh_alias(&app_server_target).cloned();
         let remote_trust_key = remote_project_trust
             .as_ref()
             .map(|project| project.trust_key.clone());
@@ -208,6 +209,7 @@ impl OnboardingScreen {
                 }
             };
             steps.push(Step::TrustDirectory(TrustDirectoryWidget {
+                host,
                 restricted: false,
                 existing_task: false,
                 cancel: super::trust_directory::TrustCancelAction::Quit,
@@ -1015,6 +1017,7 @@ mod tests {
         let mut onboarding_screen = OnboardingScreen {
             request_frame: FrameRequester::test_dummy(),
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
+                host: None,
                 restricted: false,
                 existing_task: false,
                 cancel: super::super::trust_directory::TrustCancelAction::Quit,
@@ -1082,6 +1085,7 @@ mod tests {
             let mut screen = OnboardingScreen {
                 request_frame: FrameRequester::test_dummy(),
                 steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
+                    host: None,
                     restricted: true,
                     existing_task: false,
                     cancel: super::super::trust_directory::TrustCancelAction::AgentsOverview,
@@ -1113,6 +1117,7 @@ mod tests {
         let mut onboarding_screen = OnboardingScreen {
             request_frame: FrameRequester::test_dummy(),
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
+                host: None,
                 restricted: false,
                 existing_task: false,
                 cancel: super::super::trust_directory::TrustCancelAction::Quit,

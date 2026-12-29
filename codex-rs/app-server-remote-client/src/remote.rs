@@ -225,6 +225,7 @@ impl RemoteAppServerClient {
         args: RemoteAppServerConnectArgs,
         peer_policy: SocketPeerPolicy,
     ) -> IoResult<Self> {
+        crate::land::admit(&args.endpoint)?;
         let channel_capacity = args.channel_capacity.max(1);
         let initialize_params = args.initialize_params();
         match args.endpoint {

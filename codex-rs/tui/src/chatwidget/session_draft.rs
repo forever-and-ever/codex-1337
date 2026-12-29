@@ -113,6 +113,18 @@ impl ChatWidget {
         self.add_error_message(error);
     }
 
+    pub(crate) fn edit_session_draft(&mut self, remote_default: Option<&std::path::Path>) {
+        self.session_draft = Some(SessionDraft::Editing);
+        // Show the same selection as thread/start. Do not load a local
+        // configuration from what is a path on another computer.
+        if let Some(path) = self.draft_context.remote_cwd.as_deref().or(remote_default)
+            && let Ok(cwd) = super::PathUri::from_host_native_path(path)
+        {
+            self.current_cwd = cwd;
+            self.refresh_status_line();
+        }
+    }
+
     pub(crate) fn restore_session_draft(&mut self) {
         self.session_draft = Some(SessionDraft::Editing);
         self.restore_draft_input();

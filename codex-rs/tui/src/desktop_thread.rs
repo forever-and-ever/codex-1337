@@ -89,6 +89,7 @@ impl DesktopRoute {
     }
 
     pub(crate) async fn open_or_focus(&self, thread: ThreadId) -> Result<()> {
+        ensure!(!crate::controller::active(), "open this chat from Agents");
         #[cfg(not(target_os = "linux"))]
         anyhow::bail!("Opening saved threads in i3 requires Linux");
 

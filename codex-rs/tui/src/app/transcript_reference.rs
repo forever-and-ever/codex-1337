@@ -116,7 +116,7 @@ impl<'a> SavedItem<'a> {
 
     fn citation(&self, backend: &AppServerTarget, thread: ThreadId) -> Option<String> {
         let scope = if let Some(alias) = ssh_alias(backend) {
-            format!("SSH {}", alias.as_str())
+            format!("SSH {alias}")
         } else if backend.uses_remote_workspace() {
             // Other remote targets have no safe, configured name to share.
             return None;

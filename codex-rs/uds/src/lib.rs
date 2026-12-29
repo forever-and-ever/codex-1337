@@ -47,6 +47,14 @@ pub struct UnixListener {
 }
 
 impl UnixListener {
+    /// Adopt a nonblocking listener without opening or changing its pathname.
+    #[cfg(target_os = "linux")]
+    pub fn from_std(socket: std::os::unix::net::UnixListener) -> IoResult<Self> {
+        Ok(Self {
+            inner: platform::Listener(tokio::net::UnixListener::from_std(socket)?),
+        })
+    }
+
     /// Binds a new listener at `socket_path`.
     pub async fn bind(socket_path: impl AsRef<Path>) -> IoResult<Self> {
         platform::bind_listener(socket_path.as_ref())
@@ -125,7 +133,7 @@ mod platform {
 
     pub(super) type Stream = UnixStream;
 
-    pub(super) struct Listener(UnixListener);
+    pub(super) struct Listener(pub(super) UnixListener);
 
     pub(super) async fn prepare_private_socket_directory(socket_dir: &Path) -> IoResult<()> {
         let mut dir_builder = fs::DirBuilder::new();

@@ -440,8 +440,13 @@ pub async fn run_main_with_transport_options(
     };
     #[cfg(target_os = "windows")]
     let _registered_core = codex_windows_sandbox::registered_core_requested();
-    let managed_daemon = matches!(&transport, AppServerTransport::UnixSocket { .. })
-        && runtime_options.managed_daemon;
+    #[cfg(target_os = "linux")]
+    let land = matches!(&transport, AppServerTransport::Land(_));
+    #[cfg(not(target_os = "linux"))]
+    let land = false;
+    let managed_daemon = land
+        || (matches!(&transport, AppServerTransport::UnixSocket { .. })
+            && runtime_options.managed_daemon);
     #[cfg(unix)]
     let nofile_limit_result = managed_daemon.then(managed_daemon::raise_nofile_limit);
     let loader_overrides = loader_overrides_with_test_user_config_file(
@@ -703,12 +708,13 @@ pub async fn run_main_with_transport_options(
             None => error!("{}", warning.summary),
         }
     }
-    let remote_control_policy = if config
-        .config_layer_stack
-        .requirements()
-        .allow_remote_control
-        .as_ref()
-        .is_some_and(|requirement| !requirement.value)
+    let remote_control_policy = if land
+        || config
+            .config_layer_stack
+            .requirements()
+            .allow_remote_control
+            .as_ref()
+            .is_some_and(|requirement| !requirement.value)
     {
         RemoteControlPolicy::DisabledByRequirements
     } else {
@@ -756,6 +762,15 @@ pub async fn run_main_with_transport_options(
             )
             .await?;
             transport_accept_handles.push(handle);
+        }
+        #[cfg(target_os = "linux")]
+        AppServerTransport::Land(socket) => {
+            transport_accept_handles.push(codex_app_server_transport::start_land_acceptor(
+                socket,
+                transport_event_tx.clone(),
+                transport_shutdown_token.clone(),
+                websocket_compression,
+            )?);
         }
         AppServerTransport::UnixSocket { socket_path } => {
             let accept_handle = start_control_socket_acceptor(
@@ -928,7 +943,7 @@ pub async fn run_main_with_transport_options(
             installation_id,
             code_mode_session_provider,
             rpc_transport: analytics_rpc_transport(&transport),
-            remote_control_handle: Some(remote_control_handle.clone()),
+            remote_control_handle: (!land).then(|| remote_control_handle.clone()),
             plugin_startup_tasks: matches!(
                 runtime_options.plugin_startup_tasks,
                 PluginStartupTasks::Start
@@ -1439,6 +1454,8 @@ fn loader_overrides_with_test_user_config_file(
 fn analytics_rpc_transport(transport: &AppServerTransport) -> AppServerRpcTransport {
     match transport {
         AppServerTransport::Stdio => AppServerRpcTransport::Stdio,
+        #[cfg(target_os = "linux")]
+        AppServerTransport::Land(_) => AppServerRpcTransport::Websocket,
         AppServerTransport::UnixSocket { .. }
         | AppServerTransport::WebSocket { .. }
         | AppServerTransport::Off => AppServerRpcTransport::Websocket,

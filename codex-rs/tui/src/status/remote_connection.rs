@@ -39,7 +39,7 @@ pub(crate) fn remote_connection_status_value(
                 RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                     format!("unix://{}", socket_path.display())
                 }
-                RemoteAppServerEndpoint::Ssh { alias } => format!("ssh://{}", alias.as_str()),
+                RemoteAppServerEndpoint::Ssh { alias } => format!("ssh://{alias}"),
             }
         }
     };
