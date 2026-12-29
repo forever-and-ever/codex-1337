@@ -44,7 +44,9 @@ listener but cannot select or replace the public endpoint. It has no other
 ingress, personal login, host services, desktop, or outside network. Every
 descendant inherits the limit, even after approval or a permission change.
 
-A controller admits only configured installations, never local work. Each
+A controller admits only configured installations, never local work. A
+local socket and a pinned SSH relay identify the same installation only
+when the operator's registry says so. Each
 installation has one durable opaque address and a distinct authorization.
 Labels are for display. A controller chooses a destination before sending
 user data. A thread, draft, bookmark or unfinished operation cannot change
@@ -58,6 +60,47 @@ Receiving data is not authority to execute, open a browser, read a desktop
 file, copy to the clipboard, change trusted UI or start an update. A transfer
 requires an operator action and belongs to the displayed destination. In the
 pilot, shell commands run only in the land and web addresses are text.
+
+## Internal data controls
+
+These laws govern the controlled backend. They supersede provider parity.
+The installation, not a conversation, determines the outside limit. Treat
+everything observable in that domain as protected, including excerpts,
+derived metadata and secondary requests. No automatic transfer between
+domains, including by a controller showing both. A human transfer is a
+separate, deliberate operation. Never infer origin from current focus.
+
+A disclosure is the commitment of a request to a recipient. Permission to
+use an account is necessary but not sufficient. A route identifies an
+actual service under specific terms. A direct subscription, an independently
+qualified zero-retention route through an aggregator, and an installed local
+service are distinct even for the same model. Neither a provider name nor
+a loopback address establishes the route. An unrecognized destination,
+missing policy or unsupported operation authorizes nothing.
+
+- The effective envelope is the intersection of all applicable restrictions.
+  A nested operation, fallback or permission change cannot expand it.
+- A commitment requires the route to be in that envelope, the operation to
+  be supported there and the selected principal and policy to remain current.
+  Once those conditions hold, this control must not withhold the operation.
+  Independent billing, account and network restrictions still apply.
+- Bind authority to one attempt. Prepare under the originating policy and
+  redeem only for that route, operation and authorization lifetime. Reject
+  substitutions. Retry, fallback and reconnect are new attempts. Revocation
+  before commitment cancels permission; committed bytes cannot be recalled.
+  Restoration needs fresh authority in the same domain. Broadening a store's
+  envelope requires explicit operator authorization for its existing contents.
+- An auxiliary cannot acquire an otherwise forbidden route to name a chat,
+  name a farm or review an action. Use local naming when inference is denied.
+  A forbidden review yields no approval. Neither failure permits silent
+  substitution of a different payer.
+
+The experimental worker runs offline. It admits only its fixed local
+Responses service. No external credentials, protocols or retention claims
+are admitted in staging. The operator protects the service configuration
+and the installation identity. A networked worker will need separate
+evidence for each additional route before activation. Application decisions
+do not constrain arbitrary shell programs or prove a provider's compliance.
 
 ## Permission choices
 

@@ -126,6 +126,7 @@ impl RouteAwareClientPool {
                 let version = request.version();
                 let timeout = request.timeout().copied();
                 let replay = request.try_clone();
+                let request = crate::disclosure::Http::admit(request)?;
                 let result = if follows_redirects_manually {
                     client.execute_without_request_logging(request).await
                 } else {
@@ -273,6 +274,7 @@ impl RouteAwareClientPool {
 
         set_remaining_timeout(&mut retry_request, timeout_deadline)?;
 
+        let retry_request = crate::disclosure::Http::admit(retry_request)?;
         let response = if self.follows_redirects_manually() {
             fallback_client
                 .execute_without_request_logging(retry_request)
@@ -330,6 +332,7 @@ impl RouteAwareClientPool {
         };
         let client = self.windows_proxy_client(current_route, selected_tls_backend, &pipe)?;
         set_remaining_timeout(&mut request, timeout_deadline)?;
+        let request = crate::disclosure::Http::admit(request)?;
         // Keep the listener alive through a possible TLS retry.
         let result = client.execute_without_request_logging(request).await;
         match result {

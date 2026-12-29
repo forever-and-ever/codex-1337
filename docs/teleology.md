@@ -288,10 +288,10 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 
 ### provider-parity
 
-- Telos: OpenAI and Anthropic are equally trusted, so either may serve any role.
-- Holds: a privacy or data-locality rule permits or forbids both providers alike; a Claude conversation's approval review runs on an eligible saved ChatGPT account's auto-review model, and an individual review falls back to Claude for good after its first failed OpenAI attempt, within the shared deadline.
-- Owners: `docs/fork.md` (Provider data), `codex-rs/core/src/guardian/reviewer_route.rs`.
-- Tripwire: `claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account` and `route_failure_quarantines_and_falls_back_only_with_remaining_time` (`codex-rs/core/src/guardian/reviewer_route_tests.rs`). The data rule: none.
+- Telos: ordinary installations treat OpenAI and Anthropic as equally trusted. A land’s disclosure policy takes precedence over provider parity.
+- Holds: offline lands admit neither provider, including for auxiliary work. In ordinary installations a Claude conversation's approval review runs on an eligible saved ChatGPT account's auto-review model, and an individual review falls back to Claude for good after its first failed OpenAI attempt, within the shared deadline.
+- Owners: `docs/fork.md` (Provider data), `codex-rs/core/src/guardian/reviewer_route.rs`, `codex-rs/http-client/src/disclosure.rs`.
+- Tripwire: `claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account` and `route_failure_quarantines_and_falls_back_only_with_remaining_time` (`codex-rs/core/src/guardian/reviewer_route_tests.rs`); `codex-rs/websocket-client/tests/disclosure.rs` for the offline transport.
 - Pressure: 0.162 #51137 recovers Guardian reviews from parent checkpoints and #51223 edits `guardian/review_session.rs`.
 - Evidence: ad002e7548, ff65685666.
 

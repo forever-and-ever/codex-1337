@@ -184,7 +184,9 @@ def enroll() -> None:
         token = uuid4().hex[:24]
         public = keypair(CONFIG / (token + ".key"))
         write(CONFIG / (token + ".hosts"), f"{token} {host}\n")
-        records.append({"id": token, "label": label, "address": ADDRESS})
+        records.append(
+            {"id": token, "label": label, "address": ADDRESS, "directory": "/land/work"}
+        )
         login = f"gate-{token}"
         write(ROOT / "keys" / login, f"restrict {public}\n")
         Path(f"/run/codex-lands/{login}.sock").symlink_to(gate)

@@ -39,14 +39,18 @@ use crate::TcpNodelay;
 
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Accepts only the sealed handshake and its resolved proxy"
+)]
 pub(crate) async fn connect(
-    request: Request,
+    dial: codex_http_client::disclosure::Dial,
     config: WebSocketConfig,
     tls_config: Option<Arc<ClientConfig>>,
-    proxy_route: OutboundProxyRoute,
     tcp_nodelay: TcpNodelay,
     loopback_direct: bool,
 ) -> Result<(ConnectionInner, Response), WebSocketError> {
+    let (request, proxy_route) = dial.into_parts();
     let disable_nagle = tcp_nodelay == TcpNodelay::Enabled;
     let proxy_url = match proxy_route {
         OutboundProxyRoute::TransportDefault => {

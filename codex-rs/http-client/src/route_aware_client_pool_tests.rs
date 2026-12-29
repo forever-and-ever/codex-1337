@@ -544,6 +544,10 @@ async fn without_url_redacts_transport_error_urls() {
     let address = listener.local_addr().expect("listener should have address");
     drop(listener);
     let secret = "signed-secret";
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The fixture needs a raw transport error for URL redaction"
+    )]
     let error = reqwest::Client::new()
         .get(format!("http://{address}/upload?sig={secret}"))
         .send()

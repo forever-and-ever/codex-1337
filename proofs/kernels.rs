@@ -14,6 +14,9 @@ pub mod tool_policy;
 #[path = "../codex-rs/codex-mcp/src/elicitation_authority/route.rs"]
 mod consent;
 
+#[path = "../codex-rs/http-client/src/disclosure/law.rs"]
+mod disclosure;
+
 extern crate self as codex_history;
 #[path = "../codex-rs/history/src/queued_input_receipt.rs"]
 mod receipt;

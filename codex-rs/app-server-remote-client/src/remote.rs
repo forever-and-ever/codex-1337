@@ -225,10 +225,9 @@ impl RemoteAppServerClient {
         args: RemoteAppServerConnectArgs,
         peer_policy: SocketPeerPolicy,
     ) -> IoResult<Self> {
-        crate::land::admit(&args.endpoint)?;
         let channel_capacity = args.channel_capacity.max(1);
         let initialize_params = args.initialize_params();
-        match args.endpoint {
+        match crate::land::resolve(args.endpoint)? {
             RemoteAppServerEndpoint::WebSocket {
                 websocket_url,
                 auth_token,
@@ -850,6 +849,10 @@ async fn connect_websocket_endpoint(
 
     ensure_rustls_crypto_provider();
     let websocket_config = remote_websocket_config();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Operator-to-server transport; a land controller rejects arbitrary endpoints before this call"
+    )]
     let stream = timeout(
         CONNECT_TIMEOUT,
         connect_async_with_config(

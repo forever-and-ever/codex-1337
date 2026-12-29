@@ -9,6 +9,8 @@ use codex_guardian_reviewer::GuardianReviewError;
 use codex_guardian_reviewer::GuardianReviewOutcome;
 use codex_guardian_reviewer::ReviewDeadline;
 use codex_guardian_reviewer::ReviewModel;
+use codex_http_client::disclosure;
+use codex_http_client::disclosure::Channel;
 use codex_model_provider::DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL;
 use codex_model_provider_info::ModelProviderAdapter;
 use codex_model_provider_info::ModelProviderInfo;
@@ -25,7 +27,8 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-pub(super) const OPENROUTER_REVIEW_LOGIN_REQUIRED: &str =
+const REVIEW_DENIED: &str = "No reviewer is authorized for this land.";
+const OPENROUTER_REVIEW_LOGIN_REQUIRED: &str =
     "Auto-review for OpenRouter conversations needs a ChatGPT login; choose one with /account.";
 
 #[derive(Clone, Debug)]
@@ -42,7 +45,7 @@ impl Eq for CapturedReviewer {}
 pub(crate) enum ReviewerRoute {
     #[default]
     ParentProvider,
-    OpenRouterUnavailable,
+    Unavailable(&'static str),
     ChatgptAutoReview {
         account_id: String,
         captured: CapturedReviewer,
@@ -83,12 +86,20 @@ impl ReviewerRouteQuarantine {
 impl ReviewerRoute {
     pub(crate) async fn resolve(session: &Session, context: &GuardianReviewContext) -> Self {
         let config = &context.turn().config;
+        let chatgpt = disclosure::allows(Channel::ChatgptReview);
         let fallback = match config.model_provider.adapter {
-            ModelProviderAdapter::OpenaiCompatible => return Self::ParentProvider,
-            ModelProviderAdapter::ClaudeSubscription => Self::ParentProvider,
-            ModelProviderAdapter::OpenRouter => Self::OpenRouterUnavailable,
+            ModelProviderAdapter::OpenaiCompatible if chatgpt => return Self::ParentProvider,
+            ModelProviderAdapter::ClaudeSubscription
+                if disclosure::allows(Channel::ClaudeReview) =>
+            {
+                Self::ParentProvider
+            }
+            ModelProviderAdapter::OpenRouter if chatgpt => {
+                Self::Unavailable(OPENROUTER_REVIEW_LOGIN_REQUIRED)
+            }
+            _ => Self::Unavailable(REVIEW_DENIED),
         };
-        if !config.model_providers.contains_key(OPENAI_PROVIDER_ID) {
+        if !chatgpt || !config.model_providers.contains_key(OPENAI_PROVIDER_ID) {
             return fallback;
         }
         Box::pin(tokio::time::timeout(
@@ -129,6 +140,21 @@ impl ReviewerRoute {
         .unwrap_or(fallback)
     }
 
+    /// A retry can arrive with an already chosen route, without passing resolve.
+    pub(super) fn admit(&self, parent: ModelProviderAdapter) -> anyhow::Result<()> {
+        let channel = match self {
+            Self::Unavailable(reason) => anyhow::bail!("{reason}"),
+            Self::ChatgptAutoReview { .. } => Channel::ChatgptReview,
+            Self::ParentProvider => match parent {
+                ModelProviderAdapter::ClaudeSubscription => Channel::ClaudeReview,
+                ModelProviderAdapter::OpenaiCompatible => Channel::ChatgptReview,
+                ModelProviderAdapter::OpenRouter => anyhow::bail!(OPENROUTER_REVIEW_LOGIN_REQUIRED),
+            },
+        };
+        anyhow::ensure!(disclosure::allows(channel), REVIEW_DENIED);
+        Ok(())
+    }
+
     pub(crate) fn apply(&self, config: &mut Config) {
         if matches!(self, Self::ChatgptAutoReview { .. }) {
             switch_agent_provider(config, OPENAI_PROVIDER_ID);
@@ -149,7 +175,7 @@ impl ReviewerRoute {
                 })?
                 .as_ref()
                 .clone(),
-            Self::OpenRouterUnavailable => anyhow::bail!(OPENROUTER_REVIEW_LOGIN_REQUIRED),
+            Self::Unavailable(reason) => anyhow::bail!("{reason}"),
         };
         captured.validate()?;
         Ok(captured)
@@ -196,8 +222,8 @@ impl ReviewerRoute {
         session: &Session,
         provider: &ModelProviderInfo,
     ) -> anyhow::Result<()> {
-        if matches!(self, Self::OpenRouterUnavailable) {
-            anyhow::bail!(OPENROUTER_REVIEW_LOGIN_REQUIRED);
+        if let Self::Unavailable(reason) = self {
+            anyhow::bail!("{reason}");
         }
         if let Self::ChatgptAutoReview { captured, .. } = self {
             captured.0.validate()?;
@@ -220,6 +246,7 @@ impl ReviewerRoute {
     pub(crate) async fn fallback(
         &mut self,
         session: &Session,
+        context: &GuardianReviewContext,
         outcome: &GuardianReviewOutcome,
     ) -> Option<&'static str> {
         let Self::ChatgptAutoReview { account_id, .. } = self else {
@@ -256,7 +283,10 @@ impl ReviewerRoute {
             quarantine.insert(account_id, cause).await;
         }
         // OpenRouter must never receive the OpenAI reviewer id or hidden fallback spend.
-        if session.get_config().await.model_provider.adapter == ModelProviderAdapter::OpenRouter {
+        if !disclosure::allows(Channel::ClaudeReview)
+            || context.turn().config.model_provider.adapter
+                != ModelProviderAdapter::ClaudeSubscription
+        {
             return None;
         }
         *self = Self::ParentProvider;
@@ -289,7 +319,7 @@ where
 {
     let mut route = route_state.lock().await.clone();
     let mut result = run(route.clone()).await;
-    if let Some(reason) = route.fallback(session, &result.0).await {
+    if let Some(reason) = route.fallback(session, context, &result.0).await {
         *route_state.lock().await = route.clone();
         if matches!(deadline, ReviewDeadline::At(at) if Instant::now() >= at) {
             return result;

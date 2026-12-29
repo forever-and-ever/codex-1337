@@ -2,11 +2,13 @@
 //! The wire and saved addresses use installation IDs. Labels are not destinations.
 use crate::RemoteAppServerEndpoint;
 use crate::SshAlias;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use tokio::process::Command;
 
@@ -17,7 +19,16 @@ static ROUTES: OnceLock<Routes> = OnceLock::new();
 struct Installation {
     id: SshAlias,
     label: SshAlias,
-    address: SocketAddr,
+    address: Address,
+    directory: AbsolutePathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Address {
+    Local,
+    #[serde(untagged)]
+    Ssh(SocketAddr),
 }
 
 struct Routes(BTreeMap<SshAlias, Installation>);
@@ -40,8 +51,7 @@ impl Routes {
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 || name.len() > 24
                 || !names.insert(name.to_ascii_lowercase())
-                || entry.address.port() == 0
-                || entry.address.ip().is_unspecified()
+                || matches!(entry.address, Address::Ssh(addr) if addr.port() == 0 || addr.ip().is_unspecified())
                 || routes.contains_key(&entry.id)
             {
                 return Err(denied("invalid or duplicate land installation"));
@@ -66,13 +76,14 @@ impl Routes {
 }
 
 /// Install before any connection or user configuration is loaded.
-pub fn initialize(selected: Option<&str>) -> io::Result<RemoteAppServerEndpoint> {
+pub fn initialize(selected: Option<&str>) -> io::Result<(RemoteAppServerEndpoint, PathBuf)> {
     let data = std::fs::read("/etc/codex-lands/controller.json")?;
     let (routes, alias) = Routes::load(&data, selected)?;
+    let directory = routes.lookup(&alias)?.directory.to_path_buf();
     ROUTES
         .set(routes)
         .map_err(|_| denied("controller already initialized"))?;
-    Ok(RemoteAppServerEndpoint::Ssh { alias })
+    Ok((RemoteAppServerEndpoint::Ssh { alias }, directory))
 }
 
 pub fn active() -> bool {
@@ -92,22 +103,34 @@ impl SshAlias {
     }
 }
 
-pub(crate) fn admit(endpoint: &RemoteAppServerEndpoint) -> io::Result<()> {
-    if let Some(routes) = ROUTES.get() {
-        let RemoteAppServerEndpoint::Ssh { alias } = endpoint else {
-            return Err(denied("controller requires an enrolled SSH endpoint"));
-        };
-        routes.lookup(alias)?;
+/// Resolve a logical installation only at connection time. No caller can
+/// substitute an arbitrary socket, including after an SSH failure.
+pub(crate) fn resolve(endpoint: RemoteAppServerEndpoint) -> io::Result<RemoteAppServerEndpoint> {
+    let Some(routes) = ROUTES.get() else {
+        return Ok(endpoint);
+    };
+    let RemoteAppServerEndpoint::Ssh { alias } = &endpoint else {
+        return Err(denied("controller requires an enrolled installation"));
+    };
+    match routes.lookup(alias)?.address {
+        Address::Local => Ok(RemoteAppServerEndpoint::UnixSocket {
+            socket_path: AbsolutePathBuf::from_absolute_path(format!(
+                "/run/codex-lands/gate-{}.sock",
+                alias.as_str()
+            ))?,
+        }),
+        Address::Ssh(_) => Ok(endpoint),
     }
-    Ok(())
 }
 
 pub(super) fn ssh(alias: &SshAlias) -> io::Result<Command> {
     let Some(routes) = ROUTES.get() else {
         return Ok(Command::new("ssh"));
     };
-    let entry = routes.lookup(alias)?;
-    let id = entry.id.as_str();
+    let Address::Ssh(address) = routes.lookup(alias)?.address else {
+        return Err(denied("local installations do not use SSH"));
+    };
+    let id = alias.as_str();
     let mut command = Command::new("/usr/bin/ssh");
     command
         .env_clear()
@@ -124,9 +147,9 @@ pub(super) fn ssh(alias: &SshAlias) -> io::Result<Command> {
         ])
         .arg(format!("-oHostKeyAlias={id}"))
         .arg(format!("-oUserKnownHostsFile=/etc/codex-lands/{id}.hosts"))
-        .arg(format!("-oHostName={}", entry.address.ip()))
+        .arg(format!("-oHostName={}", address.ip()))
         .arg("-p")
-        .arg(entry.address.port().to_string())
+        .arg(address.port().to_string())
         .arg("-i")
         .arg(format!("/etc/codex-lands/{id}.key"))
         .arg("-l")

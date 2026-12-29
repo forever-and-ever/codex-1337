@@ -8,6 +8,7 @@ mod client;
 mod client_builder;
 mod client_tls;
 mod custom_ca;
+pub mod disclosure;
 mod error;
 mod header_map;
 mod native_roots;

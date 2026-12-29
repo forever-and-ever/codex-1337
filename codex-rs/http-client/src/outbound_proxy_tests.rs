@@ -429,6 +429,10 @@ async fn enabled_environment_proxy_routes_request_through_proxy() {
     )
     .expect("enabled proxy route should configure");
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test the underlying proxy configuration with a loopback peer"
+    )]
     let response = builder
         .build()
         .expect("proxy client should build")

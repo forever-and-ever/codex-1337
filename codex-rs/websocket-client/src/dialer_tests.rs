@@ -180,6 +180,20 @@ async fn tungstenite_default_tls_mode_subprocess_probe() {
     );
 }
 
+fn admitted(request: Request, route: OutboundProxyRoute) -> codex_http_client::disclosure::Dial {
+    let url = request
+        .uri()
+        .to_string()
+        .parse()
+        .expect("valid websocket URL");
+    let permit = codex_http_client::NetworkPolicy::unmanaged()
+        .acquire(&url)
+        .expect("test policy");
+    codex_http_client::disclosure::Upgrade::prepare(request, &permit)
+        .and_then(|upgrade| upgrade.commit(route))
+        .expect("ordinary connection")
+}
+
 #[tokio::test]
 async fn direct_route_connects_secure_websocket() {
     let (tls_config, acceptor, _) = test_tls_configs();
@@ -189,10 +203,9 @@ async fn direct_route_connects_secure_websocket() {
         .expect("websocket request should build");
 
     let (inner, _) = connect(
-        request,
+        admitted(request, OutboundProxyRoute::Direct),
         WebSocketConfig::default(),
         Some(tls_config),
-        OutboundProxyRoute::Direct,
         TcpNodelay::Enabled,
         /*loopback_direct*/ false,
     )
@@ -274,13 +287,15 @@ async fn no_proxy_subprocess_probe() {
             test_tls_configs().0
         };
     let (inner, _) = connect(
-        request,
+        admitted(
+            request,
+            OutboundProxyRoute::Proxy {
+                url: proxy_url,
+                no_proxy: Some(no_proxy),
+            },
+        ),
         WebSocketConfig::default(),
         Some(tls_config),
-        OutboundProxyRoute::Proxy {
-            url: proxy_url,
-            no_proxy: Some(no_proxy),
-        },
         TcpNodelay::Enabled,
         /*loopback_direct*/ false,
     )
@@ -633,13 +648,15 @@ async fn assert_proxy_tunnels_secure_websocket(proxy_tls: bool) {
         .into_client_request()
         .expect("websocket request should build");
     let (inner, _) = connect(
-        request,
+        admitted(
+            request,
+            OutboundProxyRoute::Proxy {
+                url: format!("{proxy_scheme}://localhost:{}", proxy_addr.port()),
+                no_proxy: None,
+            },
+        ),
         WebSocketConfig::default(),
         Some(tls_config),
-        OutboundProxyRoute::Proxy {
-            url: format!("{proxy_scheme}://localhost:{}", proxy_addr.port()),
-            no_proxy: None,
-        },
         TcpNodelay::Enabled,
         /*loopback_direct*/ false,
     )

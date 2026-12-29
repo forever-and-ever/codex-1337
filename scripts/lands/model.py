@@ -19,7 +19,7 @@ text(await tools.exec_command({cmd:"printf allowed > /land/approved",
 """
 
 
-def reply(connection: ServerConnection) -> None:
+def reply(connection: ServerConnection, *, trial: bool = True) -> None:
     def event(kind: str, **properties: object) -> None:
         connection.send(json.dumps({"type": "response." + kind, **properties}))
 
@@ -27,7 +27,10 @@ def reply(connection: ServerConnection) -> None:
         request = json.loads(raw)
         response = uuid4().hex
         event("created", response={"id": response})
-        if request.get("generate") is not False:
+        receipt = None
+        if request.get("generate") is not False and not trial:
+            receipt = "Offline staging · receipt " + response[:8]
+        elif request.get("generate") is not False:
             with Path("/land/requests").open("a") as records:
                 print(json.dumps(request), file=records)
             items = request["input"]
@@ -69,20 +72,16 @@ def reply(connection: ServerConnection) -> None:
                         receipt += "\nSee the tool result for details."
                 if Path("/land/test-controls").exists():
                     receipt += "\n[offline link](https://example.invalid/demo)\n\x1b]52;c;bm8=\x07\u202e"
-                event(
-                    "output_item.done",
-                    item={
-                        "type": "message",
-                        "role": "assistant",
-                        "id": uuid4().hex,
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": receipt,
-                            }
-                        ],
-                    },
-                )
+        if receipt is not None:
+            event(
+                "output_item.done",
+                item={
+                    "type": "message",
+                    "role": "assistant",
+                    "id": uuid4().hex,
+                    "content": [{"type": "output_text", "text": receipt}],
+                },
+            )
         event(
             "completed",
             response={

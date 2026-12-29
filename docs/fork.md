@@ -639,6 +639,9 @@ The units start inside [headless execution](#desktop-access). Their
 view with local tools. Remote executors choose their own policy.
 Production adopts unit changes at idle; staging adopts them on restart.
 
+For [offline lands](lands.md), use the separate controller and worker. Do not
+run the shared-state staging installer on a Lands deployment.
+
 `scripts/install-local --staging` installs a trial build beside production: a bundle
 under `codex-1337/staging/distributions` whose `distribution` manifest carries
 `channel=staging`, the `codex-staging` launcher, and `codex-app-server-staging.service`,
@@ -814,8 +817,12 @@ secrets. Supply the model and other trusted settings explicitly. A missing
 policy receipt or unavailable search tool stops the run. The flag limits tool access, not the accuracy of
 the verdict or whether the model actually consulted a source.
 
-OpenAI, Anthropic and OpenRouter are equally trusted with conversation data. A
-privacy or data-locality rule either permits all three or forbids all three.
+An [offline land](lands.md) refuses all external providers, including for
+automatic titles and approval review. A saved login cannot grant an exception.
+
+Ordinary Codex treats OpenAI, Anthropic and OpenRouter as equally trusted
+with conversation data. A privacy or data-locality rule either permits all
+three or forbids all three.
 Moving a conversation's data between them, for example to an approval reviewer,
 a subagent or a summary, needs no separate privacy decision. OpenRouter forwards
 each request to an endpoint the model's filter admits. Forgetting a model removes

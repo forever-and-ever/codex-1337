@@ -27,6 +27,8 @@ impl AppServerTransport {
     /// Consume the listener from systemd's StandardInput=socket before loading
     /// configuration or launching helpers. Never inherit it across exec.
     pub fn land() -> io::Result<Self> {
+        // There is no constructible land listener without the process ceiling.
+        codex_http_client::disclosure::install_offline().map_err(io::Error::other)?;
         let input = io::stdin().as_fd().try_clone_to_owned()?;
         dup2_stdin(File::open("/dev/null")?)?;
         if socket_domain(&input)? != AddressFamily::UNIX

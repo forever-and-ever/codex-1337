@@ -54,11 +54,11 @@ async fn run() -> anyhow::Result<()> {
         options.cd.as_ref().is_none_or(|path| path.is_absolute()),
         "--cd requires an absolute path on the land"
     );
-    let endpoint = land::initialize(options.land.as_deref())?;
+    let (endpoint, directory) = land::initialize(options.land.as_deref())?;
     let mut cli = Cli::try_parse_from(["codex-land"])?;
     cli.agents_overview = options.view.is_some();
     if !cli.agents_overview {
-        cli.cwd = Some(options.cd.unwrap_or_else(|| PathBuf::from("/land/work")));
+        cli.cwd = Some(options.cd.unwrap_or(directory));
     }
     let paths = Arg0DispatchPaths {
         codex_self_exe: Some(std::env::current_exe()?),

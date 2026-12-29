@@ -151,10 +151,10 @@ impl TransportClient {
 
     pub(crate) async fn execute(
         &self,
-        request: reqwest::Request,
+        request: crate::disclosure::Http,
     ) -> Result<reqwest::Response, reqwest::Error> {
-        let method = request.method().clone();
-        let url = request.url().to_string();
+        let method = request.request().method().clone();
+        let url = request.request().url().to_string();
 
         let result = self.execute_without_request_logging(request).await;
         match result {
@@ -171,10 +171,15 @@ impl TransportClient {
 
     pub(crate) async fn execute_without_request_logging(
         &self,
-        mut request: reqwest::Request,
+        request: crate::disclosure::Http,
     ) -> Result<reqwest::Response, reqwest::Error> {
+        let mut request = request.into_request();
         apply_default_headers(request.headers_mut(), &self.default_headers);
         request.headers_mut().extend(trace_headers());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Only the admitted HTTP request reaches this sink"
+        )]
         self.inner.execute(request).await
     }
 

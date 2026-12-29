@@ -28,6 +28,8 @@ use codex_api::create_text_param_for_request;
 use codex_api::encode_anthropic_request;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
+use codex_http_client::disclosure;
+use codex_http_client::disclosure::Channel;
 use codex_http_client::is_allowed_chatgpt_host;
 use codex_http_client::is_openai_api_url;
 use codex_login::CodexAuth;
@@ -129,6 +131,9 @@ impl CodexThread {
     async fn sample_title(&self, source_text: &str, purpose: TitlePurpose) -> Option<String> {
         let session = &self.session;
         let config = session.get_config().await;
+        if !disclosure::allows(Channel::ChatgptTitle) && !disclosure::allows(Channel::ClaudeTitle) {
+            return None;
+        }
         let caller = config
             .http_client_factory()
             .with_sensitive_header_protection();
@@ -146,7 +151,8 @@ impl CodexThread {
 
         match config.model_provider.adapter {
             ModelProviderAdapter::OpenaiCompatible
-                if config.model_provider_id == OPENAI_PROVIDER_ID
+                if disclosure::allows(Channel::ChatgptTitle)
+                    && config.model_provider_id == OPENAI_PROVIDER_ID
                     && title_chatgpt_provider(&config.model_provider) =>
             {
                 let credentials = self.capture_provider().await.ok()?;
@@ -177,7 +183,10 @@ impl CodexThread {
                     .await;
                 }
             }
-            ModelProviderAdapter::ClaudeSubscription if matches!(purpose, TitlePurpose::Thread) => {
+            ModelProviderAdapter::ClaudeSubscription
+                if matches!(purpose, TitlePurpose::Thread)
+                    && disclosure::allows(Channel::ClaudeTitle) =>
+            {
                 let model = session.selected_model_info().await;
                 if model
                     .anthropic
@@ -195,6 +204,9 @@ impl CodexThread {
 
         // Resolve the payer before discovering models. The borrowed account can rotate its
         // own token, but removal or replacement cannot retarget the title to another payer.
+        if !disclosure::allows(Channel::ChatgptTitle) {
+            return None;
+        }
         let delegate = config.model_providers.get(OPENAI_PROVIDER_ID)?;
         if !title_chatgpt_provider(delegate) {
             return None;

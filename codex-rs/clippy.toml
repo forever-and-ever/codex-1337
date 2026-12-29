@@ -7,6 +7,11 @@ await-holding-invalid-types = [
     "tokio::sync::RwLockWriteGuard",
 ]
 disallowed-methods = [
+    { path = "reqwest::Client::execute", reason = "TELOS(disclosure): send through the controlled transport or justify a distinct boundary." },
+    { path = "reqwest::RequestBuilder::send", reason = "TELOS(disclosure): send through the controlled transport or justify a distinct boundary." },
+    { path = "reqwest::get", reason = "TELOS(disclosure): send through the controlled transport or justify a distinct boundary." },
+    { path = "tokio_tungstenite::connect_async_with_config", reason = "TELOS(disclosure): send through the controlled transport or justify a distinct boundary." },
+    { path = "tokio_tungstenite::connect_async_tls_with_config", reason = "TELOS(disclosure): send through the controlled transport or justify a distinct boundary." },
     { path = "codex_model_provider::openrouter::Client::submit_batch", reason = "TELOS(context-feed): submit only the request released by Dispatch." },
     { path = "codex_model_provider::openrouter::Client::necessary_live_response", reason = "TELOS(context-feed): the live fallback is only for waived compaction." },
     { path = "codex_core::ModelClientSession::stream_auxiliary", reason = "TELOS(context-feed): route conversation input through Dispatch; justify any other audience at the call." },

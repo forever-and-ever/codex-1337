@@ -130,7 +130,9 @@ def clippy(
             relative = path.relative_to(ROOT).as_posix()
             code = (message["code"] or {}).get("code", message["level"])
             raw_transport = code == "clippy::disallowed_methods" and any(
-                child["message"].startswith("TELOS(context-feed)")
+                child["message"].startswith(
+                    ("TELOS(context-feed)", "TELOS(disclosure)")
+                )
                 for child in message["children"]
             )
             if not (raw_transport or owner.claims(relative)):

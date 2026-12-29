@@ -336,7 +336,7 @@ impl NetworkPolicy {
 
     /// Static endpoint restrictions need enforcement even without a policy owner.
     pub fn requires_enforcement(&self) -> bool {
-        self.is_managed() || self.endpoints.is_some()
+        self.is_managed() || self.endpoints.is_some() || crate::disclosure::controlled()
     }
 
     /// Watches effective changes; unmanaged callers have no application policy owner.
@@ -399,6 +399,7 @@ impl NetworkPolicy {
 
     /// Checks a destination before proxy resolution, DNS, or transport work starts.
     pub fn acquire(&self, url: &Url) -> Result<NetworkPermit, NetworkPolicyDenied> {
+        crate::disclosure::preflight(url)?;
         if self
             .endpoints
             .as_ref()
@@ -412,7 +413,7 @@ impl NetworkPolicy {
     /// Disables SDKs without destination enforcement whenever restrictions apply.
     /// The returned permit also cancels work if an unrestricted policy changes.
     pub fn acquire_for_unsupported_sdk(&self) -> Result<NetworkPermit, NetworkPolicyDenied> {
-        if self.endpoints.is_some() {
+        if self.endpoints.is_some() || crate::disclosure::controlled() {
             return Err(NetworkPolicyDenied::UnsupportedTransport);
         }
         self.acquire_destination(PermitDestination::UnrestrictedSdk)
@@ -424,7 +425,7 @@ impl NetworkPolicy {
     ) -> Result<NetworkPermit, NetworkPolicyDenied> {
         let mut state = self.state.as_ref().map(|state| lock_state(state));
         let mut scope = self.account_scope.as_ref().map(|scope| lock_state(scope));
-        if state.is_none() && scope.is_none() {
+        if state.is_none() && scope.is_none() && !crate::disclosure::controlled() {
             return Ok(NetworkPermit { inner: None });
         }
         let generation = scope
@@ -478,6 +479,13 @@ impl fmt::Debug for NetworkPermit {
 }
 
 impl NetworkPermit {
+    pub(crate) fn destination_url(&self) -> Option<&Url> {
+        match &self.inner.as_ref()?.destination {
+            PermitDestination::Url(url) => Some(url),
+            PermitDestination::UnrestrictedSdk => None,
+        }
+    }
+
     pub fn check(&self) -> Result<(), NetworkPolicyDenied> {
         if self
             .inner

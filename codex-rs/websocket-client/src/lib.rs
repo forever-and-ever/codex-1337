@@ -166,16 +166,14 @@ impl WebSocketConnector {
     // Build the boxed dial future here so proxy routes and callers share its poll code.
     fn dial(
         &self,
-        request: Request,
+        dial: codex_http_client::disclosure::Dial,
         config: WebSocketConfig,
-        proxy_route: OutboundProxyRoute,
         loopback_direct: bool,
     ) -> BoxFuture<'static, Result<(ConnectionInner, Response), WebSocketError>> {
         dialer::connect(
-            request,
+            dial,
             config,
             self.tls_config.clone(),
-            proxy_route,
             self.tcp_nodelay,
             loopback_direct,
         )
@@ -209,10 +207,11 @@ impl WebSocketConnector {
             {
                 request.headers_mut().insert(COOKIE, cookies);
             }
+            let upgrade = codex_http_client::disclosure::Upgrade::prepare(request, &permit)
+                .map_err(policy_error)?;
             let proxy_route = route.await.map_err(WebSocketError::Io)?;
-            let result = self
-                .dial(request, config, proxy_route, loopback_direct)
-                .await;
+            let dial = upgrade.commit(proxy_route).map_err(policy_error)?;
+            let result = self.dial(dial, config, loopback_direct).await;
             // Like HTTP responses, rejected upgrades can also refresh infrastructure cookies.
             match &result {
                 Ok((_, response)) => self
@@ -362,10 +361,10 @@ impl Sink<Message> for WebSocketConnection {
 
     fn start_send(self: Pin<&mut Self>, message: Message) -> Result<(), Self::Error> {
         let connection = self.get_mut();
-        if let Err(error) = connection.permit.check() {
+        let message = connection.permit.release_frame(message).map_err(|error| {
             connection.inner = None;
-            return Err(policy_error(error));
-        }
+            policy_error(error)
+        })?;
         match &mut connection.inner {
             Some(stream) => Pin::new(stream).start_send(message),
             None => Err(WebSocketError::ConnectionClosed),

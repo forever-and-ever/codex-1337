@@ -46,24 +46,62 @@ Linux guest before trusting a machine installation.
 ## Roles
 
 ~~~text
-controller → pinned SSH login → forced Ncat relay → systemd listener
-                                                        ↓
-                                            land server → tools
+controller ─┬─ operator socket ──────────────────┐
+            └─ pinned SSH login → forced relay ─┴→ land server → tools
 ~~~
 
 The controller starts with a remote primary, never a local daemon. `agents`
 and `resume` show all configured installations. `--land NAME` restricts the
-entire roster to one. A blank chat starts in `/land/work` unless given
-`--cd /absolute/path`. The operator's current directory has no meaning
-there. Bookmarks persist the installation ID. Connection loss never
-authorizes replay or a fallback to another backend.
+entire roster to one. A blank chat starts in the installation's `directory`
+unless given `--cd /absolute/path`. Both paths refer to the land. Bookmarks
+persist the installation ID. Connection loss never authorizes replay or
+a fallback to another backend.
 
 The controller trusts its desktop, terminal and installed software. It
 does not trust server text to launch a browser, run a local shell, enroll
 a backend or select an updater. Restart the controller to change releases.
 Ordinary Codex and explicit Host sessions remain separate.
 
-## Disposable guest checklist
+## Local staging
+
+Use separate locked Linux accounts. For example, give `codex-demo` a
+mode-0700 home at `/home/codex-demo` for projects and the `.codex-staging`
+profile, plus an equally private `/data/codex-demo` for `tmp`, `cache` and
+build output. Keep the same absolute paths inside the worker. Back up the
+home, not scratch. A read-only, UID- and GID-mapped view lets the operator
+back up even private files. Any process running as that operator can read
+them too. Require the view to be mounted before taking a snapshot.
+
+The operator runs `enter controller` alongside `bin/codex-land`. Put the
+roster in `~/.config/codex-lands/controller.json`, default first:
+
+~~~json
+[{"id":"12abcdef1234567890abcdef","label":"demo","address":"local","directory":"/home/codex-demo/programming"}]
+~~~
+
+`local` selects only `/run/codex-lands/gate-ID.sock`. Have systemd own the
+listener, mode 0600 for the operator, and pass it to the service on stdin.
+Start `enter staging /home/codex-demo` as the locked user. Keep the launcher
+and its sibling `releases/current` outside the worker's writes. The payload:
+
+- `backend`: the compiled `codex-land-server`, alongside `codex-code-mode-host`.
+- `codex-land-server`: the executable `scripts/lands/offline.py`, alongside
+  `model.py` and the `websockets` package.
+
+Use a private network, no capabilities, no new privileges and a private
+device tree. Expose only the worker's home under `ProtectHome=tmpfs` and
+make just home and scratch writable on the host. Check the complete service:
+filtering set-ID operations can break Bubblewrap at startup, and masking
+parts of the outer procfs can prevent mounting a fresh one. The staging
+launcher mounts the worker's private procfs read-only and omits sysfs.
+
+The peer answers with a receipt, not inference. The backend installs an
+offline policy before startup. It rejects HTTP and admits only the receipt
+WebSocket on its private loopback. No provider credentials are needed.
+Keep the network isolated: the verified admission rule does not prove
+that every library or shell command uses the application transports.
+
+## Disposable SSH guest
 
 Use only synthetic data. Provision the two roles from the same reviewed
 build. Keep release inputs, service definitions and SSH authorizations
@@ -97,7 +135,7 @@ outside all land writes.
    by ID, checked out of band). The first entry is the default:
 
    ~~~json
-   [{"id":"12abcdef1234567890abcdef","label":"dev","address":"127.0.0.1:18321"}]
+   [{"id":"12abcdef1234567890abcdef","label":"dev","address":"127.0.0.1:18321","directory":"/land/work"}]
    ~~~
 
    Run `./enter controller`. Its profile and read-only inbox are separate

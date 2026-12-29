@@ -138,14 +138,15 @@ pub(super) async fn guardian_review_session_config_for_route(
     retrieval: ReviewRetrieval,
 ) -> anyhow::Result<GuardianReviewSessionConfig> {
     let turn = context.turn();
+    route.admit(turn.config.model_provider.adapter)?;
     let network_proxy = session.services.network_proxy.load_full();
     let live_network_config = match network_proxy.as_ref() {
         Some(network_proxy) => Some(network_proxy.proxy().current_cfg().await?),
         None => None,
     };
     let (review_model, guardian_model_info, managed_reviewer) = match route {
-        super::reviewer_route::ReviewerRoute::OpenRouterUnavailable => {
-            anyhow::bail!(super::reviewer_route::OPENROUTER_REVIEW_LOGIN_REQUIRED);
+        super::reviewer_route::ReviewerRoute::Unavailable(reason) => {
+            anyhow::bail!("{reason}");
         }
         super::reviewer_route::ReviewerRoute::ParentProvider => {
             let (model, info, manager) =

@@ -138,7 +138,9 @@ async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
     let request = reqwest::Request::new(Method::POST, destination.clone());
     let replay = request.try_clone().expect("request should be replayable");
     let error = native_client
-        .execute_without_request_logging(request)
+        .execute_without_request_logging(
+            crate::disclosure::Http::admit(request).expect("ordinary HTTP"),
+        )
         .await
         .expect_err("native TLS handshake should fail");
     let rustls_client = pool

@@ -78,6 +78,10 @@ fn build_probe_client(
 }
 
 async fn post_probe_request(client: &reqwest::Client, url: &str) -> Result<(), String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Standalone TLS fixture with a fixed test body"
+    )]
     let response = client
         .post(url)
         .header("Content-Type", "application/x-www-form-urlencoded")

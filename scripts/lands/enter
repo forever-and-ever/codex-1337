@@ -21,21 +21,43 @@ box=(
     --ro-bind-data 7 /etc/hosts
 )
 case "$1" in
-    worker)
+    worker|staging)
         [[ $# == 2 && $2 == /* && $2 != / && $UID != 0 && -d $2 && ! -L $2 ]]
         [[ $(stat -c %u:%a -- "$2") == "$UID:700" ]]
-        home=/land
-        actor=worker
+        if [[ $1 == staging ]]; then
+            [[ $2 =~ ^/home/(codex(-[a-z0-9]+)*)$ ]]
+            home=$2
+            actor=${BASH_REMATCH[1]}
+            payload=$here/releases/current
+            profile=$home/.codex-staging
+            work=$home/programming
+            data=/data/$actor
+            [[ -d $data && ! -L $data && $(stat -c %u:%a -- "$data") == "$UID:700" ]]
+            # Lock the new PID namespace's procfs, not the bootstrap namespace.
+            box+=(
+                --remount-ro /proc
+                --bind "$data" "$data"
+                --setenv XDG_CACHE_HOME "$data/cache"
+                --setenv TMPDIR "$data/tmp"
+            )
+        else
+            home=/land
+            actor=worker
+            payload=$here/bin
+            profile=$home/.codex
+            work=$home/work
+            box+=(--setenv TMPDIR /tmp)
+        fi
         box+=(
-            --new-session --hostname land --bind "$2" /land
-            --ro-bind "$here/bin" /opt/bin
+            --new-session --hostname land --bind "$2" "$home"
+            --ro-bind "$payload" /opt/bin
             --ro-bind-try /usr/include /usr/include
             --ro-bind-try /usr/share/git-core /usr/share/git-core
-            --setenv CODEX_HOME /land/.codex
-            --setenv TMPDIR /tmp
+            --setenv CODEX_HOME "$profile"
         )
-        # Resolve paths below the writable root only inside the private view.
-        set -- /usr/bin/sh -ec 'mkdir -p /land/work; cd /land/work; exec /opt/bin/codex-land-server'
+        # Expand $1 in the inner shell, after the private mount view is active.
+        # shellcheck disable=SC2016
+        set -- /usr/bin/sh -ec 'mkdir -p "$1"; cd "$1"; exec /opt/bin/codex-land-server' land "$work"
         ;;
     controller)
         shift
@@ -47,6 +69,7 @@ case "$1" in
         box+=(
             --share-net --hostname controller
             --ro-bind "$config" /etc/codex-lands
+            --ro-bind-try /run/codex-lands /run/codex-lands
             --bind "$state/profile" /operator/profile
             --ro-bind "$state/inbox" /inbox
             --size 134217728 --perms 0700 --tmpfs /operator/uploads

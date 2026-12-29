@@ -53,6 +53,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch(
     purpose: TitlePurpose,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
+    let offline = crate::chatgpt_delegate::offline_twin().await?;
     let chatgpt = MockServer::start().await;
     let openrouter = MockServer::start().await;
     mock_server::run(&[&chatgpt, &openrouter], Box::pin(async {
@@ -118,7 +119,7 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch(
                 ev_assistant_message("msg-title", r#"{"title":"Fix the widget"}"#),
                 ev_completed("resp-title"),
             ])))
-            .expect(1)
+            .expect(u64::from(!offline))
             .mount(&chatgpt)
             .await;
         Mock::given(method("POST"))
@@ -130,6 +131,10 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch(
         let mut config = Box::pin(test_config()).await;
         config.codex_home = AbsolutePathBuf::try_from(home.path().to_path_buf())?;
         config.cwd = config.codex_home.clone();
+        // The same session can start hosted Apps through the execution environment,
+        // independently of the provider factory and its endpoint restrictions.
+        config.chatgpt_base_url = format!("{}/backend-api", chatgpt.uri());
+        config.chatgpt_base_url_is_explicit = true;
         config.application_network_policy = caller_policy;
         config.model_providers.insert(
             OPENAI_PROVIDER_ID.to_owned(),
@@ -174,6 +179,13 @@ async fn automatic_title_borrows_only_personal_luna_for_openrouter_batch(
             TitlePurpose::Thread => (thread.generate_automatic_title(text).await, thread_title_prompt(text)),
             TitlePurpose::Farm => (thread.generate_farm_title(text).await, farm_title_prompt(text)),
         };
+        if offline {
+            assert_eq!(title, None);
+            thread.shutdown_and_wait().await?;
+            assert!(chatgpt.received_requests().await.context("ChatGPT requests")?.is_empty());
+            assert!(openrouter.received_requests().await.context("OpenRouter requests")?.is_empty());
+            return Ok(());
+        }
         anyhow::ensure!(title.as_deref() == Some("Fix the widget"), "wrong title: {title:?}");
         let requests = chatgpt.received_requests().await.context("ChatGPT requests")?;
         let inference = requests

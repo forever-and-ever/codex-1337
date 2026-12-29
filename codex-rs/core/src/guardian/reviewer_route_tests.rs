@@ -46,6 +46,7 @@ use wiremock::matchers::path;
 async fn claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account()
 -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
+    let offline = crate::chatgpt_delegate::offline_twin().await?;
 
     // Exercise the real reviewer pool/spawn without parent inference: native
     // subscription credentials must never be redirected to a mock origin.
@@ -133,22 +134,45 @@ async fn claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account()
         }))
         .mount(&server)
         .await;
-    let review_log = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("review"),
-            ev_assistant_message("assessment", &json!({"outcome":"allow"}).to_string()),
-            ev_completed("review"),
-        ]),
-    )
-    .await;
+    let review_log = if offline {
+        None
+    } else {
+        Some(
+            mount_sse_once(
+                &server,
+                sse(vec![
+                    ev_response_created("review"),
+                    ev_assistant_message("assessment", &json!({"outcome":"allow"}).to_string()),
+                    ev_completed("review"),
+                ]),
+            )
+            .await,
+        )
+    };
     let context = GuardianReviewContext::from(Arc::new(turn));
     let session = Arc::new(session);
     let route = Box::pin(ReviewerRoute::resolve(&session, &context)).await;
-    assert!(matches!(
-        &route,
-        ReviewerRoute::ChatgptAutoReview { account_id, .. } if account_id == &saved_account
-    ));
+    if offline {
+        assert_eq!(route, ReviewerRoute::Unavailable(super::REVIEW_DENIED));
+        assert!(
+            ReviewerRoute::ParentProvider
+                .admit(ModelProviderAdapter::ClaudeSubscription)
+                .is_err()
+        );
+        assert!(matches!(
+            Box::pin(crate::chatgpt_delegate::borrow_chatgpt(
+                &session,
+                &context.turn().config
+            ))
+            .await,
+            Err(crate::chatgpt_delegate::ChatgptDelegateError::DisclosureDenied)
+        ));
+    } else {
+        assert!(matches!(
+            &route,
+            ReviewerRoute::ChatgptAutoReview { account_id, .. } if account_id == &saved_account
+        ));
+    }
     let (outcome, _) = Box::pin(run_guardian_review_session_before_deadline(
         session,
         context,
@@ -176,6 +200,19 @@ async fn claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account()
         &route,
     ))
     .await;
+    let Some(review_log) = review_log else {
+        assert!(matches!(outcome, GuardianReviewOutcome::Error(
+            codex_guardian_reviewer::GuardianReviewError::PromptBuild { message }
+        ) if message == super::REVIEW_DENIED));
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("review requests")
+                .is_empty()
+        );
+        return Ok(());
+    };
     assert!(
         matches!(outcome, GuardianReviewOutcome::Completed(_)),
         "{outcome:?}"
@@ -212,8 +249,11 @@ async fn route_failure_quarantines_and_falls_back_only_with_remaining_time() {
     // A transport failure is not a verdict. The fallback must preserve the review's
     // route across retries, and an exhausted deadline must not consume its warning.
     for timeout in [Some(Duration::from_mins(1)), Some(Duration::ZERO), None] {
-        let (session, turn, rx) =
+        let (session, mut turn, rx) =
             Box::pin(crate::session::tests::make_session_and_context_with_rx()).await;
+        let source = Arc::get_mut(&mut turn).expect("unshared test turn");
+        Arc::make_mut(&mut source.config).model_provider.adapter =
+            ModelProviderAdapter::ClaudeSubscription;
         let context = GuardianReviewContext::from(turn);
         let account_id = "reviewer-account".to_owned();
         let chosen = ReviewerRoute::ChatgptAutoReview {
@@ -248,7 +288,7 @@ async fn route_failure_quarantines_and_falls_back_only_with_remaining_time() {
                             retry_at: None,
                         })
                     }
-                    ReviewerRoute::OpenRouterUnavailable => {
+                    ReviewerRoute::Unavailable(_) => {
                         unreachable!("Claude test cannot require an OpenRouter login")
                     }
                     ReviewerRoute::ParentProvider => {
