@@ -817,8 +817,11 @@ secrets. Supply the model and other trusted settings explicitly. A missing
 policy receipt or unavailable search tool stops the run. The flag limits tool access, not the accuracy of
 the verdict or whether the model actually consulted a source.
 
-An [offline land](lands.md) refuses all external providers, including for
-automatic titles and approval review. A saved login cannot grant an exception.
+A [land](lands.md) admits only enrolled credentials at their assigned
+service. The connected profile supports direct ChatGPT and OpenRouter
+with provider-enforced zero retention. The offline profile admits only a
+local recorder. Neither borrows another login for titles, approval review
+or search. Apps and batch are unavailable.
 
 Ordinary Codex treats OpenAI, Anthropic and OpenRouter as equally trusted
 with conversation data. A privacy or data-locality rule either permits all

@@ -32,11 +32,16 @@ grant travels back to the caller.
 
 ## Lands
 
-A land is one set of mutually visible work. Its backend, tools, children,
-files and accounts share one outside limit. Trust the administrator, OS,
-installed client, terminal and operator. Do not trust the backend or any
-land file to name an authority outside that limit. No separation between
-conversations or providers within the land is promised.
+A land is one set of mutually visible work under one Linux account.
+Development tools and the app server share a network and project tree.
+Trust the administrator, OS, installed software, terminal and operator.
+A land cannot choose another land's resources or the operator's authority.
+No separation between conversations, models or tools in one land is promised.
+
+A connected land has ordinary network access, but no login desktop,
+operator home or sibling profiles. Application disclosure rules govern
+harness requests, not arbitrary user or model commands. A shell with
+internet access can disclose anything visible to it. Host remains full trust.
 
 The offline pilot has only its working set, fixed runtime, private temporary
 space and loopback. It can accept connections on the operator's inherited
@@ -95,12 +100,27 @@ missing policy or unsupported operation authorizes nothing.
   A forbidden review yields no approval. Neither failure permits silent
   substitution of a different payer.
 
-The experimental worker runs offline. It admits only its fixed local
-Responses service. No external credentials, protocols or retention claims
-are admitted in staging. The operator protects the service configuration
-and the installation identity. A networked worker will need separate
-evidence for each additional route before activation. Application decisions
-do not constrain arbitrary shell programs or prove a provider's compliance.
+Enrollment assigns one credential to one provider capability. It is
+an operator decision, not a property inferred from a model or a key name.
+The actual service and the enrolled credential must agree. An account
+header cannot qualify an unknown token. A token approved for one route
+cannot be used for another. Ambiguous enrollment is invalid. A new token
+requires new authority. For zero-retention routing the operator verifies
+the provider-side restriction; the harness does not prove its enforcement.
+
+A connected land admits authenticated ChatGPT and zero-retention
+OpenRouter inference only for the capabilities it holds. Bootstrap reads
+for those services include catalog, workspace routing and managed policy.
+Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
+delegation in this first profile. No background review may score or approve
+an action when review is forbidden, even under a catalog override.
+Changing a conversation's settings cannot change the installation policy.
+Local naming and an unavailable reviewer are preferable to borrowing
+another provider. No refusal authorizes an action or a new charge.
+
+The disconnected rehearsal admits only its local receipt service with
+synthetic credentials. Deployment must distinguish it from a connected
+profile before startup; there is no unrestricted fallback.
 
 ## Permission choices
 

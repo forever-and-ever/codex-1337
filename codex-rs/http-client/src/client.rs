@@ -169,13 +169,16 @@ impl TransportClient {
         }
     }
 
+    pub(crate) fn complete_headers(&self, request: &mut reqwest::Request) {
+        apply_default_headers(request.headers_mut(), &self.default_headers);
+        request.headers_mut().extend(trace_headers());
+    }
+
     pub(crate) async fn execute_without_request_logging(
         &self,
         request: crate::disclosure::Http,
     ) -> Result<reqwest::Response, reqwest::Error> {
-        let mut request = request.into_request();
-        apply_default_headers(request.headers_mut(), &self.default_headers);
-        request.headers_mut().extend(trace_headers());
+        let request = request.into_request();
         #[expect(
             clippy::disallowed_methods,
             reason = "Only the admitted HTTP request reaches this sink"

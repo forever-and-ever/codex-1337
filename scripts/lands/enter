@@ -1,5 +1,5 @@
 #!/usr/bin/bash -p
-# Both roles start with an empty mount view. Only the controller keeps a route to SSH.
+# Start from an empty mount view, including for a networked worker.
 set -euo pipefail
 umask 077
 export PATH=/usr/bin
@@ -21,10 +21,10 @@ box=(
     --ro-bind-data 7 /etc/hosts
 )
 case "$1" in
-    worker|staging)
+    worker|staging|connected)
         [[ $# == 2 && $2 == /* && $2 != / && $UID != 0 && -d $2 && ! -L $2 ]]
         [[ $(stat -c %u:%a -- "$2") == "$UID:700" ]]
-        if [[ $1 == staging ]]; then
+        if [[ $1 != worker ]]; then
             [[ $2 =~ ^/home/(codex(-[a-z0-9]+)*)$ ]]
             home=$2
             actor=${BASH_REMATCH[1]}
@@ -33,9 +33,7 @@ case "$1" in
             work=$home/programming
             data=/data/$actor
             [[ -d $data && ! -L $data && $(stat -c %u:%a -- "$data") == "$UID:700" ]]
-            # Lock the new PID namespace's procfs, not the bootstrap namespace.
             box+=(
-                --remount-ro /proc
                 --bind "$data" "$data"
                 --setenv XDG_CACHE_HOME "$data/cache"
                 --setenv TMPDIR "$data/tmp"
@@ -47,6 +45,28 @@ case "$1" in
             profile=$home/.codex
             work=$home/work
             box+=(--setenv TMPDIR /tmp)
+        fi
+        if [[ $1 == connected ]]; then
+            profile=$home/.codex
+            # Nested sandboxes write their own uid_map and gid_map under /proc.
+            box+=(
+                --share-net
+                --setenv CODEX_LAND_ROLE connected
+                --ro-bind /proc/sys /proc/sys
+                --ro-bind /proc/sysrq-trigger /proc/sysrq-trigger
+                --ro-bind /proc/irq /proc/irq
+                --ro-bind /proc/bus /proc/bus
+                --ro-bind "$here/enrollment.json" /etc/codex-land.json
+                --ro-bind /etc/resolv.conf /etc/resolv.conf
+                --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf
+                --ro-bind /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+                --setenv SSL_CERT_FILE /etc/ssl/certs/ca-certificates.crt
+            )
+        else
+            if [[ $1 == staging ]]; then
+                box+=(--remount-ro /proc)
+            fi
+            box+=(--setenv CODEX_LAND_ROLE offline)
         fi
         box+=(
             --new-session --hostname land --bind "$2" "$home"

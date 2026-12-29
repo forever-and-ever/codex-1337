@@ -410,6 +410,9 @@ impl HttpClientBuilder {
 
     fn base_reqwest_builder(self) -> reqwest::ClientBuilder {
         let mut builder = reqwest::Client::builder();
+        if crate::disclosure::controlled() {
+            builder = builder.no_proxy().retry(reqwest::retry::never());
+        }
         if self
             .reuse_key
             .as_ref()
@@ -455,7 +458,7 @@ impl HttpClientBuilder {
         if let Some(identity) = self.tls.client_identity {
             builder = builder.identity(identity.reqwest).https_only(true);
         }
-        if !self.follow_redirects {
+        if !self.follow_redirects || crate::disclosure::controlled() {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         } else if let Some(redirect_observed) = self.redirect_observed {
             builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {

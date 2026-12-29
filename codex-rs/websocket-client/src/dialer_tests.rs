@@ -192,6 +192,7 @@ fn admitted(request: Request, route: OutboundProxyRoute) -> codex_http_client::d
     codex_http_client::disclosure::Upgrade::prepare(request, &permit)
         .and_then(|upgrade| upgrade.commit(route))
         .expect("ordinary connection")
+        .0
 }
 
 #[tokio::test]
@@ -728,5 +729,9 @@ fn test_connection(inner: ConnectionInner) -> WebSocketConnection {
     let lease = policy
         .acquire(&url::Url::parse("wss://localhost/").unwrap())
         .unwrap();
-    WebSocketConnection::new(inner, lease)
+    let request = "wss://localhost/".into_client_request().unwrap();
+    let (_, stream) = codex_http_client::disclosure::Upgrade::prepare(request, &lease)
+        .and_then(|upgrade| upgrade.commit(OutboundProxyRoute::Direct))
+        .unwrap();
+    WebSocketConnection::new(inner, stream)
 }

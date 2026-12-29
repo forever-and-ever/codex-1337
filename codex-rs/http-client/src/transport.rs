@@ -113,7 +113,7 @@ impl ReqwestTransport {
                         .build(client)
                         .map_err(|error| Self::map_error(error.into()))?;
                     client
-                        .execute(crate::disclosure::Http::admit(request)?)
+                        .execute(crate::disclosure::Http::admit(client, request)?)
                         .await
                         .map(HttpResponse::from)
                         .map_err(|error| Self::map_error(error.into()))

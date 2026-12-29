@@ -28,7 +28,15 @@ impl AppServerTransport {
     /// configuration or launching helpers. Never inherit it across exec.
     pub fn land() -> io::Result<Self> {
         // There is no constructible land listener without the process ceiling.
-        codex_http_client::disclosure::install_offline().map_err(io::Error::other)?;
+        match std::env::var("CODEX_LAND_ROLE").as_deref() {
+            Ok("offline") => codex_http_client::disclosure::install_offline(),
+            Ok("connected") => {
+                let policy = std::fs::read("/etc/codex-land.json")?;
+                codex_http_client::disclosure::install_connected(&policy)
+            }
+            _ => return Err(io::Error::other("missing land role")),
+        }
+        .map_err(io::Error::other)?;
         let input = io::stdin().as_fd().try_clone_to_owned()?;
         dup2_stdin(File::open("/dev/null")?)?;
         if socket_domain(&input)? != AddressFamily::UNIX

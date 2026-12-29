@@ -1035,7 +1035,8 @@ impl PluginsManager {
         config: &PluginsConfigInput,
         on_effective_plugins_changed: Option<EffectivePluginsChangedCallback>,
     ) {
-        if config.plugins_enabled
+        if codex_http_client::disclosure::allows(codex_http_client::disclosure::Channel::PluginSync)
+            && config.plugins_enabled
             && !self.remote_global_catalog_active(config)
             && MarketplacePolicy::from_requirements(config.config_layer_stack.requirements())
                 .validate_git_source(OPENAI_PLUGINS_GIT_URL, /*ref_name*/ None)
@@ -3345,6 +3346,11 @@ impl PluginsManager {
         on_effective_plugins_changed: Option<EffectivePluginsChangedCallback>,
         upgrade_warnings: mpsc::UnboundedSender<String>,
     ) {
+        if !codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::PluginSync,
+        ) {
+            return;
+        }
         if config.plugins_enabled {
             self.maybe_start_curated_repo_sync_for_config(
                 config,
@@ -3529,6 +3535,11 @@ impl PluginsManager {
         context: &PluginMarketplaceContext,
         marketplaces: &[ConfiguredMarketplace],
     ) {
+        if !codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::PluginSync,
+        ) {
+            return;
+        }
         if let Some(request) = context.non_curated_cache_refresh_request(
             self,
             marketplaces,

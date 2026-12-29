@@ -85,7 +85,12 @@ impl RouteAwareClientPool {
         let mut draft_headers = Some(draft.headers);
         let request_method = request.method().clone();
         let mut request_url = request.url().to_string();
-        let follows_redirects_manually = self.follows_redirects_manually();
+        let follows_redirects_manually =
+            self.follows_redirects_manually() && !crate::disclosure::controlled();
+        #[cfg(unix)]
+        if self.client_builder.unix_socket.is_some() && crate::disclosure::controlled() {
+            return Err(crate::NetworkPolicyDenied::UnsupportedTransport.into());
+        }
         let timeout_deadline = request
             .timeout()
             .copied()
@@ -126,7 +131,8 @@ impl RouteAwareClientPool {
                 let version = request.version();
                 let timeout = request.timeout().copied();
                 let replay = request.try_clone();
-                let request = crate::disclosure::Http::admit(request)?;
+                let request =
+                    crate::disclosure::Http::routed(&client, request, &current_route, &permit)?;
                 let result = if follows_redirects_manually {
                     client.execute_without_request_logging(request).await
                 } else {
@@ -274,7 +280,7 @@ impl RouteAwareClientPool {
 
         set_remaining_timeout(&mut retry_request, timeout_deadline)?;
 
-        let retry_request = crate::disclosure::Http::admit(retry_request)?;
+        let retry_request = crate::disclosure::Http::admit(&fallback_client, retry_request)?;
         let response = if self.follows_redirects_manually() {
             fallback_client
                 .execute_without_request_logging(retry_request)
@@ -332,7 +338,7 @@ impl RouteAwareClientPool {
         };
         let client = self.windows_proxy_client(current_route, selected_tls_backend, &pipe)?;
         set_remaining_timeout(&mut request, timeout_deadline)?;
-        let request = crate::disclosure::Http::admit(request)?;
+        let request = crate::disclosure::Http::admit(&client, request)?;
         // Keep the listener alive through a possible TLS retry.
         let result = client.execute_without_request_logging(request).await;
         match result {

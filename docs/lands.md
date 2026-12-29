@@ -1,4 +1,4 @@
-# Offline lands
+# Lands
 
 A land is a set of work that can share a Linux account. Treat its repos,
 chats, tools, credentials and configuration as visible to every process in
@@ -65,9 +65,8 @@ Ordinary Codex and explicit Host sessions remain separate.
 ## Local staging
 
 Use separate locked Linux accounts. For example, give `codex-demo` a
-mode-0700 home at `/home/codex-demo` for projects and the `.codex-staging`
-profile, plus an equally private `/data/codex-demo` for `tmp`, `cache` and
-build output. Keep the same absolute paths inside the worker. Back up the
+mode-0700 home at `/home/codex-demo` for projects and profiles, plus
+an equally private `/data/codex-demo` for `tmp`, `cache` and build output. Keep the same absolute paths inside the worker. Back up the
 home, not scratch. A read-only, UID- and GID-mapped view lets the operator
 back up even private files. Any process running as that operator can read
 them too. Require the view to be mounted before taking a snapshot.
@@ -81,19 +80,53 @@ roster in `~/.config/codex-lands/controller.json`, default first:
 
 `local` selects only `/run/codex-lands/gate-ID.sock`. Have systemd own the
 listener, mode 0600 for the operator, and pass it to the service on stdin.
-Start `enter staging /home/codex-demo` as the locked user. Keep the launcher
-and its sibling `releases/current` outside the worker's writes. The payload:
+Run the worker as the locked user. Keep the launcher, enrollment and
+`releases/current` outside the worker's writes. In both profiles, install
+the compiled `codex-land-server` as `releases/current/backend` alongside
+`codex-code-mode-host`. The executable named `codex-land-server` in that
+directory selects the startup procedure described below.
 
-- `backend`: the compiled `codex-land-server`, alongside `codex-code-mode-host`.
-- `codex-land-server`: the executable `scripts/lands/offline.py`, alongside
-  `model.py` and the `websockets` package.
-
-Use a private network, no capabilities, no new privileges and a private
-device tree. Expose only the worker's home under `ProtectHome=tmpfs` and
-make just home and scratch writable on the host. Check the complete service:
+Drop all capabilities, set `NoNewPrivileges=yes` and use a private device
+tree. Expose only the worker's home under `ProtectHome=tmpfs`. Only home
+and scratch should be writable on the host. Check the complete service:
 filtering set-ID operations can break Bubblewrap at startup, and masking
-parts of the outer procfs can prevent mounting a fresh one. The staging
-launcher mounts the worker's private procfs read-only and omits sysfs.
+parts of the outer procfs can prevent mounting a fresh one. Both launchers
+omit sysfs. The connected worker keeps kernel settings read-only but lets
+nested sandboxes write their own UID and GID maps.
+
+### Connected
+
+Run `enter connected /home/codex-demo` with normal networking. Install
+`scripts/lands/connected.py` as `codex-land-server` and include
+`scripts/headless-exec` beside it. The worker uses its own `~/.codex`.
+Disable Apps in its config. Automatic plugin sync and Guardian scoring
+are off in both profiles. Give it a login for this land, not a shared
+writable copy of another daemon's token store.
+
+Put `enrollment.json` beside `enter`. For each bearer, hash just the token
+bytes with SHA-256 (lowercase hex, no newline or `Bearer ` prefix). Include
+the workspace ID for ChatGPT. For example:
+
+~~~json
+{"credentials":[
+  {"kind":"chatgpt","account_id":"demo","sha256":"<digest>"},
+  {"kind":"openrouter-zdr","sha256":"<digest>"}
+]}
+~~~
+
+Enroll only keys with a provider-enforced zero-retention restriction as
+`openrouter-zdr`. The server checks credentials, not the provider's promises.
+Remove unused entries. Replacing a token requires updating enrollment and
+restarting the worker. Enrollment is fixed for the worker's lifetime.
+
+The provider check covers the harness. Tools have normal network access
+and can read the land's data. Run only work you trust with both.
+
+### Offline
+
+Run `enter staging /home/codex-demo` on a private network. Install
+`scripts/lands/offline.py` as `codex-land-server` alongside `model.py`
+and the `websockets` package. This profile uses `~/.codex-staging`.
 
 The peer answers with a receipt, not inference. The backend installs an
 offline policy before startup. It rejects HTTP and admits only the receipt
@@ -151,5 +184,4 @@ To retire an installation, revoke new access and terminate open relays
 and sessions before reusing its label. Revoking a key does not close a
 live SSH connection. Never reuse the ID or key, even after a restore.
 
-This pilot has no release-pair admission, restore quarantine or provider
-egress. Keep personal accounts, production data and the scheduler out.
+Keep the offline rehearsal on synthetic accounts and projects.

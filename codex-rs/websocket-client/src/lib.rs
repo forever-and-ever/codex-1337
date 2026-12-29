@@ -12,10 +12,10 @@ use std::task::Poll;
 
 use codex_http_client::BuildCustomCaTransportError;
 use codex_http_client::HttpClientFactory;
-use codex_http_client::NetworkPermit;
 use codex_http_client::NetworkPolicyDenied;
 use codex_http_client::OutboundProxyRoute;
 use codex_http_client::build_rustls_client_config_with_custom_ca;
+use codex_http_client::disclosure::StreamLease;
 use futures::FutureExt;
 use futures::Sink;
 use futures::Stream;
@@ -210,7 +210,7 @@ impl WebSocketConnector {
             let upgrade = codex_http_client::disclosure::Upgrade::prepare(request, &permit)
                 .map_err(policy_error)?;
             let proxy_route = route.await.map_err(WebSocketError::Io)?;
-            let dial = upgrade.commit(proxy_route).map_err(policy_error)?;
+            let (dial, lease) = upgrade.commit(proxy_route).map_err(policy_error)?;
             let result = self.dial(dial, config, loopback_direct).await;
             // Like HTTP responses, rejected upgrades can also refresh infrastructure cookies.
             match &result {
@@ -227,12 +227,12 @@ impl WebSocketConnector {
                     &uri,
                     response.headers(),
                 );
-                (inner, response, routing_affinity)
+                (inner, response, routing_affinity, lease)
             })
         };
-        let (inner, response, routing_affinity) =
+        let (inner, response, routing_affinity, lease) =
             permit.run(connect).await.map_err(policy_error)??;
-        let mut connection = WebSocketConnection::new(inner, permit);
+        let mut connection = WebSocketConnection::new(inner, lease);
         connection.routing_affinity = routing_affinity;
         Ok((connection, response))
     }
@@ -260,7 +260,7 @@ fn is_loopback_destination(uri: &Uri) -> bool {
 pub struct WebSocketConnection {
     routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
     inner: Option<ConnectionInner>,
-    permit: NetworkPermit,
+    permit: StreamLease,
     read_revoked: BoxFuture<'static, ()>,
     write_revoked: BoxFuture<'static, ()>,
     read_terminated: bool,
@@ -279,9 +279,9 @@ impl std::fmt::Debug for WebSocketConnection {
 }
 
 impl WebSocketConnection {
-    fn new(inner: ConnectionInner, permit: NetworkPermit) -> Self {
-        let read_permit = permit.clone();
-        let write_permit = permit.clone();
+    fn new(inner: ConnectionInner, permit: StreamLease) -> Self {
+        let read_permit = permit.network().clone();
+        let write_permit = permit.network().clone();
         Self {
             routing_affinity: None,
             inner: Some(inner),
@@ -306,7 +306,7 @@ impl WebSocketConnection {
             ConnectionDirection::Read => &mut self.read_revoked,
             ConnectionDirection::Write => &mut self.write_revoked,
         };
-        if self.permit.check().is_err() || revoked.poll_unpin(context).is_ready() {
+        if self.permit.network().check().is_err() || revoked.poll_unpin(context).is_ready() {
             self.inner = None;
             return Err(policy_error(NetworkPolicyDenied::Revoked));
         }

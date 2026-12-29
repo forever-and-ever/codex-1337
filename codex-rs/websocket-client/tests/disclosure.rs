@@ -63,14 +63,22 @@ async fn fallback_without_a_policy_check_cannot_contact_a_second_recipient() {
         .unwrap();
     let account = login.clone().for_current_account();
     let permit = account.acquire(&url).unwrap();
-    let prepare = || Upgrade::prepare(endpoint.into_client_request().unwrap(), &permit).unwrap();
+    let fixture = || {
+        let mut request = endpoint.into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", "Bearer synthetic-key".parse().unwrap());
+        request
+    };
+    assert!(Upgrade::prepare(endpoint.into_client_request().unwrap(), &permit).is_err());
+    let prepare = || Upgrade::prepare(fixture(), &permit).unwrap();
     assert!(
         prepare()
             .commit(OutboundProxyRoute::TransportDefault)
             .is_err()
     );
-    assert!(prepare().commit(OutboundProxyRoute::Direct).is_ok());
-    let mut changed = endpoint.into_client_request().unwrap();
+    let (_, lease) = prepare().commit(OutboundProxyRoute::Direct).unwrap();
+    let mut changed = fixture();
     changed
         .headers_mut()
         .insert("host", "other.invalid".parse().unwrap());
@@ -81,8 +89,12 @@ async fn fallback_without_a_policy_check_cannot_contact_a_second_recipient() {
         pending.commit(OutboundProxyRoute::Direct),
         Err(NetworkPolicyDenied::Revoked)
     ));
-    assert!(permit.release_frame("stale").is_err());
+    assert!(lease.release_frame("stale").is_err());
     assert!(account.acquire(&url).is_err());
     let fresh = login.for_current_account().acquire(&url).unwrap();
-    assert_eq!(fresh.release_frame("fresh").unwrap(), "fresh");
+    let (_, renewed) = Upgrade::prepare(fixture(), &fresh)
+        .unwrap()
+        .commit(OutboundProxyRoute::Direct)
+        .unwrap();
+    assert_eq!(renewed.release_frame("fresh").unwrap(), "fresh");
 }

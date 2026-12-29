@@ -1,5 +1,5 @@
-//! A channel names both the recipient and the operation. There is no
-//! catch-all channel: an adapter that cannot classify a request must refuse it.
+//! A credential grants one service under one set of terms. The installation
+//! may narrow this further. Auxiliary work has no implicit borrowing right.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -8,11 +8,25 @@ use vstd::prelude::*;
 #[derive(Clone, Copy)]
 pub enum Channel {
     RecorderStream,
+    ChatgptStream,
+    ChatgptResponses,
+    ChatgptBootstrap,
+    RouterResponses,
+    RouterCatalog,
     ChatgptTitle,
     ClaudeTitle,
     ChatgptReview,
     ClaudeReview,
     ChatgptDelegate,
+    PluginSync,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(super) enum Credential {
+    Fixture,
+    Chatgpt,
+    RouterZdr,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -20,7 +34,7 @@ pub enum Channel {
 pub(super) struct Envelope {
     recorder: bool,
     chatgpt: bool,
-    claude: bool,
+    router: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -35,8 +49,19 @@ impl Envelope {
     pub(super) closed spec fn permits(self, c: Channel) -> bool {
         match c {
             Channel::RecorderStream => self.recorder,
-            Channel::ChatgptTitle | Channel::ChatgptReview | Channel::ChatgptDelegate => self.chatgpt,
-            Channel::ClaudeTitle | Channel::ClaudeReview => self.claude,
+            Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap => self.chatgpt,
+            Channel::RouterResponses | Channel::RouterCatalog => self.router,
+            Channel::ChatgptTitle | Channel::ClaudeTitle | Channel::ChatgptReview | Channel::ClaudeReview | Channel::ChatgptDelegate | Channel::PluginSync => false,
+        }
+    }
+}
+
+impl Credential {
+    pub(super) closed spec fn authorizes(self, c: Channel) -> bool {
+        match self {
+            Credential::Fixture => c is RecorderStream,
+            Credential::Chatgpt => c is ChatgptStream || c is ChatgptResponses || c is ChatgptBootstrap,
+            Credential::RouterZdr => c is RouterResponses || c is RouterCatalog,
         }
     }
 }
@@ -57,7 +82,21 @@ pub(super) fn offline() -> Envelope {
     Envelope {
         recorder: true,
         chatgpt: false,
-        claude: false,
+        router: false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("The land can reach exactly its enrolled provider classes; no fixture or borrowed auxiliaries")]
+            forall |c: Channel| #[trigger] out.permits(c) ==
+                ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::RouterZdr.authorizes(c))),
+    ))]
+pub(super) fn connected(chatgpt: bool, router: bool) -> Envelope {
+    Envelope {
+        recorder: false,
+        chatgpt,
+        router,
     }
 }
 
@@ -71,7 +110,7 @@ impl Envelope {
         Self {
             recorder: self.recorder && restriction.recorder,
             chatgpt: self.chatgpt && restriction.chatgpt,
-            claude: self.claude && restriction.claude,
+            router: self.router && restriction.router,
         }
     }
 
@@ -83,21 +122,37 @@ impl Envelope {
     pub(super) fn admits(self, channel: Channel) -> bool {
         match channel {
             Channel::RecorderStream => self.recorder,
-            Channel::ChatgptTitle | Channel::ChatgptReview | Channel::ChatgptDelegate => {
+            Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap => {
                 self.chatgpt
             }
-            Channel::ClaudeTitle | Channel::ClaudeReview => self.claude,
+            Channel::RouterResponses | Channel::RouterCatalog => self.router,
+            Channel::ChatgptTitle
+            | Channel::ClaudeTitle
+            | Channel::ChatgptReview
+            | Channel::ClaudeReview
+            | Channel::ChatgptDelegate
+            | Channel::PluginSync => false,
         }
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
-            #![verifier::proof_note("The issued attempt owns the original operation and exact input")]
-            (out is Some) == self.permits(channel),
+            #![verifier::proof_note("Both installation and credential must authorize the exact operation and payload")]
+            (out is Some) == (self.permits(channel) && credential.authorizes(channel)),
             out is Some ==> out->Some_0.binding() == (channel, payload),
     ))]
-    pub(super) fn prepare<T>(self, channel: Channel, payload: T) -> Option<Attempt<T>> {
-        if self.admits(channel) {
+    pub(super) fn prepare<T>(
+        self,
+        channel: Channel,
+        credential: Credential,
+        payload: T,
+    ) -> Option<Attempt<T>> {
+        let scope = match credential {
+            Credential::Fixture => offline(),
+            Credential::Chatgpt => connected(true, false),
+            Credential::RouterZdr => connected(false, true),
+        };
+        if self.restrict(scope).admits(channel) {
             Some(Attempt { channel, payload })
         } else {
             None

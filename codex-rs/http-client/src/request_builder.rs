@@ -187,7 +187,8 @@ impl RequestBuilder {
         match self.backend {
             HttpClientBackend::Routed(pool) => pool.send(self.request?).await,
             HttpClientBackend::Direct(client) => {
-                let request = crate::disclosure::Http::admit(self.request?.build(&client)?)?;
+                let request =
+                    crate::disclosure::Http::admit(&client, self.request?.build(&client)?)?;
                 Ok(client.execute(request).await?.into())
             }
         }

@@ -77,6 +77,7 @@ REQUIRED = {
         "disclosure::Envelope::admits",
         "disclosure::Envelope::prepare",
         "disclosure::Envelope::restrict",
+        "disclosure::connected",
         "disclosure::offline",
         "dispatch::Effect::failed",
         "dispatch::Phase::blocks_barrier",
