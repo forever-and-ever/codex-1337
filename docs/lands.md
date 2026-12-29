@@ -111,7 +111,7 @@ not its current file, so atomic edits reach the next config load:
 
 ~~~ini
 [Service]
-BindReadOnlyPaths=/home/operator/.local/state/codex-lands/defaults:/etc/codex-land-defaults
+BindReadOnlyPaths=/home/alice/.local/state/codex-lands/defaults:/etc/codex-land-defaults
 ~~~
 
 Create the directory before starting the service (0755 inside the
@@ -123,18 +123,21 @@ hooks and tools in the land. No controller profile goes over SSH.
 
 ## Local deployment
 
-Use separate locked Linux accounts. For example, give `codex-demo` a
-mode-0700 home at `/home/codex-demo` for projects and profiles, plus
-an equally private `/data/codex-demo` for `tmp`, `cache` and build output. Keep the same absolute paths inside the worker. Back up the
-home, not scratch. A read-only, UID- and GID-mapped view lets the operator
-back up even private files. Any process running as that operator can read
-them too. Require the view to be mounted before taking a snapshot.
+Use separate locked Linux accounts. Substitute the worker's login (for
+example, `codex-demo`) for `<land>` below. Give it a mode-0700 home at
+`/home/<land>` for projects and profiles and an equally private
+`/data/<land>` for temporary files, caches and build output. Use the same
+absolute paths inside the worker. Back up the home, not scratch.
+
+A read-only, UID- and GID-mapped view lets the operator back up even
+private files. Any process running as that operator can read them too.
+Require the view to be mounted before taking a snapshot.
 
 The operator runs `enter controller` alongside `bin/codex-land`. Put the
 roster in `~/.config/codex-lands/controller.json`, default first:
 
 ~~~json
-[{"id":"12abcdef1234567890abcdef","label":"demo","address":"local","directory":"/home/codex-demo/programming"}]
+[{"id":"12abcdef1234567890abcdef","label":"demo","address":"local","directory":"/home/<land>/programming"}]
 ~~~
 
 Desktop views default to `~/programming/lands/LABEL`. For a standalone
@@ -159,6 +162,9 @@ parts of the outer procfs can prevent mounting a fresh one. Both launchers
 omit sysfs. The connected worker keeps kernel settings read-only but lets
 nested sandboxes write their own UID and GID maps.
 
+Networked workers share the host's loopback interface. Protect private
+listeners with authentication or filter connections by worker UID.
+
 ### Managed
 
 `scripts/install-local --land-bundle` prepares a versioned bundle and
@@ -169,7 +175,7 @@ entry point, keeping the relative layout of the package. Run
 operator-owned environment. Install `receive.py` and the executable
 `install.py` (as `land-install`) in the worker payload.
 
-Run `enter managed /home/codex-demo` with `connected.py` as the
+Run `enter managed /home/<land>` with `connected.py` as the
 worker entry point, beside `backend` and `headless-exec`. Bind the fixed
 provider ceiling at `/etc/codex-land-scope.json`. Example:
 
@@ -183,8 +189,8 @@ it a persistent, private runtime directory at `/run/codex-land-grants`
 
 ~~~json
 {
-  "codex_home": "/home/operator/.codex",
-  "router_key": "/home/operator/.config/router/key",
+  "codex_home": "/home/alice/.codex",
+  "router_key": "/home/alice/.config/router/key",
   "installations": {
     "12abcdef1234567890abcdef": {"chatgpt":true,"claude":false,"openrouter":true},
     "host": {"chatgpt":false,"claude":false,"openrouter":true}
@@ -208,7 +214,7 @@ Never forward the general desktop approval socket to a worker.
 
 ### Fixed enrollment for a rehearsal
 
-Run `enter connected /home/codex-demo` with normal networking. Install
+Run `enter connected /home/<land>` with normal networking. Install
 `scripts/lands/connected.py` as `codex-land-server` and include
 `scripts/headless-exec` beside it. The worker uses its own `~/.codex`.
 Disable Apps in its config. Automatic plugin sync and Guardian scoring
@@ -238,7 +244,7 @@ and can read the land's data. Run only work you trust with both.
 
 ### Offline
 
-Run `enter staging /home/codex-demo` on a private network. Install
+Run `enter staging /home/<land>` on a private network. Install
 `scripts/lands/offline.py` as `codex-land-server` alongside `model.py`
 and the `websockets` package. This profile uses `~/.codex-staging`.
 
