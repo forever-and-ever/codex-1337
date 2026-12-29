@@ -1,0 +1,29 @@
+#!/usr/bin/bash -p
+# Keep the public file name. Both clients replace its target atomically.
+set -euo pipefail
+export PATH=/usr/bin
+umask 077
+cd -- "$HOME"
+mkdir -p -- .codex
+cd -- .codex
+if [[ -L config.toml && config.toml -ef preferences/config.toml &&
+      -f preferences/config.toml && ! -L preferences && ! -L preferences/config.toml ]]; then
+    exit 0
+fi
+if [[ -L config.toml || -e preferences || -L preferences ||
+      ( -e config.toml && ( ! -f config.toml || ! -O config.toml ) ) ]]; then
+    echo 'Check ~/.codex/config.toml and ~/.codex/preferences before sharing settings.' >&2
+    exit 1
+fi
+mkdir preferences
+if [[ -f config.toml ]]; then
+    ln -T config.toml preferences/config.toml
+else
+    touch preferences/config.toml
+fi
+ln -s preferences/config.toml preferences/next
+if [[ -e config.toml && ! config.toml -ef preferences/config.toml ]]; then
+    echo 'Config changed during setup. Check both files before continuing.' >&2
+    exit 1
+fi
+mv -T preferences/next config.toml

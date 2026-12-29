@@ -28,6 +28,30 @@ struct Options {
     view: Option<View>,
 }
 
+/// The service mounts this directory, not the file: an atomic replacement
+/// must reach the next config load without restarting a worker.
+fn publish_defaults(source: &std::path::Path) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = std::path::Path::new("/operator/defaults");
+    // Two simultaneous starts must not publish the older snapshot last.
+    let writer = std::fs::File::open(directory)?;
+    writer.lock()?;
+    let path = directory.join("config.toml");
+    let defaults =
+        codex_config::loader::land_preferences::worker_defaults(&std::fs::read_to_string(source)?)?;
+    if std::fs::read_to_string(&path).is_ok_and(|current| current == defaults) {
+        return Ok(());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(defaults.as_bytes())?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    file.persist(path)?;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     match run().await {
@@ -55,6 +79,10 @@ async fn run() -> anyhow::Result<()> {
         "--cd requires an absolute path on the land"
     );
     let (endpoint, directory) = land::initialize(options.land.as_deref())?;
+    let preferences = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(
+        "/operator/preferences/config.toml",
+    )?;
+    publish_defaults(&preferences)?;
     let mut cli = Cli::try_parse_from(["codex-land"])?;
     cli.agents_overview = options.view.is_some();
     if !cli.agents_overview {
@@ -67,7 +95,11 @@ async fn run() -> anyhow::Result<()> {
     let exit = codex_tui::run_main(
         cli,
         paths,
-        codex_config::LoaderOverrides::default(),
+        codex_config::LoaderOverrides {
+            operator_preferences: Some(preferences),
+            ignore_project_config: true,
+            ..Default::default()
+        },
         Some(endpoint),
     )
     .await?;

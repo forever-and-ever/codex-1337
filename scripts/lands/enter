@@ -48,6 +48,13 @@ case "$1" in
         fi
         if [[ $1 == connected ]]; then
             profile=$home/.codex
+            # Mount the directory so atomic updates reach running workers.
+            if [[ -d /etc/codex-land-defaults ]]; then
+                box+=(
+                    --ro-bind /etc/codex-land-defaults /etc/codex-land-defaults
+                    --symlink /etc/codex-land-defaults/config.toml /etc/codex/config.toml
+                )
+            fi
             # Nested sandboxes write their own uid_map and gid_map under /proc.
             box+=(
                 --share-net
@@ -85,12 +92,25 @@ case "$1" in
         actor=operator
         config=$HOME/.config/codex-lands
         state=$HOME/.local/state/codex-lands
-        mkdir -p -- "$state/profile" "$state/inbox"
+        user=$HOME/.codex
+        if [[ ! -f $user/preferences/config.toml ||
+              ! $user/config.toml -ef $user/preferences/config.toml ||
+              ! -L $user/config.toml || -L $user/preferences || -L $user/preferences/config.toml ]]; then
+            echo 'Run scripts/lands/share-preferences before starting the controller.' >&2
+            exit 1
+        fi
+        mkdir -p -- "$state/profile" "$state/inbox" "$user/model-slots"
+        # Only this directory is also visible through a read-only service mount.
+        install -d -m 755 -- "$state/defaults"
         box+=(
             --share-net --hostname controller
             --ro-bind "$config" /etc/codex-lands
             --ro-bind-try /run/codex-lands /run/codex-lands
             --bind "$state/profile" /operator/profile
+            --bind "$user/preferences" /operator/preferences
+            --bind "$state/defaults" /operator/defaults
+            --bind "$user/model-slots" /operator/profile/model-slots
+            --ro-bind-try "$user/themes" /operator/profile/themes
             --ro-bind "$state/inbox" /inbox
             --size 134217728 --perms 0700 --tmpfs /operator/uploads
             --ro-bind "$here/bin/codex-land" /opt/bin/codex-land

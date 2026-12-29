@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import tomllib
 import zlib
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -135,7 +136,13 @@ def outer(binaries: Path, interactive: bool) -> None:
             mount(source, Path("/packages") / module)
             if module == "websockets":
                 mount(source, ROLE / "bin/websockets")
-        for name in ["enter", "trial.py", "model.py", "relay.conf"]:
+        for name in [
+            "enter",
+            "share-preferences",
+            "trial.py",
+            "model.py",
+            "relay.conf",
+        ]:
             mount(HERE / name, Path("/suite") / name)
         command.extend(["/usr/bin/python3", "-SB", "/suite/trial.py", "--inside"])
         if interactive:
@@ -309,7 +316,23 @@ trust_level = "trusted"
 """,
     )
     write(STORE / ".codex/auth.json", '{"OPENAI_API_KEY":"synthetic-key"}')
-    write(PROFILE / "config.toml", "check_for_update_on_startup = false\n")
+    # One operator, two workers. The host provider must not override either,
+    # and the access material beside the UI settings must stay on the host.
+    write(
+        DESK / ".codex/config.toml",
+        """model_provider = "operator-only"
+model_verbosity = "low"
+[wrangler]
+default_claude_account = "operator-only"
+[wrangler.farm]
+reasoning_effort = "high"
+instructions = "operator-only"
+[tui]
+agents_overview_grouping = "project"
+""",
+    )
+    subprocess.run([HERE / "share-preferences"], check=True)
+    PROFILE.mkdir(parents=True)
     inbox = PROFILE.parent / "inbox"
     inbox.mkdir()
     (inbox / "sample.png").write_bytes(png())
@@ -647,6 +670,23 @@ def browser(stack: ExitStack) -> None:
     listing.wait("@other other-chat")
     listing.wait("@dev twin-dev")
     listing.wait("@other twin-peer")
+    listing.send("\x13")
+    shared = DESK / ".codex/config.toml"
+    wait_for(shared, 'agents_overview_grouping = "status"')
+    require(
+        shared.is_symlink() and "operator-only" in shared.read_text(),
+        "grouping edit replaced the shared config or dropped host settings",
+    )
+    defaults = PROFILE.parent / "defaults/config.toml"
+    require(
+        tomllib.loads(defaults.read_text())
+        == {
+            "model_verbosity": "low",
+            "wrangler": {"farm": {"reasoning_effort": "high"}},
+        },
+        "incorrect worker projection",
+    )
+    print("shared settings, writeback and worker projection passed", flush=True)
     listing.send("\x06other-chat")
     listing.wait("› ■ @other other-chat")
     listing.send("\r")

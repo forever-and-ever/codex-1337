@@ -62,6 +62,38 @@ does not trust server text to launch a browser, run a local shell, enroll
 a backend or select an updater. Restart the controller to change releases.
 Ordinary Codex and explicit Host sessions remain separate.
 
+## Preferences
+
+Run `scripts/lands/share-preferences` once as the operator. It keeps
+`~/.codex/config.toml` as the ordinary edit path, a symlink to
+`preferences/config.toml` in the same home. Both clients save to that
+target. Use an editor that follows symlinks. The dedicated directory lets
+the controller replace the file atomically without mounting the rest of
+your Codex home. Keep unrelated files out of it.
+
+The controller uses presentation settings, notices, audio, themes and
+model slots across lands. Slots are read on each recall. Other windows
+pick up saved settings on their next config load. A conversation's theme
+override still wins. The roster, not a UI preference, chooses the server.
+
+Each controller launch derives one read-only system layer for local
+workers: context and compaction limits, verbosity, reasoning summaries,
+Plan effort, personality, tool and project instruction budgets and
+delegation defaults. In each connected service, mount the directory,
+not its current file, so atomic edits reach the next config load:
+
+~~~ini
+[Service]
+BindReadOnlyPaths=/home/operator/.local/state/codex-lands/defaults:/etc/codex-land-defaults
+~~~
+
+Create the directory before starting the service (0755 inside the
+operator's private state directory). The worker reads the result as
+`/etc/codex/config.toml`. Edit the operator file, not this output.
+Land-local `~/.codex/config.toml` takes precedence. Keep logins, model
+selection, provider routing, approvals, trusted paths, instructions,
+hooks and tools in the land. No controller profile goes over SSH.
+
 ## Local staging
 
 Use separate locked Linux accounts. For example, give `codex-demo` a

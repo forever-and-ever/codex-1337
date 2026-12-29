@@ -67,6 +67,8 @@ pub struct LoaderOverrides {
     pub packaged_defaults_path: Option<AbsolutePathBuf>,
     /// Working directory to use when a client request supplies none.
     pub default_cwd: Option<AbsolutePathBuf>,
+    /// Operator file viewed through the controller's presentation-only projection.
+    pub operator_preferences: Option<AbsolutePathBuf>,
     pub user_config_path: Option<AbsolutePathBuf>,
     pub user_config_profile: Option<ProfileV2Name>,
     pub managed_config_path: Option<PathBuf>,
@@ -97,6 +99,7 @@ impl LoaderOverrides {
             use_memories: None,
             packaged_defaults_path: None,
             default_cwd: None,
+            operator_preferences: None,
             user_config_path: None,
             user_config_profile: None,
             managed_config_path: Some(base.join("managed_config.toml")),

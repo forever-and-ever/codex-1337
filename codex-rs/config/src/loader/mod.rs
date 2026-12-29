@@ -12,6 +12,7 @@ mod layer_precedence_tests;
 #[cfg(test)]
 #[path = "layer_selection_tests.rs"]
 mod layer_selection_tests;
+pub mod land_preferences;
 mod local;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -375,14 +376,20 @@ pub async fn load_config_layers_state(
     // contain overrides.
     let active_user_file = overrides.user_config_path(codex_home)?;
     let base_user_file = AbsolutePathBuf::resolve_path_against_base(CONFIG_TOML_FILE, codex_home);
-    let base_user_layer = load_user_config_layer(
-        fs,
-        &base_user_file,
-        /*profile*/ None,
-        ignore_user_config,
-        layer_options,
-    )
-    .await?;
+    let base_user_layer = if let Some(file) = &overrides.operator_preferences
+        && !ignore_user_config
+    {
+        land_preferences::controller(fs, file).await?
+    } else {
+        load_user_config_layer(
+            fs,
+            &base_user_file,
+            /*profile*/ None,
+            ignore_user_config,
+            layer_options,
+        )
+        .await?
+    };
     if let Some(active_user_profile) = active_user_profile.as_ref()
         && let Some(base_user_config) = base_user_layer.config.as_table()
     {

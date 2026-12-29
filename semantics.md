@@ -120,6 +120,19 @@ The disconnected rehearsal admits only its local receipt service with
 synthetic credentials. Deployment must distinguish it from a connected
 profile before startup; there is no unrestricted fallback.
 
+## Land preferences
+
+The operator has one set of client preferences, independent of the selected
+land. Saving a preference changes its next read from any client using that
+profile. Model slots name settings, not accounts or permission to use them.
+Conversation-specific choices do not change global preferences.
+
+A worker sees only portable defaults from that profile. Changing a login,
+endpoint, trust decision, hook, prompt, path or program must leave this
+projection unchanged. A land override wins over a common default; neither
+changes provider admission. A worker cannot write back to the profile,
+the common defaults or another land. History and drafts are not settings.
+
 ## Permission choices
 
 Permission precedence belongs to a thread, not a window or its place in

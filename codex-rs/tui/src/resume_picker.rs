@@ -435,7 +435,7 @@ struct PickerPage {
 
 #[derive(Clone)]
 struct SessionPickerViewPersistence {
-    codex_home: PathBuf,
+    config_path: PathBuf,
 }
 
 struct SessionPickerRunOptions {
@@ -599,7 +599,7 @@ async fn run_resume_picker_with_launch_context(
             local_settings.tui.session_picker_view.unwrap_or_default(),
         ),
         view_persistence: Some(SessionPickerViewPersistence {
-            codex_home: local_settings.codex_home.to_path_buf(),
+            config_path: local_settings.user_config_path.to_path_buf(),
         }),
         keymap: runtime_keymap,
         initial_page_mode: if uses_remote_workspace || has_multiple_backends {
@@ -651,7 +651,7 @@ pub async fn run_fork_picker_with_app_server(
             local_settings.tui.session_picker_view.unwrap_or_default(),
         ),
         view_persistence: Some(SessionPickerViewPersistence {
-            codex_home: local_settings.codex_home.to_path_buf(),
+            config_path: local_settings.user_config_path.to_path_buf(),
         }),
         keymap: runtime_keymap,
         initial_page_mode: if uses_remote_workspace {
@@ -2329,7 +2329,7 @@ impl PickerState {
             return Ok(());
         };
 
-        ConfigEditsBuilder::new(&persistence.codex_home)
+        ConfigEditsBuilder::for_config_path(&persistence.config_path)
             .set_session_picker_view(SessionPickerViewMode::from(self.density))
             .apply()
             .await
@@ -5785,7 +5785,7 @@ mod tests {
             SessionPickerAction::Resume,
         );
         state.view_persistence = Some(SessionPickerViewPersistence {
-            codex_home: tmp.path().to_path_buf(),
+            config_path: tmp.path().join(CONFIG_TOML_FILE),
         });
 
         state
@@ -5819,7 +5819,7 @@ session_picker_view = "dense"
             SessionPickerAction::Resume,
         );
         state.view_persistence = Some(SessionPickerViewPersistence {
-            codex_home: codex_home_file,
+            config_path: codex_home_file.join(CONFIG_TOML_FILE),
         });
 
         state

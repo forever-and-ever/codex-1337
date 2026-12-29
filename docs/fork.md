@@ -382,7 +382,9 @@ change a draft you've already opened.
 
 **Alt+Shift+1–5** saves the applied provider, model, effort, speed and
 batch setting, never the login. **Alt+1–5** recalls a slot. Slots are shared
-by TUIs using the same local Codex home, including SSH clients.
+by TUIs using the same local Codex home, including SSH clients. The
+[Lands controller](lands.md#preferences) shares the operator's slots;
+a slot never authorizes a provider.
 
 ## Pinned notes
 
