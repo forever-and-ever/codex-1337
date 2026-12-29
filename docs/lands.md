@@ -110,12 +110,13 @@ the workspace ID for ChatGPT. For example:
 ~~~json
 {"credentials":[
   {"kind":"chatgpt","account_id":"demo","sha256":"<digest>"},
-  {"kind":"openrouter-zdr","sha256":"<digest>"}
+  {"kind":"openrouter","sha256":"<digest>"}
 ]}
 ~~~
 
-Enroll only keys with a provider-enforced zero-retention restriction as
-`openrouter-zdr`. The server checks credentials, not the provider's promises.
+For OpenRouter, set retention at the provider. Put the key in a private
+file in the land and register its absolute path in the worker's
+`[wrangler.openrouter.key_files]` table. The file and enrollment must match.
 Remove unused entries. Replacing a token requires updating enrollment and
 restarting the worker. Enrollment is fixed for the worker's lifetime.
 

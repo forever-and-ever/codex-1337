@@ -1,5 +1,5 @@
-//! A credential grants one service under one set of terms. The installation
-//! may narrow this further. Auxiliary work has no implicit borrowing right.
+//! Each credential grants one service. Auxiliary work has no implicit
+//! borrowing right.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -26,7 +26,7 @@ pub enum Channel {
 pub(super) enum Credential {
     Fixture,
     Chatgpt,
-    RouterZdr,
+    OpenRouter,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -61,7 +61,7 @@ impl Credential {
         match self {
             Credential::Fixture => c is RecorderStream,
             Credential::Chatgpt => c is ChatgptStream || c is ChatgptResponses || c is ChatgptBootstrap,
-            Credential::RouterZdr => c is RouterResponses || c is RouterCatalog,
+            Credential::OpenRouter => c is RouterResponses || c is RouterCatalog,
         }
     }
 }
@@ -90,7 +90,7 @@ pub(super) fn offline() -> Envelope {
         ensures
             #![verifier::proof_note("The land can reach exactly its enrolled provider classes; no fixture or borrowed auxiliaries")]
             forall |c: Channel| #[trigger] out.permits(c) ==
-                ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::RouterZdr.authorizes(c))),
+                ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::OpenRouter.authorizes(c))),
     ))]
 pub(super) fn connected(chatgpt: bool, router: bool) -> Envelope {
     Envelope {
@@ -150,7 +150,7 @@ impl Envelope {
         let scope = match credential {
             Credential::Fixture => offline(),
             Credential::Chatgpt => connected(true, false),
-            Credential::RouterZdr => connected(false, true),
+            Credential::OpenRouter => connected(false, true),
         };
         if self.restrict(scope).admits(channel) {
             Some(Attempt { channel, payload })

@@ -77,8 +77,7 @@ separate, deliberate operation. Never infer origin from current focus.
 
 A disclosure is the commitment of a request to a recipient. Permission to
 use an account is necessary but not sufficient. A route identifies an
-actual service under specific terms. A direct subscription, an independently
-qualified zero-retention route through an aggregator, and an installed local
+actual service. A direct subscription, an aggregator and an installed local
 service are distinct even for the same model. Neither a provider name nor
 a loopback address establishes the route. An unrecognized destination,
 missing policy or unsupported operation authorizes nothing.
@@ -105,11 +104,10 @@ an operator decision, not a property inferred from a model or a key name.
 The actual service and the enrolled credential must agree. An account
 header cannot qualify an unknown token. A token approved for one route
 cannot be used for another. Ambiguous enrollment is invalid. A new token
-requires new authority. For zero-retention routing the operator verifies
-the provider-side restriction; the harness does not prove its enforcement.
+requires new authority. The operator sets retention policy at the provider.
 
-A connected land admits authenticated ChatGPT and zero-retention
-OpenRouter inference only for the capabilities it holds. Bootstrap reads
+A connected land admits authenticated ChatGPT and OpenRouter inference
+only for the capabilities it holds. Bootstrap reads
 for those services include catalog, workspace routing and managed policy.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation in this first profile. No background review may score or approve

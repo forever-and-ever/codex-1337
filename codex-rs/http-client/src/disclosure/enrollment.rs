@@ -18,10 +18,10 @@ struct Profile {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Enrollment {
     Chatgpt { sha256: String, account_id: String },
-    OpenrouterZdr { sha256: String },
+    OpenRouter { sha256: String },
 }
 
 pub(super) enum Installation {
@@ -49,7 +49,7 @@ impl Installation {
                     }
                     sha256
                 }
-                Enrollment::OpenrouterZdr { sha256 } => sha256,
+                Enrollment::OpenRouter { sha256 } => sha256,
             };
             if key.len() != 64
                 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -70,7 +70,7 @@ impl Installation {
                     .any(|item| matches!(item, Enrollment::Chatgpt { .. })),
                 index
                     .values()
-                    .any(|item| matches!(item, Enrollment::OpenrouterZdr { .. })),
+                    .any(|item| matches!(item, Enrollment::OpenRouter { .. })),
             ),
         }
     }
@@ -106,8 +106,8 @@ impl Installation {
                 {
                     Ok(Credential::Chatgpt)
                 }
-                Some(Enrollment::OpenrouterZdr { .. }) if workspace.is_none() => {
-                    Ok(Credential::RouterZdr)
+                Some(Enrollment::OpenRouter { .. }) if workspace.is_none() => {
+                    Ok(Credential::OpenRouter)
                 }
                 _ => Err(denied),
             },

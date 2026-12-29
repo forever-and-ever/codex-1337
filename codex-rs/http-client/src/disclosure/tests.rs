@@ -14,11 +14,11 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
     assert!(Installation::parse(br#"{"mode":"offline"}"#).is_err());
     let digest = |s: &str| format!("{:x}", Sha256::digest(s.as_bytes()));
     let direct = json!({"kind":"chatgpt","account_id":"team","sha256":digest("first")});
-    let relay = json!({"kind":"openrouter-zdr","sha256":digest("second")});
+    let relay = json!({"kind":"openrouter","sha256":digest("second")});
     let enroll = |credentials| {
         Installation::parse(&serde_json::to_vec(&json!({"credentials":credentials})).unwrap())
     };
-    assert!(enroll(json!([direct, {"kind":"openrouter-zdr","sha256":digest("first")}])).is_err());
+    assert!(enroll(json!([direct, {"kind":"openrouter","sha256":digest("first")}])).is_err());
     assert!(enroll(json!([relay, {"kind":"new-service"}])).is_err());
     let both = enroll(json!([direct, relay])).unwrap();
     let relay_only = enroll(json!([relay])).unwrap();
