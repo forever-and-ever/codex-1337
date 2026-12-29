@@ -109,7 +109,14 @@ if [ ! -d "$payload" ]; then
         build --bin codex --bin codex-code-mode-host
     fi
 
-    "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local"
+    verify() {
+        "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local" "$@"
+    }
+    if [ "$channel" = lands ]; then
+        verify --lands
+    else
+        verify
+    fi
     for executable do
         install -Dm755 "$CARGO_TARGET_DIR/local/$executable" \
             "$package/bin/$executable"

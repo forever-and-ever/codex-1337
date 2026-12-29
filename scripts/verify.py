@@ -175,7 +175,9 @@ def check_sources(sources: set[Path]) -> None:
             )
 
 
-def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
+def verify(
+    binary_deps: Path | None = None, *, only: str | None = None, lands: bool = False
+) -> None:
     if not (ROOT / "semantics.md").read_text(encoding="utf-8").strip():
         sys.exit("Expected a nonempty semantics.md at the project root")
     if any(os.getenv(k) for k in ("VERUS_Z3_PATH", "VERUS_EXTRA_ARGS", "VERUS_ROOT")):
@@ -204,7 +206,7 @@ def verify(binary_deps: Path | None = None, *, only: str | None = None) -> None:
             check_sources(sources)
             modules.update(sources)
         if binary_deps:
-            check_build(modules, binary_deps)
+            check_build(modules, binary_deps, lands=lands)
 
 
 def check_paths(executable: Path, directory: Path) -> None:
@@ -222,15 +224,26 @@ def check_paths(executable: Path, directory: Path) -> None:
                     sys.exit(f"{executable.name} embeds the build {label} path.")
 
 
-def check_build(modules: set[Path], directory: Path) -> None:
-    # Keep the expected inputs independent of the binaries' actual depfiles.
-    host_crates = ("protocol/", "utils/string/", "utils/output-truncation/")
-    host = {
-        path
-        for path in modules
-        if path.relative_to(ROOT / "codex-rs").as_posix().startswith(host_crates)
+def check_build(modules: set[Path], directory: Path, *, lands: bool) -> None:
+    # Keep role boundaries independent of the binaries' actual depfiles.
+    def within(*crates: str) -> set[Path]:
+        prefixes = tuple(f"{crate}/" for crate in crates)
+        return {
+            path
+            for path in modules
+            if path.relative_to(ROOT / "codex-rs").as_posix().startswith(prefixes)
+        }
+
+    shared = within("http-client", "protocol", "utils/string")
+    roles = {
+        "codex": modules,
+        "codex-code-mode-host": shared | within("utils/output-truncation"),
     }
-    for binary, required in (("codex", modules), ("codex-code-mode-host", host)):
+    if lands:
+        roles["codex-land"] = modules - within("app-server")
+        roles["codex-land-server"] = modules - within("tui")
+        roles["codex-land-grants"] = shared | within("config")
+    for binary, required in roles.items():
         check_paths(directory / binary, directory)
         actual = dependencies(directory / f"{binary}.d") & modules
         if actual != required:
@@ -305,5 +318,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--binary-deps", type=Path, help="Fresh Cargo profile directory"
     )
+    parser.add_argument(
+        "--lands", action="store_true", help="Include managed land binaries"
+    )
     args = parser.parse_args()
-    verify(args.binary_deps, only=args.only)
+    if args.lands and args.binary_deps is None:
+        parser.error("--lands requires --binary-deps")
+    verify(args.binary_deps, only=args.only, lands=args.lands)
