@@ -409,7 +409,10 @@ async fn run_compact_task_inner_impl(
                 return Err(e);
             }
             Err(e) if matches!(e.details(), CodexErrorDetails::ContextWindowExceeded) => {
-                if turn_input_len > 1 {
+                if turn_input_len > 1
+                    && (!sess.services.model_client.uses_openrouter()
+                        || crate::openrouter::can_trim_summary_input(history.annotated_items()))
+                {
                     // Trim from the beginning to preserve cache (prefix-based) and keep recent messages intact.
                     error!(
                         "Context window exceeded while compacting; removing oldest history item. Error: {e}"
@@ -1043,6 +1046,15 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
+                if sess.services.model_client.uses_openrouter()
+                    && get_last_assistant_message_from_turn(output.iter())
+                        .is_none_or(|text| text.trim().is_empty())
+                {
+                    // Never mistake an old assistant answer for a successful summary.
+                    return Err(CodexErr::InvalidRequest(
+                        "OpenRouter returned no summary; history retained.".into(),
+                    ));
+                }
                 if !matches!(phase, CompactionPhase::PostTurn) {
                     for item in std::mem::take(&mut output) {
                         sess.record_annotated_conversation_items(

@@ -179,6 +179,15 @@ impl Catalog {
                                 && super::BatchRoute::pair(&resolved, &twin, &filter).is_ok()
                             {
                                 let mut row = normalize(&twin, &filter, priority.saturating_add(1));
+                                // /slow uses the ordinary model's step settings and can return
+                                // to live for a summary. Both must admit the same partition.
+                                if let (Some(live), Some(batch)) =
+                                    (rows[0].router_limits, row.router_limits)
+                                {
+                                    let common = live.intersect(batch);
+                                    rows[0].router_limits = Some(common);
+                                    row.router_limits = Some(common);
+                                }
                                 row.display_name = format!("{} (batch)", rows[0].display_name);
                                 rows.push(row);
                             }

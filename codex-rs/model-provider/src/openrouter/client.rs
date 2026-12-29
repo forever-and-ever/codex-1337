@@ -128,6 +128,8 @@ pub struct Endpoint {
     pub quantization: Option<String>,
     pub service_tier: Option<String>,
     pub context_length: i64,
+    pub max_prompt_tokens: Option<i64>,
+    pub max_completion_tokens: Option<i64>,
     pub pricing: Pricing,
     #[serde(rename = "uptime_last_30m")]
     pub uptime_percent: Option<f64>,

@@ -728,7 +728,12 @@ impl ModelClient {
                     .models
                     .get(&slug)
                     .ok_or_else(|| fatal("save the ordinary model before choosing batch"))?;
-                if Some(saved) != request.openrouter.as_ref().map(|routing| &routing.0) {
+                if Some(saved)
+                    != request
+                        .openrouter
+                        .as_ref()
+                        .and_then(|routing| routing.filter())
+                {
                     return Err(fatal("model route changed before batch admission"));
                 }
                 let route = client

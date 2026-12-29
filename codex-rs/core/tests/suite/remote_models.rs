@@ -1004,6 +1004,7 @@ async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
             auto_compact_token_limit: None,
             supports_native_compaction: false,
             anthropic: None,
+            router_limits: None,
             comp_hash: None,
             effective_context_window_percent: 95,
             experimental_supported_tools: Vec::new(),
@@ -1271,6 +1272,7 @@ async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()> 
             upgrade: None,
             supports_native_compaction: false,
             anthropic: None,
+            router_limits: None,
             model_messages: Some(ModelMessages {
                 instructions_template: Some(remote_instructions.into()),
                 ..Default::default()
@@ -1891,6 +1893,7 @@ fn test_remote_model_with_policy(
         auto_compact_token_limit: None,
         supports_native_compaction: false,
         anthropic: None,
+        router_limits: None,
         comp_hash: None,
         effective_context_window_percent: 95,
         experimental_supported_tools: Vec::new(),

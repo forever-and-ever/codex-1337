@@ -9,6 +9,24 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use std::sync::Arc;
 
+/// A rejected summary may shed older items, but not pending mail or the
+/// latest user task. The last envelope is the compactor's own instruction.
+pub(crate) fn can_trim_summary_input(items: &[codex_history::ResponseItemEnvelope]) -> bool {
+    let [first, rest @ .., _prompt] = items else {
+        return false;
+    };
+    if matches!(
+        first.item,
+        codex_protocol::models::ResponseItem::AgentMessage { .. }
+    ) && let Some(seq) = crate::compact_pending_input::pending_mail_sequence(items)
+        && crate::compact_pending_input::is_retained_pending_mail(first, seq)
+    {
+        return false;
+    }
+    rest.iter()
+        .any(|item| crate::context_manager::is_user_turn_boundary(&item.item))
+}
+
 pub(crate) fn normalize_batch_selector(config: &mut Config) {
     if config.model_provider.adapter == ModelProviderAdapter::OpenRouter
         && let Some(base) = config

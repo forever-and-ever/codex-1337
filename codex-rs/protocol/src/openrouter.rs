@@ -11,6 +11,50 @@ use std::ops::AddAssign;
 use std::str::FromStr;
 use ts_rs::TS;
 
+#[path = "openrouter_window.rs"]
+mod window;
+
+pub use window::Budget;
+
+/// Intersection of endpoint limits. No inferred provider default enters the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteLimits {
+    pub context: i64,
+    pub prompt: i64,
+    pub completion: i64,
+}
+
+impl RouteLimits {
+    pub const UNKNOWN: Self = Self {
+        context: i64::MAX,
+        prompt: i64::MAX,
+        completion: i64::MAX,
+    };
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            context: self.context.min(other.context),
+            prompt: self.prompt.min(other.prompt),
+            completion: self.completion.min(other.completion),
+        }
+    }
+
+    pub fn budget(self, window: i64) -> Option<Budget> {
+        window::partition(self.context.min(window), self.prompt, self.completion)
+    }
+}
+
+impl crate::openai_models::ModelInfo {
+    pub fn compaction_warning(&self, configured: Option<i64>) -> Option<String> {
+        let requested = configured?;
+        let limit = self.auto_compact_token_limit()?;
+        (requested > limit).then(|| format!(
+            "Auto-compaction for {} starts at {limit} tokens, not {requested}, to leave room for the response.",
+            self.slug
+        ))
+    }
+}
+
 /// String conversions of a validated string newtype, derived from its `FromStr` and `as_str`.
 macro_rules! string_value {
     ($name:ident) => {

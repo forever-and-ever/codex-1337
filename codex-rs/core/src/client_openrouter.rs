@@ -8,6 +8,7 @@ use super::CurrentClientSetup;
 use super::ModelClient;
 use crate::agent::control::ProviderAccountSelection;
 use crate::client_common::Prompt;
+use crate::responses_metadata::CodexResponsesRequestKind;
 use codex_api::ApiError;
 use codex_api::ResponsesApiRequest;
 use codex_api::TransportError;
@@ -119,6 +120,8 @@ impl ModelClient {
         &self,
         request: &mut ResponsesApiRequest,
         prompt: &Prompt,
+        model: &ModelInfo,
+        kind: Option<CodexResponsesRequestKind>,
     ) -> Result<Option<tools::Projection>> {
         if !self.uses_openrouter() {
             return Ok(None);
@@ -137,7 +140,14 @@ impl ModelClient {
                 "Select the ordinary model and enable /slow for batch inference.".into(),
             ));
         }
-        request.openrouter = match slug {
+        let budget = model
+            .router_limits
+            .zip(model.resolved_context_window())
+            .and_then(|(limits, context)| limits.budget(context))
+            .ok_or_else(|| {
+                CodexErr::InvalidRequest("No usable OpenRouter context window.".into())
+            })?;
+        let filter = match slug {
             ModelSlug::Preset(_) => None,
             ModelSlug::Model(_) => {
                 let preferences = read_openrouter_config(&self.openrouter_home()?)
@@ -145,11 +155,14 @@ impl ModelClient {
                     .map_err(|_| {
                         CodexErr::InvalidRequest("Cannot read OpenRouter model preferences".into())
                     })?;
-                Some(OpenRouterRouting(
-                    preferences.model_preference(&slug).endpoint_filter(),
-                ))
+                Some(preferences.model_preference(&slug).endpoint_filter())
             }
         };
+        request.openrouter = Some(OpenRouterRouting::new(
+            filter,
+            budget,
+            matches!(kind, Some(CodexResponsesRequestKind::Compaction(_))),
+        ));
         // OpenRouter's Responses API is stateless.
         request.store = false;
         let projection = tools::Projection::request(request, &prompt.tools)?;
@@ -208,6 +221,9 @@ impl ModelClient {
             ApiError::QuotaExceeded => (StatusCode::PAYMENT_REQUIRED, String::new()),
             _ => (StatusCode::OK, String::new()),
         };
+        if overflow(&error) {
+            return CodexErr::ContextWindowExceeded;
+        }
         if status == StatusCode::PAYMENT_REQUIRED
             && let Some(ProviderAccountSelection::OpenRouter { key }) =
                 self.provider_account_selection()
@@ -243,6 +259,44 @@ impl ModelClient {
         }
         self.state.provider.map_api_error(error)
     }
+}
+
+// Router errors can carry the serving host's rejection inside metadata.raw,
+// with only a numeric status in the outer code. Never compact on a generic 400.
+fn overflow(error: &ApiError) -> bool {
+    let message = match error {
+        ApiError::Transport(TransportError::Http {
+            status,
+            body: Some(body),
+            ..
+        }) if input_status(*status) => {
+            if serde_json::from_str::<serde_json::Value>(body)
+                .is_ok_and(|v| v["error"]["code"] == "context_length_exceeded")
+            {
+                return true;
+            }
+            remote_message(body).unwrap_or_default()
+        }
+        ApiError::Api { status, message } if input_status(*status) => message.clone(),
+        ApiError::InvalidRequest { message } | ApiError::Stream(message) => message.clone(),
+        _ => return false,
+    };
+    let lower = message.to_ascii_lowercase();
+    lower.contains("context_length_exceeded")
+        || (lower.contains("maximum context length")
+            && (lower.contains("requested")
+                || lower.contains("resulted in")
+                || lower.contains("exceed")))
+        || (lower.contains("input tokens")
+            && lower.contains("exceed")
+            && lower.contains("context window"))
+}
+
+fn input_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::PAYLOAD_TOO_LARGE
+    )
 }
 
 fn remote_message(body: &str) -> Option<String> {
@@ -302,6 +356,7 @@ pub(super) fn project_stream(
     let upstream_request_id = stream.upstream_request_id.take();
     let interrupt = stream.interrupt.take();
     tokio::spawn(async move {
+        let mut started = false;
         loop {
             let event = tokio::select! {
                 () = tx.closed() => return,
@@ -310,7 +365,24 @@ pub(super) fn project_stream(
             let Some(event) = event else {
                 return;
             };
+            if let Ok(value) = &event {
+                started |= matches!(
+                    crate::client_common::sampling_output(value),
+                    crate::client_common::SamplingOutput::Accepted
+                );
+            }
             let events = match event {
+                Err(error)
+                    if !settled
+                        && (matches!(error, ApiError::ContextWindowExceeded)
+                            || overflow(&error)) =>
+                {
+                    vec![Err(if started {
+                        ApiError::InvalidRequest { message: "OpenRouter exceeded its context after output started; not replaying.".into() }
+                    } else {
+                        ApiError::ContextWindowExceeded
+                    })]
+                }
                 Ok(event) if settled => vec![Ok(projection.settled(event))],
                 Ok(event) => projection.event(event).into_iter().map(Ok).collect(),
                 Err(error) => {

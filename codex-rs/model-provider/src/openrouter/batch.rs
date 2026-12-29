@@ -252,7 +252,11 @@ impl BatchRoute {
         if self.model.as_str() != request.model || request.store || request.service_tier.is_some() {
             return Err(Error::BatchUnavailable);
         }
-        request.openrouter = None;
+        request
+            .openrouter
+            .as_mut()
+            .ok_or(Error::BatchUnavailable)?
+            .use_batch_route();
         request.stream = false;
         request.stream_options = None;
         if matches!(dispatch, BatchDispatch::NecessaryLive(_)) {

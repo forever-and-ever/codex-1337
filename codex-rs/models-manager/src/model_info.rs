@@ -141,6 +141,7 @@ pub fn model_info_with_local_defaults(slug: &str) -> ModelInfo {
         auto_compact_token_limit: None,
         supports_native_compaction: false,
         anthropic: None,
+        router_limits: None,
         comp_hash: None,
         effective_context_window_percent: 95,
         experimental_supported_tools: Vec::new(),

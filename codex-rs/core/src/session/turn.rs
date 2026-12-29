@@ -788,7 +788,12 @@ pub(crate) async fn run_turn(
         // Match guards cannot await the history this verdict inspects.
         let history_rejected = match &sampling_request_result {
             Err(err) if !history_rescued => {
-                crate::compact_native::history_rejected(&sess, turn_context.as_ref(), err).await
+                (auto_summarization_enabled
+                    && sess.services.model_client.uses_openrouter()
+                    && step_context.settings.openrouter_transport().is_live()
+                    && matches!(err.details(), CodexErrorDetails::ContextWindowExceeded))
+                    || crate::compact_native::history_rejected(&sess, turn_context.as_ref(), err)
+                        .await
             }
             Ok(_) | Err(_) => false,
         };
@@ -1179,7 +1184,7 @@ pub(crate) async fn run_turn(
                 // Compaction replaces that history; retry once per model step so that a
                 // futile repair cannot loop.
                 history_rescued = true;
-                warn!(error = %err, "native history rejected; compacting before retrying the step");
+                warn!(error = %err, "history rejected; compacting before retrying the step");
                 if let Err(err) = run_auto_compact(
                     &sess,
                     Arc::clone(&step_context),

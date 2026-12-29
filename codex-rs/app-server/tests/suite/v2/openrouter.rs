@@ -205,6 +205,18 @@ stream_max_retries = 2
                 responses::sse_response(responses::sse(vec![responses::ev_completed("rerouted-turn")])),
                 responses::sse_response(responses::sse(vec![responses::ev_completed("direct-turn")])),
                 responses::sse_response(responses::sse(vec![responses::ev_completed("preset-turn")])),
+                ResponseTemplate::new(400).set_body_json(json!({"error": {
+                    "code": 400, "message": "Provider returned error", "metadata": {
+                        "provider_name": host,
+                        "raw": json!({"error": {"message": "This model's maximum context length is 131072 tokens. However, you requested 132111 tokens."}}).to_string()
+                    }
+                }})),
+                responses::sse_response(responses::sse(vec![
+                    responses::ev_response_created("reduction"),
+                    responses::ev_assistant_message("summary", "Overflow recovery checkpoint."),
+                    responses::ev_completed("reduction"),
+                ])),
+                responses::sse_response(responses::sse(vec![responses::ev_completed("recovered")])),
             ],
         )
         .await;
@@ -357,6 +369,8 @@ stream_max_retries = 2
         }
         assert_eq!(body["model"], model);
         assert_eq!(body["store"], false);
+        // The ignore case admits no advertised endpoint; use the model window.
+        assert_eq!(body["max_output_tokens"], if batch_eligible {16_384} else {32_768});
         assert!(body["tools"].as_array().expect("request tools").iter().all(|tool| tool["type"] == "function"));
 
         if batch_eligible {
@@ -398,6 +412,7 @@ stream_max_retries = 2
                     let row=&job["requests"][0]["body"];assert_eq!(row["model"],model); assert_eq!(row["stream"],false);
                     assert_eq!(row.get("prompt_cache_key"),body.get("prompt_cache_key"),"transport must not change cache identity");
                     assert_eq!(row.get("prompt_cache_options"),body.get("prompt_cache_options"));
+                    assert_eq!(row["max_output_tokens"],body["max_output_tokens"]);
                     assert_eq!(row.get("reasoning"),body.get("reasoning"),"transport must not change reasoning effort");
                     assert!(row.get("provider").is_none() && row.get("stream_options").is_none());
                 }
@@ -579,7 +594,17 @@ stream_max_retries = 2
             let body = sent.body_json();
             assert_eq!(body["model"], model);
             assert_eq!(body["provider"], provider);
+            assert!(body["max_output_tokens"].as_u64().is_some_and(|n| n > 0));
         }
+        // The provider can still count a large tool result differently. Compact
+        // once, then continue this same turn without re-running the tool.
+        complete_turn(&mut app, &resumed.thread.id).await?;
+        let requests = wire.requests();
+        assert_eq!(requests.len(), 16);
+        let retried = requests[15].body_json();
+        assert!(retried["input"].to_string().contains("Overflow recovery checkpoint."));
+        assert_eq!(retried["max_output_tokens"], requests[13].body_json()["max_output_tokens"]);
+        assert_eq!(std::fs::read_to_string(home.path().join("retry-effect"))?, "executed\n");
         Ok(())
     })).await
 }

@@ -505,8 +505,8 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_context_window: Option<i64>,
     /// Token threshold for automatic compaction. When omitted, core derives it
-    /// from `context_window` (90%). When provided, core clamps it to 90% of the
-    /// context window when available.
+    /// from the lesser of 90% of the window and the usable input ceiling.
+    /// An explicit threshold may only lower this limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_compact_token_limit: Option<i64>,
     /// Accepts Anthropic signed checkpoints through the owned Claude transport.
@@ -517,6 +517,10 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub anthropic: Option<AnthropicModelCapabilities>,
+    /// Runtime route intersection, not a server-supplied model setting.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub router_limits: Option<crate::openrouter::RouteLimits>,
     /// Opaque identifier for compaction-compatible model configurations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comp_hash: Option<String>,
@@ -624,14 +628,22 @@ impl ModelInfo {
     /// Context available to inference after reserving this model's configured headroom.
     pub fn usable_context_window(&self) -> Option<i64> {
         self.resolved_context_window().map(|context_window| {
-            context_window.saturating_mul(self.effective_context_window_percent) / 100
+            let effective =
+                context_window.saturating_mul(self.effective_context_window_percent) / 100;
+            match self.router_limits {
+                Some(routes) => routes
+                    .budget(context_window)
+                    .map_or(0, |b| b.input.min(effective)),
+                None => effective,
+            }
         })
     }
 
     pub fn auto_compact_token_limit(&self) -> Option<i64> {
         let context_limit = self
             .resolved_context_window()
-            .map(|context_window| (context_window * 9) / 10);
+            .zip(self.usable_context_window())
+            .map(|(window, available)| (window.saturating_mul(9) / 10).min(available));
         let config_limit = self.auto_compact_token_limit;
         if let Some(context_limit) = context_limit {
             return Some(
@@ -1354,6 +1366,7 @@ mod tests {
             auto_compact_token_limit: None,
             supports_native_compaction: false,
             anthropic: None,
+            router_limits: None,
             comp_hash: None,
             effective_context_window_percent: 95,
             experimental_supported_tools: vec![],

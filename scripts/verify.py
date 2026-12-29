@@ -37,6 +37,7 @@ REQUIRED = {
         "attribution::scale",
         "cut::plan",
         "offset::project",
+        "router_window::partition",
         "partition::gaps",
         "partition::split",
     },

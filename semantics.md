@@ -569,6 +569,26 @@ with a historical snapshot. Discard superseded results. Failure leaves
 the last accepted boundary retryable. On a fixed finite history each
 successful continuation advances or ends. Older peers may supply full pages.
 
+## Inference windows
+
+Compaction has a soft target and an absolute input ceiling. Neither a
+configured target, a prefix exemption nor a fallback buffer can postpone
+compaction past that ceiling. A lower configured target still wins.
+Warn at session startup if an explicit target exceeds the effective limit.
+
+For OpenRouter the context is shared by input and output. Intersect the
+configured window and the advertised limits of the admitted routes. Reserve
+one eighth of the shared window for generation, capped by the smallest
+advertised output limit. Use the greatest remaining input allowance that
+fits every prompt limit. Neither allowance may be zero. Send the reservation
+explicitly, including through presets and batch. A summary can ask for less.
+A model's maximum possible completion is not its default reservation.
+
+Token counts before dispatch are estimates. On a definitive live input
+overflow, a summarizing chat can compact and retry once per model step.
+Do not reinterpret a different refusal, ambiguous submission, or partial
+execution as authority to repeat it. A failed summary cannot replace history.
+
 ## Accounting
 
 For byte demands dᵢ, choose integer grants 0 ≤ gᵢ ≤ dᵢ subject to per-emission

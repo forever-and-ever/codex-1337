@@ -174,6 +174,24 @@ fn normalization_contract() {
     );
     let routed = normalize(&resolved, &only, 0);
     assert_eq!(routed.context_window, Some(1_040_000));
+    let mut limited = resolved.clone();
+    for endpoint in &mut limited.endpoints {
+        endpoint.context_length = 1_048_576;
+        endpoint.max_completion_tokens = Some(393_216);
+    }
+    let mut budgeted = normalize(&limited, &EndpointFilter::All, 0);
+    budgeted.auto_compact_token_limit = Some(950_000);
+    assert_eq!(budgeted.usable_context_window(), Some(917_504));
+    assert_eq!(budgeted.auto_compact_token_limit(), Some(917_504));
+    assert!(budgeted.compaction_warning(Some(950_000)).is_some());
+    assert!(budgeted.compaction_warning(None).is_none());
+    limited.endpoints[0].max_prompt_tokens = Some(800_000);
+    let mut restricted = normalize(&limited, &EndpointFilter::All, 0);
+    assert_eq!(restricted.auto_compact_token_limit(), Some(800_000));
+    restricted.context_window = Some(64_000);
+    assert_eq!(restricted.auto_compact_token_limit(), Some(56_000));
+    restricted.auto_compact_token_limit = Some(40_000);
+    assert_eq!(restricted.auto_compact_token_limit(), Some(40_000));
     assert_eq!(routed.service_tiers, []);
     assert_eq!(
         routed.description.as_deref(),

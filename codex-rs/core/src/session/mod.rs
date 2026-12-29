@@ -1196,6 +1196,11 @@ impl Session {
             )
         });
         let service_tier = config.service_tier.clone();
+        let initial_compaction_warning = model_info.compaction_warning(
+            config
+                .to_models_manager_config()
+                .model_auto_compact_token_limit,
+        );
         let initial_service_tier_warning = unsupported_service_tier_warning(
             service_tier.as_deref(),
             &config.features,
@@ -1351,7 +1356,10 @@ impl Session {
             .services
             .model_client
             .bind_prompt_cache_observer(prompt_cache_observer);
-        if let Some(message) = initial_service_tier_warning {
+        for message in [initial_service_tier_warning, initial_compaction_warning]
+            .into_iter()
+            .flatten()
+        {
             session
                 .send_event_raw(Event {
                     id: INITIAL_SUBMIT_ID.to_owned(),

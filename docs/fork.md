@@ -835,6 +835,12 @@ each request to an endpoint the model's filter admits. Forgetting a model remove
 it from the picker but retains its endpoint filter. Re-saving restores the picker
 entry with that filter; changing the route explicitly replaces it.
 
+OpenRouter shares a context window between input and output. Codex
+reserves an eighth for output (less if a host caps it), and sends that
+limit explicitly. A lower input cap on any allowed endpoint also applies.
+A definitive live overflow before output can trigger one summary and
+retry. No uncertain batch submission is retried.
+
 OpenRouter bills per token. Codex sends it only requests for models the user
 chose, as a conversation's model or a subagent's. Work Codex starts on its own
 (approval review, web search, memories, titles, scoring) never runs on

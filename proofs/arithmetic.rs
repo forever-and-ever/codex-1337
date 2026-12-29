@@ -16,3 +16,6 @@ mod partition;
 
 #[path = "../codex-rs/utils/output-truncation/src/offset.rs"]
 mod offset;
+
+#[path = "../codex-rs/protocol/src/openrouter_window.rs"]
+mod router_window;

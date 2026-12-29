@@ -839,7 +839,8 @@ impl ModelClient {
         {
             return Err(CodexErr::TurnAborted);
         }
-        let programs = self.resolve_explicit_access_program(setup.auth.as_ref(), prompt.cyber_access_program)?;
+        let programs =
+            self.resolve_explicit_access_program(setup.auth.as_ref(), prompt.cyber_access_program)?;
         self.validate_required_cyber_access_program(programs)?;
         Ok(programs)
     }
@@ -2491,7 +2492,12 @@ impl ResponsesHttpExecutor<'_> {
             request.access_programs = self.client.request_access_programs(prompt, &client_setup)?;
             let openrouter_projection = self
                 .client
-                .route_openrouter_request(&mut request, prompt)
+                .route_openrouter_request(
+                    &mut request,
+                    prompt,
+                    model_info,
+                    responses_metadata.request_kind,
+                )
                 .await?;
             self.client
                 .validate_required_cyber_access_program(request.access_programs)?;

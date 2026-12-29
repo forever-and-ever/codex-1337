@@ -10,12 +10,14 @@ use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::TruncationPolicyConfig;
+use codex_protocol::openrouter::RouteLimits;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 pub(super) fn local(slug: &str) -> ModelInfo {
     let mut info = model_info_with_local_defaults(slug);
     info.visibility = ModelVisibility::List;
+    info.router_limits = Some(RouteLimits::UNKNOWN);
     // The local metadata fallback uses bytes, but tool budgets are advertised in tokens.
     info.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 10_000);
     info.supports_reasoning_summary_parameter = slug.starts_with("openai/");
@@ -62,6 +64,19 @@ pub fn normalize(resolved: &ResolvedModel, filter: &EndpointFilter, priority: i3
         .map(|endpoint| endpoint.context_length)
         .max()
         .unwrap_or(model.context_length);
+    // Display the offered window, but never budget against the most generous
+    // host when a smaller one can serve this same request.
+    info.router_limits = Some(
+        allowed
+            .iter()
+            .fold(RouteLimits::UNKNOWN, |limits, endpoint| {
+                limits.intersect(RouteLimits {
+                    context: endpoint.context_length,
+                    prompt: endpoint.max_prompt_tokens.unwrap_or(i64::MAX),
+                    completion: endpoint.max_completion_tokens.unwrap_or(i64::MAX),
+                })
+            }),
+    );
     info.context_window = Some(context);
     info.max_context_window = Some(context);
     let price = |price: Option<super::Price>| {
