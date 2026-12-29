@@ -113,6 +113,9 @@ def trial(binary: Path, root: Path) -> None:
             )
             assert (path / "router").read_text() == "sk-or-fixture"
             grants = json.loads((path / "enrollment.json").read_text())["credentials"]
+            for grant in grants:
+                if grant["kind"] != "openrouter":
+                    assert grant["expires_at"] > time.time()
             assert sorted(g["kind"] for g in grants) == (
                 ["chatgpt"] * ((3 - revision) if scope["chatgpt"] else 0)
                 + (["claude"] if scope["claude"] and revision == 1 else [])

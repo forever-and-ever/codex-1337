@@ -34,9 +34,18 @@ impl Scope {
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Enrollment {
-    Chatgpt { sha256: String, account_id: String },
-    OpenRouter { sha256: String },
-    Claude { sha256: String },
+    Chatgpt {
+        sha256: String,
+        account_id: String,
+        expires_at: i64,
+    },
+    OpenRouter {
+        sha256: String,
+    },
+    Claude {
+        sha256: String,
+        expires_at: Option<i64>,
+    },
 }
 
 impl Enrollment {
@@ -44,8 +53,26 @@ impl Enrollment {
         match self {
             Self::Chatgpt { sha256, .. }
             | Self::OpenRouter { sha256 }
-            | Self::Claude { sha256 } => sha256,
+            | Self::Claude { sha256, .. } => sha256,
         }
+    }
+
+    pub(super) fn current(&self) -> bool {
+        let expiry = match self {
+            Self::Chatgpt { expires_at, .. }
+            | Self::Claude {
+                expires_at: Some(expires_at),
+                ..
+            } => *expires_at,
+            Self::OpenRouter { .. }
+            | Self::Claude {
+                expires_at: None, ..
+            } => return true,
+        };
+        expiry > 0
+            && std::time::SystemTime::UNIX_EPOCH
+                .elapsed()
+                .is_ok_and(|now| now.as_secs() < expiry.unsigned_abs())
     }
 
     fn service(&self) -> law::Channel {
@@ -109,13 +136,15 @@ impl Installation {
         let mut index = BTreeMap::new();
         for entry in credentials {
             let key = match &entry {
-                Enrollment::Chatgpt { sha256, account_id } => {
+                Enrollment::Chatgpt {
+                    sha256, account_id, ..
+                } => {
                     if account_id.is_empty() || !account_id.bytes().all(|b| b.is_ascii_graphic()) {
                         return Err(invalid);
                     }
                     sha256
                 }
-                Enrollment::OpenRouter { sha256 } | Enrollment::Claude { sha256 } => sha256,
+                Enrollment::OpenRouter { sha256 } | Enrollment::Claude { sha256, .. } => sha256,
             };
             if key.len() != 64
                 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

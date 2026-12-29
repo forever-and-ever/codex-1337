@@ -193,6 +193,17 @@ impl AgentsOverviewDiscovery {
         limit: usize,
         query: Option<&str>,
     ) -> (Vec<(Thread, bool)>, bool) {
+        // Only legacy remote pickers delegate filtering. No search text goes
+        // into another installation's request, including observer pages.
+        let (query, local) = match query {
+            Some(text) if crate::controller::active() => {
+                for source in &mut self.sources {
+                    source.page_size = 100;
+                }
+                (None, Some(text.to_lowercase()))
+            }
+            _ => (query, None),
+        };
         let [interactive, other] = &mut self.sources;
         let (left, right) = tokio::join!(
             interactive.fill(handle, Vec::new(), query),
@@ -222,6 +233,9 @@ impl AgentsOverviewDiscovery {
             if let Some(row) = self.sources[index].rows.pop_front() {
                 rows.push(row);
             }
+        }
+        if let Some(local) = local {
+            rows.retain(|(thread, _)| matches_query(thread, &local));
         }
         (rows, left && right)
     }

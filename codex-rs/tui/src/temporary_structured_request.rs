@@ -54,6 +54,11 @@ pub(crate) async fn start_temporary_thread(
     request_handle: &AppServerRequestHandle,
     options: TemporaryStructuredThreadOptions,
 ) -> color_eyre::Result<ThreadStartResponse> {
+    if !crate::controller::auxiliary_threads() {
+        return Err(eyre!(
+            "Auxiliary threads are disabled for this installation"
+        ));
+    }
     let TemporaryStructuredThreadOptions {
         kind,
         model,

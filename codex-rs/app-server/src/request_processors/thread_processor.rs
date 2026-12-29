@@ -711,6 +711,18 @@ impl ThreadRequestProcessor {
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        // Feature threads do not carry the source conversation's payer.
+        // A fork or a worker goes through its own source-bound path.
+        if !matches!(
+            params.thread_source,
+            None | Some(codex_app_server_protocol::ThreadSource::User)
+        ) && !codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::AuxiliaryThread,
+        ) {
+            return Err(invalid_request(
+                "Auxiliary threads are disabled for this installation",
+            ));
+        }
         self.thread_start_inner(
             FrontendStart::new(
                 request_id,

@@ -13,7 +13,7 @@ use sha2::Sha256;
 fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product() {
     assert!(Installation::parse(br#"{"mode":"offline"}"#).is_err());
     let digest = |s: &str| format!("{:x}", Sha256::digest(s.as_bytes()));
-    let direct = json!({"kind":"chatgpt","account_id":"team","sha256":digest("first")});
+    let direct = json!({"kind":"chatgpt","account_id":"team","sha256":digest("first"),"expires_at":i64::MAX});
     let relay = json!({"kind":"openrouter","sha256":digest("second")});
     let enroll = |credentials| {
         Installation::parse(&serde_json::to_vec(&json!({"credentials":credentials})).unwrap())
@@ -53,6 +53,15 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
             assert_eq!(send(&all, inference(url, token)).is_ok(), token == expected);
         }
     }
+    let expired = enroll(json!([
+        {"kind":"chatgpt","account_id":"team","sha256":digest("first"),"expires_at":1},
+        {"kind":"claude","sha256":digest("third"),"expires_at":1},
+        relay,
+    ]))
+    .unwrap();
+    assert!(send(&expired, inference(chat, "first")).is_err());
+    assert!(send(&expired, inference(claude, "third")).is_err());
+    assert!(send(&expired, inference(router, "second")).is_ok());
     assert!(send(&both, inference(claude, "third")).is_err());
     assert!(send(&both, inference(chat, "first")).is_ok());
     assert!(send(&relay_only, inference(router, "second")).is_ok());

@@ -209,6 +209,35 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
             ordinal += 1
             item["ordinal"] = ordinal
             body = item["payload"]
+            if kind == "compacted":
+                # A checkpoint is also a cold-start image. Retain content and
+                # counters, never a source tool registry or continuation.
+                checkpoint = body.get("resume_metadata")
+                body = item["payload"] = {
+                    key: body[key]
+                    for key in (
+                        "message",
+                        "replacement_history",
+                        "replacement_history_metadata",
+                        "window_number",
+                        "first_window_id",
+                        "previous_window_id",
+                        "window_id",
+                        "latest_token_usage_record",
+                    )
+                    if key in body
+                }
+                if checkpoint is not None:
+                    body["resume_metadata"] = {
+                        key: checkpoint[key]
+                        for key in (
+                            "transcript_messages",
+                            "next_item_ordinal",
+                            "rejected_audio_file_ids",
+                            "observation_clock_floor_ms",
+                        )
+                        if key in checkpoint
+                    }
             settings = (
                 kind == "event_msg" and body.get("type") == "thread_settings_applied"
             )
@@ -216,18 +245,27 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
                 context = body["thread_settings"] if settings else body
                 # Keep model, effort and payer; do not transplant paths, grants,
                 # reviewer choices or the source's executable prompt overrides.
-                for key in (
-                    "active_permission_profile",
-                    "spawn_environment_ids",
-                    "permission_origin",
-                    "runtime_workspace_roots",
-                    "sandbox_policy",
-                    "file_system_sandbox_policy",
-                    "requested_approvals_reviewer",
-                    "cyber_access_program",
-                    "direct_only_tool_namespaces",
-                ):
-                    context.pop(key, None)
+                kept = {
+                    "model",
+                    "collaboration_mode",
+                    "disabled_plugin_ids",
+                }
+                if settings:
+                    kept.update(
+                        (
+                            "model_provider_id",
+                            "account_id",
+                            "openrouter_transport",
+                            "service_tier",
+                            "reasoning_effort",
+                            "reasoning_summary",
+                            "personality",
+                        )
+                    )
+                else:
+                    kept.update(("turn_id", "root_turn_id", "effort", "summary"))
+                for key in context.keys() - kept:
+                    del context[key]
                 context.update(
                     cwd=cwd,
                     approval_policy="on-request",

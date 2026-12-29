@@ -10,7 +10,8 @@ On a managed desktop, `codex` starts in the default land. From a mapped
 project in `~/programming/lands/NAME` it starts in that project instead.
 Use `codex agents` for all lands, or `codex --land NAME` to stay in one.
 Model shortcuts are shared. Logins and routes are subject to the selected
-land's policy. A land's tools have ordinary network access.
+land's policy. A land's tools have ordinary network access. Search across
+lands stays in the terminal. Rename by hand; recaps are unavailable.
 
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
@@ -210,11 +211,12 @@ writable copy of another daemon's token store.
 
 Put `enrollment.json` beside `enter`. For each bearer, hash just the token
 bytes with SHA-256 (lowercase hex, no newline or `Bearer ` prefix). Include
-the workspace ID for ChatGPT. For example:
+the workspace ID for ChatGPT. Set `expires_at` to the bearer’s expiry in
+Unix seconds for ChatGPT and for expiring Claude grants. For example:
 
 ~~~json
 {"credentials":[
-  {"kind":"chatgpt","account_id":"demo","sha256":"<digest>"},
+  {"kind":"chatgpt","account_id":"demo","sha256":"<digest>","expires_at":1234567890},
   {"kind":"openrouter","sha256":"<digest>"}
 ]}
 ~~~

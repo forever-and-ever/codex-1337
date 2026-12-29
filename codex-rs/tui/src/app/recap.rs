@@ -111,10 +111,8 @@ pub(super) struct RecapRequest {
 
 impl App {
     fn recap_trigger_enabled(&self, trigger: RecapTrigger) -> bool {
-        match trigger {
-            RecapTrigger::Automatic => self.local_settings.tui.auto_recap,
-            RecapTrigger::Manual => true,
-        }
+        crate::controller::auxiliary_threads()
+            && (matches!(trigger, RecapTrigger::Manual) || self.local_settings.tui.auto_recap)
     }
 
     pub(super) fn schedule_recap_check(&mut self, thread_id: ThreadId, now: Instant) {
@@ -122,7 +120,7 @@ impl App {
             task.abort();
         }
 
-        if !self.local_settings.tui.auto_recap {
+        if !self.recap_trigger_enabled(RecapTrigger::Automatic) {
             return;
         }
         let Some(deadline) = self.recap.next_check_deadline() else {

@@ -21,6 +21,7 @@ pub enum Channel {
     ClaudeReview,
     ChatgptDelegate,
     PluginSync,
+    AuxiliaryThread,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

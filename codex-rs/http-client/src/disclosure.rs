@@ -207,7 +207,16 @@ impl Binding {
             _ => true,
         };
         attempt
-            .commit(self.limit, self.channel, current && permit.check().is_ok())
+            .commit(
+                self.limit,
+                self.channel,
+                current
+                    && self
+                        .enrollment
+                        .as_ref()
+                        .is_none_or(enrollment::Enrollment::current)
+                    && permit.check().is_ok(),
+            )
             .ok_or(NetworkPolicyDenied::Revoked)
     }
 }

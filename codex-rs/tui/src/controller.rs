@@ -1,6 +1,14 @@
 //! Local effects that cross from the remote protocol into the operator's terminal.
 pub(crate) use codex_app_server_client::land::active;
 
+/// The controller owns no provider authority. Host enforces its own ceiling.
+pub(crate) fn auxiliary_threads() -> bool {
+    !active()
+        && codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::AuxiliaryThread,
+        )
+}
+
 pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
     if active() {
         return Err(std::io::Error::new(

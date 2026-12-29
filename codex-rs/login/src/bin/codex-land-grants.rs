@@ -39,7 +39,7 @@ struct Policy {
 #[derive(Default)]
 struct Pool {
     chatgpt: Option<Value>,
-    workspaces: BTreeMap<String, String>,
+    workspaces: BTreeMap<String, (String, i64)>,
     claude: BTreeMap<String, Value>,
     router: Option<String>,
 }
@@ -73,16 +73,18 @@ impl Pool {
                 };
                 ensure!(auth.personal_account_id().as_ref() == Some(&account.id));
                 let token = auth.get_token_data()?.access_token;
-                if parse_jwt_expiration(&token)?.is_none_or(|expiry| expiry <= Utc::now()) {
+                let Some(expires_at) =
+                    parse_jwt_expiration(&token)?.filter(|expiry| *expiry > Utc::now())
+                else {
                     continue;
-                }
+                };
                 let claims = parse_chatgpt_jwt_claims(&token)?;
                 let workspace = claims.chatgpt_account_id.context("Missing workspace")?;
                 let user = claims.chatgpt_user_id.unwrap_or_default();
                 ensure!(format!("{user}:{workspace}") == account.id);
                 ensure!(
                     pool.workspaces
-                        .insert(digest(&token), workspace.clone())
+                        .insert(digest(&token), (workspace.clone(), expires_at.timestamp()))
                         .is_none()
                 );
                 // Only an access grant crosses the boundary, never the login document.
@@ -148,8 +150,10 @@ impl Pool {
             && let Some(auth) = &self.chatgpt
         {
             put(stage, "auth.json", &serde_json::to_vec(auth)?)?;
-            for (key, id) in &self.workspaces {
-                credentials.push(json!({"kind":"chatgpt","account_id":id,"sha256":key}));
+            for (key, (id, expiry)) in &self.workspaces {
+                credentials.push(
+                    json!({"kind":"chatgpt","account_id":id,"sha256":key,"expires_at":expiry}),
+                );
             }
         }
         if scope.openrouter
@@ -166,7 +170,7 @@ impl Pool {
                     .as_str()
                     .context("Missing bearer")?;
                 put(&accounts, name, &serde_json::to_vec(record)?)?;
-                credentials.push(json!({"kind":"claude","sha256":digest(token)}));
+                credentials.push(json!({"kind":"claude","sha256":digest(token),"expires_at":record["grant"]["expires_at"]}));
             }
             fs::set_permissions(accounts, fs::Permissions::from_mode(0o755))?;
         }

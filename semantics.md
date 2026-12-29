@@ -59,6 +59,8 @@ transfer may import one. An ambiguous name, a writer, a conflicting
 destination or an unsupported history must leave the source intact.
 Retain the offline original even after verifying the complete destination.
 Import the visible lineage, not siblings, queued work or executable authority.
+Checkpoints can restore text and history cursors but not tool catalogs,
+resource handles, approvals, runtime access or continuation authority.
 
 The offline pilot has only its working set, fixed runtime, private temporary
 space and loopback. It can accept connections on the operator's inherited
@@ -70,7 +72,8 @@ A controller admits only configured installations, never local work. A
 local socket and a pinned SSH relay identify the same installation only
 when the operator's registry says so. Each
 installation has one durable opaque address and a distinct authorization.
-Labels are for display. A controller chooses a destination before sending
+Labels are for display. A combined search is local: no installation receives
+the operator's search text. A controller chooses a destination before sending
 user data. A thread, draft, bookmark or unfinished operation cannot change
 destination on switch, retry, relabel, failure or replacement. Disconnect
 preserves a live draft and does not imply cancellation or authorize replay.
@@ -121,7 +124,8 @@ an operator decision, not a property inferred from a model or a key name.
 The actual service and the enrolled credential must agree. An account
 header cannot qualify an unknown token. A token approved for one route
 cannot be used for another. Ambiguous enrollment is invalid. A new token
-requires new authority. The operator sets retention policy at the provider.
+requires new authority. Expiry ends authority even between publications
+and on an open stream. The operator sets retention policy at the provider.
 
 A connected land admits authenticated ChatGPT, Claude subscription and
 OpenRouter inference only for the capabilities it holds. Host requires
@@ -131,7 +135,9 @@ policy. A shared operator login store is not itself a capability. Workers
 receive only access grants for admitted providers, never the operator's
 refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
-delegation in this first profile. No background review may score or approve
+delegation in this first profile. Do not turn ambient UI work into fresh
+model threads: rename is manual; background summaries are off.
+No background review may score or approve
 an action when review is forbidden, even under a catalog override.
 Changing a conversation's settings cannot change the installation policy.
 Local naming and an unavailable reviewer are preferable to borrowing

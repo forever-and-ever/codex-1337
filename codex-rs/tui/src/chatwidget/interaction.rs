@@ -549,6 +549,7 @@ impl ChatWidget {
         };
         let suggestion_request = self
             .thread_id
+            .filter(|_| crate::controller::auxiliary_threads())
             .map(|thread_id| (thread_id, uuid::Uuid::new_v4()));
         let mut view = CustomPromptView::new(
             title.to_string(),

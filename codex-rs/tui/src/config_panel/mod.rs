@@ -267,7 +267,7 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
         tui.notification_settings.notifications,
         Notifications::Enabled(false)
     );
-    vec![
+    let mut entries = vec![
         ConfigSetting {
             section: ConfigSection::Appearance,
             label: "Theme",
@@ -424,7 +424,19 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "clipboard mouse paste automatic",
             value: ConfigEditor::RightClickPaste.value(tui, status),
         },
-    ]
+    ];
+    if !crate::controller::auxiliary_threads() {
+        entries.retain(|entry| {
+            !matches!(
+                entry.value,
+                ConfigSettingValue::Toggle {
+                    setting: ConfigToggle::AutomaticRecaps,
+                    ..
+                }
+            )
+        });
+    }
+    entries
 }
 
 pub(crate) struct ConfigPanel {
