@@ -11,6 +11,31 @@ pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
     webbrowser::open(url)
 }
 
+/// Only mouse/keyboard link activation gets a desktop handoff. Login,
+/// plugin and server events still use the non-exporting browser path.
+pub(crate) fn follow_link(url: &str, installation: Option<&str>) -> std::io::Result<()> {
+    if !active() {
+        return open_browser(url);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut socket = std::os::unix::net::UnixStream::connect("/operator/open")?;
+        let deadline = std::time::Duration::from_secs(/*secs*/ 2);
+        socket.set_read_timeout(Some(deadline))?;
+        socket.set_write_timeout(Some(deadline))?;
+        serde_json::to_writer(&mut socket, &(installation, url))?;
+        socket.shutdown(std::net::Shutdown::Write)?;
+        let mut ack = [0];
+        std::io::Read::read_exact(&mut socket, &mut ack)?;
+        if ack == [1] {
+            return Ok(());
+        }
+    }
+    Err(std::io::Error::other(
+        "Cannot open this link on the desktop",
+    ))
+}
+
 pub(crate) fn environment_label() -> &'static str {
     if active() {
         "Land environment: "

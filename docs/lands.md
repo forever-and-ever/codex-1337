@@ -4,6 +4,32 @@ A land is a set of work that can share a Linux account. Treat its repos,
 chats, tools, credentials and configuration as visible to every process in
 it. Use separate lands for work that must not mix.
 
+## Daily use
+
+On a managed desktop, `codex` starts in the default land. From a mapped
+project in `~/programming/lands/NAME` it starts in that project instead.
+Use `codex agents` for all lands, or `codex --land NAME` to stay in one.
+Model shortcuts are shared. Logins and routes are subject to the selected
+land's policy. A land's tools have ordinary network access.
+
+Paste images or copy text in the terminal. A click can open a web URL
+or show a read-only snapshot of a project text file in a separate terminal.
+The worker has no desktop connection. To request installation of a single
+executable, run `land-install FILE [--name NAME]` in the land. The operator
+sees the origin, destination and digest before deciding. Approval replaces
+one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
+
+`codex --host` opens a separate, full-trust desktop session after a fresh
+password challenge. Its model requests go only to OpenRouter. Host is
+never an entry in the shared roster.
+
+Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
+legacy chat. Substitute the full ID for an ambiguous name. Use
+`--cd /absolute/land/project` to choose another destination folder.
+This copies the visible lineage, not other branches or pending work.
+It neither sends a prompt nor removes the original. The target land
+can read the imported conversation, including tool results and history.
+
 ## Try it
 
 The rehearsal runs two real app servers and a terminal controller. It
@@ -94,7 +120,7 @@ Land-local `~/.codex/config.toml` takes precedence. Keep logins, model
 selection, provider routing, approvals, trusted paths, instructions,
 hooks and tools in the land. No controller profile goes over SSH.
 
-## Local staging
+## Local deployment
 
 Use separate locked Linux accounts. For example, give `codex-demo` a
 mode-0700 home at `/home/codex-demo` for projects and profiles, plus
@@ -126,7 +152,54 @@ parts of the outer procfs can prevent mounting a fresh one. Both launchers
 omit sysfs. The connected worker keeps kernel settings read-only but lets
 nested sandboxes write their own UID and GID maps.
 
-### Connected
+### Managed
+
+`scripts/install-local --land-bundle` prepares a versioned bundle and
+checksums without changing a running installation. Promote a fixed copy,
+not a symlink into a checkout. Install `libexec/desktop.py` as the desktop
+entry point, keeping the relative layout of the package. Run
+`libexec/move.py` with Python 3.14 and websockets 15 or 16, from an
+operator-owned environment. Install `receive.py` and the executable
+`install.py` (as `land-install`) in the worker payload.
+
+Run `enter managed /home/codex-demo` with `connected.py` as the
+worker entry point, beside `backend` and `headless-exec`. Bind the fixed
+provider ceiling at `/etc/codex-land-scope.json`. Example:
+
+~~~json
+{"chatgpt":true,"claude":false,"openrouter":true}
+~~~
+
+Run `bin/codex-land-grants POLICY` as the operator once a minute. Give
+it a persistent, private runtime directory at `/run/codex-land-grants`
+(mode 0700, kept between runs). POLICY is an operator-owned JSON file:
+
+~~~json
+{
+  "codex_home": "/home/operator/.codex",
+  "router_key": "/home/operator/.config/router/key",
+  "installations": {
+    "12abcdef1234567890abcdef": {"chatgpt":true,"claude":false,"openrouter":true},
+    "host": {"chatgpt":false,"claude":false,"openrouter":true}
+  }
+}
+~~~
+
+Bind only that installation's subdirectory read-only at
+`/etc/codex-grants`. Bind the directory rather than its `current` link so
+that atomic replacements reach the worker. When permitted, set the
+OpenRouter key path to `/etc/codex-grants/current/router`. Subscriptions
+read the same projection. The operator retains refresh credentials.
+Missing, overbroad or more than five-minute-old enrollment fails closed.
+Remove retired mounts before reassigning any resource.
+
+For optional desktop installs, expose one private, per-land Unix stream
+socket at `/run/codex-land-install`. A socket-activated operator service
+runs `install.py serve LABEL LINUX_USER` with the connection on stdin.
+It checks the peer UID and uses the operator's installed approval helper.
+Never forward the general desktop approval socket to a worker.
+
+### Fixed enrollment for a rehearsal
 
 Run `enter connected /home/codex-demo` with normal networking. Install
 `scripts/lands/connected.py` as `codex-land-server` and include

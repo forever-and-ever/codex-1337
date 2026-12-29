@@ -36,6 +36,11 @@ struct RecordWire {
 
 impl AccountStore {
     pub fn new(mut codex_home: PathBuf) -> Self {
+        if let Some(directory) = codex_http_client::disclosure::grant_directory() {
+            return Self {
+                directory: directory.join("claude"),
+            };
+        }
         codex_home.extend(["anthropic", "accounts"]);
         Self {
             directory: codex_home,
@@ -87,6 +92,10 @@ impl AccountStore {
     }
 
     pub(super) async fn lock(&self, id: &AccountId) -> io::Result<File> {
+        if codex_http_client::disclosure::grant_directory().is_some() {
+            // Only the publisher can replace these bearer-only records.
+            return File::open(self.directory.join(format!("{id}.json")));
+        }
         std::fs::create_dir_all(&self.directory)?;
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);

@@ -1,0 +1,253 @@
+//! The operator's timer is the only renewal owner. Workers see a read-only
+//! projection in a private mount, never the refresh store or another audience.
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::ensure;
+use chrono::Utc;
+use codex_http_client::HttpClientFactory;
+use codex_http_client::OutboundProxyPolicy;
+use codex_http_client::disclosure::Scope;
+use codex_login::AuthCredentialsStoreMode;
+use codex_login::AuthKeyringBackendKind;
+use codex_login::AuthManager;
+use codex_login::AuthRouteConfig;
+use codex_login::anthropic;
+use codex_login::token_data::parse_chatgpt_jwt_claims;
+use codex_login::token_data::parse_jwt_expiration;
+use serde::Deserialize;
+use serde_json::Value;
+use serde_json::json;
+use sha2::Digest;
+use sha2::Sha256;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    codex_home: PathBuf,
+    router_key: Option<PathBuf>,
+    installations: BTreeMap<String, Scope>,
+}
+
+#[derive(Default)]
+struct Pool {
+    chatgpt: Option<Value>,
+    workspaces: BTreeMap<String, String>,
+    claude: BTreeMap<String, Value>,
+    router: Option<String>,
+}
+
+fn digest(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+impl Pool {
+    async fn load(home: &Path, policy: &Policy) -> Result<Self> {
+        let mut pool = Self::default();
+        let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
+            .with_sensitive_header_protection();
+        if policy.installations.values().any(|scope| scope.chatgpt) {
+            let manager = AuthManager::shared(
+                home.to_owned(),
+                /*enable_codex_api_key_env*/ false,
+                AuthCredentialsStoreMode::File,
+                None,
+                None,
+                AuthKeyringBackendKind::default(),
+                AuthRouteConfig::from_http_client_factory(factory.clone()),
+            )
+            .await;
+            let active = manager.active_account_id()?;
+            let mut logins = BTreeMap::new();
+            for account in manager.saved_accounts()? {
+                let pinned = manager.for_account(&account.id).await?;
+                let Some(auth) = pinned.auth().await else {
+                    continue;
+                };
+                ensure!(auth.personal_account_id().as_ref() == Some(&account.id));
+                let token = auth.get_token_data()?.access_token;
+                if parse_jwt_expiration(&token)?.is_none_or(|expiry| expiry <= Utc::now()) {
+                    continue;
+                }
+                let claims = parse_chatgpt_jwt_claims(&token)?;
+                let workspace = claims.chatgpt_account_id.context("Missing workspace")?;
+                let user = claims.chatgpt_user_id.unwrap_or_default();
+                ensure!(format!("{user}:{workspace}") == account.id);
+                ensure!(
+                    pool.workspaces
+                        .insert(digest(&token), workspace.clone())
+                        .is_none()
+                );
+                // Only an access grant crosses the boundary, never the login document.
+                logins.insert(account.id, json!({
+                    "auth_mode":"chatgpt", "last_refresh":Utc::now(),
+                    "tokens":{"account_id":workspace,"id_token":token,"access_token":token,"refresh_token":""}
+                }));
+            }
+            if let Some(mut selected) = active.and_then(|id| logins.remove(&id)) {
+                selected["wrangler_accounts"] = serde_json::to_value(logins)?;
+                pool.chatgpt = Some(selected);
+            } else {
+                pool.workspaces.clear();
+            }
+        }
+        let mut seen: BTreeSet<_> = pool.workspaces.keys().cloned().collect();
+        if policy.installations.values().any(|scope| scope.claude) {
+            let store = anthropic::AccountStore::new(home.to_owned());
+            let manager = anthropic::AuthManager::new(store.clone(), &factory)?;
+            for info in store.list()? {
+                let id = info.identity.id();
+                let Ok(grant) = manager.pin(id.clone()).credentials().await else {
+                    continue;
+                };
+                let token = grant.access_token();
+                ensure!(grant.account_id() == &id && seen.insert(digest(token)));
+                pool.claude.insert(
+                    format!("{id}.json"),
+                    json!({
+                        "info":info, "grant":{"access_token":token,"expires_at":grant.expires_at()}
+                    }),
+                );
+            }
+        }
+        if policy.installations.values().any(|scope| scope.openrouter) {
+            let key = policy
+                .router_key
+                .as_ref()
+                .context("Missing Router key path")?;
+            let metadata = key.symlink_metadata()?;
+            ensure!(
+                metadata.is_file()
+                    && matches!(metadata.permissions().mode() & 0o777, 0o400 | 0o600)
+                    && metadata.len() < 16384
+            );
+            let token = fs::read_to_string(key)?.trim().to_owned();
+            ensure!(
+                token.starts_with("sk-or-") && token.bytes().all(|byte| byte.is_ascii_graphic())
+            );
+            ensure!(seen.insert(digest(&token)));
+            pool.router = Some(token);
+        }
+        Ok(pool)
+    }
+
+    fn publish(&self, directory: &Path, scope: &Scope) -> Result<()> {
+        let mut credentials = Vec::new();
+        let scratch = tempfile::Builder::new()
+            .prefix("generation-")
+            .tempdir_in(directory)?;
+        let stage = scratch.path();
+        if scope.chatgpt
+            && let Some(auth) = &self.chatgpt
+        {
+            put(stage, "auth.json", &serde_json::to_vec(auth)?)?;
+            for (key, id) in &self.workspaces {
+                credentials.push(json!({"kind":"chatgpt","account_id":id,"sha256":key}));
+            }
+        }
+        if scope.openrouter
+            && let Some(token) = &self.router
+        {
+            put(stage, "router", token.as_bytes())?;
+            credentials.push(json!({"kind":"openrouter","sha256":digest(token)}));
+        }
+        if scope.claude {
+            let accounts = stage.join("claude");
+            fs::create_dir(&accounts)?;
+            for (name, record) in &self.claude {
+                let token = record["grant"]["access_token"]
+                    .as_str()
+                    .context("Missing bearer")?;
+                put(&accounts, name, &serde_json::to_vec(record)?)?;
+                credentials.push(json!({"kind":"claude","sha256":digest(token)}));
+            }
+            fs::set_permissions(accounts, fs::Permissions::from_mode(0o755))?;
+        }
+        put(
+            stage,
+            "enrollment.json",
+            &serde_json::to_vec(&json!({"credentials":credentials}))?,
+        )?;
+        let name = stage.file_name().context("Missing generation")?.to_owned();
+        put(stage, ".published", name.as_encoded_bytes())?;
+        fs::set_permissions(stage, fs::Permissions::from_mode(0o755))?;
+        let current = directory.join("current");
+        let previous = match fs::read_link(&current) {
+            Ok(target) => {
+                ensure!(target.file_name() == Some(target.as_os_str()));
+                let old = directory.join(&target);
+                ensure!(old.symlink_metadata()?.is_dir());
+                ensure!(fs::read(old.join(".published"))? == target.as_os_str().as_encoded_bytes());
+                Some(old)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let pending = directory.join("pending");
+        if pending.is_symlink() {
+            fs::remove_file(&pending)?;
+        }
+        std::os::unix::fs::symlink(&name, &pending)?;
+        fs::rename(&pending, current)?;
+        let _published = scratch.keep();
+        // Only the generation we replaced belongs to us.
+        if let Some(old) = previous {
+            fs::remove_dir_all(old)?;
+        }
+        Ok(())
+    }
+}
+
+fn put(stage: &Path, name: &str, contents: &[u8]) -> Result<()> {
+    let mut file = fs::File::create_new(stage.join(name))?;
+    file.write_all(contents)?;
+    file.set_permissions(fs::Permissions::from_mode(0o444))?;
+    Ok(())
+}
+
+async fn publish() -> Result<()> {
+    let root =
+        PathBuf::from(std::env::var_os("RUNTIME_DIRECTORY").context("Missing runtime directory")?);
+    let metadata = root.symlink_metadata()?;
+    ensure!(
+        root.is_absolute() && metadata.is_dir() && metadata.permissions().mode() & 0o777 == 0o700
+    );
+    let lock = fs::File::open(&root)?;
+    lock.lock()?;
+    let config = std::env::args_os().nth(1).context("Missing policy path")?;
+    let policy: Policy = serde_json::from_slice(&fs::read(config)?)?;
+    ensure!(policy.codex_home.is_absolute() && !policy.installations.is_empty());
+    for (id, scope) in &policy.installations {
+        if id == "host" {
+            ensure!(scope.openrouter && !scope.chatgpt && !scope.claude);
+        } else {
+            ensure!(id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+    }
+    let pool = Pool::load(&policy.codex_home, &policy).await?;
+    for (id, scope) in &policy.installations {
+        let directory = root.join(id);
+        fs::create_dir_all(&directory)?;
+        ensure!(directory.symlink_metadata()?.is_dir());
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+        pool.publish(&directory, scope)?;
+    }
+    Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> std::process::ExitCode {
+    if publish().await.is_ok() {
+        std::process::ExitCode::SUCCESS
+    } else {
+        eprintln!("Could not renew land grants. Check the publisher policy and saved logins.");
+        std::process::ExitCode::FAILURE
+    }
+}

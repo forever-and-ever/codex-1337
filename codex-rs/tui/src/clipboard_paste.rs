@@ -101,6 +101,10 @@ pub(crate) fn persist_clipboard_png(
 ) -> Result<PathBuf, PasteImageError> {
     use std::io::Write;
 
+    if crate::controller::active() {
+        return snapshot::publish_controller_png(png)
+            .map_err(|error| PasteImageError::IoError(error.to_string()));
+    }
     let directory = codex_home.join("clipboard");
     std::fs::create_dir_all(&directory).map_err(|e| PasteImageError::IoError(e.to_string()))?;
     let mut file = Builder::new()

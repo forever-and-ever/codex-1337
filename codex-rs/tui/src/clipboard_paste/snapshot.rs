@@ -148,6 +148,17 @@ impl Source {
     }
 }
 
+/// Clipboard bitmaps pass the same upload-origin check as pasted files.
+pub(super) fn publish_controller_png(png: &[u8]) -> io::Result<PathBuf> {
+    let directory = Path::new(CONTROLLER_UPLOADS);
+    ensure_private_directory(directory)?;
+    let path = directory.join(format!("{PREFIX}{}.png", Uuid::new_v4()));
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    io::Write::write_all(&mut file, png)?;
+    file.persist_noclobber(&path)?;
+    Ok(path)
+}
+
 fn attachment_dir(codex_home: &Path) -> PathBuf {
     if crate::controller::active() {
         PathBuf::from(CONTROLLER_UPLOADS)

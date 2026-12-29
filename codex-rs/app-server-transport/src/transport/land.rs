@@ -30,6 +30,10 @@ impl AppServerTransport {
         // There is no constructible land listener without the process ceiling.
         match std::env::var("CODEX_LAND_ROLE").as_deref() {
             Ok("offline") => codex_http_client::disclosure::install_offline(),
+            Ok("managed") => {
+                let scope = std::fs::read("/etc/codex-land-scope.json")?;
+                codex_http_client::disclosure::install_worker(&scope)
+            }
             Ok("connected") => {
                 let policy = std::fs::read("/etc/codex-land.json")?;
                 codex_http_client::disclosure::install_connected(&policy)

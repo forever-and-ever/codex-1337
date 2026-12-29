@@ -2654,7 +2654,7 @@ impl AuthManager {
     /// a guarded reload and then refreshes only if the on-disk auth is unchanged.
     #[instrument(level = "trace", skip_all)]
     pub async fn auth(&self) -> Option<CodexAuth> {
-        if self.is_account_scoped() {
+        if self.is_account_scoped() || codex_http_client::disclosure::grant_directory().is_some() {
             // Other conversations and `codex login` can refresh or remove this
             // identity. Resolve it before use, never through the global login.
             Box::pin(self.reload()).await;
@@ -3727,6 +3727,9 @@ impl AuthManager {
     }
 
     fn proactive_refresh_reason(auth: &CodexAuth) -> Option<RefreshReason> {
+        if codex_http_client::disclosure::grant_directory().is_some() {
+            return None;
+        }
         let chatgpt_auth = match auth {
             CodexAuth::Chatgpt(chatgpt_auth) => chatgpt_auth,
             _ => return None,

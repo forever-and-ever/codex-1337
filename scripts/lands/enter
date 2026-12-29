@@ -21,7 +21,7 @@ box=(
     --ro-bind-data 7 /etc/hosts
 )
 case "$1" in
-    worker|staging|connected)
+    worker|staging|connected|managed)
         [[ $# == 2 && $2 == /* && $2 != / && $UID != 0 && -d $2 && ! -L $2 ]]
         [[ $(stat -c %u:%a -- "$2") == "$UID:700" ]]
         if [[ $1 != worker ]]; then
@@ -46,7 +46,46 @@ case "$1" in
             work=$home/work
             box+=(--setenv TMPDIR /tmp)
         fi
-        if [[ $1 == connected ]]; then
+        if [[ $1 == managed ]]; then
+            [[ -d /etc/codex-grants/current && -f /etc/codex-land-scope.json ]]
+            [[ -d $work && ! -L $work && -d $data/tmp && ! -L $data/tmp ]]
+            box+=(
+                --ro-bind /etc/codex-grants /etc/codex-grants
+                --ro-bind /etc/codex-land-scope.json /etc/codex-land-scope.json
+                --ro-bind /usr/share /usr/share
+                --ro-bind-try /etc/fonts /etc/fonts
+                --ro-bind-try /etc/ssl/certs /etc/ssl/certs
+                --ro-bind-try /etc/ca-certificates /etc/ca-certificates
+                --setenv CODEX_LAND_ROLE managed
+                --setenv PATH "$home/bin:$home/.cargo/bin:$home/.local/bin:/opt/bin:/usr/bin"
+                --setenv RUSTUP_HOME "$data/rustup"
+                --setenv ELAN_HOME "$data/elan"
+                --bind "$data/tmp" /tmp
+                --setenv CARGO_HOME "$home/.cargo"
+                --setenv SCCACHE_SERVER_UDS "$runtime/sccache.sock"
+                --setenv UV_CACHE_DIR "$data/cache/uv"
+                --setenv XDG_DATA_HOME "$home/.local/share"
+                --setenv XDG_STATE_HOME "$home/.local/state"
+            )
+            if [[ -d /etc/codex-github ]]; then
+                box+=(--ro-bind /etc/codex-github /etc/codex-github --setenv GH_CONFIG_DIR /etc/codex-github)
+            fi
+            if [[ -S /run/codex-land-install ]]; then
+                box+=(--ro-bind /run/codex-land-install /run/codex-land-install)
+            fi
+            # Existing Git metadata contains absolute paths. Only the spelling
+            # survives: the target is the land's own tree, never a desktop mount.
+            if [[ -n ${LAND_CHECKOUT_ALIAS:-} ]]; then
+                [[ $LAND_CHECKOUT_ALIAS =~ ^/home/[a-z0-9_-]+/programming(/[a-z0-9_-]+)?$ ]]
+                box+=(--symlink "$work" "$LAND_CHECKOUT_ALIAS")
+            fi
+        elif [[ $1 == connected ]]; then
+            box+=(
+                --setenv CODEX_LAND_ROLE connected
+                --ro-bind "$here/enrollment.json" /etc/codex-land.json
+            )
+        fi
+        if [[ $1 == connected || $1 == managed ]]; then
             profile=$home/.codex
             # Mount the directory so atomic updates reach running workers.
             if [[ -d /etc/codex-land-defaults ]]; then
@@ -58,12 +97,10 @@ case "$1" in
             # Nested sandboxes write their own uid_map and gid_map under /proc.
             box+=(
                 --share-net
-                --setenv CODEX_LAND_ROLE connected
                 --ro-bind /proc/sys /proc/sys
                 --ro-bind /proc/sysrq-trigger /proc/sysrq-trigger
                 --ro-bind /proc/irq /proc/irq
                 --ro-bind /proc/bus /proc/bus
-                --ro-bind "$here/enrollment.json" /etc/codex-land.json
                 --ro-bind /etc/resolv.conf /etc/resolv.conf
                 --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf
                 --ro-bind /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -93,6 +130,8 @@ case "$1" in
         config=$HOME/.config/codex-lands
         state=$HOME/.local/state/codex-lands
         user=$HOME/.codex
+        client=$here/bin/codex-land
+        if [[ -n ${LAND_DESKTOP:-} ]]; then client=$here/../bin/codex-land; fi
         if [[ ! -f $user/preferences/config.toml ||
               ! $user/config.toml -ef $user/preferences/config.toml ||
               ! -L $user/config.toml || -L $user/preferences || -L $user/preferences/config.toml ]]; then
@@ -103,7 +142,9 @@ case "$1" in
         # Only this directory is also visible through a read-only service mount.
         install -d -m 755 -- "$state/defaults"
         box+=(
-            --share-net --hostname controller
+            # Xauthority matches the desktop hostname. Keep it in this
+            # private UTS namespace; workers always get their own name.
+            --share-net
             --ro-bind "$config" /etc/codex-lands
             --ro-bind-try /run/codex-lands /run/codex-lands
             --bind "$state/profile" /operator/profile
@@ -113,10 +154,25 @@ case "$1" in
             --ro-bind-try "$user/themes" /operator/profile/themes
             --ro-bind "$state/inbox" /inbox
             --size 134217728 --perms 0700 --tmpfs /operator/uploads
-            --ro-bind "$here/bin/codex-land" /opt/bin/codex-land
+            --ro-bind "$client" /opt/bin/codex-land
             --setenv CODEX_HOME /operator/profile
             --setenv TERM "$TERM" --setenv COLORTERM truecolor
         )
+        if [[ -n ${LAND_DESKTOP:-} ]]; then
+            [[ -S $LAND_DESKTOP/open && -O $LAND_DESKTOP/open ]]
+            box+=(--ro-bind "$LAND_DESKTOP/open" /operator/open)
+            # The trusted terminal, not the worker, owns desktop selections.
+            if [[ -n ${DISPLAY:-} ]]; then
+                box+=(--setenv DISPLAY "$DISPLAY" --ro-bind-try /tmp/.X11-unix /tmp/.X11-unix)
+                authority=${XAUTHORITY:-$HOME/.Xauthority}
+                if [[ -f $authority && -O $authority ]]; then
+                    box+=(--ro-bind "$authority" /operator/.Xauthority --setenv XAUTHORITY /operator/.Xauthority)
+                fi
+            fi
+            if [[ -n ${SSH_CONNECTION:-} ]]; then
+                box+=(--setenv SSH_CONNECTION "$SSH_CONNECTION")
+            fi
+        fi
         set -- /opt/bin/codex-land "$@"
         ;;
     *) exit 64 ;;

@@ -12,10 +12,13 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # `codex-staging` launcher, sharing configuration, credentials and sessions.
 check=no
 case "$#:${1:-}" in
-    0:) channel=production ;;
+    0:)
+        [ ! -e /etc/codex-land-scope.json ] || die 'use --land-bundle; desktop activation requires approval'
+        channel=production ;;
     1:--staging) channel=staging ;;
+    1:--land-bundle) channel=lands ;;
     1:--check) channel=production; check=yes ;;
-    *) die 'expected no arguments, --check or --staging' ;;
+    *) die 'expected no arguments, --check, --staging or --land-bundle' ;;
 esac
 [ "$check" = yes ] || [ -z "$(git -C "$root" status --porcelain)" ] || die 'source checkout is dirty'
 
@@ -78,6 +81,10 @@ distribution_root="$data_home/codex-1337/distributions"
 [ "$channel" = production ] \
     || distribution_root="$data_home/codex-1337/$channel/distributions"
 payload="$distribution_root/$identity"
+set -- codex codex-code-mode-host
+if [ "$channel" = lands ]; then
+    set -- "$@" codex-land codex-land-server codex-land-grants
+fi
 
 install -d -m755 "$distribution_root" "$install_root/bin" \
     "$install_root/share/zsh/site-functions"
@@ -92,11 +99,18 @@ if [ ! -d "$payload" ]; then
     python3 "$root/scripts/check_crate_graph.py"
     # Cargo trims Rust paths, not __FILE__ in bundled C sources.
     export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-    STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local \
-        --bin codex --bin codex-code-mode-host
+    build() {
+        STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local "$@"
+    }
+    if [ "$channel" = lands ]; then
+        build --bin codex --bin codex-code-mode-host --bin codex-land \
+            --bin codex-land-server --bin codex-land-grants
+    else
+        build --bin codex --bin codex-code-mode-host
+    fi
 
     "$root/scripts/verify.py" --binary-deps "$CARGO_TARGET_DIR/local"
-    for executable in codex codex-code-mode-host; do
+    for executable do
         install -Dm755 "$CARGO_TARGET_DIR/local/$executable" \
             "$package/bin/$executable"
     done
@@ -108,14 +122,19 @@ if [ ! -d "$payload" ]; then
         install -Dm755 "$root/scripts/codex-pull" "$package/bin/codex-pull"
         install -Dm644 "$root/scripts/local_integration.py" "$package/libexec/local_integration.py"
     fi
+    if [ "$channel" = lands ]; then
+        for helper in enter connected.py desktop.py move.py receive.py install.py; do
+            install -Dm755 "$root/scripts/lands/$helper" "$package/libexec/$helper"
+        done
+    fi
     "$package/bin/codex" completion zsh >"$package/_codex"
     {
         printf 'codex_version=%s\nsource_commit=%s\n' "$codex_version" "$revision"
         # The binary reads its channel from here, never from the environment.
-        [ "$channel" = production ] || printf 'channel=%s\n' "$channel"
+        [ "$channel" != staging ] || printf 'channel=%s\n' "$channel"
     } >"$package/distribution"
     python3 "$root/scripts/tui_revision.py" "$package" "$state_home/codex-1337"
-    if [ "$channel" = production ]; then
+    if [ "$channel" != staging ]; then
         (cd "$package"; export LC_ALL=C; sha256sum _codex bin/* distribution libexec/* licenses/* > SHA256SUMS)
     fi
 fi
@@ -127,15 +146,21 @@ if [ -n "$stage" ] && [ ! -d "$payload" ]; then
 fi
 
 [ -f "$payload/distribution" ] || die 'payload provenance is absent'
-if [ "$check" = yes ]; then
+if [ "$check" = yes ] || [ "$channel" = lands ]; then
     (cd "$payload"; sha256sum --quiet -c SHA256SUMS)
 fi
-for executable in codex codex-code-mode-host; do
+for executable do
     [ -x "$payload/bin/$executable" ] || die "payload lacks $executable"
     if [ "$check" = yes ]; then
         "$payload/bin/$executable" --help >/dev/null
     fi
 done
+
+if [ "$channel" = lands ]; then
+    # The operator installs a checked copy. Never point at a worker-writable tree.
+    printf 'prepared %s\n' "$payload"
+    exit 0
+fi
 
 if [ "$check" = yes ]; then
     version=$("$payload/bin/codex" --version)

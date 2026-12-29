@@ -43,6 +43,23 @@ operator home or sibling profiles. Application disclosure rules govern
 harness requests, not arbitrary user or model commands. A shell with
 internet access can disclose anything visible to it. Host remains full trust.
 
+A project belongs to one land. The operator and that land may edit the
+same files; the land sees neither the rest of the operator's home nor
+another land's projects. Ownership in either view, absolute paths in
+linked worktrees and the direction of a mount do not confer authority.
+A missing assignment must fail closed, not create a shadow checkout.
+Operator execution of a land product requires approval of a fixed snapshot.
+No service, interpreter, updater, helper or instruction loader acting for
+the operator may follow the live checkout for its program or instructions.
+A later edit cannot change an approved installation. This applies equally
+to a build script: build in the land, not under the operator's identity.
+
+Old conversations stay in their original store. Only an explicit operator
+transfer may import one. An ambiguous name, a writer, a conflicting
+destination or an unsupported history must leave the source intact.
+Retain the offline original even after verifying the complete destination.
+Import the visible lineage, not siblings, queued work or executable authority.
+
 The offline pilot has only its working set, fixed runtime, private temporary
 space and loopback. It can accept connections on the operator's inherited
 listener but cannot select or replace the public endpoint. It has no other
@@ -106,9 +123,13 @@ header cannot qualify an unknown token. A token approved for one route
 cannot be used for another. Ambiguous enrollment is invalid. A new token
 requires new authority. The operator sets retention policy at the provider.
 
-A connected land admits authenticated ChatGPT and OpenRouter inference
-only for the capabilities it holds. Bootstrap reads
-for those services include catalog, workspace routing and managed policy.
+A connected land admits authenticated ChatGPT, Claude subscription and
+OpenRouter inference only for the capabilities it holds. Host requires
+fresh operator authorization and admits only OpenRouter. Bootstrap
+reads include provider catalogs, usage, workspace routing and managed
+policy. A shared operator login store is not itself a capability. Workers
+receive only access grants for admitted providers, never the operator's
+refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation in this first profile. No background review may score or approve
 an action when review is forbidden, even under a catalog override.

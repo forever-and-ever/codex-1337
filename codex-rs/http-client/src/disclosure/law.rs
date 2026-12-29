@@ -13,6 +13,8 @@ pub enum Channel {
     ChatgptBootstrap,
     RouterResponses,
     RouterCatalog,
+    ClaudeMessages,
+    ClaudeBootstrap,
     ChatgptTitle,
     ClaudeTitle,
     ChatgptReview,
@@ -27,14 +29,18 @@ pub(super) enum Credential {
     Fixture,
     Chatgpt,
     OpenRouter,
+    Claude,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(super) struct Envelope {
-    recorder: bool,
-    chatgpt: bool,
-    router: bool,
+pub(super) enum Envelope {
+    Recorder,
+    Services {
+        chatgpt: bool,
+        router: bool,
+        claude: bool,
+    },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -47,11 +53,12 @@ pub(super) struct Attempt<T> {
 verus! {
 impl Envelope {
     pub(super) closed spec fn permits(self, c: Channel) -> bool {
-        match c {
-            Channel::RecorderStream => self.recorder,
-            Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap => self.chatgpt,
-            Channel::RouterResponses | Channel::RouterCatalog => self.router,
-            Channel::ChatgptTitle | Channel::ClaudeTitle | Channel::ChatgptReview | Channel::ClaudeReview | Channel::ChatgptDelegate | Channel::PluginSync => false,
+        match self {
+            Self::Recorder => c is RecorderStream,
+            Self::Services { chatgpt, router, claude } =>
+                (chatgpt && Credential::Chatgpt.authorizes(c)) ||
+                (router && Credential::OpenRouter.authorizes(c)) ||
+                (claude && Credential::Claude.authorizes(c)),
         }
     }
 }
@@ -62,6 +69,7 @@ impl Credential {
             Credential::Fixture => c is RecorderStream,
             Credential::Chatgpt => c is ChatgptStream || c is ChatgptResponses || c is ChatgptBootstrap,
             Credential::OpenRouter => c is RouterResponses || c is RouterCatalog,
+            Credential::Claude => c is ClaudeMessages || c is ClaudeBootstrap,
         }
     }
 }
@@ -79,24 +87,20 @@ impl<T> Attempt<T> {
             forall |c: Channel| #[trigger] out.permits(c) == (c is RecorderStream),
     ))]
 pub(super) fn offline() -> Envelope {
-    Envelope {
-        recorder: true,
-        chatgpt: false,
-        router: false,
-    }
+    Envelope::Recorder
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
             #![verifier::proof_note("The land can reach exactly its enrolled provider classes; no fixture or borrowed auxiliaries")]
             forall |c: Channel| #[trigger] out.permits(c) ==
-                ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::OpenRouter.authorizes(c))),
+                ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::OpenRouter.authorizes(c)) || (claude && Credential::Claude.authorizes(c))),
     ))]
-pub(super) fn connected(chatgpt: bool, router: bool) -> Envelope {
-    Envelope {
-        recorder: false,
+pub(super) fn connected(chatgpt: bool, router: bool, claude: bool) -> Envelope {
+    Envelope::Services {
         chatgpt,
         router,
+        claude,
     }
 }
 
@@ -107,10 +111,21 @@ impl Envelope {
             forall |c: Channel| #[trigger] out.permits(c) == (self.permits(c) && restriction.permits(c)),
     ))]
     pub(super) fn restrict(self, restriction: Self) -> Self {
-        Self {
-            recorder: self.recorder && restriction.recorder,
-            chatgpt: self.chatgpt && restriction.chatgpt,
-            router: self.router && restriction.router,
+        match (self, restriction) {
+            (Self::Recorder, Self::Recorder) => Self::Recorder,
+            (
+                Self::Services {
+                    chatgpt,
+                    router,
+                    claude,
+                },
+                Self::Services {
+                    chatgpt: g,
+                    router: r,
+                    claude: c,
+                },
+            ) => connected(chatgpt && g, router && r, claude && c),
+            _ => connected(false, false, false),
         }
     }
 
@@ -120,18 +135,19 @@ impl Envelope {
             out == self.permits(channel),
     ))]
     pub(super) fn admits(self, channel: Channel) -> bool {
-        match channel {
-            Channel::RecorderStream => self.recorder,
-            Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap => {
-                self.chatgpt
+        match (self, channel) {
+            (Self::Recorder, Channel::RecorderStream) => true,
+            (
+                Self::Services { chatgpt, .. },
+                Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap,
+            ) => chatgpt,
+            (Self::Services { router, .. }, Channel::RouterResponses | Channel::RouterCatalog) => {
+                router
             }
-            Channel::RouterResponses | Channel::RouterCatalog => self.router,
-            Channel::ChatgptTitle
-            | Channel::ClaudeTitle
-            | Channel::ChatgptReview
-            | Channel::ClaudeReview
-            | Channel::ChatgptDelegate
-            | Channel::PluginSync => false,
+            (Self::Services { claude, .. }, Channel::ClaudeMessages | Channel::ClaudeBootstrap) => {
+                claude
+            }
+            _ => false,
         }
     }
 
@@ -149,8 +165,9 @@ impl Envelope {
     ) -> Option<Attempt<T>> {
         let scope = match credential {
             Credential::Fixture => offline(),
-            Credential::Chatgpt => connected(true, false),
-            Credential::OpenRouter => connected(false, true),
+            Credential::Chatgpt => connected(true, false, false),
+            Credential::OpenRouter => connected(false, true, false),
+            Credential::Claude => connected(false, false, true),
         };
         if self.restrict(scope).admits(channel) {
             Some(Attempt { channel, payload })

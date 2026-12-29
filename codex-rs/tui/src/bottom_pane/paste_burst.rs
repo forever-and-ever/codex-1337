@@ -1,4 +1,5 @@
 //! Paste-burst detection for terminals without confirmed bracketed paste.
+//! Image clipboard shortcuts bypass text bursts, including on a land controller.
 //!
 //! Startup queries mode 2004 after enabling bracketed paste. Confirmed terminals bypass this
 //! detector; missing or negative replies retain it. Configuration can force the bypass, not the hold.

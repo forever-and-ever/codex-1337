@@ -318,7 +318,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### land-controller
 
 - Telos: the terminal can direct an entire development environment without lending it the desktop.
-- Holds: the Lands laws in `semantics.md` apply to the dedicated pilot roles. A controller never hosts an executor. Server-side app pairing and control-plane changes are outside the land protocol.
+- Holds: the Lands laws in `semantics.md` apply to the dedicated controller and worker. A controller never hosts an executor. Server-side app pairing and control-plane changes are outside the land protocol.
 - Owners: `codex-rs/tui/src/bin/codex-land.rs`, `codex-rs/app-server/src/bin/codex-land-server.rs`, `scripts/lands/`.
 - Tripwire: exercise both roles with disposable identities, a real terminal and a synthetic provider.
 

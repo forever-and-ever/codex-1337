@@ -1348,7 +1348,7 @@ impl App {
                             thread_id,
                         );
                     }
-                    ViewAction::OpenLink(url) => self.open_url_in_browser(url),
+                    ViewAction::OpenLink(url) => self.follow_link(&url),
                     ViewAction::AnnotateReply(markdown) => {
                         self.open_reply_review(tui, app_server, markdown)?;
                     }

@@ -233,6 +233,15 @@ impl App {
         self.insert_pending_usage_output(tui);
     }
 
+    pub(super) fn follow_link(&mut self, url: &str) {
+        let installation = self.ssh_backends.address(self.agents_overview_owner());
+        if let Err(error) = crate::controller::follow_link(url, installation.map(|id| id.as_str()))
+        {
+            self.chat_widget
+                .add_error_message(format!("Could not open link: {error}"));
+        }
+    }
+
     pub(super) fn open_url_in_browser(&mut self, url: String) {
         if let Err(err) = crate::controller::open_browser(&url) {
             self.chat_widget

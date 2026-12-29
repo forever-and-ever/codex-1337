@@ -51,6 +51,9 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
                 }
             }
         }
+        if std::env::var_os("CODEX_HOME").is_some() {
+            service.arg("--setenv=CODEX_HOME");
+        }
         let status = service
             .args([
                 "--user",
@@ -71,6 +74,10 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         anyhow::ensure!(status.success(), "HOST session ended with {status}");
         return Ok(ControlFlow::Break(()));
     }
+    codex_http_client::disclosure::install_host(std::path::PathBuf::from(
+        "/run/codex-land-grants/host/current",
+    ))
+    .map_err(|_| anyhow::anyhow!("Host requires a current OpenRouter grant."))?;
     codex_install_context::host_session::authorize()?;
     cli.interactive.no_daemon = true;
     Ok(ControlFlow::Continue(()))

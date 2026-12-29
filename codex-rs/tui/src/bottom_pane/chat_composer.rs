@@ -1,3 +1,4 @@
+//! In the land controller, a clipboard bitmap becomes a private upload before attachment.
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.

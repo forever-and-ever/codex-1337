@@ -1,0 +1,154 @@
+"""Exercise real saved-account loading and grant replacement, without a network."""
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import json
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+
+def chat(user: str, revision: int) -> dict[str, object]:
+    workspace = "workspace"
+    claims = {
+        "exp": int(time.time()) + 86400,
+        "jti": revision,
+        "https://api.openai.com/auth": {
+            "chatgpt_user_id": user,
+            "chatgpt_account_id": workspace,
+            "chatgpt_plan_type": "plus",
+        },
+    }
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return {
+        "auth_mode": "chatgpt",
+        "last_refresh": dt.datetime.now(dt.UTC).isoformat(),
+        "tokens": {
+            "access_token": f"e30.{payload}.access",
+            "id_token": f"e30.{payload}.private",
+            "refresh_token": "private",
+            "account_id": workspace,
+        },
+    }
+
+
+def trial(binary: Path, root: Path) -> None:
+    home = root / "login"
+    subscriptions = home / "anthropic/accounts"
+    subscriptions.mkdir(parents=True)
+    identity = hashlib.sha256(b"person").hexdigest()
+    account = subscriptions / f"{identity}.json"
+    account.write_text(
+        json.dumps(
+            {
+                "info": {"identity": {"account_uuid": "person"}},
+                "grant": {
+                    "access_token": "claude-fixture",
+                    "refresh_token": "private",
+                    "expires_at": int(time.time()) + 86400,
+                },
+            }
+        )
+    )
+    router = home / "key"
+    router.write_text("sk-or-fixture")
+    router.chmod(0o600)
+    general = "a" * 24
+    limited = "b" * 24
+    config = root / "policy"
+    runtime = root / "runtime"
+    runtime.mkdir(0o700)
+    scopes = {
+        general: {"chatgpt": True, "claude": True, "openrouter": True},
+        limited: {"chatgpt": True, "claude": False, "openrouter": True},
+        "host": {"chatgpt": False, "claude": False, "openrouter": True},
+    }
+    config.write_text(
+        json.dumps(
+            {
+                "codex_home": str(home),
+                "router_key": str(router),
+                "installations": scopes,
+            }
+        )
+    )
+    unrelated = runtime / general / "generation-unrelated"
+    unrelated.mkdir(parents=True)
+    before = None
+    for revision in [1, 2]:
+        auth = chat("primary", revision)
+        if revision == 1:
+            auth["wrangler_accounts"] = {"second:workspace": chat("second", revision)}
+        else:
+            account.unlink()
+        original = json.dumps(auth)
+        (home / "auth.json").write_text(original)
+        result = subprocess.run(
+            [binary, config],
+            check=True,
+            capture_output=True,
+            env={
+                "HOME": str(root),
+                "RUNTIME_DIRECTORY": str(runtime),
+                "PATH": "/usr/bin",
+            },
+        )
+        assert result.stdout == b"" and result.stderr == b""
+        assert original == (home / "auth.json").read_text()
+        assert unrelated.is_dir()
+        assert len(list((runtime / general).glob("generation-*"))) == 2
+        for name, scope in scopes.items():
+            path = runtime / name / "current"
+            files = [p for p in path.rglob("*") if p.is_file()]
+            assert all(
+                b"private" not in p.read_bytes() and not p.stat().st_mode & 0o222
+                for p in files
+            )
+            assert (path / "auth.json").exists() == scope["chatgpt"]
+            assert (path / "claude" / account.name).exists() == (
+                scope["claude"] and revision == 1
+            )
+            assert (path / "router").read_text() == "sk-or-fixture"
+            grants = json.loads((path / "enrollment.json").read_text())["credentials"]
+            assert sorted(g["kind"] for g in grants) == (
+                ["chatgpt"] * ((3 - revision) if scope["chatgpt"] else 0)
+                + (["claude"] if scope["claude"] and revision == 1 else [])
+                + ["openrouter"]
+            )
+            if name == general:
+                changed = {g["sha256"] for g in grants if g["kind"] == "chatgpt"}
+                assert before is None or not changed.intersection(before)
+                before = changed
+    scopes["host"]["chatgpt"] = True
+    config.write_text(
+        json.dumps(
+            {
+                "codex_home": str(home),
+                "router_key": str(router),
+                "installations": scopes,
+            }
+        )
+    )
+    assert (
+        subprocess.run(
+            [binary, config],
+            capture_output=True,
+            check=False,
+            env={"HOME": str(root), "RUNTIME_DIRECTORY": str(runtime)},
+        ).returncode
+        != 0
+    )
+    assert not (runtime / "host/current/auth.json").exists()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    with tempfile.TemporaryDirectory() as temporary:
+        trial(parser.parse_args().binary.resolve(), Path(temporary))
+    print(
+        "Operator projection: accounts, audiences, rotation, removal and Host refusal passed."
+    )

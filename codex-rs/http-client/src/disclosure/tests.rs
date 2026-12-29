@@ -20,6 +20,8 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
     };
     assert!(enroll(json!([direct, {"kind":"openrouter","sha256":digest("first")}])).is_err());
     assert!(enroll(json!([relay, {"kind":"new-service"}])).is_err());
+    let subscription = json!({"kind":"claude","sha256":digest("third")});
+    let all = enroll(json!([direct, relay, subscription])).unwrap();
     let both = enroll(json!([direct, relay])).unwrap();
     let relay_only = enroll(json!([relay])).unwrap();
     let login = NetworkPolicy::unmanaged()
@@ -44,6 +46,14 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
     };
     let chat = "https://chatgpt.com/backend-api/codex/responses";
     let router = "https://openrouter.ai/api/v1/responses";
+    let claude = "https://api.anthropic.com/v1/messages";
+    let routes = [(chat, "first"), (router, "second"), (claude, "third")];
+    for (url, expected) in routes {
+        for (_, token) in routes {
+            assert_eq!(send(&all, inference(url, token)).is_ok(), token == expected);
+        }
+    }
+    assert!(send(&both, inference(claude, "third")).is_err());
     assert!(send(&both, inference(chat, "first")).is_ok());
     assert!(send(&relay_only, inference(router, "second")).is_ok());
     assert!(send(&relay_only, inference(chat, "first")).is_err());

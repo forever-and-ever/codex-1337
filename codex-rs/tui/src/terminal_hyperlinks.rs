@@ -77,6 +77,8 @@ impl std::fmt::Debug for TerminalHyperlink {
 enum DestinationKind {
     Web,
     SavedThread(ThreadId),
+    /// Only a clicked link may ask the operator to inspect this land path.
+    LandFile,
     /// A generated visualization, validated workspace artifact, or locally viewed image.
     TrustedFile,
 }
@@ -134,8 +136,12 @@ impl TerminalHyperlink {
     }
 
     fn markdown(columns: Range<usize>, destination: String) -> Self {
-        let destination_kind = saved_thread_id(&destination)
-            .map_or(DestinationKind::Web, DestinationKind::SavedThread);
+        let destination_kind = if crate::controller::active() && destination.starts_with("file://")
+        {
+            DestinationKind::LandFile
+        } else {
+            saved_thread_id(&destination).map_or(DestinationKind::Web, DestinationKind::SavedThread)
+        };
         Self {
             columns,
             destination,
@@ -210,13 +216,15 @@ impl TerminalHyperlink {
     pub(crate) fn thread_id(&self) -> Option<ThreadId> {
         match self.destination_kind {
             DestinationKind::SavedThread(id) => Some(id),
-            DestinationKind::Web | DestinationKind::TrustedFile => None,
+            DestinationKind::Web | DestinationKind::TrustedFile | DestinationKind::LandFile => None,
         }
     }
 
     pub(crate) fn interaction_destination(&self) -> Option<String> {
         match self.destination_kind {
-            DestinationKind::SavedThread(_) => Some(self.destination.clone()),
+            DestinationKind::SavedThread(_) | DestinationKind::LandFile => {
+                Some(self.destination.clone())
+            }
             DestinationKind::Web | DestinationKind::TrustedFile => self.terminal_destination(),
         }
     }
@@ -225,7 +233,7 @@ impl TerminalHyperlink {
         match self.destination_kind {
             DestinationKind::Web => web_destination(&self.destination),
             // Never expose a server-local thread ID to an OSC 8 shell/desktop handler.
-            DestinationKind::SavedThread(_) => None,
+            DestinationKind::SavedThread(_) | DestinationKind::LandFile => None,
             DestinationKind::TrustedFile => trusted_file_destination(&self.destination),
         }
     }
@@ -817,6 +825,15 @@ fn saved_thread_id(destination: &str) -> Option<ThreadId> {
 }
 
 pub(crate) fn markdown_destination(destination: &str) -> Option<String> {
+    if crate::controller::active() {
+        if destination.starts_with("file://") {
+            return trusted_file_destination(destination);
+        }
+        if destination.starts_with('/') && !destination.starts_with("//") {
+            let url = Url::from_file_path(destination).ok()?;
+            return trusted_file_destination(url.as_str());
+        }
+    }
     if saved_thread_id(destination).is_some() {
         return Some(destination.to_string());
     }

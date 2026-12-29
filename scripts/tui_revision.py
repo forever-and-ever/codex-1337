@@ -14,7 +14,9 @@ def stamp(package: Path, state: Path) -> int:
         for line in provenance.splitlines()
         if line.startswith("source_commit=")
     )
-    with (package / "bin/codex").open("rb") as binary:
+    controller = package / "bin/codex-land"
+    executable = controller if controller.is_file() else package / "bin/codex"
+    with executable.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
     state.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(state / "tui-builds.sqlite")

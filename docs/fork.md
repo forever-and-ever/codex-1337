@@ -641,8 +641,8 @@ The units start inside [headless execution](#desktop-access). Their
 view with local tools. Remote executors choose their own policy.
 Production adopts unit changes at idle; staging adopts them on restart.
 
-For [offline lands](lands.md), use the separate controller and worker. Do not
-run the shared-state staging installer on a Lands deployment.
+For [Lands](lands.md), build a candidate with `scripts/install-local --land-bundle`.
+Do not run the shared-state staging installer on a Lands deployment.
 
 `scripts/install-local --staging` installs a trial build beside production: a bundle
 under `codex-1337/staging/distributions` whose `distribution` manifest carries
@@ -820,9 +820,11 @@ policy receipt or unavailable search tool stops the run. The flag limits tool ac
 the verdict or whether the model actually consulted a source.
 
 A [land](lands.md) admits only enrolled credentials at their assigned
-service. The connected profile supports direct ChatGPT and OpenRouter.
-The offline profile admits only a local recorder. Neither borrows another login for titles, approval review
-or search. Apps and batch are unavailable.
+service. A managed worker can use ChatGPT, Claude subscriptions and
+OpenRouter, subject to its installation's ceiling. Host admits OpenRouter
+only. The offline profile admits only a local recorder. No controlled
+profile borrows another login for titles, approval review or search.
+Apps and batch are unavailable.
 
 Ordinary Codex treats OpenAI, Anthropic and OpenRouter as equally trusted
 with conversation data. A privacy or data-locality rule either permits all

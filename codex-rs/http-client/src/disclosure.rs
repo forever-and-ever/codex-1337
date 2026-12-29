@@ -11,6 +11,7 @@ use crate::NetworkPolicyDenied::Destination;
 use crate::OutboundProxyRoute;
 use crate::client::TransportClient;
 use enrollment::Installation;
+pub use enrollment::Scope;
 use http::HeaderMap;
 use http::Method;
 use http::Request;
@@ -20,20 +21,71 @@ use law::Envelope;
 use std::sync::OnceLock;
 use url::Url;
 
-static INSTALLATION: OnceLock<Installation> = OnceLock::new();
+static INSTALLATION: OnceLock<Authority> = OnceLock::new();
+
+enum Authority {
+    Fixed(Installation),
+    Published {
+        directory: std::path::PathBuf,
+        ceiling: Envelope,
+    },
+}
+
+impl Authority {
+    fn read(&self) -> Result<std::borrow::Cow<'_, Installation>, NetworkPolicyDenied> {
+        match self {
+            Self::Fixed(policy) => Ok(std::borrow::Cow::Borrowed(policy)),
+            Self::Published { directory, ceiling } => {
+                let policy = Installation::read(directory, *ceiling)?;
+                Ok(std::borrow::Cow::Owned(policy))
+            }
+        }
+    }
+
+    fn install(self) -> Result<(), NetworkPolicyDenied> {
+        self.read()?;
+        INSTALLATION
+            .set(self)
+            .map_err(|_| NetworkPolicyDenied::Unavailable)
+    }
+}
 
 /// Only the disconnected launcher selects this role, never a credential file.
 pub fn install_offline() -> Result<(), NetworkPolicyDenied> {
-    INSTALLATION
-        .set(Installation::Offline)
-        .map_err(|_| NetworkPolicyDenied::Unavailable)
+    Authority::Fixed(Installation::Offline).install()
 }
 
-/// Enrollment is immutable. A malformed or missing policy must abort startup.
+/// Fixed enrollment for a process-lifetime rehearsal.
 pub fn install_connected(bytes: &[u8]) -> Result<(), NetworkPolicyDenied> {
-    INSTALLATION
-        .set(Installation::parse(bytes)?)
-        .map_err(|_| NetworkPolicyDenied::Unavailable)
+    Authority::Fixed(Installation::parse(bytes)?).install()
+}
+
+/// The service supplies a fixed ceiling independently of the rotating grant directory.
+pub fn install_worker(ceiling: &[u8]) -> Result<(), NetworkPolicyDenied> {
+    let scope: Scope =
+        serde_json::from_slice(ceiling).map_err(|_| NetworkPolicyDenied::Unavailable)?;
+    Authority::Published {
+        directory: std::path::PathBuf::from("/etc/codex-grants/current"),
+        ceiling: scope.envelope(),
+    }
+    .install()
+}
+
+/// Host authority over the machine is not permission to use a direct subscription.
+pub fn install_host(directory: std::path::PathBuf) -> Result<(), NetworkPolicyDenied> {
+    Authority::Published {
+        directory,
+        ceiling: law::connected(false, true, false),
+    }
+    .install()
+}
+
+/// A controlled process never falls back to writable desktop credentials.
+pub fn grant_directory() -> Option<&'static std::path::Path> {
+    match INSTALLATION.get()? {
+        Authority::Published { directory, .. } => Some(directory),
+        Authority::Fixed(_) => None,
+    }
 }
 
 pub(crate) fn controlled() -> bool {
@@ -41,9 +93,11 @@ pub(crate) fn controlled() -> bool {
 }
 
 pub fn allows(channel: Channel) -> bool {
-    INSTALLATION
-        .get()
-        .is_none_or(|policy| policy.envelope().admits(channel))
+    INSTALLATION.get().is_none_or(|authority| {
+        authority
+            .read()
+            .is_ok_and(|policy| policy.envelope().admits(channel))
+    })
 }
 
 fn route(url: &Url) -> Result<Channel, NetworkPolicyDenied> {
@@ -69,9 +123,15 @@ fn route(url: &Url) -> Result<Channel, NetworkPolicyDenied> {
             Some("chatgpt.com"),
             "/backend-api/codex/models"
             | "/backend-api/wham/accounts/check"
-            | "/backend-api/wham/config/bundle",
+            | "/backend-api/wham/config/bundle"
+            | "/backend-api/wham/usage",
             _,
         ) => Ok(Channel::ChatgptBootstrap),
+        ("https", Some("api.anthropic.com"), "/v1/messages", None) => Ok(Channel::ClaudeMessages),
+        ("https", Some("api.anthropic.com"), "/v1/models", _)
+        | ("https", Some("api.anthropic.com"), "/api/oauth/usage", None) => {
+            Ok(Channel::ClaudeBootstrap)
+        }
         ("https", Some("openrouter.ai"), "/api/v1/responses", None) => Ok(Channel::RouterResponses),
         ("https", Some("openrouter.ai"), path, None) if catalog(path) => Ok(Channel::RouterCatalog),
         _ => Err(Destination),
@@ -103,6 +163,7 @@ struct Binding {
     limit: Envelope,
     channel: Channel,
     credential: Credential,
+    enrollment: Option<enrollment::Enrollment>,
 }
 
 impl Binding {
@@ -117,10 +178,12 @@ impl Binding {
             None if url.scheme() == "https" => {}
             _ => return Err(Destination),
         }
+        let (credential, enrollment) = policy.identify(headers)?;
         Ok(Self {
             limit: policy.envelope(),
             channel: route(url)?,
-            credential: policy.identify(headers)?,
+            credential,
+            enrollment,
         })
     }
 
@@ -135,8 +198,16 @@ impl Binding {
         attempt: law::Attempt<T>,
         permit: &NetworkPermit,
     ) -> Result<T, NetworkPolicyDenied> {
+        // A socket can outlive a login. Check the same grant again on every
+        // frame; another live grant for this service cannot stand in for it.
+        let current = match INSTALLATION.get() {
+            Some(authority @ Authority::Published { .. }) => {
+                authority.read()?.contains(self.enrollment.as_ref())
+            }
+            _ => true,
+        };
         attempt
-            .commit(self.limit, self.channel, permit.check().is_ok())
+            .commit(self.limit, self.channel, current && permit.check().is_ok())
             .ok_or(NetworkPolicyDenied::Revoked)
     }
 }
@@ -166,7 +237,7 @@ impl Http {
         let Some(policy) = INSTALLATION.get() else {
             return Ok(Self(request));
         };
-        Self::authorize(policy, request, route, permit)
+        Self::authorize(policy.read()?.as_ref(), request, route, permit)
     }
 
     fn authorize(
@@ -182,8 +253,14 @@ impl Http {
         }
         let binding = Binding::new(policy, request.url(), request.headers())?;
         match (binding.channel, request.method()) {
-            (Channel::ChatgptResponses | Channel::RouterResponses, &Method::POST)
-            | (Channel::ChatgptBootstrap | Channel::RouterCatalog, &Method::GET) => {}
+            (
+                Channel::ChatgptResponses | Channel::RouterResponses | Channel::ClaudeMessages,
+                &Method::POST,
+            )
+            | (
+                Channel::ChatgptBootstrap | Channel::RouterCatalog | Channel::ClaudeBootstrap,
+                &Method::GET,
+            ) => {}
             _ => return Err(Destination),
         }
         binding.commit(binding.prepare(request)?, permit).map(Self)
@@ -224,7 +301,7 @@ impl<'a> Upgrade<'a> {
             if request.method() != Method::GET || request.uri() != url.as_str() {
                 return Err(Destination);
             }
-            let binding = Binding::new(policy, url, request.headers())?;
+            let binding = Binding::new(policy.read()?.as_ref(), url, request.headers())?;
             if !matches!(
                 binding.channel,
                 Channel::RecorderStream | Channel::ChatgptStream

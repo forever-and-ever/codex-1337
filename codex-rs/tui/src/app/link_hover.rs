@@ -173,7 +173,7 @@ impl App {
         } else if let ViewAction::OpenThreadLink(thread_id) = action {
             self.request_thread_link(app_server, Some(id), thread_id);
         } else if let ViewAction::OpenLink(url) = action {
-            self.open_url_in_browser(url);
+            self.follow_link(&url);
         }
         tui.frame_requester().schedule_frame();
         true

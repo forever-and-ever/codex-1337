@@ -18,12 +18,46 @@ struct Profile {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub chatgpt: bool,
+    pub openrouter: bool,
+    pub claude: bool,
+}
+
+impl Scope {
+    pub(super) fn envelope(&self) -> Envelope {
+        law::connected(self.chatgpt, self.openrouter, self.claude)
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Enrollment {
     Chatgpt { sha256: String, account_id: String },
     OpenRouter { sha256: String },
+    Claude { sha256: String },
 }
 
+impl Enrollment {
+    fn key(&self) -> &str {
+        match self {
+            Self::Chatgpt { sha256, .. }
+            | Self::OpenRouter { sha256 }
+            | Self::Claude { sha256 } => sha256,
+        }
+    }
+
+    fn service(&self) -> law::Channel {
+        match self {
+            Self::Chatgpt { .. } => law::Channel::ChatgptResponses,
+            Self::OpenRouter { .. } => law::Channel::RouterResponses,
+            Self::Claude { .. } => law::Channel::ClaudeMessages,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(super) enum Installation {
     Offline,
     Connected(BTreeMap<String, Enrollment>),
@@ -34,6 +68,38 @@ fn digest(token: &[u8]) -> String {
 }
 
 impl Installation {
+    pub(super) fn read(
+        directory: &std::path::Path,
+        ceiling: Envelope,
+    ) -> Result<Self, NetworkPolicyDenied> {
+        let invalid = NetworkPolicyDenied::Unavailable;
+        let mut file =
+            std::fs::File::open(directory.join("enrollment.json")).map_err(|_| invalid)?;
+        let age = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .map_err(|_| invalid)?
+            .elapsed()
+            .map_err(|_| invalid)?;
+        // The publisher runs every minute. A stopped publisher cannot renew authority.
+        if age > std::time::Duration::from_secs(300) {
+            return Err(invalid);
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|_| invalid)?;
+        let policy = Self::parse(&bytes)?;
+        if let Self::Connected(index) = &policy
+            && index.values().all(|entry| ceiling.admits(entry.service()))
+        {
+            return Ok(policy);
+        }
+        Err(invalid)
+    }
+
+    pub(super) fn contains(&self, grant: Option<&Enrollment>) -> bool {
+        matches!((self, grant), (Self::Connected(index), Some(entry)) if index.get(entry.key()) == Some(entry))
+    }
+
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, NetworkPolicyDenied> {
         let invalid = NetworkPolicyDenied::Unavailable;
         let Profile { credentials } = serde_json::from_slice(bytes).map_err(|_| invalid)?;
@@ -49,7 +115,7 @@ impl Installation {
                     }
                     sha256
                 }
-                Enrollment::OpenRouter { sha256 } => sha256,
+                Enrollment::OpenRouter { sha256 } | Enrollment::Claude { sha256 } => sha256,
             };
             if key.len() != 64
                 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -71,11 +137,17 @@ impl Installation {
                 index
                     .values()
                     .any(|item| matches!(item, Enrollment::OpenRouter { .. })),
+                index
+                    .values()
+                    .any(|item| matches!(item, Enrollment::Claude { .. })),
             ),
         }
     }
 
-    pub(super) fn identify(&self, headers: &HeaderMap) -> Result<Credential, NetworkPolicyDenied> {
+    pub(super) fn identify(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(Credential, Option<Enrollment>), NetworkPolicyDenied> {
         let denied = NetworkPolicyDenied::Destination;
         if [
             "proxy-authorization",
@@ -97,20 +169,23 @@ impl Installation {
         let workspace = single(headers, CHATGPT_ACCOUNT_ID_HEADER)?;
         match self {
             Self::Offline if bearer == b"synthetic-key" && workspace.is_none() => {
-                Ok(Credential::Fixture)
+                Ok((Credential::Fixture, None))
             }
             Self::Offline => Err(denied),
-            Self::Connected(index) => match index.get(&digest(bearer)) {
-                Some(Enrollment::Chatgpt { account_id, .. })
-                    if workspace == Some(account_id.as_bytes()) =>
-                {
-                    Ok(Credential::Chatgpt)
-                }
-                Some(Enrollment::OpenRouter { .. }) if workspace.is_none() => {
-                    Ok(Credential::OpenRouter)
-                }
-                _ => Err(denied),
-            },
+            Self::Connected(index) => {
+                let entry = index.get(&digest(bearer)).ok_or(denied)?;
+                let credential = match entry {
+                    Enrollment::Chatgpt { account_id, .. }
+                        if workspace == Some(account_id.as_bytes()) =>
+                    {
+                        Credential::Chatgpt
+                    }
+                    Enrollment::OpenRouter { .. } if workspace.is_none() => Credential::OpenRouter,
+                    Enrollment::Claude { .. } if workspace.is_none() => Credential::Claude,
+                    _ => return Err(denied),
+                };
+                Ok((credential, Some(entry.clone())))
+            }
         }
     }
 }

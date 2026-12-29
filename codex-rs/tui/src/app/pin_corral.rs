@@ -96,8 +96,12 @@ impl App {
         else {
             return false;
         };
-        self.app_event_tx
-            .send(crate::app_event::AppEvent::OpenUrlInBrowser { url });
+        if crate::controller::active() {
+            self.follow_link(&url);
+        } else {
+            self.app_event_tx
+                .send(crate::app_event::AppEvent::OpenUrlInBrowser { url });
+        }
         true
     }
 
