@@ -21,6 +21,16 @@ struct Installation {
     label: SshAlias,
     address: Address,
     directory: AbsolutePathBuf,
+    // Consumed by the operator launcher only. A view never selects a transport.
+    #[serde(rename = "view")]
+    _view: Option<DesktopView>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DesktopView {
+    Home,
+    Projects,
 }
 
 #[derive(Deserialize)]

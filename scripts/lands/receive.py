@@ -27,7 +27,9 @@ def main(action: str, key: str, *args: str) -> None:
         or not name.strip()
         or not Path(folder)
         .resolve(strict=True)
-        .is_relative_to(Path.home() / "programming")
+        .is_relative_to(
+            Path(os.environ.get("CODEX_LAND_WORKSPACE", Path.home() / "programming"))
+        )
     ):
         raise ValueError
     if (

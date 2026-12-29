@@ -149,12 +149,15 @@ def launch(arguments: list[str]) -> int:
         os.execv(PACKAGE / "bin/codex", ["codex", *arguments])
     entries = json.loads((HOME / ".config/codex-lands/controller.json").read_bytes())
     routes = {
-        row["id"]: (Path(row["directory"]), VIEWS / row["label"])
+        row["id"]: (
+            Path(row["directory"]),
+            (HOME if row.get("view") == "home" else VIEWS) / row["label"],
+        )
         for row in entries
         if row["address"] == "local" and re.fullmatch(r"[A-Za-z0-9_-]+", row["label"])
     }
     cwd = Path.cwd()
-    if not arguments and cwd.is_relative_to(VIEWS) and cwd != VIEWS:
+    if not arguments:
         for root, directory in routes.values():
             if cwd.is_relative_to(directory):
                 arguments = [
@@ -165,7 +168,8 @@ def launch(arguments: list[str]) -> int:
                 ]
                 break
         else:
-            raise SystemExit("No land owns this directory.")
+            if cwd != VIEWS and cwd.is_relative_to(VIEWS):
+                raise SystemExit("No land owns this directory.")
     runtime = Path("/run/user") / str(os.getuid())
     with (
         tempfile.TemporaryDirectory(prefix="codex-ui-", dir=runtime) as scratch,

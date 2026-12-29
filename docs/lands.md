@@ -137,6 +137,12 @@ roster in `~/.config/codex-lands/controller.json`, default first:
 [{"id":"12abcdef1234567890abcdef","label":"demo","address":"local","directory":"/home/codex-demo/programming"}]
 ~~~
 
+Desktop views default to `~/programming/lands/LABEL`. For a standalone
+workspace, set `"view":"home"` for `~/LABEL` instead. Match `directory` to
+the worker's home plus `LAND_WORKSPACE` (one directory name, default
+`programming`). The launcher maps project paths only on explicit clicks
+and when starting from a view. Mount only the workspace, never the profile.
+
 `local` selects only `/run/codex-lands/gate-ID.sock`. Have systemd own the
 listener, mode 0600 for the operator, and pass it to the service on stdin.
 Run the worker as the locked user. Keep the launcher, enrollment and
