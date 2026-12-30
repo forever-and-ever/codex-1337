@@ -121,6 +121,7 @@ impl ChatWidget {
                 | SlashCommand::Keymap
                 | SlashCommand::Memories
                 | SlashCommand::Config
+                | SlashCommand::Lands
                 | SlashCommand::Title
                 | SlashCommand::Status
                 | SlashCommand::Pins

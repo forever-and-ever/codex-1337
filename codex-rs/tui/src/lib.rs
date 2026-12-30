@@ -131,6 +131,7 @@ mod command_output;
 mod config_panel;
 mod config_update;
 mod controller;
+pub use controller::provision::land_plan;
 mod copy_input_guard;
 pub(crate) mod custom_terminal;
 mod daybreak;

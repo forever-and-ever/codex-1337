@@ -211,6 +211,7 @@ pub(super) fn apply_selected_start_permissions(
     selected: Option<&PermissionProfileSelection>,
 ) {
     if let Some(selected) = selected {
+        params.ambient_permissions = false;
         params.runtime_workspace_roots = None;
         params.permissions = Some(selected.profile_id.clone());
         params.sandbox = None;
@@ -243,6 +244,7 @@ impl AppServerSession {
             self.remote_cwd_override.as_deref(),
             source,
         );
+        params.ambient_permissions = crate::controller::active();
         params.model_provider = self.explicit_model_provider(config);
         params.daybreak_enabled = (config.daybreak_enabled && !config.ephemeral).then_some(true);
         self.prepare_start_with_params(local_settings, config, params)
@@ -272,6 +274,9 @@ impl StartPreparation {
         mut self,
         selected: Option<&PermissionProfileSelection>,
     ) -> Self {
+        // A directory change must preserve the old chat's permissions even
+        // when its profile was unnamed.
+        self.params.ambient_permissions = false;
         apply_selected_start_permissions(&mut self.params, selected);
         self
     }
@@ -280,7 +285,7 @@ impl StartPreparation {
         let Self {
             backend_id,
             handle,
-            params,
+            mut params,
             config,
             local_settings,
             mode,
@@ -295,9 +300,11 @@ impl StartPreparation {
             freeze_receipt: false,
             side_storage: None,
         };
-        let mut custody = SubscriptionCustody::NewThreadUncertain;
-        let selected_profile = params.permissions.is_some();
+        let mut custody = SubscriptionCustody::None;
         let result = async {
+            crate::controller::access::apply_defaults(&handle, &mut params)?;
+            let selected_profile = params.permissions.is_some();
+            custody = SubscriptionCustody::NewThreadUncertain;
             let request_id = RequestId::String(format!("tui-start-{}", Uuid::new_v4()));
             let (response, support, task_tools_available) =
                 request_thread_start_with_history_fallback(&handle, request_id, params)

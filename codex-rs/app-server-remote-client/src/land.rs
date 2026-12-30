@@ -41,7 +41,10 @@ enum Address {
     Ssh(SocketAddr),
 }
 
-struct Routes(BTreeMap<SshAlias, Installation>);
+struct Routes {
+    by_id: BTreeMap<SshAlias, Installation>,
+    order: Vec<SshAlias>,
+}
 
 fn denied(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, reason)
@@ -51,7 +54,7 @@ impl Routes {
     fn load(data: &[u8], selected: Option<&str>) -> io::Result<(Self, SshAlias)> {
         let mut names = BTreeSet::new();
         let mut routes = BTreeMap::new();
-        let mut primary = None;
+        let mut order = Vec::new();
         for entry in serde_json::from_slice::<Vec<Installation>>(data)? {
             let id = entry.id.as_str();
             let name = entry.label.as_str();
@@ -60,29 +63,52 @@ impl Routes {
                     .bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 || name.len() > 24
+                || name.eq_ignore_ascii_case("host")
                 || !names.insert(name.to_ascii_lowercase())
                 || matches!(entry.address, Address::Ssh(addr) if addr.port() == 0 || addr.ip().is_unspecified())
                 || routes.contains_key(&entry.id)
             {
                 return Err(denied("invalid or duplicate land installation"));
             }
-            if primary.is_none() && selected.is_none_or(|label| label == name) {
-                primary = Some(entry.id.clone());
+            if selected.is_none_or(|label| label == name) {
+                order.push(entry.id.clone());
             }
             routes.insert(entry.id.clone(), entry);
         }
-        let primary = primary.ok_or_else(|| denied("no matching land configured"))?;
+        let primary = order
+            .first()
+            .ok_or_else(|| denied("no matching land configured"))?
+            .clone();
         if selected.is_some() {
             routes.retain(|id, _| id == &primary);
         }
-        Ok((Self(routes), primary))
+        Ok((
+            Self {
+                by_id: routes,
+                order,
+            },
+            primary,
+        ))
     }
 
     fn lookup(&self, alias: &SshAlias) -> io::Result<&Installation> {
-        self.0
+        self.by_id
             .get(alias)
             .ok_or_else(|| denied("land is not in this controller's roster"))
     }
+}
+
+/// Validate against the operator's full roster, not a controller's --land filter.
+pub fn check_addition(data: &[u8], id: &str, name: &str) -> io::Result<()> {
+    let (routes, _) = Routes::load(data, None)?;
+    if routes
+        .by_id
+        .values()
+        .any(|entry| entry.id.as_str() == id || entry.label.as_str().eq_ignore_ascii_case(name))
+    {
+        return Err(denied("land name or ID already in use"));
+    }
+    Ok(())
 }
 
 /// Install before any connection or user configuration is loaded.
@@ -96,40 +122,63 @@ pub fn initialize(selected: Option<&str>) -> io::Result<(RemoteAppServerEndpoint
     Ok((RemoteAppServerEndpoint::Ssh { alias }, directory))
 }
 
+impl crate::RemoteAppServerRequestHandle {
+    /// Local authority comes from the connection, never from server metadata or focus.
+    pub fn local_land(&self) -> Option<&'static SshAlias> {
+        self.local_land
+    }
+}
+
 pub fn active() -> bool {
     ROUTES.get().is_some()
 }
 
 pub fn roster() -> Option<Vec<SshAlias>> {
-    Some(ROUTES.get()?.0.keys().cloned().collect())
+    Some(ROUTES.get()?.by_id.keys().cloned().collect())
+}
+
+/// Display the frozen registry in operator order, independent of connection order.
+pub fn installations() -> Option<&'static [SshAlias]> {
+    Some(&ROUTES.get()?.order)
 }
 
 impl SshAlias {
+    pub fn local_land(&self) -> Option<&'static Self> {
+        let entry = ROUTES.get()?.by_id.get(self)?;
+        matches!(entry.address, Address::Local).then_some(&entry.id)
+    }
+
     pub fn label(&self) -> &str {
         ROUTES
             .get()
-            .and_then(|routes| routes.0.get(self))
+            .and_then(|routes| routes.by_id.get(self))
             .map_or_else(|| self.as_str(), |entry| entry.label.as_str())
     }
 }
 
 /// Resolve a logical installation only at connection time. No caller can
 /// substitute an arbitrary socket, including after an SSH failure.
-pub(crate) fn resolve(endpoint: RemoteAppServerEndpoint) -> io::Result<RemoteAppServerEndpoint> {
+pub(crate) fn resolve(
+    endpoint: RemoteAppServerEndpoint,
+) -> io::Result<(RemoteAppServerEndpoint, Option<&'static SshAlias>)> {
     let Some(routes) = ROUTES.get() else {
-        return Ok(endpoint);
+        return Ok((endpoint, None));
     };
     let RemoteAppServerEndpoint::Ssh { alias } = &endpoint else {
         return Err(denied("controller requires an enrolled installation"));
     };
-    match routes.lookup(alias)?.address {
-        Address::Local => Ok(RemoteAppServerEndpoint::UnixSocket {
-            socket_path: AbsolutePathBuf::from_absolute_path(format!(
-                "/run/codex-lands/gate-{}.sock",
-                alias.as_str()
-            ))?,
-        }),
-        Address::Ssh(_) => Ok(endpoint),
+    let entry = routes.lookup(alias)?;
+    match entry.address {
+        Address::Local => Ok((
+            RemoteAppServerEndpoint::UnixSocket {
+                socket_path: AbsolutePathBuf::from_absolute_path(format!(
+                    "/run/codex-lands/gate-{}.sock",
+                    alias.as_str()
+                ))?,
+            },
+            Some(&entry.id),
+        )),
+        Address::Ssh(_) => Ok((endpoint, None)),
     }
 }
 

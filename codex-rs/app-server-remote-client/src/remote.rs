@@ -171,6 +171,7 @@ enum RemoteClientCommand {
 
 #[derive(Default)]
 struct RemoteServerMetadata {
+    local_land: Option<&'static SshAlias>,
     thread_coordination: bool,
     server_version: Option<String>,
     server_build_revision: Option<u64>,
@@ -190,6 +191,7 @@ pub struct RemoteAppServerClient {
 
 #[derive(Clone)]
 pub struct RemoteAppServerRequestHandle {
+    pub(crate) local_land: Option<&'static SshAlias>,
     prefer_search_mcp: bool,
     command_tx: mpsc::Sender<RemoteClientCommand>,
     thread_coordination: bool,
@@ -227,7 +229,8 @@ impl RemoteAppServerClient {
     ) -> IoResult<Self> {
         let channel_capacity = args.channel_capacity.max(1);
         let initialize_params = args.initialize_params();
-        match crate::land::resolve(args.endpoint)? {
+        let (endpoint, local_land) = crate::land::resolve(args.endpoint)?;
+        let mut client = match endpoint {
             RemoteAppServerEndpoint::WebSocket {
                 websocket_url,
                 auth_token,
@@ -258,7 +261,9 @@ impl RemoteAppServerClient {
             RemoteAppServerEndpoint::Ssh { alias } => {
                 Self::connect_ssh(channel_capacity, alias, initialize_params).await
             }
-        }
+        }?;
+        client.metadata.local_land = local_land;
+        Ok(client)
     }
 
     pub fn server_build_revision(&self) -> Option<u64> {
@@ -594,6 +599,7 @@ impl RemoteAppServerClient {
         RemoteAppServerRequestHandle {
             prefer_search_mcp: self.prefer_search_mcp,
             command_tx: self.command_tx.clone(),
+            local_land: self.metadata.local_land,
             thread_coordination: self.metadata.thread_coordination,
             platform_os: self.metadata.platform_os.clone(),
         }

@@ -1,0 +1,455 @@
+//! A local picker. No server event, text or current thread supplies an action or a path.
+#[cfg(test)]
+mod tests;
+
+use super::ChatWidget;
+use super::slash_dispatch::SlashCommandDispatchSource;
+use crate::app_event_sender::AppEventSender;
+use crate::bottom_pane::BottomPaneView;
+use crate::bottom_pane::CancellationEvent;
+use crate::bottom_pane::ListSelectionView;
+use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::TextArea;
+use crate::bottom_pane::popup_consts::picker_hint_line_for_keymap;
+use crate::controller::access;
+use crate::controller::provision;
+use crate::controller::provision::Git;
+use crate::controller::provision::Request;
+use crate::keymap::KeymapContextSet;
+use crate::keymap::ListKeymap;
+use crate::render::renderable::Renderable;
+use codex_app_server_client::SshAlias;
+use codex_app_server_client::land;
+use codex_http_client::disclosure::Scope;
+use codex_http_client::land_access::Access;
+use codex_http_client::land_access::LandAccess;
+use codex_http_client::land_access::Tools;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use std::io;
+use std::path::Path;
+
+impl ChatWidget {
+    pub(super) fn open_lands(&mut self, source: SlashCommandDispatchSource) {
+        let Some(entries) = land::installations() else {
+            return;
+        };
+        if source != SlashCommandDispatchSource::Live {
+            return;
+        }
+        let catalog = Catalog {
+            lands: entries
+                .iter()
+                .map(|entry| Land {
+                    label: entry.label(),
+                    local_id: entry.local_land().map(SshAlias::as_str),
+                })
+                .collect(),
+            store: access::desktop(),
+            requests: Path::new("/operator/profile/land-requests"),
+        };
+        self.bottom_pane.show_view(Box::new(Lands::new(
+            catalog,
+            self.app_event_tx.clone(),
+            self.bottom_pane.list_keymap(),
+        )));
+    }
+}
+
+struct Land<'a> {
+    label: &'a str,
+    local_id: Option<&'a str>,
+}
+
+struct Catalog<'a> {
+    lands: Vec<Land<'a>>,
+    store: access::Store<'a>,
+    requests: &'a Path,
+}
+
+enum Page {
+    Roster,
+    Name,
+    Add(Request),
+    Edit {
+        index: usize,
+        original: LandAccess,
+        choice: Access,
+    },
+}
+
+struct Lands<'a> {
+    catalog: Catalog<'a>,
+    page: Page,
+    picker: ListSelectionView,
+    tx: AppEventSender,
+    keys: ListKeymap,
+}
+
+fn row(name: impl Into<String>) -> SelectionItem {
+    SelectionItem {
+        name: name.into(),
+        ..Default::default()
+    }
+}
+
+fn preset(tools: Tools) -> &'static str {
+    match tools {
+        Tools::FullAccess => "Full Access",
+        Tools::Workspace => "Workspace",
+        Tools::ReadOnly => "Read Only",
+    }
+}
+
+const OPTION: usize = 3;
+const SAVE: usize = OPTION + 1;
+
+fn switches(scope: &mut Scope) -> [(&'static str, &mut bool); OPTION] {
+    [
+        ("ChatGPT", &mut scope.chatgpt),
+        ("Claude", &mut scope.claude),
+        ("OpenRouter", &mut scope.openrouter),
+    ]
+}
+
+fn form(
+    title: String,
+    mut providers: Scope,
+    mut ceiling: Scope,
+    option: SelectionItem,
+    save: &str,
+) -> SelectionViewParams {
+    let mut items: Vec<_> = switches(&mut providers)
+        .into_iter()
+        .zip(switches(&mut ceiling))
+        .map(|((name, enabled), (_, allowed))| {
+            let value = if !*allowed {
+                "Blocked by operator"
+            } else if *enabled {
+                "On"
+            } else {
+                "Off"
+            };
+            SelectionItem {
+                is_disabled: !*allowed,
+                ..row(format!("{name}: {value}"))
+            }
+        })
+        .collect();
+    items.push(option);
+    items.push(SelectionItem {
+        require_explicit_confirmation: true,
+        ..row(save)
+    });
+    SelectionViewParams {
+        title: Some(title),
+        require_full_confirmation: true,
+        items,
+        ..SelectionViewParams::picker()
+    }
+}
+
+impl Catalog<'_> {
+    fn roster(&self) -> SelectionViewParams {
+        let mut items: Vec<_> = self
+            .lands
+            .iter()
+            .map(|land| {
+                let mut item = row(land.label);
+                item.is_disabled = true;
+                let description = match land.local_id.map(|id| self.store.load(id)) {
+                    None => "Remote · read only".into(),
+                    Some(Err(_)) => "Check access files".into(),
+                    Some(Ok(None)) => "No access policy".into(),
+                    Some(Ok(Some(access))) => {
+                        item.is_disabled = false;
+                        let mut effective = access.effective();
+                        let names = switches(&mut effective.providers)
+                            .into_iter()
+                            .filter_map(|(name, enabled)| (*enabled).then_some(name))
+                            .collect::<Vec<_>>();
+                        let providers = if names.is_empty() {
+                            "No providers".into()
+                        } else {
+                            names.join(", ")
+                        };
+                        format!("{providers} · {}", preset(effective.tools))
+                    }
+                };
+                item.description = Some(description);
+                item
+            })
+            .collect();
+        items.push(row("Add land"));
+        SelectionViewParams {
+            title: Some("Lands".into()),
+            items,
+            ..SelectionViewParams::picker()
+        }
+    }
+
+    fn name(&self) -> SelectionViewParams {
+        let names: Vec<_> = self
+            .lands
+            .iter()
+            .map(|land| land.label.to_owned())
+            .collect();
+        SelectionViewParams {
+            title: Some("Add land".into()),
+            is_searchable: true,
+            search_editor: Some(Box::new(TextArea::new())),
+            search_placeholder: Some("Land name".into()),
+            query_items: Some(Box::new(move |name| {
+                let problem = if names.iter().any(|label| name.eq_ignore_ascii_case(label)) {
+                    Some("Name already in use".into())
+                } else {
+                    provision::validate(name)
+                        .err()
+                        .map(|error| error.to_string())
+                };
+                vec![SelectionItem {
+                    is_disabled: problem.is_some(),
+                    ..row(problem.unwrap_or_else(|| "Continue".into()))
+                }]
+            })),
+            ..SelectionViewParams::picker()
+        }
+    }
+
+    fn params(&self, page: &Page) -> SelectionViewParams {
+        match page {
+            Page::Roster => self.roster(),
+            Page::Name => self.name(),
+            Page::Add(request) => {
+                let mut params = form(
+                    format!("Add land · {}", request.name),
+                    request.providers.clone(),
+                    Scope {
+                        chatgpt: true,
+                        claude: true,
+                        openrouter: true,
+                    },
+                    row(match request.git {
+                        Git::None => "Git: No credentials",
+                        Git::Developer => {
+                            "Git: Developer · separate signing and transport credentials"
+                        }
+                    }),
+                    "Save request for operator",
+                );
+                params.subtitle = Some("Start empty with Full Access inside this land.".into());
+                params
+            }
+            Page::Edit {
+                index,
+                original,
+                choice,
+            } => {
+                let mut params = form(
+                    format!("Land access · {}", self.lands[*index].label),
+                    choice.providers.clone(),
+                    original.ceiling.providers.clone(),
+                    SelectionItem {
+                        is_disabled: original.ceiling.tools == Tools::ReadOnly,
+                        ..row(match choice.tools {
+                            Tools::FullAccess => {
+                                "New chats: Full Access inside this land · no prompts".to_owned()
+                            }
+                            tools => format!("New chats: {}", preset(tools)),
+                        })
+                    },
+                    "Save access",
+                );
+                params.subtitle = Some(
+                    "Enabled providers may receive existing chats. Logins are separate.".into(),
+                );
+                params
+            }
+        }
+    }
+}
+
+impl<'a> Lands<'a> {
+    fn new(catalog: Catalog<'a>, tx: AppEventSender, keys: ListKeymap) -> Self {
+        let mut params = catalog.roster();
+        params.footer_hint = Some(picker_hint_line_for_keymap(&keys));
+        let picker = ListSelectionView::new(params, tx.clone(), keys.clone());
+        Self {
+            catalog,
+            page: Page::Roster,
+            picker,
+            tx,
+            keys,
+        }
+    }
+
+    fn rebuild(&mut self, index: usize, notice: Option<String>) {
+        let mut params = self.catalog.params(&self.page);
+        params.initial_selected_idx = Some(index);
+        if let Some(notice) = notice {
+            params.subtitle = Some(notice);
+        }
+        params.footer_hint = Some(picker_hint_line_for_keymap(&self.keys));
+        self.picker = ListSelectionView::new(params, self.tx.clone(), self.keys.clone());
+    }
+
+    fn home(&mut self, notice: Option<String>) {
+        let index = match self.page {
+            Page::Edit { index, .. } => index,
+            _ => self.catalog.lands.len(),
+        };
+        self.page = Page::Roster;
+        self.rebuild(index, notice);
+    }
+
+    fn select(&mut self, selected: usize) -> io::Result<()> {
+        let focus = match (&mut self.page, selected) {
+            (Page::Roster, index) => {
+                self.page = if let Some(land) = self.catalog.lands.get(index) {
+                    let Some(id) = land.local_id else {
+                        return Ok(());
+                    };
+                    let original = self
+                        .catalog
+                        .store
+                        .load(id)?
+                        .ok_or_else(|| io::Error::other("Land no longer managed"))?;
+                    Page::Edit {
+                        index,
+                        choice: original.effective(),
+                        original,
+                    }
+                } else {
+                    Page::Name
+                };
+                0
+            }
+            (Page::Name, _) => {
+                let name = self.picker.search_query().unwrap_or_default();
+                provision::validate(name)?;
+                self.page = Page::Add(Request {
+                    name: name.to_owned(),
+                    providers: Scope::default(),
+                    git: Git::None,
+                });
+                0
+            }
+            (
+                Page::Edit {
+                    original, choice, ..
+                },
+                SAVE,
+            ) => {
+                self.catalog.store.save(original, choice)?;
+                let notice = if choice.providers == original.choice.providers {
+                    "Saved."
+                } else {
+                    "Saved. Provider changes await grant refresh."
+                };
+                self.home(Some(notice.into()));
+                return Ok(());
+            }
+            (Page::Add(request), SAVE) => {
+                let file = request.save(self.catalog.requests)?;
+                self.home(Some(format!(
+                    "For operator review: ~/.local/state/codex-lands/profile/land-requests/{file}"
+                )));
+                return Ok(());
+            }
+            (
+                Page::Edit {
+                    original, choice, ..
+                },
+                OPTION,
+            ) => {
+                choice.tools = match choice.tools {
+                    Tools::ReadOnly => Tools::Workspace,
+                    Tools::Workspace if original.ceiling.tools == Tools::FullAccess => {
+                        Tools::FullAccess
+                    }
+                    Tools::Workspace | Tools::FullAccess => Tools::ReadOnly,
+                };
+                selected
+            }
+            (Page::Add(request), OPTION) => {
+                request.git = match request.git {
+                    Git::None => Git::Developer,
+                    Git::Developer => Git::None,
+                };
+                selected
+            }
+            (
+                Page::Edit {
+                    choice: Access { providers, .. },
+                    ..
+                }
+                | Page::Add(Request { providers, .. }),
+                index,
+            ) => {
+                if let Some((_, enabled)) = switches(providers).into_iter().nth(index) {
+                    *enabled = !*enabled;
+                }
+                selected
+            }
+        };
+        self.rebuild(focus, None);
+        Ok(())
+    }
+}
+
+impl BottomPaneView for Lands<'_> {
+    fn keymap_contexts(&self) -> KeymapContextSet {
+        self.picker.keymap_contexts()
+    }
+
+    fn accepts_input_when_disconnected(&self) -> bool {
+        true
+    }
+
+    fn handle_key_event(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
+        self.picker.handle_key_event(key);
+        if self.picker.is_complete() && !matches!(self.page, Page::Roster) {
+            self.home(None);
+        } else if let Some(selected) = self.picker.take_last_selected_index()
+            && let Err(error) = self.select(selected)
+        {
+            self.home(Some(format!("Could not update land: {error}")));
+        }
+    }
+
+    fn handle_paste(&mut self, pasted: String) -> bool {
+        self.picker.handle_paste(pasted)
+    }
+
+    fn prefer_esc_to_handle_key_event(&self) -> bool {
+        true
+    }
+
+    fn on_ctrl_c(&mut self) -> CancellationEvent {
+        self.picker.on_ctrl_c()
+    }
+
+    fn is_complete(&self) -> bool {
+        self.picker.is_complete()
+    }
+}
+
+impl Renderable for Lands<'_> {
+    fn desired_height(&self, width: u16) -> u16 {
+        self.picker.desired_height(width)
+    }
+
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.picker.render(area, buf);
+    }
+
+    fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
+        self.picker.cursor_pos(area)
+    }
+}

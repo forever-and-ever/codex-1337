@@ -86,6 +86,30 @@ file, copy to the clipboard, change trusted UI or start an update. A transfer
 requires an operator action and belongs to the displayed destination. In the
 pilot, shell commands run only in the land and web addresses are text.
 
+## Land access
+
+Only the operator can edit land access. An edit addresses one installed
+land by ID, never Host. Save both choices together or neither. Reject a
+stale edit. Neither editing nor requesting a land changes the controller's
+destinations, their order, the default destination or any draft.
+
+Provider access permits a service to receive this land's data, including
+existing conversations. It does not select a login. At publication, admit
+only providers selected for the installation and allowed by its operator
+ceiling. A login becoming available cannot raise that ceiling or turn a
+provider on. Saving a choice is not evidence that grants have changed.
+
+For a new chat with no explicit choice, use the land's tool preset,
+initially Full Access, limited by the operator and execution policy. Full
+Access ends at the land boundary. Changing the default does not change
+an existing chat, a selected preset or any shared preference.
+
+A request to add a land names it, selects providers and asks for developer
+Git access or none. It authorizes no action. Only an operator may approve
+the fixed installation plan, assign a fresh identity and append the land
+after isolation checks. Start empty. Developer installations may share
+repository access, never signing keys or transport credentials.
+
 ## Internal data controls
 
 These laws govern the controlled backend. They supersede provider parity.

@@ -1296,6 +1296,7 @@ pub(crate) async fn start_thread_with_request_handle(
             context.profile.as_ref(),
         );
     }
+    crate::controller::access::apply_defaults(&request_handle, &mut params)?;
     let expected = params.draft.clone();
     let (response, _history_support, task_tools_available) =
         request_thread_start_with_history_fallback(&request_handle, request_id, params)

@@ -13,6 +13,9 @@ Model shortcuts are shared. Logins and routes are subject to the selected
 land's policy. A land's tools have ordinary network access. Search across
 lands stays in the terminal. Rename by hand; recaps are unavailable.
 
+Use [`/lands`](land-access.md) to change provider access and new-chat
+permissions or request another land.
+
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
 The worker has no desktop connection. To request installation of a single

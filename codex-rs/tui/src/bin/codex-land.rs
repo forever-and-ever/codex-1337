@@ -19,6 +19,9 @@ enum View {
 
 #[derive(Parser)]
 struct Options {
+    /// Read a land request on stdin and print a review plan against this roster.
+    #[arg(long, value_name = "CONTROLLER_JSON", conflicts_with_all = ["land", "cd", "view"])]
+    plan: Option<PathBuf>,
     /// Show only this installation.
     #[arg(long, value_name = "NAME")]
     land: Option<String>,
@@ -65,6 +68,16 @@ async fn main() -> std::process::ExitCode {
 
 async fn run() -> anyhow::Result<()> {
     let options = Options::parse();
+    if let Some(roster) = options.plan {
+        use std::io::Read;
+        let mut request = Vec::new();
+        io::stdin().take(4097).read_to_end(&mut request)?;
+        ensure!(request.len() <= 4096, "oversized land request");
+        let plan = codex_tui::land_plan(&std::fs::read(roster)?, &request)?;
+        serde_json::to_writer_pretty(io::stdout().lock(), &plan)?;
+        println!();
+        return Ok(());
+    }
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "a terminal is required"
