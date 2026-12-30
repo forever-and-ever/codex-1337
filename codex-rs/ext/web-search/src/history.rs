@@ -27,62 +27,63 @@ pub(crate) fn recent_input(items: &[ResponseItem]) -> Option<SearchInput> {
 }
 
 fn push_visible_message(messages: &mut Vec<ResponseItem>, item: &ResponseItem) {
-    match item {
-        ResponseItem::Message { role, .. } if role == ASSISTANT_ROLE => {
-            let mut message = item.clone();
-            message.set_id(/*new_id*/ None);
-            messages.push(message);
-        }
-        ResponseItem::AgentMessage {
-            author,
-            content,
-            internal_chat_message_metadata_passthrough: metadata,
-            ..
-        } => {
-            if let Some(text) = plaintext_agent_message_content(content) {
-                messages.push(ResponseItem::Message {
-                    status: None,
-                    encrypted_content: None,
-                    id: None,
-                    role: ASSISTANT_ROLE.to_string(),
-                    content: vec![ContentItem::OutputText {
-                        annotations: None,
-                        logprobs: None,
-                        text: format!("Agent message from {author}:\n{text}"),
-                    }],
-                    phase: None,
-                    internal_chat_message_metadata_passthrough: metadata.clone(),
-                });
-            }
-        }
-        ResponseItem::Message {
-            id: _,
-            role,
-            content,
-            phase,
-            internal_chat_message_metadata_passthrough: metadata,
-            ..
-        } if role == USER_ROLE
-            && matches!(parse_turn_item(item), Some(TurnItem::UserMessage(_))) =>
-        {
-            let content = content
+    // Construct the search projection from text, never by redacting a replay item.
+    let output = |text| ContentItem::OutputText {
+        text,
+        annotations: None,
+        logprobs: None,
+    };
+    let (role, content): (_, Vec<_>) = match item {
+        ResponseItem::Message { role, content, .. } if role == ASSISTANT_ROLE => (
+            ASSISTANT_ROLE,
+            content
                 .iter()
-                .filter(|item| matches!(item, ContentItem::InputText { .. }))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !content.is_empty() {
-                messages.push(ResponseItem::Message {
-                    status: None,
-                    encrypted_content: None,
-                    id: None,
-                    role: role.clone(),
-                    content,
-                    phase: phase.clone(),
-                    internal_chat_message_metadata_passthrough: metadata.clone(),
-                });
-            }
+                .filter_map(|part| match part {
+                    ContentItem::OutputText { text, .. } => Some(output(text.clone())),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        ResponseItem::AgentMessage {
+            author, content, ..
+        } => {
+            let Some(text) = plaintext_agent_message_content(content) else {
+                return;
+            };
+            (
+                ASSISTANT_ROLE,
+                vec![output(format!("Agent message from {author}:\n{text}"))],
+            )
         }
-        _ => {}
+        ResponseItem::Message { role, content, .. }
+            if role == USER_ROLE
+                && matches!(parse_turn_item(item), Some(TurnItem::UserMessage(_))) =>
+        {
+            (
+                USER_ROLE,
+                content
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentItem::InputText { text } => {
+                            Some(ContentItem::InputText { text: text.clone() })
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            )
+        }
+        _ => return,
+    };
+    if !content.is_empty() {
+        messages.push(ResponseItem::Message {
+            role: role.to_owned(),
+            content,
+            id: None,
+            phase: None,
+            status: None,
+            encrypted_content: None,
+            internal_chat_message_metadata_passthrough: None,
+        });
     }
 }
 

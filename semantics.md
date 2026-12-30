@@ -162,13 +162,16 @@ refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation. Rename is manual; background summaries, scoring and reviewer
 prewarming are off. Changing a conversation's settings cannot change the
-installation policy.
+installation policy. A separate Host profile must not load the
+operator's regular user configuration as a project at the home directory.
 
 Standalone web search requires a current ChatGPT grant, including when
 called from Claude or OpenRouter. It may send the search operations,
 settings and session metadata with the existing context tail (up to two
 user text messages and 1,000 tokens of assistant and agent text) to the
-ChatGPT search endpoint. No other service inherits that permission.
+ChatGPT search endpoint. Project message text only, never media, opaque
+content, annotations, log probabilities or message metadata. No other
+service inherits that permission.
 
 Only a connected installation whose operator ceiling excludes ChatGPT
 can substitute a direct page reader. An unavailable login is not such a

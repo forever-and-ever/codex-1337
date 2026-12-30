@@ -661,11 +661,20 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
         })
         .find(|tool| tool.tool_name() == ToolName::namespaced("web", "run"))
         .expect("Claude thread contributes web.run");
-    let history: Vec<ResponseItem> = serde_json::from_value(json!([
+    let visible = json!([
         {"type":"message","role":"user","content":[{"type":"input_text","text":"Previous user"}]},
         {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Previous Claude answer"}]},
         {"type":"message","role":"user","content":[{"type":"input_text","text":"Search the web"}]}
-    ]))?;
+    ]);
+    let mut replay = visible.clone();
+    replay[1]["encrypted_content"] = json!("opaque");
+    replay[1]["content"][0]["annotations"] = json!([{"url":"private"}]);
+    replay[1]["content"][0]["logprobs"] = json!([{"token":"secret"}]);
+    replay[1]["content"]
+        .as_array_mut()
+        .expect("assistant content")
+        .push(json!({"type":"input_text","text":"metadata"}));
+    let history: Vec<ResponseItem> = serde_json::from_value(replay)?;
     let payload = ToolPayload::Function {
         arguments: json!({"search_query":[{"q":"standalone web search"}]}).to_string(),
     };
@@ -715,7 +724,7 @@ async fn assert_claude_standalone_search(login: SearchLogin) -> anyhow::Result<(
                 (&body["model"], &body["input"]),
                 (
                     &json!("openai-search-default"),
-                    &serde_json::to_value(&history)?
+                    &visible
                 )
             );
             // The borrower's live policy still gates sending its conversation to the delegate.

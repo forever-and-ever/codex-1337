@@ -137,7 +137,7 @@ pub fn active() -> bool {
 pub fn is_local(alias: &SshAlias) -> bool {
     ROUTES
         .get()
-        .and_then(|routes| routes.0.get(alias))
+        .and_then(|routes| routes.by_id.get(alias))
         .is_some_and(|entry| matches!(entry.address, Address::Local))
 }
 

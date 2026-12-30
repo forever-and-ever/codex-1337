@@ -22,6 +22,13 @@ use std::collections::BTreeMap;
 use std::io;
 use toml::Value;
 
+// Host has its own CODEX_HOME. The ordinary profile is still a user
+// profile, not a project's executable configuration.
+pub(super) fn is_operator_home(directory: &std::path::Path) -> bool {
+    codex_http_client::disclosure::controlled()
+        && std::env::home_dir().as_deref() == Some(directory)
+}
+
 /// Only presentation settings enter the controller's config stack. In particular,
 /// the host's default model, provider and launch settings must not override a land.
 pub(super) async fn controller(

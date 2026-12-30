@@ -93,7 +93,8 @@ pub fn grant_directory() -> Option<&'static std::path::Path> {
     }
 }
 
-pub(crate) fn controlled() -> bool {
+/// True for every installation with a fixed or rotating disclosure policy.
+pub fn controlled() -> bool {
     INSTALLATION.get().is_some()
 }
 
