@@ -35,6 +35,24 @@ use std::io;
 use std::path::Path;
 
 impl ChatWidget {
+    /// The transcript is prepared before the terminal reserves the Host row.
+    /// Share it only with a status surface that can reserve the first cells.
+    pub(crate) fn host_footer(&self, area: Rect, viewport: Rect) -> (Rect, u16) {
+        if !codex_install_context::host_session::active() || area.bottom() <= viewport.bottom() {
+            return (area, 0);
+        }
+        if self.has_active_view()
+            || self.is_read_only_view()
+            || self.bottom_pane.status_line_content().is_none()
+        {
+            return (area.intersection(viewport), 0);
+        }
+        (
+            area,
+            crate::host_session::status_start().saturating_sub(area.x),
+        )
+    }
+
     pub(super) fn open_lands(&mut self, source: SlashCommandDispatchSource) {
         let Some(entries) = land::installations() else {
             return;

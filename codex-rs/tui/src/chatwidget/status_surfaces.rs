@@ -471,8 +471,9 @@ impl ChatWidget {
                 self.session_draft,
                 Some(SessionDraft::Resolving(_) | SessionDraft::SubmitWhenReady(_))
             ) {
-                items.insert(0, StatusLineItem::ActiveAccount);
-                items.insert(0, StatusLineItem::ModelWithReasoning);
+                let first = usize::from(items.first() == Some(&StatusLineItem::CodexVersion));
+                items.insert(first, StatusLineItem::ActiveAccount);
+                items.insert(first, StatusLineItem::ModelWithReasoning);
             }
             if self.draft_context.profile.is_some() && !items.contains(&StatusLineItem::Permissions)
             {
@@ -491,9 +492,11 @@ impl ChatWidget {
             .status_line
             .clone()
             .unwrap_or_else(|| {
-                DEFAULT_STATUS_LINE_ITEMS
-                    .iter()
-                    .map(ToString::to_string)
+                codex_install_context::host_session::active()
+                    .then_some("codex-version")
+                    .into_iter()
+                    .chain(DEFAULT_STATUS_LINE_ITEMS)
+                    .map(str::to_owned)
                     .collect()
             })
     }

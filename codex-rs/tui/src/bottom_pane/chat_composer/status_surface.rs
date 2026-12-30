@@ -289,6 +289,7 @@ impl ChatComposer {
 
 impl ComposerRenderOptions<'_> {
     fn split_status_badge(self, area: Rect) -> (Rect, Rect) {
+        let area = crate::host_session::reserve(area, self.status_start);
         let Some(label) = self.status_badge else {
             return (Rect::default(), area);
         };

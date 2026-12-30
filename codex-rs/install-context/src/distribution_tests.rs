@@ -6,6 +6,13 @@ fn manifest_selects_channel_revision_and_reload_target() {
     let root = tempfile::tempdir().unwrap();
     let production = root.path().join("distributions");
     let staging = root.path().join("staging/distributions");
+    let host = root.path().join("channels/production/pinned");
+    std::fs::create_dir_all(host.join("bin")).unwrap();
+    std::fs::write(host.join(MANIFEST_FILENAME), "tui_revision=23\n").unwrap();
+    let executable = host.join("bin/codex");
+    assert_eq!(Distribution::pinned_revision(&executable), Some(23));
+    assert!(Distribution::of(&executable).unwrap().is_none());
+
     let mut read = Vec::new();
     for (distributions, manifest) in [
         (&production, "codex_version=0.158.0\ntui_revision=0\n"),

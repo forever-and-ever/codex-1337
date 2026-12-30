@@ -637,6 +637,7 @@ impl App {
             ..
         } = *prepared;
 
+        let (area, status_start) = self.chat_widget.host_footer(area, frame.area());
         let status_badge = self.chat_status_badge();
         let composer_width = area.width.max(1);
         let displayed = self.current_displayed_thread_id();
@@ -685,6 +686,7 @@ impl App {
             CommandPopupPlacement::Overlay
         };
         let options = |interacting| ComposerRenderOptions {
+            status_start,
             status_badge: status_badge.as_deref(),
             unfocused,
             max_height: Some(max_composer_height),

@@ -246,6 +246,9 @@ fn provider_status_and_hints_use_separate_rows() {
     insta::assert_snapshot!(frames.join("\n---\n"));
 }
 
+#[path = "host_status_tests.rs"]
+mod host_status_tests;
+
 #[test]
 fn status_rows_respect_host_budget_and_yield_to_the_draft() {
     let mut composer = composer();

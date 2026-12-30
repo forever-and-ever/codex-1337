@@ -95,6 +95,8 @@ pub(crate) struct ComposerRenderOptions<'a> {
     pub(crate) hint_placement: ComposerHintPlacement,
     /// Fullscreen scales the footer cap with the composer budget. Inline scrollback allows two rows.
     pub(crate) separate_status_line: bool,
+    /// Columns reserved by the terminal before any per-chat badge or status content.
+    pub(crate) status_start: u16,
     pub(crate) status_badge: Option<&'a str>,
     /// A centered dialog owns input while the composer is painted behind it.
     pub(crate) is_dialog_backdrop: bool,

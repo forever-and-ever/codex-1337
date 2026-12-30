@@ -621,8 +621,10 @@ in `tui-revision-floor` beside it.
 The immutable bundle's `distribution` manifest carries `tui_revision`; preserve that
 manifest when copying a release. The status line and `/status` show the running
 builds: `daemon-41/tui-42` means the UI has updated while the daemon is still on
-build 41. A connection without a reported build shows `daemon-?`. Embedded
-sessions show only the UI build. Uninstalled development binaries display `tui-dev`.
+build 41. A connection without a reported build shows `daemon-?`. Host runs
+its server in the same process, so its default footer shows one build
+beside the HOST badge. Other embedded sessions also show only the UI build.
+Uninstalled development binaries display `tui-dev`.
 The Server row in `/status` also shows the upstream version. In a managed install,
 `check_for_update_on_startup` controls the upstream Codex release reminder.
 It links to upstream's release notes; it neither offers an upstream installer

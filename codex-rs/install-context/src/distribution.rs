@@ -103,14 +103,27 @@ impl Distribution {
                 return bundle.tui_revision();
             }
             let executable = std::env::current_exe().ok()?;
-            match executable.to_str()? {
-                "/opt/bin/codex-land" | "/opt/bin/backend" => {
-                    Distribution::read_manifest(Path::new("/opt")).ok()??.1
-                }
-                _ => None,
-            }
+            Distribution::pinned_revision(&executable)
         });
         *REVISION
+    }
+
+    // Read the running image's manifest, never the mutable channel selector.
+    // The desktop Host and the two mounted entrypoints own no reload target.
+    fn pinned_revision(executable: &Path) -> Option<u64> {
+        let bundle = executable.parent()?.parent()?;
+        let host =
+            executable.ends_with("bin/codex") && bundle.parent()?.ends_with("channels/production");
+        if host
+            || matches!(
+                executable.to_str()?,
+                "/opt/bin/codex-land" | "/opt/bin/backend"
+            )
+        {
+            Self::read_manifest(bundle).ok()??.1
+        } else {
+            None
+        }
     }
 
     fn read_manifest(bundle: &Path) -> io::Result<Option<(Channel, Option<u64>)>> {
