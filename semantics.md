@@ -249,7 +249,9 @@ land. Saving a preference changes its next read from any client using that
 profile. Model slots name settings, not accounts or permission to use them.
 Conversation-specific choices do not change global preferences.
 
-A worker sees only portable defaults from that profile. Changing a login,
+A worker sees only portable defaults from that profile. Both the boolean
+and table forms of multi-agent configuration are valid. Only enablement,
+concurrency and wait limits cross this boundary. Changing a login,
 endpoint, trust decision, hook, prompt, path or program must leave this
 projection unchanged. A land override wins over a common default; neither
 changes provider admission. A worker cannot write back to the profile,

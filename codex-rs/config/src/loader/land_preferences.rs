@@ -5,6 +5,7 @@ use crate::ConfigLayerEntry;
 use crate::ConfigLayerSource;
 use crate::config_toml::FarmExecutorConfig;
 use crate::config_toml::ModelProviderContextDefaults;
+use codex_features::FeatureToml;
 use codex_file_system::ExecutorFileSystem;
 use codex_file_system::ReadFileOptions;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
@@ -99,7 +100,18 @@ struct Defaults {
 
 #[derive(Deserialize, Serialize)]
 struct Features {
-    multi_agent_v2: Option<bool>,
+    multi_agent_v2: Option<FeatureToml<AgentLimits>>,
+}
+
+// The full feature table also holds prompt overrides and remote service settings.
+#[derive(Default, Deserialize, PartialEq, Eq, Serialize)]
+struct AgentLimits {
+    enabled: Option<bool>,
+    max_concurrent_threads_per_session: Option<usize>,
+    min_wait_timeout_ms: Option<i64>,
+    max_wait_timeout_ms: Option<i64>,
+    default_wait_timeout_ms: Option<i64>,
+    wait_agent_batch_window_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,8 +138,15 @@ struct Farm {
 
 /// Only this serialization may enter the common, read-only system layer.
 pub fn worker_defaults(contents: &str) -> io::Result<String> {
-    let defaults: Defaults = toml::from_str(contents)
+    let mut defaults: Defaults = toml::from_str(contents)
         .map_err(|_| io::Error::other("invalid worker defaults in operator config.toml"))?;
+    defaults.features = defaults
+        .features
+        .filter(|features| match &features.multi_agent_v2 {
+            Some(FeatureToml::Enabled(_)) => true,
+            Some(FeatureToml::Config(limits)) => *limits != AgentLimits::default(),
+            None => false,
+        });
     toml::to_string(&defaults).map_err(io::Error::other)
 }
 

@@ -322,6 +322,9 @@ trust_level = "trusted"
         DESK / ".codex/config.toml",
         """model_provider = "operator-only"
 model_verbosity = "low"
+[features.multi_agent_v2]
+default_wait_timeout_ms = 3600000
+subagent_developer_instructions = "operator-only"
 [wrangler]
 default_claude_account = "operator-only"
 [wrangler.farm]
@@ -682,6 +685,7 @@ def browser(stack: ExitStack) -> None:
         tomllib.loads(defaults.read_text())
         == {
             "model_verbosity": "low",
+            "features": {"multi_agent_v2": {"default_wait_timeout_ms": 3600000}},
             "wrangler": {"farm": {"reasoning_effort": "high"}},
         },
         "incorrect worker projection",
