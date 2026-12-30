@@ -51,6 +51,28 @@ fn is_namespace_failure(stderr: &str) -> bool {
         || stderr.contains("setting up uid map")
 }
 
+fn copy_fixture_sandbox(work: &Path, bwrap: &Path) {
+    let sandbox_exe = codex_linux_sandbox_exe();
+    codex_utils_cargo_bin::copy_executable(&sandbox_exe, &work.join("sandbox")).unwrap();
+    // Carry the bundled fallback into the isolated root. Cargo builds without
+    // an embedded digest can use the system binary when no bundle is available.
+    let fixture_bwrap = codex_linux_sandbox::find_bundled_bwrap_for_exe(
+        &sandbox_exe,
+        &std::env::current_dir().expect("current directory"),
+        |key| std::env::var_os(key),
+    )
+    .map(AbsolutePathBuf::into_path_buf)
+    .or_else(|| {
+        option_env!("CODEX_BWRAP_SHA256")
+            .is_none_or(|digest| digest.chars().all(|character| character == '0'))
+            .then(|| bwrap.to_owned())
+    })
+    .expect("digest-verified builds require the matching bundled bubblewrap");
+    let resources = work.join("codex-resources");
+    fs::create_dir(&resources).unwrap();
+    codex_utils_cargo_bin::copy_executable(&fixture_bwrap, &resources.join("bwrap")).unwrap();
+}
+
 #[tokio::test]
 async fn root_metadata_symlinks_cannot_reopen_approved_denials() {
     if should_skip_bwrap_tests().await {
@@ -71,25 +93,7 @@ async fn root_metadata_symlinks_cannot_reopen_approved_denials() {
     fs::write(work.join("public/secret"), "outside").unwrap();
     fs::write(private.join("reopened/secret"), "private").unwrap();
     fs::write(private.join("sibling"), "sibling").unwrap();
-    let sandbox_exe = codex_linux_sandbox_exe();
-    codex_utils_cargo_bin::copy_executable(&sandbox_exe, &work.join("sandbox")).unwrap();
-    // Carry the bundled fallback into the isolated root. Cargo builds without
-    // an embedded digest can use the system binary when no bundle is available.
-    let fixture_bwrap = codex_linux_sandbox::find_bundled_bwrap_for_exe(
-        &sandbox_exe,
-        &std::env::current_dir().expect("current directory"),
-        |key| std::env::var_os(key),
-    )
-    .map(AbsolutePathBuf::into_path_buf)
-    .or_else(|| {
-        option_env!("CODEX_BWRAP_SHA256")
-            .is_none_or(|digest| digest.chars().all(|character| character == '0'))
-            .then(|| bwrap.clone())
-    })
-    .expect("digest-verified builds require the matching bundled bubblewrap");
-    let resources = work.join("codex-resources");
-    fs::create_dir(&resources).unwrap();
-    codex_utils_cargo_bin::copy_executable(&fixture_bwrap, &resources.join("bwrap")).unwrap();
+    copy_fixture_sandbox(&work, &bwrap);
 
     let path_entry = |path: &str, access| {
         FileSystemSandboxEntry::new(
@@ -228,11 +232,7 @@ async fn mountpoints_of_killed_sandboxes_are_reaped_by_later_runs() {
     for dir in ["first", "second"] {
         fs::create_dir(fixture.path().join(dir)).unwrap();
     }
-    codex_utils_cargo_bin::copy_executable(
-        &codex_linux_sandbox_exe(),
-        &fixture.path().join("sandbox"),
-    )
-    .unwrap();
+    copy_fixture_sandbox(fixture.path(), &bwrap);
     let profile = |root: &str| {
         let root = AbsolutePathBuf::from_absolute_path(root).unwrap();
         serde_json::to_string(&PermissionProfile::workspace_write_with(
@@ -269,6 +269,39 @@ async fn mountpoints_of_killed_sandboxes_are_reaped_by_later_runs() {
         return;
     }
     assert_eq!(status, Some(0), "{stderr}");
+
+    // A worker may inherit a read-only root containing writable mounts.
+    // No placeholders are possible or needed there; the workspace must still work.
+    let output = hermetic_root(&bwrap, uid)
+        .arg("--bind")
+        .arg(fixture.path())
+        .args(["/fx", "--tmpfs", "/tmp", "--perms", "0700", "--tmpfs"])
+        .arg(format!("/run/user/{uid}"))
+        .args(["--remount-ro", "/", "--chdir", "/"])
+        .args([
+            "--",
+            "/fx/sandbox",
+            "--sandbox-policy-cwd",
+            "/",
+            "--permission-profile",
+            &profile("/"),
+        ])
+        .args([
+            "--",
+            "/bin/sh",
+            "-ec",
+            r#"
+            for path in /.git /.agents /.codex; do
+                test ! -e "$path"
+                if mkdir "$path" 2>/dev/null; then exit 1; fi
+            done
+            touch /fx/probe
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(fixture.path().join("probe").exists());
     let probe = fixture.path().join("probe");
     fs::write(&probe, "").unwrap();
     if rustix::fs::setxattr(&probe, "user.probe", b"", rustix::fs::XattrFlags::empty()).is_err() {

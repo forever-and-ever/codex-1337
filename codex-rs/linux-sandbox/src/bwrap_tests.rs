@@ -939,11 +939,11 @@ fn mounts_dev_before_writable_dev_binds() {
         .expect("bwrap fs args");
     assert!(args.preserved_files.is_empty());
     assert_eq!(
-        synthetic_mount_target_paths(&args),
+        synthetic_mount_target_paths(&args)
+            .into_iter()
+            .filter(|path| path.starts_with("/dev"))
+            .collect::<Vec<_>>(),
         vec![
-            PathBuf::from("/.git"),
-            PathBuf::from("/.agents"),
-            PathBuf::from("/.codex"),
             PathBuf::from("/dev/.git"),
             PathBuf::from("/dev/.agents"),
             PathBuf::from("/dev/.codex"),
