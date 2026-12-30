@@ -16,7 +16,10 @@ async fn direct_reads_require_the_same_authority_after_queueing() -> anyhow::Res
         &file,
         json!({"credentials":[{"kind":"openrouter","sha256":"0".repeat(64)}]}).to_string(),
     )?;
-    disclosure::install_host(grants.path().to_path_buf())?;
+    disclosure::install_worker(
+        grants.path().to_path_buf(),
+        br#"{"chatgpt":false,"claude":false,"openrouter":true}"#,
+    )?;
     assert!(!disclosure::allows(disclosure::Channel::ChatgptSearch));
     let mutable = Arc::get_mut(&mut turn).unwrap();
     mutable.initial_environments = crate::environment_selection::TurnEnvironmentSnapshot::default();

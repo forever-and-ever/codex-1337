@@ -32,7 +32,10 @@ impl AppServerTransport {
             Ok("offline") => codex_http_client::disclosure::install_offline(),
             Ok("managed") => {
                 let scope = std::fs::read("/etc/codex-land-scope.json")?;
-                codex_http_client::disclosure::install_worker(&scope)
+                codex_http_client::disclosure::install_worker(
+                    std::path::PathBuf::from("/etc/codex-grants/current"),
+                    &scope,
+                )
             }
             Ok("connected") => {
                 let policy = std::fs::read("/etc/codex-land.json")?;

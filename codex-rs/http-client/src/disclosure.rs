@@ -66,11 +66,14 @@ pub fn install_connected(bytes: &[u8]) -> Result<(), NetworkPolicyDenied> {
 }
 
 /// The service supplies a fixed ceiling independently of the rotating grant directory.
-pub fn install_worker(ceiling: &[u8]) -> Result<(), NetworkPolicyDenied> {
+pub fn install_worker(
+    directory: std::path::PathBuf,
+    ceiling: &[u8],
+) -> Result<(), NetworkPolicyDenied> {
     let scope: Scope =
         serde_json::from_slice(ceiling).map_err(|_| NetworkPolicyDenied::Unavailable)?;
     Authority::Published {
-        directory: std::path::PathBuf::from("/etc/codex-grants/current"),
+        directory,
         ceiling: scope.envelope(),
     }
     .install()
