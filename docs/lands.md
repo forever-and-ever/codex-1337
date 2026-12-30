@@ -212,6 +212,8 @@ The example keeps Host on OpenRouter. To admit ChatGPT too, set
 `installations.host.chatgpt` to `true` after updating the Host client
 and publisher. This also applies to existing Host conversations.
 Old Host clients reject the expanded grant.
+Host and land sessions reject the memories feature: its background pass
+would read other conversations regardless of their provider.
 
 Bind only that installation's subdirectory read-only at
 `/etc/codex-grants`. Bind the directory rather than its `current` link so

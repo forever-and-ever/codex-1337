@@ -139,6 +139,10 @@ refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation in this first profile. Do not turn ambient UI work into fresh
 model threads: rename is manual; background summaries are off.
+In particular, controlled processes must not extract memories across chats.
+An attended history copy with a new identity retains the selected thread's
+provider and payer, never an ancestor's or the destination default. Before
+publication the resume decoder must accept the new owner's settings.
 No background review may score or approve
 an action when review is forbidden, even under a catalog override.
 Changing a conversation's settings cannot change the installation policy.

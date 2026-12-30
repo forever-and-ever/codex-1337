@@ -88,7 +88,7 @@ pub fn grant_directory() -> Option<&'static std::path::Path> {
     }
 }
 
-pub(crate) fn controlled() -> bool {
+pub fn controlled() -> bool {
     INSTALLATION.get().is_some()
 }
 

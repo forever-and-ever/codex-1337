@@ -7,8 +7,12 @@
 use clap::Parser;
 use clap::Subcommand;
 use codex_core::config::ConfigBuilder;
+use codex_protocol::ThreadId;
+use codex_protocol::protocol::EventMsg;
 use codex_rollout::RolloutCensus;
+use codex_rollout::RolloutItem;
 use codex_utils_cli::CliConfigOverrides;
+use std::io::BufRead;
 
 #[derive(Debug, Parser)]
 pub(crate) struct RolloutsCommand {
@@ -18,6 +22,9 @@ pub(crate) struct RolloutsCommand {
 
 #[derive(Debug, Subcommand)]
 enum RolloutsAction {
+    /// Validate a transferred chat's binding with the resume decoder.
+    #[command(hide = true)]
+    CheckBinding,
     /// Convert plain and single-frame rollouts to the framed encoding.
     Compress {
         /// Only count rollouts per encoding.
@@ -30,7 +37,9 @@ pub(crate) async fn run(
     command: RolloutsCommand,
     config_overrides: CliConfigOverrides,
 ) -> anyhow::Result<()> {
-    let RolloutsAction::Compress { check } = command.action;
+    let RolloutsAction::Compress { check } = command.action else {
+        return check_binding();
+    };
     let overrides = config_overrides
         .parse_overrides()
         .map_err(anyhow::Error::msg)?;
@@ -76,6 +85,44 @@ pub(crate) async fn run(
         tally.failed.is_empty(),
         "{} rollouts failed to convert",
         tally.failed.len()
+    );
+    Ok(())
+}
+
+/// The transfer tool supplies its expected binding, then the exact header and
+/// newest owned settings after the last checkpoint. Never print their contents.
+fn check_binding() -> anyhow::Result<()> {
+    let mut input = std::io::stdin().lock().lines();
+    let mut next = || input.next().and_then(Result::ok);
+    let Some((owner, provider, account)) =
+        next().and_then(|line| serde_json::from_str::<(ThreadId, String, String)>(&line).ok())
+    else {
+        anyhow::bail!("Missing transfer binding.");
+    };
+    let mut record = || {
+        let line = next()?;
+        Some(codex_rollout::parse_rollout_line(&line).ok()?.item)
+    };
+    let Some(RolloutItem::SessionMeta(header)) = record() else {
+        anyhow::bail!("Invalid transfer header.");
+    };
+    let Some(RolloutItem::EventMsg {
+        event: EventMsg::ThreadSettingsApplied(event),
+        ..
+    }) = record()
+    else {
+        anyhow::bail!("Invalid transfer settings.");
+    };
+    anyhow::ensure!(
+        input.next().is_none()
+            && !provider.is_empty()
+            && !account.is_empty()
+            && header.meta.id == owner
+            && header.meta.model_provider.as_deref() == Some(provider.as_str())
+            && event.thread_id == Some(owner)
+            && event.thread_settings.model_provider_id == provider
+            && event.thread_settings.account_id.as_ref() == Some(&account),
+        "Transfer binding mismatch."
     );
     Ok(())
 }

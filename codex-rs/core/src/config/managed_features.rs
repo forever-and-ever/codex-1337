@@ -250,6 +250,12 @@ fn normalize_candidate(
 }
 
 fn validate_feature_policy(features: &Features, policy: FeaturePolicy) -> ConstraintResult<()> {
+    // Extraction scans other threads without regard to their provider.
+    if features.enabled(Feature::MemoryTool) && codex_http_client::disclosure::controlled() {
+        return Err(ConstraintError::FeatureNotAllowed {
+            key: Feature::MemoryTool.key(),
+        });
+    }
     if let Some(feature) = policy.first_disallowed(features) {
         return Err(ConstraintError::FeatureNotAllowed { key: feature.key() });
     }

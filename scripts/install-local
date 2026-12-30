@@ -97,8 +97,16 @@ if [ ! -d "$payload" ]; then
     # Published bundles always use the pinned, checked pair.
     unset RUSTY_V8_ARCHIVE RUSTY_V8_SRC_BINDING_PATH V8_FROM_SOURCE
     python3 "$root/scripts/check_crate_graph.py"
-    # Cargo trims Rust paths, not __FILE__ in bundled C sources.
-    export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    # Native build scripts can canonicalize separately mounted registry and Git caches.
+    cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+    CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$cargo_home=/cargo"
+    for cache in registry git; do
+        source=$(readlink -m "$cargo_home/$cache")
+        if [ "$source" != "$cargo_home/$cache" ]; then
+            CFLAGS="$CFLAGS -ffile-prefix-map=$source=/cargo/$cache"
+        fi
+    done
+    export CFLAGS
     build() {
         STABLE_GIT_COMMIT="$revision" "$root/.cargo/launch" cargo build --locked --profile local "$@"
     }
