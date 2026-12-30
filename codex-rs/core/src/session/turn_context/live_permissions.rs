@@ -18,7 +18,7 @@ impl TurnContext {
 }
 
 impl Session {
-    /// Called under active_turn then state, after thread validation and before
+    /// Called under `active_turn` then `state`, after thread validation and before
     /// the first durable or runtime effect. Nothing below validation can reject.
     pub(in crate::session) fn publish_live_permissions(
         &self,
