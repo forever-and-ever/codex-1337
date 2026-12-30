@@ -216,7 +216,7 @@ pub async fn run_user_shell_command(
         .acquire()
         .await
         .unwrap_or_else(|_| unreachable!("extension admission semaphore is never closed"));
-    if let Some((turn_context, cancellation_token)) =
+    if let Some((turn_context, cancellation_token, _)) =
         sess.active_turn_context_and_cancellation_token().await
     {
         let session = Arc::clone(sess);

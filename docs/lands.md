@@ -40,11 +40,11 @@ sandbox_mode = "danger-full-access"
 multi_agent_v2 = true
 ~~~
 
-Use `/permissions` to override the default for one chat. A running turn
-keeps the permissions it started with.
+Use `/permissions` to change one chat from the next model step.
+Answer any pending prompts separately.
 
-Use [`/lands`](land-access.md) to change provider access and new-chat
-permissions or request another land.
+Use [`/lands`](land-access.md) to choose providers, Depot workers and
+new-chat permissions or request another land.
 
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
@@ -231,7 +231,8 @@ provider ceiling at `/etc/codex-land-scope.json`. Example:
 {"chatgpt":true,"claude":false,"openrouter":true}
 ~~~
 
-Run `bin/codex-land-grants POLICY` as the operator once a minute. Give
+Seed the [access records](land-access.md#operator-setup) for every
+managed land first. Run `bin/codex-land-grants POLICY` as the operator once a minute. Give
 it a persistent, private runtime directory at `/run/codex-land-grants`
 (mode 0700, kept between runs). POLICY is an operator-owned JSON file:
 

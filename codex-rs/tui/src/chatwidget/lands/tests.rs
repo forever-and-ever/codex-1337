@@ -36,7 +36,7 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
             directory.join(&file),
             json!({
                 "id":id, "providers":{"chatgpt":true,"claude":false,"openrouter":true},
-                "tools":"full-access"
+                "tools":"full-access", "depot":["notes"]
             })
             .to_string(),
         )?;
@@ -67,7 +67,10 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
     press(&mut view, &[Enter, Enter, Esc]);
     assert_eq!(read()?, old);
     // The blocked provider is visible but cannot be selected.
-    press(&mut view, &[Enter, Enter, Down, Down, Enter, Down, Enter]);
+    press(
+        &mut view,
+        &[Enter, Enter, Down, Down, Enter, Down, Enter, Down, Enter],
+    );
     let saved = read()?;
     assert_eq!(
         saved.providers(&Scope {
@@ -78,6 +81,7 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
         Scope::default()
     );
     assert!(saved.choice.providers.openrouter);
+    assert!(saved.choice.depot.is_empty());
     assert!(!saved.choice.providers.claude);
     assert!(store.save(&old, &old.choice).is_err());
     assert_eq!(read()?, saved);
@@ -89,16 +93,22 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
     assert_eq!(params.permissions.as_deref(), Some(":read-only"));
     assert_eq!(params.approval_policy, Some(AskForApproval::OnRequest));
 
+    for name in ["jira_at_home", "mail"] {
+        fs::create_dir_all(store.ceilings.join("depot").join(name))?;
+    }
     press(&mut view, &[Down, Enter]);
     assert!(view.handle_paste("CAD".into()));
     press(
         &mut view,
-        &[Enter, Enter, Down, Down, Down, Enter, Down, Enter],
+        &[
+            Enter, Enter, Down, Down, Down, Enter, Down, Down, Down, Enter,
+        ],
     );
     let request = fs::read(requests.join("cad.json"))?;
     let roster = json!([{"label":"Demo","id":id,"address":"local","directory":"/work"}]);
     let plan = provision::land_plan(&serde_json::to_vec(&roster)?, &request)?;
     assert_eq!(plan["git"]["mode"], "developer");
+    assert_eq!(plan["initial_access"]["depot"], json!(["jira_at_home"]));
     assert_eq!(
         plan["initial_access"]["providers"],
         json!({"chatgpt":true,"claude":false,"openrouter":false})

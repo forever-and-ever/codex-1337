@@ -1,4 +1,6 @@
 //! A local picker. No server event, text or current thread supplies an action or a path.
+use codex_http_client::land_access::Workers;
+
 #[cfg(test)]
 mod tests;
 
@@ -73,7 +75,10 @@ struct Catalog<'a> {
 enum Page {
     Roster,
     Name,
-    Add(Request),
+    Add {
+        request: Request,
+        available: Workers,
+    },
     Edit {
         index: usize,
         original: LandAccess,
@@ -105,7 +110,7 @@ fn preset(tools: Tools) -> &'static str {
 }
 
 const OPTION: usize = 3;
-const SAVE: usize = OPTION + 1;
+const WORKERS: usize = OPTION + 1;
 
 fn switches(scope: &mut Scope) -> [(&'static str, &mut bool); OPTION] {
     [
@@ -120,6 +125,7 @@ fn form(
     mut providers: Scope,
     mut ceiling: Scope,
     option: SelectionItem,
+    depot: (&Workers, &Workers),
     save: &str,
 ) -> SelectionViewParams {
     let mut items: Vec<_> = switches(&mut providers)
@@ -140,6 +146,15 @@ fn form(
         })
         .collect();
     items.push(option);
+    let (available, selected) = depot;
+    items.extend(available.iter().map(|worker| {
+        let status = if selected.contains(worker) {
+            "On"
+        } else {
+            "Off"
+        };
+        row(format!("Depot · {}: {status}", worker.name()))
+    }));
     items.push(SelectionItem {
         require_explicit_confirmation: true,
         ..row(save)
@@ -223,7 +238,7 @@ impl Catalog<'_> {
         match page {
             Page::Roster => self.roster(),
             Page::Name => self.name(),
-            Page::Add(request) => {
+            Page::Add { request, available } => {
                 let mut params = form(
                     format!("Add land · {}", request.name),
                     request.providers.clone(),
@@ -238,6 +253,7 @@ impl Catalog<'_> {
                             "Git: Developer · separate signing and transport credentials"
                         }
                     }),
+                    (available, &request.depot),
                     "Save request for operator",
                 );
                 params.subtitle = Some("Start empty with Full Access inside this land.".into());
@@ -256,11 +272,12 @@ impl Catalog<'_> {
                         is_disabled: original.ceiling.tools == Tools::ReadOnly,
                         ..row(match choice.tools {
                             Tools::FullAccess => {
-                                "New chats: Full Access inside this land · no prompts".to_owned()
+                                "New chats: Full Access inside this land".to_owned()
                             }
                             tools => format!("New chats: {}", preset(tools)),
                         })
                     },
+                    (&original.ceiling.depot, &choice.depot),
                     "Save access",
                 );
                 params.subtitle = Some(
@@ -330,29 +347,36 @@ impl<'a> Lands<'a> {
             (Page::Name, _) => {
                 let name = self.picker.search_query().unwrap_or_default();
                 provision::validate(name)?;
-                self.page = Page::Add(Request {
-                    name: name.to_owned(),
-                    providers: Scope::default(),
-                    git: Git::None,
-                });
+                let (available, depot) = self.catalog.store.depot()?;
+                self.page = Page::Add {
+                    available,
+                    request: Request {
+                        depot,
+                        name: name.to_owned(),
+                        providers: Scope::default(),
+                        git: Git::None,
+                    },
+                };
                 0
             }
             (
                 Page::Edit {
                     original, choice, ..
                 },
-                SAVE,
-            ) => {
+                index,
+            ) if index == WORKERS + original.ceiling.depot.len() => {
                 self.catalog.store.save(original, choice)?;
-                let notice = if choice.providers == original.choice.providers {
+                let notice = if choice.providers == original.choice.providers
+                    && choice.depot == original.choice.depot
+                {
                     "Saved."
                 } else {
-                    "Saved. Provider changes await grant refresh."
+                    "Saved. Provider and Depot changes await publication."
                 };
                 self.home(Some(notice.into()));
                 return Ok(());
             }
-            (Page::Add(request), SAVE) => {
+            (Page::Add { request, available }, index) if index == WORKERS + available.len() => {
                 let file = request.save(self.catalog.requests)?;
                 self.home(Some(format!(
                     "For operator review: ~/.local/state/codex-lands/profile/land-requests/{file}"
@@ -374,7 +398,7 @@ impl<'a> Lands<'a> {
                 };
                 selected
             }
-            (Page::Add(request), OPTION) => {
+            (Page::Add { request, .. }, OPTION) => {
                 request.git = match request.git {
                     Git::None => Git::Developer,
                     Git::Developer => Git::None,
@@ -383,10 +407,39 @@ impl<'a> Lands<'a> {
             }
             (
                 Page::Edit {
+                    original:
+                        LandAccess {
+                            ceiling:
+                                Access {
+                                    depot: available, ..
+                                },
+                            ..
+                        },
+                    choice: Access { depot, .. },
+                    ..
+                }
+                | Page::Add {
+                    request: Request { depot, .. },
+                    available,
+                },
+                index,
+            ) if index >= WORKERS => {
+                if let Some(worker) = available.iter().nth(index - WORKERS)
+                    && !depot.remove(worker)
+                {
+                    depot.insert(worker.clone());
+                }
+                selected
+            }
+            (
+                Page::Edit {
                     choice: Access { providers, .. },
                     ..
                 }
-                | Page::Add(Request { providers, .. }),
+                | Page::Add {
+                    request: Request { providers, .. },
+                    ..
+                },
                 index,
             ) => {
                 if let Some((_, enabled)) = switches(providers).into_iter().nth(index) {

@@ -2289,6 +2289,10 @@ impl Session {
     /// other locks, or call back into `Session`.
     ///
     /// Returns any host receipt for the caller to await when it needs acknowledgment.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "permission edits and step capture both lock the active turn before session state"
+    )]
     async fn update_settings_if(
         &self,
         updates: SessionSettingsUpdate,
@@ -2297,6 +2301,11 @@ impl Session {
         let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
         let windows_sandbox_changed;
         let (commit, previous_config, new_config, refresh_network_proxy, mcp_inputs_changed) = {
+            let mut active = if updates.select_permissions {
+                Some(self.active_turn.lock().await)
+            } else {
+                None
+            };
             let mut state = self.state.lock().await;
             let mut updated =
                 match self.apply_session_settings(&state.session_configuration, &updates) {
@@ -2315,6 +2324,14 @@ impl Session {
                 return Ok(None);
             }
 
+            if let Some(task) = active
+                .as_deref_mut()
+                .and_then(Option::as_mut)
+                .and_then(|turn| turn.task.as_mut())
+            {
+                self.publish_live_permissions(task, &updated)?;
+            }
+
             let previous_config = notify_config_contributors
                 .then(|| Self::build_effective_session_config(&state.session_configuration));
             let current = &state.session_configuration;
@@ -2330,7 +2347,6 @@ impl Session {
                 self.mark_mcp_runtime_dirty(McpRefreshReason::SessionMcpInputsChanged);
             }
             self.observe_prompt_cache_settings(&state.session_configuration, &updated);
-            // Save new environment defaults for future turns. The running turn keeps its own.
             windows_sandbox_changed =
                 state.session_configuration.windows_sandbox_level != updated.windows_sandbox_level;
             self.services
@@ -3472,12 +3488,17 @@ impl Session {
 
     async fn active_turn_context_and_cancellation_token(
         &self,
-    ) -> Option<(Arc<TurnContext>, CancellationToken)> {
+    ) -> Option<(
+        Arc<TurnContext>,
+        CancellationToken,
+        Arc<ResolvedStepSettings>,
+    )> {
         let active = self.active_turn.lock().await;
         let task = active.as_ref()?.task.as_ref()?;
         Some((
             Arc::clone(&task.turn_context),
             task.cancellation_token.child_token(),
+            task.turn_context.next_step_settings.load_full(),
         ))
     }
 
@@ -4838,13 +4859,24 @@ impl Session {
         // Read the step's model and record its environments together so an update cannot split them.
         // Match apply_turn_settings and activate_turn_environments: active_turn before state.
         // Wait for executor startup below, after releasing both locks.
-        let (mut settings, active_collaboration_mode, environments, inherited_environments) = {
-            let _active = self
+        let (
+            turn_context,
+            mut settings,
+            active_collaboration_mode,
+            environments,
+            inherited_environments,
+        ) = {
+            let active = self
                 .active_turn
                 .lock()
                 .or_cancel(cancellation_token)
                 .await?;
             let state = self.state.lock().or_cancel(cancellation_token).await?;
+            let turn_context = active
+                .as_ref()
+                .and_then(|turn| turn.task.as_ref())
+                .filter(|task| task.turn_context.same_admission(&turn_context))
+                .map_or(turn_context, |task| Arc::clone(&task.turn_context));
             let settings = ResolvedStepSettings::capture_transport(
                 turn_context.next_step_settings.load_full(),
                 &state.session_configuration.step_settings,
@@ -4853,6 +4885,7 @@ impl Session {
             let active_collaboration_mode =
                 settings.active_collaboration_mode(state.history.reference_context_item_ref());
             (
+                turn_context,
                 settings,
                 active_collaboration_mode,
                 self.services.turn_environments.snapshot(),

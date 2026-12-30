@@ -66,6 +66,25 @@ def trial(binary: Path, root: Path) -> None:
         limited: {"chatgpt": True, "claude": False, "openrouter": True},
         "host": {"chatgpt": False, "claude": False, "openrouter": True},
     }
+    ceilings = root / ".config/codex-lands/access"
+    choices = root / ".local/state/codex-lands/profile/land-access"
+    library = ceilings / "depot/notes"
+    for folder in (ceilings, choices, library):
+        folder.mkdir(parents=True)
+    for name in [general, limited]:
+        access = {
+            "id": name,
+            "tools": "full-access",
+            "providers": scopes[name],
+            "depot": ["notes"] if name == general else [],
+        }
+        (ceilings / f"{name}.json").write_text(json.dumps(access))
+        (choices / f"{name}.json").write_text(json.dumps({**access, "depot": ["notes"]}))
+    (library / "catalog.toml").write_text("schema = 1\n")
+    (library / "server").write_bytes(b"notes")
+    manifest = {"binary_sha256": hashlib.sha256(b"notes").hexdigest()}
+    (library / "manifest.json").write_text(json.dumps(manifest))
+    (library / "private").write_text("private")
     config.write_text(
         json.dumps(
             {
@@ -109,6 +128,15 @@ def trial(binary: Path, root: Path) -> None:
         assert len(list((runtime / general).glob("generation-*"))) == 2
         for name, scope in scopes.items():
             path = runtime / name / "current"
+            worker = path / "depot/notes/server"
+            if name == general:
+                assert worker.read_bytes() == b"notes"
+                if revision == 1:
+                    inode = worker.stat().st_ino
+                else:
+                    assert worker.stat().st_ino == inode
+            else:
+                assert not worker.exists()
             files = [p for p in path.rglob("*") if p.is_file()]
             assert all(
                 b"private" not in p.read_bytes() and not p.stat().st_mode & 0o222
@@ -149,6 +177,22 @@ def trial(binary: Path, root: Path) -> None:
                 changed = {g["sha256"] for g in grants if g["kind"] == "chatgpt"}
                 assert before is None or not changed.intersection(before)
                 before = changed
+    # No remembered provider or worker may survive an explicit withdrawal.
+    choice = choices / f"{general}.json"
+    selected = json.loads(choice.read_text())
+    selected["providers"]["chatgpt"] = False
+    selected["depot"] = []
+    choice.write_text(json.dumps(selected))
+    env = {"HOME": str(root), "RUNTIME_DIRECTORY": str(runtime)}
+    subprocess.run([binary, config], env=env, check=True)
+    current = runtime / general / "current"
+    assert not (current / "auth.json").exists()
+    assert not list((current / "depot").iterdir())
+    assert (current / "router").is_file()
+    choice.write_text(json.dumps({**selected, "depot": [".."]}))
+    assert subprocess.run([binary, config], env=env, capture_output=True).returncode
+    assert json.loads((current / "enrollment.json").read_text()) == {"credentials": []}
+    assert (runtime / limited / "current/auth.json").is_file()
     scopes["host"]["chatgpt"] = True
     config.write_text(
         json.dumps(

@@ -9566,6 +9566,18 @@ async fn refreshed_mcp_binding_captures_current_approval_authority() {
     let (session, old_turn) = make_session_and_context().await;
     let session = Arc::new(session);
     let old_turn = Arc::new(old_turn);
+    let finish = Arc::new(Notify::new());
+    session
+        .spawn_task(
+            Arc::clone(&old_turn),
+            Vec::new(),
+            HeldStepTask {
+                kind: TaskKind::Regular,
+                finish: Arc::clone(&finish),
+            },
+        )
+        .await
+        .expect("start regular turn");
     let previous_policy = old_turn.approval_policy();
     assert_ne!(previous_policy, AskForApproval::Never);
     assert_eq!(
@@ -9577,18 +9589,18 @@ async fn refreshed_mcp_binding_captures_current_approval_authority() {
         .await
         .expect("capture initial sampling step");
 
-    session
-        .update_settings(SessionSettingsUpdate {
-            step_settings: StepSettingsUpdate {
-                approval_policy: Some(AskForApproval::Never),
-                approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
-                ..Default::default()
-            },
+    super::thread_settings::update(
+        &session,
+        codex_protocol::protocol::ThreadSettingsOverrides {
+            approval_policy: Some(AskForApproval::Never),
+            approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             permission_profile: Some(PermissionProfile::Disabled),
             ..Default::default()
-        })
-        .await
-        .expect("approval settings should update");
+        },
+        true,
+    )
+    .await
+    .expect("approval settings should update");
     session.refresh_mcp_if_dirty().await;
 
     let binding = session
@@ -9628,6 +9640,36 @@ async fn refreshed_mcp_binding_captures_current_approval_authority() {
         previous_policy
     );
 
+    assert_eq!(old_step.settings.approval_policy(), previous_policy);
+    assert_ne!(
+        old_step.turn.permission_profile(),
+        PermissionProfile::Disabled
+    );
+    assert_eq!(refreshed_step.turn.approval_policy(), AskForApproval::Never);
+    assert_eq!(
+        refreshed_step.settings.approval_policy(),
+        AskForApproval::Never
+    );
+    assert_eq!(
+        refreshed_step.settings.approvals_reviewer(),
+        ApprovalsReviewer::AutoReview
+    );
+    assert_eq!(
+        refreshed_step
+            .turn
+            .permission_profile_for_environments(&refreshed_step.environments),
+        PermissionProfile::Disabled
+    );
+    let done = {
+        let active = session.active_turn.lock().await;
+        Arc::clone(&active.as_ref().unwrap().task.as_ref().unwrap().done)
+    };
+    let completed = done.notified();
+    finish.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), completed)
+        .await
+        .expect("same admission can finish after an edit");
+    assert!(session.active_turn.lock().await.is_none());
     let new_turn = session.new_default_turn().await;
     assert_eq!(new_turn.approval_policy(), AskForApproval::Never);
     assert_eq!(
@@ -13274,11 +13316,15 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    sess.spawn_task(Arc::clone(&tc), Vec::new(), ReviewTask {
-        prompt: ResolvedUserInput::text("start review".to_string()),
-    })
-        .await
-        .unwrap();
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        ReviewTask {
+            prompt: ResolvedUserInput::text("start review".to_string()),
+        },
+    )
+    .await
+    .unwrap();
 
     sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 

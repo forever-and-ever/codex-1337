@@ -204,7 +204,7 @@ async fn preserve_initial_input_during<T>(
         active
             .as_ref()
             .and_then(|turn| turn.task.as_ref())
-            .filter(|task| Arc::ptr_eq(&task.turn_context, turn_context))
+            .filter(|task| task.turn_context.same_admission(turn_context))
             .ok_or_else(|| CodexErr::new(CodexErrorDetails::TurnAborted))?;
         Ok::<_, CodexErr>(active)
     };

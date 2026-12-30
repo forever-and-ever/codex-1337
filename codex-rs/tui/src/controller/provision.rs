@@ -3,6 +3,7 @@ use codex_app_server_client::land;
 use codex_http_client::disclosure::Scope;
 use codex_http_client::land_access::Access;
 use codex_http_client::land_access::Tools;
+use codex_http_client::land_access::Workers;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub(crate) struct Request {
     pub(crate) name: String,
     pub(crate) providers: Scope,
     pub(crate) git: Git,
+    pub(crate) depot: Workers,
 }
 
 pub(crate) fn validate(name: &str) -> io::Result<()> {
@@ -70,6 +72,7 @@ pub fn land_plan(roster: &[u8], request: &[u8]) -> io::Result<Value> {
         name,
         providers,
         git,
+        depot,
     } = serde_json::from_slice(request)?;
     validate(&name)?;
     let id = format!("{:024x}", rand::random::<u128>() >> 32);
@@ -79,6 +82,7 @@ pub fn land_plan(roster: &[u8], request: &[u8]) -> io::Result<Value> {
         id,
         providers,
         tools: Tools::FullAccess,
+        depot,
     };
     let credentials = match git {
         Git::None => json!({"mode": "none"}),

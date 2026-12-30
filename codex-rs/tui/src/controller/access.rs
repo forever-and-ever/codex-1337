@@ -6,6 +6,8 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_http_client::land_access::Access;
 use codex_http_client::land_access::LandAccess;
 use codex_http_client::land_access::Tools;
+use codex_http_client::land_access::Worker;
+use codex_http_client::land_access::Workers;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
@@ -28,6 +30,39 @@ pub(crate) fn desktop() -> Store<'static> {
 }
 
 impl Store<'_> {
+    pub(crate) fn depot(self) -> io::Result<(Workers, Workers)> {
+        let candidates = match std::fs::read_dir(self.ceilings.join("depot")) {
+            Ok(dir) => dir,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+            Err(error) => return Err(error),
+        };
+        let mut available = Workers::new();
+        for entry in candidates {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir()
+                || entry.file_name().as_encoded_bytes().starts_with(b".")
+            {
+                continue;
+            }
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| io::Error::other("Invalid Depot namespace"))?;
+            available.insert(Worker::try_from(name).map_err(io::Error::other)?);
+        }
+        let defaults = available
+            .iter()
+            .filter(|worker| {
+                matches!(
+                    worker.name(),
+                    "lsp" | "jira_at_home" | "papercuts" | "vauban"
+                )
+            })
+            .cloned()
+            .collect();
+        Ok((available, defaults))
+    }
+
     pub(crate) fn load(self, id: &str) -> io::Result<Option<LandAccess>> {
         match LandAccess::read(self.ceilings, self.choices, id) {
             Ok(access) => Ok(Some(access)),
@@ -53,6 +88,7 @@ impl Store<'_> {
         }
         if choice.id != *id
             || choice.tools > snapshot.ceiling.tools
+            || !choice.depot.is_subset(&snapshot.ceiling.depot)
             || choice.providers.intersect(&snapshot.ceiling.providers) != choice.providers
         {
             return Err(io::Error::other("Outside the installed limits"));

@@ -90,7 +90,7 @@ pilot, shell commands run only in the land and web addresses are text.
 ## Land access
 
 Only the operator can edit land access. An edit addresses one installed
-land by ID, never Host. Save both choices together or neither. Reject a
+land by ID, never Host. Save all choices together or none. Reject a
 stale edit. Neither editing nor requesting a land changes the controller's
 destinations, their order, the default destination or any draft.
 
@@ -99,13 +99,23 @@ existing conversations. It does not select a login. At publication, admit
 only providers selected for the installation and allowed by its operator
 ceiling. A login becoming available cannot raise that ceiling or turn a
 provider on. Saving a choice is not evidence that grants have changed.
+Missing or malformed access records close that installation's publication;
+they cannot expose static policy as a fallback.
+
+Depot eligibility is per land, not per model. Publish only the intersection
+of selected workers and the installation's approved local snapshots. A
+selection names a worker, never a path, URL, environment, command or login.
+Each land imports its own copy. Never copy a worker's state, secrets, logs
+or project files. Withdrawing it ends new Depot calls on adoption without
+recalling completed disclosures, killing in-flight calls or erasing data.
+New lands start with the operator's explicit default subset.
 
 For a new chat with no explicit choice, use the land's tool preset,
 initially Full Access, limited by the operator and execution policy. Full
 Access ends at the land boundary. Changing the default does not change
 an existing chat, a selected preset or any shared preference.
 
-A request to add a land names it, selects providers and asks for developer
+A request to add a land names it, selects providers and Depot workers, and asks for developer
 Git access or none. It authorizes no action. Only an operator may approve
 the fixed installation plan, assign a fresh identity and append the land
 after isolation checks. Start empty. Developer installations may share
@@ -232,8 +242,14 @@ value equals the current default. An ordinary turn, a model change and a
 reconnection are not choices.
 
 The land owns the launch default. It applies only to an inheriting thread.
-An admitted turn retains its execution permissions. Selection survives
-checkpoints, unload and resume. An older checkpoint with unknown origin
+An explicit edit commits the thread choice and the next regular model
+step's authority together. Validate against both the saved selection and
+the running model with its selected environments. Keep owner-supplied
+environment policies. A step captures its policy, reviewer and inherited
+permissions together. Its tool calls, pending decisions and background
+work retain that authority; an edit never answers or repeats a request.
+
+Selection survives checkpoints, unload and resume. An older checkpoint with unknown origin
 keeps its saved policy. An in-chat edit can replace a selection. All of
 these choices remain subject to the executing server's constraints. A
 rejected edit publishes neither its values nor its origin. Attaching to

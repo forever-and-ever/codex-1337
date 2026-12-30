@@ -1,6 +1,8 @@
 //! The operator's timer is the only renewal owner. Workers see a read-only
 //! projection in a private mount, never the refresh store or another audience.
 use codex_config::loader::land_preferences::Subscription;
+use codex_http_client::land_access::LandAccess;
+use codex_http_client::land_access::Workers;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
@@ -159,12 +161,21 @@ impl Pool {
         Ok(pool)
     }
 
-    fn publish(&self, directory: &Path, scope: &Scope) -> Result<()> {
+    fn publish(
+        &self,
+        directory: &Path,
+        scope: &Scope,
+        publication: Option<&Publication>,
+    ) -> Result<bool> {
         let mut credentials = Vec::new();
         let scratch = tempfile::Builder::new()
             .prefix("generation-")
             .tempdir_in(directory)?;
         let stage = scratch.path();
+        let complete = match publication {
+            Some(depot) => depot.project(stage, &directory.join("current"))?,
+            None => true,
+        };
         if scope.chatgpt
             && let Some(auth) = &self.chatgpt
         {
@@ -227,7 +238,78 @@ impl Pool {
         if let Some(old) = previous {
             fs::remove_dir_all(old)?;
         }
-        Ok(())
+        Ok(complete)
+    }
+}
+
+/// Only four files belong to a portable Depot release. Never descend
+/// into a worker's home, its store or a mutable build directory.
+fn project_worker(source: &Path, target: &Path, previous: &Path) -> Result<()> {
+    ensure!(source.symlink_metadata()?.is_dir());
+    fs::create_dir(target)?;
+    for name in ["catalog.toml", "manifest.json", "tools.json"] {
+        let input = source.join(name);
+        if name == "tools.json" && !input.try_exists()? {
+            continue;
+        }
+        ensure!(input.symlink_metadata()?.is_file());
+        put(target, name, &fs::read(input)?)?;
+    }
+    let manifest = fs::read(target.join("manifest.json"))?;
+    let snapshot: Value = serde_json::from_slice(&manifest)?;
+    let expected = snapshot["binary_sha256"]
+        .as_str()
+        .context("Missing digest")?;
+    let executable = target.join("server");
+    // Published generations are immutable and private to this audience.
+    // Do not recopy the worker with every one-minute token renewal.
+    if fs::read(previous.join("manifest.json")).is_ok_and(|bytes| bytes == manifest)
+        && fs::hard_link(previous.join("server"), &executable).is_ok()
+    {
+        return Ok(());
+    }
+    let source = source.join("server");
+    ensure!(source.symlink_metadata()?.is_file());
+    let mut file = fs::File::open(source)?;
+    let mut hash = Sha256::new();
+    let mut output = fs::File::create_new(&executable)?;
+    std::io::copy(&mut file, &mut output)?;
+    std::io::copy(&mut fs::File::open(&executable)?, &mut hash)?;
+    ensure!(format!("{:x}", hash.finalize()) == expected);
+    output.set_permissions(fs::Permissions::from_mode(0o444))?;
+    Ok(())
+}
+
+struct Publication {
+    workers: Workers,
+    library: PathBuf,
+}
+
+impl Publication {
+    fn project(&self, stage: &Path, previous: &Path) -> Result<bool> {
+        let depot = stage.join("depot");
+        fs::create_dir(&depot)?;
+        let mut complete = true;
+        for worker in &self.workers {
+            let name = worker.name();
+            let target = depot.join(name);
+            if project_worker(
+                &self.library.join(name),
+                &target,
+                &previous.join("depot").join(name),
+            )
+            .is_err()
+            {
+                if target.try_exists()? {
+                    fs::remove_dir_all(target)?;
+                }
+                complete = false;
+                continue;
+            }
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::set_permissions(&depot, fs::Permissions::from_mode(0o755))?;
+        Ok(complete)
     }
 }
 
@@ -248,13 +330,34 @@ async fn publish() -> Result<()> {
     let lock = fs::File::open(&root)?;
     lock.lock()?;
     let config = std::env::args_os().nth(1).context("Missing policy path")?;
-    let policy: Policy = serde_json::from_slice(&fs::read(config)?)?;
+    let mut policy: Policy = serde_json::from_slice(&fs::read(config)?)?;
     ensure!(policy.codex_home.is_absolute() && !policy.installations.is_empty());
-    for (id, scope) in &policy.installations {
+    let operator = std::env::home_dir().context("Missing operator home")?;
+    let ceilings = operator.join(".config/codex-lands/access");
+    let choices = operator.join(".local/state/codex-lands/profile/land-access");
+    let library = ceilings.join("depot");
+    let mut selected = BTreeMap::new();
+    let mut complete = true;
+    for (id, scope) in &mut policy.installations {
         if id == "host" {
             ensure!(scope.openrouter && !scope.chatgpt && !scope.claude);
         } else {
-            ensure!(id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+            ensure!(id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+            let workers = if let Ok(access) = LandAccess::read(&ceilings, &choices, id) {
+                *scope = access.providers(scope);
+                access.effective().depot
+            } else {
+                *scope = Scope::default();
+                complete = false;
+                Workers::new()
+            };
+            selected.insert(
+                id.clone(),
+                Publication {
+                    workers,
+                    library: library.clone(),
+                },
+            );
         }
     }
     let pool = Pool::load(&policy.codex_home, &policy).await?;
@@ -263,8 +366,9 @@ async fn publish() -> Result<()> {
         fs::create_dir_all(&directory)?;
         ensure!(directory.symlink_metadata()?.is_dir());
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
-        pool.publish(&directory, scope)?;
+        complete &= pool.publish(&directory, scope, selected.get(id))?;
     }
+    ensure!(complete, "Incomplete land publication");
     Ok(())
 }
 
@@ -273,7 +377,9 @@ async fn main() -> std::process::ExitCode {
     if publish().await.is_ok() {
         std::process::ExitCode::SUCCESS
     } else {
-        eprintln!("Could not renew land grants. Check the publisher policy and saved logins.");
+        eprintln!(
+            "Could not renew land grants. Check policies, worker snapshots and saved logins."
+        );
         std::process::ExitCode::FAILURE
     }
 }

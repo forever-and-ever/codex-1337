@@ -78,7 +78,7 @@ async fn issuing_context(
                 })
         })
         .transpose()?;
-    let Some((turn, active_cancellation)) =
+    let Some((turn, active_cancellation, settings)) =
         session.active_turn_context_and_cancellation_token().await
     else {
         anyhow::ensure!(invocation.is_none(), "MCP elicitation has no active turn");
@@ -93,7 +93,6 @@ async fn issuing_context(
     } else {
         // Only requests without an invocation identity are server-initiated.
         // They belong to active-turn settings, never saved future-turn defaults.
-        let settings = turn.next_step_settings.load_full();
         (
             crate::guardian::GuardianReviewContext::from_resolved_settings(
                 Arc::clone(&turn),

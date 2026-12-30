@@ -842,7 +842,12 @@ impl Session {
         ) = {
             let mut active = self.active_turn.lock().await;
             let active_turn = active.as_mut()?;
-            if !Arc::ptr_eq(&active_turn.task.as_ref()?.turn_context, &turn_context) {
+            if !active_turn
+                .task
+                .as_ref()?
+                .turn_context
+                .same_admission(&turn_context)
+            {
                 return None;
             }
             let sampling_interrupted = active_turn

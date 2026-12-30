@@ -1,8 +1,8 @@
 # Land access
 
-Open `/lands` on the desktop and choose a land. Select a provider to
-toggle it, or **New chats** to cycle through Full Access, Read Only and
-Workspace. **Save access** saves both choices. Esc discards the edit.
+Open `/lands` on the desktop and choose a land. Select a provider or
+Depot worker to toggle it, or **New chats** to cycle through Full Access,
+Read Only and Workspace. Choose **Save access** or Esc to discard.
 This menu does not switch chats.
 
 - **Providers** may receive data from existing chats. A switch permits
@@ -12,9 +12,14 @@ This menu does not switch chats.
 - **New chats** start with Full Access inside the land unless restricted.
   Workspace limits writes to the workspace; Read Only requires approval
   for edits. Execution policy still applies. A chat's explicit choice wins.
+- **Depot** installs workers from approved snapshots. Each land keeps
+  its own credentials and data. Removing a worker stops new calls after
+  publication and broker refresh. It does not erase the worker's data.
+  Any enabled model in this land may see a worker's results.
 
 **Add land** saves a request for the operator. Choose a name such as
-`CAD`, the providers and whether to request developer Git credentials.
+`CAD`, the providers, Depot workers and whether to request developer Git
+credentials. Jira, Papercuts, Vauban and LSP start selected where available.
 The land appears after installation in a new controller.
 
 ## Operator setup
@@ -34,29 +39,36 @@ choices directory and replace records atomically.
 Example for `12abcdef1234567890abcdef.json`:
 
 ~~~json
-{"id":"12abcdef1234567890abcdef","providers":{"chatgpt":true,"claude":false,"openrouter":true},"tools":"full-access"}
+{"id":"12abcdef1234567890abcdef","providers":{"chatgpt":true,"claude":false,"openrouter":true},"tools":"full-access","depot":["jira_at_home","papercuts","vauban","lsp"]}
 ~~~
 
 Tool values are `read-only`, `workspace` and `full-access`. The installed
 limit caps the default; enforce hard constraints in the worker. Keep the
 provider limit within the worker's fixed scope and the publisher policy.
-Install the limits **only after** wiring grant publication.
+Install both records for every managed land **before** upgrading the
+publisher. It selects credentials and workers only within both records
+and its own policy. A missing or invalid record withdraws that land's
+grants. To recover, correct the records and republish. Host uses its
+own fixed policy.
 
-For each enrolled non-Host ID, the publisher must restrict its own scope
-before selecting credentials:
+### Depot
 
-~~~rust
-use codex_http_client::land_access::LandAccess;
+Use `mcp-depot snapshot NAME DEST` on the operator's admitted workers.
+Review each snapshot before installing it at
+`~/.config/codex-lands/access/depot/NAME`. Only include namespaces
+approved for that land in its installed limit. Omitting `depot` selects
+no workers.
 
-let scope = LandAccess::read(ceilings, choices, id)?.providers(&policy_scope);
+Install matching subscription-aware `mcp-depot` and `mcp-run` binaries
+in the land. Set this on the land's Depot server, not on the desktop:
+
+~~~toml
+[mcp_servers.depot.env]
+MCP_DEPOT_SUBSCRIPTION = "/etc/codex-grants/current"
 ~~~
 
-Enrollment belongs to the operator policy. Missing or invalid records
-must never restore a broader scope. A publisher that reads only its
-static policy does not enforce desktop edits. Verify removal and renewal
-with synthetic logins before enabling the editor. Without any eligible
-login a worker may refuse startup. To recover, restore an authorized
-login or correct the choice offline, then republish.
+Confirm the selected workers with `depot.health` and a read-only call
+to each. Test withdrawal before enabling sensitive connectors.
 
 ## Installation recipe: managed-land-v1
 

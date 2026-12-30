@@ -24,7 +24,7 @@ impl App {
 
     pub(in crate::app) fn show_permission_receipt(&mut self, label: &str) {
         let message = if self.chat_widget.is_user_turn_pending_or_running() {
-            format!("{label} applies next turn. Interrupt and send again to switch now.")
+            format!("{label} applies from the next model step. Pending approvals stay open.")
         } else {
             format!("Permission selection requested: {label}")
         };

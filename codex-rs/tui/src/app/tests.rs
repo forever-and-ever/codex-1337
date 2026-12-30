@@ -7144,7 +7144,7 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() -> 
     app.settle_turn_submissions(&mut server).await?;
     insta::assert_snapshot!(
         next_history_message(&mut events),
-        @"• server-only applies next turn. Interrupt and send again to switch now."
+        @"• server-only applies from the next model step. Pending approvals stay open."
     );
     app.handle_event(&mut tui, &mut server, AppEvent::SettingsSelectionSettled)
         .await?;

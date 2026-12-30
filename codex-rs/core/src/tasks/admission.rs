@@ -104,7 +104,7 @@ pub(super) async fn admit(
     let task = turn
         .task
         .as_mut()
-        .filter(|task| Arc::ptr_eq(&task.turn_context, context))
+        .filter(|task| task.turn_context.same_admission(context))
         .filter(|_| !cancellation.is_cancelled())
         .ok_or_else(|| CodexErr::new(CodexErrorDetails::TurnAborted))?;
     let input = context.take_initial_input().ok_or_else(|| {

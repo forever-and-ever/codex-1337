@@ -2,6 +2,7 @@
 use crate::disclosure::Scope;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -14,12 +15,44 @@ pub enum Tools {
     FullAccess,
 }
 
+/// A public Depot namespace, never a release path or a command.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(try_from = "String")]
+pub struct Worker(String);
+
+impl TryFrom<String> for Worker {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if name.is_empty()
+            || name.len() > 48
+            || name == "depot"
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        {
+            return Err("Invalid Depot worker name");
+        }
+        Ok(Self(name))
+    }
+}
+
+impl Worker {
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+pub type Workers = BTreeSet<Worker>;
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Access {
     pub id: String,
     pub providers: Scope,
     pub tools: Tools,
+    #[serde(default)]
+    pub depot: Workers,
 }
 
 impl Scope {
@@ -81,6 +114,7 @@ impl LandAccess {
             id: self.choice.id.clone(),
             providers: self.admitted(),
             tools: self.choice.tools.min(self.ceiling.tools),
+            depot: &self.choice.depot & &self.ceiling.depot,
         }
     }
 }
