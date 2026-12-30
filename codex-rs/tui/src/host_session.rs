@@ -7,8 +7,8 @@ use ratatui::style::Modifier;
 use ratatui::style::Style;
 
 const BADGE: &str = " HOST ";
-pub(crate) fn status_start() -> u16 {
-    u16::try_from(BADGE.len() + 1).unwrap_or(u16::MAX)
+pub(crate) fn status_start(badge: Option<&str>) -> u16 {
+    u16::try_from(badge.unwrap_or(BADGE).len() + 1).unwrap_or(u16::MAX)
 }
 
 pub(crate) fn reserve(area: Rect, start: u16) -> Rect {
@@ -32,14 +32,21 @@ pub(super) fn present(frame: &mut Frame<'_>, render: impl FnOnce(&mut Frame<'_>)
     }
     frame.viewport_area.height -= 1;
     render(frame);
-    paint(area, frame.buffer_mut());
+    let badge = frame.host_badge.take();
+    paint(area, frame.buffer_mut(), badge.as_deref());
 }
 
-pub(crate) fn paint(area: Rect, buffer: &mut Buffer) {
+pub(crate) fn paint(area: Rect, buffer: &mut Buffer, badge: Option<&str>) {
     let row = area.bottom() - 1;
     let style = Style::default()
         .bg(Color::Yellow)
         .fg(Color::Black)
         .add_modifier(Modifier::BOLD);
-    buffer.set_stringn(area.left(), row, BADGE, usize::from(area.width), style);
+    buffer.set_stringn(
+        area.left(),
+        row,
+        badge.unwrap_or(BADGE),
+        usize::from(area.width),
+        style,
+    );
 }

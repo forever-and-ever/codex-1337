@@ -1511,6 +1511,7 @@ impl Session {
             per_turn_config.codex_home.as_path(),
         );
         let skill_discovery = if !full_context
+            || crate::host_files::active()
             || self.isolation == SessionIsolation::Explicit
             || crate::guardian::is_basic_session_source(&session_configuration.session_source)
             || (per_turn_config
@@ -1567,7 +1568,8 @@ impl Session {
         }
         turn_context.overridden_direct_only_tool_namespaces =
             overridden_direct_only_tool_namespaces;
-        turn_context.code_mode_available = self.services.code_mode_service.is_available();
+        turn_context.code_mode_available =
+            !crate::host_files::active() && self.services.code_mode_service.is_available();
         if multi_agent_version != MultiAgentVersion::Disabled {
             turn_context.available_models = crate::agent::model_catalog::advertised_agent_models(
                 &self

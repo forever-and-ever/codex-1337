@@ -1,3 +1,5 @@
+mod host;
+
 use crate::agent::exceeds_thread_spawn_depth_limit;
 use crate::agent::next_thread_spawn_depth;
 use crate::environment_selection::TurnEnvironmentSnapshot;
@@ -194,6 +196,16 @@ pub(crate) async fn build_tool_router(
         Some(ToolRestriction::Remove(policy)) => Arc::new(session.tool_policy.intersect(&policy)),
         None => Arc::clone(&session.tool_policy),
     };
+    // TELOS(host-file-view): only adapters built for the sealed view may issue Host actions.
+    if crate::host_files::active() {
+        step_store.insert_arc(Arc::clone(&tool_policy));
+        return host::router(
+            turn_context,
+            model_info,
+            &tool_policy,
+            session.tool_policy_ceiling,
+        );
+    }
     // TELOS(startup-tool-ceiling): build the review router before local or nested tools exist.
     if let Some(router) = crate::tool_policy::hosted_router(
         session.tool_policy_ceiling,

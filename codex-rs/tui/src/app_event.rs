@@ -565,6 +565,7 @@ pub(crate) enum AppEvent {
         result: Result<SavedSideChatData, String>,
     },
     Pins(crate::app::pins::Event),
+    HostAccessRequested,
     PlanReview(crate::plan_review::Event),
     OpenJira,
     JiraFinished {

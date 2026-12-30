@@ -687,9 +687,30 @@ codex --host resume example
 ```
 
 Approve the graphical password prompt. Over SSH, enable X11 forwarding.
-The **HOST** strip means the session can act as your desktop user. It
-still obeys the chat's tool permissions. Quit to end it. With Lands,
-Host has a separate history; reopening a land chat cannot promote it.
+**HOST 0 paths** means no desktop files are shared. The password opens
+the controller, not your home. The start directory is a picker hint.
+Even Full Access stays inside the file view.
+
+After the first message, open `/access` or answer a file request. Choose
+a file or folder, check its alias and rights, then **Review changes →
+Apply to family**. Requests start read/write unless the model asks for
+less. Esc defers a request. Decline discards the batch. The model sees
+handles such as `/files/config`, not your browsing or the source path.
+
+- Forks, asides and workers share the live table. Resume and rewind keep
+  it. Unrelated Host chats start empty. Older Host transcripts without
+  a table stay on disk but cannot resume.
+- A folder covers future files, not nested mounts. Share a mounted folder
+  separately. If a file is replaced or its mount changes, select it again.
+  To authorize changes, both the grant and chat permissions must allow writes.
+- Removing access stops new actions. Stop running commands in the window
+  where they started. Revocation cannot erase text or copies already made.
+- Actions run in private family scratch at `/work`, with Bash, Python 3
+  and basic Unix tools. File reads, saves and commands use the same
+  Bubblewrap view. No desktop shell, service manager, MCP or network inside
+  the command. A write to a shared file can affect applications that use it.
+
+Host has separate history. Reopening a land chat cannot promote it.
 Shared queued work stays with the shared server.
 
 Host sessions require the optional `codex-sudo` helper with fresh

@@ -17,14 +17,14 @@ fn host_badge_shares_the_status_row_without_covering_text_or_hit_targets() {
         let options = ComposerRenderOptions {
             separate_status_line: true,
             hint_placement: crate::bottom_pane::ComposerHintPlacement::ScreenHeader,
-            status_start: host_session::status_start(),
+            status_start: host_session::status_start(None),
             status_badge: mark,
             ..Default::default()
         };
         for width in [1, 6, 7, 8, 80] {
             let area = Rect::new(0, 0, width, 12);
             let (mut buffer, _) = render_status(&editor, area, options);
-            host_session::paint(area, &mut buffer);
+            host_session::paint(area, &mut buffer, None);
             let row = area.bottom() - 1;
             let text: String = (0..width).map(|x| buffer[(x, row)].symbol()).collect();
             if width == 80 {

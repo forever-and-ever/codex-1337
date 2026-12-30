@@ -38,7 +38,8 @@ impl CodexThread {
 
 // Embedded text can contain valid skill names. It never requests a local capability.
 pub(crate) fn untrusted_input(source: &SessionSource, ceiling: Option<ToolPolicyCeiling>) -> bool {
-    crate::guardian::is_basic_session_source(source)
+    crate::host_files::active()
+        || crate::guardian::is_basic_session_source(source)
         || ceiling == Some(ToolPolicyCeiling::WebSearchOnly)
 }
 
@@ -49,6 +50,13 @@ pub(crate) fn capture(
     source: &SessionSource,
     instructions: &mut SessionInstructions,
 ) -> Result<(Arc<ToolPolicy>, Option<ToolPolicyCeiling>), CodexErr> {
+    // TELOS(host-file-view): a controller read is not a model input.
+    if crate::host_files::active() {
+        *instructions = SessionInstructions {
+            project_snapshot: Some(Arc::default()),
+            ..SessionInstructions::default()
+        };
+    }
     let mut policy = init.remove::<ToolPolicy>().unwrap_or_else(|| {
         // Older reviewer rollouts predate the explicit startup policy.
         if crate::guardian::is_basic_session_source(source) {
@@ -195,9 +203,11 @@ pub(crate) fn empty_mcp_projection(
     config: &Config,
     init: &ExtensionDataInit,
 ) -> Option<McpRuntimeProjection> {
-    let policy = init.get::<ToolPolicy>()?;
-    if !policy.excludes_all() && init.get::<ToolPolicyCeiling>().is_none() {
-        return None;
+    if !crate::host_files::active() {
+        let policy = init.get::<ToolPolicy>()?;
+        if !policy.excludes_all() && init.get::<ToolPolicyCeiling>().is_none() {
+            return None;
+        }
     }
     // No capability can use MCP: do not start even required servers or contributors.
     let mut config = config.to_mcp_config_with_loaded_plugins(&PluginLoadOutcome::default(), []);

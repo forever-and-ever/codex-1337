@@ -4,6 +4,9 @@
 
 mod key_view;
 
+#[path = "../codex-rs/host-access/src/law.rs"]
+mod host_access;
+
 #[path = "../codex-rs/protocol/src/tool_name/identity.rs"]
 pub mod identity;
 pub use identity::ToolName;

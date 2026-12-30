@@ -5214,7 +5214,7 @@ impl Config {
                 .unwrap_or_default(),
             otel,
         };
-        Ok(config)
+        Ok(crate::host_files::configured(config))
         }
         .boxed()
     }

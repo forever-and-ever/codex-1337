@@ -78,8 +78,16 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         "/run/codex-land-grants/host/current",
     ))
     .map_err(|_| anyhow::anyhow!("Host requires a current ChatGPT or OpenRouter grant."))?;
-    codex_install_context::host_session::authorize()?;
+    let hint = match &cli.subcommand {
+        Some(Subcommand::Resume(resume)) => resume.config_overrides.cwd.as_deref(),
+        _ => None,
+    };
+    codex_install_context::host_session::authorize(hint.or(cli.interactive.cwd.as_deref()))?;
     cli.interactive.no_daemon = true;
+    cli.interactive.cwd = Some("/".into());
+    if let Some(Subcommand::Resume(resume)) = &mut cli.subcommand {
+        resume.config_overrides.cwd = Some("/".into());
+    }
     Ok(ControlFlow::Continue(()))
 }
 
@@ -93,8 +101,8 @@ fn check(cli: &TuiCli, remote: &InteractiveRemoteOptions) -> anyhow::Result<()> 
         "--host requires a fresh local window."
     );
     anyhow::ensure!(
-        cli.prompt.is_none() && cli.images.is_empty(),
-        "Enter your prompt after approving the HOST session."
+        cli.prompt.is_none() && cli.images.is_empty() && cli.add_dir.is_empty(),
+        "Enter your prompt and share files with /access after opening Host."
     );
     Ok(())
 }

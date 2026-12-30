@@ -704,6 +704,11 @@ impl ChatWidget {
                 self.open_status_line_setup();
             }
             SlashCommand::Lands => self.open_lands(source),
+            SlashCommand::Access => {
+                if source == SlashCommandDispatchSource::Live {
+                    self.open_access(false);
+                }
+            }
             SlashCommand::Config => {
                 self.config_panel_reasoning_summary = None;
                 self.open_config_panel();
@@ -1419,6 +1424,7 @@ impl ChatWidget {
             | SlashCommand::Statusline
             | SlashCommand::Config
             | SlashCommand::Lands
+            | SlashCommand::Access
             | SlashCommand::Theme
             | SlashCommand::Shimmer => QueueDrain::Stop,
         }

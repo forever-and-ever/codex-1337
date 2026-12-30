@@ -22,7 +22,9 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolRegistry;
 
 pub(crate) fn register(registry: &mut ToolRegistry, nested_only: bool) {
-    let exposure = if nested_only {
+    let exposure = if crate::host_files::active() {
+        ToolExposure::DirectModelOnly
+    } else if nested_only {
         ToolExposure::CodeModeOnly
     } else {
         ToolExposure::Deferred

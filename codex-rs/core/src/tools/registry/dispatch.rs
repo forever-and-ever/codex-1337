@@ -33,6 +33,9 @@ impl<'r, 'i> Dispatch<'r, 'i> {
         registry: &'r ToolRegistry,
         invocation: &'i mut ToolInvocation,
     ) -> Option<Self> {
+        if registry.host_only != crate::host_files::active() {
+            return None;
+        }
         let entry = registry.tools.get_key_value(&invocation.tool_name)?;
         let grant = authority::issue(
             &registry.tool_policy,

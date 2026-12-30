@@ -994,7 +994,7 @@ impl Session {
             )
         };
 
-        let mut config = config;
+        let mut config = crate::host_files::configured(config);
         crate::openrouter::normalize_batch_selector(&mut config);
         let mut config = Arc::new(config);
         let configured_runtime = crate::runtime_auth::runtime_for_config(
@@ -5804,8 +5804,8 @@ impl Session {
         }
         let step_candidates = step_context.extension_data.get::<ToolSuggestCandidates>();
         // Prompt-only recommendations have no install handler to capture candidates for the step.
-        let prompt_only_candidates = if self.isolation
-            != codex_extension_api::SessionIsolation::Explicit
+        let prompt_only_candidates = if !crate::host_files::active()
+            && self.isolation != codex_extension_api::SessionIsolation::Explicit
             && !tool_suggest_enabled(turn_context)
             && turn_context
                 .config
@@ -7012,6 +7012,9 @@ async fn build_hooks_config(
     environment: Option<&TurnEnvironment>,
     disabled_plugin_ids: &[String],
 ) -> HooksConfig {
+    if crate::host_files::active() {
+        return HooksConfig::default();
+    }
     // TODO(anp): Keep the local shell for host hooks when remote environments are also selected.
     let (hook_shell_program, hook_shell_argv) = environment
         .and_then(|environment| environment.shell.as_ref())

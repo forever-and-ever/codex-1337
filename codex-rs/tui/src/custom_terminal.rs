@@ -84,6 +84,7 @@ pub struct Frame<'a> {
 
     /// The area of the viewport
     pub(crate) viewport_area: Rect,
+    pub(crate) host_badge: Option<String>,
 
     /// The buffer that is used to draw the current frame
     pub(crate) buffer: &'a mut Buffer,
@@ -276,6 +277,7 @@ where
             hidden_cursor_position: None,
             cursor_style: SetCursorStyle::DefaultUserShape,
             viewport_area: self.viewport_area,
+            host_badge: None,
             buffer: self.current_buffer_mut(),
             pictures: Vec::new(),
         }

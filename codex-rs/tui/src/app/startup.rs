@@ -326,6 +326,7 @@ impl App {
         }
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
         let app_event_tx = AppEventSender::for_app(app_event_tx);
+        let _host_notices = crate::chatwidget::host_access::listen(&app_event_tx);
         if let Some(message) = project_config_warning(&config) {
             app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::StartupWarningsCell::new(vec![message]),

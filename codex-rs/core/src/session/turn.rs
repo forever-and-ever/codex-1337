@@ -360,7 +360,8 @@ pub(crate) async fn run_turn(
     }
 
     let user_input = input_for_extensions(&input);
-    let allow_plugin_mentions = sess.isolation != SessionIsolation::Explicit
+    let allow_plugin_mentions = !crate::host_files::active()
+        && sess.isolation != SessionIsolation::Explicit
         && !crate::guardian::is_basic_session_source(&turn_context.session_source);
     let McpStartupRequirements {
         required_servers,

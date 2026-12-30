@@ -2477,6 +2477,7 @@ dependencies = [
  "codex-history",
  "codex-home",
  "codex-hooks",
+ "codex-host-access",
  "codex-http-client",
  "codex-image-generation-extension",
  "codex-install-context",
@@ -3313,6 +3314,18 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "codex-host-access"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "uuid",
 ]
 
@@ -4656,6 +4669,7 @@ dependencies = [
  "codex-flight-recorder",
  "codex-git-utils",
  "codex-history",
+ "codex-host-access",
  "codex-http-client",
  "codex-install-context",
  "codex-login",

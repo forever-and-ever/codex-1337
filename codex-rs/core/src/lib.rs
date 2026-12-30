@@ -145,6 +145,7 @@ pub mod guardian_review;
 mod hook_environment_executor;
 mod hook_mcp_executor;
 mod hook_runtime;
+mod host_files;
 mod image_preparation;
 pub(crate) mod mcp;
 mod mcp_skill_dependencies;

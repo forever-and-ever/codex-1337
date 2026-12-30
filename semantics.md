@@ -18,13 +18,51 @@ desktop TUI retains its own display. This assumes local Unix X, trusted
 installation and same-user cooperation: it prevents accidental capture,
 not deliberate subversion via shared files, network or other services.
 
-Host execution requires both a direct interactive request and fresh
-operator authentication outside that domain. It grants the login user's
-authority to one private local session. No title, resume, permission
-preset, saved work or message to the shared server grants that authority.
-The private UI identifies itself throughout. Quitting stops the session,
-not the consequences of running code as the login user. Once admitted,
-Host is full trust. It can change the desktop and future launches.
+The private Host launcher requires a direct interactive request and fresh
+operator authentication. It must identify itself throughout. Authentication
+authorizes the controller, not ambient desktop access by a model. An
+approved external command is a separate decision with its own result.
+
+### Host file access
+
+An independent Host thread starts with an empty table before its first
+model input. Forks, side chats and workers refer to the same family, not a
+copy. Rewind and resume never restore earlier rights. Unknown history is
+not executable. Preserve the records. No thread in a land joins a Host family.
+
+Only the operator may commit a batch against the displayed family and
+revision. Apply all changes durably or none. A canceled request, stale
+answer, lost controller or missing grant cannot authorize work. A request
+is a suggestion, not an existence oracle. The operator sees the selected
+desktop objects, rights, audience and scope. The model gets handles only.
+
+A grant identifies one file or tree on one mount. Include future ordinary
+children of a tree. Exclude first mount boundaries **both** at selection
+and in the dispatch snapshot, including same-device binds and files. A
+boundary may reveal its name and an inert placeholder, never its contents
+or the covered object. A separately approved mount has a separate handle.
+Changing the mount layout alone never authorizes a new mounted source.
+Suspend an ambiguous or replaced binding. These are route guarantees,
+not a claim that the same bytes have no other name.
+
+Every new model-directed operation requires the current family revision
+and a verified private view of that layout. Its rights are at most those
+granted and permitted by the turn. Preserve runtime and scratch as
+explicit exceptions. No cwd, home, project instructions, hooks, plugin,
+user environment, session storage or implicit file tool comes with the
+password, a broader sandbox preset or a model request. Only explicit user
+input, reviewed assets, permitted history and scoped outputs may enter
+the model context. Private operator decisions and paths stay outside it.
+An attachment provides its bytes, not a path grant. Unsupported adapters
+stay off. No retry with desktop authority.
+
+An already dispatched operation keeps its original topology and may see
+ordinary writes. Revocation does not retract disclosed bytes or terminate
+running code. Never feed a stale executor a new operation. Verify the final
+view before releasing any user-controlled payload; do not create desktop
+mountpoints. Trust the kernel, installed runtime, private controller and
+operator. A deliberate edit to files the desktop consumes can have effects
+beyond the projection.
 
 An approved external command is a separate operation. The operator sees
 the exact request and approves once. Neither the credential nor a reusable
@@ -47,7 +85,7 @@ No separation between conversations, models or tools in one land is promised.
 A connected land has ordinary network access, but no login desktop,
 operator home or sibling profiles. Application disclosure rules govern
 harness requests, not arbitrary user or model commands. A shell with
-internet access can disclose anything visible to it. Host remains full trust.
+internet access can disclose anything visible to it.
 
 A project belongs to one land. The operator and that land may edit the
 same files; the land sees neither the rest of the operator's home nor

@@ -203,6 +203,17 @@ pub async fn run_user_shell_command(
     command: String,
     timeout_ms: Option<u64>,
 ) {
+    if crate::host_files::active() {
+        let error = CodexErr::InvalidRequest(
+            "Desktop shell commands are unavailable in Host. Use /access to share files.".into(),
+        );
+        sess.send_event_raw(Event {
+            id: sub_id,
+            msg: EventMsg::Error(error.to_error_event(None)),
+        })
+        .await;
+        return;
+    }
     if let Err(error) = sess.check_agent_mail_task_start().await {
         sess.send_event_raw(Event {
             id: sub_id,

@@ -60,10 +60,10 @@ one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
 Use [land-deploy](land-deploy.md) for a command on PATH or a user service.
 Only the release land can propose a Codex channel update.
 
-`codex --host` opens a separate, full-trust desktop session after a fresh
-password challenge. It can use ChatGPT and OpenRouter where enrolled.
-`codex --host resume` sees only Host history. Host is never an entry in
-the shared roster.
+[Host](fork.md#desktop-access) has separate history and a private file view.
+After a fresh password challenge, `codex --host` starts with no desktop
+files shared. Use `/access` to grant files or trees. Host can use ChatGPT
+and OpenRouter where enrolled. It never appears in the shared roster.
 
 Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
 legacy chat. Substitute the full ID for an ambiguous name. Use

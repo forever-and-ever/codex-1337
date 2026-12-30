@@ -354,6 +354,7 @@ pub(crate) async fn resolve_client_inputs(
         content
             .into_iter()
             .map(ResolvedUserInput::from_client)
+            .map(crate::host_files::client_attachment)
             .collect()
     };
     if has_local_media {

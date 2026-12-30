@@ -43,10 +43,16 @@ use std::path::Path;
 impl ChatWidget {
     /// The transcript is prepared before the terminal reserves the Host row.
     /// Share it only with a status surface that can reserve the first cells.
-    pub(crate) fn host_footer(&self, area: Rect, viewport: Rect) -> (Rect, u16) {
+    pub(crate) fn host_footer(
+        &self,
+        area: Rect,
+        frame: &mut crate::custom_terminal::Frame<'_>,
+    ) -> (Rect, u16) {
+        let viewport = frame.area();
         if !codex_install_context::host_session::active() || area.bottom() <= viewport.bottom() {
             return (area, 0);
         }
+        frame.host_badge = Some(self.access_badge());
         if self.has_active_view()
             || self.is_read_only_view()
             || self.bottom_pane.status_line_content().is_none()
@@ -55,7 +61,7 @@ impl ChatWidget {
         }
         (
             area,
-            crate::host_session::status_start().saturating_sub(area.x),
+            crate::host_session::status_start(frame.host_badge.as_deref()).saturating_sub(area.x),
         )
     }
 

@@ -1074,6 +1074,24 @@ impl Session {
                 ));
             }
         };
+        if crate::host_files::active() {
+            // TELOS(host-file-view): a copied conversation cannot start an unrelated file table.
+            anyhow::ensure!(
+                !matches!(&initial_history, InitialHistory::Forked(_))
+                    || parent_thread_id.is_some()
+                    || forked_from_id.is_some(),
+                "Missing Host fork origin"
+            );
+            codex_host_access::attach(
+                config.codex_home.as_path(),
+                &thread_id.to_string(),
+                parent_thread_id
+                    .or(forked_from_id)
+                    .map(|id| id.to_string())
+                    .as_deref(),
+                matches!(&initial_history, InitialHistory::Resumed(_)),
+            )?;
+        }
         let required_cyber_access_programs =
             thread_extension_init.get::<crate::cyber_access_program::RequiredCyberAccessPrograms>();
         let inherited_session_id = thread_extension_init

@@ -338,6 +338,15 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Tripwire: `denied_child_permissions_require_fresh_approval` runs a real patch against a disposable file after a client omits a read-only child. See also the [grant proofs](../proofs/README.md).
 - Pressure: access precedence resolves conflicts at the same path. It is not the order of authority for intersection.
 
+### host-file-view
+
+- Telos: ask a model to work on selected desktop files without making the desktop its workspace.
+- Holds: Host authentication admits a controller, not an executor. A family shares one operator-edited table. The prompt and the dispatch registry start without personal files, even on resume or Full Access. Only a sealed view of the current table may act on files.
+- Owners: `codex-rs/host-access`, `codex-rs/core/src/host_files.rs`, `codex-rs/core/src/tools/spec_plan/host.rs`, `codex-rs/tui/src/chatwidget/host_access.rs`.
+- Tripwire: `governed_host_wire_and_replay`, `only_a_live_family_decision_releases_a_command`, `only_the_review_screen_commits_the_selected_paths`, `codex-rs/host-access/test_mounts.py`.
+- Pressure: new prompt inputs, native tools and thread startup routes must not inherit the controller's filesystem.
+- Evidence: [Host file access](../semantics.md#host-file-access).
+
 ### startup-tool-ceiling
 
 - Telos: an ephemeral utility model receives data without acquiring tool authority through configuration or provider changes.
@@ -870,7 +879,7 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/client.rs`: context-feed
 - `codex-rs/core/src/compact_model_fallback.rs`: compaction-stops-on-uncertainty
 - `codex-rs/core/src/compact_remote_v2.rs`: compaction-stops-on-uncertainty, compaction-is-not-input, context-feed
-- `codex-rs/core/src/config/mod.rs`: adapter-not-transport
+- `codex-rs/core/src/config/mod.rs`: adapter-not-transport, host-file-view
 - `codex-rs/core/src/context/world_state/mod.rs`: mcp-roster
 - `codex-rs/core/src/mcp_tool_call.rs`: human-only-facts, catalog-at-model-boundaries
 - `codex-rs/core/src/responses_retry.rs`: backpressure-waits
@@ -889,13 +898,13 @@ Upstream files, where merge conflicts arise:
 - `codex-rs/core/src/tools/handlers/shell_spec.rs`: standing-context-trims, agent-bash
 - `codex-rs/shell-command/src/agent_shell.rs`: agent-bash
 - `codex-rs/code-mode-protocol/src/sh.rs`: agent-bash
-- `codex-rs/core/src/session/session.rs`: agent-bash, startup-tool-ceiling, context-feed
+- `codex-rs/core/src/session/session.rs`: agent-bash, startup-tool-ceiling, context-feed, host-file-view
 - `codex-rs/core/src/state/session.rs`: interleaved-turn-accounting, context-feed
 - `codex-rs/exec-server-protocol/src/protocol.rs`: agent-bash
 - `codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs`: standing-context-trims, local-coprocessor
 - `codex-rs/core/src/tools/parallel.rs`: response-order-fences
 - `codex-rs/core/src/tools/runtimes/unified_exec.rs`: local-coprocessor
-- `codex-rs/core/src/tools/spec_plan.rs`: mcp-roster, standing-context-trims, turn-economy, local-coprocessor, response-order-fences, startup-tool-ceiling
+- `codex-rs/core/src/tools/spec_plan.rs`: mcp-roster, standing-context-trims, turn-economy, local-coprocessor, response-order-fences, startup-tool-ceiling, host-file-view
 - `codex-rs/core/src/tools/router.rs`: mcp-roster
 - `codex-rs/core/src/unified_exec/process_manager.rs`: local-coprocessor, alarm-watched-sessions
 - `codex-rs/ext/queue/src/service.rs`: server-hosted-agents
@@ -1249,7 +1258,7 @@ Fork-owned files, absent upstream:
 
 - `codex-rs/protocol/src/hook_selector.rs`: canonical-tool-identity
 - `codex-rs/hooks/src/engine/selection.rs`: canonical-tool-identity
-- `codex-rs/core/src/tool_policy.rs`: canonical-tool-identity, startup-tool-ceiling
+- `codex-rs/core/src/tool_policy.rs`: canonical-tool-identity, startup-tool-ceiling, host-file-view
 - `codex-rs/protocol/src/tool_policy.rs`: startup-tool-ceiling
 - `codex-rs/exec/src/web_search_only.rs`: startup-tool-ceiling
 - `codex-rs/ext/skills/src/extension.rs`: startup-tool-ceiling
@@ -1357,7 +1366,7 @@ Fork-owned files, absent upstream:
 - `codex-rs/thread-store/src/local/rollout_lineage.rs`: framed-rollouts, history-pruning
 - `codex-rs/thread-store/src/local/live_writer.rs`: framed-rollouts, history-pruning
 - `codex-rs/thread-store/src/local/rollout_migration/publish.rs`: framed-rollouts
-- `codex-rs/core/src/thread_manager.rs`: framed-rollouts, history-pruning
+- `codex-rs/core/src/thread_manager.rs`: framed-rollouts, history-pruning, host-file-view
 - `codex-rs/app-server/src/request_processors/rollout.rs`: framed-rollouts
 - `codex-rs/tui/src/resume_picker_transcript_preview.rs`: framed-rollouts
 - `codex-rs/thread-store/src/local/thread_history.rs`: history-pruning

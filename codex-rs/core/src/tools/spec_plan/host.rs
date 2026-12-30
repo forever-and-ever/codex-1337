@@ -1,0 +1,267 @@
+//! Closed registry: never build the desktop-capable plan and then try to
+//! subtract things from it. Only the file family can hand an action to Linux.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use codex_extension_api::ToolPolicy;
+use codex_host_access::Action;
+use codex_host_access::Suggestion;
+use codex_prompts::ResolvedModelMessages;
+use codex_protocol::protocol::AskForApproval;
+use codex_protocol::tool_policy::ToolPolicyCeiling;
+use codex_tools::FunctionCallError;
+use codex_tools::JsonSchema;
+use codex_tools::JsonToolOutput;
+use codex_tools::ResponsesApiTool;
+use codex_tools::ToolExecutor;
+use codex_tools::ToolExecutorFuture;
+use codex_tools::ToolExposure;
+use codex_tools::ToolName;
+use codex_tools::ToolSpec;
+use serde::Deserialize;
+use serde_json::Value;
+use serde_json::json;
+
+use crate::tools::context::ToolInvocation;
+use crate::tools::context::ToolPayload;
+use crate::tools::registry::CoreToolRuntime;
+use crate::tools::registry::ToolRegistry;
+
+pub(super) fn router(
+    turn: &super::TurnContext,
+    model: &super::ModelInfo,
+    policy: &Arc<ToolPolicy>,
+    ceiling: Option<ToolPolicyCeiling>,
+) -> super::CodexResult<super::ToolRouter> {
+    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(policy));
+    registry.host_only = true;
+    if ceiling.is_none() && !policy.dynamic_tools_only() && !policy.require_managed_sandbox {
+        let features = turn.config.features.get();
+        registry.add(super::WorkStatusHandler);
+        registry.add(super::CurrentTimeHandler);
+        if turn.config.update_plan_enabled {
+            registry.add(super::PlanHandler);
+        }
+        if turn.config.experimental_request_user_input_enabled {
+            registry.add_with_exposure(
+                super::RequestUserInputHandler {
+                    available_modes: super::request_user_input_available_modes(features),
+                },
+                ToolExposure::DirectModelOnly,
+            );
+        }
+        if !turn.root_capabilities_restricted
+            && features.enabled(super::Feature::SendMessageToUserAsync)
+        {
+            registry.add(super::SendMessageToUserAsyncHandler::new(
+                ResolvedModelMessages::from_model(model).send_message_to_user_async(),
+            ));
+        }
+        crate::tools::handlers::pins::register(&mut registry, false);
+        if crate::tools::handlers::public_page::available(turn) {
+            registry.add(crate::tools::handlers::public_page::Reader::Open);
+            registry.add(crate::tools::handlers::public_page::Reader::Read);
+        }
+        for tool in [
+            FileTool::List,
+            FileTool::Request,
+            FileTool::Exec,
+            FileTool::Read,
+            FileTool::Save,
+        ] {
+            registry.add_with_exposure(tool, ToolExposure::DirectModelOnly);
+        }
+    }
+    super::assemble_tool_router(
+        turn,
+        model,
+        registry,
+        Vec::new(),
+        super::ToolMode::Direct,
+        BTreeMap::new(),
+        None,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum FileTool {
+    List,
+    Request,
+    Exec,
+    Read,
+    Save,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    paths: Vec<Suggestion>,
+}
+
+impl FileTool {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::List => "list_access",
+            Self::Request => "request_file_access",
+            Self::Exec => "host_exec",
+            Self::Read => "read_file",
+            Self::Save => "save_file",
+        }
+    }
+
+    async fn run(self, invocation: &ToolInvocation) -> Result<Value, FunctionCallError> {
+        let ToolPayload::Function { arguments } = &invocation.payload else {
+            return Err(fault("Expected JSON arguments."));
+        };
+        let family = codex_host_access::family(&invocation.session.thread_id().to_string())
+            .map_err(|_| fault("No active Host family."))?;
+        match self {
+            Self::List => {
+                return family
+                    .handles()
+                    .map(|files| json!(files))
+                    .map_err(|_| fault("File table unavailable."));
+            }
+            Self::Request => {
+                let request: Request = serde_json::from_str(arguments)
+                    .map_err(|_| fault("Expected paths with an alias and reason."))?;
+                let reply = family.request(request.paths)
+                    .map_err(|_| fault("Request pending or invalid. Use 1–16 unique short aliases and a reason for each."))?;
+                return reply
+                    .answer()
+                    .await
+                    .map(|files| json!(files))
+                    .map_err(|_| fault("Request declined or cancelled."));
+            }
+            Self::Exec | Self::Read | Self::Save => {}
+        }
+        let step = &invocation.step_context;
+        let limits = step
+            .turn
+            .permission_profile_for_environments(&step.environments)
+            .file_system_sandbox_policy();
+        if !limits.has_full_disk_read_access()
+            || matches!(
+                step.settings.approval_policy(),
+                AskForApproval::UnlessTrusted
+            )
+        {
+            return Err(fault(
+                "This permission profile does not permit a Host file view.",
+            ));
+        }
+        let write = limits.has_full_disk_write_access();
+        let parse = || fault("Invalid arguments for this Host tool.");
+        let action = match self {
+            Self::Read => Action::Read(serde_json::from_str(arguments).map_err(|_| parse())?),
+            Self::Save if write => {
+                Action::Save(serde_json::from_str(arguments).map_err(|_| parse())?)
+            }
+            Self::Save => {
+                return Err(fault(
+                    "The current permission profile limits grants to read-only.",
+                ));
+            }
+            Self::Exec => Action::Exec(serde_json::from_str(arguments).map_err(|_| parse())?),
+            Self::List | Self::Request => return Err(parse()),
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(120), family.run(action, write))
+            .await.map_err(|_| fault("Host action exceeded two minutes."))?
+            .map_err(|_| fault("Cannot prepare this view. Ask the user to check /access for changed files or mounts."))?;
+        Ok(json!(outcome))
+    }
+}
+
+impl ToolExecutor<ToolInvocation> for FileTool {
+    fn tool_name(&self) -> ToolName {
+        ToolName::plain(self.name())
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let path = || JsonSchema::string(Some("Path inside /files or /work".into()));
+        let (description, fields, required) = match self {
+            Self::List => (
+                "List shared file handles for this chat family.",
+                BTreeMap::new(),
+                vec![],
+            ),
+            Self::Exec => (
+                "Run Bash in private /work with the current file grants. Foreground only; 120s, 64 KiB output. Python 3 (stdlib) and basic Unix tools; no network.",
+                BTreeMap::from([("command".into(), JsonSchema::string(None))]),
+                vec!["command".into()],
+            ),
+            Self::Read => (
+                "Read a file in the current view (up to 64 KiB).",
+                BTreeMap::from([("path".into(), path())]),
+                vec!["path".into()],
+            ),
+            Self::Save => (
+                "Write UTF-8 text in place; the file must be writable. Overwrites the entire file.",
+                BTreeMap::from([
+                    ("path".into(), path()),
+                    ("text".into(), JsonSchema::string(None)),
+                ]),
+                vec!["path".into(), "text".into()],
+            ),
+            Self::Request => {
+                let row = JsonSchema::object(
+                    BTreeMap::from([
+                        (
+                            "alias".into(),
+                            JsonSchema::string(Some("Short name under /files, e.g. unit".into())),
+                        ),
+                        (
+                            "reason".into(),
+                            JsonSchema::string(Some("What you need and why".into())),
+                        ),
+                        (
+                            "path".into(),
+                            JsonSchema::string(Some(
+                                "Optional desktop path hint for the user".into(),
+                            )),
+                        ),
+                        (
+                            "read_only".into(),
+                            JsonSchema::boolean(Some(
+                                "Request read-only instead of read/write".into(),
+                            )),
+                        ),
+                    ]),
+                    Some(vec!["alias".into(), "reason".into()]),
+                    Some(false.into()),
+                );
+                (
+                    "Ask the user for shared access. Batch related paths; wait for one decision.",
+                    BTreeMap::from([("paths".into(), JsonSchema::array(row, None))]),
+                    vec!["paths".into()],
+                )
+            }
+        };
+        ToolSpec::Function(ResponsesApiTool {
+            name: self.name().into(),
+            description: description.into(),
+            strict: false,
+            defer_loading: None,
+            parameters: JsonSchema::object(fields, Some(required), Some(false.into())),
+            output_schema: None,
+        })
+    }
+
+    fn handle(&self, invocation: ToolInvocation) -> ToolExecutorFuture<'_> {
+        Box::pin(async move {
+            let output = tokio::select! {
+                biased;
+                () = invocation.cancellation_token.cancelled() => return Err(fault("Cancelled.")),
+                result = self.run(&invocation) => result?,
+            };
+            Ok(Box::new(JsonToolOutput::new(output)) as Box<dyn codex_tools::ToolOutput>)
+        })
+    }
+}
+
+impl CoreToolRuntime for FileTool {}
+
+fn fault(message: &str) -> FunctionCallError {
+    FunctionCallError::RespondToModel(message.into())
+}

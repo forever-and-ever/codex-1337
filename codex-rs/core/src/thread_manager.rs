@@ -3108,6 +3108,11 @@ impl ThreadManagerState {
                     SessionIsolation::Inherit
                 }
             });
+        let isolation = if crate::host_files::active() && isolation == SessionIsolation::Inherit {
+            SessionIsolation::Isolated
+        } else {
+            isolation
+        };
         thread_extension_init.insert(isolation);
         let environment_requests = environment_requests
             .or_else(|| {

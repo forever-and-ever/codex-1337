@@ -454,6 +454,7 @@ impl RegisteredTool {
 
 #[derive(Default)]
 pub struct ToolRegistry {
+    pub(in crate::tools) host_only: bool,
     tools: IndexMap<ToolName, RegisteredTool>,
     functions_namespace_function_prefixes: FunctionsNamespaceFunctionPrefixes,
     first_collision: Option<ToolName>,

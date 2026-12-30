@@ -19,6 +19,7 @@ pub enum SlashCommand {
     Daybreak,
     Permissions,
     Lands,
+    Access,
     Yolo,
     Keymap,
     Vim,
@@ -97,6 +98,7 @@ impl SlashCommand {
     pub fn description(self) -> &'static str {
         match self {
             SlashCommand::Lands => "manage land access and request a land",
+            SlashCommand::Access => "review files shared with this Host family",
             SlashCommand::Config => "configure Codex preferences",
             SlashCommand::Slow => {
                 "use OpenRouter batch inference; /slow off restores live requests"
@@ -265,7 +267,7 @@ impl SlashCommand {
     pub(crate) fn available_when_disconnected(self) -> bool {
         matches!(
             self,
-            Self::Warnings | Self::Config | Self::Lands | Self::Pins | Self::Quit
+            Self::Warnings | Self::Config | Self::Lands | Self::Access | Self::Pins | Self::Quit
         )
     }
 
@@ -363,7 +365,10 @@ impl SlashCommand {
             SlashCommand::Farm | SlashCommand::FarmFresh | SlashCommand::Jira => true,
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
-            SlashCommand::Agents | SlashCommand::MultiAgents | SlashCommand::Lands => true,
+            SlashCommand::Agents
+            | SlashCommand::MultiAgents
+            | SlashCommand::Lands
+            | SlashCommand::Access => true,
             SlashCommand::Shimmer | SlashCommand::Theme => true,
             SlashCommand::Config => false,
         }
@@ -375,6 +380,7 @@ impl SlashCommand {
             SlashCommand::App => cfg!(any(target_os = "macos", target_os = "windows")),
             SlashCommand::Voice => true,
             SlashCommand::Lands => crate::controller::active(),
+            SlashCommand::Access => codex_install_context::host_session::active(),
             SlashCommand::Recap => crate::controller::auxiliary_threads(),
             SlashCommand::Rollout | SlashCommand::TestApproval => cfg!(debug_assertions),
             _ => true,
