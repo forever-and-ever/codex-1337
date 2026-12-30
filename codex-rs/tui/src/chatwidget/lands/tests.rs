@@ -1,0 +1,121 @@
+use super::*;
+use crate::keymap::RuntimeKeymap;
+use codex_app_server_protocol::AskForApproval;
+use codex_app_server_protocol::ThreadStartParams;
+use crossterm::event::KeyCode;
+use pretty_assertions::assert_eq;
+use serde_json::json;
+use std::fs;
+use tokio::sync::mpsc::unbounded_channel;
+
+fn press(view: &mut Lands<'_>, keys: &[KeyCode]) {
+    let area = Rect::new(0, 0, 72, 16);
+    for &key in keys {
+        view.render(area, &mut Buffer::empty(area));
+        view.handle_key_event(key.into());
+    }
+}
+
+#[test]
+fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<()> {
+    use KeyCode::Down;
+    use KeyCode::Enter;
+    use KeyCode::Esc;
+
+    let root = tempfile::tempdir()?;
+    let store = access::Store {
+        ceilings: &root.path().join("ceilings"),
+        choices: &root.path().join("choices"),
+    };
+    let requests = root.path().join("requests");
+    let id = "eeeeeeeeeeeeeeeeeeeeeeee";
+    let file = format!("{id}.json");
+    for directory in [store.ceilings, store.choices] {
+        fs::create_dir(directory)?;
+        fs::write(
+            directory.join(&file),
+            json!({
+                "id":id, "providers":{"chatgpt":true,"claude":false,"openrouter":true},
+                "tools":"full-access"
+            })
+            .to_string(),
+        )?;
+    }
+    let read = || LandAccess::read(store.ceilings, store.choices, id);
+    let old = read()?;
+    let (tx, rx) = unbounded_channel();
+    let mut view = Lands::new(
+        Catalog {
+            lands: vec![Land {
+                label: "Demo",
+                local_id: Some(id),
+            }],
+            store,
+            requests: &requests,
+        },
+        AppEventSender::new(tx),
+        RuntimeKeymap::default_list(),
+    );
+    let mut params = ThreadStartParams {
+        ambient_permissions: true,
+        ..Default::default()
+    };
+    store.apply(id, &mut params)?;
+    assert_eq!(params.permissions.as_deref(), Some(":danger-full-access"));
+    assert_eq!(params.approval_policy, Some(AskForApproval::Never));
+
+    press(&mut view, &[Enter, Enter, Esc]);
+    assert_eq!(read()?, old);
+    // The blocked provider is visible but cannot be selected.
+    press(&mut view, &[Enter, Enter, Down, Down, Enter, Down, Enter]);
+    let saved = read()?;
+    assert_eq!(
+        saved.providers(&Scope {
+            chatgpt: true,
+            claude: true,
+            openrouter: false
+        }),
+        Scope::default()
+    );
+    assert!(saved.choice.providers.openrouter);
+    assert!(!saved.choice.providers.claude);
+    assert!(store.save(&old, &old.choice).is_err());
+    assert_eq!(read()?, saved);
+    params.ambient_permissions = false;
+    store.apply(id, &mut params)?;
+    assert_eq!(params.permissions.as_deref(), Some(":danger-full-access"));
+    params.ambient_permissions = true;
+    store.apply(id, &mut params)?;
+    assert_eq!(params.permissions.as_deref(), Some(":read-only"));
+    assert_eq!(params.approval_policy, Some(AskForApproval::OnRequest));
+
+    press(&mut view, &[Down, Enter]);
+    assert!(view.handle_paste("CAD".into()));
+    press(
+        &mut view,
+        &[Enter, Enter, Down, Down, Down, Enter, Down, Enter],
+    );
+    let request = fs::read(requests.join("cad.json"))?;
+    let roster = json!([{"label":"Demo","id":id,"address":"local","directory":"/work"}]);
+    let plan = provision::land_plan(&serde_json::to_vec(&roster)?, &request)?;
+    assert_eq!(plan["git"]["mode"], "developer");
+    assert_eq!(
+        plan["initial_access"]["providers"],
+        json!({"chatgpt":true,"claude":false,"openrouter":false})
+    );
+    assert_eq!(plan["append_after_checks"]["label"], "CAD");
+    assert_eq!(read()?, saved);
+    assert!(rx.is_empty());
+
+    // A tighter ceiling must constrain a saved choice without a second save.
+    let mut ceiling = saved.ceiling;
+    ceiling.providers.openrouter = false;
+    ceiling.tools = Tools::Workspace;
+    fs::write(store.ceilings.join(&file), serde_json::to_vec(&ceiling)?)?;
+    fs::write(store.choices.join(&file), serde_json::to_vec(&old.choice)?)?;
+    store.apply(id, &mut params)?;
+    assert_eq!(params.permissions.as_deref(), Some(":workspace"));
+    assert_eq!(read()?.providers(&old.choice.providers), ceiling.providers);
+    assert!(store.save(&old, &old.choice).is_err());
+    Ok(())
+}

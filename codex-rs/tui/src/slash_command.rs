@@ -18,6 +18,7 @@ pub enum SlashCommand {
     Presets,
     Daybreak,
     Permissions,
+    Lands,
     Yolo,
     Keymap,
     Vim,
@@ -95,6 +96,7 @@ impl SlashCommand {
     /// User-visible description shown in the popup.
     pub fn description(self) -> &'static str {
         match self {
+            SlashCommand::Lands => "manage land access and request a land",
             SlashCommand::Config => "configure Codex preferences",
             SlashCommand::Slow => {
                 "use OpenRouter batch inference; /slow off restores live requests"
@@ -263,7 +265,7 @@ impl SlashCommand {
     pub(crate) fn available_when_disconnected(self) -> bool {
         matches!(
             self,
-            Self::Warnings | Self::Config | Self::Pins | Self::Quit
+            Self::Warnings | Self::Config | Self::Lands | Self::Pins | Self::Quit
         )
     }
 
@@ -272,6 +274,7 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Account
+                | SlashCommand::Lands
                 | SlashCommand::New
                 | SlashCommand::Clear
                 | SlashCommand::Resume
@@ -360,7 +363,7 @@ impl SlashCommand {
             SlashCommand::Farm | SlashCommand::FarmFresh | SlashCommand::Jira => true,
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
-            SlashCommand::Agents | SlashCommand::MultiAgents => true,
+            SlashCommand::Agents | SlashCommand::MultiAgents | SlashCommand::Lands => true,
             SlashCommand::Shimmer | SlashCommand::Theme => true,
             SlashCommand::Config => false,
         }
@@ -371,6 +374,7 @@ impl SlashCommand {
             SlashCommand::Copy => !cfg!(target_os = "android"),
             SlashCommand::App => cfg!(any(target_os = "macos", target_os = "windows")),
             SlashCommand::Voice => true,
+            SlashCommand::Lands => crate::controller::active(),
             SlashCommand::Recap => crate::controller::auxiliary_threads(),
             SlashCommand::Rollout | SlashCommand::TestApproval => cfg!(debug_assertions),
             _ => true,

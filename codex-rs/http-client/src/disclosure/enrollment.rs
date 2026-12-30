@@ -17,7 +17,7 @@ struct Profile {
     credentials: Vec<Enrollment>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
     pub chatgpt: bool,
