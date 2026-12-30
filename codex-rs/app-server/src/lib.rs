@@ -746,8 +746,15 @@ pub async fn run_main_with_transport_options(
         WebSocketCompression::Plain
     };
     let single_client_mode = matches!(&transport, AppServerTransport::Stdio);
-    let mut signals =
+    let signals =
         shutdown_signals(runtime_options.install_shutdown_signal_handler && !single_client_mode)?;
+    #[cfg(target_os = "linux")]
+    let signals = if land {
+        shutdown::land_signals(signals)
+    } else {
+        signals
+    };
+    let mut signals = signals;
     let (handoff, final_signals) = oneshot::channel();
     let mut app_server_client_name_rx = None;
 

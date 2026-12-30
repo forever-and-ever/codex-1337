@@ -19,6 +19,8 @@ The worker has no desktop connection. To request installation of a single
 executable, run `land-install FILE [--name NAME]` in the land. The operator
 sees the origin, destination and digest before deciding. Approval replaces
 one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
+Use [land-deploy](land-deploy.md) for a command on PATH, a user service or
+a Codex channel update.
 
 `codex --host` opens a separate, full-trust desktop session after a fresh
 password challenge. Its model requests go only to OpenRouter. Host is
@@ -220,6 +222,8 @@ socket at `/run/codex-land-install`. A socket-activated operator service
 runs `install.py serve LABEL LINUX_USER` with the connection on stdin.
 It checks the peer UID and uses the operator's installed approval helper.
 Never forward the general desktop approval socket to a worker.
+For broader installs, [enable deployment](land-deploy.md#desktop-setup)
+on that socket.
 
 ### Fixed enrollment for a rehearsal
 
