@@ -30,6 +30,12 @@ An approved external command is a separate operation. The operator sees
 the exact request and approves once. Neither the credential nor a reusable
 grant travels back to the caller.
 
+Missing automatic workspace metadata stays protected from first creation.
+At the filesystem root alone the kernel may already preclude creation:
+an inherited read-only mount, or a root-owned directory the unprivileged
+caller cannot modify. In that case create no placeholder. Keep existing
+entries, symlinks and explicit restrictions in the mount plan.
+
 ## Lands
 
 A land is one set of mutually visible work under one Linux account.

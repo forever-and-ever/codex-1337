@@ -867,6 +867,13 @@ pub(crate) fn create_filesystem_plan(
             }
             deferred_by_path.sort_by_key(|path, _| path_depth(path));
             for (subpath, deferred) in deferred_by_path {
+                if subpath.file_name().is_some_and(is_protected_metadata_name)
+                    && crate::linux_run_main::mountpoint_reaper::root_blocks_creation(&subpath)
+                    && !file_system_sandbox_policy
+                        .has_explicit_non_write_entry_for_local_path_with_cwd(&subpath, cwd)
+                {
+                    continue;
+                }
                 if let Some(symlink) =
                     first_writable_symlink_component_in_path(&subpath, &allowed_write_paths)
                 {

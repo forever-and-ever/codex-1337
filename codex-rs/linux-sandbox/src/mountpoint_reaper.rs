@@ -105,6 +105,27 @@ pub(super) fn runtime_directory() -> std::io::Result<PathBuf> {
     codex_uds::prepare_user_runtime_directory()
 }
 
+/// Only / has no replaceable ancestor. Do not reserve a missing name there
+/// if the caller can neither create entries nor change the root's permissions.
+/// Existing entries (including dangling links) still need their own mounts.
+pub(crate) fn root_blocks_creation(path: &Path) -> bool {
+    let root = Path::new("/");
+    if path.parent() != Some(root)
+        || !fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return false;
+    }
+    match rustix::fs::accessat(CWD, root, rustix::fs::Access::WRITE_OK, AtFlags::EACCESS) {
+        Err(Errno::ROFS) => true,
+        Err(Errno::ACCESS) => {
+            !rustix::process::geteuid().is_root()
+                && fs::metadata(root).is_ok_and(|info| info.uid() == 0 && info.mode() & 0o022 == 0)
+        }
+        _ => false,
+    }
+}
+
 /// What a registry marker asserts about its registrant's hold on a path; its
 /// first line, in the upstream marker format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
