@@ -15,17 +15,18 @@ BROKER = "/opt/deploy.py"
 APPROVER = r"""
 import sys, subprocess
 from pathlib import Path
-assert sys.argv[1:3] == ["request","user"]
-text = sys.argv[3]
+assert sys.argv[1] == "request-review"
+text = sys.stdin.read()
+assert "ExecStart=" not in " ".join(sys.argv)
 assert text.startswith("Desktop deployment · ")
 with open("reviews","a") as out: print(text,file=out)
 if Path("decline").exists():
     sys.exit(1)
 if Path("change").exists():
-    (Path(sys.argv[8])/"bin/demo").write_text("unexpected")
+    (Path(sys.argv[6])/"bin/demo").write_text("unexpected")
 if Path("edit").exists():
     Path(".local/bin/demo").write_text("manual edit")
-sys.exit(subprocess.run(sys.argv[4:]).returncode)
+sys.exit(subprocess.run(sys.argv[2:]).returncode)
 """
 
 MANAGER = r"""#!/usr/bin/python3 -ISB
@@ -36,6 +37,8 @@ args=sys.argv[3:]
 if args[0]=="show":
     if "--property=UnitPath" in args:
         print(Path.cwd()/".config/systemd/user","/usr/lib/systemd/user")
+    elif "--property=DropInPaths" in args:
+        print("")
     else:
         path=Path.cwd()/".config/systemd/user"/args[1]
         print(path if "--property=FragmentPath" in args else ("loaded" if path.exists() else "not-found"))
@@ -178,6 +181,14 @@ def product() -> None:
     unit.write_text(
         "[Service]\nExecStart=/usr/bin/true\n[Install]\nAlso=unrelated.service\n"
     )
+    for dropin in ("service.d", "demo-.service.d", "demo-job.service.d"):
+        inherited = Path(".config/systemd/user") / dropin
+        inherited.mkdir(parents=True)
+        child = Path("demo-job.service")
+        child.write_bytes(unit.read_bytes())
+        exercise("--unit", str(child), success=False)
+        assert not (inherited.parent / child.name).exists()
+        inherited.rmdir()
     exercise("demo", "--unit", str(unit), "--enable-now")
     assert "│ ExecStart=/usr/bin/true" in Path("reviews").read_text()
     assert target.read_text() == "next"
@@ -199,8 +210,62 @@ def product() -> None:
     Path("edit").unlink()
     exercise("demo", success=False)
     assert target.read_text() == "manual edit"
+    import runpy
+
+    app = runpy.run_path(BROKER)
+    # Simulate a desktop edit after the final plan, and process death
+    # after publication but before retiring the transaction.
+    source = Path("incoming/bin/fixture")
+    source.parent.mkdir(parents=True)
+    fixture = source.parent.parent.parent / ".local/bin/fixture"
+    source.write_text("one")
+    app["inspect"](source, "test", app["Action"].INSTALL)
+
+    def stage():
+        app["PENDING"].mkdir()
+        app["inspect"](source, "test", app["Action"].INSTALL).install()
+
+    stage()
+    app["retire_products"]()
+    source.write_text("two")
+    stage()
+    assert fixture.read_text() == "two"
+    app["recover_products"]()
+    assert fixture.read_text() == "one"
+    source.write_text("interrupted")
+    stage()
+    pending = app["PENDING"]
+    fixture.rename(pending / "bin.withdrawn")
+    app["recover_products"]()
+    assert fixture.read_text() == "one"
+    source.write_text("three")
+    prepared = app["inspect"](source, "test", app["Action"].INSTALL)
+    fixture.write_text("desktop")
+    try:
+        app["Products"](app["Action"].INSTALL, (prepared,)).apply()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("intervening desktop edit accepted")
+    assert fixture.read_text() == "desktop" and not pending.exists()
+    fresh = source.with_name("fresh")
+    fresh.write_text("install")
+    pending.mkdir()
+    app["inspect"](fresh, "test", app["Action"].INSTALL).install()
+    fixture.with_name("fresh").unlink()
+    withdrawn = pending / "bin.withdrawn"
+    withdrawn.write_text("another desktop edit")
+    try:
+        app["recover_products"]()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("foreign withdrawal discarded on recovery")
+    assert withdrawn.read_text() == "another desktop edit"
+    withdrawn.unlink()
+    app["recover_products"]()
     print(
-        "Products: decline, stale approvals, ownership, PATH and service lifecycle passed."
+        "Products: approval, competing edits, recovery, inherited overrides and lifecycle passed."
     )
 
 
@@ -261,8 +326,34 @@ def channel() -> None:
         ["/usr/bin/python3", "-ISB", BROKER, "rollback", "production"], check=True
     )
     assert current.resolve().name == first
+    # A crash preparing a third selection must leave the active rollback pair usable.
+    (switch / ("before-" + "e" * 64)).symlink_to("../" + first)
+    data["rollback"](data["Action"].PRODUCTION)
+    assert current.resolve().name == second
+    linked = current / "distribution"
+    copy = Path("same-content")
+    linked.rename(copy)
+    linked.symlink_to(copy.absolute())
+    try:
+        data["verify_release"](current.resolve(), second)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("release followed a linked manifest")
+    copy.rename(linked)
+    target = current / "libexec/releases/current/backend"
+    target.unlink()
+    target.write_text("foreign")
+    data["rollback"](data["Action"].PRODUCTION)
+    try:
+        data["rollback"](data["Action"].PRODUCTION)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unexpected worker alias accepted")
+    assert current.resolve().name == first
     print(
-        "Release: channel, checksums, review binding, worker payload and rollback passed."
+        "Release: channel, review binding, worker payload and interrupted rollback passed."
     )
 
 

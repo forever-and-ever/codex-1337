@@ -59,7 +59,9 @@ previous installation, the exact bytes and the requested actions to one
 fresh operator decision. Neither a name nor an earlier decision conveys
 ownership. A land can introduce a command or user service and update its
 own unchanged installations. It cannot replace or shadow another command
-or unit. An intervening change invalidates the decision.
+or unit. An intervening change invalidates the decision. Until publication
+commits, retain the prior files. Recovery restores only unchanged names,
+never discards competing edits, and never replays activation.
 
 Publication puts a command on the operator's PATH without running it.
 An arbitrary user unit is executable desktop code. Show its contents and

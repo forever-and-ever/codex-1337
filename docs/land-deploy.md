@@ -16,7 +16,13 @@ installed snapshots.
 
 Commands go in `~/.local/bin`, units in `~/.config/systemd/user`.
 Choose a free name. Updates require an unchanged installation by the same
-land. A file edited on the desktop belongs to the operator.
+land. A file edited on the desktop belongs to the operator. Choose a
+service name without inherited systemd overrides.
+
+If publication was interrupted, run the installed `deploy.py recover`
+on the desktop. It restores the previous files, never starts a service,
+and stops on competing edits. In that case inspect
+`~/.local/state/land-deploy/pending` before trying again.
 
 By default the broker only publishes files. `--enable-now` adds a new
 service to `default.target` and starts it, ignoring `[Install]`. Use

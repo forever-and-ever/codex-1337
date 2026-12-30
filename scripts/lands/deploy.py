@@ -22,6 +22,7 @@ COMMANDS = HOME / ".local/bin"
 UNITS = HOME / ".config/systemd/user"
 STATE = HOME / ".local/state/land-deploy"
 CHANNELS = Path("/var/lib/codex-lands/channels")
+PENDING = STATE / "pending"
 SOURCE = Path(__file__).resolve()
 ATTR = "user.land-deploy"
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
@@ -244,6 +245,22 @@ def unit_paths() -> set[Path]:
     return paths
 
 
+def no_overrides(name: str) -> None:
+    # systemd inherits service.d and every dash-truncated prefix, not only NAME.d.
+    overrides = {"service.d", name + ".d"}
+    overrides.update(
+        name[: i + 1] + ".service.d" for i, ch in enumerate(name) if ch == "-"
+    )
+    require(
+        not any(exists(root / d) for root in unit_paths() for d in overrides),
+        "Service has inherited overrides.",
+    )
+    require(
+        not manager("show", name, "--property=DropInPaths", "--value"),
+        "Service has loaded overrides.",
+    )
+
+
 def command_paths() -> set[Path]:
     paths = {Path(p) for p in os.get_exec_path()}
     require(all(p.is_absolute() for p in paths), "Relative command path.")
@@ -258,6 +275,10 @@ def exists(path: Path) -> bool:
         return False
 
 
+def identity(target: Path, info: os.stat_result, checksum: str) -> bytes:
+    return f":{target}:{info.st_dev}:{info.st_ino}:{info.st_mode}:{checksum}".encode()
+
+
 @dataclass(frozen=True, slots=True)
 class Product:
     source: Path
@@ -266,8 +287,20 @@ class Product:
     after: str
     owner: str
 
-    def stamp(self, checksum: str) -> bytes:
-        return f"{self.owner}:{self.target}:{checksum}".encode()
+    def stamp(self, path: Path, checksum: str) -> bytes:
+        info = path.lstat()
+        require(
+            stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid(),
+            "Unmanaged target.",
+        )
+        return self.owner.encode() + identity(self.target, info, checksum)
+
+    def verify(self, path: Path, checksum: str) -> None:
+        require(
+            os.getxattr(path, ATTR, follow_symlinks=False) == self.stamp(path, checksum)
+            and digest(path) == checksum,
+            "Not this land's unchanged installation.",
+        )
 
     @property
     def service(self) -> bool:
@@ -289,14 +322,75 @@ class Product:
 
     def install(self) -> None:
         self.target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.setxattr(self.source, ATTR, self.stamp(self.after))
+        require(
+            self.target.parent.resolve() == self.target.parent,
+            "Linked installation directory.",
+        )
         self.source.chmod(0o600 if self.service else 0o700)
+        os.setxattr(self.source, ATTR, self.stamp(self.source, self.after))
         with self.source.open("rb") as data:
             os.fsync(data.fileno())
-        if self.before is None:
-            os.link(self.source, self.target)
-        else:
-            self.source.replace(self.target)
+        # Take custody before checking the incumbent. No rename ever overwrites
+        # a desktop path. The new hard link is also the undo record.
+        slot = PENDING / self.source.parent.name
+        slot.mkdir()
+        proposed = slot / self.target.name
+        self.source.rename(proposed)
+        if self.before is not None:
+            displaced = PENDING / (slot.name + ".old")
+            self.target.rename(displaced)
+            self.verify(displaced, self.before)
+            require(displaced.lstat().st_nlink == 1, "Incumbent has other links.")
+        os.link(proposed, self.target)
+        self.verify(self.target, self.after)
+
+
+def recover_products() -> None:
+    """Roll back only our links. Keep a competing edit and its predecessor for the operator."""
+    if not exists(PENDING):
+        return
+    for kind, base in (("unit", UNITS), ("bin", COMMANDS)):
+        slot = PENDING / kind
+        if not exists(slot):
+            continue
+        for proposed in slot.iterdir():
+            target = base / proposed.name
+            displaced = PENDING / (kind + ".old")
+            moved = PENDING / (kind + ".withdrawn")
+            installed = exists(target) and os.path.samestat(
+                target.lstat(), proposed.lstat()
+            )
+            if installed or exists(moved):
+                # An editor may have changed our inode rather than replaced it.
+                stamp = os.getxattr(proposed, ATTR)
+                info = proposed.lstat()
+                require(
+                    stamp.endswith(identity(target, info, digest(proposed))),
+                    "Installation edited during publication; inspect pending.",
+                )
+                if installed:
+                    require(not exists(moved), "Concurrent edit; inspect pending.")
+                    target.rename(moved)
+                require(
+                    os.path.samestat(moved.lstat(), proposed.lstat()),
+                    "Concurrent edit; inspect pending.",
+                )
+            if exists(displaced):
+                if not exists(target):
+                    os.link(displaced, target, follow_symlinks=False)
+                require(
+                    os.path.samestat(target.lstat(), displaced.lstat()),
+                    "Desktop name taken; inspect pending.",
+                )
+            proposed.unlink()
+    retire_products()
+
+
+def retire_products() -> None:
+    # The rename commits both products. Until then a process exit leaves
+    # everything needed for recovery in the operator-only directory.
+    with tempfile.TemporaryDirectory(dir=STATE) as retired:
+        PENDING.rename(Path(retired) / "finished")
 
 
 def inspect(source: Path, owner: str, operation: Action) -> Product:
@@ -309,8 +403,8 @@ def inspect(source: Path, owner: str, operation: Action) -> Product:
     for path in paths:
         other = path / source.name
         require(other == target or not exists(other), "Name in use.")
-        if service:
-            require(not exists(path / (source.name + ".d")), "Service has overrides.")
+    if service:
+        no_overrides(source.name)
     before = None
     if exists(target):
         info = target.lstat()
@@ -323,10 +417,7 @@ def inspect(source: Path, owner: str, operation: Action) -> Product:
         before = digest(target)
     product = Product(source, target, before, digest(source), owner)
     if before is not None:
-        require(
-            os.getxattr(target, ATTR) == product.stamp(before),
-            "Not this land's unchanged installation.",
-        )
+        product.verify(target, before)
     if service:
         load = manager("show", source.name, "--property=LoadState", "--value")
         if before is None:
@@ -359,27 +450,31 @@ class Products:
         return "\n\n".join(file.describe() for file in self.files)
 
     def apply(self) -> Receipt:
-        installed: list[tuple[Path, Path | None]] = []
+        PENDING.mkdir(mode=0o700)
         try:
             for file in self.files:
-                backup = None
-                if file.before is not None:
-                    backup = file.source.with_name(".old")
-                    os.link(file.target, backup)
                 file.install()
-                installed.append((file.target, backup))
-        except OSError:
-            for target, backup in reversed(installed):
-                if backup is None:
-                    target.unlink()
-                else:
-                    backup.replace(target)
+            for file in self.files:
+                file.verify(file.target, file.after)
+                if file.service:
+                    no_overrides(file.target.name)
+        except BaseException:
+            recover_products()
             raise
+        retire_products()
         if self.action is Action.INSTALL:
             return Receipt.INSTALLED
         unit = next(file.target.name for file in self.files if file.service)
         try:
             manager("daemon-reload")
+            no_overrides(unit)
+            require(
+                manager("show", unit, "--property=FragmentPath", "--value")
+                == str(UNITS / unit),
+                "Different service loaded.",
+            )
+            for file in self.files:
+                file.verify(file.target, file.after)
             if self.action is Action.ENABLE:
                 # Do not follow an upload's [Install] aliases or Also= directives.
                 manager("add-wants", "default.target", unit)
@@ -387,7 +482,7 @@ class Products:
             else:
                 manager("restart", unit)
             manager("is-active", unit)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             return Receipt.SERVICE_FAILED
         return Receipt.ACTIVE
 
@@ -407,7 +502,9 @@ def read_selector(channel: Path, key: str) -> str | None:
 def select(channel: Path, version: str, previous: str | None) -> None:
     switch = channel / "switch"
     with tempfile.TemporaryDirectory(dir=channel) as tmp:
-        for name, identity in [("previous", previous), ("current", version)]:
+        # The previous selector belongs to its successor. Until the single
+        # current rename commits, the old rollback pair remains intact.
+        for name, identity in [(f"before-{version}", previous), ("current", version)]:
             if identity is not None:
                 link = Path(tmp) / name
                 link.symlink_to("../" + identity)
@@ -455,9 +552,31 @@ class Release:
             *[p for p in self.folder.rglob("*") if p.is_dir()],
         ]:
             directory.chmod(0o755)
-        self.folder.rename(target)
+        if not exists(target):
+            self.folder.rename(target)
+        verify_release(target, self.after)
+        require(
+            read_selector(self.channel, "current") == self.before, "Channel changed."
+        )
         select(self.channel, self.after, self.before)
         return Receipt.SELECTED
+
+
+def verify_release(root: Path, expected: str) -> None:
+    for name in BUNDLE:
+        path = root / name
+        mode = 0o555 if name.startswith(("bin/", "libexec/")) else 0o444
+        require(
+            path.resolve() == path and path.lstat().st_mode == stat.S_IFREG | mode,
+            "Not an installed release file.",
+        )
+    require(inventory(root)[0] == expected, "Release changed.")
+    for name, source in WORKER.items():
+        link = root / "libexec/releases/current" / name
+        require(
+            link.resolve() == link and link.samefile(root / source),
+            "Worker payload changed.",
+        )
 
 
 def inspect_release(folder: Path, action: Action) -> Release:
@@ -468,7 +587,9 @@ def inspect_release(folder: Path, action: Action) -> Release:
         "Channel not provisioned.",
     )
     checksum, manifest = inventory(folder)
-    require(not exists(channel / checksum), "Release already installed.")
+    require(read_selector(channel, "current") != checksum, "Release already active.")
+    if exists(channel / checksum):
+        verify_release(channel / checksum, checksum)
     meta = re.fullmatch(
         r"codex_version=[0-9]+\.[0-9]+\.[0-9]+\nsource_commit=([0-9a-f]{40})\n(channel=staging\n)?tui_revision=[0-9]+\n",
         manifest,
@@ -514,12 +635,13 @@ def seal(text: str) -> str:
 
 
 def receive(peer: socket.socket, owner: str, releases: bool) -> None:
-    # Hold the same lock over review and commit, including failed approvals.
+    # Serialize dialogs. The approved process takes the publication lock.
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(STATE.resolve() == STATE, "Invalid staging directory.")
     peer.settimeout(30)
-    with (STATE / "lock").open("a") as lock, peer.makefile("rb") as stream:
+    with (STATE / "dialog.lock").open("a") as lock, peer.makefile("rb") as stream:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not exists(PENDING), "Inspect pending publication on desktop.")
         with tempfile.TemporaryDirectory(dir=STATE) as staging:
             folder = Path(staging) / "snapshot"
             folder.mkdir()
@@ -536,9 +658,7 @@ def receive(peer: socket.socket, owner: str, releases: bool) -> None:
                     "/usr/bin/python3",
                     "-ISB",
                     BRIDGE,
-                    "request",
-                    "user",
-                    text,
+                    "request-review",
                     "/usr/bin/python3",
                     "-ISB",
                     SOURCE,
@@ -548,7 +668,7 @@ def receive(peer: socket.socket, owner: str, releases: bool) -> None:
                     action,
                     seal(text),
                 ],
-                stdin=subprocess.DEVNULL,
+                input=text.encode(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
@@ -568,6 +688,13 @@ def apply(folder: Path, owner: str, action: Action, expected: str) -> None:
         and folder.resolve() == folder,
         "Not a staged request.",
     )
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        require(not exists(PENDING), "Inspect pending publication on desktop.")
+        publish(folder, owner, action, expected)
+
+
+def publish(folder: Path, owner: str, action: Action, expected: str) -> None:
     # Consume this name once. Approval does not follow a changed target.
     approved = folder.with_name("approved")
     folder.rename(approved)
@@ -585,13 +712,11 @@ def rollback(action: Action) -> None:
     channel = CHANNELS / action
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        previous = read_selector(channel, "previous")
         current = read_selector(channel, "current")
+        previous = read_selector(channel, f"before-{current}") if current else None
         if not previous or not current or previous == current:
             raise ValueError("No previous release.")
-        require(
-            inventory(channel / previous)[0] == previous, "Previous release changed."
-        )
+        verify_release(channel / previous, previous)
         select(channel, previous, current)
     print("Previous release selected. Workers switch at idle.")
 
@@ -630,6 +755,10 @@ if __name__ == "__main__":
                         receive(connection, f"{label} (uid {int(uid)})", bool(flags))
                 case ["apply", path, origin, method, checksum]:
                     apply(Path(path), origin, Action(method), checksum)
+                case ["recover"]:
+                    with (STATE / "lock").open("a") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        recover_products()
                 case ["rollback", channel_name]:
                     rollback(Action(channel_name))
                 case ["launch", channel_name, role_name, *args]:
