@@ -23,6 +23,9 @@ Review the desktop prompt. Approval creates an empty workspace, not a
 copy of the current chat. Choose **Open** to work there in a new window.
 Other windows pick up the land next time they start.
 
+If one desktop view is mounted inside another, running `codex` in the
+inner view opens its own land. The outer land sees no nested mount.
+
 Developer Git shares the approved repository login, including its private
 repositories. Each land signs with its own key. With or without Git, a
 land can propose a desktop installation. Each install needs its own approval.

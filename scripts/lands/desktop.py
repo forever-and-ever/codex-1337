@@ -20,6 +20,43 @@ VIEWS = HOME / "programming/lands"
 MAX_SOURCE = 16 * 1024 * 1024
 
 
+def mount_id(fd: int) -> str:
+    # ID-mapped bind mounts can share a device number. Compare the actual
+    # open mounts, not st_dev or the spelling of the path.
+    for field in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+        if field.startswith("mnt_id:"):
+            return field.split(":", 1)[1].strip()
+    raise OSError("Cannot identify desktop mount")
+
+
+def destination(cwd: Path, routes: dict[str, tuple[Path, Path]]) -> list[str]:
+    if not any(cwd.is_relative_to(view) for _, view in routes.values()):
+        if cwd != VIEWS and cwd.is_relative_to(VIEWS):
+            raise SystemExit("No land owns this directory.")
+        return []
+
+    def mount(path: Path) -> str:
+        fd = os.open(path, os.O_DIRECTORY | os.O_PATH | os.O_NOFOLLOW)
+        try:
+            return mount_id(fd)
+        finally:
+            os.close(fd)
+
+    # Walk up to the nearest mount. A view can also be mounted below a
+    # different land; never fall through to the containing land.
+    active = mount(cwd)
+    top = cwd
+    while top != top.parent and mount(top.parent) == active:
+        top = top.parent
+    for root, view in routes.values():
+        try:
+            if top.samefile(view):
+                return ["--land", view.name, "--cd", str(root / cwd.relative_to(top))]
+        except FileNotFoundError:
+            continue
+    raise SystemExit("Not a registered land mount.")
+
+
 def snapshot(directory: Path, relative: Path) -> bytes:
     """Resolve beneath a mapped view. Never hand a live land path to an interpreter."""
     if (
@@ -35,10 +72,13 @@ def snapshot(directory: Path, relative: Path) -> bytes:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
     handle = os.open(directory, flags)
     try:
+        origin = mount_id(handle)
         for part in relative.parts[:-1]:
             nested = os.open(part, flags, dir_fd=handle)
             os.close(handle)
             handle = nested
+            if mount_id(handle) != origin:
+                raise ValueError("not in this view")
         fd = os.open(
             relative.name,
             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY,
@@ -47,7 +87,7 @@ def snapshot(directory: Path, relative: Path) -> bytes:
     finally:
         os.close(handle)
     with os.fdopen(fd, "rb") as source:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        if mount_id(fd) != origin or not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("not a file")
         data = source.read(MAX_SOURCE + 1)
     if len(data) > MAX_SOURCE or b"\0" in data:
@@ -312,20 +352,8 @@ def launch(arguments: list[str]) -> int:
         for row in entries
         if row["address"] == "local" and re.fullmatch(r"[A-Za-z0-9_-]+", row["label"])
     }
-    cwd = Path.cwd()
     if not arguments:
-        for root, directory in routes.values():
-            if cwd.is_relative_to(directory):
-                arguments = [
-                    "--land",
-                    directory.name,
-                    "--cd",
-                    str(root / cwd.relative_to(directory)),
-                ]
-                break
-        else:
-            if cwd != VIEWS and cwd.is_relative_to(VIEWS):
-                raise SystemExit("No land owns this directory.")
+        arguments = destination(Path.cwd(), routes)
     runtime = Path("/run/user") / str(os.getuid())
     with (
         tempfile.TemporaryDirectory(prefix="codex-ui-", dir=runtime) as scratch,

@@ -150,6 +150,10 @@ A pending, failed or interrupted installation is not a destination.
 A running controller keeps its pinned routes. Opening the result starts
 a new controller by explicit choice.
 
+A desktop view can be mounted beneath another. The innermost mount must
+identify a registered view to select a land. An alias grants nothing to
+the enclosing land: a source link may not cross a mount boundary.
+
 Developer Git uses the operator's shared repository login and a fresh
 signing key per land. No desktop signing or account-management credential
 enters the land. Every managed land may propose desktop installations,
