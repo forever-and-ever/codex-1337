@@ -35,17 +35,28 @@ async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::R
     let (frames, mut redraw) = FrameRequester::test_channel();
     let id = "eeeeeeeeeeeeeeeeeeeeeeee";
     let file = format!("{id}.json");
-    for directory in [store.ceilings, store.choices] {
-        fs::create_dir(directory)?;
-        fs::write(
-            directory.join(&file),
-            json!({
-                "id":id, "providers":{"chatgpt":true,"claude":false,"openrouter":true},
-                "tools":"full-access", "depot":["notes"]
-            })
-            .to_string(),
-        )?;
-    }
+    fs::create_dir_all(store.ceilings.join("skills/cad"))?;
+    fs::write(store.ceilings.join("skills/cad/SKILL.md"), "CAD")?;
+    fs::create_dir(store.choices)?;
+    fs::write(
+        store.ceilings.join(&file),
+        json!({
+            "id":id, "label":"Demo", "providers":{"chatgpt":true,"claude":false,"openrouter":true},
+            "tools":"full-access", "depot":["notes"]
+        })
+        .to_string(),
+    )?;
+    let settings = store.choices.join("lands.toml");
+    let initial = format!(
+        r#"[Demo]
+id = "{id}"
+tools = "full-access" # new chats
+providers = {{ chatgpt = true, claude = false, openrouter = true }}
+depot = ["notes"]
+skills = []
+"#
+    );
+    fs::write(&settings, &initial)?;
     let read = || LandAccess::read(store.ceilings, store.choices, id);
     let old = read()?;
     let (tx, rx) = unbounded_channel();
@@ -72,12 +83,22 @@ async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::R
 
     press(&mut view, &[Enter, Enter, Esc]);
     assert_eq!(read()?, old);
+    fs::write(
+        &settings,
+        format!("{initial}\n[Elsewhere]\n# edited by hand\n"),
+    )?;
     // The blocked provider is visible but cannot be selected.
     press(
         &mut view,
-        &[Enter, Enter, Down, Down, Enter, Down, Enter, Down, Enter],
+        &[
+            Enter, Enter, Down, Down, Enter, Down, Enter, Down, Enter, Down, Enter,
+        ],
     );
     let saved = read()?;
+    assert_eq!(saved.choice.skills, saved.ceiling.skills);
+    let contents = fs::read_to_string(&settings)?;
+    assert!(contents.contains("# new chats"));
+    assert!(contents.contains("[Elsewhere]"));
     assert_eq!(
         saved.providers(&Scope {
             chatgpt: true,
@@ -153,8 +174,10 @@ async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::R
     let mut ceiling = saved.ceiling;
     ceiling.providers.openrouter = false;
     ceiling.tools = Tools::Workspace;
-    fs::write(store.ceilings.join(&file), serde_json::to_vec(&ceiling)?)?;
-    fs::write(store.choices.join(&file), serde_json::to_vec(&old.choice)?)?;
+    let mut enrolled = serde_json::to_value(&ceiling)?;
+    enrolled["label"] = json!("Demo");
+    fs::write(store.ceilings.join(&file), serde_json::to_vec(&enrolled)?)?;
+    fs::write(&settings, initial)?;
     store.apply(id, &mut params)?;
     assert_eq!(params.permissions.as_deref(), Some(":workspace"));
     assert_eq!(read()?.providers(&old.choice.providers), ceiling.providers);

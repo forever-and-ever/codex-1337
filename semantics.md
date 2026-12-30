@@ -120,6 +120,17 @@ land by ID, never Host. Save all choices together or none. Reject a
 stale edit. Neither editing nor requesting a land changes the controller's
 destinations, their order, the default destination or any draft.
 
+The operator's text file and /lands edit the same choices. Section names
+identify lands through their installed records. The file carries no login,
+command or deployment authority. An editor may change one land without
+overwriting another land or comments on unrelated settings.
+
+Personal skills are a positive selection of approved operator snapshots.
+Only selected names enter a managed land's skill catalogue. Missing means
+none. Neither enabling Git nor enabling a worker enables any personal skill.
+Project and bundled skills keep their own scope. Renewing a credential must
+not invalidate a published skill path or change its contents.
+
 Provider access permits a service to receive this land's data, including
 existing conversations. It does not select a login. At publication, admit
 only providers selected for the installation and allowed by its operator

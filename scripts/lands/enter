@@ -186,6 +186,7 @@ case "$1" in
             --ro-bind "$config" /etc/codex-lands
             --ro-bind-try /run/codex-lands /run/codex-lands
             --bind "$state/profile" /operator/profile
+            --bind-try "$config/settings" /operator/settings
             --bind "$user/preferences" /operator/preferences
             --bind "$state/defaults" /operator/defaults
             --bind "$user/model-slots" /operator/profile/model-slots

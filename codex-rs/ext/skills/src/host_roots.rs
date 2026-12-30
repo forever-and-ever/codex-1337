@@ -149,22 +149,27 @@ fn roots_from_layer_stack<'a>(
                 }
             }
             ConfigLayerSource::User { .. } => {
-                // Deprecated user skills location (`$CODEX_HOME/skills`), kept for backward
-                // compatibility.
-                roots.push(HostSkillRoot::host(
-                    config_folder.join(SKILLS_DIR_NAME),
-                    SkillScope::User,
-                    host,
-                ));
-
-                if let Some(home_dir) = home_dir {
+                if let Some(managed) = codex_config::land_access::managed_skills() {
+                    if let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(managed) {
+                        roots.push(HostSkillRoot::host(path, SkillScope::User, host));
+                    }
+                } else {
+                    // Deprecated user skills location (`$CODEX_HOME/skills`), kept for backward
+                    // compatibility.
                     roots.push(HostSkillRoot::host(
-                        home_dir.join(AGENTS_DIR_NAME).join(SKILLS_DIR_NAME),
+                        config_folder.join(SKILLS_DIR_NAME),
                         SkillScope::User,
                         host,
                     ));
-                }
 
+                    if let Some(home_dir) = home_dir {
+                        roots.push(HostSkillRoot::host(
+                            home_dir.join(AGENTS_DIR_NAME).join(SKILLS_DIR_NAME),
+                            SkillScope::User,
+                            host,
+                        ));
+                    }
+                }
                 roots.push(HostSkillRoot::host(
                     system_cache_root_dir(&config_folder),
                     SkillScope::System,

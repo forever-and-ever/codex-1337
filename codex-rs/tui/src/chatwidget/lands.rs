@@ -2,7 +2,8 @@
 use crate::controller::provision::Action;
 use crate::controller::provision::Receipt;
 use crate::tui::FrameRequester;
-use codex_http_client::land_access::Workers;
+use codex_config::land_access::Skills;
+use codex_config::land_access::Workers;
 use std::time::Instant;
 use tokio::sync::oneshot::error::TryRecvError;
 
@@ -28,10 +29,10 @@ use crate::keymap::ListKeymap;
 use crate::render::renderable::Renderable;
 use codex_app_server_client::SshAlias;
 use codex_app_server_client::land;
+use codex_config::land_access::Access;
+use codex_config::land_access::LandAccess;
+use codex_config::land_access::Tools;
 use codex_http_client::disclosure::Scope;
-use codex_http_client::land_access::Access;
-use codex_http_client::land_access::LandAccess;
-use codex_http_client::land_access::Tools;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use ratatui::buffer::Buffer;
@@ -159,6 +160,7 @@ fn form(
     mut ceiling: Scope,
     option: SelectionItem,
     depot: (&Workers, &Workers),
+    skills: Option<(&Skills, &Skills)>,
     save: &str,
 ) -> SelectionViewParams {
     let mut items: Vec<_> = switches(&mut providers)
@@ -188,6 +190,16 @@ fn form(
         };
         row(format!("Depot · {}: {status}", worker.name()))
     }));
+    if let Some((available, selected)) = skills {
+        items.extend(available.iter().map(|skill| {
+            let status = if selected.contains(skill) {
+                "On"
+            } else {
+                "Off"
+            };
+            row(format!("Skill · {}: {status}", skill.name()))
+        }));
+    }
     items.push(SelectionItem {
         require_explicit_confirmation: true,
         ..row(save)
@@ -314,6 +326,7 @@ impl Catalog<'_> {
                         Git::Developer => "Git: Developer · shared repo login, own signing key",
                     }),
                     (available, &request.depot),
+                    None,
                     "Create land…",
                 );
                 params.subtitle =
@@ -341,6 +354,7 @@ impl Catalog<'_> {
                         })
                     },
                     (&original.ceiling.depot, &choice.depot),
+                    Some((&original.ceiling.skills, &choice.skills)),
                     "Save access",
                 );
                 params.subtitle = Some(
@@ -478,14 +492,17 @@ impl<'a> Lands<'a> {
                     original, choice, ..
                 },
                 index,
-            ) if index == WORKERS + original.ceiling.depot.len() => {
+            ) if index
+                == WORKERS + original.ceiling.depot.len() + original.ceiling.skills.len() =>
+            {
                 self.catalog.store.save(original, choice)?;
                 let notice = if choice.providers == original.choice.providers
                     && choice.depot == original.choice.depot
+                    && choice.skills == original.choice.skills
                 {
                     "Saved."
                 } else {
-                    "Saved. Provider and Depot changes await publication."
+                    "Saved. Grants and skills update at the next publication."
                 };
                 self.home(Some(notice.into()));
                 return Ok(());
@@ -527,6 +544,23 @@ impl<'a> Lands<'a> {
                     Git::None => Git::Developer,
                     Git::Developer => Git::None,
                 };
+                selected
+            }
+            (
+                Page::Edit {
+                    original, choice, ..
+                },
+                index,
+            ) if index >= WORKERS + original.ceiling.depot.len() => {
+                if let Some(skill) = original
+                    .ceiling
+                    .skills
+                    .iter()
+                    .nth(index - WORKERS - original.ceiling.depot.len())
+                    && !choice.skills.remove(skill)
+                {
+                    choice.skills.insert(skill.clone());
+                }
                 selected
             }
             (

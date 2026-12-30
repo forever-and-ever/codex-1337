@@ -121,6 +121,15 @@ def exercise(home: Path, binary: Path) -> None:
             pass
         else:
             raise RuntimeError("stale offer accepted")
+    original = b'# keep my comments\n[another]\nid = "other"\n'
+    updated = plans[-1].append_choices(original)
+    check(updated.startswith(original) and b"skills = []" in updated)
+    try:
+        plans[-1].append_choices(updated)
+    except provision.Refused:
+        pass
+    else:
+        raise RuntimeError("reused a prior installation's settings")
     # A later host check fails. Remove only the fresh files, restoring prior choices.
     with ExitStack() as rollback:
         scope = home / "scope"

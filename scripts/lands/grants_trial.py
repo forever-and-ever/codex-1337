@@ -5,6 +5,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -67,19 +68,35 @@ def trial(binary: Path, root: Path) -> None:
         "host": {"chatgpt": False, "claude": False, "openrouter": True},
     }
     ceilings = root / ".config/codex-lands/access"
-    choices = root / ".local/state/codex-lands/profile/land-access"
+    choices = root / ".config/codex-lands/settings"
     library = ceilings / "depot/notes"
     for folder in (ceilings, choices, library):
         folder.mkdir(parents=True)
+    skill = ceilings / "skills/cad"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("Curve")
+    (skill / "scripts").mkdir()
+    (skill / "scripts/run").write_text("true")
+    (skill / "scripts/run").chmod(0o700)
+    choice = choices / "lands.toml"
     for name in [general, limited]:
         access = {
+            "label": name,
             "id": name,
             "tools": "full-access",
             "providers": scopes[name],
             "depot": ["notes"] if name == general else [],
         }
         (ceilings / f"{name}.json").write_text(json.dumps(access))
-        (choices / f"{name}.json").write_text(json.dumps({**access, "depot": ["notes"]}))
+        with choice.open("a") as out:
+            out.write(f"""
+[{name}]
+id = "{name}"
+tools = "full-access"
+providers = {{ chatgpt = true, claude = true, openrouter = true }}
+depot = ["notes"]
+skills = {json.dumps(["cad"] if name == general else [])}
+""")
     (library / "catalog.toml").write_text("schema = 1\n")
     (library / "server").write_bytes(b"notes")
     manifest = {"binary_sha256": hashlib.sha256(b"notes").hexdigest()}
@@ -135,6 +152,13 @@ def trial(binary: Path, root: Path) -> None:
             path = runtime / name / "current"
             worker = path / "depot/notes/server"
             if name == general:
+                published = runtime / general / "skills/cad"
+                assert (published / "SKILL.md").read_text() == "Curve"
+                assert os.access(published / "scripts/run", os.X_OK)
+                if revision == 1:
+                    stable = published.stat().st_ino
+                else:
+                    assert stable == published.stat().st_ino
                 assert worker.read_bytes() == b"notes"
                 if revision == 1:
                     inode = worker.stat().st_ino
@@ -142,6 +166,7 @@ def trial(binary: Path, root: Path) -> None:
                     assert worker.stat().st_ino == inode
             else:
                 assert not worker.exists()
+                assert not (runtime / name / "skills/cad").exists()
             files = [p for p in path.rglob("*") if p.is_file()]
             assert all(
                 b"private" not in p.read_bytes() and not p.stat().st_mode & 0o222
@@ -183,22 +208,39 @@ def trial(binary: Path, root: Path) -> None:
                 assert before is None or not changed.intersection(before)
                 before = changed
     # No remembered provider or worker may survive an explicit withdrawal.
-    choice = choices / f"{general}.json"
-    selected = json.loads(choice.read_text())
-    selected["providers"]["chatgpt"] = False
-    selected["depot"] = []
-    choice.write_text(json.dumps(selected))
+    selected = (
+        choice.read_text()
+        .replace("chatgpt = true", "chatgpt = false", 1)
+        .replace('depot = ["notes"]', "depot = []", 1)
+        .replace('skills = ["cad"]', "skills = []")
+    )
+    choice.write_text(selected)
     env = {"HOME": str(root), "RUNTIME_DIRECTORY": str(runtime)}
     subprocess.run([binary, config], env=env, check=True)
     current = runtime / general / "current"
     assert not (current / "auth.json").exists()
     assert not list((current / "depot").iterdir())
     assert (current / "router").is_file()
-    choice.write_text(json.dumps({**selected, "depot": [".."]}))
-    assert subprocess.run([binary, config], env=env, capture_output=True).returncode
+    assert not list((runtime / general / "skills").iterdir())
+    choice.write_text(selected.replace("depot = []", 'depot = [".."]', 1))
+    assert subprocess.run(
+        [binary, config], env=env, capture_output=True, check=False
+    ).returncode
     assert json.loads((current / "enrollment.json").read_text()) == {"credentials": []}
     assert (runtime / limited / "current/auth.json").is_file()
-    choice.write_text(json.dumps(selected))
+    choice.write_text(selected.replace("skills = []", 'skills = ["../private"]', 1))
+    assert subprocess.run(
+        [binary, config], env=env, capture_output=True, check=False
+    ).returncode
+    assert not list((runtime / general / "skills").iterdir())
+    choice.write_text(selected.replace("skills = []", 'skills = ["cad"]', 1))
+    (skill / "link").symlink_to(home / "auth.json")
+    assert subprocess.run(
+        [binary, config], env=env, capture_output=True, check=False
+    ).returncode
+    assert not list((runtime / general / "skills").iterdir())
+    assert (current / "router").is_file()
+    choice.write_text(selected)
     scopes["host"]["claude"] = True
     config.write_text(
         json.dumps(

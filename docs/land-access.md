@@ -1,9 +1,13 @@
 # Land access
 
-Open `/lands` on the desktop and choose a land. Select a provider or
-Depot worker to toggle it, or **New chats** to cycle through Full Access,
-Read Only and Workspace. Choose **Save access** or Esc to discard.
-This menu does not switch chats.
+Open `/lands` on the desktop and choose a land. Enter toggles a provider,
+Depot worker or personal skill. **New chats** cycles through Full Access,
+Read Only and Workspace. End, Enter saves. Esc discards.
+
+Or edit `~/.config/codex-lands/settings/lands.toml`. Both interfaces use
+this file. Leave section names and IDs alone. Save by atomic rename; a
+syntax error stops publication for every managed land. A bad selection in
+one valid table affects only that land.
 
 - **Providers** may receive data from existing chats. A switch permits
   a service, even if you have no login for it yet. It neither signs you
@@ -16,6 +20,10 @@ This menu does not switch chats.
   its own credentials and data. Removing a worker stops new calls after
   publication and broker refresh. It does not erase the worker's data.
   Any enabled model in this land may see a worker's results.
+- **Skills** selects which personal skills a land receives. New lands start
+  empty, even with Git. Enable them after creation. Bundled skills and skills
+  in the current project keep their own discovery rules. Removing a skill
+  does not erase it from previous prompts.
 
 **Add land** → enter a name → select providers, Depot workers and Git.
 Enter toggles the selected row. Press End, then Enter on **Create land…**.
@@ -38,17 +46,30 @@ directories private to the operator, outside all worker mounts:
 | Directory | Contents |
 | --- | --- |
 | `~/.config/codex-lands/access` | Installed limits, read-only in the controller |
-| `~/.local/state/codex-lands/profile/land-access` | Desktop choices |
+| `~/.config/codex-lands/settings` | Editable `lands.toml` |
 
-For each enrolled ID install `ID.json` in both directories. Set the
-initial choices explicitly, preserving any existing restrictions. Make
-later administrative changes offline or hold an exclusive lock on the
-choices directory and replace records atomically.
-Example for `12abcdef1234567890abcdef.json`:
+An installed limit in `access/12abcdef1234567890abcdef.json`:
 
 ~~~json
-{"id":"12abcdef1234567890abcdef","providers":{"chatgpt":true,"claude":false,"openrouter":true},"tools":"full-access","depot":["jira_at_home","papercuts","vauban","lsp"]}
+{"label":"design","id":"12abcdef1234567890abcdef","providers":{"chatgpt":true,"claude":false,"openrouter":true},"tools":"full-access","depot":["jira_at_home","papercuts","vauban","lsp"]}
 ~~~
+
+The corresponding section in `settings/lands.toml`:
+
+~~~toml
+[design]
+id = "12abcdef1234567890abcdef"
+providers = { chatgpt = true, claude = false, openrouter = false }
+tools = "workspace"
+depot = ["papercuts"]
+skills = ["cad"]
+~~~
+
+Install only reviewed skill directories at `access/skills/NAME`. Use
+regular files, including `SKILL.md`, not links back to a checkout.
+Publication delivers only the selected snapshots. Host keeps its own
+skills. For programmatic writes, lock the settings directory and replace
+the file atomically. Keep both directories private to the operator.
 
 Tool values are `read-only`, `workspace` and `full-access`. The installed
 limit caps the default; enforce hard constraints in the worker. Keep the

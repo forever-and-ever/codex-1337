@@ -164,11 +164,44 @@ class Plan:
         return encoded(
             {
                 "id": self.identity,
+                "label": self.label,
                 "providers": self.scope,
                 "tools": "full-access",
                 "depot": self.workers,
             }
         )
+
+    def append_choices(self, before: bytes) -> bytes:
+        """Keep the human's spelling, layout and comments outside the new table."""
+        existing = tomllib.loads(before.decode())
+        need(
+            all(key.lower() != self.label.lower() for key in existing)
+            and not any(
+                isinstance(row, dict) and row.get("id") == self.identity
+                for row in existing.values()
+            ),
+            "Check the existing sections in lands.toml.",
+        )
+        scope = ", ".join(
+            f"{key} = {str(value).lower()}" for key, value in self.scope.items()
+        )
+        updated = (
+            before
+            + f"""
+[{self.label}]
+id = "{self.identity}"
+providers = {{ {scope} }}
+tools = "full-access"
+depot = {json.dumps(self.workers)}
+skills = []
+""".encode()
+        )
+        need(
+            len(updated) <= 1024 * 1024
+            and self.label in tomllib.loads(updated.decode()),
+            "Check lands.toml.",
+        )
+        return updated
 
     @property
     def route(self) -> dict[str, str]:
@@ -802,10 +835,10 @@ def preflight(site: Site, plan: Plan) -> bytes:
         [
             plan.view(site),
             site.config / "access" / (plan.identity + ".json"),
-            site.state / "profile/land-access" / (plan.identity + ".json"),
             GRANTS / plan.identity,
         ]
     )
+    plan.append_choices((site.config / "settings/lands.toml").read_bytes())
     for worker in plan.workers:
         need(
             (site.config / "access/depot" / worker / "manifest.json").is_file(),
@@ -999,18 +1032,27 @@ def install(site: Site, plan: Plan, undo: ExitStack) -> None:
         part = "access records"
         stage(undo, scope, encoded(plan.scope))
         stage(undo, QUEUE / str(uid), b"")
-        choices = site.state / "profile/land-access"
+        choices = site.config / "settings"
         locked = os.open(choices, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            for root in (site.config / "access", choices):
-                stage(
-                    undo,
-                    root / (plan.identity + ".json"),
-                    plan.access,
-                    owner=site.operator,
-                    mode=0o600,
-                )
+            path = choices / "lands.toml"
+            previous = acting(site.operator, path.read_bytes)
+            stage(
+                undo,
+                site.config / "access" / (plan.identity + ".json"),
+                plan.access,
+                owner=site.operator,
+                mode=0o600,
+            )
+            stage(
+                undo,
+                path,
+                plan.append_choices(previous),
+                before=previous,
+                owner=site.operator,
+                mode=0o600,
+            )
         finally:
             os.close(locked)
         undo.callback(acting, site.operator, lambda: withdraw(plan))

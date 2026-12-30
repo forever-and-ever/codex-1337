@@ -49,7 +49,10 @@ pub fn trusted_tool_gate_skill(
     {
         return None;
     }
-    let install_root = codex_home.join("skills");
+    let install_root = match codex_config::land_access::managed_skills() {
+        Some(root) => AbsolutePathBuf::from_absolute_path_checked(root).ok()?,
+        None => codex_home.join("skills"),
+    };
     let root = AbsolutePathBuf::from_absolute_path_checked(
         std::fs::canonicalize(install_root.as_path()).ok()?,
     )

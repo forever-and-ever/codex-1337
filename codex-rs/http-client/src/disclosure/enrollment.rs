@@ -26,6 +26,14 @@ pub struct Scope {
 }
 
 impl Scope {
+    pub fn intersect(&self, ceiling: &Self) -> Self {
+        Self {
+            chatgpt: self.chatgpt && ceiling.chatgpt,
+            claude: self.claude && ceiling.claude,
+            openrouter: self.openrouter && ceiling.openrouter,
+        }
+    }
+
     pub(super) const HOST: Self = Self {
         chatgpt: true,
         openrouter: true,

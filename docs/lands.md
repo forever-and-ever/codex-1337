@@ -48,7 +48,7 @@ network. Use `land-queue --help` for resource options and job control.
 Use `/permissions` to change one chat from the next model step.
 Answer any pending prompts separately.
 
-Use [`/lands`](land-access.md) to choose providers, Depot workers and
+Use [`/lands`](land-access.md) to choose providers, personal skills, Depot workers and
 new-chat permissions or create another land.
 
 Paste images or copy text in the terminal. A click can open a web URL

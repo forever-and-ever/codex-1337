@@ -1,10 +1,11 @@
 //! A request is inert data. The operator chooses the reviewed release and Git adapter.
 use crate::tui::FrameRequester;
 use codex_app_server_client::land;
+use codex_config::land_access::Access;
+use codex_config::land_access::Skills;
+use codex_config::land_access::Tools;
+use codex_config::land_access::Workers;
 use codex_http_client::disclosure::Scope;
-use codex_http_client::land_access::Access;
-use codex_http_client::land_access::Tools;
-use codex_http_client::land_access::Workers;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -114,6 +115,7 @@ pub fn land_plan(roster: &[u8], request: &[u8]) -> io::Result<Value> {
         providers,
         tools: Tools::FullAccess,
         depot,
+        skills: Skills::new(),
     };
     let credentials = match git {
         Git::None => json!({"mode": "none"}),

@@ -3,16 +3,20 @@
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ThreadStartParams;
-use codex_http_client::land_access::Access;
-use codex_http_client::land_access::LandAccess;
-use codex_http_client::land_access::Tools;
-use codex_http_client::land_access::Worker;
-use codex_http_client::land_access::Workers;
+use codex_config::land_access::Access;
+use codex_config::land_access::FILE;
+use codex_config::land_access::LandAccess;
+use codex_config::land_access::Settings;
+use codex_config::land_access::Skill;
+use codex_config::land_access::Tools;
+use codex_config::land_access::Worker;
+use codex_config::land_access::Workers;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use std::fs::File;
 use std::io;
+use std::io::Write;
 use std::path::Path;
 use tempfile::NamedTempFile;
 
@@ -25,7 +29,7 @@ pub(crate) struct Store<'a> {
 pub(crate) fn desktop() -> Store<'static> {
     Store {
         ceilings: Path::new("/etc/codex-lands/access"),
-        choices: Path::new("/operator/profile/land-access"),
+        choices: Path::new("/operator/settings"),
     }
 }
 
@@ -68,9 +72,7 @@ impl Store<'_> {
             Ok(access) => Ok(Some(access)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let file = format!("{id}.json");
-                if self.ceilings.join(&file).try_exists()?
-                    || self.choices.join(file).try_exists()?
-                {
+                if self.ceilings.join(file).try_exists()? {
                     return Err(io::Error::other("Incomplete land access policy"));
                 }
                 Ok(None)
@@ -82,24 +84,94 @@ impl Store<'_> {
     pub(crate) fn save(self, snapshot: &LandAccess, choice: &Access) -> io::Result<()> {
         let directory = File::open(self.choices)?;
         directory.try_lock().map_err(io::Error::from)?;
-        let id = &snapshot.ceiling.id;
-        if self.load(id)?.as_ref() != Some(snapshot) {
+        let path = self.choices.join(FILE);
+        let settings = Settings::read(self.choices)?;
+        if settings.access(self.ceilings, &snapshot.ceiling.id)? != *snapshot {
             return Err(io::Error::other("Access changed. Reopen /lands."));
         }
-        if choice.id != *id
+        if choice.id != snapshot.ceiling.id
             || choice.tools > snapshot.ceiling.tools
             || !choice.depot.is_subset(&snapshot.ceiling.depot)
+            || !choice.skills.is_subset(&snapshot.ceiling.skills)
             || choice.providers.intersect(&snapshot.ceiling.providers) != choice.providers
         {
             return Err(io::Error::other("Outside the installed limits"));
         }
+
+        let mut doc = settings
+            .source()
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| io::Error::other("Check lands.toml"))?;
+        let row = doc
+            .get_mut(&snapshot.label)
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| io::Error::other("Check the land section in lands.toml"))?;
+        let old = &snapshot.choice;
+        if choice.providers != old.providers {
+            let scope = row
+                .get_mut("providers")
+                .and_then(toml_edit::Item::as_table_like_mut)
+                .ok_or_else(|| io::Error::other("Check providers in lands.toml"))?;
+            for (key, value) in [
+                ("chatgpt", choice.providers.chatgpt),
+                ("claude", choice.providers.claude),
+                ("openrouter", choice.providers.openrouter),
+            ] {
+                set(scope, key, value.into());
+            }
+        }
+        if choice.tools != old.tools {
+            set(
+                row,
+                "tools",
+                toml::Value::try_from(choice.tools)
+                    .map_err(io::Error::other)?
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("Invalid permissions preset"))?
+                    .into(),
+            );
+        }
+        if choice.depot != old.depot {
+            set(
+                row,
+                "depot",
+                choice
+                    .depot
+                    .iter()
+                    .map(Worker::name)
+                    .collect::<toml_edit::Array>()
+                    .into(),
+            );
+        }
+        if choice.skills != old.skills {
+            set(
+                row,
+                "skills",
+                choice
+                    .skills
+                    .iter()
+                    .map(Skill::name)
+                    .collect::<toml_edit::Array>()
+                    .into(),
+            );
+        }
         let file = NamedTempFile::new_in(self.choices)?;
-        serde_json::to_writer(file.as_file(), choice)?;
+        file.as_file().write_all(doc.to_string().as_bytes())?;
         file.as_file().sync_all()?;
-        file.persist(self.choices.join(format!("{id}.json")))?;
+        if std::fs::read_to_string(&path)? != settings.source() {
+            return Err(io::Error::other("lands.toml changed. Reopen /lands."));
+        }
+        file.persist(path)?;
         directory.sync_all()?;
         Ok(())
     }
+}
+
+fn set(row: &mut dyn toml_edit::TableLike, key: &str, mut value: toml_edit::Value) {
+    if let Some(before) = row.get(key).and_then(toml_edit::Item::as_value) {
+        *value.decor_mut() = before.decor().clone();
+    }
+    row.insert(key, toml_edit::value(value));
 }
 
 pub(crate) fn apply_defaults(
