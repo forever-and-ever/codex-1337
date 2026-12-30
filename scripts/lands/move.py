@@ -1,5 +1,7 @@
 """Import a named conversation's visible lineage. Keep the offline source intact."""
 
+from __future__ import annotations
+
 import argparse
 import base64
 import fcntl
@@ -12,12 +14,13 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from compression import zstd
-from websockets.sync.client import unix_connect
-from websockets.sync.connection import Connection
+
+if TYPE_CHECKING:
+    from websockets.sync.connection import Connection
 
 FILES = re.compile(
     r"rollout-([\dT-]{19})-([a-f0-9-]{36})(?:_([a-f0-9-]{36}))?\.jsonl(?:\.zst)?"
@@ -162,11 +165,14 @@ def lineage(home: Path, row: sqlite3.Row) -> Iterator[dict[str, Any]]:
         )
 
 
-def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
+def export(
+    home: Path, row: sqlite3.Row, cwd: str, path: Path, *, fork: UUID | None = None
+) -> None:
     # An imported thread is independent. Model inputs and events are history,
     # not live grants, saved tool handles, or authoritative settings.
     history = lineage(home, row)
     header = next(history)["payload"]
+    identity = str(fork) if fork else row["id"]
     with zstd.open(path, "wb") as stream:
         ordinal = 0
         for item in history:
@@ -176,8 +182,8 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
             if ordinal == 0:
                 stamp = item["timestamp"]
                 meta = {
-                    "id": row["id"],
-                    "session_id": row["id"],
+                    "id": identity,
+                    "session_id": identity,
                     "timestamp": stamp,
                     "cwd": cwd,
                     "originator": "codex",
@@ -376,6 +382,8 @@ class Receiver:
 
 
 def main() -> None:
+    from websockets.sync.client import unix_connect
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("land")

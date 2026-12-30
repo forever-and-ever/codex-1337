@@ -21,8 +21,9 @@ sees the origin, destination and digest before deciding. Approval replaces
 one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
 
 `codex --host` opens a separate, full-trust desktop session after a fresh
-password challenge. Its model requests go only to OpenRouter. Host is
-never an entry in the shared roster.
+password challenge. It can use ChatGPT and OpenRouter where enrolled.
+`codex --host resume` sees only Host history. Host is never an entry in
+the shared roster.
 
 Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
 legacy chat. Substitute the full ID for an ambiguous name. Use
@@ -206,6 +207,11 @@ it a persistent, private runtime directory at `/run/codex-land-grants`
   }
 }
 ~~~
+
+The example keeps Host on OpenRouter. To admit ChatGPT too, set
+`installations.host.chatgpt` to `true` after updating the Host client
+and publisher. This also applies to existing Host conversations.
+Old Host clients reject the expanded grant.
 
 Bind only that installation's subdirectory read-only at
 `/etc/codex-grants`. Bind the directory rather than its `current` link so

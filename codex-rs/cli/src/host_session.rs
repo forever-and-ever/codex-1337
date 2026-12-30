@@ -77,7 +77,7 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
     codex_http_client::disclosure::install_host(std::path::PathBuf::from(
         "/run/codex-land-grants/host/current",
     ))
-    .map_err(|_| anyhow::anyhow!("Host requires a current OpenRouter grant."))?;
+    .map_err(|_| anyhow::anyhow!("Host requires a current ChatGPT or OpenRouter grant."))?;
     codex_install_context::host_session::authorize()?;
     cli.interactive.no_daemon = true;
     Ok(ControlFlow::Continue(()))

@@ -683,9 +683,9 @@ codex --host resume example
 
 Approve the graphical password prompt. Over SSH, enable X11 forwarding.
 The **HOST** strip means the session can act as your desktop user. It
-still obeys the chat's tool permissions. Quit to end it. Resuming without
-`--host` uses the shared headless server again. Unload the chat first if
-another app already owns it. Shared queued work stays with the shared server.
+still obeys the chat's tool permissions. Quit to end it. With Lands,
+Host has a separate history; reopening a land chat cannot promote it.
+Shared queued work stays with the shared server.
 
 Host sessions require the optional `codex-sudo` helper with fresh
 `--authenticate-host` support at `~/.local/bin/codex-sudo`. Its separate
@@ -821,8 +821,8 @@ the verdict or whether the model actually consulted a source.
 
 A [land](lands.md) admits only enrolled credentials at their assigned
 service. A managed worker can use ChatGPT, Claude subscriptions and
-OpenRouter, subject to its installation's ceiling. Host admits OpenRouter
-only. The offline profile admits only a local recorder. No controlled
+OpenRouter, subject to its installation's ceiling. Host admits only
+enrolled ChatGPT and OpenRouter routes. The offline profile admits only a local recorder. No controlled
 profile borrows another login for titles, approval review or search.
 Apps and batch are unavailable.
 

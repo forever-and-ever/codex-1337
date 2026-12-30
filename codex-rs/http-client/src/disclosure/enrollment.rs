@@ -26,6 +26,25 @@ pub struct Scope {
 }
 
 impl Scope {
+    pub(super) const HOST: Self = Self {
+        chatgpt: true,
+        openrouter: true,
+        claude: false,
+    };
+
+    /// A publisher may narrow the Host ceiling. Never add a login implicitly.
+    pub fn valid_for_host(&self) -> bool {
+        let Self {
+            chatgpt,
+            openrouter,
+            claude,
+        } = *self;
+        (chatgpt || openrouter || claude)
+            && (!chatgpt || Self::HOST.chatgpt)
+            && (!openrouter || Self::HOST.openrouter)
+            && (!claude || Self::HOST.claude)
+    }
+
     pub(super) fn envelope(&self) -> Envelope {
         law::connected(self.chatgpt, self.openrouter, self.claude)
     }

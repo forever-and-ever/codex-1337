@@ -5,6 +5,7 @@ mod cloud_layers_tests;
 #[cfg(test)]
 #[path = "diagnostics_tests.rs"]
 mod diagnostics_tests;
+pub mod land_preferences;
 mod layer_io;
 #[cfg(test)]
 #[path = "layer_precedence_tests.rs"]
@@ -12,7 +13,6 @@ mod layer_precedence_tests;
 #[cfg(test)]
 #[path = "layer_selection_tests.rs"]
 mod layer_selection_tests;
-pub mod land_preferences;
 mod local;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -2040,7 +2040,10 @@ async fn discover_project_layers(
         let hooks_config_folder_override = trust_context.root_checkout_hooks_folder_for_dir(&dir);
         let dot_codex_normalized =
             normalize_path(dot_codex_abs.as_path()).unwrap_or_else(|_| dot_codex_abs.to_path_buf());
-        if dot_codex_abs == codex_home_abs || dot_codex_normalized == codex_home_normalized {
+        if dot_codex_abs == codex_home_abs
+            || dot_codex_normalized == codex_home_normalized
+            || land_preferences::is_operator_home(dir.as_path())
+        {
             continue;
         }
         let config_file = dot_codex_abs.join(CONFIG_TOML_FILE);

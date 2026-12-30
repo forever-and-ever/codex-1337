@@ -230,7 +230,7 @@ async fn publish() -> Result<()> {
     ensure!(policy.codex_home.is_absolute() && !policy.installations.is_empty());
     for (id, scope) in &policy.installations {
         if id == "host" {
-            ensure!(scope.openrouter && !scope.chatgpt && !scope.claude);
+            ensure!(scope.valid_for_host());
         } else {
             ensure!(id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()));
         }

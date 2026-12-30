@@ -20,7 +20,7 @@ pub fn authorize() -> io::Result<()> {
         .args([
             "--authenticate-host",
             "--reason",
-            "Give this Codex window access to the live desktop until it exits.",
+            "Allow this window to act as you on the desktop and use enrolled ChatGPT or OpenRouter models until it exits.",
             "--",
             "/usr/bin/true",
         ])

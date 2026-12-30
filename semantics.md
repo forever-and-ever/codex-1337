@@ -129,7 +129,9 @@ and on an open stream. The operator sets retention policy at the provider.
 
 A connected land admits authenticated ChatGPT, Claude subscription and
 OpenRouter inference only for the capabilities it holds. Host requires
-fresh operator authorization and admits only OpenRouter. Bootstrap
+fresh operator authorization. Its ceiling is ChatGPT and OpenRouter;
+the operator enrolls either or both. Adding a route does not change a
+saved conversation's provider or authorize fallback. Bootstrap
 reads include provider catalogs, usage, workspace routing and managed
 policy. A shared operator login store is not itself a capability. Workers
 receive only access grants for admitted providers, never the operator's

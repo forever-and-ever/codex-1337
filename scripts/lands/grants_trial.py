@@ -79,6 +79,11 @@ def trial(binary: Path, root: Path) -> None:
     unrelated.mkdir(parents=True)
     before = None
     for revision in [1, 2]:
+        if revision == 2:
+            scopes["host"]["chatgpt"] = True
+            policy = json.loads(config.read_bytes())
+            policy["installations"] = scopes
+            config.write_text(json.dumps(policy))
         auth = chat("primary", revision)
         if revision == 1:
             auth["wrangler_accounts"] = {"second:workspace": chat("second", revision)}
@@ -125,7 +130,7 @@ def trial(binary: Path, root: Path) -> None:
                 changed = {g["sha256"] for g in grants if g["kind"] == "chatgpt"}
                 assert before is None or not changed.intersection(before)
                 before = changed
-    scopes["host"]["chatgpt"] = True
+    scopes["host"]["claude"] = True
     config.write_text(
         json.dumps(
             {
@@ -144,7 +149,8 @@ def trial(binary: Path, root: Path) -> None:
         ).returncode
         != 0
     )
-    assert not (runtime / "host/current/auth.json").exists()
+    assert (runtime / "host/current/auth.json").exists()
+    assert not (runtime / "host/current/claude").exists()
 
 
 if __name__ == "__main__":

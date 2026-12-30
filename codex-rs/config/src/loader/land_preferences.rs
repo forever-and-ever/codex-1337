@@ -20,6 +20,12 @@ use std::collections::BTreeMap;
 use std::io;
 use toml::Value;
 
+// An isolated profile must not mistake the login user's config for a project's.
+pub(super) fn is_operator_home(directory: &std::path::Path) -> bool {
+    codex_http_client::disclosure::grant_directory().is_some()
+        && std::env::home_dir().as_deref() == Some(directory)
+}
+
 /// Only presentation settings enter the controller's config stack. In particular,
 /// the host's default model, provider and launch settings must not override a land.
 pub(super) async fn controller(
