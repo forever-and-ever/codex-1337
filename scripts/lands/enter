@@ -97,13 +97,11 @@ case "$1" in
                     --symlink /etc/codex-land-defaults/config.toml /etc/codex/config.toml
                 )
             fi
-            # Nested sandboxes write their own uid_map and gid_map under /proc.
+            # Keep the private procfs whole. Locked submounts prevent a child
+            # PID namespace from mounting its own procfs. The worker runs as
+            # an unprivileged UID with no capabilities in the host namespace.
             box+=(
                 --share-net
-                --ro-bind /proc/sys /proc/sys
-                --ro-bind /proc/sysrq-trigger /proc/sysrq-trigger
-                --ro-bind /proc/irq /proc/irq
-                --ro-bind /proc/bus /proc/bus
                 --ro-bind /etc/resolv.conf /etc/resolv.conf
                 --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf
                 --ro-bind /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

@@ -159,8 +159,17 @@ tree. Expose only the worker's home under `ProtectHome=tmpfs`. Only home
 and scratch should be writable on the host. Check the complete service:
 filtering set-ID operations can break Bubblewrap at startup, and masking
 parts of the outer procfs can prevent mounting a fresh one. Both launchers
-omit sysfs. The connected worker keeps kernel settings read-only but lets
-nested sandboxes write their own UID and GID maps.
+omit sysfs. Leave the private procfs intact: the worker lacks host
+privileges to change kernel settings, and nested sandboxes need both
+their own procfs and writable UID and GID maps. Before activation, run
+this probe as the worker **inside** the service's actual mount view:
+
+~~~sh
+bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc -- /usr/bin/true
+~~~
+
+Check a real Depot worker call as well. A tool listing alone can come
+from a snapshot even when no worker can start.
 
 Networked workers share the host's loopback interface. Protect private
 listeners with authentication or filter connections by worker UID.
