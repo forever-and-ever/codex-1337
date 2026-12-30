@@ -89,7 +89,9 @@ case "$1" in
                 --setenv XDG_DATA_HOME "$home/.local/share"
                 --setenv XDG_STATE_HOME "$home/.local/state"
             )
-            if [[ -d /etc/codex-github ]]; then
+            # systemd can leave an empty mount point in later services.
+            # Only project a repository login that was actually installed.
+            if [[ -f /etc/codex-github/hosts.yml ]]; then
                 box+=(--ro-bind /etc/codex-github /etc/codex-github --setenv GH_CONFIG_DIR /etc/codex-github)
             fi
             if [[ -S /run/codex-land-install ]]; then
