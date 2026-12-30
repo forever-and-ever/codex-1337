@@ -191,15 +191,16 @@ fn terminal_draw_repairs_styled_anchor_on_cursor_only_frames() {
         (1, SetCursorStyle::SteadyBlock),
     ] {
         terminal.backend_mut().output.clear();
-        terminal
-            .draw(|frame| {
+        crate::terminal_palette::with_test_default_colors(None, || {
+            terminal.draw(|frame| {
                 Paragraph::new("ab  cd  ef")
                     .style(Style::default().bg(rgb_color((80, 80, 80))).bold())
                     .render(area, frame.buffer_mut());
                 frame.set_cursor_style(style);
                 frame.set_cursor_position((x, 1));
             })
-            .expect("draw");
+        })
+        .expect("draw");
 
         parser.process(&terminal.backend().output);
         assert_eq!(parser.screen().contents(), "\nab  cd  ef  ");
@@ -233,10 +234,10 @@ fn terminal_draw_repairs_owned_wide_hyperlink_after_skipped_glyphs() {
     let mut frames = Vec::new();
     for _ in 0..2 {
         terminal.backend_mut().output.clear();
-        terminal
-            .draw(|frame| {
+        crate::terminal_palette::with_test_default_colors(None, || {
+            terminal.draw(|frame| {
                 let buffer = frame.buffer_mut();
-                buffer.set_string(0, 0, "中x界", Style::default().bg(Color::Blue));
+                buffer.set_string(0, 0, "中x界", Style::default().bg(rgb_color((0, 0, 255))));
                 buffer[(0, 0)].diff_option = CellDiffOption::Skip;
                 buffer[(2, 0)].diff_option = CellDiffOption::Skip;
                 buffer[(3, 0)].set_symbol("\x1b]8;;https://example.com\x07界\x1b]8;;\x07");
@@ -244,7 +245,8 @@ fn terminal_draw_repairs_owned_wide_hyperlink_after_skipped_glyphs() {
                     CellDiffOption::ForcedWidth(NonZeroU16::new(/*n*/ 2).expect("wide glyph"));
                 frame.set_cursor_position((5, 0));
             })
-            .expect("draw");
+        })
+        .expect("draw");
         frames.push(terminal.backend().output().escape_debug().to_string());
     }
     if !Colored::ansi_color_disabled_memoized() {
@@ -268,14 +270,15 @@ fn terminal_draw_repairs_single_column_without_scrolling() {
         vt100::Parser::new(/*rows*/ 1, /*cols*/ 1, /*scrollback_len*/ 1);
     for _ in 0..3 {
         terminal.backend_mut().output.clear();
-        terminal
-            .draw(|frame| {
+        crate::terminal_palette::with_test_default_colors(None, || {
+            terminal.draw(|frame| {
                 Paragraph::new("x")
-                    .style(Style::default().bg(Color::Blue))
+                    .style(Style::default().bg(rgb_color((0, 0, 255))))
                     .render(area, frame.buffer_mut());
                 frame.set_cursor_position((0, 0));
             })
-            .expect("draw");
+        })
+        .expect("draw");
         parser.process(&terminal.backend().output);
         assert_eq!(parser.screen().contents(), "x");
         assert_eq!(parser.screen().cursor_position(), (0, 0));
