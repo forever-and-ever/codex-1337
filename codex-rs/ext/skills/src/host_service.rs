@@ -323,7 +323,11 @@ impl HostSkillsService {
         }
         let host = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
         let use_cwd_cache = repository.is_some();
-        let cache_snapshot_by_cwd = use_cwd_cache && input.effective_skill_roots.is_empty();
+        // A managed catalogue can change without a workspace event. Only
+        // the root-keyed cache below includes its published revision.
+        let cache_snapshot_by_cwd = use_cwd_cache
+            && input.effective_skill_roots.is_empty()
+            && codex_config::land_access::managed_skills().is_none();
         if cache_snapshot_by_cwd
             && !force_reload
             && let Some(snapshot) = self.cached_snapshot_for_cwd(&input.cwd)
