@@ -279,7 +279,12 @@ def main() -> int:
         for package, binary in fixtures:
             build.extend(("-p", package, "--bin", binary))
         commands.append(build)
-    root = Path(os.environ.get("CODEX_TEST_TMP_ROOT", "/var/tmp")).resolve()
+    # The credential fixture projects every ancestor's siblings. A land
+    # shares /var/tmp with all its compilers, but has a private disk cache.
+    root = "/var/tmp"
+    if Path("/etc/codex-land-scope.json").is_file():
+        root = os.environ.get("XDG_CACHE_HOME") or root
+    root = Path(os.environ.get("CODEX_TEST_TMP_ROOT", root)).resolve()
     root.mkdir(parents=True, exist_ok=True)
     if sys.platform == "linux":
         filesystem = subprocess.check_output(

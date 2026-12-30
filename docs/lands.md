@@ -176,6 +176,9 @@ example, `codex-demo`) for `<land>` below. Give it a mode-0700 home at
 `/home/<land>` for projects and profiles and an equally private
 `/data/<land>` for temporary files, caches and build output. Use the same
 absolute paths inside the worker. Back up the home, not scratch.
+Managed workers keep `TMPDIR` and `/var/tmp` on that disk. A literal
+`/tmp` is private to one worker invocation. Use the workspace for output
+that has to survive a restart.
 
 A read-only, UID- and GID-mapped view lets the operator back up even
 private files. Any process running as that operator can read them too.

@@ -12,9 +12,9 @@ box=(
     --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink lib /usr/lib64
     --dev /dev --proc /proc
     --size 67108864 --tmpfs /run --perms 0700 --dir "$runtime"
-    --symlink /tmp /var/tmp
     --setenv XDG_RUNTIME_DIR "$runtime"
     --setenv LANG C.UTF-8 --setenv SHELL /bin/sh
+    --ro-bind-data 6 /etc/fstab
     --ro-bind-data 7 /etc/hosts
 )
 if [[ $1 != managed ]]; then
@@ -22,6 +22,7 @@ if [[ $1 != managed ]]; then
         --ro-bind-try /usr/share/terminfo /usr/share/terminfo
         --ro-bind-try /usr/share/zoneinfo /usr/share/zoneinfo
         --size 536870912 --tmpfs /tmp
+        --symlink /tmp /var/tmp
         --setenv PATH /opt/bin:/usr/bin
     )
 fi
@@ -77,8 +78,10 @@ case "$1" in
                 --setenv PATH "$home/bin:$home/.cargo/bin:$home/.local/bin:/opt/bin:/usr/bin"
                 --setenv RUSTUP_HOME "$data/rustup"
                 --setenv ELAN_HOME "$data/elan"
-                # Two mounts of one file make a pathname mask ambiguous.
-                --symlink "$data/tmp" /tmp
+                # Keep /tmp a real mount for nested sandboxes. Bind scratch
+                # once: exposing two names for one inode breaks path masks.
+                --perms 0700 --tmpfs /tmp
+                --symlink "$data/tmp" /var/tmp
                 --symlink /proc/self/mounts /etc/mtab
                 --setenv CARGO_HOME "$home/.cargo"
                 --setenv SCCACHE_SERVER_UDS "$runtime/sccache.sock"
@@ -208,6 +211,6 @@ case "$1" in
 esac
 exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$start" \
     --ro-bind-data 8 /etc/passwd --ro-bind-data 9 /etc/group --remount-ro / \
-    -- "$@" 7<<<'127.0.0.1 localhost' \
+    -- "$@" 6</dev/null 7<<<'127.0.0.1 localhost' \
     8<<<"$actor:x:$UID:$(id -g):$actor:$home:/bin/sh" \
     9<<<"$actor:x:$(id -g):"
